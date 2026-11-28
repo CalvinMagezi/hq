@@ -164,6 +164,14 @@ pub fn wire_post_turn_ingestion(
         if !hq_db::owner_prefs::memory_learning_on(&db) {
             return;
         }
+        // A chat the owner marked Private teaches HQ nothing. Read every turn, like the pause.
+        if let Some(thread_id) = &source.thread_id
+            && db
+                .with_conn(|conn| Ok(hq_db::chat::thread_is_private(conn, thread_id)))
+                .unwrap_or(true)
+        {
+            return;
+        }
         let reply_chars: usize = exchange
             .iter()
             .filter(|(role, _)| role == "assistant")

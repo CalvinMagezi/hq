@@ -25,7 +25,12 @@ const EMBED_BUDGET: Duration = Duration::from_millis(60);
 
 /// Look up memories for every prompt of `session`, in the way `mode` says. Only the owner's own
 /// sessions are given one (the caller checks), and `Recent` and `Off` need none.
-pub fn wire_turn_recall(session: &mut AgentSession, db_path: &Path, mode: MemoryRecall) {
+pub fn wire_turn_recall(
+    session: &mut AgentSession,
+    db_path: &Path,
+    mode: MemoryRecall,
+    thread_id: Option<String>,
+) {
     if !matches!(mode, MemoryRecall::Shadow | MemoryRecall::Query) {
         return;
     }
@@ -42,7 +47,9 @@ pub fn wire_turn_recall(session: &mut AgentSession, db_path: &Path, mode: Memory
             let _ = hq_memory::generate_embedding_local("warm").await;
         });
     }
-    let recall = MemoryTurnRecall::new(db, mode, session.session_id.clone()).with_meaning(meaning);
+    let recall = MemoryTurnRecall::new(db, mode, session.session_id.clone())
+        .with_meaning(meaning)
+        .with_thread(thread_id);
     session.set_turn_recall(Arc::new(recall));
 }
 
@@ -58,6 +65,8 @@ pub struct MemoryTurnRecall {
     meaning: bool,
     /// The memories shown by the last call, for the "remembered N notes" chip.
     last: Mutex<Vec<i64>>,
+    /// The web chat this is for. If the owner marks it Private, nothing is looked up.
+    thread_id: Option<String>,
 }
 
 impl MemoryTurnRecall {
@@ -69,7 +78,14 @@ impl MemoryTurnRecall {
             shown: Mutex::new(HashSet::new()),
             meaning: false,
             last: Mutex::new(Vec::new()),
+            thread_id: None,
         }
+    }
+
+    /// The chat this is for, so a Private chat brings up nothing.
+    pub fn with_thread(mut self, thread_id: Option<String>) -> Self {
+        self.thread_id = thread_id;
+        self
     }
 
     /// Also look by meaning. A question that cannot be embedded in time goes by its words alone.
@@ -90,6 +106,19 @@ impl MemoryTurnRecall {
 impl TurnRecall for MemoryTurnRecall {
     async fn recall(&self, message: &str, prior_message: Option<&str>) -> Option<String> {
         let started = Instant::now();
+        // Read every turn, so switching a chat to Private applies to the very next message.
+        if let Some(thread_id) = self.thread_id.clone() {
+            let db = self.db.clone();
+            let private = tokio::task::spawn_blocking(move || {
+                db.with_conn(|conn| Ok(hq_db::chat::thread_is_private(conn, &thread_id)))
+                    .unwrap_or(true)
+            })
+            .await
+            .unwrap_or(true);
+            if private {
+                return None;
+            }
+        }
         let exclude: Vec<i64> = self
             .shown
             .lock()
@@ -287,6 +316,38 @@ mod tests {
             (2, 1),
             "two turns written down, one with a memory"
         );
+    }
+
+    #[tokio::test]
+    async fn a_private_chat_brings_up_nothing_and_writes_nothing_down() {
+        let (db, _) = db_with_feeds();
+        let thread = db
+            .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "web"))
+            .unwrap()
+            .thread_id;
+        let recall = MemoryTurnRecall::new(db.clone(), MemoryRecall::Query, "s".into())
+            .with_thread(Some(thread.clone()));
+        // Open: the memory comes up.
+        assert!(
+            recall
+                .recall("When does Acme Feeds deliver?", None)
+                .await
+                .is_some()
+        );
+        // Private from the next message on, in a chat already running.
+        db.with_conn(|c| hq_db::chat::set_thread_private(c, &thread, true))
+            .unwrap();
+        let fresh = MemoryTurnRecall::new(db.clone(), MemoryRecall::Query, "s2".into())
+            .with_thread(Some(thread));
+        assert!(
+            fresh
+                .recall("When does Acme Feeds deliver?", None)
+                .await
+                .is_none()
+        );
+        assert!(fresh.last_shown().is_empty());
+        settle().await;
+        assert_eq!(logged(&db).0, 1, "the private turn left no log line");
     }
 
     #[tokio::test]

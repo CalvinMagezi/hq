@@ -1046,6 +1046,9 @@
     <string name="chat_set_titles_shared">This one applies to HQ itself, on every device.</string>
     <string name="chat_rename_label">Chat name</string>
     <string name="chat_rename_failed">Could not rename the chat. Try again.</string>
+    <string name="chat_private_label">Keep this chat out of what HQ remembers</string>
+    <string name="chat_private_note">Private chat. HQ brings up no notes here and learns nothing from it.</string>
+    <string name="chat_private_failed">Could not change that. Try again.</string>
     <string name="prefs_failed">Could not save that choice. Try again.</string>
     <string name="chat_set_keys_title">Keyboard shortcuts</string>
     <string name="chat_set_keys_line">Every key, by place. Also Ctrl /</string>

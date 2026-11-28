@@ -22,6 +22,7 @@ interface ApiThread {
   updated_at: string
   last_message_preview?: string
   unread_count: number
+  private?: boolean
 }
 
 function toThread(t: ApiThread): Thread {
@@ -33,6 +34,7 @@ function toThread(t: ApiThread): Thread {
     updatedAt: new Date(t.updated_at).getTime(),
     lastMessagePreview: cleanPreview(t.last_message_preview),
     unreadCount: 0,
+    private: t.private === true ? true : undefined,
   }
 }
 
@@ -171,6 +173,10 @@ export const threadApi = {
   createThread: (title: string): Promise<ApiThread> => hqJson('/api/threads', 'POST', { title }),
   renameThread: (threadId: string, title: string): Promise<{ thread_id: string; title: string }> =>
     hqJson(`/api/threads/${encodeURIComponent(threadId)}/rename`, 'POST', { title }),
+
+  /** Closes a chat off from memory (or opens it again): nothing is brought up in it or learned from it. */
+  setPrivate: (threadId: string, value: boolean): Promise<{ thread_id: string; private: boolean }> =>
+    hqJson(`/api/threads/${encodeURIComponent(threadId)}/private`, 'POST', { private: value }),
 
   /** The newest `limit` messages, or the `limit` before message `before`; oldest first either way. */
   getMessages: (threadId: string, limit = MESSAGE_PAGE_SIZE, before?: string): Promise<ApiMessage[]> => {

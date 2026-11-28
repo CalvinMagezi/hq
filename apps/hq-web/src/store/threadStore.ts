@@ -29,6 +29,8 @@ export interface Thread {
   updatedAt: number
   lastMessagePreview?: string
   unreadCount: number
+  /** The owner closed this chat off from memory: nothing is brought up in it and nothing is learned from it. */
+  private?: boolean
 }
 
 export interface NextStep {

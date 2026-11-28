@@ -25,6 +25,10 @@ pub struct ChatThread {
     /// Telegram chat_id or a Discord channel_id). `None` for `web` threads.
     #[serde(default)]
     pub external_id: Option<String>,
+    /// The owner marked this chat Private: no memory is brought up in it and none is learned
+    /// from it.
+    #[serde(default)]
+    pub private: bool,
 }
 
 fn default_platform() -> String {
@@ -63,7 +67,7 @@ pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<Option<ChatThrea
         .query_row(
             "SELECT thread_id, title, thread_type, initiated_by, status,
                     created_at, updated_at, last_message_preview, unread_count, note_path,
-                    platform, external_id
+                    platform, external_id, private
                FROM chat_threads WHERE thread_id = ?1",
             params![thread_id],
             |row| {
@@ -80,6 +84,7 @@ pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<Option<ChatThrea
                     note_path: row.get(9)?,
                     platform: row.get(10)?,
                     external_id: row.get(11)?,
+                    private: row.get::<_, i64>(12)? != 0,
                 })
             },
         )
@@ -144,6 +149,26 @@ pub fn set_thread_title(conn: &Connection, thread_id: &str, title: &str) -> Resu
     Ok(())
 }
 
+/// Marks a chat Private, or lets HQ remember in it again. False when there is no such chat.
+pub fn set_thread_private(conn: &Connection, thread_id: &str, private: bool) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE chat_threads SET private = ?2 WHERE thread_id = ?1",
+        params![thread_id, private],
+    )? > 0)
+}
+
+/// Whether this chat is Private. Anything that cannot be read counts as Private: a chat the
+/// owner may have closed off must never leak or be learned from because the lookup failed.
+pub fn thread_is_private(conn: &Connection, thread_id: &str) -> bool {
+    conn.query_row(
+        "SELECT private FROM chat_threads WHERE thread_id = ?1",
+        [thread_id],
+        |row| row.get::<_, i64>(0),
+    )
+    .optional()
+    .map_or(true, |v| v.unwrap_or(0) != 0)
+}
+
 pub fn list_threads(
     conn: &Connection,
     limit: i64,
@@ -152,7 +177,7 @@ pub fn list_threads(
 ) -> Result<Vec<ChatThread>> {
     let base = "SELECT thread_id, title, thread_type, initiated_by, status,
                 created_at, updated_at, last_message_preview, unread_count, note_path,
-                platform, external_id
+                platform, external_id, private
            FROM chat_threads
           WHERE status = 'active'";
 
@@ -170,6 +195,7 @@ pub fn list_threads(
             note_path: row.get(9)?,
             platform: row.get(10)?,
             external_id: row.get(11)?,
+            private: row.get::<_, i64>(12)? != 0,
         })
     };
 
@@ -468,6 +494,31 @@ mod tests {
         assert!(!unarchive_thread(&conn, &t, 600).unwrap(), "too late");
     }
     use crate::Database;
+
+    #[test]
+    fn a_chat_is_private_only_when_the_owner_says_so_and_a_failed_read_counts_as_private() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&conn).unwrap();
+        let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
+        assert!(
+            !thread_is_private(&conn, &t),
+            "off until the owner turns it on"
+        );
+        assert!(!get_thread(&conn, &t).unwrap().unwrap().private);
+
+        assert!(set_thread_private(&conn, &t, true).unwrap());
+        assert!(thread_is_private(&conn, &t));
+        assert!(get_thread(&conn, &t).unwrap().unwrap().private);
+        assert!(list_threads(&conn, 10, 0, None).unwrap()[0].private);
+
+        assert!(set_thread_private(&conn, &t, false).unwrap());
+        assert!(!thread_is_private(&conn, &t));
+        assert!(!set_thread_private(&conn, "nope", true).unwrap());
+
+        // A broken read must close the chat off, not open it.
+        conn.execute_batch("DROP TABLE chat_threads").unwrap();
+        assert!(thread_is_private(&conn, &t));
+    }
 
     #[test]
     fn create_and_get_thread() -> Result<()> {

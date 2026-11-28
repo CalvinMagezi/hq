@@ -247,6 +247,7 @@ async fn run_agent_chat(
         &mut session,
         &config.db_path(),
         config.daemon.memory_recall,
+        None,
     );
 
     // ── Print startup header ──

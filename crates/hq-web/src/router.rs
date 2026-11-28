@@ -264,6 +264,10 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             axum::routing::post(threads_api::rename_thread_handler),
         )
         .route(
+            "/api/threads/{thread_id}/private",
+            axum::routing::post(threads_api::private_thread_handler),
+        )
+        .route(
             "/api/threads/{thread_id}/archive",
             axum::routing::post(threads_api::archive_thread_handler),
         )

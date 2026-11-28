@@ -1,0 +1,1 @@
+**Keep one chat out of what HQ remembers.** A lock button next to the chat title marks a web chat Private: from the next message on, HQ brings up no notes in it and learns nothing from it. For a screen or phone two people share. It applies on the web app; chats on Discord, Telegram and the terminal are not covered yet.
