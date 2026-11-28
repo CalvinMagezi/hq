@@ -1,0 +1,1 @@
+**`hq memory stats` counts memories written after a model call failed.** When the model that summarises a chat is down or misconfigured, HQ still keeps what you said with its on-device extractor, but the summary is plainer. The stats now say how many memories came that way, so a provider that keeps failing no longer goes unnoticed.

@@ -132,26 +132,33 @@ impl MemoryIngester {
         }
 
         let truncated: String = text.chars().take(PROMPT_TEXT_CHARS).collect();
-        let extracted = match (&explicit, &self.llm) {
+        let (extracted, extractor) = match (&explicit, &self.llm) {
             (Some(statement), _) => {
                 let mut e = crate::local_extract::extract_local(&self.db, statement).await;
                 e.summary = statement.clone();
                 e.importance = EXPLICIT_IMPORTANCE;
-                e
+                (e, "local")
             }
-            (None, None) => crate::local_extract::extract_local(&self.db, &truncated).await,
+            (None, None) => (
+                crate::local_extract::extract_local(&self.db, &truncated).await,
+                "local",
+            ),
             (None, Some(llm)) => {
                 let user_msg = format!("Extract from this text:\n\n{truncated}");
                 match llm
                     .json::<ExtractedMemory>(METADATA_PROMPT, &user_msg)
                     .await
                 {
-                    Ok(e) => e,
+                    Ok(e) => (e, "model"),
                     Err(e) => {
                         // A failed model call must not lose what the owner said: the on-device
-                        // extractor keeps the first sentence and the names in it.
+                        // extractor keeps the first sentence and the names in it. The row says
+                        // so, and `hq memory stats` counts them.
                         warn!(error = %e, "memory extraction failed, using the local extractor");
-                        crate::local_extract::extract_local(&self.db, &truncated).await
+                        (
+                            crate::local_extract::extract_local(&self.db, &truncated).await,
+                            "fallback",
+                        )
                     }
                 }
             }
@@ -204,6 +211,7 @@ impl MemoryIngester {
             &Extras {
                 status: if held { "review" } else { "active" },
                 pinned: explicit.is_some(),
+                extractor,
             },
         )?;
         let id = stored.id;
@@ -528,6 +536,22 @@ mod tests {
             .unwrap()
             .expect("kept by the local extractor");
         assert!(row(&db, id).0.contains("compressor"));
+        // The row says the fallback wrote it, and the stats count it.
+        let how: String = db
+            .with_conn(|c| {
+                c.query_row("SELECT extractor FROM memories WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(how, "fallback");
+        assert_eq!(
+            crate::db::get_memory_stats(&db)
+                .unwrap()
+                .extractor_fallbacks,
+            1
+        );
     }
 
     /// In-process fake `LlmProvider` returning a fixed extraction so tests

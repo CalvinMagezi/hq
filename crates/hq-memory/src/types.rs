@@ -85,6 +85,9 @@ pub struct MemoryStats {
     pub total: i64,
     pub unconsolidated: i64,
     pub consolidations: i64,
+    /// Memories whose summary came from the on-device extractor because a model call failed.
+    #[serde(default)]
+    pub extractor_fallbacks: i64,
 }
 
 /// LLM-extracted memory from raw text (ingester output).

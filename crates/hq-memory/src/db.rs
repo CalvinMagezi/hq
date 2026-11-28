@@ -99,10 +99,16 @@ pub fn get_memory_stats(db: &Database) -> Result<MemoryStats> {
         )?;
         let consolidations: i64 =
             conn.query_row("SELECT COUNT(*) FROM consolidations", [], |r| r.get(0))?;
+        let extractor_fallbacks: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM memories WHERE extractor = 'fallback'",
+            [],
+            |r| r.get(0),
+        )?;
         Ok(MemoryStats {
             total,
             unconsolidated,
             consolidations,
+            extractor_fallbacks,
         })
     })
 }
@@ -142,6 +148,8 @@ pub struct Extras {
     /// `active`, or `review` when the owner should look before it is ever brought up.
     pub status: &'static str,
     pub pinned: bool,
+    /// `model`, `local` or `fallback` (see `sql/162_memory_extractor.sql`); empty when not known.
+    pub extractor: &'static str,
 }
 
 impl Default for Extras {
@@ -149,6 +157,7 @@ impl Default for Extras {
         Self {
             status: "active",
             pinned: false,
+            extractor: "",
         }
     }
 }
@@ -234,8 +243,8 @@ fn insert_memory(
     let entities_json = serde_json::to_string(params.entities)?;
     let topics_json = serde_json::to_string(params.topics)?;
     conn.execute(
-        "INSERT INTO memories (source, harness, raw_text, summary, entities, topics, importance, content, created_at, user_id, origin, provenance, thread_id, content_hash, status, pinned, last_seen_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?8)",
+        "INSERT INTO memories (source, harness, raw_text, summary, entities, topics, importance, content, created_at, user_id, origin, provenance, thread_id, content_hash, status, pinned, last_seen_at, extractor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?8, ?16)",
         rusqlite::params![
             params.source,
             params.harness,
@@ -251,7 +260,8 @@ fn insert_memory(
             trace.thread_id,
             crate::hash::content_hash(params.summary),
             extras.status,
-            extras.pinned
+            extras.pinned,
+            extras.extractor
         ],
     )?;
     Ok(conn.last_insert_rowid())
