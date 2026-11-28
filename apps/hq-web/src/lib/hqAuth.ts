@@ -199,11 +199,6 @@ function noteAuth(res: Response, sentToken: string | null) {
   }
 }
 
-/** The token this browser holds, for building a login link to hand to another device. */
-export function webToken(): string | null {
-  return hqToken()
-}
-
 /** Whether requests need the token, which means plain URLs will not load. */
 export function hasWebToken(): boolean {
   return hqToken() !== null

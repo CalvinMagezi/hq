@@ -16,7 +16,6 @@
     "allow-settings-get",
     "allow-settings-save",
     "allow-open-main-window",
-    "allow-open-in-browser",
     "allow-pairing-start",
     "allow-pairing-stop",
     "allow-pairing-begin",

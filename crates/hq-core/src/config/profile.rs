@@ -1017,7 +1017,6 @@ mod tests {
                 id: "inbox".into(),
                 kind: "email".into(),
                 path: "/".into(),
-                secret_ref: None,
             }],
             connectors: Vec::new(),
         }];

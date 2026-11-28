@@ -1,11 +1,8 @@
 import { expect, test } from 'bun:test'
 import {
   chipLabel,
-  exhaustionText,
   formatCompact,
-  formatHours,
   formatPerHour,
-  projectionText,
   type CopilotBurn,
   type CopilotUsage,
 } from './copilotUsageApi'
@@ -29,24 +26,9 @@ test('formatCompact shortens thousands and millions', () => {
   expect(formatCompact(1_250_000)).toBe('1.3M')
 })
 
-test('formatPerHour and formatHours handle unknowns and units', () => {
+test('formatPerHour handles unknowns and units', () => {
   expect(formatPerHour(null)).toBe('-')
   expect(formatPerHour(1200)).toBe('1.2k/h')
-  expect(formatHours(0.5)).toBe('30m')
-  expect(formatHours(3.5)).toBe('3.5h')
-  expect(formatHours(52)).toBe('2d 4h')
-})
-
-test('projectionText reports share of the total or missing data', () => {
-  expect(projectionText(burn(), 50000)).toBe('45k of 50k (90%)')
-  expect(projectionText(burn({ projected_at_reset: null }), 50000)).toBe('not enough samples yet')
-})
-
-test('exhaustionText says whether the balance outlasts the cycle', () => {
-  const now = Date.parse('2026-09-30T00:00:00Z')
-  const soon = burn({ projected_exhaustion_at: '2026-09-30T05:00:00Z', exhausts_before_reset: true, overage_permitted: true })
-  expect(exhaustionText(soon, now)).toBe('in 5h, before reset (overage allowed)')
-  expect(exhaustionText(burn(), now)).toBe('not at this rate')
 })
 
 test('chipLabel shows only for a metered active account', () => {

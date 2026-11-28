@@ -79,14 +79,6 @@ pub fn listing(view: &BlocksView) -> Value {
     json!({"revision": view.revision, "blocks": blocks})
 }
 
-/// Whether a call changes the note, so the runtime takes the note's lock for it.
-pub fn is_write(args: &Value) -> bool {
-    !matches!(
-        args.get("action").and_then(Value::as_str),
-        Some("blocks" | "cards" | "comments")
-    )
-}
-
 /// The revision of the note's file as it is now, for the `note_changed` event and a caller that
 /// wants to know whether it moved.
 pub fn note_revision(vault: &Path, note: &str) -> Option<String> {

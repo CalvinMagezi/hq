@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 import {
-  FIRST_EVENT_TIMEOUT_MS,
   HEALTHY_EVENTS,
   HEALTHY_OPEN_MS,
   MAX_STREAM_RETRIES,
@@ -8,7 +7,6 @@ import {
   createSseParser,
   decideOnEnd,
   failuresAfterDrop,
-  firstEventTimedOut,
   isHealthyConnection,
   parseEndReason,
   reconnectDelay,
@@ -101,10 +99,4 @@ test('a flapping connection reaches the polling fallback', () => {
     delay = reconnectDelay(failures)
   }
   expect(delay).toBeNull()
-})
-
-test('first event timeout', () => {
-  expect(firstEventTimedOut(FIRST_EVENT_TIMEOUT_MS - 1, 0)).toBe(false)
-  expect(firstEventTimedOut(FIRST_EVENT_TIMEOUT_MS, 0)).toBe(true)
-  expect(firstEventTimedOut(FIRST_EVENT_TIMEOUT_MS * 2, 1)).toBe(false)
 })

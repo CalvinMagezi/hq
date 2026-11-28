@@ -100,14 +100,6 @@ impl Format {
             },
         )
     }
-
-    /// Whether the format needs the note to contain tables.
-    pub fn needs_tables(self) -> bool {
-        matches!(
-            self,
-            Format::Csv | Format::Json | Format::Jsonl | Format::Xml | Format::Latex | Format::Xlsx
-        )
-    }
 }
 
 impl std::fmt::Display for Format {
@@ -261,7 +253,15 @@ mod tests {
     #[test]
     fn table_formats_reject_a_note_without_tables() {
         let doc = Document::from_markdown("t", "just prose\n");
-        for f in Format::ALL.iter().filter(|f| f.needs_tables()) {
+        let table_formats = [
+            Format::Csv,
+            Format::Json,
+            Format::Jsonl,
+            Format::Xml,
+            Format::Latex,
+            Format::Xlsx,
+        ];
+        for f in table_formats.iter() {
             let err = export(&doc, *f, &ExportOptions::default()).unwrap_err();
             assert!(err.to_string().contains("no tables"), "{f}: {err}");
         }

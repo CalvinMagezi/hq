@@ -73,17 +73,6 @@ pub fn release_idle(conn: &Connection, idle_minutes: u64) -> Result<Vec<String>>
     Ok(released)
 }
 
-/// How many sessions sit in each registry status, whatever the list limit shows.
-pub fn count_by_status(conn: &Connection) -> Result<Vec<(String, i64)>> {
-    let mut stmt = conn
-        .prepare("SELECT status, COUNT(*) FROM harness_sessions GROUP BY status ORDER BY status")?;
-    let rows = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .filter_map(|r| r.ok())
-        .collect();
-    Ok(rows)
-}
-
 /// Every running session, oldest first, with no limit.
 pub fn list_running(conn: &Connection) -> Result<Vec<HarnessSessionRow>> {
     let mut stmt = conn.prepare(&format!(

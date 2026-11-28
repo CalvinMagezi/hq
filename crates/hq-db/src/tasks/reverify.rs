@@ -5,7 +5,6 @@
 
 use super::*;
 
-pub const REVERIFY_PENDING: &str = "pending";
 pub const REVERIFY_AGREED: &str = "agreed";
 pub const REVERIFY_DISAGREED: &str = "disagreed";
 pub const REVERIFY_FAILED: &str = "failed";

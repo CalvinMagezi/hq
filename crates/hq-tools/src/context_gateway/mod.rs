@@ -27,7 +27,6 @@ pub struct Caps(u8);
 impl Caps {
     pub const NONE: Caps = Caps(0);
     pub const READ: Caps = Caps(1);
-    pub const TASK_COMMENT: Caps = Caps(2);
     pub const TASK_UPDATE: Caps = Caps(4);
     pub const ASK_HQ: Caps = Caps(8);
 

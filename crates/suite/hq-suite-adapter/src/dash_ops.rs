@@ -2,7 +2,7 @@
 //! arguments instead of hand-written block text.
 //!
 //! The block is built, put in the note in memory and evaluated with the same code the apps use to
-//! draw it (`sheets::tile_of`, `sheets::plot_of`) before anything is written. A block that would not
+//! draw it (`sheets::tile_in`, `sheets::plot_of`) before anything is written. A block that would not
 //! draw is refused with the evaluator's own plain sentence, so the note never gains a dead tile.
 
 use anyhow::{Result, bail};

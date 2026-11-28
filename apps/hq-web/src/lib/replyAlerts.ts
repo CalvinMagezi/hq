@@ -20,18 +20,6 @@ export function alertsEnabled() {
   }
 }
 
-/** Asks for permission (it needs a tap) and remembers the choice. Returns whether alerts are on. */
-export async function setAlertsEnabled(on: boolean): Promise<boolean> {
-  if (on && alertsSupported() && Notification.permission === 'default') await Notification.requestPermission()
-  const enabled = on && alertsSupported() && Notification.permission === 'granted'
-  try {
-    localStorage.setItem(PREF_KEY, enabled ? '1' : '0')
-  } catch {
-    // Storage can be blocked; the permission itself still stands.
-  }
-  return enabled
-}
-
 /** Whether a person is looking at the chat right now. */
 export function chatOnScreen(overlayOpen: boolean) {
   if (typeof document === 'undefined' || document.visibilityState !== 'visible') return false

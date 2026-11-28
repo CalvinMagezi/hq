@@ -38,7 +38,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         settings_get,
         settings_save,
         open_main_window,
-        open_in_browser,
         pairing_start,
         pairing_stop,
         pairing_begin,
@@ -129,24 +128,6 @@ fn settings_save(app: App<'_>, settings: Settings) -> Reply<()> {
 #[tauri::command]
 async fn open_main_window(handle: AppHandle, app: App<'_>, path: Option<String>) -> Reply<()> {
     crate::show_main(&handle, &app, path.as_deref().unwrap_or("/")).await
-}
-
-/// Hands an address on the app's own proxy to the system browser, so the consent page can be
-/// signed in and approved there. Any other address is refused.
-#[tauri::command]
-async fn open_in_browser(app: App<'_>, url: String) -> Reply<()> {
-    let origin = app.proxy_origin().await.map_err(shown)?;
-    let target = hq_desktop::window::browser_target(&url, &origin)
-        .ok_or_else(|| "only this app's own address can be opened".to_string())?;
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(target)
-        .status()
-        .map_err(shown)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("the system could not open the address".into())
-    }
 }
 
 #[tauri::command]

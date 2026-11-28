@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use hq_core::config::HqConfig;
 use hq_core::types::{ChatMessage, MessageRole};
-use hq_llm::openrouter::OpenRouterProvider;
+use hq_llm::openai_compat::OpenRouterProvider;
 use hq_llm::provider::ChatRequest;
 use std::io::{self, Write};
 

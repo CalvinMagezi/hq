@@ -512,6 +512,7 @@ impl LlmRouter {
     }
 
     /// Ask `gate` before every provider attempt; a refusal stops that attempt.
+    #[cfg(test)]
     pub fn set_budget_gate(&mut self, gate: crate::budget::SharedGate) {
         self.instruments.set_gate(gate);
     }
@@ -536,10 +537,12 @@ impl LlmRouter {
         self.providers.is_empty()
     }
 
+    #[cfg(test)]
     pub fn provider_count(&self) -> usize {
         self.providers.len()
     }
 
+    #[cfg(test)]
     pub fn route_count(&self) -> usize {
         self.routes.len()
     }

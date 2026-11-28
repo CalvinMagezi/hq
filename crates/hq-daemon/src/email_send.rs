@@ -85,7 +85,6 @@ mod tests {
             vec![ConnectorBinding {
                 name: "mail".into(),
                 kind: "imap_smtp".into(),
-                secret_ref: None,
             }],
         )]);
         let err = check_company("northwind", &config).unwrap_err();
@@ -99,7 +98,6 @@ mod tests {
             vec![ConnectorBinding {
                 name: "gmail".into(),
                 kind: "gws".into(),
-                secret_ref: None,
             }],
         )]);
         check_company("northwind", &config).unwrap();

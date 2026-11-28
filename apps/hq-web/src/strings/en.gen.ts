@@ -1498,7 +1498,6 @@ export const en = {
   note_editor_retry: "Try again",
   note_editor_shortcut: "Ctrl S saves",
   note_action_export: "Export",
-  note_export_menu_label: "Export as…",
   note_export_title: "Export as · {title}",
   note_export_group_document: "Document",
   note_export_group_picture: "Picture",

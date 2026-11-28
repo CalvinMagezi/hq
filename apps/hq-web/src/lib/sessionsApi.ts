@@ -46,13 +46,6 @@ export interface DriverMeta {
 export const needsAttention = (s: WatchedSession) =>
   s.status === 'running' && (s.agent_status === 'blocked' || s.pending_wake !== null)
 
-/** The Watching button's accessible name, since on a phone it shows only an icon and numbers. */
-export function watchingLabel(sessions: WatchedSession[]): string {
-  const noun = sessions.length === 1 ? 'session' : 'sessions'
-  const waiting = sessions.filter(needsAttention).length
-  return waiting > 0 ? `Watching ${sessions.length} ${noun}, ${waiting} need attention` : `Watching ${sessions.length} ${noun}`
-}
-
 const sessionPath = (id: string) => `/api/harness-sessions/${encodeURIComponent(id)}`
 
 export const sessionsApi = {
@@ -173,11 +166,6 @@ const queryString = (filters: SessionFilters) => {
 export function attachCommand(s: Pick<HarnessSession, 'host'>): string {
   const own = s.host === 'local' || s.host === 'native'
   return own ? 'hq host status' : `ssh ${s.host} hq host status`
-}
-
-/** Caveat shown beside the attach command: HQ names hosts, ssh knows addresses, so the name must resolve as an ssh alias. */
-export function attachCaveat(s: Pick<HarnessSession, 'host'>): string | null {
-  return s.host === 'local' || s.host === 'native' ? null : `assumes "${s.host}" is an ssh alias on this machine`
 }
 
 /** The session is blocked at a dialog, so text is refused and keys must answer it. */

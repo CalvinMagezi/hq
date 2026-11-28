@@ -38,26 +38,9 @@ pub fn main_page_allowed(url: &str, origin: &str) -> bool {
 const SRCDOC_FRAME: &str = "about:srcdoc";
 
 /// What the shell lets a window navigate to: a page of the proxy's origin, or a srcdoc frame, which
-/// only a page that is already ours can make. The system browser still gets `browser_target`, which
-/// takes the proxy's origin alone.
+/// only a page that is already ours can make.
 pub fn navigation_allowed(url: &str, origin: &str) -> bool {
     url == SRCDOC_FRAME || main_page_allowed(url, origin)
-}
-
-/// The address to hand to the system browser, or `None`. It must be on the proxy's origin, hold
-/// nothing a second parser could read differently (a backslash is a slash to one and part of the
-/// user name to another), and goes out in the parser's own spelling.
-pub fn browser_target(url: &str, origin: &str) -> Option<String> {
-    if url
-        .chars()
-        .any(|c| c == '\\' || c.is_control() || c.is_whitespace())
-    {
-        return None;
-    }
-    if !main_page_allowed(url, origin) {
-        return None;
-    }
-    Url::parse(url).ok().map(String::from)
 }
 
 /// The sign-in link the system browser may open for one helper: https, no user name, no control
@@ -135,14 +118,13 @@ mod tests {
     }
 
     #[test]
-    fn a_srcdoc_frame_may_load_but_is_never_handed_to_the_browser() {
+    fn a_srcdoc_frame_may_load_but_is_not_a_proxy_page() {
         assert!(navigation_allowed("about:srcdoc", ORIGIN));
         assert!(navigation_allowed("http://127.0.0.1:47474/chat", ORIGIN));
         assert!(!navigation_allowed("about:blank", ORIGIN));
         assert!(!navigation_allowed("about:srcdoc?x=1", ORIGIN));
         assert!(!navigation_allowed("https://example.com/", ORIGIN));
         assert!(!main_page_allowed("about:srcdoc", ORIGIN));
-        assert!(browser_target("about:srcdoc", ORIGIN).is_none());
     }
 
     #[test]
@@ -160,23 +142,6 @@ mod tests {
             "not a url",
         ] {
             assert!(!app_page_allowed(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn only_a_plain_address_on_the_proxy_is_handed_to_the_browser() {
-        assert_eq!(
-            browser_target("http://127.0.0.1:47474/#code=ABCD", ORIGIN).as_deref(),
-            Some("http://127.0.0.1:47474/#code=ABCD")
-        );
-        for bad in [
-            "http://127.0.0.1:47474\\@evil.example/",
-            "http://127.0.0.1:47474/ x",
-            "http://127.0.0.1:47474/\nx",
-            "http://evil.example/",
-            "file:///etc/passwd",
-        ] {
-            assert_eq!(browser_target(bad, ORIGIN), None, "{bad:?}");
         }
     }
 

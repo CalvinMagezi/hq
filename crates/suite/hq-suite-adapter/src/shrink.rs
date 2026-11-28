@@ -246,11 +246,6 @@ pub fn recover(vault: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Used by tests and by callers that need the plain refusal text.
-pub fn refusal_text(r: &Refusal) -> String {
-    explain(r)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -318,7 +313,7 @@ mod tests {
             Refusal::AlreadyShrunk,
             Refusal::Unreadable,
         ] {
-            let t = refusal_text(&r);
+            let t = explain(&r);
             assert!(t.ends_with('.') && !t.contains('\u{2014}'), "{t}");
         }
     }

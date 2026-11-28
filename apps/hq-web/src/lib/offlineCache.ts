@@ -70,17 +70,6 @@ export function markSynced() {
   }
 }
 
-export function lastSyncedAt(): number | null {
-  const id = currentHqId()
-  if (!id) return null
-  try {
-    const raw = localStorage.getItem(keyFor(LAST_SYNC_KEY, id))
-    return raw ? Number(raw) : null
-  } catch {
-    return null
-  }
-}
-
 /** Unkeyed copies from before the stores were named by HQ id: whose they were is unknown, so they go. */
 const LEGACY_LOCAL_KEYS = ['hq.chat.drafts', LAST_SYNC_KEY]
 

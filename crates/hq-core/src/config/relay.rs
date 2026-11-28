@@ -9,15 +9,6 @@ pub enum TelegramUserRole {
     Owner,
 }
 
-/// Which surface HQ proactively reaches out on (digest composer + urgent lane).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum PrimarySurface {
-    #[default]
-    Telegram,
-    Discord,
-}
-
 /// Named Telegram participant with display name and role.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TelegramUserEntry {
@@ -83,9 +74,6 @@ pub struct RelayConfig {
     /// Named Telegram users (owner + guests). Preferred over bare allowlist IDs.
     #[serde(default)]
     pub telegram_users: Vec<TelegramUserEntry>,
-    /// Surface HQ proactively reaches out on (digest + urgent lane). Default Telegram.
-    #[serde(default)]
-    pub primary_surface: PrimarySurface,
 
     /// Seconds a relay turn may run before it detaches into a background
     /// task and the chat receives an async result. Default 270 (legacy behavior).
@@ -181,7 +169,6 @@ impl Default for RelayConfig {
             telegram_authorized_chat_id: None,
             telegram_allowed_chat_ids: Vec::new(),
             telegram_users: Vec::new(),
-            primary_surface: PrimarySurface::default(),
             turn_ack_timeout_secs: default_turn_ack_timeout_secs(),
             background_turn_max_days: default_background_turn_max_days(),
             background_progress_secs: None,

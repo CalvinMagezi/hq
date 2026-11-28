@@ -272,9 +272,6 @@ fn an_unknown_action_lists_the_known_ones_and_blocks_and_cards_never_write() {
         e.contains("unknown action") && e.contains("add_rows") && e.contains("set_card_style"),
         "{e}"
     );
-    assert!(!is_write(&json!({"action": "blocks"})));
-    assert!(!is_write(&json!({"action": "cards"})));
-    assert!(is_write(&json!({"action": "add_card"})));
     let e = agent(&d, json!({"action": "delete_block"}))
         .unwrap_err()
         .to_string();

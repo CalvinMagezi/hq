@@ -193,6 +193,7 @@ pub fn latest_checkpoint(conn: &Connection, task_ref: &str) -> Result<Option<Tas
 }
 
 /// A task's checkpoints, newest first.
+#[cfg(test)]
 pub fn list_checkpoints(
     conn: &Connection,
     task_ref: &str,

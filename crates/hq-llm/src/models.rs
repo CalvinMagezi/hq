@@ -164,6 +164,7 @@ pub fn context_window(model_id: &str) -> u32 {
 }
 
 /// Calculate the cost of an LLM call based on the model ID and token counts.
+#[cfg(test)]
 pub fn calculate_cost(model_id: &str, input_tokens: u32, output_tokens: u32) -> f64 {
     calculate_cost_with_cache(model_id, input_tokens, output_tokens, 0, 0)
 }

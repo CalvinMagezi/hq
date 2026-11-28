@@ -103,22 +103,6 @@ suspend fun HqClient.revokeSandboxGrant(id: String): String =
         JSONObject(text).optString("revoked", id)
     }
 
-/** Lists configured access profiles from agent_host.grants.profiles. */
-suspend fun HqClient.sandboxGrantProfiles(): List<SandboxGrantProfile> =
-    send(authed("/api/sandbox-grants/profiles").build()) { text ->
-        JSONObject(text).optJSONArray("profiles").objects().map(::parseSandboxGrantProfile)
-    }
-
-/** Binds a session or task to a configured access profile, or 'none' to clear it. */
-suspend fun HqClient.bindSandboxProfile(scope: String, id: String, name: String): String =
-    send(
-        authed("/api/sandbox-grants/profile")
-            .post(json(JSONObject().put("scope", scope).put("id", id).put("name", name)))
-            .build(),
-    ) { text ->
-        JSONObject(text).optString("bound", name)
-    }
-
 private fun parseSandboxGrant(o: JSONObject): SandboxGrant = SandboxGrant(
     id = o.getString("id"),
     sessionId = o.optString("session_id", ""),

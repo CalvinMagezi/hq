@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use axum::{Json, extract::State, response::IntoResponse};
-use hq_agent::usage_forecast::forecast_report;
 use hq_core::config::HqConfig;
+use hq_tools::usage_forecast::forecast_report;
 
 use crate::WsState;
 use crate::error::ApiError;

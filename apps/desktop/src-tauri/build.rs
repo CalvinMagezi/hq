@@ -13,7 +13,6 @@ const COMMANDS: &[&str] = &[
     "settings_get",
     "settings_save",
     "open_main_window",
-    "open_in_browser",
     "pairing_start",
     "pairing_stop",
     "pairing_begin",

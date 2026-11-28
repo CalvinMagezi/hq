@@ -25,7 +25,6 @@ pub mod origin {
     pub const TRIAGE: &str = "triage";
     pub const IMAGEGEN: &str = "imagegen";
     pub const SUPERVISOR: &str = "supervisor";
-    pub const SETUP: &str = "setup";
     pub const CLI: &str = "cli";
     /// A call nobody scoped. Should stay at zero; `unscoped_calls()` counts it.
     pub const UNKNOWN: &str = "unknown";

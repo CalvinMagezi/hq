@@ -68,15 +68,6 @@ export function lineFor(state: OutboxLineState, inHub: boolean): string {
   return t(`outbox_line_${state}${inHub ? '_window' : ''}` as const)
 }
 
-/** Rule 14: on a shared computer nothing waits. */
-export function outboxEnabled(shared: boolean): boolean {
-  return !shared
-}
-
-export function sharedSendLine(): string {
-  return t('outbox_shared_send')
-}
-
 export function createOutbox(store: OutboxStore, now: () => number = Date.now) {
   // Every change reads, edits and writes the whole list, so changes run one at a time: a message
   // added while the drain is sending must never be written over by the drain's older copy.

@@ -29,7 +29,6 @@ bun run build        # dist/client: point hq at it with web_static_dir, or copy 
 | @tanstack/react-query | Data fetching |
 | @tanstack/react-router | File-based routing |
 | zustand | State management |
-| framer-motion | Animations |
 | shiki | Code syntax highlighting |
 | recharts | Charts and graphs |
 | marked | Markdown rendering |

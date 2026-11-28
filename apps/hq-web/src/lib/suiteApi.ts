@@ -87,19 +87,6 @@ export interface SuiteEditResult {
   [field: string]: unknown
 }
 
-/** A deck's card as `GET /api/suite/cards` lists it. Quote `hash` back with any card edit. */
-export interface SuiteCard {
-  index: number
-  title: string
-  hash: string
-  blocks: number
-  layout: string
-  transition: string | null
-  background: string | null
-  color: string | null
-  notes: string[]
-}
-
 const snake = (key: string) => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`)
 
 /**
@@ -122,17 +109,13 @@ const edit =
     suiteEdit(path, name, args as Record<string, unknown>, dryRun)
 
 /** Sheet: `sheet` is the sheet block's number from 0; `hash` is that block's hash from the blocks list. */
-export const sheetSetCells = edit<{ sheet?: number; row: number; col: number; values: Cells; expected: Cells }>('set_cells')
 export const sheetAddRows = edit<{ sheet?: number; hash: string; rows: Cells; at?: number }>('add_rows')
 export const sheetDeleteRows = edit<{ sheet?: number; hash: string; row: number; count?: number; expected?: Cells }>('delete_rows')
 export const sheetAddColumn = edit<{ sheet?: number; hash: string; name: string; type?: string; default?: string; at?: number }>('add_column')
 export const sheetDeleteColumn = edit<{ sheet?: number; hash: string; col: number; expected?: string }>('delete_column')
 export const sheetSetColumnType = edit<{ sheet?: number; hash: string; col: number; type: string }>('set_column_type')
-export const sheetAdd = edit<{ name: string; columns: string[]; types?: string[]; rows?: Cells; afterIndex?: number; hash?: string }>('add_sheet')
 
-/** Slides: a card is named by its number and the hash `fetchSuiteCards` lists. */
-export const fetchSuiteCards = (path: string) =>
-  hqJson<{ revision: string; title: string; cards: SuiteCard[] }>(`/api/suite/cards?path=${encodeURIComponent(path)}`)
+/** Slides: a card is named by its number and its hash. */
 export const cardAdd = edit<{ title: string; markdown?: string; afterCard?: number; hash?: string }>('add_card')
 export const cardReplace = edit<{ card: number; hash: string; title?: string; markdown: string }>('replace_card')
 export const cardMove = edit<{ card: number; hash: string; to: number }>('move_card')

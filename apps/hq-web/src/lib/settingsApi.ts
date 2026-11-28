@@ -75,12 +75,3 @@ export async function fetchSettings(): Promise<HqSettings> {
   return normalizeSettings(await hqJson('/api/settings'))
 }
 
-const SECS_PER_MINUTE = 60
-const SECS_PER_HOUR = 3600
-
-/** Compact duration for a setting expressed in seconds. */
-export function formatSeconds(secs: number): string {
-  if (secs >= SECS_PER_HOUR && secs % SECS_PER_HOUR === 0) return `${secs / SECS_PER_HOUR} h`
-  if (secs >= SECS_PER_MINUTE && secs % SECS_PER_MINUTE === 0) return `${secs / SECS_PER_MINUTE} min`
-  return `${secs} s`
-}

@@ -19,11 +19,7 @@ use crate::registry::HqTool;
 use crate::util::arg_str;
 use hq_core::config::TeamsConfig;
 
-// Session access and team limits live in `session_policy`, below `harness_session`, so the session
-// tools need not reach up into this module. Re-exported so `a2a::check_session_access` and the
-// others keep resolving.
-pub(crate) use crate::session_policy::DELEGATION_LOCK;
-pub use crate::session_policy::{RATE_WINDOW_MINUTES, check_session_access, check_tree_limits};
+use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_limits};
 
 /// Longest message body, in characters.
 pub const MAX_MESSAGE_CHARS: usize = 8000;

@@ -29,3 +29,6 @@ serde_yaml = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 tokio-stream = { workspace = true }
 tempfile = "3"
+
+[package.metadata.cargo-machete]
+ignored = ["tokenizers"]

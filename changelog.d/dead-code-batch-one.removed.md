@@ -1,0 +1,1 @@
+**Unused code is gone.** HQ no longer reads the `relay.primary_surface` and `secret_ref` config keys, which nothing used (old config files still load), `hq memory` no longer prints a "last dream cycle" line, and the desktop app's unused open-in-browser command was removed along with unused functions, components and libraries.

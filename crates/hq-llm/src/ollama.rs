@@ -3,7 +3,7 @@ use async_trait::async_trait;
 use std::pin::Pin;
 use tokio_stream::Stream;
 
-use crate::openrouter::{build_request, parse_assistant_message};
+use crate::openai_compat::{build_request, parse_assistant_message};
 use crate::prompted_tools;
 use crate::provider::{ChatRequest, ChatResponse, LlmProvider, StreamChunk};
 

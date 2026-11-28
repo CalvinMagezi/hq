@@ -1,7 +1,6 @@
 // Suite edits made while HQ cannot be reached wait in the outbox and are sent when it is back, against the
 // hash the page had when the first of them was made. If the note moved on in between, nothing is written:
 // the person's version is kept as a conflict they can see and copy out, never silently lost or overwritten.
-import { t } from '~/strings'
 import { newClientId, type Outbox, type OutboxEntry } from './outbox'
 import type { SaveResult } from './vaultApi'
 
@@ -78,9 +77,6 @@ export async function suiteConflicts(outbox: Outbox, hqId: string): Promise<{ cl
 export async function waitingCount(outbox: Outbox, hqId: string, path?: string): Promise<number> {
   return (await outbox.list(hqId)).filter((e) => isPending(e) && (path === undefined || (e.payload as PendingNote).path === path)).length
 }
-
-/** The sentence for a note whose offline edit was not applied. */
-export const conflictLine = (path: string) => t('suite_offline_conflict', { name: path.split('/').pop()?.replace(/\.md$/, '') ?? path })
 
 /** A save that reached HQ makes older waiting copies of the same note stale: forget them. */
 export async function dropWaiting(outbox: Outbox, hqId: string, path: string): Promise<void> {

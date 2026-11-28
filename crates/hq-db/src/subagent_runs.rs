@@ -23,7 +23,6 @@ pub const ACCEPT_PARTIAL: &str = "partial";
 pub const ACCEPT_BLOCKED: &str = "blocked";
 
 pub const EVENT_PENDING: &str = "pending";
-pub const EVENT_CLAIMED: &str = "claimed";
 pub const EVENT_DELIVERED: &str = "delivered";
 pub const EVENT_FAILED: &str = "failed";
 pub const EVENT_SUPPRESSED: &str = "suppressed";

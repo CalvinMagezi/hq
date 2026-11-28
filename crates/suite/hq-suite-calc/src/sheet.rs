@@ -89,6 +89,7 @@ impl Sheet {
     }
 
     /// A table as a sheet: the first row is row 1, the first column is A.
+    #[cfg(test)]
     pub fn from_table(rows: &[Vec<String>]) -> Sheet {
         let mut s = Sheet::new();
         for (r, row) in rows.iter().enumerate() {

@@ -1,4 +1,4 @@
-//! Legacy compatibility helpers retained after `SpawnSubagentTool` removal.
+//! Role-to-model and prompt-building helpers.
 //!
 //! The unified [`AgentService`](crate::agents::AgentService) still reuses these
 //! role-to-model and prompt-building helpers for in-process child sessions.

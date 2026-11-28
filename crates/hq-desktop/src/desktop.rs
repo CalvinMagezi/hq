@@ -850,11 +850,8 @@ impl Desktop {
     /// on HQ's port while HQ is not running. Otherwise the window opens without it and the person
     /// signs in there. A paired hub has its own token, so the person signs in to it once in the
     /// window.
-    pub async fn main_window_url(&self) -> Result<String> {
-        self.main_window_url_at("/").await
-    }
-
-    /// The main window's address at one page of HQ's web app (see `window::main_path_allowed`).
+    ///
+    /// The address is at one page of HQ's web app (see `window::main_path_allowed`).
     /// A page that is not allowed is refused before the proxy starts.
     pub async fn main_window_url_at(&self, path: &str) -> Result<String> {
         let Some(path) = window::main_path_allowed(path) else {
@@ -1104,7 +1101,7 @@ mod tests {
             .expect("ForwardNotOurs");
         assert_eq!(refused.listen, listen);
         assert!(desktop.proxy.lock().await.is_none(), "no proxy was started");
-        assert!(desktop.main_window_url().await.is_err());
+        assert!(desktop.main_window_url_at("/").await.is_err());
         assert!(held.accept().is_err(), "nothing reached the other program");
     }
 
@@ -1207,7 +1204,7 @@ mod tests {
             let mut settings = desktop.settings();
             settings.proxy_port = crate::host::tests_support_unused_port();
             desktop.save_settings(settings).unwrap();
-            let url = desktop.main_window_url().await.unwrap();
+            let url = desktop.main_window_url_at("/").await.unwrap();
             assert_eq!(url.contains("#token="), signed_in, "{url}");
             assert_eq!(url.contains(token), signed_in, "{url}");
         }

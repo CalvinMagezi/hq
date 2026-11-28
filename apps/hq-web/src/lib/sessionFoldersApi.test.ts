@@ -3,7 +3,6 @@ import { clockTime } from './connectorApi'
 import {
   SESSION_FOLDERS_QUERY_KEY,
   formatApprovedText,
-  revokeConfirmMessage,
 } from './sessionFoldersApi'
 
 test('query key is session-folders', () => {
@@ -19,10 +18,4 @@ test('an approval older than today is a date, never a bare clock time', () => {
   expect(formatApprovedText(secs(twelveDays), 'claude', NOW)).toBe(`approved ${date} for Claude`)
   expect(formatApprovedText(secs(NOW - 86_400_000), 'codex', NOW)).toBe('approved yesterday for Codex')
   expect(formatApprovedText(secs(twelveDays), 'claude', NOW)).not.toContain(clockTime(secs(twelveDays)))
-})
-
-test('revokeConfirmMessage formats confirmation prompt', () => {
-  expect(revokeConfirmMessage('/work/repo', 'laptop')).toBe(
-    'Stop allowing helpers in /work/repo on laptop?',
-  )
 })

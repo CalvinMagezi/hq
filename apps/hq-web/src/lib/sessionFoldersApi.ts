@@ -28,8 +28,3 @@ export const revokeSessionFolder = (id: number) =>
 export function formatApprovedText(approvedAt: number, requestedBy: string, nowMs: number = Date.now()): string {
   return t('approved_when', { when: dateByAge(unixToMs(approvedAt), nowMs), name: agentName(requestedBy) })
 }
-
-/** Confirmation prompt before revoking access to a folder. */
-export function revokeConfirmMessage(path: string, host: string): string {
-  return `Stop allowing helpers in ${path} on ${host}?`
-}

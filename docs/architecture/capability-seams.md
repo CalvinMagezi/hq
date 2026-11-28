@@ -432,7 +432,7 @@ sub-agents / missions" section of this doc.
 | Registry / lib | `registry.rs`, `lib.rs` | a | `HqTool` is the contract; `ToolRegistry` is a pure catalog, no backend branching. |
 | Browser | `browser/*` | a | Tools are thin consumers over `SessionManager`/`ExtBridge`/CDP; backend work delegated to `hq-browser`. |
 | Novel pipeline | `novel/*` | **b → declined** | Misdiagnosed: `LlmProvider` already exists as a trait upstream (`hq_llm`); the cloud branch is an honestly-stubbed incomplete feature, not a missing seam. One pure unit (`budget.rs`) pinned; see below. |
-| GWS / webmail / Trello / remote MCP | `gws.rs`, `webmail.rs`, `trello.rs`, `remote_mcp.rs` | c | Intentionally single-integration seams — the direct HTTP/bridge I/O is the product. |
+| GWS / remote MCP | `gws.rs`, `remote_mcp.rs` | c | Intentionally single-integration seams — the direct HTTP/bridge I/O is the product. |
 | Financial / research / web | `financial.rs`, `research.rs`, `web.rs` | c | Domain-specific fetch/analysis; a provider split would be speculative. |
 | Imagegen / TTS / audio | `imagegen.rs`, `tts.rs`, `audio.rs` | c | Single-service/pipeline capabilities by design. |
 | Drawit / canvas / stitch / convert | `drawit.rs`, `canvas.rs`, `stitch.rs`, `convert.rs` | c | Orchestration/format-conversion tools, no meaningful provider seam. |

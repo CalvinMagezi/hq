@@ -21,7 +21,7 @@ cargo fmt                          # format
 
 ### Build Artifact Hygiene
 
-The debug profile accumulates stale binaries Cargo never cleans. With 17 crates and heavy deps, `target/debug/` can reach 100 GB+ in weeks.
+The debug profile accumulates stale binaries Cargo never cleans. With 41 crates and heavy deps, `target/debug/` can reach 100 GB+ in weeks.
 
 - On macOS, an optional weekly launchd job (`com.agent-hq.cargo-gc`) runs `scripts/cargo-gc.sh` at 4am Sunday.
 - Prefer `cargo test -p <crate>` over bare `cargo test` (avoids compiling all test binaries).

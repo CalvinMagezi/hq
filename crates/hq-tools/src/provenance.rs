@@ -251,20 +251,6 @@ pub async fn record_tool_write(
     let _ = tokio::task::spawn_blocking(move || recorder.after_write(&rel, &args)).await;
 }
 
-/// Keep, off the async thread, the text the tool call whose arguments are `args` is about to
-/// replace. Call it before the write. Does nothing when there is no database.
-pub async fn keep_before_tool_write(
-    db: Option<&Arc<Database>>,
-    vault_path: &Path,
-    rel: &str,
-    args: &Value,
-) {
-    let Some(db) = db else { return };
-    let recorder = Recorder::new(db.clone(), vault_path.to_path_buf());
-    let (rel, args) = (rel.to_string(), args.clone());
-    let _ = tokio::task::spawn_blocking(move || recorder.before_write(&rel, &args)).await;
-}
-
 /// Run `write` under the per-note lock, keeping any earlier text beforehand, discarding the
 /// kept row if `write` fails, and recording provenance on success.
 ///
