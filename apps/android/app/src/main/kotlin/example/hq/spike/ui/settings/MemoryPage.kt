@@ -1,12 +1,17 @@
 package example.hq.spike.ui.settings
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -20,6 +25,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -32,8 +39,10 @@ import example.hq.spike.ui.shell.ConfirmCopy
 import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.net.URLEncoder
 
 /** One remembered note, as `/api/memory` lists it. */
 internal data class MemoryNote(
@@ -53,6 +62,24 @@ internal data class MemoryList(val notes: List<MemoryNote>, val counts: MemoryCo
 /** What the page knows how to read from HQ's answer. Anything missing reads as empty rather than failing. */
 internal object MemoryFacts {
     const val PAGE_SIZE = 50
+
+    /** The longest a note may be; HQ refuses more. */
+    const val MAX_NOTE_CHARS = 1000
+
+    /** How long to wait after the last key before asking HQ, so typing does not ask for every letter. */
+    const val SEARCH_DELAY_MS = 300L
+
+    /** The address for the list: everything newest first, or the notes that match what was typed. */
+    fun listPath(query: String): String {
+        val q = query.trim()
+        return "/api/memory?limit=$PAGE_SIZE" + if (q.isEmpty()) "" else "&q=" + URLEncoder.encode(q, "UTF-8")
+    }
+
+    /** Whether an edit can be saved: it says something, it is not too long, and it is not what the note already said. */
+    fun canSave(draft: String, original: String): Boolean {
+        val d = draft.trim()
+        return d.isNotEmpty() && d.length <= MAX_NOTE_CHARS && d != original.trim()
+    }
 
     fun parse(o: JSONObject): MemoryList {
         val arr = o.optJSONArray("items")
@@ -105,8 +132,8 @@ private sealed interface MemRead {
 }
 
 /**
- * What HQ remembers: the notes it saved from the owner's chats, newest first, each with Pin, Keep and Forget. Editing and searching
- * are on the web page and in `hq memory`; the phone shows and corrects what it can without a keyboard.
+ * What HQ remembers: the notes it saved from the owner's chats, newest first, with a search box and, on each note, Edit, Pin, Keep
+ * and Forget. An edit makes the note the owner's own, as on the web page.
  */
 @Composable
 internal fun MemoryPage() {
@@ -120,10 +147,13 @@ internal fun MemoryPage() {
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var forgotten by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var editId by rememberSaveable { mutableStateOf(-1L) }
+    var draft by rememberSaveable { mutableStateOf("") }
 
     suspend fun load() {
         read = try {
-            MemRead.Got(MemoryFacts.parse(client.json("/api/memory?limit=${MemoryFacts.PAGE_SIZE}")))
+            MemRead.Got(MemoryFacts.parse(client.json(MemoryFacts.listPath(query))))
         } catch (e: HqUnavailable) {
             MemRead.Failed
         }
@@ -134,7 +164,11 @@ internal fun MemoryPage() {
             null
         }
     }
-    LaunchedEffect(Unit) { load() }
+    // Typing asks again once the keys stop; a new letter cancels the wait for the last one.
+    LaunchedEffect(query) {
+        if (query.isNotBlank()) delay(MemoryFacts.SEARCH_DELAY_MS)
+        load()
+    }
 
     fun change(call: suspend () -> Unit) {
         scope.launch {
@@ -185,14 +219,19 @@ internal fun MemoryPage() {
                     Text(stringResource(R.string.memory_still_chat), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp))
                     Text(stringResource(R.string.memory_still_backups), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp))
                 }
+                SearchBox(query) { query = it }
                 if (r.list.notes.isEmpty()) {
-                    Text(stringResource(R.string.memory_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
+                    Text(stringResource(if (query.isBlank()) R.string.memory_empty else R.string.memory_empty_filter), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
                 } else {
                     Group {
                         r.list.notes.forEachIndexed { i, note ->
                             if (i > 0) Divider()
                             NoteRow(note, open = openId == note.id, busy = busy,
+                                editing = editId == note.id, draft = draft, onDraft = { draft = it },
                                 onOpen = { openId = if (openId == note.id) -1L else note.id },
+                                onEdit = { draft = note.summary; editId = note.id },
+                                onCancelEdit = { editId = -1L },
+                                onSave = { change { client.postJson("/api/memory/${note.id}/edit", JSONObject().put("summary", draft.trim())); editId = -1L } },
                                 onPin = { change { client.postJson("/api/memory/${note.id}/pin", JSONObject().put("pinned", !note.pinned)) } },
                                 onStanding = { change { client.postJson("/api/memory/${note.id}/standing", JSONObject().put("standing", MemoryFacts.standing(note).second)) } },
                                 onForget = { confirmId = note.id })
@@ -260,7 +299,13 @@ private fun NoteRow(
     note: MemoryNote,
     open: Boolean,
     busy: Boolean,
+    editing: Boolean,
+    draft: String,
+    onDraft: (String) -> Unit,
     onOpen: () -> Unit,
+    onEdit: () -> Unit,
+    onCancelEdit: () -> Unit,
+    onSave: () -> Unit,
     onPin: () -> Unit,
     onStanding: () -> Unit,
     onForget: () -> Unit,
@@ -278,15 +323,43 @@ private fun NoteRow(
         Text(note.summary, style = HqType.BodyBold, color = Mts.Ink)
         Text(meta, style = HqType.BodySm, color = Mts.InkMuted)
         MemoryFacts.hintFor(note)?.let { Text(stringResource(it), style = HqType.BodySm, color = Mts.InkMuted) }
-        if (open) {
+        if (open && editing) {
+            val shape = RoundedCornerShape(12.dp)
+            Text(stringResource(R.string.memory_edit_label), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(top = 8.dp))
+            BasicTextField(
+                value = draft, onValueChange = onDraft, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).clip(shape).background(Mts.Surface000).border(2.dp, Mts.BrandBlue, shape).padding(horizontal = 16.dp, vertical = 12.dp),
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Action(stringResource(if (busy) R.string.memory_saving else R.string.memory_save), !busy && MemoryFacts.canSave(draft, note.summary), onSave)
+                Action(stringResource(R.string.memory_cancel), !busy, onCancelEdit)
+            }
+        } else if (open) {
             val standing = stringResource(MemoryFacts.standing(note).first)
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Action(stringResource(R.string.memory_edit), !busy, onEdit)
                 Action(stringResource(if (note.pinned) R.string.memory_unpin else R.string.memory_pin), !busy, onPin)
                 Action(standing, !busy, onStanding)
                 Action(stringResource(R.string.memory_forget), !busy, onForget)
             }
         }
     }
+}
+
+@Composable
+private fun SearchBox(query: String, onQuery: (String) -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    BasicTextField(
+        value = query, onValueChange = onQuery, singleLine = true,
+        textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp).heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 12.dp),
+        decorationBox = { inner ->
+            Box {
+                if (query.isEmpty()) Text(stringResource(R.string.memory_search_placeholder), style = HqType.Body, color = Mts.InkMuted)
+                inner()
+            }
+        },
+    )
 }
 
 @Composable
