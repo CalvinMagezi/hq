@@ -69,7 +69,7 @@ it, and for each note:
   it, its lines in `MEMORY.md`, its place on concept pages, and its line in the archive. HQ keeps
   only a fingerprint of the sentence so it is not learned again from the next chat.
 
-The Android page lists the newest 50 notes and offers Pin, Keep, Out of date and Forget; editing and searching are on the web page and in the terminal. The same is in the terminal: `hq memory list|search|view|edit|pin|unpin|keep|outdated|forget|export`.
+The Android page lists the newest 50 notes, has a search box, and offers Edit, Pin, Keep, Out of date and Forget. The same is in the terminal: `hq memory list|search|view|edit|pin|unpin|keep|outdated|forget|export`.
 
 ### Pause saving
 

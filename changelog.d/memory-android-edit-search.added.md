@@ -1,0 +1,1 @@
+**Search and edit what HQ remembers on your phone.** The Android notes page now has a search box and an Edit button on each note. Saving an edit makes the note yours, as on the web page. Until now both were only on the web and in the terminal.

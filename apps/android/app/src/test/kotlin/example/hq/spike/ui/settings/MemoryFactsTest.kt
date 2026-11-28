@@ -52,4 +52,19 @@ class MemoryFactsTest {
         assertEquals(R.string.memory_hint_review, MemoryFacts.hintFor(live.copy(status = "review")))
         assertEquals(R.string.memory_hint_archived, MemoryFacts.hintFor(live.copy(status = "archived")))
     }
+
+    @Test fun theListAddressCarriesTheSearchOnlyWhenSomethingWasTyped() {
+        assertEquals("/api/memory?limit=50", MemoryFacts.listPath(""))
+        assertEquals("/api/memory?limit=50", MemoryFacts.listPath("   "))
+        assertEquals("/api/memory?limit=50&q=feed+truck", MemoryFacts.listPath(" feed truck "))
+        assertEquals("/api/memory?limit=50&q=a%26b%3Dc", MemoryFacts.listPath("a&b=c"))
+    }
+
+    @Test fun anEditIsSavedOnlyWhenItSaysSomethingNewAndFits() {
+        assertTrue(MemoryFacts.canSave("Feed truck comes on Fridays", "Feed truck comes on Thursdays"))
+        assertFalse(MemoryFacts.canSave("   ", "Feed truck comes on Thursdays"))
+        assertFalse(MemoryFacts.canSave(" Feed truck comes on Thursdays ", "Feed truck comes on Thursdays"))
+        assertFalse(MemoryFacts.canSave("x".repeat(MemoryFacts.MAX_NOTE_CHARS + 1), "old"))
+        assertTrue(MemoryFacts.canSave("x".repeat(MemoryFacts.MAX_NOTE_CHARS), "old"))
+    }
 }
