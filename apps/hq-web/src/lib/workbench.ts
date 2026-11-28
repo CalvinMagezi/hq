@@ -119,11 +119,6 @@ export const needsYouCount = (sessions: HarnessSession[]) => sessions.filter((s)
 /** Helpers running that do not need the owner: the status line's "· 2 working". */
 export const workingCount = (sessions: HarnessSession[]) => sessions.filter((s) => isRunning(s) && !needsYou(s) && s.agent_status === 'working').length
 
-/** Past sessions that "Archive all" would hide: not running and not archived already. */
-export const archivable = (sessions: HarnessSession[]) => sessions.filter((s) => !isRunning(s) && !s.archived)
-
-export const needsYouAria = (count: number) => `${count} ${count === 1 ? 'agent needs' : 'agents need'} you`
-
 /** How often to re-read the terminal: fast while the agent is moving or blocked, slower once it is ready. */
 export function screenPollMs(s: Pick<HarnessSession, 'status' | 'agent_status'>): number {
   const busy = s.status === 'running' && (s.agent_status === 'working' || s.agent_status === 'blocked')

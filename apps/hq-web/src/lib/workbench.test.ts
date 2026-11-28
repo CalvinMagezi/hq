@@ -6,7 +6,6 @@ import {
   agentName,
   harnessesIn,
   answerHeld,
-  archivable,
   classifyBlocked,
   computerName,
   computerUnavailableReason,
@@ -114,12 +113,11 @@ test('working agents are ordered by project folder', () => {
   expect(groupSessions([a, b], false).working.map((s) => s.id)).toEqual(['b', 'a'])
 })
 
-test('past agents hide archived ones unless asked, and archive-all skips archived', () => {
+test('past agents hide archived ones unless asked', () => {
   const stopped = session({ id: 'stopped', status: 'stopped', agent_status: null })
   const old = session({ id: 'old', status: 'exited', agent_status: null, archived: true })
   expect(groupSessions([stopped, old], false).past.map((s) => s.id)).toEqual(['stopped'])
   expect(groupSessions([stopped, old], true).past.map((s) => s.id).sort()).toEqual(['old', 'stopped'])
-  expect(archivable([stopped, old, session({})]).map((s) => s.id)).toEqual(['stopped'])
 })
 
 test('the poll interval is short while working or blocked and longer in every other state', () => {

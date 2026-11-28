@@ -178,8 +178,5 @@ export function minutesLeft(startedMs: number, nowMs: number, limitSecs = 600): 
   return `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`
 }
 
-// A line the person can copy to answer a question in the Try it folder.
-export const askedCommand = (dir: string, program: string): string => t('hd_try_asked_cmd', { dir, program })
-
 export const shortHome = (path: string, home: string): string =>
   home && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path

@@ -22,8 +22,6 @@ hq-desktop = { path = "../../../crates/hq-desktop" }
 hq-core = { path = "../../../crates/hq-core" }
 tauri = { version = "=2.12.4", default-features = false, features = ["wry", "compression"] }
 tokio = { version = "1", features = ["time", "sync"] }
-serde = { version = "1", features = ["derive"] }
-tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # The open panel for choosing the hq program and the one system notice. Pinned to the versions

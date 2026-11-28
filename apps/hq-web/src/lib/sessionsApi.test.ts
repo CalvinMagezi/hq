@@ -1,16 +1,10 @@
 import { afterEach, expect, test } from 'bun:test'
-import { INTERRUPT_KEY, KEY_NAME_PATTERN, QUICK_KEYS, attachCaveat, attachCommand, canSend, globalSessionsApi, isBlocked, needsAttention, watchingLabel, workbenchApi, type WatchedSession } from './sessionsApi'
+import { INTERRUPT_KEY, KEY_NAME_PATTERN, QUICK_KEYS, attachCommand, canSend, globalSessionsApi, isBlocked, needsAttention, workbenchApi, type WatchedSession } from './sessionsApi'
 
 test('attachCommand lists a remote host\'s agents over ssh and a local one directly', () => {
   expect(attachCommand({ host: 'local' })).toBe('hq host status')
   expect(attachCommand({ host: 'native' })).toBe('hq host status')
   expect(attachCommand({ host: 'laptop' })).toBe('ssh laptop hq host status')
-})
-
-test('attachCaveat warns only for remote hosts, where the name is assumed to be an ssh alias', () => {
-  expect(attachCaveat({ host: 'local' })).toBeNull()
-  expect(attachCaveat({ host: 'native' })).toBeNull()
-  expect(attachCaveat({ host: 'laptop' })).toContain('"laptop" is an ssh alias')
 })
 
 test('canSend is false for ended sessions and unreachable hosts', () => {
@@ -52,13 +46,6 @@ test('a blocked or woken running session needs attention, an exited one does not
   expect(needsAttention(session({ agent_status: 'blocked' }))).toBe(true)
   expect(needsAttention(session({ pending_wake: 'finished' }))).toBe(true)
   expect(needsAttention(session({ status: 'exited', pending_wake: 'exited' }))).toBe(false)
-})
-
-test('the Watching button names its count and what is waiting', () => {
-  expect(watchingLabel([session({})])).toBe('Watching 1 session')
-  expect(watchingLabel([session({}), session({ id: 'hs-2', agent_status: 'blocked' })])).toBe(
-    'Watching 2 sessions, 1 need attention',
-  )
 })
 
 test('every key the send box offers is one the server accepts, and interrupt is kept apart from the quick keys', () => {

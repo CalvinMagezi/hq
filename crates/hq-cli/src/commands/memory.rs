@@ -658,18 +658,6 @@ fn stats(config: &HqConfig) -> Result<()> {
         let mins = (elapsed.as_secs() % 3600) / 60;
         println!("\n  Last consolidation: {}h {}m ago", hours, mins);
     }
-
-    // Dream timestamp
-    let dream_path = config.vault_path.join("_system/.last-dream");
-    if dream_path.exists()
-        && let Ok(meta) = std::fs::metadata(&dream_path)
-        && let Ok(modified) = meta.modified()
-    {
-        let elapsed = modified.elapsed().unwrap_or_default();
-        let hours = elapsed.as_secs() / 3600;
-        let mins = (elapsed.as_secs() % 3600) / 60;
-        println!("  Last dream cycle:   {}h {}m ago", hours, mins);
-    }
     Ok(())
 }
 

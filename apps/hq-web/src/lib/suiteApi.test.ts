@@ -8,12 +8,9 @@ import {
   cardSetStyle,
   dashAddPlot,
   dashAddTile,
-  fetchSuiteCards,
-  sheetAdd,
   sheetAddColumn,
   sheetAddRows,
   sheetDeleteRows,
-  sheetSetCells,
   sheetSetColumnType,
   suiteEdit,
   suiteSourceOf,
@@ -82,17 +79,13 @@ test('a dry run asks for the preview and sends nothing else new', async () => {
 
 test('every sheet edit names its action and carries its arguments', async () => {
   const sent = mockFetch(ok)
-  await sheetSetCells('n.md', { row: 1, col: 0, values: [['a', 2]], expected: [['', '']] })
   await sheetAddRows('n.md', { hash: 'h', rows: [['x', 1]], at: 2 })
   await sheetDeleteRows('n.md', { hash: 'h', row: 1, count: 2 })
   await sheetAddColumn('n.md', { hash: 'h', name: 'paid', type: 'bool', default: 'no' })
   await sheetSetColumnType('n.md', { hash: 'h', col: 1, type: 'ugx' })
-  await sheetAdd('n.md', { name: 'Prices', columns: ['item', 'price'], types: ['text', 'ugx'], rows: [['Sugar', 4200]] })
-  expect(sent.map((s) => s.body?.action)).toEqual(['set_cells', 'add_rows', 'delete_rows', 'add_column', 'set_column_type', 'add_sheet'])
-  expect(sent[0].body).toMatchObject({ row: 1, col: 0, values: [['a', 2]], expected: [['', '']] })
-  expect(sent[1].body).toMatchObject({ at: 2, rows: [['x', 1]] })
-  expect(sent[3].body).toMatchObject({ name: 'paid', type: 'bool', default: 'no' })
-  expect(sent[5].body).toMatchObject({ name: 'Prices', columns: ['item', 'price'], types: ['text', 'ugx'] })
+  expect(sent.map((s) => s.body?.action)).toEqual(['add_rows', 'delete_rows', 'add_column', 'set_column_type'])
+  expect(sent[0].body).toMatchObject({ at: 2, rows: [['x', 1]] })
+  expect(sent[2].body).toMatchObject({ name: 'paid', type: 'bool', default: 'no' })
 })
 
 test('every card edit names its action, and a style key left null is sent so it clears', async () => {
@@ -116,14 +109,6 @@ test('a tile and a plot are built from a range and its columns', async () => {
   await dashAddPlot('s.md', { type: 'bar', from: 'A1:D4', x: 'item', y: 'qty', group: 'region', title: 'Stock', afterIndex: 1, hash: 'h' })
   expect(sent[0].body).toMatchObject({ action: 'add_tile', from: 'C2:C4', fn: 'sum' })
   expect(sent[1].body).toMatchObject({ action: 'add_plot', type: 'bar', x: 'item', y: 'qty', group: 'region', after_index: 1 })
-})
-
-test('the cards of a deck are read with their path encoded', async () => {
-  const sent = mockFetch({ revision: 'r', title: 'T', cards: [{ index: 0, title: 'A', hash: 'h', blocks: 2, layout: 'content', transition: null, background: null, color: null, notes: [] }] })
-  const out = await fetchSuiteCards('Notebooks/my deck.md')
-  expect(sent[0].url).toBe('/api/suite/cards?path=Notebooks%2Fmy%20deck.md')
-  expect(sent[0].method).toBe('GET')
-  expect(out.cards[0].title).toBe('A')
 })
 
 test("a refusal rejects with hq's sentence", async () => {

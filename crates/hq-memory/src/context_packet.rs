@@ -182,12 +182,6 @@ impl EntryProvenance {
         }
     }
 
-    /// Whether the entry may be leaned on as reviewed work. Even `accepted` is a person's
-    /// judgement at a moment, not proof that the text is current.
-    pub fn needs_caution(&self) -> bool {
-        !matches!(self.review_state.as_deref(), Some("accepted"))
-    }
-
     /// One plain sentence for the fenced block.
     fn describe(&self) -> String {
         let who = match (&self.actor, &self.source_kind) {

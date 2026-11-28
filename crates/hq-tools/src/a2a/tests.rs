@@ -1,4 +1,5 @@
 use super::*;
+use crate::session_policy::check_session_access;
 use hq_db::harness_sessions_registry::{NewSession, Placement};
 
 struct World {

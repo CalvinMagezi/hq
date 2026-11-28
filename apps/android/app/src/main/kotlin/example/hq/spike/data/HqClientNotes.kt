@@ -107,9 +107,6 @@ suspend fun HqClient.keepNote(path: String) {
     send(authed("/api/note/review").post(json(JSONObject().put("path", path).put("verdict", "accepted"))).build()) { }
 }
 
-/** The newest notes, as the home screen's Recent list. */
-suspend fun HqClient.recentNotes(): List<HqClient.NoteItem> = send(authed("/api/vault-signals").build()) { noteItems(JSONObject(it).optJSONArray("recent")) }
-
 suspend fun HqClient.pinnedNotes(): List<HqClient.NoteItem> = send(authed("/api/pinned").build()) { noteItems(JSONObject(it).optJSONArray("notes")) }
 
 /** Every folder under Notebooks, Inbox first, as vault paths. */

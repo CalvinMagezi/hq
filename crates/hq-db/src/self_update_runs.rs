@@ -12,7 +12,6 @@ pub const STATUS_CHECKED: &str = "checked";
 pub const STATUS_APPROVED: &str = "approved";
 pub const STATUS_INSTALLED: &str = "installed";
 pub const STATUS_ROLLED_BACK: &str = "rolled_back";
-pub const STATUS_ABANDONED: &str = "abandoned";
 pub const STATUS_FAILED: &str = "failed";
 
 #[derive(Debug, Clone, Serialize)]

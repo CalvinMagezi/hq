@@ -15,19 +15,6 @@ pub const KEY_SAVED_BYTES: &str = "suite_saved_bytes";
 pub const KEY_TOC: &str = "suite_toc";
 pub const KEY_HEADER: &str = "suite_header";
 
-/// Every key above, for tools that list or strip them.
-pub const KEYS: &[&str] = &[
-    KEY_KIND,
-    KEY_FIDELITY,
-    KEY_ORIGINAL_STATE,
-    KEY_ORIGINAL_SINK,
-    KEY_ORIGINAL_BYTES,
-    KEY_SHRUNK_AT,
-    KEY_SAVED_BYTES,
-    KEY_TOC,
-    KEY_HEADER,
-];
-
 macro_rules! vocabulary {
     ($(#[$doc:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
         $(#[$doc])*
@@ -80,12 +67,6 @@ vocabulary! {
 }
 
 impl Fidelity {
-    /// Whether a file of this tier may be shrunk (its original moved away). `View` never is;
-    /// `Lossy` only with consent that names the losses, which the caller must ask for.
-    pub fn shrinkable(self) -> bool {
-        matches!(self, Fidelity::Safe | Fidelity::Lossy)
-    }
-
     /// Whether the note may be edited as hqmd.
     pub fn editable(self) -> bool {
         !matches!(self, Fidelity::View)
@@ -239,8 +220,6 @@ mod tests {
 
     #[test]
     fn tiers_say_what_they_allow() {
-        assert!(Fidelity::Safe.shrinkable() && Fidelity::Lossy.shrinkable());
-        assert!(!Fidelity::View.shrinkable() && !Fidelity::Native.shrinkable());
         assert!(!Fidelity::View.editable() && Fidelity::Lossy.editable());
     }
 

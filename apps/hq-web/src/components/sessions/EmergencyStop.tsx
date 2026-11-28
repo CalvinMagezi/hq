@@ -17,36 +17,6 @@ export function runningByHost(list: HarnessSession[]): Record<string, number> {
 }
 const MAX_REASON_CHARS = 300
 
-interface ButtonProps {
-  /** An icon-only button, for the collapsed sidebar. */
-  compact?: boolean
-  /** Called after a stop went through, so the page can refresh what it shows. */
-  onStopped: () => void
-  /** Why stopping is off while HQ can't be reached. */
-  off?: string | null
-}
-
-/** The emergency stop: kills every agent on one computer or all of them, after one confirmation. */
-export function StopAllButton({ compact = false, onStopped, off = null }: ButtonProps) {
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        disabled={off !== null}
-        className={compact ? 'a-ib' : 'a-menu-item'}
-        aria-label={t('stop_all_act')}
-        title={off ?? t('stop_all_act')}
-      >
-        <OctagonX className="a-ic" aria-hidden="true" />
-        {!compact && t('stop_all_act')}
-      </button>
-      {open && <StopAllDialog onClose={() => setOpen(false)} onStopped={onStopped} />}
-    </>
-  )
-}
-
 /** The Stop every helper sheet: pick a computer, say why, confirm. */
 export function StopAllDialog({ onClose, onStopped }: { onClose: () => void; onStopped: () => void }) {
   const [hosts, setHosts] = useState<WorkbenchHost[]>([])

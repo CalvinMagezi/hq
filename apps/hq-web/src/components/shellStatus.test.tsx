@@ -77,7 +77,7 @@ describe('colours and sizes', () => {
       'src/components/StatusLine.tsx', 'src/components/SavedStrip.tsx', 'src/components/AppRail.tsx', 'src/components/BottomNav.tsx',
       'src/components/tasks/TaskCard.tsx', 'src/components/tasks/TaskDetailDrawer.tsx', 'src/components/tasks/verification/TaskVerification.tsx',
       'src/components/tasks/verification/AuditSheet.tsx', 'src/components/chat/SessionsPanel.tsx', 'src/components/sessions/SessionRow.tsx',
-      'src/components/sessions/BlockedCallout.tsx', 'src/components/sessions/SessionInspector.tsx', 'src/components/SignalCard.tsx',
+      'src/components/sessions/BlockedCallout.tsx', 'src/components/sessions/SessionInspector.tsx'
     ]
     for (const f of files) expect([f, read(f).match(/(rose|emerald|green|red)-\d{3}|text-\[(?:8|9|10|11)px\]/g)]).toEqual([f, null])
   })

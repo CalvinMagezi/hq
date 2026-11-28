@@ -569,13 +569,8 @@ pub fn tile(vault: &Path, note: &str, index: usize) -> Result<TileView> {
     tile_in(Some(vault), &Document::parse(&text), note, index)
 }
 
-/// [`tile`] over a note already read, so a block can be tried before it is written. Without the
-/// vault a range in another note is refused; [`tile_in`] takes it.
-pub fn tile_of(doc: &Document, note: &str, index: usize) -> Result<TileView> {
-    tile_in(None, doc, note, index)
-}
-
-/// [`tile_of`] that can read a range in another note of the vault.
+/// [`tile`] over a note already read, so a block can be tried before it is written. A range in
+/// another note is read from `vault`; with `None` it is refused.
 pub fn tile_in(vault: Option<&Path>, doc: &Document, note: &str, index: usize) -> Result<TileView> {
     let blocks: Vec<_> = doc.typed_blocks().filter_map(|(_, b)| b.ok()).collect();
     let Some(tile) = blocks.iter().filter(|b| b.ty == BlockType::Tile).nth(index) else {

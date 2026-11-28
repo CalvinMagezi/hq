@@ -3,8 +3,6 @@
 use std::fmt;
 use std::net::Ipv4Addr;
 
-/// The subnet `hq net init` starts from (the plan's default).
-pub const DEFAULT_SUBNET: &str = "10.77.0.0/24";
 /// A subnet must hold the hub, at least one device and the two addresses no host can use.
 pub const MIN_PREFIX: u8 = 16;
 pub const MAX_PREFIX: u8 = 30;

@@ -104,8 +104,3 @@ export function isHealthyConnection(openMs: number, events: number): boolean {
 export function failuresAfterDrop(failures: number, openMs: number, events: number): number {
   return (isHealthyConnection(openMs, events) ? 0 : failures) + 1
 }
-
-/** True when nothing has arrived within the first-event window. */
-export function firstEventTimedOut(elapsedMs: number, events: number): boolean {
-  return events === 0 && elapsedMs >= FIRST_EVENT_TIMEOUT_MS
-}

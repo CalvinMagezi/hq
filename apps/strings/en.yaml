@@ -2522,7 +2522,6 @@ note_editor_counts: "{words} words, {lines} lines"
 note_editor_retry: "Try again"
 note_editor_shortcut: "Ctrl S saves"
 note_action_export: "Export"
-note_export_menu_label: "Export as…"
 note_export_title: "Export as · {title}"
 note_export_group_document: "Document"
 note_export_group_picture: "Picture"
@@ -4430,7 +4429,6 @@ work_helpers_none: "None working here"
 work_helpers_line: "{working} working here · {needs} need you"
 work_helpers_line_clear: "{working} working here · none need you"
 
-balance_open: "Open spending details"
 notes_dot_new: "New in your Vault"
 
 inbox_catch_up_body:

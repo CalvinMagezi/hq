@@ -1176,6 +1176,7 @@ pub fn running_observers(
 }
 
 /// How many sessions `parent` started in the last `minutes`, running or not.
+#[cfg(test)]
 pub fn children_started_since(conn: &Connection, parent: &str, minutes: i64) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM harness_sessions \

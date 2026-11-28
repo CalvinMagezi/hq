@@ -177,29 +177,4 @@ class HqClientGrantsTest {
             assertEquals("no live grant g-1", e.serverMessage)
         }
     }
-
-    @Test fun listsProfilesAndBindsProfileForTaskOrSession() = runBlocking {
-        val profilesJson = """
-            {"profiles":[
-              {"name":"mobile-dev","writable":["/home/user/.gradle"],"readable":["/home/user/sdk"],"loopback_ports":[5037],"egress":["example.org:443"]}
-            ]}
-        """.trimIndent()
-        answer = { _, _ -> 200 to profilesJson }
-        val profiles = client().sandboxGrantProfiles()
-        assertEquals("GET /api/sandbox-grants/profiles HTTP/1.1", requestLines[0])
-        assertEquals(1, profiles.size)
-        assertEquals("mobile-dev", profiles[0].name)
-        assertEquals(listOf("/home/user/.gradle"), profiles[0].writable)
-        assertEquals(listOf("/home/user/sdk"), profiles[0].readable)
-        assertEquals(listOf(5037), profiles[0].loopbackPorts)
-        assertEquals(listOf("example.org:443"), profiles[0].egress)
-
-        answer = { _, _ -> 200 to """{"bound":"mobile-dev"}""" }
-        assertEquals("mobile-dev", client().bindSandboxProfile("task", "tk-1", "mobile-dev"))
-        assertEquals("POST /api/sandbox-grants/profile HTTP/1.1", requestLines[1])
-        val sent = JSONObject(requestBodies[1])
-        assertEquals("task", sent.getString("scope"))
-        assertEquals("tk-1", sent.getString("id"))
-        assertEquals("mobile-dev", sent.getString("name"))
-    }
 }

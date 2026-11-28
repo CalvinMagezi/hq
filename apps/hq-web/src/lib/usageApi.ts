@@ -164,15 +164,6 @@ export function span(hours: number | null | undefined): string {
   return `${days} day${days === 1 ? '' : 's'}`
 }
 
-/** Where an exhaustion forecast stands, in words, never presenting a low-confidence guess as fact. */
-export function exhaustionSentence(f: Forecast): string | null {
-  if (f.hours_to_limit === null || f.limit_usd === null) return null
-  const when = `${usd(f.limit_usd)} is used up in about ${span(f.hours_to_limit)}`
-  const relation = f.exhausts_before_reset ? 'before the period resets' : 'after the period resets'
-  const hedge = f.confidence === 'low' ? ' (low confidence: little history)' : ''
-  return `${when}, ${relation}${hedge}`
-}
-
 /** The budget closest to its limit that needs attention, as a header chip label. */
 export function budgetChipLabel(r: BudgetsResponse | undefined): string | null {
   const worst = [...(r?.budgets ?? [])]

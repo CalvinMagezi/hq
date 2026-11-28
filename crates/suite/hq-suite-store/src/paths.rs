@@ -41,10 +41,6 @@ impl SuitePaths {
         self.vault.join(DATA_REL).join("cache")
     }
 
-    pub fn trash_dir(&self) -> PathBuf {
-        self.vault.join(TRASH_REL)
-    }
-
     /// Turns a vault-relative path into a real one, refusing anything that could leave the vault:
     /// absolute paths, `..`, backslashes, and any existing part of the path that is a link.
     pub fn resolve(&self, rel: &str) -> Result<PathBuf> {
@@ -107,6 +103,5 @@ mod tests {
         assert_eq!(p.cas_dir(), PathBuf::from("/vault/_media/cas"));
         assert_eq!(p.journal_dir(), PathBuf::from("/vault/_data/suite/journal"));
         assert_eq!(p.cache_dir(), PathBuf::from("/vault/_data/suite/cache"));
-        assert_eq!(p.trash_dir(), PathBuf::from("/vault/_trash"));
     }
 }

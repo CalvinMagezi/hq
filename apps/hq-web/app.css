@@ -43,18 +43,6 @@ body {
 
 /* Dot grid */
 
-/* ─── Glass utilities ──────────────────────────────────────────────────────── */
-
-.glass-card {
-  background: var(--surface-100);
-  border: 1px solid var(--hairline);
-  transition: border-color 0.2s ease;
-}
-
-.glass-card:hover {
-  border-color: var(--line);
-}
-
 /* Glass inner shine — top edge highlight */
 
 /* ─── Panel ────────────────────────────────────────────────────────────────── */
@@ -285,13 +273,6 @@ body {
 /* Glow ring for active elements — brand green */
 
 /* Glass input focus ring */
-
-/* Glass tag pill */
-.glass-tag {
-  background: var(--surface-200);
-  border: 1px solid var(--hairline);
-  border-radius: 6px;
-}
 
 /* Glass skeleton shimmer */
 

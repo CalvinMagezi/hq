@@ -91,9 +91,6 @@ fn kitchen_sink_renders_to_every_format() {
 
     let svg = render::svg(&d, &o).expect("svg");
     assert!(svg.contains("<svg"), "not an SVG");
-
-    assert!(!render::svg_pages(&d, &o).expect("svg pages").is_empty());
-    assert!(!render::png_pages(&d, &o).expect("png pages").is_empty());
 }
 
 #[test]
@@ -133,18 +130,6 @@ $ x + y $ and #{ 1 + } and @label and <label> and \ and // not a comment
 "##;
     let d = Document::from_markdown("Title with \"quotes\", #hash and $dollar", hostile);
     render::pdf(&d, &RenderOptions::default()).expect("hostile text must compile as plain text");
-}
-
-#[test]
-fn long_notes_paginate() {
-    let md: String = (0..400)
-        .map(|i| format!("Paragraph number {i} with a little text in it.\n\n"))
-        .collect();
-    let d = doc(&md);
-    let o = RenderOptions::default();
-    assert!(render::svg_pages(&d, &o).unwrap().len() > 1);
-    // The single-image form is still one image.
-    assert!(render::png(&d, &o).unwrap().starts_with(&[0x89, b'P']));
 }
 
 #[test]

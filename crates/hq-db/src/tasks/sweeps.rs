@@ -22,7 +22,6 @@ pub const SWEEP_APPLYING: &str = "applying";
 pub const SWEEP_APPLIED: &str = "applied";
 pub const SWEEP_UNDONE: &str = "undone";
 
-pub const BUCKET_UNPLANNED: &str = "unplanned";
 pub const BUCKET_NEEDS_REVIEW: &str = "needs_review";
 pub const BUCKET_PASSED: &str = "passed";
 pub const BUCKET_FAILED: &str = "failed";

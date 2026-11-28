@@ -20,7 +20,6 @@ pub const OUTCOME_DONE: &str = "done";
 pub const OUTCOME_SNOOZED: &str = "snoozed";
 pub const OUTCOME_DISMISSED: &str = "dismissed";
 pub const OUTCOME_SUPERSEDED: &str = "superseded";
-pub const OUTCOME_MISSED: &str = "missed";
 
 const MAX_TITLE_CHARS: usize = 200;
 const MAX_NOTE_CHARS: usize = 2000;

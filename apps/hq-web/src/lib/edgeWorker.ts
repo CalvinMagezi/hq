@@ -1,7 +1,6 @@
 // HQ's own work: the runs the edge worker took on, shown on the Helpers page as read-only cards.
 
 import { hqJson } from '~/lib/hqAuth'
-import { parseSqliteUtc } from '~/lib/tasksApi'
 import { t } from '~/strings'
 
 export interface EdgeRun {
@@ -70,5 +69,3 @@ export const ownTitle = (run: Pick<EdgeRun, 'task' | 'ask_id'>) => run.task?.tit
 
 export const ownWords = (run: Pick<EdgeRun, 'status'>): string =>
   ownState(run) === 'working' ? t('helpers_own_working') : ownState(run) === 'finished' ? t('helpers_own_done') : t('helper_state_stopped')
-
-export const ownSince = (run: Pick<EdgeRun, 'started_at'>): number => parseSqliteUtc(run.started_at).getTime()

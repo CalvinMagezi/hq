@@ -114,11 +114,6 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         }
     }
 
-    /** Stop over HTTP, for when the socket is not open to carry the frame. */
-    suspend fun stopThread(threadId: String) {
-        send(authed("/api/threads/${java.net.URLEncoder.encode(threadId, "UTF-8")}/stop").post(EMPTY_JSON).build()) { }
-    }
-
     suspend fun archive(threadId: String) {
         send(authed("/api/threads/$threadId/archive").post(EMPTY_JSON).build()) { }
     }

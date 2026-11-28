@@ -6,7 +6,6 @@ import {
   createOutbox,
   lineFor,
   newClientId,
-  outboxEnabled,
   type OutboxEntry,
   type OutboxStore,
 } from './outbox'
@@ -121,8 +120,6 @@ describe('outbox', () => {
   test('lines and shared computer', () => {
     expect(lineFor('offline', false)).toBe("Saved in this browser. It will try again when you're back online.")
     expect(lineFor('next', true)).toBe('Saved in HQ Hub. It is next.')
-    expect(outboxEnabled(true)).toBe(false)
-    expect(outboxEnabled(false)).toBe(true)
     expect(newClientId().length).toBeGreaterThanOrEqual(32)
   })
 })

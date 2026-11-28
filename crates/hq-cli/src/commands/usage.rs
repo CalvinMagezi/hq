@@ -123,7 +123,7 @@ fn render_budgets(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
 
 fn render_forecast(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
     let budgets = HqConfig::load().map(|c| c.budgets).unwrap_or_default();
-    let r = hq_agent::usage_forecast::forecast_report(db, &budgets, now)?;
+    let r = hq_tools::usage_forecast::forecast_report(db, &budgets, now)?;
     let m = &r.month;
     let Some(rate) = m.rate_per_hour else {
         writeln!(

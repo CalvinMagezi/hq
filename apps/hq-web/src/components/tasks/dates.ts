@@ -40,8 +40,3 @@ export function monthLabel(day: number): string {
   return new Date(day * MS_PER_DAY).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 
-export function shortLabel(value: string): string {
-  const day = parseDay(value)
-  if (day === null) return value
-  return new Date(day * MS_PER_DAY).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
-}

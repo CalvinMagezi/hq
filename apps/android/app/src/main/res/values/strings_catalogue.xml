@@ -2496,7 +2496,6 @@
     <string name="note_editor_retry">Try again</string>
     <string name="note_editor_shortcut">Ctrl S saves</string>
     <string name="note_action_export">Export</string>
-    <string name="note_export_menu_label">Export as…</string>
     <string name="note_export_title">Export as · %1$s</string>
     <string name="note_export_group_document">Document</string>
     <string name="note_export_group_picture">Picture</string>
@@ -4413,7 +4412,6 @@
     <string name="work_helpers_none">None working here</string>
     <string name="work_helpers_line">%1$s working here · %2$s need you</string>
     <string name="work_helpers_line_clear">%1$s working here · none need you</string>
-    <string name="balance_open">Open spending details</string>
     <string name="notes_dot_new">New in your Vault</string>
     <plurals name="inbox_catch_up_body">
         <item quantity="one">%1$s are waiting. %2$s is from a helper and more than a day old. Clear it\? It is cleared, not allowed.</item>

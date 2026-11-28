@@ -330,7 +330,7 @@ pub(crate) fn read_note(
     if !is_text && size > BINARY_MAX_BYTES {
         return Json(json!({"path": rel, "content": "", "isDir": false})).into_response();
     }
-    let is_log = rel.contains("_logs/") || rel.contains("_jobs/");
+    let is_log = rel.contains("_logs/");
     let cap = if is_log {
         LOG_MAX_BYTES
     } else {

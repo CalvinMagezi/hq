@@ -1,8 +1,6 @@
 //! Core request/plan/outcome types for the unified [`AgentService`](super::AgentService).
 //!
-//! These consolidate the previously separate vocabularies of `SpawnSubagentTool`
-//! (single child, role + model) and `CoordinatorSession` (`TaskSpec` +
-//! dependency graph). A [`ChildRequest`] is the single child unit; a
+//! A [`ChildRequest`] is the single child unit; a
 //! [`ChildPlan`] wraps one or more of them with an execution [`ChildMode`]; a
 //! [`ChildOutcome`] is the structured result the parent reads and synthesizes.
 
@@ -21,9 +19,6 @@ use super::model_select::{EffectiveModel, OnModelUnavailable};
 pub type EnvelopeSink = Arc<dyn Fn(SessionEventEnvelope) + Send + Sync>;
 
 /// One child execution unit.
-///
-/// Field semantics deliberately mirror `TaskSpec`/`SpawnSubagentTool` so the
-/// surface-migration todo can translate the old tool schemas one-to-one.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChildRequest {
     /// Stable identifier, unique within a [`ChildPlan`]. Referenced by
@@ -44,8 +39,7 @@ pub struct ChildRequest {
     #[serde(default)]
     pub agent_type: SubagentType,
     /// Explicit model override for an in-process child (e.g. a pre-bound
-    /// escalation model like `moonshotai/kimi-k2`). Mirrors the legacy
-    /// `SpawnSubagentTool` `model` argument: when set and the child resolves to
+    /// escalation model like `moonshotai/kimi-k2`). When set and the child resolves to
     /// the in-process executor, it takes precedence over role aliasing.
     /// Ignored for external backends, which choose their own model.
     #[serde(default)]

@@ -3,7 +3,9 @@
 
 use anyhow::Result;
 use chrono::Utc;
-use rusqlite::{OptionalExtension, params};
+#[cfg(test)]
+use rusqlite::OptionalExtension;
+use rusqlite::params;
 use serde::Serialize;
 
 use crate::Database;
@@ -84,17 +86,6 @@ pub fn any_installed(db: &Database) -> Result<bool> {
     })
 }
 
-/// Whether HQ has ever checked any computer.
-pub fn any_checked(db: &Database) -> Result<bool> {
-    db.with_conn(|c| {
-        Ok(
-            c.query_row("SELECT EXISTS(SELECT 1 FROM helper_status)", [], |r| {
-                r.get(0)
-            })?,
-        )
-    })
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SetupRun {
     pub id: i64,
@@ -165,6 +156,7 @@ fn run_from_row(r: &rusqlite::Row) -> rusqlite::Result<SetupRun> {
 const RUN_COLUMNS: &str =
     "id, host, helper, step, state, tail, urls, started_at, finished_at FROM helper_setup_runs";
 
+#[cfg(test)]
 pub fn get_run(db: &Database, id: i64) -> Result<Option<SetupRun>> {
     db.with_conn(|c| {
         Ok(c.query_row(
@@ -223,7 +215,6 @@ mod tests {
         record(&db, "laptop", "cursor", false, None, None).unwrap();
         assert_eq!(list(&db).unwrap()[0].signed_in, None);
         assert!(!any_installed(&db).unwrap());
-        assert!(any_checked(&db).unwrap());
     }
 
     #[test]

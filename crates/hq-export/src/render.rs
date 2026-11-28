@@ -120,16 +120,6 @@ pub fn svg(doc: &Document, opts: &RenderOptions) -> Result<String, ExportError> 
     Ok(typst_svg::svg(page, &Default::default()))
 }
 
-/// SVG with one entry per A4 page.
-pub fn svg_pages(doc: &Document, opts: &RenderOptions) -> Result<Vec<String>, ExportError> {
-    let compiled = compile(doc, opts, PageMode::Paged)?;
-    Ok(compiled
-        .pages()
-        .iter()
-        .map(|p| typst_svg::svg(p, &Default::default()))
-        .collect())
-}
-
 fn png_of(page: &typst_layout::Page, pixels_per_pt: f64) -> Result<Vec<u8>, ExportError> {
     let size = page.frame.size();
     let longest = size.x.to_pt().max(size.y.to_pt()).max(1.0);
@@ -151,14 +141,4 @@ pub fn png(doc: &Document, opts: &RenderOptions) -> Result<Vec<u8>, ExportError>
         .first()
         .ok_or_else(|| ExportError::Render("document has no pages".into()))?;
     png_of(page, opts.png_pixels_per_pt)
-}
-
-/// PNG with one entry per A4 page.
-pub fn png_pages(doc: &Document, opts: &RenderOptions) -> Result<Vec<Vec<u8>>, ExportError> {
-    let compiled = compile(doc, opts, PageMode::Paged)?;
-    compiled
-        .pages()
-        .iter()
-        .map(|p| png_of(p, opts.png_pixels_per_pt))
-        .collect()
 }

@@ -360,7 +360,7 @@ Tasks have no CLI command: they are MCP tools (`task_list`, `task_create` and fr
 
 ### Crate Structure
 
-Agent-HQ is a Cargo workspace of 17 crates and about 143,000 lines of Rust (556 files, counted on 2026-10-07 without blank lines or comments):
+Agent-HQ is a Cargo workspace of 41 crates:
 
 | Crate | Purpose |
 |-------|---------|

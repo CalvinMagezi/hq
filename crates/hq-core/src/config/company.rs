@@ -18,16 +18,12 @@ pub struct ListenerDef {
     pub id: String,
     pub kind: String,
     pub path: String,
-    #[serde(default)]
-    pub secret_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectorBinding {
     pub name: String,
     pub kind: String,
-    #[serde(default)]
-    pub secret_ref: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -105,10 +101,6 @@ budget:
         assert_eq!(c.listeners[0].path, "/trigger/northwind/email-triage");
         assert_eq!(c.connectors.len(), 2);
         assert_eq!(c.connectors[1].kind, "imap_smtp");
-        assert_eq!(
-            c.connectors[1].secret_ref.as_deref(),
-            Some("hq-northwind-zoho")
-        );
     }
 
     #[test]

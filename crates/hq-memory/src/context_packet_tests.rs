@@ -385,8 +385,6 @@ fn disputed_and_accepted_are_both_visible_with_who_decided() {
     );
     assert!(text.contains("review: disputed by owner"), "{text}");
     assert!(text.contains("review=\"accepted\""), "{text}");
-    assert!(p.entries[0].provenance.needs_caution());
-    assert!(!p.entries[1].provenance.needs_caution());
     // The handling rules tell the reader not to treat these as settled.
     assert!(
         text.contains("`unreviewed`, `disputed` and `superseded` sources are claims to verify"),

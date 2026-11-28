@@ -151,6 +151,7 @@ pub(super) struct ToolCallBuilder {
 }
 
 /// Accumulated stats for a session.
+#[cfg(test)]
 #[derive(Debug, Clone)]
 pub struct SessionStats {
     pub total_input_tokens: u64,
@@ -701,6 +702,7 @@ impl AgentSession {
         &self.messages
     }
 
+    #[cfg(test)]
     pub fn stats(&self) -> SessionStats {
         SessionStats {
             total_input_tokens: self.total_input_tokens,

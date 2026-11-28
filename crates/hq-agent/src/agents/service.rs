@@ -1,8 +1,6 @@
 //! [`AgentService`] — the single child-execution runtime.
 //!
-//! Consolidates what used to be four separate surfaces (`SpawnSubagentTool`,
-//! `CoordinatorSession`, the fleet dispatch table, and the harness router) into
-//! one governed API with four execution modes. A parent hands it a
+//! One governed API with four execution modes. A parent hands it a
 //! [`ChildPlan`]; it resolves governance + backend selection once per child,
 //! runs the children (single / parallel / race / graph), streams correlated
 //! envelopes back to the parent, and returns structured [`ChildOutcome`]s for
@@ -139,8 +137,7 @@ pub(super) struct RunCtx {
 
 impl AgentService {
     /// Construct a service. `depth`/`max_depth` come from the collaboration
-    /// config exactly as [`SpawnSubagentTool`](crate::subagent::SpawnSubagentTool)
-    /// uses them.
+    /// config.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         provider: Arc<dyn LlmProvider>,
@@ -818,8 +815,7 @@ impl AgentService {
         }
     }
 
-    /// Build the in-process coding tool set for a child, mirroring the tool list
-    /// `SpawnSubagentTool::run_inprocess` installs. A recursion-guarded
+    /// Build the in-process coding tool set for a child. A recursion-guarded
     /// `spawn_subagents` tool is added when depth+1 is still under the limit.
     fn build_inprocess_tools(
         &self,

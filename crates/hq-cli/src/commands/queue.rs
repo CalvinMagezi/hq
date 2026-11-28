@@ -1,6 +1,5 @@
 //! `hq queue` — list/clear the `value_items` notification queue from the
 //! CLI, so clearing it never requires raw SQL against `_data/vault.db`.
-//! See `FEATURE-REQUESTS.md` FR-001a.
 
 use anyhow::Result;
 use clap::Subcommand;

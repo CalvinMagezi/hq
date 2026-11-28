@@ -269,21 +269,6 @@ impl Document {
             .map(|(i, n)| (i, TypedBlock::parse(&n.src)))
     }
 
-    /// Finds a typed block by its `id=` (or, failing that, `name=`).
-    pub fn find_block(&self, wanted: &str) -> Option<(usize, TypedBlock)> {
-        let mut by_name = None;
-        for (i, parsed) in self.typed_blocks() {
-            let Ok(b) = parsed else { continue };
-            if b.info.id() == Some(wanted) {
-                return Some((i, b));
-            }
-            if by_name.is_none() && b.info.get("name") == Some(wanted) {
-                by_name = Some((i, b));
-            }
-        }
-        by_name
-    }
-
     /// `(index, hash)` for a node, the address an edit must quote.
     pub fn addr(&self, index: usize) -> Option<crate::patch::Addr> {
         self.nodes.get(index).map(|n| crate::patch::Addr {
@@ -415,16 +400,6 @@ mod tests {
         assert_eq!(d.eol(), "\r\n");
         assert_eq!(d.render(), src);
         assert_eq!(Document::parse("a\nb").eol(), "\n");
-    }
-
-    #[test]
-    fn find_block_prefers_id_over_name() {
-        let d = Document::parse(
-            "```sheet name=stock\n| a |\n|---|\n```\n\n```sheet id=stock\n| a |\n|---|\n```\n",
-        );
-        let (i, _) = d.find_block("stock").unwrap();
-        assert_eq!(i, 1);
-        assert!(d.find_block("nope").is_none());
     }
 
     #[test]
