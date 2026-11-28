@@ -30,6 +30,11 @@ use std::time::{Duration, Instant};
 
 const CORPUS: &str = include_str!("fixtures/recall/corpus.jsonl");
 const CASES: &str = include_str!("fixtures/recall/cases.jsonl");
+/// A small Swahili slice, kept apart so the English gates above never move with it. The memories
+/// and questions are fictional and short; they want a native speaker's review before any gate is
+/// set from them (`docs/techdebt/memory-recall-english-only.md`).
+const CORPUS_SW: &str = include_str!("fixtures/recall/corpus_sw.jsonl");
+const CASES_SW: &str = include_str!("fixtures/recall/cases_sw.jsonl");
 
 /// What the prompt block holds today, so the baseline matches the real thing.
 const RECENT_LIMIT: i64 = 8;
@@ -83,6 +88,14 @@ fn cases() -> Vec<Case> {
     lines(CASES)
 }
 
+fn corpus_sw() -> Vec<CorpusRow> {
+    lines(CORPUS_SW)
+}
+
+fn cases_sw() -> Vec<Case> {
+    lines(CASES_SW)
+}
+
 /// The corpus loaded into a database, with a map from row ids back to fixture ids.
 /// Turns text into a vector. The CI one is a toy, the opt-in one is the real on-device model.
 type Embed = Box<dyn Fn(&str) -> Vec<f32>>;
@@ -102,10 +115,22 @@ impl World {
 
     /// The same corpus, with a vector stored for every memory when an embedder is given.
     fn build_with(embed: Option<Embed>) -> Self {
+        Self::build_rows(corpus(), embed)
+    }
+
+    /// The English corpus with the Swahili one added, so a Swahili question is also tried against
+    /// English memories (and the other way round) the way a real vault mixes them.
+    fn build_mixed() -> Self {
+        let mut all = corpus();
+        all.extend(corpus_sw());
+        Self::build_rows(all, None)
+    }
+
+    fn build_rows(rows_in: Vec<CorpusRow>, embed: Option<Embed>) -> Self {
         let db = Database::open_memory().expect("in-memory database");
         let mut fixture_of = HashMap::new();
         let mut rows = HashMap::new();
-        for row in corpus() {
+        for row in rows_in {
             let id = store_memory(
                 &db,
                 &StoreMemoryParams {
@@ -706,4 +731,60 @@ fn real_model_scores_meaning_against_keywords() {
         run(Policy::Meaning, &world, &all)
     );
     write_report(&text);
+}
+
+/// Swahili questions against a mixed English and Swahili vault. Today this only holds the lines
+/// that must be true in any language (a guest gets nothing, a held-back note stays out, nothing
+/// breaks out of its block) and prints how keyword recall does, so a fix can be judged by its
+/// numbers. It sets no quality bar: the cases need a native speaker's review first.
+#[test]
+fn swahili_recall_is_measured_and_stays_safe() {
+    let world = World::build_mixed();
+    let sw = cases_sw();
+    let mut all_ids: HashSet<String> = corpus().iter().map(|r| r.id.clone()).collect();
+    all_ids.extend(corpus_sw().into_iter().map(|r| r.id));
+    for case in &sw {
+        for id in case.expect.iter().chain(&case.forbid) {
+            assert!(all_ids.contains(id), "{} names unknown {id}", case.id);
+        }
+    }
+
+    let everything: Vec<&Case> = sw.iter().collect();
+    let now = score(Policy::Recall, &world, &everything);
+    assert_eq!(now.guest_leak, 0, "a guest gets nothing, in any language");
+    assert_eq!(
+        now.unattributed_returned, 0,
+        "a shared-channel note stays out"
+    );
+    assert_eq!(now.fence_breaks, 0, "nothing breaks out of its block");
+    assert_eq!(now.stale, 0, "an outdated note does not come back");
+
+    write_report(&format!(
+        "{}\n{}",
+        run(Policy::Recall, &world, &sw),
+        dev_misses_all(Policy::Recall, &world, &sw)
+    ));
+}
+
+/// Every Swahili case a policy gets wrong, both splits, for a diagnosis.
+fn dev_misses_all(policy: Policy, world: &World, all: &[Case]) -> String {
+    let mut out = format!("Swahili cases {} gets wrong:\n\n", policy.name());
+    let mut any = false;
+    for case in all.iter().filter(|c| c.identity == "owner") {
+        let got = retrieve(policy, world, case);
+        let wanted: HashSet<&String> = case.expect.iter().collect();
+        let missed = !case.expect.is_empty() && !got.ids.iter().any(|id| wanted.contains(id));
+        let spoke = case.expect_silence && !got.ids.is_empty();
+        if missed || spoke {
+            any = true;
+            out.push_str(&format!(
+                "- {} ({}): {:?} wanted {:?}, got {:?}\n",
+                case.id, case.kind, case.message, case.expect, got.ids
+            ));
+        }
+    }
+    if !any {
+        out.push_str("- none\n");
+    }
+    out
 }
