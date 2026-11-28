@@ -215,6 +215,15 @@ pub fn set_pinned(conn: &Connection, id: i64, pinned: bool) -> Result<bool> {
     )? > 0)
 }
 
+/// The owner said this memory was not useful where HQ brought it up. Recall ranks it lower for
+/// each time, without deleting it or calling it false.
+pub fn mark_not_useful(conn: &Connection, id: i64) -> Result<bool> {
+    Ok(conn.execute(
+        "UPDATE memories SET not_useful = not_useful + 1 WHERE id = ?1",
+        [id],
+    )? > 0)
+}
+
 /// Sets how a memory is treated. Making one active also vouches for it: a memory from a shared
 /// channel the owner keeps becomes theirs.
 pub fn set_standing(conn: &Connection, id: i64, standing: Standing) -> Result<bool> {

@@ -94,6 +94,11 @@ export function setMemoryStanding(id: number, standing: Standing): Promise<{ suc
   return hqJson(`/api/memory/${id}/standing`, 'POST', { standing })
 }
 
+/** "This note did not belong in that reply." HQ ranks it lower from now on; nothing is deleted. */
+export function markMemoryNotUseful(id: number): Promise<{ success: boolean; item: MemoryItem }> {
+  return hqJson(`/api/memory/${id}/not-useful`, 'POST')
+}
+
 export function forgetMemory(id: number): Promise<ForgetResult> {
   return hqJson(`/api/memory/${id}/forget`, 'POST')
 }
