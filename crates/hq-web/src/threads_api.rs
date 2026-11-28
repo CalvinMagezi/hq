@@ -204,6 +204,35 @@ pub(crate) async fn rename_thread_handler(
     }
 }
 
+/// `POST /api/threads/{id}/private` with `{ "private": true }`: the owner closes a chat off from
+/// memory, or opens it again. A Private chat brings up no memory and teaches HQ nothing, from the
+/// next message on. Every tab hears of it.
+pub(crate) async fn private_thread_handler(
+    State(state): State<Arc<WsState>>,
+    Path(thread_id): Path<String>,
+    axum::Json(body): axum::Json<serde_json::Value>,
+) -> Response {
+    let Some(private) = body.get("private").and_then(serde_json::Value::as_bool) else {
+        return ApiError::bad_request("say whether it is private: {\"private\": true}")
+            .into_response();
+    };
+    match state
+        .db
+        .with_conn(|conn| hq_db::chat::set_thread_private(conn, &thread_id, private))
+    {
+        Ok(true) => {
+            state.broadcast(
+                &serde_json::json!({"type": "thread_private", "thread_id": thread_id, "private": private})
+                    .to_string(),
+            );
+            axum::Json(serde_json::json!({ "thread_id": thread_id, "private": private }))
+                .into_response()
+        }
+        Ok(false) => ApiError::not_found().into_response(),
+        Err(e) => ApiError::internal(e).into_response(),
+    }
+}
+
 pub(crate) async fn archive_thread_handler(
     State(state): State<Arc<WsState>>,
     Path(thread_id): Path<String>,
@@ -275,5 +304,44 @@ mod rename_tests {
         )
         .await;
         assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_chat_is_marked_private_and_open_again_and_a_missing_one_is_a_404() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+        let id = state
+            .db
+            .with_conn(|c| hq_db::chat::create_thread(c, "New chat", "user", "web"))
+            .unwrap()
+            .thread_id;
+        let on = private_thread_handler(
+            State(state.clone()),
+            Path(id.clone()),
+            axum::Json(serde_json::json!({ "private": true })),
+        )
+        .await;
+        assert_eq!(on.status(), StatusCode::OK);
+        assert_eq!(body(on).await["private"], true);
+        assert!(
+            state
+                .db
+                .with_conn(|c| Ok(hq_db::chat::thread_is_private(c, &id)))
+                .unwrap()
+        );
+        let bad = private_thread_handler(
+            State(state.clone()),
+            Path(id),
+            axum::Json(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+        let missing = private_thread_handler(
+            State(state),
+            Path("nope".into()),
+            axum::Json(serde_json::json!({ "private": true })),
+        )
+        .await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
     }
 }

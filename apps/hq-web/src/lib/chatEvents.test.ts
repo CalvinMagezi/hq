@@ -166,3 +166,16 @@ test('subagent_start, subagent_end, and spawn_subagents tool_end.helpers update 
   })
   expect(useHelperRunsStore.getState().runsByThread.t.map((r) => r.id)).toEqual(['run-2', 'run-1'])
 })
+
+test('another tab marking a chat private shows on this one, and opening it again clears it', () => {
+  useThreadStore.setState({
+    threads: [{ threadId: 't', title: 'Shop', status: 'active', createdAt: 0, updatedAt: 0, unreadCount: 0 }],
+  })
+  handleChatEvent({ type: 'thread_private', thread_id: 't', private: true })
+  expect(useThreadStore.getState().threads[0].private).toBe(true)
+  handleChatEvent({ type: 'thread_private', thread_id: 't', private: false })
+  expect(useThreadStore.getState().threads[0].private).toBe(false)
+  // Anything but a clear yes leaves the chat open to memory rather than closing it by accident.
+  handleChatEvent({ type: 'thread_private', thread_id: 't', private: 'yes' })
+  expect(useThreadStore.getState().threads[0].private).toBe(false)
+})

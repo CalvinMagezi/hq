@@ -348,7 +348,12 @@ pub async fn run_native_hq(
             &config.db_path(),
             TurnSource::from_identity(hooks.identity.as_ref()),
         );
-        wire_turn_recall(&mut session, &config.db_path(), config.daemon.memory_recall);
+        wire_turn_recall(
+            &mut session,
+            &config.db_path(),
+            config.daemon.memory_recall,
+            TurnSource::from_identity(hooks.identity.as_ref()).thread_id,
+        );
     }
     let thread_identity = thread_identity(&hooks);
     // The owner's own time, in their zone, for words like "tomorrow at 4". It rides in the per-turn

@@ -15,6 +15,7 @@ const CHAT_EVENTS = new Set([
   'error',
   'turn_end',
   'thread_title',
+  'thread_private',
   'tool_preparing',
   'tool_start',
   'tool_progress',
@@ -133,6 +134,9 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
       break
     case 'thread_title':
       store.updateThread(tid, { title: str(msg.title) ?? '' })
+      break
+    case 'thread_private':
+      store.updateThread(tid, { private: msg.private === true })
       break
     case 'tool_preparing': {
       // The model is still writing this call's arguments, which can take minutes for a long document.

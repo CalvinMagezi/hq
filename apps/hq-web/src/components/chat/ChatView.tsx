@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { newClientId } from '~/lib/outbox'
-import { ChevronLeft, PanelRight, Paperclip, PencilLine, X } from 'lucide-react'
+import { ChevronLeft, Lock, PanelRight, Paperclip, PencilLine, X } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
 import { useThreadStore, useLiveTurn, type ThreadMessage } from '~/store/threadStore'
 import { useWS } from '~/context/WebSocketContext'
@@ -392,6 +392,18 @@ export function ChatView({ active, threadId }: Props) {
     })
   }
 
+  /** The person closes the chat off from memory, or opens it again. It shows at once; if HQ refuses, it goes back. */
+  const togglePrivate = () => {
+    if (!activeThreadId) return
+    const id = activeThreadId
+    const before = threads.find((x) => x.threadId === id)?.private === true
+    useThreadStore.getState().updateThread(id, { private: !before })
+    threadApi.setPrivate(id, !before).catch(() => {
+      useThreadStore.getState().updateThread(id, { private: before })
+      toastAlert(t('chat_private_failed'))
+    })
+  }
+
   const openMade = (note: MadeNote) => {
     // "Never" in Settings: a card opens the note as a page in the Vault.
     if (readPaneMode() === 'never') void navigate({ to: '/notes/$', params: { _splat: note.path } })
@@ -484,6 +496,7 @@ export function ChatView({ active, threadId }: Props) {
   )
 
   const title = activeThread?.title ?? t('chat_new_chat')
+  const isPrivate = activeThread?.private === true
   // The one slot above the box: an approval wins it, then an offer. Nothing offers anything while a reply streams.
   const offerOn = !liveTurn && messages.length > 0 && messages[messages.length - 1].offer ? messages[messages.length - 1] : null
   const last = messages.length > 0 ? messages[messages.length - 1] : null
@@ -511,6 +524,17 @@ export function ChatView({ active, threadId }: Props) {
         <button
           type="button"
           className="a-ib sm"
+          aria-label={t('chat_private_label')}
+          aria-pressed={isPrivate}
+          title={t('chat_private_label')}
+          disabled={!activeThreadId}
+          onClick={togglePrivate}
+        >
+          <Lock className="a-ic sm" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="a-ib sm"
           aria-label={t('chat_pane_toggle')}
           aria-pressed={pane.open}
           aria-controls="hq-pane-panel"
@@ -520,6 +544,11 @@ export function ChatView({ active, threadId }: Props) {
           <PanelRight className="a-ic sm" aria-hidden="true" />
         </button>
       </div>
+      {isPrivate && (
+        <p className="a-body-sm a-muted" role="status" data-testid="chat-private-note">
+          {t('chat_private_note')}
+        </p>
+      )}
       <DrivingStrip sessions={watched.sessions} onOpen={() => activeThreadId && panes().showTab(activeThreadId, 'helpers')} />
 
       <MessageList
