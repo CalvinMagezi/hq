@@ -190,6 +190,26 @@ const STOPWORDS: &[&str] = &[
     "sometimes",
     "usually",
     "yet",
+    // Swahili question words and small particles (ya, wa, kwa, na, ni and the like). They carry
+    // no subject, and left in they dilute how much of a question a note covers. Luganda is not
+    // here: its words want a native speaker's review first
+    // (`docs/techdebt/memory-recall-english-only.md`).
+    "gani",
+    "kwa",
+    "la",
+    "lini",
+    "na",
+    "nani",
+    "ngapi",
+    "ni",
+    "nini",
+    "upi",
+    "vipi",
+    "wa",
+    "wapi",
+    "ya",
+    "yupi",
+    "za",
 ];
 
 /// Greetings, thanks and requests for help with nothing named. Never a subject on their own.
@@ -205,12 +225,19 @@ const GENERIC: &[&str] = &[
     "helps",
     "hey",
     "hi",
+    // Swahili: hello, thanks, please, you are welcome, all right.
+    "asante",
+    "habari",
+    "hujambo",
+    "karibu",
     "nice",
     "nope",
     "ok",
     "okay",
     "something",
+    "sawa",
     "sure",
+    "tafadhali",
     "thank",
     "thanks",
     "yep",
@@ -218,7 +245,17 @@ const GENERIC: &[&str] = &[
 
 /// Parts of the day. A greeting when they stand alone ("good morning"), a subject when they
 /// come with something else ("the morning meeting"), so they are never dropped from a question.
-const TIME_OF_DAY: &[&str] = &["afternoon", "evening", "morning", "night"];
+const TIME_OF_DAY: &[&str] = &[
+    "afternoon",
+    "evening",
+    "morning",
+    "night",
+    // Swahili: morning, afternoon, evening, night.
+    "asubuhi",
+    "mchana",
+    "jioni",
+    "usiku",
+];
 
 /// Who is asking. Memory is the owner's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

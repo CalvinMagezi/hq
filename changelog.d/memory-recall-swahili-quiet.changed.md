@@ -1,0 +1,1 @@
+**Memory recall stays quiet on Swahili greetings.** A greeting such as "Habari za asubuhi" or "Asante sana" no longer brings up an old memory, and small Swahili words such as "ya", "wa" and "na" no longer water down how well a memory matches a question. Swahili is measured against a small starter set; Luganda is not yet.
