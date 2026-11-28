@@ -505,6 +505,16 @@ struct Row {
     importance: f64,
     created_at: String,
     pinned: bool,
+    /// Times the owner said it was not useful where it was brought up.
+    not_useful: i64,
+}
+
+/// Each "not useful" from the owner scales a memory's score by this, down to five times, so a
+/// note that keeps turning up where it does not belong fades without being deleted.
+const NOT_USEFUL_FACTOR: f64 = 0.8;
+
+fn not_useful_factor(count: i64) -> f64 {
+    NOT_USEFUL_FACTOR.powi(count.clamp(0, 5) as i32)
 }
 
 /// Fold in what the question means: a memory both arms found is lifted by its closeness, and a
@@ -560,7 +570,8 @@ fn score_by_meaning(row: Row, similarity: f64, terms: &[Term], now: DateTime<Utc
         .iter()
         .filter(|t| summary_stems.contains(&t.stem))
         .count();
-    let score = 0.60 * similarity + 0.10 * recency + 0.10 * row.importance.clamp(0.0, 1.0);
+    let score = (0.60 * similarity + 0.10 * recency + 0.10 * row.importance.clamp(0.0, 1.0))
+        * not_useful_factor(row.not_useful);
     Scored {
         id: row.id,
         summary: row.summary.clone(),
@@ -578,7 +589,7 @@ fn score_by_meaning(row: Row, similarity: f64, terms: &[Term], now: DateTime<Utc
 fn read_row(conn: &rusqlite::Connection, id: i64) -> Result<Option<Row>> {
     let mut stmt = conn.prepare_cached(
         "SELECT id, COALESCE(NULLIF(summary, ''), content, ''), entities, topics, importance,
-                created_at, pinned
+                created_at, pinned, not_useful
            FROM memories WHERE id = ?1",
     )?;
     let mut rows = stmt.query([id])?;
@@ -599,6 +610,7 @@ fn read_row(conn: &rusqlite::Connection, id: i64) -> Result<Option<Row>> {
         importance: row.get(4)?,
         created_at,
         pinned: row.get::<_, i64>(6)? != 0,
+        not_useful: row.get(7)?,
     }))
 }
 
@@ -646,11 +658,12 @@ fn score(row: Row, lexical: f64, terms: &[Term], now: DateTime<Utc>) -> Option<S
     let named_share = named as f64 / terms.len() as f64;
     // What the question shares with the memory counts most; how important HQ thought it was
     // counts least, because that score is a model's guess and noisy.
-    let score = 0.40 * lexical
+    let score = (0.40 * lexical
         + 0.30 * coverage
         + 0.10 * named_share
         + 0.10 * recency
-        + 0.10 * row.importance.clamp(0.0, 1.0);
+        + 0.10 * row.importance.clamp(0.0, 1.0))
+        * not_useful_factor(row.not_useful);
 
     Some(Scored {
         id: row.id,
@@ -1366,5 +1379,40 @@ mod tests {
         let both = ask_with(&db, "When does Acme Feeds deliver?", &[1.0, 0.0]);
         assert_eq!(both.items.len(), 1);
         assert!(both.items[0].score > words_only.items[0].score);
+    }
+
+    #[test]
+    fn a_memory_marked_not_useful_ranks_below_an_equal_one() {
+        let db = db();
+        let first = add(
+            &db,
+            "Feed truck comes on Thursday mornings",
+            &["Acme Feeds"],
+            &["delivery"],
+            0.5,
+        );
+        let second = add(
+            &db,
+            "Feed truck comes on Thursday evenings",
+            &["Acme Feeds"],
+            &["delivery"],
+            0.5,
+        );
+        db.with_conn(|c| {
+            c.execute("UPDATE memories SET not_useful = 3 WHERE id = ?1", [first])?;
+            Ok(())
+        })
+        .unwrap();
+        let got = ask(&db, "When does the feed truck come on Thursday?");
+        let ids: Vec<i64> = got.items.iter().map(|i| i.id).collect();
+        let pos = |id| ids.iter().position(|x| *x == id);
+        assert!(
+            pos(second).is_some(),
+            "the untouched memory is still found: {ids:?}"
+        );
+        assert!(
+            pos(first).is_none() || pos(second) < pos(first),
+            "the one marked not useful must not rank first: {ids:?}"
+        );
     }
 }

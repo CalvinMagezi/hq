@@ -1,0 +1,1 @@
+**Tell HQ a remembered note was not useful.** Tap "Not useful here" on a note under "Remembered" in a reply, and HQ brings that note up less often. Nothing is deleted and the note is not called false: for that, use "Out of date" or Forget on the notes page.

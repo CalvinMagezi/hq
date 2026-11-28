@@ -5058,6 +5058,8 @@
     <string name="chat_remembered_label">What HQ remembered for this reply</string>
     <string name="chat_remembered_gone">HQ no longer has this note.</string>
     <string name="chat_remembered_manage">Look at all your notes</string>
+    <string name="chat_remembered_not_useful">Not useful here</string>
+    <string name="chat_remembered_not_useful_done">Noted. HQ will bring this up less.</string>
     <string name="memory_search_label">Search what HQ remembers</string>
     <string name="memory_search_placeholder">Search your notes</string>
     <string name="memory_filter_label">Show</string>

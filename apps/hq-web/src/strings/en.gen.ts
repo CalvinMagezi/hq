@@ -2863,6 +2863,8 @@ export const en = {
   chat_remembered_label: "What HQ remembered for this reply",
   chat_remembered_gone: "HQ no longer has this note.",
   chat_remembered_manage: "Look at all your notes",
+  chat_remembered_not_useful: "Not useful here",
+  chat_remembered_not_useful_done: "Noted. HQ will bring this up less.",
   memory_search_label: "Search what HQ remembers",
   memory_search_placeholder: "Search your notes",
   memory_filter_label: "Show",

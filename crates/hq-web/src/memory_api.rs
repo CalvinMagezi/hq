@@ -159,6 +159,21 @@ pub(crate) async fn pin_handler(
     }
 }
 
+/// `POST /api/memory/{id}/not-useful`: the owner says this memory did not belong in the reply it
+/// came up in. It is ranked lower from now on; nothing is deleted or called false.
+pub(crate) async fn not_useful_handler(
+    State(state): State<Arc<WsState>>,
+    Path(id): Path<i64>,
+) -> Response {
+    match state
+        .db_blocking(move |conn| memories_owner::mark_not_useful(conn, id))
+        .await
+    {
+        Ok(done) => changed(&state, id, done).await,
+        Err(e) => ApiError::from(e).into_response(),
+    }
+}
+
 /// `POST /api/memory/{id}/standing {standing}`: `active` (also vouches for a memory that came
 /// from a shared channel), `review` (hold it back) or `outdated` (kept, never brought up).
 pub(crate) async fn standing_handler(
@@ -429,6 +444,30 @@ mod tests {
         assert_eq!(
             t.call("POST", &uri, r#"{"standing": "deleted"}"#).await.0,
             StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
+    async fn not_useful_is_counted_and_a_missing_memory_is_a_404() {
+        let t = App::new();
+        let id = t.memory("Feed truck comes on Thursdays");
+        let uri = format!("/api/memory/{id}/not-useful");
+        assert_eq!(t.call("POST", &uri, "{}").await.0, StatusCode::OK);
+        assert_eq!(t.call("POST", &uri, "{}").await.0, StatusCode::OK);
+        let n: i64 = t
+            .state
+            .db
+            .with_conn(|c| {
+                c.query_row("SELECT not_useful FROM memories WHERE id = ?1", [id], |r| {
+                    r.get(0)
+                })
+                .map_err(Into::into)
+            })
+            .unwrap();
+        assert_eq!(n, 2);
+        assert_eq!(
+            t.call("POST", "/api/memory/99999/not-useful", "{}").await.0,
+            StatusCode::NOT_FOUND
         );
     }
 
