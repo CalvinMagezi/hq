@@ -588,6 +588,12 @@ fn stats(config: &HqConfig) -> Result<()> {
         stats.total, stats.unconsolidated
     );
     println!("  Consolidations: {}", stats.consolidations);
+    if stats.extractor_fallbacks > 0 {
+        println!(
+            "  Extractor:      {} written by the on-device extractor after a model call failed",
+            stats.extractor_fallbacks
+        );
+    }
 
     // Entity stats
     let entity_count: i64 = db
