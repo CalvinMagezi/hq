@@ -138,3 +138,130 @@ fn a_dashboard_tile_added_by_the_tool_reads_another_note_too() {
     let text = std::fs::read_to_string(d.path().join("Notebooks/dash.md")).unwrap();
     assert!(text.contains("[[Stock]]!C2:C4"));
 }
+
+/// Every spelling of a path into a folder the vault keeps for itself, each holding a real sheet.
+const PRIVATE: &[(&str, &str)] = &[
+    ("_data/books/customers.md", "_data/books/customers"),
+    ("_system/ledger.md", "_system/ledger"),
+    ("_threads/t.md", "_threads/t"),
+    ("_trash/old.md", "_trash/old"),
+    (".git/notes.md", ".git/notes"),
+    ("_DATA/upper.md", "_DATA/upper"),
+    ("Notebooks/_x/n.md", "Notebooks/_x/n"),
+    ("Notebooks/.hidden/n.md", "Notebooks/.hidden/n"),
+    ("_data/finance/ledger.md", "./_data/finance/ledger"),
+    ("_data/finance/ledger.md", "_data//finance/ledger"),
+    (
+        "_data/finance/ledger.md",
+        "Notebooks/../_data/finance/ledger",
+    ),
+    ("_data/finance/ledger.md", "_data/./finance/ledger.md"),
+    ("Notebooks/_x/n.md", "Notebooks//_x/n"),
+];
+
+fn private_vault() -> tempfile::TempDir {
+    let d = vault("# Dash\n");
+    for (file, _) in PRIVATE {
+        let p = d.path().join(file);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, STOCK).unwrap();
+    }
+    d
+}
+
+fn refused(e: &str, name: &str) {
+    assert!(
+        e.contains("no note called")
+            || e.contains("not a note in this vault")
+            || e.contains("not a note name"),
+        "{name}: {e}"
+    );
+    assert!(!e.contains("75") && !e.contains("9,000"), "{name}: {e}");
+}
+
+#[test]
+fn a_path_into_a_private_folder_is_refused_by_a_tile_and_a_plot() {
+    let d = private_vault();
+    for (_, name) in PRIVATE {
+        let note = format!(
+            "```tile from=\"[[{name}]]!C2:C4\" fn=sum\n```\n\n```plot type=bar from=\"[[{name}]]!A1:D4\" x=item y=qty\n```\n"
+        );
+        std::fs::write(d.path().join("Notebooks/dash.md"), &note).unwrap();
+        refused(&err(tile(d.path(), "Notebooks/dash.md", 0)), name);
+        refused(&err(plot(d.path(), "Notebooks/dash.md", 0)), name);
+        let doc = hq_suite_md::Document::parse(&note);
+        refused(
+            &err(crate::sheets::tile_in(
+                Some(d.path()),
+                &doc,
+                "Notebooks/dash.md",
+                0,
+            )),
+            name,
+        );
+    }
+}
+
+#[test]
+fn an_agent_cannot_add_a_tile_or_plot_that_reads_a_private_folder() {
+    let d = private_vault();
+    for (_, name) in PRIVATE {
+        for gate in [crate::edit::Gate::Agent, crate::edit::Gate::Owner] {
+            let tile_args = serde_json::json!({"action": "add_tile", "note": "Notebooks/dash.md", "from": format!("[[{name}]]!C2:C4"), "fn": "sum"});
+            let plot_args = serde_json::json!({"action": "add_plot", "note": "Notebooks/dash.md", "type": "bar", "from": format!("[[{name}]]!A1:D4"), "x": "item", "y": "qty"});
+            for args in [tile_args, plot_args] {
+                match crate::edit::run(d.path(), &args, gate) {
+                    Ok(v) => panic!("{name}: {v}"),
+                    Err(e) => refused(&e.to_string(), name),
+                }
+            }
+        }
+        let text = std::fs::read_to_string(d.path().join("Notebooks/dash.md")).unwrap();
+        assert!(!text.contains(name), "{name} was written: {text}");
+    }
+}
+
+#[test]
+fn a_view_or_an_export_of_a_note_that_names_a_private_folder_shows_none_of_it() {
+    let d = private_vault();
+    let note = "```sheet name=S types=\"text,int\"\n| item | qty |\n|---|---|\n| a | =SUM([[_data/books/customers]]!C2:C4) |\n```\n\n```plot type=bar from=\"[[_data/books/customers]]!A1:D4\" x=item y=qty\n```\n\n```tile from=\"[[_data/books/customers]]!C2:C4\" fn=sum\n```\n";
+    std::fs::write(d.path().join("Notebooks/dash.md"), note).unwrap();
+    let view = crate::sheets::view(d.path(), "Notebooks/dash.md", 0, 0, 0).unwrap();
+    let shown: Vec<&str> = view
+        .rows
+        .iter()
+        .flatten()
+        .map(|c| c.text.as_str())
+        .collect();
+    assert!(!shown.contains(&"75"), "{shown:?}");
+    for format in ["xlsx", "csv", "docx"] {
+        let out = d.path().join(format!("Notebooks/out.{format}"));
+        let _ = crate::author::export_note(d.path(), "Notebooks/dash.md", format, &out);
+        if let Ok(bytes) = std::fs::read(&out) {
+            for secret in ["Sugar", "Salt", "Rice"] {
+                assert!(
+                    !bytes.windows(secret.len()).any(|w| w == secret.as_bytes()),
+                    "{format} carries {secret}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_public_path_and_a_ledger_reading_itself_still_work() {
+    let d = private_vault();
+    std::fs::write(
+        d.path().join("Notebooks/dash.md"),
+        "```tile from=\"[[./Notebooks//Stock]]!C2:C4\" fn=sum\n```\n",
+    )
+    .unwrap();
+    assert!(tile(d.path(), "Notebooks/dash.md", 0).is_ok());
+    std::fs::write(
+        d.path().join("_data/books/customers.md"),
+        format!("{STOCK}\n```tile from=\"[[customers]]!C2:C4\" fn=sum\n```\n"),
+    )
+    .unwrap();
+    let own = tile(d.path(), "_data/books/customers.md", 0).unwrap();
+    assert!(own.text.contains("75"), "{}", own.text);
+}
