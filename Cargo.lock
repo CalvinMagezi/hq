@@ -3868,6 +3868,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-rights"
+version = "0.9.1"
+dependencies = [
+ "hq-backup",
+ "hq-db",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "hq-sandbox"
 version = "0.9.1"
 dependencies = [

@@ -30,6 +30,7 @@ members = [
     "crates/hq-backup",
     "crates/hq-finance",
     "crates/hq-books",
+    "crates/hq-rights",
     "crates/hq-host",
     "crates/hq-acp",
     "crates/hq-sandbox",
@@ -188,6 +189,7 @@ hq-update = { path = "crates/hq-update" }
 hq-backup = { path = "crates/hq-backup" }
 hq-finance = { path = "crates/hq-finance" }
 hq-books = { path = "crates/hq-books" }
+hq-rights = { path = "crates/hq-rights" }
 hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
 hq-bridge = { path = "crates/hq-bridge" }
