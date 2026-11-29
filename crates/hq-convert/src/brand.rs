@@ -112,12 +112,17 @@ pub fn branding_dir(vault_path: &Path, brand_slug: &str) -> Result<PathBuf, Conv
         .ok_or_else(|| unknown_brand_error(vault_path, brand_slug))
 }
 
-fn resolve_relative(base: &Path, path: PathBuf) -> PathBuf {
-    if path.is_absolute() {
+/// Resolve a brand asset against the `Branding/` dir; unset unless it really lives in the vault
+/// outside private and dot folders (a brand.yaml is writable by a model).
+fn resolve_relative(vault: &Path, base: &Path, path: PathBuf) -> Option<PathBuf> {
+    let joined = if path.is_absolute() {
         path
     } else {
         base.join(path)
-    }
+    };
+    let real = fs::canonicalize(joined).ok()?;
+    let root = fs::canonicalize(vault).ok()?;
+    crate::vault_guard::readable_in_vault(&root, &real).then_some(real)
 }
 
 /// Read `Notebooks/Projects/<Brand>/Branding/brand.yaml`, resolving asset
@@ -135,10 +140,18 @@ pub fn load_brand_kit(vault_path: &Path, brand_slug: &str) -> Result<BrandKit, C
     let mut kit: BrandKit = serde_yaml::from_str(&raw)
         .map_err(|e| ConvertError::Other(format!("invalid brand.yaml for '{brand_slug}': {e}")))?;
 
-    kit.logo_light = kit.logo_light.map(|p| resolve_relative(&dir, p));
-    kit.logo_dark = kit.logo_dark.map(|p| resolve_relative(&dir, p));
-    kit.reference_docx = kit.reference_docx.map(|p| resolve_relative(&dir, p));
-    kit.reference_pptx = kit.reference_pptx.map(|p| resolve_relative(&dir, p));
+    kit.logo_light = kit
+        .logo_light
+        .and_then(|p| resolve_relative(vault_path, &dir, p));
+    kit.logo_dark = kit
+        .logo_dark
+        .and_then(|p| resolve_relative(vault_path, &dir, p));
+    kit.reference_docx = kit
+        .reference_docx
+        .and_then(|p| resolve_relative(vault_path, &dir, p));
+    kit.reference_pptx = kit
+        .reference_pptx
+        .and_then(|p| resolve_relative(vault_path, &dir, p));
 
     Ok(kit)
 }
@@ -174,10 +187,65 @@ logo_light: Assets/logo.png
         assert_eq!(kit.font, "Inter");
         assert_eq!(
             kit.logo_light.unwrap(),
-            vault
-                .path()
-                .join("Notebooks/Projects/Northwind/Branding/Assets/logo.png")
+            std::fs::canonicalize(
+                vault
+                    .path()
+                    .join("Notebooks/Projects/Northwind/Branding/Assets/logo.png")
+            )
+            .unwrap()
         );
+    }
+
+    fn kit_with(vault: &Path, yaml_paths: &str) -> BrandKit {
+        let dir = vault.join("Notebooks/Projects/Northwind/Branding");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("brand.yaml"),
+            format!("brand: northwind\nprimary_color: \"#000000\"\nfont: Inter\n{yaml_paths}\n"),
+        )
+        .unwrap();
+        load_brand_kit(vault, "northwind").unwrap()
+    }
+
+    #[test]
+    fn asset_paths_into_private_folders_or_outside_the_vault_are_unset() {
+        let vault = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        for f in ["_data/shot.png", "_data/ref.docx", "_data/ref.pptx"] {
+            std::fs::create_dir_all(vault.path().join("_data")).unwrap();
+            std::fs::write(vault.path().join(f), b"x").unwrap();
+        }
+        std::fs::write(outside.path().join("x.png"), b"x").unwrap();
+        std::fs::write(outside.path().join("r.docx"), b"x").unwrap();
+        let out = outside.path().display();
+        let kit = kit_with(
+            vault.path(),
+            &format!(
+                "logo_light: ../../../../_data/shot.png\nlogo_dark: {out}/x.png\n\
+                 reference_docx: ../../../../_data/ref.docx\nreference_pptx: {out}/r.docx"
+            ),
+        );
+        assert!(kit.logo_light.is_none() && kit.logo_dark.is_none());
+        assert!(kit.reference_docx.is_none() && kit.reference_pptx.is_none());
+        let kit = kit_with(
+            vault.path(),
+            "logo_light: ../../../../../escape.png\nreference_docx: ../../../../_data/ref.pptx",
+        );
+        assert!(kit.logo_light.is_none() && kit.reference_docx.is_none());
+    }
+
+    #[test]
+    fn legitimate_relative_assets_still_resolve() {
+        let vault = tempfile::tempdir().unwrap();
+        let dir = vault.path().join("Notebooks/Projects/Northwind/Branding");
+        std::fs::create_dir_all(dir.join("Assets")).unwrap();
+        std::fs::write(dir.join("Assets/logo.png"), b"x").unwrap();
+        std::fs::write(dir.join("ref.docx"), b"x").unwrap();
+        let kit = kit_with(
+            vault.path(),
+            "logo_light: Assets/logo.png\nreference_docx: ref.docx",
+        );
+        assert!(kit.logo_light.is_some() && kit.reference_docx.is_some());
     }
 
     #[test]

@@ -11,6 +11,7 @@ use anyhow::{Result, bail};
 use std::path::{Component, Path};
 
 /// Folders that hold HQ's identity, threads and databases. Note tools never write here.
+// Keep in step with hq_convert::vault_guard::PRIVATE_FOLDERS (which adds _trash).
 pub const PRIVATE_FOLDERS: &[&str] = &["_system", "_threads", "_data"];
 
 /// Folders whose files HQ loads as instructions or acts on as messages: skills (matched by

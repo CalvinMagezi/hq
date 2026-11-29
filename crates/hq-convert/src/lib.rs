@@ -25,6 +25,7 @@ pub mod ocr;
 pub mod outbound;
 pub mod pandoc;
 pub mod types;
+pub mod vault_guard;
 
 pub use inbound::InboundConverter;
 pub use ocr::OcrEngine;
