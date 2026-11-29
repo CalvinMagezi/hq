@@ -5,6 +5,7 @@ members = [
     "crates/hq-gate",
     "crates/hq-bridge",
     "crates/hq-net",
+    "crates/hq-pack",
     "crates/hq-tunnel",
     "crates/hq-edge",
     "crates/hq-core",
@@ -190,6 +191,7 @@ hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
 hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }
+hq-pack = { path = "crates/hq-pack" }
 hq-tunnel = { path = "crates/hq-tunnel" }
 hq-desktop = { path = "crates/hq-desktop" }
 hq-edge = { path = "crates/hq-edge" }
