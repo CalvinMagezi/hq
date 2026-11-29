@@ -25,7 +25,12 @@ Ask HQ in the phone chat where your mobile money went, and HQ calls `finance_imp
    them, so no other message is loaded.
 3. The phone posts the messages to `POST /api/finance/import/{action_id}`. The id is random, single
    use and valid only for an approved, acknowledged action. The route drops any sender the action
-   did not name, parses, adds new rows to the ledger and settles the action with five counts.
+   did not name, drops one-time-code messages (those with the `<#>` marker) before parsing, adds
+   new rows to the ledger and settles the action with five counts. The import also counts the
+   codes it dropped and the allowlisted messages it could not read as a transaction
+   (`Receipt::one_time_codes` and `unreadable`); the chat reply keeps its five counts.
+   A code message without the `<#>` marker is not detected as a code: it parses to nothing, so it
+   is counted as unreadable and never stored.
 4. The model is told the counts and a link. It never sees a message, an amount or an id.
 
 The first time, the phone has no permission to read messages. Android grants it only from

@@ -116,6 +116,8 @@ pub fn dedupe(drafts: Vec<Draft>) -> Vec<Draft> {
     out
 }
 
+const OTP_MARKER: &str = "<#>";
+
 const NUM: &str = r"(?:UGX\s*)*(\d[\d,]*(?:\.\d+)?)";
 
 static DATETIME: LazyLock<Regex> =
@@ -231,6 +233,13 @@ fn classify(body: &str) -> Option<(Kind, i64)> {
     Some((kind, amount))
 }
 
+/// One-time-code messages are never parsed, stored or counted as anything but a count. Only the
+/// `<#>` app-hash marker is recognised: a code message without it is not detected here, and is
+/// counted as unreadable because it carries no transaction.
+pub fn is_one_time_code(body: &str) -> bool {
+    body.contains(OTP_MARKER)
+}
+
 /// None means "not a transaction message" (promotion, notice), which is not an error.
 /// Like `parse`, and records the day the message arrived, which dates a message with no time in it.
 pub fn parse_at(sender: &str, body: &str, received_ms: i64) -> Option<Draft> {
@@ -293,6 +302,20 @@ mod tests {
             (d.amount_cents, d.fee_cents, d.balance_cents),
             (2_577_100, Some(0), Some(60_510))
         );
+    }
+
+    #[test]
+    fn the_marker_is_the_only_code_rule_and_unmarked_codes_parse_to_nothing() {
+        assert!(is_one_time_code("<#> Your code is 123456"));
+        assert!(!is_one_time_code("You have sent UGX 1,000 to <NAME>"));
+        for body in [
+            "Your verification code is 123456. Never share your PIN.",
+            "Use 482913 to confirm your MoMo login. Valid for 5 minutes.",
+            "Your one time code: 556677",
+        ] {
+            assert!(!is_one_time_code(body));
+            assert!(parse("MTNMobMoney", body).is_none(), "{body}");
+        }
     }
 
     #[test]
