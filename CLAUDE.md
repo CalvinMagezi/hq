@@ -115,6 +115,7 @@ assistant loads when it works there. Start from the file nearest the code you ar
 | `crates/hq-net/CLAUDE.md` | The private network |
 | `crates/hq-pack/CLAUDE.md` | Deployment packs (manifest and validator) |
 | `crates/hq-relay/CLAUDE.md` | Discord and Telegram |
+| `crates/hq-rights/CLAUDE.md` | Data rights |
 | `crates/hq-tools/CLAUDE.md` | HQ tools, harness sessions and the features built on them |
 | `crates/hq-tools-web/CLAUDE.md` | Web tools and remote MCP servers |
 | `crates/hq-vault/CLAUDE.md` | The vault client |
@@ -257,7 +258,7 @@ a document.
 | `hq-export` | Native note export (PDF, PNG, SVG through embedded Typst; DOCX; HTML, spreadsheets, JSON, XML, LaTeX, notebooks, Jira markup) with no external tools |
 | `hq-update` | Signed pull-based updater (library behind `hq update`) |
 | `hq-backup` | Encrypted backup and restore of a vault and its database: ChaCha20-Poly1305 in authenticated chunks, Argon2id or a key file, a hash manifest, hostile-archive checks. Pure Rust, no network |
-| `hq-books` | Local-only business ledger (customers, instalments, corrections) as Suite-computed notes under `_data/books/`; no model, index or network dependency (`tests/boundary.rs`) |
+| `hq-books` | Local-only ledger (customers, instalments, corrections) under `_data/books/`; no model or network dependency (`tests/boundary.rs`) |
 | `hq-host` | Built-in coding-agent host: pty panes, emulated screen, control socket, state detection |
 | `hq-gate` | Signed TCP transport for the host gate over a private tunnel (Ed25519 challenge, unix only); used by `hq host serve` and the `tcp` host transport |
 | `hq-net` | `hq net`: the WireGuard private plane (key and subnet setup, peer store, device configs, QR) and `hq-net-apply`, the Linux-only strict-grammar root applier. Root-only code is `cfg(target_os = "linux")`, never `cfg(unix)` |
