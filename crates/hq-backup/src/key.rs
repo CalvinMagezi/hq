@@ -121,13 +121,21 @@ impl Secret {
         SystemRandom::new()
             .fill(key.as_mut())
             .map_err(|_| BackupError::Refused("the system has no source of randomness".into()))?;
-        let mut file = crate::fsutil::create_private_file(path)?;
-        let mut line = Zeroizing::new(String::with_capacity(KEY_LEN * 2 + 1));
-        line.push_str(&hex::encode(key.as_ref()));
-        line.push('\n');
-        file.write_all(line.as_bytes())?;
-        file.sync_all()?;
-        Ok(())
+        write_key_file(&key, path)
+    }
+
+    /// The key a backup phrase (see [`crate::generate_phrase`]) stands for. It is the same kind of
+    /// secret as a key file, so it opens a backup made with the key file written by
+    /// [`Secret::write_phrase_key_file`]. Free text is refused: only words from the list count.
+    pub fn from_phrase(text: &str) -> Result<Self> {
+        Ok(Self(Inner::Key(phrase_key(text)?)))
+    }
+
+    /// Writes the key for `phrase` to `path` like [`Secret::generate_key_file`]: readable only by
+    /// you, refusing to replace a file. The file holds the key, never the words.
+    pub fn write_phrase_key_file(phrase: &str, path: &Path) -> Result<()> {
+        let key = phrase_key(phrase)?;
+        write_key_file(&key, path)
     }
 
     pub(crate) fn derive(
@@ -138,22 +146,7 @@ impl Secret {
         match (&self.0, kdf) {
             (Inner::Key(key), KdfParams::None) => Ok(Zeroizing::new(**key)),
             (Inner::Passphrase(text), KdfParams::Argon2id { cost, salt }) => {
-                cost.check()?;
-                let params =
-                    argon2::Params::new(cost.memory_kib, cost.passes, cost.lanes, Some(KEY_LEN))
-                        .map_err(|e| {
-                            BackupError::Corrupt(format!("key derivation settings: {e}"))
-                        })?;
-                let argon = argon2::Argon2::new(
-                    argon2::Algorithm::Argon2id,
-                    argon2::Version::V0x13,
-                    params,
-                );
-                let mut out = Zeroizing::new([0u8; KEY_LEN]);
-                argon
-                    .hash_password_into(text.as_bytes(), salt, out.as_mut())
-                    .map_err(|e| BackupError::Corrupt(format!("key derivation: {e}")))?;
-                Ok(out)
+                argon2id_key(text.as_bytes(), *cost, salt)
             }
             (Inner::Key(_), KdfParams::Argon2id { .. }) => refused(
                 "this backup was made with a passphrase; give the passphrase, not a key file",
@@ -167,6 +160,41 @@ impl Secret {
     pub(crate) fn is_passphrase(&self) -> bool {
         matches!(self.0, Inner::Passphrase(_))
     }
+}
+
+pub(crate) fn phrase_key(text: &str) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+    let canonical = crate::phrase::normalise(text)?;
+    argon2id_key(
+        canonical.as_bytes(),
+        crate::phrase::PHRASE_COST_V1,
+        crate::phrase::PHRASE_SALT_V1,
+    )
+}
+
+fn argon2id_key(
+    password: &[u8],
+    cost: Argon2Cost,
+    salt: &[u8],
+) -> Result<Zeroizing<[u8; KEY_LEN]>> {
+    cost.check()?;
+    let params = argon2::Params::new(cost.memory_kib, cost.passes, cost.lanes, Some(KEY_LEN))
+        .map_err(|e| BackupError::Corrupt(format!("key derivation settings: {e}")))?;
+    let argon = argon2::Argon2::new(argon2::Algorithm::Argon2id, argon2::Version::V0x13, params);
+    let mut out = Zeroizing::new([0u8; KEY_LEN]);
+    argon
+        .hash_password_into(password, salt, out.as_mut())
+        .map_err(|e| BackupError::Corrupt(format!("key derivation: {e}")))?;
+    Ok(out)
+}
+
+fn write_key_file(key: &[u8; KEY_LEN], path: &Path) -> Result<()> {
+    let mut file = crate::fsutil::create_private_file(path)?;
+    let mut line = Zeroizing::new(String::with_capacity(KEY_LEN * 2 + 1));
+    line.push_str(&hex::encode(key));
+    line.push('\n');
+    file.write_all(line.as_bytes())?;
+    file.sync_all()?;
+    Ok(())
 }
 
 /// Reads a small secret file after checking nobody else can read it. On Unix that means a plain
