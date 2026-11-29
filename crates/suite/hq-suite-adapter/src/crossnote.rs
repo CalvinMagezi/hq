@@ -2,7 +2,8 @@
 //! (`from="[[Stock]]!D2:D40"`).
 //!
 //! The other note is found by its file name under the vault, or by a vault-relative path when the
-//! name holds a `/`. It goes through `SuitePaths`, so nothing outside the vault can be named. The
+//! name holds a `/`. It goes through `SuitePaths`, so nothing outside the vault can be named, and
+//! neither form reaches a folder or file starting with `.` or `_` (the vault's own). The
 //! reach is one note deep: only the other note's `sheet` blocks are read, so a tile or plot that
 //! sits there never itself follows a third note, and a formula in a sheet reads its own note only.
 
@@ -83,11 +84,15 @@ fn stem_of(note: &str) -> &str {
 fn load_other(vault: &Path, name: &str) -> Result<(String, Document)> {
     let paths = SuitePaths::new(vault);
     let name = name.trim().trim_end_matches(".md");
-    if name.is_empty() || name.starts_with('.') || name.starts_with('~') {
+    if name.is_empty() || name.starts_with('~') || (name.starts_with('.') && !name.contains('/')) {
         bail!("`{name}` is not a note name");
     }
     let rel = if name.contains('/') {
-        let rel = format!("{name}.md");
+        let rel = path_form(name)?;
+        // The same rule as the name search, so a path cannot name a ledger the search would skip.
+        if rel.split('/').any(|part| part.starts_with(['.', '_'])) {
+            bail!("there is no note called `{name}` in this vault");
+        }
         let real = paths
             .resolve(&rel)
             .map_err(|_| anyhow::anyhow!("`{name}` is not a note in this vault"))?;
@@ -113,6 +118,14 @@ fn load_other(vault: &Path, name: &str) -> Result<(String, Document)> {
     let text = std::fs::read_to_string(&real)
         .with_context(|| format!("the note `{name}` cannot be read"))?;
     Ok((rel, Document::parse(&text)))
+}
+
+/// A note named by its path, in its one spelling (`./a//b` and `a/b.md` are both `a/b.md`).
+fn path_form(name: &str) -> Result<String> {
+    let name = name.trim().trim_end_matches(".md");
+    hq_vault::rel_path::RelPath::parse(&format!("{name}.md"))
+        .map(|p| p.normalized())
+        .map_err(|_| anyhow::anyhow!("`{name}` is not a note in this vault"))
 }
 
 /// The one note whose file name is `<name>.md` (case does not matter). Folders that start with a
