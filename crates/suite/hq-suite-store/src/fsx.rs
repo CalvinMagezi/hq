@@ -52,6 +52,12 @@ fn write_partial(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
         .create_new(true)
         .open(&tmp)
         .map_err(|e| StoreError::io(&tmp, e))?;
+    // Before any byte lands, so a private (0600) file's replacement is never readable by others.
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && !meta.is_symlink()
+    {
+        let _ = f.set_permissions(meta.permissions());
+    }
     f.write_all(bytes).map_err(|e| StoreError::io(&tmp, e))?;
     f.sync_all().map_err(|e| StoreError::io(&tmp, e))?;
     Ok(tmp)
@@ -191,6 +197,20 @@ mod tests {
             .flatten()
             .collect();
         assert_eq!(names.len(), 1, "no temporary file is left behind");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_file_keeps_its_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("private.md");
+        atomic_write(&p, b"one").unwrap();
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        atomic_write(&p, b"two").unwrap();
+        let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        assert_eq!(fs::read(&p).unwrap(), b"two");
     }
 
     #[test]

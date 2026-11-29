@@ -1,0 +1,17 @@
+[package]
+name = "hq-books"
+version.workspace = true
+edition.workspace = true
+# `File::lock`.
+rust-version = "1.89"
+license.workspace = true
+description = "Local-only small business ledger: customers, instalments and corrections, stored as a note the HQ Suite computes"
+
+# Deliberately no dependency on hq-llm, hq-memory, hq-vault or hq-db: customer names and amounts must
+# not have a path to a model, an index or a sync layer. tests/boundary.rs fails if that changes.
+[dependencies]
+chrono = { workspace = true }
+
+[dev-dependencies]
+rand = { workspace = true }
+tempfile = { workspace = true }
