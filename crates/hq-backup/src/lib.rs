@@ -12,6 +12,7 @@ mod error;
 mod fsutil;
 mod key;
 pub mod object;
+mod phrase;
 mod retention;
 mod snapshot;
 pub mod status;
@@ -22,4 +23,5 @@ pub use archive::{
 };
 pub use error::{BackupError, Result};
 pub use key::{Argon2Cost, Secret, read_private_file};
+pub use phrase::{PHRASE_WORDS, generate_phrase};
 pub use retention::{EXTENSION, file_name, is_backup_name, list, newest, prune, sweep_partials};
