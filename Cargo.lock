@@ -3529,6 +3529,7 @@ dependencies = [
  "chrono",
  "dirs",
  "encoding_rs",
+ "quick-xml 0.42.0",
  "regex",
  "roxmltree 0.21.1",
  "scraper",
@@ -3887,6 +3888,7 @@ dependencies = [
  "hq-finance",
  "hq-suite-calc",
  "hq-suite-docs",
+ "hq-suite-exchange",
  "hq-suite-governor",
  "hq-suite-md",
  "hq-suite-shrink",
@@ -3896,6 +3898,7 @@ dependencies = [
  "hq-suite-xlsx",
  "hq-vault",
  "image",
+ "libc",
  "rand 0.8.8",
  "serde",
  "serde_json",
@@ -3923,6 +3926,20 @@ dependencies = [
  "hq-suite-md",
  "thiserror 2.0.18",
  "tokio",
+]
+
+[[package]]
+name = "hq-suite-exchange"
+version = "0.9.1"
+dependencies = [
+ "hex",
+ "hq-convert",
+ "hq-suite-md",
+ "hq-suite-xlsx",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

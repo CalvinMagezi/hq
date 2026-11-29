@@ -1,0 +1,19 @@
+[package]
+name = "hq-suite-exchange"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HQ Suite spreadsheet exchange: the published workbook's marker and snapshot, and the check that a file is one HQ published"
+
+# Pure: bytes in, values out. Files, the vault and the clock come in through the adapter
+# (crates/suite/CLAUDE.md). The snapshot holds the text of the rows it was taken from, so a type
+# here never prints that text.
+[dependencies]
+hex = { workspace = true }
+hq-convert = { workspace = true }
+hq-suite-md = { workspace = true }
+hq-suite-xlsx = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }

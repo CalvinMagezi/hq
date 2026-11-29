@@ -10,6 +10,7 @@
 
 mod cells;
 mod chart;
+mod exchange;
 mod package;
 
 pub use chart::{ChartKind, ChartSeries, ChartSpec, MAX_SERIES};
@@ -17,6 +18,7 @@ pub use chart::{ChartKind, ChartSeries, ChartSpec, MAX_SERIES};
 use hq_suite_md::ColType;
 
 pub use cells::formula_is_safe;
+pub use exchange::{ExchangeSheet, ID_HEADER, write_exchange};
 
 /// Longest sheet name Excel accepts.
 pub const MAX_SHEET_NAME: usize = 31;

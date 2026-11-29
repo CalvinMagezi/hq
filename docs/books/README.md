@@ -52,6 +52,8 @@ same kind, customer and agreement, and the change as a signed amount (`-50.00` t
 | `_data/books/customers.md` | Customer names | `_data` is a private vault folder: vault read tools refuse it and the listing skips it. File mode 0600, folder 0700 |
 | `_data/books/ledger.md` | Customer ids, dates, amounts. No names | Same as above |
 | Web Suite API and the PWA | Names and amounts, when the owner opens or edits a books note | They serve and edit any vault path, `_data` included, for the signed-in owner. The edit keeps the file's mode (0600). They do not take the books lock: see `docs/techdebt/books-suite-edit-no-lock.md` |
+| `_data/books/exchange/` | A snapshot of each published workbook: names, amounts, the path it went to | Same private folder, mode 0700, files 0600 (forced on every publish). `remove_customer` deletes every file in it |
+| A published workbook (`.xlsx`) | Names and amounts, wherever the owner put it | HQ does not control it: it is a file outside the vault. Removing a customer cannot reach it, and HQ refuses to publish over it afterwards (no snapshot on record) |
 | Temp file next to each note | The same text, for an instant | Atomic replace; a stale one is deleted before the next write |
 | Search and embeddings | Nothing | The index walks `Notebooks/` only and skips `_data` |
 | Chat and model context | Nothing | Agents reach notes through vault tools, which refuse `_data`; errors and `Debug` carry ids, never names |
@@ -64,7 +66,12 @@ same kind, customer and agreement, and the change as a signed amount (`-50.00` t
 `Books::remove_customer` deletes one customer and every row that names them from both notes. It
 finds the `customer` and `id` columns by header and drops every matching table line, indented ones
 too, without reading or checking any other row, so a hand edit elsewhere cannot stop it. It deletes
-both temp files a crashed write may have left. Ids are never reused: the counters stay. It does not
+both temp files a crashed write may have left. It also deletes every file under
+`_data/books/exchange/` (the snapshots of published workbooks, whoever they were about) and counts
+them in `Removal::exchange_files`. A workbook already published outside HQ still holds the name: delete
+it yourself. Publishing over it is then refused, because the snapshot that proves HQ wrote it is gone.
+Publishing holds the same write lock from reading the rows to the last rename
+(`Books::with_write_lock`), so a removal waits for it and then sweeps what it wrote. Ids are never reused: the counters stay. It does not
 touch earlier backups, the filesystem's freed blocks, or names typed into other notes.
 
 ## Limits

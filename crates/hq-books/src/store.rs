@@ -21,6 +21,9 @@ use std::sync::{Mutex, MutexGuard};
 
 pub const LEDGER_REL: &str = "_data/books/ledger.md";
 pub const CUSTOMERS_REL: &str = "_data/books/customers.md";
+/// The folder HQ keeps spreadsheet-exchange snapshots in. It holds customer names, so this crate
+/// owns it: removing a customer deletes everything in it.
+pub const EXCHANGE_REL: &str = "_data/books/exchange";
 const BOOKS_DIR_REL: &str = "_data/books";
 const LOCK_NAME: &str = ".lock";
 const LEDGER_FILE: &str = "ledger.md";
@@ -42,6 +45,8 @@ pub struct Removal {
     /// Lines naming the id that have more cells than the header, so which column holds what is
     /// unknown. They are left for the owner to fix; removal is not complete while this is not 0.
     pub unreadable: usize,
+    /// Files deleted from the exchange folder (every snapshot, whoever it was about).
+    pub exchange_files: usize,
 }
 
 /// A handle on one vault's books. Cheap to make; every call reads the files fresh.
@@ -438,11 +443,55 @@ impl Books {
         }
         let (rows, bad_rows) = self.drop_matching(LEDGER_FILE, "customer", id)?;
         let (customers, bad_names) = self.drop_matching(CUSTOMERS_FILE, "id", id)?;
+        let exchange_files = self.clear_exchange()?;
         Ok(Removal {
             rows,
             customers,
             unreadable: bad_rows + bad_names,
+            exchange_files,
         })
+    }
+
+    /// Runs `f` while holding the write locks every change to the books takes, so a removal or an
+    /// edit cannot land halfway through it. Reads (`rows`, `customers`) take no lock and are safe
+    /// inside. Do not call another writing method of `Books` from `f`: the lock is not reentrant.
+    pub fn with_write_lock<T>(&self, f: impl FnOnce() -> T) -> Result<T, Error> {
+        let _g = self.lock(false)?;
+        Ok(f())
+    }
+
+    /// Deletes every file under the exchange folder and counts them. A link is removed, never
+    /// followed; the folder itself stays.
+    fn clear_exchange(&self) -> Result<usize, Error> {
+        fn sweep(dir: &Path) -> std::io::Result<usize> {
+            let mut n = 0;
+            for entry in std::fs::read_dir(dir)? {
+                let path = entry?.path();
+                if std::fs::symlink_metadata(&path)?.is_dir() {
+                    n += sweep(&path)?;
+                    std::fs::remove_dir(&path)?;
+                } else {
+                    std::fs::remove_file(&path)?;
+                    n += 1;
+                }
+            }
+            Ok(n)
+        }
+        let dir = self.vault.join(EXCHANGE_REL);
+        self.check_links(None)?;
+        match std::fs::symlink_metadata(&dir) {
+            Ok(m) if m.file_type().is_symlink() => {
+                std::fs::remove_file(&dir)?;
+                Ok(1)
+            }
+            Ok(m) if m.is_dir() => Ok(sweep(&dir)?),
+            Ok(_) => {
+                std::fs::remove_file(&dir)?;
+                Ok(1)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Drops every table line of `file` whose `column` cell is `id`, and counts the shifted lines
