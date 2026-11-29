@@ -128,9 +128,9 @@ class CaptureActivity : ComponentActivity() {
                 val result = runBlocking { OutboxSender.sendHeld(HqServices.get(app).client, q) }
                 runOnUiThread {
                     when {
-                        result is Sent.Done && result.path != null -> {
-                            box.remove(q.id)
-                            startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, Links.noteLink(result.path)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                        result is Sent.Done -> {
+                            OutboxSender.complete(box, SentLog.of(app), q, result.path)
+                            if (result.path != null) startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, Links.noteLink(result.path)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                         }
                         result is Sent.Refused -> Toast.makeText(app, app.getString(R.string.capture_refused_toast, result.why), Toast.LENGTH_LONG).show()
                         else -> Toast.makeText(app, app.getString(R.string.capture_queued_toast), Toast.LENGTH_LONG).show()
