@@ -1,3 +1,10 @@
+---
+audience: build
+order: 60
+summary: "The deployment pack format: a data-only folder that changes HQ's colors, wording and narrow defaults."
+updated: 2026-11-29
+---
+
 # Deployment packs
 
 > **Status: nothing loads a pack yet.** This page describes the manifest and the checker in the
