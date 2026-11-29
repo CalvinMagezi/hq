@@ -2,7 +2,7 @@
 
 `hq-books` keeps customers, what they agreed to pay, the instalments they paid and the corrections
 to either, on your own machine. This page is the data-flow review: where a copy of the data can be,
-and what keeps it from going further. Status: library only, nothing calls it yet.
+and what keeps it from going further. Status: library only, nothing calls it yet (the review list and confirm calls are in `hq_books::review`).
 
 ## The shape
 
@@ -84,5 +84,24 @@ touch earlier backups, the filesystem's freed blocks, or names typed into other 
   written. A note that mixes `\n` and `\r\n` endings is rewritten with the one the first line uses.
 - A tile with no matching rows shows the Suite's "no numbers" error, for example Received before the
   first payment.
-- Not built: clearing `unsure` on a draft, and any review or confirm-list feature. An unsure row can
-  be confirmed only after the owner sets its `review` cell to `ok` in the note.
+- Not built: any caller of the review calls (web route, daily card, apps) and un-confirming a row.
+
+## Review
+
+`Books::review_list` returns the drafts, unsure first, each group oldest date first. It holds
+customer names, so it is for the owner's screen only and its `Debug` hides them. Every row is added as
+a draft: `add_row` and `add_rows` refuse a row marked confirmed. There are two ways to confirm, and no
+other:
+
+- `confirm_bulk(ids)` takes at most 500 ids. It confirms the clear drafts and reports every other id
+  with a reason (`Unsure`, `Unknown`, `AlreadyConfirmed`, `Duplicate`, `TargetNotConfirmed`,
+  `AgreementNotConfirmed`). A correction or payment goes through with the row it points at in the same
+  call. The flag is read from the file under the lock, so a stale list cannot confirm a row flagged after
+  it was shown. If the final set breaks a rule (for example two draft corrections that together take an
+  original below zero) the call fails, names one row and writes nothing. One overdrawing draft therefore
+  blocks the whole batch: discard or edit it, or leave its id out, and call again.
+- `confirm_one(id)` confirms one draft, flagged or not, and clears the flag as it does.
+
+`edit_draft` changes a draft's date, amount, customer, agreement or flag. A confirmed row answers
+`Locked` to every edit; fix it with a correction row. Counts for a daily card come from this list and
+stay on the device.

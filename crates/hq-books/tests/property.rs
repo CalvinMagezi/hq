@@ -72,7 +72,7 @@ fn totals_are_confirmed_rows_with_corrections_applied() {
             };
             // Illegal picks are refused by the rules; the loop only keeps what they allow.
             if let Some(n) = attempt {
-                let _ = b.add_row(n);
+                let _ = b.seed(n);
             }
             if rng.gen_bool(0.2) && !rows.is_empty() {
                 let ids: Vec<RowId> = rows
@@ -80,7 +80,7 @@ fn totals_are_confirmed_rows_with_corrections_applied() {
                     .filter(|_| rng.gen_bool(0.3))
                     .map(|r| r.id)
                     .collect();
-                let _ = b.confirm(&ids);
+                let _ = b.confirm_bulk(&ids);
             }
         }
         let rows = b.rows().unwrap();

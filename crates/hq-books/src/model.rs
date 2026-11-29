@@ -109,7 +109,8 @@ pub struct Row {
     pub unsure: bool,
 }
 
-/// What a caller supplies; the id is assigned on write.
+/// What a caller supplies; the id is assigned on write. Every row enters as a draft: a row with
+/// `Status::Confirmed` is refused, and `confirm_bulk` or `confirm_one` is the only way to confirm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewRow {
     pub source: String,
@@ -125,8 +126,11 @@ pub struct NewRow {
 }
 
 impl NewRow {
-    /// A source is 1 to 40 of `a-z 0-9 _ . : -`, so it can never carry a person's text.
+    /// A row must be a draft. A source is 1 to 40 of `a-z 0-9 _ . : -`, so it can never carry a person's text.
     pub(crate) fn check(&self) -> Result<(), Error> {
+        if self.status == Status::Confirmed {
+            return Err(Error::BadInput("status"));
+        }
         let ok = (1..=40).contains(&self.source.len())
             && self
                 .source

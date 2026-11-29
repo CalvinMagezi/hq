@@ -64,7 +64,7 @@ fn discarding_drafts_removes_only_drafts_nothing_points_at() {
     let (d, b) = books();
     let c = b.add_customer("A").unwrap();
     let agreed = b
-        .add_row(new_row(c, Kind::Agreed, 1_000, Status::Confirmed))
+        .seed(new_row(c, Kind::Agreed, 1_000, Status::Confirmed))
         .unwrap();
     let wrong = b
         .add_row(new_row(c, Kind::Agreed, 77, Status::Draft))
@@ -95,8 +95,7 @@ fn discarding_drafts_removes_only_drafts_nothing_points_at() {
     let orig = b.rows().unwrap().remove(0);
     let bad = b.add_row(correction(&orig, -900, Status::Draft)).unwrap();
     b.discard_draft(&[bad]).unwrap();
-    b.add_row(correction(&orig, -100, Status::Confirmed))
-        .unwrap();
+    b.seed(correction(&orig, -100, Status::Confirmed)).unwrap();
 }
 
 fn text_has_row(d: &tempfile::TempDir, id: &str) -> bool {
@@ -239,7 +238,7 @@ fn confirm_changes_only_the_status_text_and_keeps_the_spacing() {
     edit(&d, "ledger.md", |t| {
         t.replace("| r1 | draft | agreed |", "|  r1  |   draft    | agreed |")
     });
-    b.confirm(&[RowId(1)]).unwrap();
+    b.confirm_one(RowId(1)).unwrap();
     let text = std::fs::read_to_string(path(&d, "ledger.md")).unwrap();
     assert!(
         text.contains("|  r1  |   confirmed    | agreed |"),
@@ -279,7 +278,7 @@ fn a_source_that_starts_like_a_formula_is_guarded_and_reads_back() {
 fn a_row_with_an_indent_is_seen_by_the_crate_so_its_id_is_not_reused() {
     let (d, b) = books();
     let c = b.add_customer("A").unwrap();
-    b.add_row(new_row(c, Kind::Agreed, 900, Status::Confirmed))
+    b.seed(new_row(c, Kind::Agreed, 900, Status::Confirmed))
         .unwrap();
     edit(&d, "ledger.md", |t| {
         let t = t.replace("| r1 |", "  | r1 |");

@@ -29,7 +29,7 @@ const CUSTOMERS_FILE: &str = "customers.md";
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// Held for the length of one write: the in-process mutex, then a file lock other processes honour.
-struct WriteGuard {
+pub(crate) struct WriteGuard {
     _mutex: MutexGuard<'static, ()>,
     _file: Option<File>,
 }
@@ -50,22 +50,22 @@ pub struct Books {
     vault: PathBuf,
 }
 
-struct Ledger {
+pub(crate) struct Ledger {
     lines: Vec<String>,
     eol: &'static str,
     trailing: bool,
     table: Table,
-    rows: Vec<Row>,
+    pub(crate) rows: Vec<Row>,
     currency: Currency,
     next_row: u64,
 }
 
-struct People {
+pub(crate) struct People {
     lines: Vec<String>,
     eol: &'static str,
     trailing: bool,
     table: Table,
-    customers: Vec<Customer>,
+    pub(crate) customers: Vec<Customer>,
     next_customer: u64,
 }
 
@@ -140,7 +140,7 @@ impl Books {
 
     /// Takes the write locks. With `create` false and no books folder yet there is nothing to
     /// protect, so only the in-process lock is taken.
-    fn lock(&self, create: bool) -> Result<WriteGuard, Error> {
+    pub(crate) fn lock(&self, create: bool) -> Result<WriteGuard, Error> {
         let mutex = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         self.check_links(Some(LOCK_NAME))?;
         let dir = self.books_dir();
@@ -193,7 +193,7 @@ impl Books {
         }
     }
 
-    fn load_ledger(&self) -> Result<Option<Ledger>, Error> {
+    pub(crate) fn load_ledger(&self) -> Result<Option<Ledger>, Error> {
         let Some(note) = self.read_note(LEDGER_FILE)? else {
             return Ok(None);
         };
@@ -224,7 +224,7 @@ impl Books {
         }))
     }
 
-    fn load_people(&self) -> Result<Option<People>, Error> {
+    pub(crate) fn load_people(&self) -> Result<Option<People>, Error> {
         let Some(note) = self.read_note(CUSTOMERS_FILE)? else {
             return Ok(None);
         };
@@ -355,49 +355,21 @@ impl Books {
         Ok(ids)
     }
 
-    /// Confirms a set of rows together, so a correction and the row it fixes can be confirmed in
-    /// one call. Returns how many changed. An unknown id, or a set that would break a rule, changes
-    /// nothing. Only the text of each row's status cell changes; its spacing stays.
-    pub fn confirm(&self, ids: &[RowId]) -> Result<usize, Error> {
-        let _g = self.lock(false)?;
-        let Some(mut l) = self.load_ledger()? else {
-            return match ids.first() {
-                Some(id) => Err(Error::UnknownRow(*id)),
-                None => Ok(0),
-            };
-        };
-        let wanted: HashSet<RowId> = ids.iter().copied().collect();
-        if let Some(missing) = wanted
-            .iter()
-            .find(|id| !l.rows.iter().any(|r| r.id == **id))
-        {
-            return Err(Error::UnknownRow(*missing));
-        }
-        let mut next = l.rows.clone();
-        let mut changed: HashSet<RowId> = HashSet::new();
-        for r in next.iter_mut().filter(|r| wanted.contains(&r.id)) {
-            if r.status != Status::Confirmed {
-                r.status = Status::Confirmed;
-                changed.insert(r.id);
+    /// Validates `next` (the same rows, same order, some cells changed) and rewrites only the
+    /// cells that differ, so spacing and everything the owner added stay as written.
+    pub(crate) fn commit_rows(&self, mut l: Ledger, next: &[Row]) -> Result<(), Error> {
+        validate(next)?;
+        let digits = l.currency.digits();
+        for (((line, _), old), new) in l.table.rows.iter().zip(&l.rows).zip(next) {
+            for (i, name) in l.table.header.iter().enumerate() {
+                let (was, now) = (cell_for(old, name, digits), cell_for(new, name, digits));
+                if was != now {
+                    l.lines[*line] = replace_cell(&l.lines[*line], i, &now)
+                        .ok_or(note_err(*line + 1, "no cell to change"))?;
+                }
             }
         }
-        if changed.is_empty() {
-            return Ok(0);
-        }
-        validate(&next)?;
-        let status_col = l
-            .table
-            .col("status")
-            .ok_or(note_err(1, "no status column"))?;
-        for ((line, _), row) in l.table.rows.iter().zip(&l.rows) {
-            if changed.contains(&row.id) {
-                l.lines[*line] =
-                    replace_cell(&l.lines[*line], status_col, Status::Confirmed.as_str())
-                        .ok_or(note_err(*line + 1, "no status cell"))?;
-            }
-        }
-        self.write_note(LEDGER_FILE, &join_lines(&l.lines, l.eol, l.trailing))?;
-        Ok(changed.len())
+        self.write_note(LEDGER_FILE, &join_lines(&l.lines, l.eol, l.trailing))
     }
 
     /// Removes draft rows, so a wrong draft is not permanent. A confirmed row is refused, and so is

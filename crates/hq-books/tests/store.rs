@@ -15,9 +15,9 @@ fn instalments_against_one_agreed_amount_and_a_correction() {
     let (_d, b) = books();
     let c = b.add_customer("Example Customer").unwrap();
     let agreed = b
-        .add_row(new_row(c, Kind::Agreed, 100_000, Status::Confirmed))
+        .seed(new_row(c, Kind::Agreed, 100_000, Status::Confirmed))
         .unwrap();
-    b.add_row(payment(c, 40_000, agreed, Status::Confirmed))
+    b.seed(payment(c, 40_000, agreed, Status::Confirmed))
         .unwrap();
     b.add_row(payment(c, 25_000, agreed, Status::Draft))
         .unwrap();
@@ -56,11 +56,10 @@ fn removing_a_customer_leaves_no_trace_of_them_and_keeps_the_others() {
     let keep = b.add_customer("Keeper").unwrap();
     let gone = b.add_customer("Zebra Quux").unwrap();
     let a = b
-        .add_row(new_row(gone, Kind::Agreed, 5_000, Status::Confirmed))
+        .seed(new_row(gone, Kind::Agreed, 5_000, Status::Confirmed))
         .unwrap();
-    b.add_row(payment(gone, 1_000, a, Status::Confirmed))
-        .unwrap();
-    b.add_row(new_row(keep, Kind::Agreed, 7_000, Status::Confirmed))
+    b.seed(payment(gone, 1_000, a, Status::Confirmed)).unwrap();
+    b.seed(new_row(keep, Kind::Agreed, 7_000, Status::Confirmed))
         .unwrap();
     b.remove_customer(gone).unwrap();
     assert_eq!(b.rows().unwrap().len(), 1);
@@ -85,7 +84,7 @@ fn bad_input_is_refused_and_changes_nothing() {
     let c = b.add_customer("A").unwrap();
     let before = text_of(&d, "ledger.md");
     let agreed = b
-        .add_row(new_row(c, Kind::Agreed, 1_000, Status::Confirmed))
+        .seed(new_row(c, Kind::Agreed, 1_000, Status::Confirmed))
         .unwrap();
     let after_one = text_of(&d, "ledger.md");
     assert_ne!(before, after_one);
@@ -132,13 +131,12 @@ fn bad_input_is_refused_and_changes_nothing() {
 fn an_original_can_be_corrected_again_but_a_correction_cannot_be_corrected() {
     let (_d, b) = books();
     let c = b.add_customer("A").unwrap();
-    b.add_row(new_row(c, Kind::Agreed, 1_000, Status::Confirmed))
+    b.seed(new_row(c, Kind::Agreed, 1_000, Status::Confirmed))
         .unwrap();
     let orig = b.rows().unwrap().remove(0);
-    b.add_row(correction(&orig, -100, Status::Confirmed))
-        .unwrap();
+    b.seed(correction(&orig, -100, Status::Confirmed)).unwrap();
     b.add_row(correction(&orig, -50, Status::Draft)).unwrap();
-    b.add_row(correction(&orig, 30, Status::Confirmed)).unwrap();
+    b.seed(correction(&orig, 30, Status::Confirmed)).unwrap();
     assert!(matches!(
         b.add_row(correction(&orig, -931, Status::Draft)),
         Err(Error::NegativeResult(_))
@@ -158,17 +156,16 @@ fn overpayment_is_allowed_and_a_confirmed_payment_needs_a_confirmed_agreement() 
         .add_row(new_row(c, Kind::Agreed, 1_000, Status::Draft))
         .unwrap();
     assert!(matches!(
-        b.add_row(payment(c, 500, draft, Status::Confirmed)),
+        b.seed(payment(c, 500, draft, Status::Confirmed)),
         Err(Error::UnconfirmedAgreement(_))
     ));
     let pay = b.add_row(payment(c, 500, draft, Status::Draft)).unwrap();
     assert!(matches!(
-        b.confirm(&[pay]),
+        b.confirm_one(pay),
         Err(Error::UnconfirmedAgreement(_))
     ));
-    assert_eq!(b.confirm(&[draft, pay]).unwrap(), 2);
-    b.add_row(payment(c, 9_000, draft, Status::Confirmed))
-        .unwrap();
+    assert_eq!(b.confirm_bulk(&[draft, pay]).unwrap().confirmed.len(), 2);
+    b.seed(payment(c, 9_000, draft, Status::Confirmed)).unwrap();
 }
 
 #[test]
@@ -180,15 +177,15 @@ fn confirming_a_set_works_together_and_unknown_ids_change_nothing() {
         .unwrap();
     let orig = b.rows().unwrap().remove(0);
     let f = b.add_row(correction(&orig, -100, Status::Draft)).unwrap();
-    assert!(matches!(b.confirm(&[f]), Err(Error::UnconfirmedTarget(_))));
+    assert!(matches!(b.confirm_one(f), Err(Error::UnconfirmedTarget(_))));
     let before = text_of(&d, "ledger.md");
     assert!(matches!(
-        b.confirm(&[a, RowId(77)]),
+        b.confirm_one(RowId(77)),
         Err(Error::UnknownRow(_))
     ));
     assert_eq!(text_of(&d, "ledger.md"), before);
-    assert_eq!(b.confirm(&[a, f]).unwrap(), 2);
-    assert_eq!(b.confirm(&[a, f]).unwrap(), 0);
+    assert_eq!(b.confirm_bulk(&[a, f]).unwrap().confirmed.len(), 2);
+    assert!(b.confirm_bulk(&[a, f]).unwrap().confirmed.is_empty());
     assert!(b.drafts().unwrap().is_empty());
 }
 
@@ -206,7 +203,7 @@ fn owner_edits_in_the_note_survive_a_write() {
     std::fs::write(&path, &edited).unwrap();
     b.add_row(new_row(c, Kind::Agreed, 2_000, Status::Draft))
         .unwrap();
-    b.confirm(&[RowId(1)]).unwrap();
+    b.confirm_one(RowId(1)).unwrap();
     let after = std::fs::read_to_string(&path).unwrap();
     assert!(after.contains("My own note.") && after.contains("```tile from=A1:A2 fn=count"));
     assert!(after.contains("from=A1:J100000 fn=sum"));
@@ -335,20 +332,23 @@ fn unsure_is_kept_in_the_note_and_blocks_confirming() {
         .unwrap();
     assert!(b.rows().unwrap()[0].unsure);
     assert!(text_of(&d, "ledger.md").contains("| unsure | 5.00 |"));
-    assert!(matches!(b.confirm(&[id]), Err(Error::UnsureConfirmed(_))));
+    assert_eq!(
+        b.confirm_bulk(&[id]).unwrap().skipped,
+        vec![(id, hq_books::Skip::Unsure)]
+    );
     assert!(matches!(
         b.add_row(hq_books::NewRow {
             unsure: true,
             ..new_row(c, Kind::Agreed, 5, Status::Confirmed)
         }),
-        Err(Error::UnsureConfirmed(_))
+        Err(Error::BadInput("status"))
     ));
     let path = d.path().join("_data/books/ledger.md");
     let text = std::fs::read_to_string(&path)
         .unwrap()
         .replace("| unsure |", "| ok |");
     std::fs::write(&path, text).unwrap();
-    assert_eq!(b.confirm(&[id]).unwrap(), 1);
+    assert_eq!(b.confirm_bulk(&[id]).unwrap().confirmed, vec![id]);
 }
 
 #[test]
@@ -378,4 +378,56 @@ fn a_ledger_whose_columns_moved_or_are_missing_is_refused_even_with_no_rows() {
     )
     .unwrap();
     assert_eq!(b.customers().unwrap().len(), 1);
+}
+
+#[test]
+fn every_row_enters_as_a_draft() {
+    let (d, b) = books();
+    let c = b.add_customer("A").unwrap();
+    let before = text_of(&d, "ledger.md");
+    let confirmed = new_row(c, Kind::Agreed, 100, Status::Confirmed);
+    assert!(matches!(
+        b.add_row(confirmed.clone()),
+        Err(Error::BadInput("status"))
+    ));
+    // One confirmed row in a batch refuses the whole batch.
+    let draft = new_row(c, Kind::Agreed, 100, Status::Draft);
+    assert!(matches!(
+        b.add_rows(&[draft.clone(), confirmed]),
+        Err(Error::BadInput("status"))
+    ));
+    assert_eq!(text_of(&d, "ledger.md"), before);
+    let ids = b.add_rows(&[draft.clone(), draft]).unwrap();
+    assert!(b.rows().unwrap().iter().all(|r| r.status == Status::Draft));
+    assert_eq!(ids.len(), 2);
+}
+
+#[test]
+fn the_rules_the_old_confirmed_inserts_tested_hold_at_confirm_time() {
+    let (d, b) = books();
+    let c = b.add_customer("A").unwrap();
+    let agreed = b
+        .add_row(new_row(c, Kind::Agreed, 1_000, Status::Draft))
+        .unwrap();
+    // A payment or a correction cannot be confirmed before what it points at.
+    let pay = b.add_row(payment(c, 100, agreed, Status::Draft)).unwrap();
+    let o = b.rows().unwrap().remove(0);
+    let fix = b.add_row(correction(&o, -100, Status::Draft)).unwrap();
+    assert!(matches!(
+        b.confirm_one(pay),
+        Err(Error::UnconfirmedAgreement(_))
+    ));
+    assert!(matches!(
+        b.confirm_one(fix),
+        Err(Error::UnconfirmedTarget(_))
+    ));
+    b.confirm_one(agreed).unwrap();
+    // Drafts count against the original, so confirming one that the others would overdraw is refused.
+    let big = b.add_row(correction(&o, -950, Status::Draft)).unwrap();
+    let before = text_of(&d, "ledger.md");
+    assert!(matches!(b.confirm_one(fix), Err(Error::NegativeResult(_))));
+    assert_eq!(text_of(&d, "ledger.md"), before);
+    b.discard_draft(&[big]).unwrap();
+    b.confirm_one(fix).unwrap();
+    b.confirm_one(pay).unwrap();
 }

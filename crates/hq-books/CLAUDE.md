@@ -34,11 +34,20 @@ is, with one difference: this ledger holds customer names.
   `_data/books/.lock`, refuses symlinks on the books path and tightens the folder to 0700.
 - **Removal is lenient.** `remove_customer` reads columns by header and never parses or validates
   rows, so a hand edit elsewhere cannot block a data-rights request.
-- **Owner edits survive.** A note that exists is edited line by line (`note.rs`); `confirm` changes
-  only the status cell's text. Mixed line endings are normalised to the first style. A line counts
+- **Owner edits survive.** A note that exists is edited line by line (`note.rs`); confirming and editing a draft
+  change only the cells that differ. Mixed line endings are normalised to the first style. A line counts
   as a row exactly as the Suite counts it (trimmed first). Text, `source` included, goes through
   `cell.rs` (formula guard, pipe and backslash escape, controls become spaces).
 - Money is `i64` minor units with checked arithmetic. One amount is at most 10^13 and the sum of
   absolute amounts at most 10^13: the Suite adds the written decimals as f64 and shows 15 digits.
-- Not built: clearing `unsure`, and any review or confirm-list feature.
-- For a later review list use `Books::drafts`, `confirm` and `discard_draft`; for data rights use `remove_customer`.
+- **Every row enters as a draft, and the only two confirm paths are `confirm_bulk` and `confirm_one`**
+  (`review.rs`). `add_row` and `add_rows` refuse a `NewRow` with `Status::Confirmed` (`BadInput("status")`),
+  and the old public `confirm` is gone, so nothing confirms without a flag check. Never add a tool or
+  model-reachable caller of them, and never add an unconfirm. `confirm_bulk` reads the flag from disk under
+  the lock, skips flagged, unknown, confirmed, repeated and dependent-on-an-unconfirmed-row ids with a `Skip`
+  reason, and is all or nothing on the final validation: one candidate that overdraws its original
+  (`NegativeResult`) blocks the whole batch, so discard or edit that draft, or leave its id out, and call
+  again. `confirm_one` takes a flagged draft and clears its flag in the same write. `edit_draft` returns
+  `Locked` for any confirmed row, the flag included, and can set or clear `unsure` on a draft. Tests seed a
+  confirmed row with `Seed::seed` in `tests/common.rs` (draft, then `confirm_one`).
+- For the review list use `Books::review_list`; `discard_draft` removes drafts; data rights use `remove_customer`.
