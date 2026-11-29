@@ -1,0 +1,14 @@
+schema: 1
+name: example-field
+version: 1.0.0
+brand:
+  app_name: Example Field
+  mode: light
+  tokens:
+    surface_000: "#F9F9F9"
+    ink: "#000000"
+    accent: "#006B1A"
+strings:
+  document_title: "{place} · Example Field"
+  state_connected: "Connected to Example Field"
+first_run: [chat, notifications]

@@ -3827,6 +3827,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-pack"
+version = "0.9.1"
+dependencies = [
+ "libc",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "thiserror 2.0.18",
+ "unsafe-libyaml",
+]
+
+[[package]]
 name = "hq-relay"
 version = "0.9.1"
 dependencies = [
