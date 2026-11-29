@@ -1,0 +1,15 @@
+//! Local-only small business ledger. No network, no model, no index: see the manifest.
+
+pub mod error;
+pub mod model;
+pub mod money;
+pub mod rules;
+pub mod store;
+
+mod cell;
+mod note;
+
+pub use error::Error;
+pub use model::{Customer, CustomerId, Kind, NewRow, Row, RowId, Status};
+pub use money::Currency;
+pub use store::{Books, Removal};

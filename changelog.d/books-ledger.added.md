@@ -1,0 +1,1 @@
+**A local ledger for customers, instalments and corrections.** A new `hq-books` library keeps what customers agreed to pay, what they paid in instalments and any corrections as Sheets notes under the private `_data/books/` folder. A confirmed entry is never edited; a correction is a new entry. Nothing is sent to a model or the network, and nothing uses it yet.

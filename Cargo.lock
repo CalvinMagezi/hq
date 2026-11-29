@@ -3424,6 +3424,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-books"
+version = "0.9.1"
+dependencies = [
+ "chrono",
+ "rand 0.8.8",
+ "tempfile",
+]
+
+[[package]]
 name = "hq-bridge"
 version = "0.9.1"
 dependencies = [
@@ -3859,6 +3868,7 @@ dependencies = [
  "chrono",
  "hex",
  "hq-backup",
+ "hq-books",
  "hq-convert",
  "hq-finance",
  "hq-suite-calc",
@@ -3872,6 +3882,7 @@ dependencies = [
  "hq-suite-xlsx",
  "hq-vault",
  "image",
+ "rand 0.8.8",
  "serde",
  "serde_json",
  "sha2 0.10.9",
