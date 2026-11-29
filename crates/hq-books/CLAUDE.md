@@ -32,6 +32,10 @@ is, with one difference: this ledger holds customer names.
 - **Only `init` creates the notes.** Other writes return `NotInitialised`; `init` refuses a different
   currency or a half-present pair. Every write holds the in-process mutex and a file lock on
   `_data/books/.lock`, refuses symlinks on the books path and tightens the folder to 0700.
+- **`_data/books/exchange/` is owned here.** It holds the snapshots of published workbooks (names in
+  plain text). `remove_customer` deletes every file in it and counts them in `Removal::exchange_files`;
+  `EXCHANGE_REL` is the one name of the folder. `with_write_lock` lets a caller (the exchange publish)
+  hold the books write lock around its own work, so a removal cannot interleave. Not reentrant.
 - **Removal is lenient.** `remove_customer` reads columns by header and never parses or validates
   rows, so a hand edit elsewhere cannot block a data-rights request.
 - **Owner edits survive.** A note that exists is edited line by line (`note.rs`); confirming and editing a draft

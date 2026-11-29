@@ -352,3 +352,66 @@ fn removal_leaves_a_shifted_line_and_says_so() {
     );
     assert!(std::fs::read_to_string(&path).unwrap().contains(&shifted));
 }
+
+#[test]
+fn removal_deletes_every_exchange_file_and_counts_them() {
+    let (d, b) = books();
+    let c = b.add_customer("Example Customer").unwrap();
+    let ex = d.path().join(hq_books::EXCHANGE_REL);
+    std::fs::create_dir_all(ex.join("deeper")).unwrap();
+    std::fs::write(ex.join("a.snap.json"), "Example Customer").unwrap();
+    std::fs::write(ex.join(".b.snap.json.tmp"), "Example Customer").unwrap();
+    std::fs::write(ex.join("deeper/c.json"), "Example Customer").unwrap();
+    let removal = b.remove_customer(c).unwrap();
+    assert_eq!(removal.exchange_files, 3);
+    assert!(ex.is_dir(), "the folder stays");
+    assert_eq!(std::fs::read_dir(&ex).unwrap().count(), 0);
+    // Nothing to delete is not an error.
+    assert_eq!(b.remove_customer(c).unwrap().exchange_files, 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn removal_never_follows_a_link_in_the_exchange_folder() {
+    let (d, b) = books();
+    let c = b.add_customer("Example Customer").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("keep.txt"), "keep").unwrap();
+    let ex = d.path().join(hq_books::EXCHANGE_REL);
+    std::fs::create_dir_all(&ex).unwrap();
+    std::os::unix::fs::symlink(outside.path(), ex.join("link")).unwrap();
+    b.remove_customer(c).unwrap();
+    assert_eq!(
+        std::fs::read(outside.path().join("keep.txt")).unwrap(),
+        b"keep"
+    );
+    assert!(!ex.join("link").exists());
+}
+
+#[test]
+fn a_removal_waits_for_work_done_under_the_write_lock() {
+    let (d, b) = books();
+    let c = b.add_customer("Example Customer").unwrap();
+    let ex = d.path().join(hq_books::EXCHANGE_REL);
+    std::fs::create_dir_all(&ex).unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let b2 = b.clone();
+    let remover = std::sync::Mutex::new(None);
+    b.with_write_lock(|| {
+        *remover.lock().unwrap() = Some(std::thread::spawn(move || {
+            started_tx.send(()).unwrap();
+            b2.remove_customer(c).unwrap()
+        }));
+        started_rx.recv().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        // The removal is blocked, so a file written now is still there until the lock is released.
+        std::fs::write(ex.join("late.snap.json"), "x").unwrap();
+        assert!(b.customers().unwrap().iter().any(|x| x.id == c));
+    })
+    .unwrap();
+    let removal = remover.lock().unwrap().take().unwrap().join().unwrap();
+    assert_eq!(
+        removal.exchange_files, 1,
+        "the file written under the lock was swept after it"
+    );
+}
