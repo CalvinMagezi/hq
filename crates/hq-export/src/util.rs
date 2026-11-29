@@ -177,6 +177,6 @@ mod tests {
         let bytes = zip_files(vec![("a.txt".into(), b"hi".to_vec())]).unwrap();
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         assert_eq!(archive.len(), 1);
-        assert_eq!(archive.by_index(0).unwrap().name(), "a.txt");
+        assert_eq!(archive.by_index(0).unwrap().name().unwrap(), "a.txt");
     }
 }
