@@ -71,8 +71,9 @@ words come from the EFF short word list 1 (1,296 words, about 72 bits for seven)
 operating system's random source with no bias. The key is made with Argon2id under a fixed salt and
 a fixed cost, and is the same kind of secret as a key file: an archive sealed with the key file
 that `Secret::write_phrase_key_file` writes opens with `Secret::from_phrase`, and nothing in the
-archive format changes. A fixed salt is safe only because the words are generated: free text is
-refused, so nobody can pick a weak phrase. Capitals, extra spaces and hyphens between words are
+archive format changes. A fixed salt is safe only for phrases HQ generated: free text is refused,
+but any seven listed words are accepted, so a hand-picked phrase such as one repeated word would
+be weak. Capitals, extra spaces and hyphens between words are
 ignored (the list word `yo-yo` keeps its own hyphen). A word that is not on the list is reported by
 its position, never by the word. A wrong phrase is the usual "the passphrase or key is wrong" error.
 

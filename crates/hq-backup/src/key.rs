@@ -127,13 +127,15 @@ impl Secret {
     /// The key a backup phrase (see [`crate::generate_phrase`]) stands for. It is the same kind of
     /// secret as a key file, so it opens a backup made with the key file written by
     /// [`Secret::write_phrase_key_file`]. Free text is refused: only words from the list count.
-    pub fn from_phrase(text: &str) -> Result<Self> {
+    #[cfg_attr(not(test), allow(dead_code))] // made pub with S2, see docs/techdebt/backup-phrase-cost-from-s2.md
+    pub(crate) fn from_phrase(text: &str) -> Result<Self> {
         Ok(Self(Inner::Key(phrase_key(text)?)))
     }
 
     /// Writes the key for `phrase` to `path` like [`Secret::generate_key_file`]: readable only by
     /// you, refusing to replace a file. The file holds the key, never the words.
-    pub fn write_phrase_key_file(phrase: &str, path: &Path) -> Result<()> {
+    #[cfg_attr(not(test), allow(dead_code))] // made pub with S2, see docs/techdebt/backup-phrase-cost-from-s2.md
+    pub(crate) fn write_phrase_key_file(phrase: &str, path: &Path) -> Result<()> {
         let key = phrase_key(phrase)?;
         write_key_file(&key, path)
     }
@@ -190,10 +192,18 @@ fn argon2id_key(
 fn write_key_file(key: &[u8; KEY_LEN], path: &Path) -> Result<()> {
     let mut file = crate::fsutil::create_private_file(path)?;
     let mut line = Zeroizing::new(String::with_capacity(KEY_LEN * 2 + 1));
-    line.push_str(&hex::encode(key));
+    let hex = Zeroizing::new(hex::encode(key));
+    line.push_str(&hex);
     line.push('\n');
-    file.write_all(line.as_bytes())?;
-    file.sync_all()?;
+    let written = file
+        .write_all(line.as_bytes())
+        .and_then(|()| file.sync_all());
+    if let Err(e) = written {
+        // A partly written key file would make a retry fail with "exists".
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(e.into());
+    }
     Ok(())
 }
 

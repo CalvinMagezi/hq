@@ -29,7 +29,8 @@ data class Queued(val id: String, val kind: String, val title: String, val paylo
 class Outbox(private val file: File, private val hook: (String) -> Unit = {}) {
     private val lock = Any()
 
-    fun all(): List<Queued> = synchronized(lock) { read() }
+    /** A read error shows an empty list but writes nothing, so a transient fault never overwrites the file. */
+    fun all(): List<Queued> = synchronized(lock) { try { read() } catch (e: IOException) { emptyList() } }
 
     fun add(q: Queued) = synchronized(lock) { write(trimmed(read().filter { it.id != q.id } + q)) }
 
@@ -53,7 +54,7 @@ class Outbox(private val file: File, private val hook: (String) -> Unit = {}) {
             val o = items.optJSONObject(i) ?: return@mapNotNull null
             Queued(o.getString("id"), o.getString("kind"), o.optString("title"), o.getJSONObject("payload"), o.optLong("created_at"), if (o.isNull("failure")) null else o.optString("failure"))
         }
-    } catch (e: java.io.FileNotFoundException) { emptyList() } catch (e: IOException) { emptyList() } catch (e: org.json.JSONException) { setAside(); emptyList() }
+    } catch (e: java.io.FileNotFoundException) { missingOrThrow(file, e) } catch (e: org.json.JSONException) { setAside(); emptyList() }
 
     /** A file that cannot be read is kept as it is, so the next save does not write over what was in it. */
     private fun setAside() {
@@ -74,6 +75,9 @@ class Outbox(private val file: File, private val hook: (String) -> Unit = {}) {
     }
 }
 
+/** Java reports an unreadable file as not found too, so only a file that is really absent reads as empty. */
+private fun <T> missingOrThrow(file: File, e: java.io.FileNotFoundException): List<T> = if (file.exists()) throw e else emptyList()
+
 /** The file is written whole to a temp file, synced, then moved over the old one; [beforeMove] is a test seam. */
 internal fun writeAtomic(file: File, text: String, beforeMove: () -> Unit = {}) {
     val tmp = File(file.path + ".tmp")
@@ -92,22 +96,27 @@ data class SentEntry(val id: String, val kind: String, val title: String, val se
 class SentLog(private val file: File, private val hook: (String) -> Unit = {}) {
     private val lock = Any()
 
-    fun all(): List<SentEntry> = synchronized(lock) { read() }
+    /** A read error shows an empty list but writes nothing. */
+    fun all(): List<SentEntry> = synchronized(lock) { try { read() } catch (e: IOException) { emptyList() } }
+
+    /** Forgets every send; used when the phone disconnects from a server. */
+    fun clear() = synchronized(lock) { file.delete(); Unit }
 
     fun record(q: Queued, ref: String?, now: Long = System.currentTimeMillis()) = synchronized(lock) {
         hook("record")
         val items = read()
         if (items.any { it.id == q.id }) return@synchronized
-        write((items + SentEntry(q.id, q.kind, q.title.take(MAX_TITLE), now, ref)).takeLast(MAX_ENTRIES))
+        write((items + SentEntry(q.id, q.kind, cut(q.title), now, ref)).takeLast(MAX_ENTRIES))
     }
 
     private fun read(): List<SentEntry> = try {
         val items = JSONObject(file.readText()).optJSONArray("items") ?: JSONArray()
         (0 until items.length()).mapNotNull { i ->
             val o = items.optJSONObject(i) ?: return@mapNotNull null
-            SentEntry(o.getString("id"), o.getString("kind"), o.optString("title"), o.optLong("sent_at"), if (o.isNull("ref")) null else o.optString("ref"))
+            try { SentEntry(o.getString("id"), o.getString("kind"), o.optString("title"), o.optLong("sent_at"), if (o.isNull("ref")) null else o.optString("ref")) }
+            catch (e: org.json.JSONException) { null }
         }
-    } catch (e: IOException) { emptyList() } catch (e: org.json.JSONException) {
+    } catch (e: java.io.FileNotFoundException) { missingOrThrow(file, e) } catch (e: org.json.JSONException) {
         runCatching { Files.move(file.toPath(), File(file.path + ".bad").toPath(), StandardCopyOption.REPLACE_EXISTING) }
         emptyList()
     }
@@ -121,6 +130,13 @@ class SentLog(private val file: File, private val hook: (String) -> Unit = {}) {
     companion object {
         const val MAX_ENTRIES = 100
         const val MAX_TITLE = 60
+
+        /** Cut to [MAX_TITLE] without leaving half of a surrogate pair. */
+        internal fun cut(title: String): String {
+            if (title.length <= MAX_TITLE) return title
+            val end = if (Character.isHighSurrogate(title[MAX_TITLE - 1])) MAX_TITLE - 1 else MAX_TITLE
+            return title.substring(0, end)
+        }
         @Volatile private var shared: SentLog? = null
 
         fun of(c: Context): SentLog = shared ?: synchronized(this) { shared ?: SentLog(File(c.applicationContext.filesDir, "sent.json")).also { shared = it } }
@@ -167,7 +183,8 @@ object OutboxSender {
 
     /** An item HQ took: logged first, then removed, so a stop between the two resends it once (HQ drops the repeat) and the log ignores the second record. */
     fun complete(box: Outbox, log: SentLog, q: Queued, ref: String?) {
-        log.record(q, ref)
+        // The log is a convenience: a failed write must not keep a delivered item in the outbox.
+        try { log.record(q, ref) } catch (e: IOException) { runCatching { android.util.Log.w("hq-outbox", "sent log not written: " + e.javaClass.simpleName) } }
         box.remove(q.id)
     }
 
@@ -198,6 +215,6 @@ object OutboxSender {
 
     private const val HTTP_SERVER = 500
     private const val HTTP_NOT_FOUND = 404
-    /** Unauthorised (a token HQ has not yet accepted), timed out and too many requests wait. So does 409: for a note or task HQ sends it only while the first send of the same id is still being made (the claim lapses after five minutes). */
+    /** Unauthorised (a token HQ has not yet accepted), timed out and too many requests wait. So does 409: HQ sends it for a note only while the first send of the same id is still being made (the claim lapses after five minutes); a task has no such claim. */
     private val RETRY_LATER = listOf(401, 408, 409, 429)
 }

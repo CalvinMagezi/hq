@@ -126,10 +126,11 @@ class CaptureActivity : ComponentActivity() {
             sending.value = true
             Thread {
                 val result = runBlocking { OutboxSender.sendHeld(HqServices.get(app).client, q) }
+                // File writes stay off the main thread; a failed write leaves the item queued, and the poller finishes it.
+                if (result is Sent.Done) try { OutboxSender.complete(box, SentLog.of(app), q, result.path) } catch (e: java.io.IOException) { /* sent again later, HQ drops the repeat */ }
                 runOnUiThread {
                     when {
                         result is Sent.Done -> {
-                            OutboxSender.complete(box, SentLog.of(app), q, result.path)
                             if (result.path != null) startActivity(Intent(this, ShellActivity::class.java).putExtra(Links.EXTRA, Links.noteLink(result.path)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                         }
                         result is Sent.Refused -> Toast.makeText(app, app.getString(R.string.capture_refused_toast, result.why), Toast.LENGTH_LONG).show()

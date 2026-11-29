@@ -51,6 +51,12 @@ mod tests {
     }
 
     #[test]
+    fn a_one_time_code_in_an_export_gives_no_draft() {
+        let json = r#"[{"sender":"MTNMobMoney","date":1,"body":"<#> You have sent UGX 1,000 to <NAME> on 2026-03-04 09:00:00, fee: 0. ID :1000000001."}]"#;
+        assert!(drafts_from_export(json).unwrap().is_empty());
+    }
+
+    #[test]
     fn a_malformed_export_is_an_error_not_an_empty_ledger() {
         assert!(drafts_from_export("{}").is_err());
     }

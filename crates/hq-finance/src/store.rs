@@ -35,9 +35,10 @@ pub struct Receipt {
     pub added: usize,
     /// Rows now waiting for the owner to confirm.
     pub waiting_for_review: usize,
-    /// Allowlisted messages dropped as one-time codes before parsing.
+    /// Allowlisted messages dropped as one-time codes before parsing. The phone does not filter them.
     pub one_time_codes: usize,
-    /// Allowlisted messages that gave no draft. Counted, never guessed.
+    /// Allowlisted messages that gave no draft. Counted, never guessed. Promotions and notices are
+    /// included, so a high number is not by itself a sign of a parser fault.
     pub unreadable: usize,
 }
 
@@ -174,6 +175,15 @@ mod tests {
             (r.transactions, r.one_time_codes, r.unreadable, r.added),
             (0, 1, 0, 0)
         );
+    }
+
+    #[test]
+    fn a_transaction_with_the_marker_inside_it_is_imported() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = SENT.replace("Reason: .", "Reason: <#> rent.");
+        let r =
+            import_messages(dir.path(), &[msg("MTNMobMoney", &body)], &["MTNMobMoney"]).unwrap();
+        assert_eq!((r.transactions, r.one_time_codes, r.added), (1, 0, 1));
     }
 
     #[test]
