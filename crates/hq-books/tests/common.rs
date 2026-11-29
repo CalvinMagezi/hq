@@ -34,3 +34,26 @@ pub fn correction(of: &hq_books::Row, delta: i64, status: Status) -> NewRow {
         ..new_row(of.customer, of.kind, delta, status)
     }
 }
+
+/// Test seeding: a row is added as a draft, then confirmed the only way the library allows. A
+/// failed confirm takes the draft back out, so a refused seed leaves the ledger as it was.
+pub trait Seed {
+    fn seed(&self, n: NewRow) -> Result<RowId, hq_books::Error>;
+}
+
+impl Seed for hq_books::Books {
+    fn seed(&self, n: NewRow) -> Result<RowId, hq_books::Error> {
+        let want = n.status;
+        let id = self.add_row(NewRow {
+            status: Status::Draft,
+            ..n
+        })?;
+        if want == Status::Confirmed
+            && let Err(e) = self.confirm_one(id)
+        {
+            self.discard_draft(&[id])?;
+            return Err(e);
+        }
+        Ok(id)
+    }
+}

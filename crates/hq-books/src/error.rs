@@ -44,6 +44,10 @@ pub enum Error {
     Symlink,
     /// A confirmed row marked unsure. The owner clears the doubt before confirming.
     UnsureConfirmed(RowId),
+    /// A confirmed row is never edited: make a correction row instead.
+    Locked(RowId),
+    /// A bulk request named more rows than one call takes.
+    TooMany,
     /// Money arithmetic left the range a spreadsheet can add exactly.
     Overflow,
     UnknownRow(RowId),
@@ -76,6 +80,8 @@ impl fmt::Display for Error {
             Error::Symlink => write!(f, "a books path is a symbolic link"),
             Error::BadAgreement(id) => write!(f, "row {id} names an agreement it cannot belong to"),
             Error::UnsureConfirmed(id) => write!(f, "confirmed row {id} is marked unsure"),
+            Error::Locked(id) => write!(f, "row {id} is confirmed and cannot be edited"),
+            Error::TooMany => write!(f, "too many rows in one request"),
             Error::Overflow => write!(f, "amounts too large to add exactly"),
             Error::UnknownRow(id) => write!(f, "no row {id}"),
             Error::UnknownCustomer(id) => write!(f, "no customer {id}"),

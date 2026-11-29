@@ -25,6 +25,29 @@ fn row(customer: CustomerId, kind: Kind, amount: i64, status: Status) -> NewRow 
     }
 }
 
+/// A row is added as a draft and confirmed the one way the library allows; a refused confirm takes
+/// the draft back out.
+trait Seed {
+    fn seed(&self, n: NewRow) -> Result<RowId, hq_books::Error>;
+}
+
+impl Seed for Books {
+    fn seed(&self, n: NewRow) -> Result<RowId, hq_books::Error> {
+        let want = n.status;
+        let id = self.add_row(NewRow {
+            status: Status::Draft,
+            ..n
+        })?;
+        if want == Status::Confirmed
+            && let Err(e) = self.confirm_one(id)
+        {
+            self.discard_draft(&[id])?;
+            return Err(e);
+        }
+        Ok(id)
+    }
+}
+
 fn books(dir: &tempfile::TempDir) -> Books {
     let b = Books::new(dir.path());
     b.init(&Currency::default()).unwrap();
@@ -44,14 +67,14 @@ fn the_suite_totals_confirmed_rows_with_corrections_and_leaves_drafts_out() {
     let c = b.add_customer("Example Customer").unwrap();
     // 1000.00 agreed, 400.00 and 250.00 paid in instalments, one more instalment still a draft.
     let agreed = b
-        .add_row(row(c, Kind::Agreed, 100_000, Status::Confirmed))
+        .seed(row(c, Kind::Agreed, 100_000, Status::Confirmed))
         .unwrap();
     for (amount, status) in [
         (40_000, Status::Confirmed),
         (25_000, Status::Confirmed),
         (10_000, Status::Draft),
     ] {
-        b.add_row(NewRow {
+        b.seed(NewRow {
             against: Some(agreed),
             ..row(c, Kind::Payment, amount, status)
         })
@@ -64,7 +87,7 @@ fn the_suite_totals_confirmed_rows_with_corrections_and_leaves_drafts_out() {
         corrects: Some(original.id),
         ..row(c, Kind::Agreed, delta, status)
     };
-    b.add_row(fix(-5_000, Status::Confirmed)).unwrap();
+    b.seed(fix(-5_000, Status::Confirmed)).unwrap();
     assert_eq!(tile(&dir, 0), "Agreed=950");
     assert_eq!(tile(&dir, 1), "Received=650");
     assert_eq!(tile(&dir, 2), "Waiting for review=1");
@@ -75,7 +98,7 @@ fn a_draft_correction_does_not_move_a_total_until_it_is_confirmed() {
     let dir = tempfile::tempdir().unwrap();
     let b = books(&dir);
     let c = b.add_customer("A").unwrap();
-    b.add_row(row(c, Kind::Agreed, 100_000, Status::Confirmed))
+    b.seed(row(c, Kind::Agreed, 100_000, Status::Confirmed))
         .unwrap();
     let original = b.rows().unwrap().remove(0);
     let fix = b
@@ -85,7 +108,7 @@ fn a_draft_correction_does_not_move_a_total_until_it_is_confirmed() {
         })
         .unwrap();
     assert_eq!(tile(&dir, 0), "Agreed=1000");
-    b.confirm(&[fix]).unwrap();
+    b.confirm_one(fix).unwrap();
     assert_eq!(tile(&dir, 0), "Agreed=950");
 }
 
@@ -95,10 +118,10 @@ fn the_suite_computes_what_is_left_to_pay_on_one_agreement() {
     let b = books(&dir);
     let c = b.add_customer("A").unwrap();
     let a1 = b
-        .add_row(row(c, Kind::Agreed, 100_000, Status::Confirmed))
+        .seed(row(c, Kind::Agreed, 100_000, Status::Confirmed))
         .unwrap();
     let a2 = b
-        .add_row(row(c, Kind::Agreed, 30_000, Status::Confirmed))
+        .seed(row(c, Kind::Agreed, 30_000, Status::Confirmed))
         .unwrap();
     // More rows than any short fixed range would cover: the 12th row is a payment against a1.
     let more = (0..8).map(|_| (a2, 1));
@@ -106,7 +129,7 @@ fn the_suite_computes_what_is_left_to_pay_on_one_agreement() {
         .into_iter()
         .chain(more)
     {
-        b.add_row(NewRow {
+        b.seed(NewRow {
             against: Some(a),
             ..row(c, Kind::Payment, amount, Status::Confirmed)
         })
@@ -121,7 +144,7 @@ fn the_suite_computes_what_is_left_to_pay_on_one_agreement() {
     std::fs::write(&path, note).unwrap();
     assert_eq!(tile(&dir, 4), "Agreed=1000");
     assert_eq!(tile(&dir, 5), "Paid=650");
-    b.add_row(NewRow {
+    b.seed(NewRow {
         against: Some(a1),
         ..row(c, Kind::Payment, 10_000, Status::Confirmed)
     })
@@ -210,14 +233,14 @@ fn the_suite_agrees_with_the_rows_on_random_ledgers() {
                     status,
                 ),
             };
-            let _ = b.add_row(attempt);
+            let _ = b.seed(attempt);
             if rng.gen_bool(0.2) {
                 let ids: Vec<RowId> = rows
                     .iter()
                     .filter(|_| rng.gen_bool(0.3))
                     .map(|r| r.id)
                     .collect();
-                let _ = b.confirm(&ids);
+                let _ = b.confirm_bulk(&ids);
             }
         }
         let rows = b.rows().unwrap();
@@ -265,7 +288,7 @@ fn the_suite_counts_unsure_drafts_apart_from_the_rest() {
     })
     .unwrap();
     b.add_row(row(c, Kind::Agreed, 700, Status::Draft)).unwrap();
-    b.add_row(row(c, Kind::Agreed, 900, Status::Confirmed))
+    b.seed(row(c, Kind::Agreed, 900, Status::Confirmed))
         .unwrap();
     assert_eq!(tile(&dir, 2), "Waiting for review=2");
     assert_eq!(tile(&dir, 3), "Unsure=1");
@@ -277,7 +300,7 @@ fn the_suite_and_the_crate_agree_on_what_an_indented_row_is() {
     let b = books(&dir);
     let c = b.add_customer("A").unwrap();
     for amount in [100, 200, 300] {
-        b.add_row(row(c, Kind::Agreed, amount, Status::Confirmed))
+        b.seed(row(c, Kind::Agreed, amount, Status::Confirmed))
             .unwrap();
     }
     let path = dir.path().join(LEDGER);
@@ -306,13 +329,12 @@ fn a_total_at_the_bound_comes_through_the_suite_exactly() {
     let c = b.add_customer("A").unwrap();
     // 3 x 3_333_333_333_333 = 9_999_999_999_999 minor units: 13 significant digits of float sums.
     for _ in 0..3 {
-        b.add_row(row(c, Kind::Agreed, 3_333_333_333_333, Status::Confirmed))
+        b.seed(row(c, Kind::Agreed, 3_333_333_333_333, Status::Confirmed))
             .unwrap();
     }
     assert_eq!(tile(&dir, 0), "Agreed=99999999999.99");
     // The very last unit is the largest total allowed; one more is refused.
-    b.add_row(row(c, Kind::Agreed, 1, Status::Confirmed))
-        .unwrap();
+    b.seed(row(c, Kind::Agreed, 1, Status::Confirmed)).unwrap();
     assert_eq!(tile(&dir, 0), "Agreed=100000000000");
     assert!(matches!(
         b.add_row(row(c, Kind::Agreed, 1, Status::Draft)),
@@ -327,9 +349,13 @@ fn a_ledger_filled_to_its_cap_is_still_readable_and_one_more_row_is_refused() {
     b.init(&Default::default()).unwrap();
     let c = b.add_customer("Example Customer").unwrap();
     let cap = 100_000 / 10 - 1;
-    let one = || row(c, Kind::Agreed, 100, Status::Confirmed);
-    b.add_rows(&(0..cap).map(|_| one()).collect::<Vec<_>>())
+    let one = || row(c, Kind::Agreed, 100, Status::Draft);
+    let ids = b
+        .add_rows(&(0..cap).map(|_| one()).collect::<Vec<_>>())
         .unwrap();
+    for chunk in ids.chunks(hq_books::MAX_BULK) {
+        assert_eq!(b.confirm_bulk(chunk).unwrap().confirmed.len(), chunk.len());
+    }
     assert!(b.add_row(one()).is_err(), "one row past the cap is refused");
     let view = sheets::view(dir.path(), LEDGER, 0, 0, 0).unwrap();
     assert_eq!(view.row_count as usize, cap + 1);
