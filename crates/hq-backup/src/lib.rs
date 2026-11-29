@@ -13,6 +13,8 @@ mod fsutil;
 mod key;
 pub mod object;
 mod phrase;
+#[cfg(test)]
+mod phrase_tests;
 mod retention;
 mod snapshot;
 pub mod status;

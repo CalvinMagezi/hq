@@ -170,4 +170,58 @@ class SentLogTest {
         assertFalse(File(boxFile.path + ".bad").exists() || File(logFile.path + ".bad").exists())
         d.deleteRecursively()
     }
+
+    @Test fun aFailingLogWriteDoesNotBlockDeliveryOrRepeatTheItem() {
+        val d = dir()
+        val box = Outbox(File(d, "outbox.json"))
+        val log = SentLog(File(d, "sent.json")) { if (it == "sent-move") throw java.io.IOException("disk full") }
+        box.add(item("a")); box.add(item("b"))
+        var sends = 0
+        val n = runBlocking { OutboxSender.flush(box, log) { sends++; Sent.Done(null) } }
+        assertEquals(2, n)
+        assertEquals(2, sends)
+        assertTrue(box.all().isEmpty())
+        d.deleteRecursively()
+    }
+
+    @Test fun aMalformedEntryIsSkippedAndTheRestOfTheLogKept() {
+        val d = dir()
+        val f = File(d, "sent.json").also { it.writeText("""{"items":[{"id":"a","kind":"note","sent_at":1},{"kind":"note"},{"id":"c","kind":"task","sent_at":3}]}""") }
+        assertEquals(listOf("a", "c"), SentLog(f).all().map { it.id })
+        assertFalse(File(f.path + ".bad").exists())
+        d.deleteRecursively()
+    }
+
+    @Test fun aCutTitleNeverSplitsASurrogatePair() {
+        val title = "x".repeat(SentLog.MAX_TITLE - 1) + "\uD83D\uDE00"
+        val cut = SentLog.cut(title)
+        assertEquals("x".repeat(SentLog.MAX_TITLE - 1), cut)
+    }
+
+    @Test fun aReadErrorIsNotFollowedByAnOverwrite() {
+        val d = dir()
+        val f = File(d, "outbox.json")
+        val box = Outbox(f)
+        box.add(item("a"))
+        val before = f.readText()
+        // Deleting read permission is how a non-missing read error is made; skipped where it has no effect (root).
+        org.junit.Assume.assumeTrue(f.setReadable(false) && !f.canRead())
+        try {
+            assertTrue(box.all().isEmpty())
+            var threw = false
+            try { box.add(item("b")) } catch (_: java.io.IOException) { threw = true }
+            assertTrue(threw)
+        } finally { f.setReadable(true) }
+        assertEquals(before, f.readText())
+        d.deleteRecursively()
+    }
+
+    @Test fun clearForgetsEverySend() {
+        val d = dir()
+        val log = SentLog(File(d, "sent.json"))
+        log.record(item("a"), null)
+        log.clear()
+        assertTrue(log.all().isEmpty())
+        d.deleteRecursively()
+    }
 }

@@ -3,7 +3,8 @@
 //! byte in `eff_short_wordlist_1.txt` with its dice numbers.
 //!
 //! The phrase is generated, never chosen, so a fixed salt is safe: 7 words is about 72 bits and
-//! nobody can precompute 2^72 Argon2id runs. Nothing calls the derivation yet; it is the library
+//! nobody can precompute 2^72 Argon2id runs. That holds only for phrases from [`generate_phrase`]:
+//! the derivation accepts any seven listed words, including a repeated one. Nothing calls the derivation yet; it is the library
 //! half of the phone backup plan (`docs/plans/backup-on-a-phone.md`).
 
 use std::sync::OnceLock;
