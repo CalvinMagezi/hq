@@ -93,7 +93,7 @@ fn load_picture(vault: &Path, note_dir: &str, src: &str) -> Option<hq_suite_slid
     let rebased = hq_suite_docs::rebase_pictures(&format!("![]({src})"), note_dir);
     let rel = rebased.strip_prefix("![](")?.strip_suffix(')')?;
     let path = root.join(rel).canonicalize().ok()?;
-    if !path.starts_with(&root) {
+    if !hq_convert::vault_guard::readable_in_vault(&root, &path) {
         return None;
     }
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -415,5 +415,67 @@ mod fidelity_tests {
         let text = read_back(export(&d, "stock.md", "xlsx"), "xlsx").await;
         assert!(!text.contains(SECRET), "{text}");
         assert!(text.contains("Sugar"));
+    }
+}
+
+#[cfg(test)]
+mod private_picture_tests {
+    use super::*;
+
+    #[test]
+    fn every_private_vault_folder_is_closed_to_pictures() {
+        for folder in hq_vault::rel_path::PRIVATE_FOLDERS {
+            assert!(
+                hq_convert::vault_guard::PRIVATE_FOLDERS.contains(folder),
+                "{folder}"
+            );
+        }
+    }
+
+    #[test]
+    fn pictures_in_private_or_dot_folders_are_left_out() {
+        let d = tempfile::tempdir().unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(4, 4)
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        let png = png.into_inner();
+        for dir in [
+            "Notebooks",
+            "_data",
+            "_system",
+            "_threads",
+            "_trash",
+            ".git",
+            "Notebooks/.hid",
+            "_media/cas",
+        ] {
+            std::fs::create_dir_all(d.path().join(dir)).unwrap();
+            std::fs::write(d.path().join(dir).join("s.png"), &png).unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            d.path().join("_data/s.png"),
+            d.path().join("Notebooks/link.png"),
+        )
+        .unwrap();
+        let v = d.path();
+        let abs = v.join("_system/s.png").display().to_string();
+        let mut srcs = vec![
+            "../_data/s.png",
+            "../_DATA/s.png",
+            "..//_threads/s.png",
+            "./../_trash/s.png",
+            "../.git/s.png",
+            ".hid/s.png",
+            "../Notebooks/.hid/s.png",
+            &abs,
+        ];
+        #[cfg(unix)]
+        srcs.push("link.png");
+        for s in srcs {
+            assert!(load_picture(v, "Notebooks", s).is_none(), "{s}");
+        }
+        assert!(load_picture(v, "Notebooks", "../_media/cas/s.png").is_some());
     }
 }

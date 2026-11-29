@@ -361,7 +361,7 @@ fn find_in_vault(name: &str, note_dir: &Path, vault: &Path) -> Option<PathBuf> {
     let root = std::fs::canonicalize(vault).ok()?;
     let inside = |p: PathBuf| -> Option<PathBuf> {
         let canon = std::fs::canonicalize(&p).ok()?;
-        (canon.is_file() && canon.starts_with(&root)).then_some(canon)
+        (canon.is_file() && crate::vault_guard::readable_in_vault(&root, &canon)).then_some(canon)
     };
     if let Some(hit) = inside(note_dir.join(rel)).or_else(|| inside(vault.join(rel))) {
         return Some(hit);
@@ -377,9 +377,10 @@ fn find_in_vault(name: &str, note_dir: &Path, vault: &Path) -> Option<PathBuf> {
             for entry in entries.flatten() {
                 budget = budget.checked_sub(1)?;
                 let path = entry.path();
-                let hidden = entry.file_name().to_string_lossy().starts_with('.');
+                let private =
+                    crate::vault_guard::private_dir_name(&entry.file_name().to_string_lossy());
                 match entry.file_type() {
-                    Ok(t) if t.is_dir() && !hidden => stack.push(path),
+                    Ok(t) if t.is_dir() && !private => stack.push(path),
                     Ok(t) if t.is_file() && entry.file_name() == wanted => {
                         if let Some(hit) = inside(path) {
                             return Some(hit);
@@ -452,9 +453,6 @@ hr {{ border: 0; border-top: 1px solid #cfd3d7; margin: 1.5em 0; }}
     )
 }
 
-/// HQ's own state and the owner's private records (the finance ledger) live here; no export reads it.
-const PRIVATE_DATA_FOLDER: &str = "_data";
-
 /// Resolve a note reference to an absolute file inside `vault`.
 ///
 /// Accepts an exact vault-relative path, the same without `.md`, or a bare note
@@ -476,8 +474,7 @@ pub fn resolve_note(vault: &Path, reference: &str) -> Option<PathBuf> {
         let canon = std::fs::canonicalize(&p).ok()?;
         let ext = canon.extension()?.to_str()?.to_ascii_lowercase();
         (canon.is_file()
-            && canon.starts_with(&root)
-            && !canon.starts_with(root.join(PRIVATE_DATA_FOLDER))
+            && crate::vault_guard::readable_in_vault(&root, &canon)
             && matches!(ext.as_str(), "md" | "markdown" | "txt"))
         .then_some(canon)
     };
@@ -501,7 +498,10 @@ pub fn resolve_note(vault: &Path, reference: &str) -> Option<PathBuf> {
                 budget = budget.checked_sub(1)?;
                 let name = entry.file_name();
                 match entry.file_type() {
-                    Ok(t) if t.is_dir() && !name.to_string_lossy().starts_with('.') => {
+                    Ok(t)
+                        if t.is_dir()
+                            && !crate::vault_guard::private_dir_name(&name.to_string_lossy()) =>
+                    {
                         stack.push(entry.path())
                     }
                     Ok(t)
@@ -959,6 +959,39 @@ mod tests {
     }
 
     #[test]
+    fn resolve_note_refuses_every_private_and_dot_folder() {
+        let v = vault();
+        for d in [
+            "_system",
+            "_threads",
+            "_trash",
+            "_data/x",
+            ".git",
+            "Notebooks/.hidden",
+        ] {
+            std::fs::create_dir_all(v.path().join(d)).unwrap();
+            std::fs::write(v.path().join(d).join("secret.md"), "x").unwrap();
+            assert_eq!(
+                resolve_note(v.path(), &format!("{d}/secret.md")),
+                None,
+                "{d}"
+            );
+        }
+        assert_eq!(resolve_note(v.path(), "secret"), None);
+    }
+
+    #[test]
+    fn bare_name_walk_does_not_spend_its_budget_in_private_folders() {
+        let v = vault();
+        std::fs::write(v.path().join("Notebooks/Inbox/logo.png"), b"x").unwrap();
+        std::fs::create_dir_all(v.path().join("_data")).unwrap();
+        for i in 0..MAX_WALK_ENTRIES + 10 {
+            std::fs::write(v.path().join(format!("_data/f{i}")), b"").unwrap();
+        }
+        assert!(find_in_vault("logo.png", &v.path().join("Notebooks"), v.path()).is_some());
+    }
+
+    #[test]
     fn resolve_note_refuses_escapes_and_non_notes() {
         let v = vault();
         assert_eq!(resolve_note(v.path(), "../x.md"), None);
@@ -1044,5 +1077,47 @@ mod tests {
         let r = export_note_pdf(v.path(), &note, &out, None).await.unwrap();
         assert!(r.size_bytes > 500);
         assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn pictures_in_private_or_dot_folders_are_not_embedded() {
+        let v = vault();
+        for d in [
+            "_data",
+            "_system",
+            "_threads",
+            "_trash",
+            ".git",
+            "Notebooks/.hid",
+            "_media/cas",
+        ] {
+            std::fs::create_dir_all(v.path().join(d)).unwrap();
+            std::fs::write(v.path().join(d).join("s.png"), b"png").unwrap();
+        }
+        for src in [
+            "_data/s.png",
+            "./_data/s.png",
+            "_data//s.png",
+            "_DATA/s.png",
+            "%5Fdata/s.png",
+            "_trash/s.png",
+            ".git/s.png",
+            "Notebooks/.hid/s.png",
+        ] {
+            let md = prep(&format!("![x]({src})"), &v).markdown;
+            assert!(md.starts_with("*[image unavailable"), "{src}: {md}");
+        }
+        let md = prep("![[_data/s.png]]", &v).markdown;
+        assert!(md.starts_with("*[image not found"), "{md}");
+        let md = prep("![[s.png]]", &v).markdown;
+        assert!(
+            !md.contains("_data") && !md.contains("_system") && !md.contains(".git"),
+            "{md}"
+        );
+        assert!(
+            prep("![x](_media/cas/s.png)", &v)
+                .markdown
+                .contains("_media")
+        );
     }
 }
