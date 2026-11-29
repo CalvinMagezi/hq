@@ -106,7 +106,7 @@ class PhoneWordsTest {
     @Test fun aQueuedItemSaysWhatItIsAndWhyItIsStillThere() {
         val q = example.hq.spike.capture.Queued("a", "task", "T", org.json.JSONObject(), 1L)
         assertEquals("Task \u00b7 Waiting for HQ", PhoneWords.queuedLine(testWords(), q))
-        assertEquals("Task \u00b7 HQ did not accept it", PhoneWords.queuedLine(testWords(), q.copy(failure = "HQ did not accept it")))
+        assertEquals("Task \u00b7 Not accepted: HQ did not accept it", PhoneWords.queuedLine(testWords(), q.copy(failure = "HQ did not accept it")))
         assertEquals("Note \u00b7 Waiting for HQ", PhoneWords.queuedLine(testWords(), q.copy(kind = "note")))
     }
 }

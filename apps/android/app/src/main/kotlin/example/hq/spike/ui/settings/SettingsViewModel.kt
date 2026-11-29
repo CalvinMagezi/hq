@@ -831,7 +831,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(line = ctx().getString(R.string.copy_details_copied)) }
     }
 
-    private fun captureFacts() = CaptureFacts(CapturePrefs.shareOpens(ctx()), CapturePrefs.showTitles(ctx()), Outbox.of(ctx()).all(), CapturePrefs.smartLinks(ctx()))
+    private fun captureFacts() = CaptureFacts(CapturePrefs.shareOpens(ctx()), CapturePrefs.showTitles(ctx()), Outbox.of(ctx()).all(), CapturePrefs.smartLinks(ctx()), example.hq.spike.capture.SentLog.of(ctx()).all().asReversed())
 
     private val widgetKinds = listOf<Class<*>>(CaptureWidget::class.java, NeedsYouWidget::class.java, TasksWidget::class.java)
 

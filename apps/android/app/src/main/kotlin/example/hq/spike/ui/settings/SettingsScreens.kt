@@ -1234,6 +1234,19 @@ private fun CaptureWidgets(ui: SettingsUi, actions: SettingsActions) {
                 }
             }
         }
+        if (c.sent.isNotEmpty()) {
+            Label(stringResource(R.string.settings_sent_heading))
+            Group {
+                c.sent.forEachIndexed { i, e ->
+                    if (i > 0) Divider()
+                    Column(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp)) {
+                        Text(e.title.ifBlank { stringResource(R.string.settings_untitled) }, style = HqType.BodyBold, color = Mts.Ink)
+                        val whenText = android.text.format.DateUtils.getRelativeTimeSpanString(e.sentAt, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS).toString()
+                        Text(PhoneWords.sentLine(example.hq.spike.ui.shell.rememberWords(), e, whenText), style = HqType.BodySm, color = Mts.InkMuted)
+                    }
+                }
+            }
+        }
     }
 }
 

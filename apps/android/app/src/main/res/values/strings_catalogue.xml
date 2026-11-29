@@ -3991,6 +3991,9 @@
     <string name="settings_share_note">Sharing opens a new note</string>
     <string name="settings_share_waiting">%1$s waiting to send</string>
     <string name="settings_waiting_for_hq">Waiting for HQ</string>
+    <string name="settings_not_accepted">Not accepted</string>
+    <string name="settings_sent_heading">Sent</string>
+    <string name="settings_sent_line">Sent %1$s</string>
     <string name="settings_to_fix">%1$s to fix</string>
     <string name="settings_good_one_check">Good · 1 thing to check</string>
     <string name="settings_good">Good</string>

@@ -46,7 +46,7 @@ data class ServerFacts(val address: String? = null, val signedOut: Boolean = fal
 internal const val SERVER_BUSY = "server-hq"
 
 /** What Capture and the widgets are set to, and what is saved on the phone but not yet sent. */
-data class CaptureFacts(val shareOpens: String = "note", val showTitles: Boolean = false, val waiting: List<example.hq.spike.capture.Queued> = emptyList(), val smartLinks: Boolean = true)
+data class CaptureFacts(val shareOpens: String = "note", val showTitles: Boolean = false, val waiting: List<example.hq.spike.capture.Queued> = emptyList(), val smartLinks: Boolean = true, val sent: List<example.hq.spike.capture.SentEntry> = emptyList())
 
 /** The phone pages under Settings (Keep running, Notifications): only what Android can say, and where it cannot, saying so. */
 object PhoneWords {
@@ -88,7 +88,10 @@ object PhoneWords {
     }
 
     /** What a queued item says about itself: what it is, and why it is still here. */
-    fun queuedLine(w: example.hq.spike.ui.shell.Words, q: example.hq.spike.capture.Queued): String = w.s(if (q.isNote) R.string.settings_capture_note else R.string.tasks_task) + " \u00b7 " + (q.failure ?: w.s(R.string.settings_waiting_for_hq))
+    fun queuedLine(w: example.hq.spike.ui.shell.Words, q: example.hq.spike.capture.Queued): String = w.s(if (q.isNote) R.string.settings_capture_note else R.string.tasks_task) + " \u00b7 " + (if (q.failure != null) w.s(R.string.settings_not_accepted) + ": " + q.failure else w.s(R.string.settings_waiting_for_hq))
+
+    /** What a sent item says about itself: what it was, and when HQ took it. */
+    fun sentLine(w: example.hq.spike.ui.shell.Words, e: example.hq.spike.capture.SentEntry, whenText: String): String = w.s(if (e.kind == example.hq.spike.capture.Queued.KIND_NOTE) R.string.settings_capture_note else R.string.tasks_task) + " \u00b7 " + w.s(R.string.settings_sent_line, whenText)
 
     /** The Home row: "Good" when every setting Android can read is fine, with the one it cannot read called out on a Samsung. */
     fun keepSummary(w: example.hq.spike.ui.shell.Words, f: KeepFacts, now: Instant): String {
