@@ -93,7 +93,6 @@ async function configureMarked() {
                     const pie = parseMermaidPie(token.text)
                     if (pie.ok) return chartSlot(renderChartHtml(pie.spec))
                 }
-                const escaped = JSON.stringify(token.text)
                 let highlighted: string
                 try {
                     if (!highlighter) throw new Error('no highlighter')

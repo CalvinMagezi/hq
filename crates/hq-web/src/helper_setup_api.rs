@@ -52,6 +52,7 @@ pub(crate) async fn list_handler(
 
 fn view(db: &hq_db::Database) -> anyhow::Result<Value> {
     let known = service::known(db)?;
+    helper_setup::fail_stale_runs(db);
     let runs = hq_db::helper_status::latest_runs(db)?;
     let hosts: Vec<Value> = hq_tools::agent_host::native_host_names()
         .into_iter()

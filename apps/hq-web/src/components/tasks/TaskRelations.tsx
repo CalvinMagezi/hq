@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, Plus, X } from 'lucide-react'
+import { Plus, X } from 'lucide-react'
 import { STATUS_LABELS, type TaskItem } from '~/lib/tasksApi'
 import { t } from '~/strings'
 import './leaf.css'

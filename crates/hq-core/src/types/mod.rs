@@ -88,7 +88,7 @@ pub enum SubagentType {
     General,
     /// Fast read-only explorer: vault search and file reads only.
     Explorer,
-    /// Software architect: read-only + plan file writes. Produces plans.
+    /// Software architect. Produces plans.
     Planner,
     /// Adversarial verification: read-only + test execution.
     Verifier,

@@ -68,14 +68,6 @@ pub enum SessionEvent {
     },
     /// Context overflow detected; compaction triggered automatically.
     ContextOverflowRecovery,
-    /// Session entered Plan mode. Only read-only tools + plan file writes allowed.
-    PlanModeEntered {
-        plan_file: String,
-    },
-    /// Session exited Plan mode. Plan is ready for approval.
-    PlanModeExited {
-        plan_file: String,
-    },
     /// A subagent completed and returned results to the parent session.
     SubagentCompleted {
         agent_type: String,

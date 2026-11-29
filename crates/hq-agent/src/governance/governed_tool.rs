@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use tracing::{debug, info, warn};
 
 use super::injection::{injection_denial, without_default_drive};
-use super::paths::{PATH_TOOLS, path_args_for_tool, path_values};
+use super::paths::{PATH_TOOLS, path_values};
 use super::taint::{TaintTracker, is_untrusted_source};
 use super::tainted_calls::drive_after_untrusted_reads;
 use super::tainted_calls::{always_ask_reason, tainted_reason_for, unasked_denial_for};
@@ -30,9 +30,6 @@ pub(super) struct GovernedTool {
     pub(super) denial_notifier: Option<DenialNotifier>,
     pub(super) owner_approval: Option<Arc<super::OwnerApproval>>,
     pub(super) notified_denials: Arc<Mutex<HashSet<String>>>,
-    /// When in Plan mode, the only writable path (the active plan file).
-    /// All other writes are denied. Set via `ToolGuardian::set_plan_file`.
-    pub(super) plan_file_path: Option<PathBuf>,
     /// Shared set of file paths read during this session. Used to warn
     /// when a write targets a file that hasn't been read first.
     pub(super) files_read: Arc<Mutex<HashSet<PathBuf>>>,
@@ -125,29 +122,6 @@ impl GovernedTool {
             }
         }
         notifier(tool_name, reason);
-    }
-
-    /// Check whether a write tool targets the active plan file.
-    /// Returns true if the tool is writing to the plan file path (Plan mode exception).
-    fn is_plan_file_write(&self, args: &Value) -> bool {
-        let plan_path = match &self.plan_file_path {
-            Some(p) => p,
-            None => return false,
-        };
-        let tool_name = self.inner.name();
-        let path_keys = path_args_for_tool(tool_name);
-        for key in path_keys {
-            if let Some(path_val) = args.get(*key).and_then(|v| v.as_str()) {
-                let target = Path::new(path_val);
-                let resolved = target
-                    .canonicalize()
-                    .unwrap_or_else(|_| target.to_path_buf());
-                if resolved == *plan_path || target == plan_path.as_path() {
-                    return true;
-                }
-            }
-        }
-        false
     }
 
     /// Track reads and check for writes to unread files. Call after successful execution.
@@ -304,10 +278,8 @@ impl GovernedTool {
         self.run_tracked(id, args).await
     }
 
-    /// The DontAsk and Plan mode denials, both distilled from claude-code:
-    /// DontAsk allows only read-only tools, Plan also allows writes to the
-    /// active plan file.
-    fn permission_mode_denial(&self, args: &Value) -> Option<ToolResult> {
+    /// The DontAsk and Plan mode denials: both allow only read-only tools.
+    fn permission_mode_denial(&self) -> Option<ToolResult> {
         let tool_name = self.inner.name();
         if self.inner.is_read_only() {
             return None;
@@ -327,17 +299,13 @@ impl GovernedTool {
                 tool_name
             )));
         }
-        if matches!(self.permission_mode, PermissionMode::Plan) && !self.is_plan_file_write(args) {
+        if matches!(self.permission_mode, PermissionMode::Plan) {
             self.record_denial("denial threshold exceeded in plan mode");
-            debug!(
-                tool = tool_name,
-                "Plan mode — denying non-read-only, non-plan-file tool"
-            );
-            self.notify_denial("Plan mode blocked a non-read-only, non-plan-file tool");
+            debug!(tool = tool_name, "Plan mode — denying non-read-only tool");
+            self.notify_denial("Plan mode blocked a non-read-only tool");
             return Some(text_result(format!(
                 "Plan mode active: tool '{}' requires write access but only \
-                 read-only tools and plan file edits are allowed. \
-                 Call exit_plan_mode when your plan is ready for approval.",
+                 read-only tools are allowed. Describe the plan in your reply instead.",
                 tool_name
             )));
         }
@@ -437,7 +405,7 @@ impl GovernedTool {
             return self.execute_bypassed(id, args).await;
         }
 
-        if let Some(denied) = self.permission_mode_denial(&args) {
+        if let Some(denied) = self.permission_mode_denial() {
             return Ok(denied);
         }
 

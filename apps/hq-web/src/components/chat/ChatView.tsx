@@ -18,7 +18,7 @@ import { threadApi, refreshThreads, loadMessages, newThread } from '~/lib/thread
 import { rejectSend } from '~/lib/chatEvents'
 import { answerOffer } from '~/lib/offersApi'
 import { NextSteps } from './NextSteps'
-import { MAX_ATTACHMENTS, type ChatAttachment } from '~/lib/chatUploads'
+import { type ChatAttachment } from '~/lib/chatUploads'
 import { parseSlashCommand, isSlashInput } from './SlashCommandPalette'
 import { ChatList, NewChatButton } from './ChatList'
 import { Panes } from '../ui/Panes'

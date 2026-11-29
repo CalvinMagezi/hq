@@ -458,8 +458,6 @@ fn event_names(events: &[SessionEvent]) -> Vec<&'static str> {
             SessionEvent::PreemptiveSummaryReady => "preemptive_summary",
             SessionEvent::RetryAttempt { .. } => "retry_attempt",
             SessionEvent::ContextOverflowRecovery => "context_overflow_recovery",
-            SessionEvent::PlanModeEntered { .. } => "plan_mode_entered",
-            SessionEvent::PlanModeExited { .. } => "plan_mode_exited",
             SessionEvent::SubagentCompleted { .. } => "subagent_completed",
             SessionEvent::BudgetExhausted { .. } => "budget_exhausted",
             SessionEvent::CostUpdate { .. } => "cost_update",

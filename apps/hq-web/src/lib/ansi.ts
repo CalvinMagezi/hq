@@ -26,7 +26,6 @@ const MAX_SEQUENCE_CHARS = 64
 const MAX_SGR_PARAMS = 32
 
 const ESC = 0x1b
-const BEL = 0x07
 const TAB = 0x09
 const DEL = 0x7f
 const FIRST_PRINTABLE = 0x20
