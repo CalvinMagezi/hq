@@ -16,7 +16,7 @@ use super::catalog::{self, CATALOG, Helper};
 use super::runner::{Outcome, run_to_end};
 use crate::agent_host::{CommandRun, HostBackend};
 
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(super) const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const DETECT_TIMEOUT: Duration = Duration::from_secs(30);

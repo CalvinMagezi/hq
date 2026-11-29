@@ -25,8 +25,8 @@ pub const TOOL: &str = "helper_setup";
 /// The actions that install software or open a sign-in, which wait for the owner's one yes.
 pub const CHANGING_ACTIONS: &[&str] = &["setup", "install", "login"];
 
-/// The longest step (`service::INSTALL_TIMEOUT`, 10 minutes) plus a grace, in seconds.
-const STALE_AFTER_SECS: i64 = 12 * 60;
+/// The longest step plus a grace, in seconds.
+const STALE_AFTER_SECS: i64 = service::INSTALL_TIMEOUT.as_secs() as i64 + 2 * 60;
 
 /// Fails runs still "running" past any step's timeout (their process died), so they stop showing
 /// as live. Age-based rather than process-start-based: another process may own a live run.
