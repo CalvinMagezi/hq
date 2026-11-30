@@ -183,16 +183,11 @@ impl Grid {
     /// the result gives back the same grid.
     pub fn render(&self, eol: &str) -> String {
         let n = self.header.len();
-        let esc = |c: &str| {
-            c.replace('\\', "\\\\")
-                .replace('|', "\\|")
-                .replace(['\n', '\r'], " ")
-        };
-        let header: Vec<String> = self.header.iter().map(|c| esc(c)).collect();
+        let header: Vec<String> = self.header.iter().map(|c| escape_cell(c)).collect();
         let rows: Vec<Vec<String>> = self
             .rows
             .iter()
-            .map(|r| r.iter().map(|c| esc(c)).collect())
+            .map(|r| r.iter().map(|c| escape_cell(c)).collect())
             .collect();
         let mut widths: Vec<usize> = header.iter().map(|c| c.chars().count().max(3)).collect();
         for r in &rows {
@@ -228,6 +223,13 @@ impl Grid {
     }
 }
 
+/// A cell's value as written in a table line, the inverse of [`split_row`].
+pub fn escape_cell(cell: &str) -> String {
+    cell.replace('\\', "\\\\")
+        .replace('|', "\\|")
+        .replace(['\n', '\r'], " ")
+}
+
 fn is_delimiter(line: &str, columns: usize) -> bool {
     let cells = split_row(line);
     cells.len() == columns
@@ -239,7 +241,7 @@ fn is_delimiter(line: &str, columns: usize) -> bool {
 
 /// Splits one table line into trimmed cells. `\|` is a pipe inside a cell and `\\` a backslash;
 /// the outer pipes are optional.
-fn split_row(line: &str) -> Vec<String> {
+pub fn split_row(line: &str) -> Vec<String> {
     let line = line.trim();
     let line = line.strip_prefix('|').unwrap_or(line);
     let mut cells = Vec::new();

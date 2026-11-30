@@ -1,0 +1,3 @@
+**Exports no longer embed pictures from private vault folders.** A picture link in a note that pointed into `_data`, `_system`, `_threads`, `_trash` or any dot folder (at any depth, in any spelling, or through a symlink) was embedded into slides, Word, HTML, PDF and other exports. It is now treated like a missing picture. `_media` and `_attachments` pictures still work.
+
+Brand kits (`brand.yaml`) get the same rule: a logo or reference document is used only when it sits inside the vault, outside private and dot folders; otherwise it is treated as unset. Note export, by a tool or by `hq vault`, can no longer pick a note from `_system`, `_threads`, `_trash` or a dot folder.

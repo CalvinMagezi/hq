@@ -3424,6 +3424,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-books"
+version = "0.9.1"
+dependencies = [
+ "chrono",
+ "rand 0.8.8",
+ "tempfile",
+]
+
+[[package]]
 name = "hq-bridge"
 version = "0.9.1"
 dependencies = [
@@ -3520,6 +3529,7 @@ dependencies = [
  "chrono",
  "dirs",
  "encoding_rs",
+ "quick-xml 0.42.0",
  "regex",
  "roxmltree 0.21.1",
  "scraper",
@@ -3818,6 +3828,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-pack"
+version = "0.9.1"
+dependencies = [
+ "libc",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "tempfile",
+ "thiserror 2.0.18",
+ "unsafe-libyaml",
+]
+
+[[package]]
 name = "hq-relay"
 version = "0.9.1"
 dependencies = [
@@ -3844,6 +3868,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-rights"
+version = "0.9.1"
+dependencies = [
+ "hq-backup",
+ "hq-db",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "hq-sandbox"
 version = "0.9.1"
 dependencies = [
@@ -3859,10 +3897,12 @@ dependencies = [
  "chrono",
  "hex",
  "hq-backup",
+ "hq-books",
  "hq-convert",
  "hq-finance",
  "hq-suite-calc",
  "hq-suite-docs",
+ "hq-suite-exchange",
  "hq-suite-governor",
  "hq-suite-md",
  "hq-suite-shrink",
@@ -3872,6 +3912,8 @@ dependencies = [
  "hq-suite-xlsx",
  "hq-vault",
  "image",
+ "libc",
+ "rand 0.8.8",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3898,6 +3940,20 @@ dependencies = [
  "hq-suite-md",
  "thiserror 2.0.18",
  "tokio",
+]
+
+[[package]]
+name = "hq-suite-exchange"
+version = "0.9.1"
+dependencies = [
+ "hex",
+ "hq-convert",
+ "hq-suite-md",
+ "hq-suite-xlsx",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

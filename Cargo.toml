@@ -5,6 +5,7 @@ members = [
     "crates/hq-gate",
     "crates/hq-bridge",
     "crates/hq-net",
+    "crates/hq-pack",
     "crates/hq-tunnel",
     "crates/hq-edge",
     "crates/hq-core",
@@ -28,6 +29,8 @@ members = [
     "crates/hq-update",
     "crates/hq-backup",
     "crates/hq-finance",
+    "crates/hq-books",
+    "crates/hq-rights",
     "crates/hq-host",
     "crates/hq-acp",
     "crates/hq-sandbox",
@@ -43,6 +46,7 @@ members = [
     "crates/suite/hq-suite-docs",
     "crates/suite/hq-suite-slides",
     "crates/suite/hq-suite-xlsx",
+    "crates/suite/hq-suite-exchange",
     "crates/suite/hq-suite-sinks",
     "crates/suite/hq-suite-adapter",
 ]
@@ -184,10 +188,13 @@ hq-memory = { path = "crates/hq-memory" }
 hq-update = { path = "crates/hq-update" }
 hq-backup = { path = "crates/hq-backup" }
 hq-finance = { path = "crates/hq-finance" }
+hq-books = { path = "crates/hq-books" }
+hq-rights = { path = "crates/hq-rights" }
 hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
 hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }
+hq-pack = { path = "crates/hq-pack" }
 hq-tunnel = { path = "crates/hq-tunnel" }
 hq-desktop = { path = "crates/hq-desktop" }
 hq-edge = { path = "crates/hq-edge" }
@@ -200,6 +207,7 @@ hq-suite-calc = { path = "crates/suite/hq-suite-calc" }
 hq-suite-docs = { path = "crates/suite/hq-suite-docs" }
 hq-suite-slides = { path = "crates/suite/hq-suite-slides" }
 hq-suite-xlsx = { path = "crates/suite/hq-suite-xlsx" }
+hq-suite-exchange = { path = "crates/suite/hq-suite-exchange" }
 hq-suite-sinks = { path = "crates/suite/hq-suite-sinks" }
 hq-suite-adapter = { path = "crates/suite/hq-suite-adapter" }
 

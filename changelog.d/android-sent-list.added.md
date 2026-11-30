@@ -1,0 +1,1 @@
+**The phone keeps a Sent list.** Notes and tasks saved on the phone now show as Waiting, Sent or Not accepted under Capture, so you can see that a thing reached HQ. A reply of "still being made" from HQ is now tried again instead of being shown as not accepted.

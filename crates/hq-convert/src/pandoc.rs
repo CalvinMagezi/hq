@@ -249,7 +249,7 @@ fn vault_data_uri(target: &str, vault: &Path) -> Option<String> {
         vault.join(path)
     };
     let real = path.canonicalize().ok()?;
-    if !real.starts_with(vault) {
+    if !crate::vault_guard::readable_in_vault(vault, &real) {
         return None;
     }
     let ext = real.extension()?.to_str()?.to_ascii_lowercase();
@@ -444,5 +444,41 @@ mod tests {
         assert!(err.to_string().contains("pandoc.org"), "{err}");
         let other = failure("something else".into()).to_string();
         assert!(!other.contains("pandoc.org"), "{other}");
+    }
+
+    #[test]
+    fn images_in_private_or_dot_folders_are_dropped() {
+        let v = tempfile::tempdir().unwrap();
+        for d in [
+            "_data",
+            "_system",
+            "_threads",
+            "_trash",
+            ".git",
+            "a/.hid",
+            "_media/cas",
+        ] {
+            std::fs::create_dir_all(v.path().join(d)).unwrap();
+            std::fs::write(v.path().join(d).join("s.png"), b"png").unwrap();
+        }
+        let abs = v.path().join("_system/s.png").display().to_string();
+        let mut srcs = vec![
+            "_data/s.png",
+            "./_data/s.png",
+            "_data//s.png",
+            "a/../_data/s.png",
+            "_DATA/s.png",
+            "%5Fdata/s.png",
+            "_trash/s.png",
+            ".git/s.png",
+            "a/.hid/s.png",
+            "_threads/s.png",
+            &abs,
+        ];
+        let root = v.path().canonicalize().unwrap();
+        for s in srcs.drain(..) {
+            assert!(vault_data_uri(s, &root).is_none(), "{s}");
+        }
+        assert!(vault_data_uri("_media/cas/s.png", &root).is_some());
     }
 }

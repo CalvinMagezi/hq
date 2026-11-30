@@ -760,7 +760,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         discarding = null
         val hidden = _state.value.hiddenCaptures
         if (hidden.isEmpty()) return
-        hidden.forEach { Outbox.of(ctx()).remove(it) }
+        hidden.forEach { runCatching { Outbox.of(ctx()).remove(it) } }
         _state.update { it.copy(hiddenCaptures = emptySet(), undoLine = null, capture = captureFacts(), phone = phoneRows()) }
     }
 
@@ -831,7 +831,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(line = ctx().getString(R.string.copy_details_copied)) }
     }
 
-    private fun captureFacts() = CaptureFacts(CapturePrefs.shareOpens(ctx()), CapturePrefs.showTitles(ctx()), Outbox.of(ctx()).all(), CapturePrefs.smartLinks(ctx()))
+    private fun captureFacts() = CaptureFacts(CapturePrefs.shareOpens(ctx()), CapturePrefs.showTitles(ctx()), Outbox.of(ctx()).all(), CapturePrefs.smartLinks(ctx()), example.hq.spike.capture.SentLog.of(ctx()).all().asReversed())
 
     private val widgetKinds = listOf<Class<*>>(CaptureWidget::class.java, NeedsYouWidget::class.java, TasksWidget::class.java)
 
@@ -843,8 +843,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Tries one saved item again now, then reads what is left. */
     private fun sendNow(id: String) {
-        Outbox.of(ctx()).retry(id)
         viewModelScope.launch(Dispatchers.IO) {
+            runCatching { Outbox.of(ctx()).retry(id) }
             OutboxSender.flushNow(ctx())
             _state.update { it.copy(capture = captureFacts(), phone = phoneRows()) }
         }

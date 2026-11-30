@@ -65,7 +65,7 @@ impl AssetLoader {
             root.join(path)
         };
         let path = path.canonicalize().ok()?;
-        if !path.starts_with(root) {
+        if !hq_convert::vault_guard::readable_in_vault(root, &path) {
             return None;
         }
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
@@ -91,5 +91,62 @@ impl AssetLoader {
 
     pub fn into_assets(self) -> Vec<Asset> {
         self.assets
+    }
+}
+
+#[cfg(test)]
+mod private_folder_tests {
+    use super::*;
+
+    fn vault_with_secrets() -> tempfile::TempDir {
+        let v = tempfile::tempdir().unwrap();
+        for d in [
+            "_data",
+            "_system",
+            "_threads",
+            "_trash",
+            ".git",
+            "Notebooks/.hid",
+            "_media/cas",
+            "Notebooks/_data",
+        ] {
+            std::fs::create_dir_all(v.path().join(d)).unwrap();
+            std::fs::write(v.path().join(d).join("s.png"), b"png").unwrap();
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            v.path().join("_data/s.png"),
+            v.path().join("Notebooks/link.png"),
+        )
+        .unwrap();
+        v
+    }
+
+    #[test]
+    fn pictures_in_private_or_dot_folders_are_refused() {
+        let v = vault_with_secrets();
+        let mut l = AssetLoader::new(Some(v.path()));
+        let abs = v.path().join("_system/s.png").display().to_string();
+        let file_url_like = v.path().join("_threads/s.png").display().to_string();
+        let mut srcs = vec![
+            "_data/s.png",
+            "./_data/s.png",
+            "_data//s.png",
+            "Notebooks/../_data/s.png",
+            "_DATA/s.png",
+            "_System/s.png",
+            "_trash/s.png",
+            ".git/s.png",
+            "Notebooks/.hid/s.png",
+            "Notebooks/_data/s.png",
+            &abs,
+            &file_url_like,
+        ];
+        #[cfg(unix)]
+        srcs.push("Notebooks/link.png");
+        for s in srcs {
+            assert!(l.load(s).is_none(), "{s}");
+        }
+        assert!(l.load("_media/cas/s.png").is_some());
     }
 }

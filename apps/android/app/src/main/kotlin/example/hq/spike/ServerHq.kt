@@ -63,6 +63,7 @@ object ServerHq {
         c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(SIGNED_OUT, true).apply()
         SecretStore.forgetServerToken(c)
         SavedCopy.of(c).clearServer()
+        example.hq.spike.capture.SentLog.of(c).clear()
     }
 
     fun disconnect(c: Context) {

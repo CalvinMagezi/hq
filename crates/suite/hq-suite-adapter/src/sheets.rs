@@ -9,6 +9,7 @@ use crate::crossnote::{Source, source};
 use crate::filter::{Condition, parse_where};
 use anyhow::{Context, Result, bail};
 use hq_suite_calc::{Value, Workbook, column_name};
+use hq_suite_md::sheet::{escape_cell, split_row};
 use hq_suite_md::{BlockType, Document, Op, Patch, RangeRef, TypedBlock, apply};
 use hq_suite_store::{SuitePaths, fsx};
 use serde::Serialize;
@@ -61,8 +62,7 @@ fn table_rows(body: &str) -> Vec<Vec<String>> {
         if !t.starts_with('|') {
             continue;
         }
-        let inner = t.trim_start_matches('|').trim_end_matches('|');
-        let cells: Vec<String> = inner.split('|').map(|c| c.trim().to_string()).collect();
+        let cells = split_row(t);
         let separator = cells
             .iter()
             .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')));
@@ -280,13 +280,7 @@ pub fn cell_patched(
         .get(row as usize)
         .context("that row is not in the sheet")?;
     let line = lines[line_no];
-    let mut cells: Vec<String> = line
-        .trim()
-        .trim_start_matches('|')
-        .trim_end_matches('|')
-        .split('|')
-        .map(|c| c.trim().to_string())
-        .collect();
+    let mut cells = split_row(line);
     if col >= MAX_EDIT_COLUMN {
         bail!("that column is not in the sheet");
     }
@@ -297,7 +291,8 @@ pub fn cell_patched(
         bail!("that cell changed since it was shown; reload the sheet and try again");
     }
     cells[col as usize] = text.trim().to_string();
-    let rebuilt = format!("| {} |", cells.join(" | "));
+    let written: Vec<String> = cells.iter().map(|c| escape_cell(c)).collect();
+    let rebuilt = format!("| {} |", written.join(" | "));
     let mut out: Vec<String> = lines.iter().map(|l| (*l).to_string()).collect();
     out[line_no] = rebuilt;
     let patch = Patch {
@@ -644,6 +639,16 @@ mod tests {
     use super::*;
 
     const NOTE: &str = "# Stock\n\n```sheet name=\"Stock\" types=\"text,int,ugx,ugx\"\n| item  | qty | price | total  |\n|-------|-----|-------|--------|\n| Sugar | 40  | 4200  | =B2*C2 |\n| Salt  | 25  | 1800  | =B3*C3 |\n| Total |     |       | =SUM(D2:D3) |\n```\n\nSome text.\n";
+
+    #[test]
+    fn an_escaped_pipe_or_backslash_stays_inside_its_cell_when_read_and_edited() {
+        let note = "```sheet\n| name | qty |\n|---|---|\n| a \\| b \\\\ c | 1 |\n```\n";
+        let doc = Document::parse(note);
+        let patched = cell_patched(&doc, 0, 1, 1, "1", "2").unwrap().render();
+        assert!(patched.contains("| a \\| b \\\\ c | 2 |"), "{patched}");
+        let block = doc.typed_blocks().find_map(|(_, b)| b.ok()).unwrap();
+        assert_eq!(table_rows(&block.body)[1], ["a | b \\ c", "1"]);
+    }
 
     fn vault_with(note: &str) -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();

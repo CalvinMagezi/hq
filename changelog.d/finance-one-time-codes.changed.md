@@ -1,0 +1,1 @@
+**Finance import drops one-time-code messages and counts unreadable ones.** A message that starts with the `<#>` marker is now dropped before parsing in every import path, not only in the fixture redactor. An allowlisted message that is neither a code nor a transaction is counted as unreadable and never stored. Both are counts only.
