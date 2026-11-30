@@ -187,6 +187,15 @@ object RestoreLogic {
         java.nio.file.Files.delete(path)
     }
 
+    /** Writes zeros over a file without truncating it first, which would only let the old blocks go. */
+    fun zeroInPlace(file: java.io.File) {
+        java.io.RandomAccessFile(file, "rw").use { f ->
+            val zeros = ByteArray(f.length().toInt())
+            f.write(zeros)
+            f.fd.sync()
+        }
+    }
+
     /** The first line of a passphrase file is the passphrase. */
     fun passphraseFileText(text: String): String = text.trim() + "\n"
 
@@ -208,12 +217,20 @@ object Restore {
     private const val SECRET = "secret"
     private const val OUTPUT = "output.txt"
 
+    private val running = java.util.concurrent.atomic.AtomicInteger()
+
+    /** Removes what a restore left behind when the app was killed partway, the secret file included. */
+    fun clearStale(context: Context) {
+        if (running.get() == 0) wipe(File(context.applicationContext.cacheDir, WORK))
+    }
+
     suspend fun run(context: Context, archive: Uri, secret: BackupSecret): RestoreOutcome = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val work = File(app.cacheDir, WORK)
         val home = File(app.filesDir, "hqhome")
         val into = File(home, ".vault-restoring")
         val held = HubService.holdHq()
+        running.incrementAndGet()
         try {
             if (!held) return@withContext RestoreOutcome.Failed("HQ would not stop. Try again in a minute.")
             RestoreLogic.sweepLeftovers(home)
@@ -270,6 +287,7 @@ object Restore {
             wipe(work)
             if (held) RestoreLogic.sweepLeftovers(home)
             if (held) HubService.releaseHq()
+            running.decrementAndGet()
         }
     }
 
@@ -325,13 +343,13 @@ object Restore {
         }
     }
 
-    /** Deletes a file or folder. A secret file is overwritten with zeros first, so its bytes do not outlive it. */
+    /** Deletes a file or folder. A secret file is overwritten with zeros first (flash storage may still keep old blocks). */
     private fun wipe(file: File) {
         if (!file.exists()) return
         if (file.isDirectory) {
             file.listFiles()?.forEach(::wipe)
         } else if (file.name == SECRET) {
-            runCatching { file.writeBytes(ByteArray(file.length().toInt())) }
+            runCatching { RestoreLogic.zeroInPlace(file) }
         }
         file.delete()
     }

@@ -226,7 +226,7 @@
     <string name="restore_words_label">Backup words</string>
     <string name="restore_words_hint">Type the seven words</string>
     <string name="restore_words_needed">Type the backup words first.</string>
-    <string name="restore_wrong_words">These words do not open this backup. Check each word and the order, then try again.</string>
+    <string name="restore_wrong_words">These words do not open this backup, or the file is damaged. Check each word and the order, then try again.</string>
     <string name="restore_wrong_secret">The passphrase or key does not open this backup, or the file is damaged.</string>
     <string name="server_new_phone_title">Sign in to your server HQ again</string>
     <string name="server_new_phone_body">Your Vault is on your server HQ, so nothing needed to move. This phone\'s sign-in stayed on the old phone.</string>

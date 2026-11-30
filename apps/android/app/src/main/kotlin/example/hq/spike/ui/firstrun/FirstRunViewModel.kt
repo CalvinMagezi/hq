@@ -51,6 +51,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
     val ui: StateFlow<FirstRunUi> = mutableUi.asStateFlow()
 
     init {
+        Restore.clearStale(app)
         if (store.moved()) {
             mutableUi.update { it.copy(moved = true) }
             if (initial != null && initial != Step.Welcome && initial != Step.Restore) prepareMoved(notesOnly = false)

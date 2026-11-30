@@ -2,7 +2,9 @@ package example.hq.spike.ui.firstrun
 
 import example.hq.spike.R
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class RestoreSecretTest {
     private fun flag(kind: SecretKind) = RestoreLogic.args("lib", "a.hqbak", "out", "sec", kind)[5]
@@ -36,6 +38,16 @@ class RestoreSecretTest {
 
     @Test fun theWordsFileIsOneLineWhateverWasPasted() {
         assertEquals("one two three\n", RestoreLogic.wordsFileText("  one\ntwo   three \n"))
+    }
+
+    @get:Rule val tmp = TemporaryFolder()
+
+    @Test fun theSecretIsZeroedWithoutBeingTruncated() {
+        val secret = tmp.newFile("secret").also { it.writeText("seven words here\n") }
+        val length = secret.length()
+        RestoreLogic.zeroInPlace(secret)
+        assertEquals(length, secret.length())
+        assertEquals(List(length.toInt()) { 0.toByte() }, secret.readBytes().toList())
     }
 
     @Test fun wordsAreChosenFirst() {
