@@ -388,16 +388,6 @@ fn later_rows(
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// The chat side of a Later offer: the person answers it from the chat, so it returns now.
-/// `None` when no Later offer is parked for that reply.
-pub fn bring_back(conn: &Connection, message_id: &str, now: i64) -> Result<Option<String>> {
-    let Some((row, _)) = later_rows(conn, Some(message_id))?.into_iter().next() else {
-        return Ok(None);
-    };
-    deliver_later_row(conn, &row, now)?;
-    Ok(Some(row.2))
-}
-
 /// Settles the parked Later offers once their inbox item has an answer: opened means the offer
 /// comes back to its chat; dismissed, expired or gone means it is dropped. Each comes back at most
 /// once, because its row goes either way. Returns how many came back.
@@ -1110,36 +1100,20 @@ mod tests {
     }
 
     #[test]
-    fn a_dismissed_or_gone_later_item_is_dropped_and_the_chat_side_brings_it_back_now() {
+    fn a_dismissed_or_gone_later_item_is_dropped() {
         let db = Database::open_memory().unwrap();
         db.with_conn(|c| {
             let t = crate::chat::create_thread(c, "t", "user", "user")?;
             let dismissed = offered_reply(c, &t.thread_id, "pasted_list");
             let gone = offered_reply(c, &t.thread_id, "dated_todo");
-            let from_chat = offered_reply(c, &t.thread_id, "send_or_print");
             park(c, &dismissed, "i-dismissed");
             park(c, &gone, "i-gone");
-            park(c, &from_chat, "i-chat");
             set_state(c, "i-dismissed", "dismissed");
             c.execute("DELETE FROM value_items WHERE id = 'i-gone'", [])?;
-            set_state(c, "i-chat", "delivered");
             assert_eq!(deliver_later(c, NOW + 10)?, 0);
             assert_eq!(chat_offers(c, &t.thread_id), 0);
             let parked: i64 = c.query_row("SELECT COUNT(*) FROM offer_later", [], |r| r.get(0))?;
-            assert_eq!(parked, 1, "only the one still waiting is parked");
-
-            assert_eq!(
-                bring_back(c, &from_chat, NOW + 20)?.as_deref(),
-                Some("send_or_print")
-            );
-            assert_eq!(bring_back(c, &from_chat, NOW + 21)?, None, "once");
-            assert_eq!(chat_offers(c, &t.thread_id), 1);
-            let state: String = c.query_row(
-                "SELECT state FROM value_items WHERE id = 'i-chat'",
-                [],
-                |r| r.get(0),
-            )?;
-            assert_eq!(state, "engaged", "the inbox item is settled too");
+            assert_eq!(parked, 0, "both settled rows are dropped");
             Ok(())
         })
         .unwrap();
@@ -1149,18 +1123,19 @@ mod tests {
     fn two_callers_bring_a_later_offer_back_exactly_once() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("v.db")).unwrap();
-        let (thread, message) = db
+        let (thread, _message) = db
             .with_conn(|c| {
                 let t = crate::chat::create_thread(c, "t", "user", "user")?;
                 let m = offered_reply(c, &t.thread_id, "pasted_list");
                 park(c, &m, "item");
+                set_state(c, "item", "engaged");
                 Ok((t.thread_id, m))
             })
             .unwrap();
         let handles: Vec<_> = (0..2)
             .map(|_| {
-                let (db, message) = (db.clone(), message.clone());
-                std::thread::spawn(move || db.with_conn(|c| bring_back(c, &message, NOW + 5)))
+                let db = db.clone();
+                std::thread::spawn(move || db.with_conn(|c| deliver_later(c, NOW + 5)))
             })
             .collect();
         for h in handles {

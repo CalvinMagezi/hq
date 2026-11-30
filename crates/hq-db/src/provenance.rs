@@ -258,33 +258,6 @@ pub fn record(
     }
 }
 
-/// Add attribution to a version that was recorded without it (or not recorded at all), once more
-/// is known. Flagged as late. Never replaces attribution that is already there. Returns whether
-/// anything was added.
-pub fn link_late(
-    conn: &Connection,
-    path: &str,
-    content_hash: &str,
-    who: &Attribution<'_>,
-) -> Result<bool> {
-    if !who.is_known() {
-        return Ok(false);
-    }
-    let before = by_version(conn, path, content_hash)?;
-    let after = record(conn, path, content_hash, who)?;
-    Ok(match before {
-        None => {
-            // Not recorded before: it is new, but only now attributed.
-            conn.execute(
-                "UPDATE note_provenance SET recorded_late = 1 WHERE id = ?1",
-                [after.id],
-            )?;
-            true
-        }
-        Some(before) => before.is_unattributed() && !after.is_unattributed(),
-    })
-}
-
 /// The record for exactly this version of the note, if one exists. `None` means nobody recorded
 /// who produced it: it may have been edited outside HQ's tools since the last record.
 pub fn current(conn: &Connection, path: &str, content_hash: &str) -> Result<Option<Provenance>> {
@@ -720,39 +693,20 @@ mod tests {
         let conn = db();
         record(&conn, "Notebooks/a.md", "h1", &Attribution::default()).unwrap();
 
-        assert!(
-            link_late(
-                &conn,
-                "Notebooks/a.md",
-                "h1",
-                &agent("hq", "s-1", Some("T-1"))
-            )
-            .unwrap()
-        );
+        record(
+            &conn,
+            "Notebooks/a.md",
+            "h1",
+            &agent("hq", "s-1", Some("T-1")),
+        )
+        .unwrap();
         let p = current(&conn, "Notebooks/a.md", "h1").unwrap().unwrap();
         assert_eq!((p.actor_id.as_str(), p.recorded_late), ("hq", true));
 
         // A second claim for the same bytes does not take the credit.
-        assert!(!link_late(&conn, "Notebooks/a.md", "h1", &agent("other", "s-2", None)).unwrap());
         let again = record(&conn, "Notebooks/a.md", "h1", &agent("other", "s-2", None)).unwrap();
         assert_eq!(again.actor_id, "hq");
         assert_eq!(again.session_id.as_deref(), Some("s-1"));
-
-        // Nothing known, nothing added.
-        assert!(!link_late(&conn, "Notebooks/b.md", "h1", &Attribution::default()).unwrap());
-        assert_eq!(current(&conn, "Notebooks/b.md", "h1").unwrap(), None);
-    }
-
-    #[test]
-    fn a_version_first_seen_with_late_attribution_is_flagged_late() {
-        let conn = db();
-        assert!(link_late(&conn, "Notebooks/a.md", "h1", &agent("hq", "s-1", None)).unwrap());
-        assert!(
-            current(&conn, "Notebooks/a.md", "h1")
-                .unwrap()
-                .unwrap()
-                .recorded_late
-        );
     }
 
     #[test]

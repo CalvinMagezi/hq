@@ -116,33 +116,6 @@ pub fn find(id: &str) -> Option<Item> {
         .find(|i| i.id == id)
 }
 
-/// The script that sends the page one of the menu's events. `None` for any other name, so a menu item
-/// can never run anything else in the window.
-pub fn web_event_script(event: &str) -> Option<String> {
-    WEB_EVENTS
-        .contains(&event)
-        .then(|| format!("window.dispatchEvent(new Event('{event}'))"))
-}
-
-/// The Dock badge: the number of decisions waiting for the owner, and nothing when none wait. The
-/// system draws it, and updates never count.
-pub fn dock_badge(waiting: usize) -> Option<String> {
-    match waiting {
-        0 => None,
-        1..=99 => Some(waiting.to_string()),
-        _ => Some("99+".to_string()),
-    }
-}
-
-/// Past this many waiting items the system notice stops listing them one by one.
-pub const NOTICE_LIST_MAX: usize = 5;
-
-/// The single line that stands for a pile, once more than `NOTICE_LIST_MAX` are waiting.
-pub fn pile_notice(waiting: usize) -> Option<String> {
-    (waiting > NOTICE_LIST_MAX)
-        .then(|| word("hub_notice_more").replace("{n}", &waiting.to_string()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,17 +172,6 @@ mod tests {
     }
 
     #[test]
-    fn a_web_item_sends_only_an_event_the_page_listens_for() {
-        for item in sections().into_iter().flat_map(|s| s.items) {
-            if let Action::Web(event) = item.action {
-                assert!(web_event_script(event).is_some(), "{event}");
-            }
-        }
-        assert!(web_event_script("hq:anything-else").is_none());
-        assert!(web_event_script("x');alert(1);//").is_none());
-    }
-
-    #[test]
     fn the_page_really_listens_for_each_event() {
         let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/hq-web/src");
         let mut all = String::new();
@@ -226,19 +188,5 @@ mod tests {
                 "no listener for {event}"
             );
         }
-    }
-
-    #[test]
-    fn the_badge_counts_decisions_and_vanishes_at_zero() {
-        assert_eq!(dock_badge(0), None);
-        assert_eq!(dock_badge(4).as_deref(), Some("4"));
-        assert_eq!(dock_badge(99).as_deref(), Some("99"));
-        assert_eq!(dock_badge(100).as_deref(), Some("99+"));
-    }
-
-    #[test]
-    fn a_pile_gets_one_line_past_five() {
-        assert_eq!(pile_notice(5), None);
-        assert_eq!(pile_notice(6).as_deref(), Some("6 more waiting for you"));
     }
 }

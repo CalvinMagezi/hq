@@ -589,21 +589,6 @@ pub(crate) async fn update_task_handler(
     }
 }
 
-/// Lifecycle transitions (entered in_progress / ready_for_review), oldest first.
-pub(crate) async fn list_task_events_handler(
-    State(state): State<Arc<WsState>>,
-    AxumPath(id): AxumPath<String>,
-) -> Result<Response, ApiError> {
-    let result = state
-        .db_blocking(move |c| {
-            let task = require_task(c, &id)?;
-            t::list_task_events(c, &task.id)
-        })
-        .await;
-    let events = result.map_err(ApiError::from)?;
-    Ok(Json(json!({ "events": events })).into_response())
-}
-
 /// Time on one task: leased time, status durations, cycle time, estimate variance.
 pub(crate) async fn task_time_handler(
     State(state): State<Arc<WsState>>,
@@ -853,21 +838,6 @@ pub(crate) struct StaleParams {
 
 /// Most stale tasks one reply lists.
 const STALE_LIST_CAP: usize = 500;
-
-/// How an initiative, the epic in this system, is going.
-pub(crate) async fn initiative_progress_handler(
-    State(state): State<Arc<WsState>>,
-    AxumPath(id): AxumPath<String>,
-) -> Result<Response, ApiError> {
-    let settings = hq_tools::tasks::task_settings();
-    let hours = i64::try_from(settings.stale_hours()).unwrap_or(i64::MAX);
-    let ttl = hq_tools::tasks::lease_ttl_secs();
-    let rollup = state
-        .db_blocking(move |c| t::initiative_rollup(c, &id, hours, ttl))
-        .await
-        .map_err(ApiError::from)?;
-    Ok(Json(json!(rollup)).into_response())
-}
 
 /// Most recent work leases the endpoint returns.
 const WORK_SESSIONS_SHOWN: usize = 50;
@@ -1508,7 +1478,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stale_and_progress_endpoints_answer_even_when_empty() {
+    async fn stale_endpoint_answers_even_when_empty() {
         let state = test_state();
         let stale = body_json(
             stale_tasks_handler(State(state.clone()), Query(StaleParams { hours: None })).await,
@@ -1516,20 +1486,6 @@ mod tests {
         .await;
         assert_eq!(stale["count"], 0);
         assert_eq!(stale["stale_after_hours"], 72);
-        let id: String = create_titled(&state, "In an initiative").await["initiative_id"]
-            .as_str()
-            .unwrap()
-            .into();
-        let progress =
-            body_json(initiative_progress_handler(State(state.clone()), AxumPath(id)).await).await;
-        assert_eq!(progress["total"], 1);
-        assert_eq!(
-            initiative_progress_handler(State(state), AxumPath("nope".into()))
-                .await
-                .into_response()
-                .status(),
-            StatusCode::BAD_REQUEST
-        );
     }
 
     #[tokio::test]
@@ -2064,14 +2020,6 @@ mod tests {
         );
         let created = task["created_at"].as_str().unwrap();
         assert!(created.ends_with('Z'), "{created}");
-
-        let events =
-            body_json(list_task_events_handler(State(state.clone()), AxumPath(id)).await).await;
-        assert_eq!(events["events"][0]["event_type"], "entered_in_progress");
-        assert_eq!(
-            events["events"][0]["occurred_at"],
-            claimed["work_started_at"]
-        );
     }
 
     #[tokio::test]
@@ -2092,13 +2040,6 @@ mod tests {
         assert_eq!(delete.status(), StatusCode::NOT_FOUND);
         assert_eq!(
             list_comments_handler(State(state.clone()), missing())
-                .await
-                .into_response()
-                .status(),
-            StatusCode::NOT_FOUND
-        );
-        assert_eq!(
-            list_task_events_handler(State(state.clone()), missing())
                 .await
                 .into_response()
                 .status(),

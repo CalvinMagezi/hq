@@ -393,7 +393,6 @@ record an audit.
 | `POST /api/verification/sweeps` | Plan a sweep for a scope |
 | `POST /api/verification/sweeps/{id}/run`, `/pause`, `/cancel` | Run and control |
 | `POST /api/verification/sweeps/{id}/apply`, `/undo` | Apply and undo |
-| `GET /api/verification/queue` | Queue health |
 | `GET /api/verification/briefing?since=` | The briefing |
 | `GET /api/verification/audits?n=` and `POST /api/verification/audits/{id}` | Pull a stratified audit set; record a decision |
 | `POST /api/tasks/{id}/reverify` | Second opinion on one task |

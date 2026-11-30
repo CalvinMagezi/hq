@@ -174,10 +174,6 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/adoption", get(adoption_api::adoption_handler))
         .route("/api/offers/replay", get(adoption_api::replay_handler))
         .route("/api/offers/answer", post(offers_api::answer_handler))
-        .route(
-            "/api/offers/later/open",
-            post(offers_api::later_open_handler),
-        )
         .route("/api/offers/never", post(offers_api::never_handler))
         .route("/api/offers/fewer", post(offers_api::fewer_handler))
         .route("/api/offers/summary", get(offers_api::summary_handler))
@@ -429,10 +425,6 @@ fn task_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             get(tasks_api::list_comments_handler).post(tasks_api::add_comment_handler),
         )
         .route(
-            "/api/tasks/{id}/events",
-            get(tasks_api::list_task_events_handler),
-        )
-        .route(
             "/api/tasks/{id}/work-sessions",
             get(tasks_api::list_work_sessions_handler),
         )
@@ -485,10 +477,6 @@ fn task_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route(
             "/api/verification/status",
             get(verification_api::status_handler),
-        )
-        .route(
-            "/api/verification/queue",
-            get(verification_api::queue_handler),
         )
         .route(
             "/api/verification/briefing",
@@ -558,10 +546,6 @@ fn task_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route(
             "/api/tasks/{id}/decisions",
             get(tasks_api::task_decisions_handler),
-        )
-        .route(
-            "/api/initiatives/{id}/progress",
-            get(tasks_api::initiative_progress_handler),
         )
         .route(
             "/api/initiatives/{id}/activity",
@@ -641,10 +625,6 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route(
             "/api/harness-sessions/{id}/answers",
             get(sessions_api::answers_handler),
-        )
-        .route(
-            "/api/harness-sessions/{id}/pending",
-            get(sessions_api::pending_handler),
         )
         .route(
             "/api/harness-sessions/{id}/answer",

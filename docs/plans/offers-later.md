@@ -27,8 +27,8 @@ has no open offer.
   or Not now.
 - A returned offer is dropped, not shown, if its type has since been hidden, paused or set to
   Never. Its inbox item is settled either way.
-- Answering a Later offer from the chat instead: `POST /api/offers/later/open { message_id }`
-  brings it back now and settles the inbox item. 404 when nothing is parked for that reply.
+- Answering a Later offer from the chat instead: `POST /api/offers/later/open { message_id }` was
+  removed (nothing called it).
 
 ## Not now, per type
 
