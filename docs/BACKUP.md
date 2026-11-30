@@ -71,7 +71,7 @@ recover it. Anyone who has both the key and a backup can read the backup.
 ```bash
 hq backup phrase --key-out ~/hq-backup.key        # prints the seven words, once
 hq backup create --out ~/backups --key-file ~/hq-backup.key
-echo "the seven words" > words.txt && chmod 600 words.txt
+(umask 077; cat > words.txt)                     # type the seven words, then Ctrl-D
 hq restore FILE --into DIR --phrase-file words.txt
 ```
 
@@ -188,8 +188,9 @@ the next backup or verify once it is a day old; until then it holds the database
 hq restore FILE --into DIR [--key-file F | --phrase-file F | --passphrase-file F | --passphrase-env] [--config-out PATH] [--no-reindex] [--max-size-gib N]
 ```
 
-Exit codes: 0 on success; **3** when the key, words or passphrase do not open the backup (the same
-code for a damaged first part of the file, which looks the same); 1 for every other failure,
+Exit codes: 0 on success; **3** when the key, words or passphrase do not open the first part of the
+backup. Damage there looks exactly the same, and a small backup is all first part, so 3 means "wrong
+words or a damaged file". 1 is every other failure,
 including a typed word that is not on the list, which is reported by its position. A program driving
 `hq restore`, such as the phone app, can tell "wrong words" from the rest.
 

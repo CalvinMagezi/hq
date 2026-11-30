@@ -52,6 +52,8 @@ fn the_words_are_the_only_output_and_open_the_backup_they_sealed() {
 
     let made = hq(home, &["backup", "phrase", "--key-out", &at("b.key")]);
     assert!(made.status.success(), "{}", text(&made.stderr));
+    // The warning really was logged, so a clean stdout below means it went elsewhere.
+    assert!(text(&made.stderr).contains("not-a-shipped-skill"));
     let out = text(&made.stdout);
     assert_eq!(out.lines().count(), 1, "stdout: {out}");
     assert_eq!(out.split_whitespace().count(), hq_backup::PHRASE_WORDS);

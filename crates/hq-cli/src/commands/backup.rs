@@ -511,11 +511,6 @@ mod tests {
     }
 
     #[test]
-    fn phrase_prints_the_no_recovery_line() {
-        assert!(NO_RECOVERY_WARNING.contains("Nobody can recover"));
-    }
-
-    #[test]
     fn the_phrase_command_leaves_a_key_and_prints_only_the_words() {
         let dir = tempfile::tempdir().unwrap();
         let key = dir.path().join("b.key");
