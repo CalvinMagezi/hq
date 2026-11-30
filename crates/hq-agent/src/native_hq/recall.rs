@@ -67,6 +67,9 @@ pub struct MemoryTurnRecall {
     last: Mutex<Vec<i64>>,
     /// The web chat this is for. If the owner marks it Private, nothing is looked up.
     thread_id: Option<String>,
+    /// How long the lookup may take. `BUDGET` in production; a test gives it a long one so a
+    /// loaded runner cannot turn a hit into silence.
+    budget: Duration,
 }
 
 impl MemoryTurnRecall {
@@ -79,6 +82,15 @@ impl MemoryTurnRecall {
             meaning: false,
             last: Mutex::new(Vec::new()),
             thread_id: None,
+            budget: BUDGET,
+        }
+    }
+
+    #[cfg(test)]
+    fn for_test(db: hq_db::Database, mode: MemoryRecall, session_id: String) -> Self {
+        Self {
+            budget: Duration::from_secs(60),
+            ..Self::new(db, mode, session_id)
         }
     }
 
@@ -154,7 +166,7 @@ impl TurnRecall for MemoryTurnRecall {
             )
         });
 
-        let (recalled, failure) = match tokio::time::timeout(BUDGET, work).await {
+        let (recalled, failure) = match tokio::time::timeout(self.budget, work).await {
             Ok(Ok(Ok(recalled))) => (recalled, None),
             Ok(Ok(Err(e))) => {
                 tracing::debug!(error = %e, "memory recall failed");
@@ -259,15 +271,34 @@ mod tests {
         (db, id)
     }
 
-    /// The log and the use count are written in the background, so wait for them.
-    async fn settle() {
-        for _ in 0..50 {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+    /// The log and the use count are written in the background: poll until `ready` holds.
+    async fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !ready() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 
+    /// Time for a write that should not happen to show up, before asserting that it did not.
+    async fn grace() {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
+    async fn wait_for_log_rows(db: &hq_db::Database, rows: i64) {
+        wait_for(&format!("{rows} memory_recall_log rows"), || {
+            logged(db).0 >= rows
+        })
+        .await;
+    }
+
+    // The in-memory test database is shared-cache, where a reader's table lock makes a writer
+    // fail at once with "table is locked" (busy_timeout does not cover it). A file database is
+    // not shared-cache, so production has no such failure. Pollers read uncommitted so that
+    // watching for the write cannot be what breaks it.
     fn logged(db: &hq_db::Database) -> (i64, i64) {
         db.with_conn(|c| {
+            c.execute_batch("PRAGMA read_uncommitted=1")?;
             Ok(c.query_row(
                 "SELECT COUNT(*), COALESCE(SUM(items), 0) FROM memory_recall_log",
                 [],
@@ -279,6 +310,7 @@ mod tests {
 
     fn uses(db: &hq_db::Database, id: i64) -> i64 {
         db.with_conn(|c| {
+            c.execute_batch("PRAGMA read_uncommitted=1")?;
             Ok(c.query_row(
                 "SELECT access_count FROM memories WHERE id = ?1",
                 [id],
@@ -291,7 +323,7 @@ mod tests {
     #[tokio::test]
     async fn query_mode_hands_back_the_block_once_and_counts_the_memory_as_used() {
         let (db, id) = db_with_feeds();
-        let recall = MemoryTurnRecall::new(db.clone(), MemoryRecall::Query, "s".into());
+        let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into());
 
         let note = recall.recall("When does Acme Feeds deliver?", None).await;
         let block = note.expect("a block");
@@ -301,6 +333,11 @@ mod tests {
         );
         assert_eq!(recall.last_shown(), vec![id], "says which note was shown");
 
+        // Let the first turn's use count land before the second turn reads the same tables: in
+        // this shared-cache test database a read during that write would make it fail.
+        wait_for_log_rows(&db, 1).await;
+        wait_for("the use count to reach 1", || uses(&db, id) >= 1).await;
+
         // The same memory is not shown a second time in this chat.
         assert!(
             recall
@@ -309,7 +346,9 @@ mod tests {
                 .is_none()
         );
 
-        settle().await;
+        wait_for_log_rows(&db, 2).await;
+        wait_for("the use count to reach 1", || uses(&db, id) >= 1).await;
+        grace().await;
         assert_eq!(uses(&db, id), 1, "used once: it was shown once");
         assert_eq!(
             logged(&db),
@@ -320,12 +359,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_private_chat_brings_up_nothing_and_writes_nothing_down() {
-        let (db, _) = db_with_feeds();
+        let (db, id) = db_with_feeds();
         let thread = db
             .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "web"))
             .unwrap()
             .thread_id;
-        let recall = MemoryTurnRecall::new(db.clone(), MemoryRecall::Query, "s".into())
+        let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into())
             .with_thread(Some(thread.clone()));
         // Open: the memory comes up.
         assert!(
@@ -334,10 +373,12 @@ mod tests {
                 .await
                 .is_some()
         );
+        // The open turn's background writes land first, so they cannot collide with this one.
+        wait_for("the open turn's use count", || uses(&db, id) >= 1).await;
         // Private from the next message on, in a chat already running.
         db.with_conn(|c| hq_db::chat::set_thread_private(c, &thread, true))
             .unwrap();
-        let fresh = MemoryTurnRecall::new(db.clone(), MemoryRecall::Query, "s2".into())
+        let fresh = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s2".into())
             .with_thread(Some(thread));
         assert!(
             fresh
@@ -346,14 +387,16 @@ mod tests {
                 .is_none()
         );
         assert!(fresh.last_shown().is_empty());
-        settle().await;
+        // The open turn's row is the one to wait for; the private turn would add a second.
+        wait_for_log_rows(&db, 1).await;
+        grace().await;
         assert_eq!(logged(&db).0, 1, "the private turn left no log line");
     }
 
     #[tokio::test]
     async fn shadow_mode_shows_no_note_so_there_is_nothing_to_say_was_remembered() {
         let (db, _) = db_with_feeds();
-        let recall = MemoryTurnRecall::new(db, MemoryRecall::Shadow, "s".into());
+        let recall = MemoryTurnRecall::for_test(db, MemoryRecall::Shadow, "s".into());
         assert!(
             recall
                 .recall("When does Acme Feeds deliver?", None)
@@ -366,12 +409,13 @@ mod tests {
     #[tokio::test]
     async fn shadow_mode_writes_down_what_it_would_have_said_and_shows_nothing() {
         let (db, id) = db_with_feeds();
-        let recall = MemoryTurnRecall::new(db.clone(), MemoryRecall::Shadow, "s".into());
+        let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Shadow, "s".into());
 
         let note = recall.recall("When does Acme Feeds deliver?", None).await;
 
         assert!(note.is_none(), "the model is shown nothing in shadow mode");
-        settle().await;
+        wait_for_log_rows(&db, 1).await;
+        grace().await;
         assert_eq!(logged(&db), (1, 1), "but it is written down");
         assert_eq!(
             uses(&db, id),
@@ -387,11 +431,11 @@ mod tests {
     #[tokio::test]
     async fn a_greeting_is_written_down_as_silence_and_shows_nothing() {
         let (db, _) = db_with_feeds();
-        let recall = MemoryTurnRecall::new(db.clone(), MemoryRecall::Query, "s".into());
+        let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into());
 
         assert!(recall.recall("Hi", None).await.is_none());
 
-        settle().await;
+        wait_for_log_rows(&db, 1).await;
         let reason: Option<String> = db
             .with_conn(|c| {
                 Ok(
@@ -412,12 +456,12 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        let recall = MemoryTurnRecall::new(db.clone(), MemoryRecall::Query, "s".into());
+        let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into());
 
         let note = recall.recall("When does Acme Feeds deliver?", None).await;
 
         assert!(note.is_none());
-        settle().await;
+        wait_for_log_rows(&db, 1).await;
         let reason: Option<String> = db
             .with_conn(|c| {
                 Ok(
