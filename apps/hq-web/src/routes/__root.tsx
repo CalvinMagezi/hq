@@ -241,7 +241,6 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   // The desktop app saves downloads itself and reports how each ended; say it once, at the root.
   useEffect(() => listenForDesktopDownloads(), [])
   useRefreshOn(['budget:change', 'settings:change'], refetchBudgetQueries)
-  const wsConnected = useHQStore((s) => s.wsConnected)
   useNeedsYouCount()
   usePrintInLight()
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)

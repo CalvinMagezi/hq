@@ -184,10 +184,10 @@ pub fn latest_runs(db: &Database) -> Result<Vec<SetupRun>> {
 pub fn fail_stale_runs(db: &Database, before: i64) -> Result<usize> {
     db.with_conn(|c| {
         Ok(c.execute(
-            "UPDATE helper_setup_runs SET state = 'failed', finished_at = ?1,
+            "UPDATE helper_setup_runs SET state = 'failed', finished_at = ?2,
                tail = CASE WHEN tail = '' THEN 'HQ stopped before this finished.' ELSE tail END
              WHERE state = 'running' AND started_at < ?1",
-            params![before],
+            params![before, Utc::now().timestamp()],
         )?)
     })
 }
@@ -239,6 +239,9 @@ mod tests {
         let db = Database::open_memory().unwrap();
         let id = start_run(&db, "laptop", "codex", "install").unwrap();
         assert_eq!(fail_stale_runs(&db, i64::MAX).unwrap(), 1);
-        assert_eq!(get_run(&db, id).unwrap().unwrap().state, "failed");
+        let run = get_run(&db, id).unwrap().unwrap();
+        assert_eq!(run.state, "failed");
+        // Stamped with the time of the failure, not the cutoff.
+        assert!(run.finished_at.unwrap() < i64::MAX / 2);
     }
 }

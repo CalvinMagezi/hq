@@ -99,18 +99,6 @@ pub(super) fn wire_event_rendering(
                     muted = render::fg(&theme.text_muted),
                 );
             }
-            SessionEvent::PlanModeEntered { plan_file } => {
-                println!(
-                    "\x1b[{info}m  \u{1f4cb} Plan mode: {plan_file}\x1b[0m",
-                    info = render::fg(&theme.info),
-                );
-            }
-            SessionEvent::PlanModeExited { plan_file } => {
-                println!(
-                    "\x1b[{success}m  \u{2713} Plan ready: {plan_file}\x1b[0m",
-                    success = render::fg(&theme.success),
-                );
-            }
             SessionEvent::SubagentCompleted { agent_type, harness, result_preview } => {
                 println!(
                     "\x1b[{muted}m  \u{21b3} {agent_type} ({harness}): {result_preview}\x1b[0m",

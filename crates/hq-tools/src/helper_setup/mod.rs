@@ -25,6 +25,18 @@ pub const TOOL: &str = "helper_setup";
 /// The actions that install software or open a sign-in, which wait for the owner's one yes.
 pub const CHANGING_ACTIONS: &[&str] = &["setup", "install", "login"];
 
+/// The longest step plus a grace, in seconds.
+const STALE_AFTER_SECS: i64 = service::INSTALL_TIMEOUT.as_secs() as i64 + 2 * 60;
+
+/// Fails runs still "running" past any step's timeout (their process died), so they stop showing
+/// as live. Age-based rather than process-start-based: another process may own a live run.
+pub fn fail_stale_runs(db: &Database) {
+    let cutoff = chrono::Utc::now().timestamp() - STALE_AFTER_SECS;
+    if let Err(e) = hq_db::helper_status::fail_stale_runs(db, cutoff) {
+        tracing::warn!(error = %e, "failing stale setup runs failed");
+    }
+}
+
 /// Whether `action` changes the computer.
 pub fn changes_computer(action: &str) -> bool {
     CHANGING_ACTIONS.contains(&action)
@@ -262,6 +274,7 @@ impl HelperSetupTool {
 
     fn status(&self) -> Result<Value> {
         let known = service::known(&self.db)?;
+        fail_stale_runs(&self.db);
         let runs = hq_db::helper_status::latest_runs(&self.db)?;
         let hosts: Vec<Value> = crate::agent_host::native_host_names()
             .into_iter()
@@ -359,6 +372,33 @@ impl HqTool for HelperSetupTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_old_running_run_is_failed() {
+        let db = Database::open_memory().unwrap();
+        let old = hq_db::helper_status::start_run(&db, "laptop", "codex", "install").unwrap();
+        let fresh = hq_db::helper_status::start_run(&db, "laptop", "cursor", "install").unwrap();
+        let aged = chrono::Utc::now().timestamp() - STALE_AFTER_SECS - 60;
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE helper_setup_runs SET started_at = ?2 WHERE id = ?1",
+                rusqlite::params![old, aged],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        fail_stale_runs(&db);
+        let state = |id| {
+            hq_db::helper_status::latest_runs(&db)
+                .unwrap()
+                .into_iter()
+                .find(|r| r.id == id)
+                .unwrap()
+                .state
+        };
+        assert_eq!(state(old), "failed");
+        assert_eq!(state(fresh), "running");
+    }
 
     #[test]
     fn an_offer_names_its_computer_in_its_key() {

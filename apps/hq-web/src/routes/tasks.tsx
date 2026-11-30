@@ -1,13 +1,12 @@
 import { HqHttpError } from '~/lib/hqAuth'
 import { createFileRoute, useParams, useRouterState } from '@tanstack/react-router'
 import { useState, useMemo, useEffect, useRef } from 'react'
-import { ClipboardList, Filter, ListChecks, Plus, Search, List, Columns3, GanttChart, X, AlertTriangle, Info, ChevronDown, Eye } from 'lucide-react'
+import { ClipboardList, Filter, ListChecks, Plus, Search, List, Columns3, GanttChart, X, AlertTriangle, ChevronDown, Eye } from 'lucide-react'
 import {
   createTaskClient,
   updateTaskClient,
   deleteTaskClient,
   STATUS_LABELS,
-  STATUS_ORDER,
   HTTP_CONFLICT,
   fetchRecentWorkSessionsClient,
   fetchStaleTasksClient,
@@ -22,12 +21,11 @@ import {
   type TaskItem,
   type TaskPriority,
   type WorkSession,
-  type SweepScope,
   type TaskStatus,
   type TaskUpdateResult,
   type UpdateTaskInput,
 } from '~/lib/tasksApi'
-import { toastUndo, toastAlert } from '~/lib/toast'
+import { toastUndo } from '~/lib/toast'
 import { Dialog } from '~/components/ui/Dialog'
 import { t, tn } from '~/strings'
 import { dependentsOf, doneQuestion, type DoneQuestion } from '~/lib/doneAsk'
@@ -104,7 +102,6 @@ export const Route = createFileRoute('/tasks')({
 
 /** `archived` is tidied away but live for agents; `deleted` is removed until restored. */
 type StatusTab = 'active' | 'all' | 'complete' | 'archived' | 'deleted'
-const STATUS_TABS: StatusTab[] = ['active', 'all', 'complete', 'archived', 'deleted']
 
 /** A line under the page that offers to take the last archive back. */
 interface Undo {

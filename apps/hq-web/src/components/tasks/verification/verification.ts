@@ -130,16 +130,12 @@ export function sweepProgress(status: SweepStatus, p: SweepProgress | undefined)
   const s = p.states
   const n = (k: keyof typeof s) => s[k] ?? 0
   let done: number
-  let label: string
   if (status === 'planning') {
     done = p.total - n('unplanned')
-    label = 'done'
   } else if (status === 'running' || status === 'paused') {
     done = p.total - n('unplanned') - n('planned')
-    label = 'done'
   } else if (status === 'applying') {
     done = n('applied') + n('kept') + n('stale')
-    label = 'done'
   } else {
     return null
   }

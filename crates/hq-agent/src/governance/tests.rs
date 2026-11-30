@@ -225,7 +225,6 @@ fn test_empty_paths_denies_everything() {
         denial_notifier: None,
         owner_approval: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
-        plan_file_path: None,
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
@@ -247,7 +246,6 @@ async fn test_bypass_permissions_skips_path_check() {
         denial_notifier: None,
         owner_approval: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
-        plan_file_path: None,
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
@@ -274,13 +272,36 @@ async fn test_dont_ask_denies_non_readonly_tool() {
         denial_notifier: None,
         owner_approval: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
-        plan_file_path: None,
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
     };
     let result = tool.execute("id", serde_json::json!({})).await.unwrap();
     assert!(result.content[0].text.contains("DontAsk"));
+}
+
+#[tokio::test]
+async fn test_plan_mode_denies_a_write() {
+    let tool = GovernedTool {
+        inner: Box::new(DummyTool), // is_read_only() returns false
+        allowed_paths: vec![PathBuf::from("/tmp")],
+        denied_paths: vec![],
+        vault_root: None,
+        permission_mode: PermissionMode::Plan,
+        denial_tracker: DenialTracker::new(),
+        repeat_call_tracker: RepeatCallTracker::new(),
+        denial_notifier: None,
+        owner_approval: None,
+        notified_denials: Arc::new(Mutex::new(HashSet::new())),
+        files_read: Arc::new(Mutex::new(HashSet::new())),
+        allow_defer: true,
+        taint: TaintTracker::new(),
+    };
+    let result = tool
+        .execute("id", serde_json::json!({"file_path": "/tmp/plan.md"}))
+        .await
+        .unwrap();
+    assert!(result.content[0].text.contains("Plan mode active"));
 }
 
 #[test]
@@ -336,7 +357,6 @@ fn test_symlinked_allowed_path_resolves_existing_files() {
         denial_notifier: None,
         owner_approval: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
-        plan_file_path: None,
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
@@ -374,7 +394,6 @@ fn test_denied_path_wins_over_broader_allowed_root() {
         denial_notifier: None,
         owner_approval: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
-        plan_file_path: None,
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
@@ -408,7 +427,6 @@ async fn test_denial_notifier_fires_once_per_distinct_reason() {
         denial_notifier: Some(notifier),
         owner_approval: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
-        plan_file_path: None,
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
@@ -496,7 +514,6 @@ fn governed_slow_tool(sleep_ms: u64, declared_timeout_ms: Option<u64>) -> Govern
         denial_notifier: None,
         owner_approval: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
-        plan_file_path: None,
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
@@ -755,7 +772,6 @@ fn governed_named(name: &'static str, allowed: PathBuf, mode: PermissionMode) ->
         denial_notifier: None,
         owner_approval: None,
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
-        plan_file_path: None,
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),

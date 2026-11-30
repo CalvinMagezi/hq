@@ -31,7 +31,7 @@ describe('This computer tab', () => {
   test('starting shows the step, the seconds and the usual time', () => {
     const v = view({ ...starting({}), usual_secs: 20 }, false, null)
     expect(v.title).toBe('Starting HQ · 12 s')
-    expect(v.lines[0]).toBe('Step 3 of 4 · 12 s · Opening your notes and tasks')
+    expect(v.lines[0]).toBe('Step 3 of 4 · 12 s · Opening your Vault and tasks')
     expect(v.lines[1]).toBe('Usually about 20 s on this computer.')
   })
   test('a start that stands still is slow and offers a restart', () => {

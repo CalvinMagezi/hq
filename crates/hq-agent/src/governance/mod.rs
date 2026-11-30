@@ -164,8 +164,6 @@ pub struct ToolGuardian {
     /// keyed by `"{tool_name}:{reason}"`. Keeps a wedged agent retrying the
     /// same denied call from paging the operator on every retry.
     notified_denials: Arc<Mutex<HashSet<String>>>,
-    /// In Plan mode, the single writable path (the plan file).
-    plan_file_path: Option<PathBuf>,
     /// Tracks file paths that have been read during this session.
     /// Used to emit soft warnings when a write targets an unread file.
     files_read: Arc<Mutex<HashSet<PathBuf>>>,
@@ -248,7 +246,6 @@ impl ToolGuardian {
             denial_notifier: None,
             owner_approval: None,
             notified_denials: Arc::new(Mutex::new(HashSet::new())),
-            plan_file_path: None,
             files_read: Arc::new(Mutex::new(HashSet::new())),
             allow_defer: true,
             taint: TaintTracker::new(),
@@ -303,12 +300,6 @@ impl ToolGuardian {
         Self::new(allowed_paths, profile, mode)
     }
 
-    /// Set the active plan file path. Required when `PermissionMode::Plan`
-    /// is active so writes targeting the plan file are permitted.
-    pub fn set_plan_file(&mut self, path: PathBuf) {
-        self.plan_file_path = Some(path);
-    }
-
     /// Wrap a tool with governance checks.
     pub fn govern(&self, tool: Box<dyn AgentTool>) -> Box<dyn AgentTool> {
         Box::new(GovernedTool {
@@ -322,7 +313,6 @@ impl ToolGuardian {
             denial_notifier: self.denial_notifier.clone(),
             owner_approval: self.owner_approval.clone(),
             notified_denials: self.notified_denials.clone(),
-            plan_file_path: self.plan_file_path.clone(),
             files_read: self.files_read.clone(),
             allow_defer: self.allow_defer,
             taint: self.taint.clone(),
