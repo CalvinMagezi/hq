@@ -60,6 +60,7 @@ mod subagent_followup;
 mod suite_api;
 mod tasks_api;
 mod tasks_watch;
+mod thread_search_api;
 mod threads_api;
 pub mod tls;
 mod usage_forecast_api;

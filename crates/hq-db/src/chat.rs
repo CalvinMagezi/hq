@@ -346,6 +346,103 @@ pub fn get_messages_page(
         .map_err(Into::into)
 }
 
+/// Up to `limit` messages just newer than `after`, oldest first. The forward twin of
+/// `get_messages_page`'s `before`: a client that jumped into the middle of a chat pages down with
+/// it. An unknown `after` returns nothing.
+pub fn get_messages_after(
+    conn: &Connection,
+    thread_id: &str,
+    after: &str,
+    limit: i64,
+) -> Result<Vec<StoredMessage>> {
+    let Some((created, rowid)) = message_position(conn, thread_id, after)? else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn.prepare(
+        "SELECT message_id, thread_id, role, content, created_at, meta
+           FROM chat_messages
+          WHERE thread_id = ?1 AND (created_at, rowid) > (?2, ?3)
+          ORDER BY created_at ASC, rowid ASC
+          LIMIT ?4",
+    )?;
+    let rows = stmt.query_map(params![thread_id, created, rowid, limit], stored_row)?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
+/// A window of a chat around one message, for a search result that jumps to its place.
+#[derive(Debug, Clone, Serialize)]
+pub struct MessageWindow {
+    /// Oldest first; the target message is in it.
+    pub messages: Vec<StoredMessage>,
+    /// Older messages exist before the first one returned.
+    pub has_older: bool,
+    /// Newer messages exist after the last one returned.
+    pub has_newer: bool,
+}
+
+/// The message `message_id` with up to `before` older and `after` newer neighbours in its thread.
+/// `None` when the message is not in that thread, so a stale search result fails cleanly.
+pub fn messages_around(
+    conn: &Connection,
+    thread_id: &str,
+    message_id: &str,
+    before: i64,
+    after: i64,
+) -> Result<Option<MessageWindow>> {
+    let Some((created, rowid)) = message_position(conn, thread_id, message_id)? else {
+        return Ok(None);
+    };
+    let (before, after) = (before.max(0), after.max(0));
+    let mut stmt = conn.prepare(
+        "SELECT message_id, thread_id, role, content, created_at, meta
+           FROM chat_messages
+          WHERE thread_id = ?1 AND (created_at, rowid) < (?2, ?3)
+          ORDER BY created_at DESC, rowid DESC
+          LIMIT ?4",
+    )?;
+    // One extra row each way tells whether more exists without a second count query.
+    let mut older = stmt
+        .query_map(params![thread_id, created, rowid, before + 1], stored_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let has_older = older.len() as i64 > before;
+    older.truncate(before as usize);
+    older.reverse();
+
+    let target = conn.query_row(
+        "SELECT message_id, thread_id, role, content, created_at, meta
+           FROM chat_messages WHERE thread_id = ?1 AND message_id = ?2",
+        params![thread_id, message_id],
+        stored_row,
+    )?;
+    let mut newer = get_messages_after(conn, thread_id, message_id, after + 1)?;
+    let has_newer = newer.len() as i64 > after;
+    newer.truncate(after as usize);
+
+    let mut messages = older;
+    messages.push(target);
+    messages.append(&mut newer);
+    Ok(Some(MessageWindow {
+        messages,
+        has_older,
+        has_newer,
+    }))
+}
+
+fn stored_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
+    let meta: Option<String> = row.get(5)?;
+    Ok(StoredMessage {
+        message: ChatMessage {
+            message_id: row.get(0)?,
+            thread_id: row.get(1)?,
+            role: row.get(2)?,
+            content: row.get(3)?,
+            created_at: row.get(4)?,
+        },
+        meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
+    })
+}
+
 /// Where a message sits in its thread's order, or None when it is not in that thread.
 fn message_position(
     conn: &Connection,
@@ -790,5 +887,75 @@ mod tests {
 
             Ok(())
         })
+    }
+
+    fn thread_of(n: usize) -> (Connection, String, Vec<String>) {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&conn).unwrap();
+        let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
+        let ids = (0..n)
+            .map(|i| {
+                add_message(&conn, &t, "user", &format!("message {i}"))
+                    .unwrap()
+                    .message_id
+            })
+            .collect();
+        (conn, t, ids)
+    }
+
+    #[test]
+    fn a_window_around_a_message_holds_its_neighbours_and_says_where_more_lies() {
+        let (conn, t, ids) = thread_of(10);
+        let w = messages_around(&conn, &t, &ids[5], 2, 3).unwrap().unwrap();
+        let got: Vec<&str> = w
+            .messages
+            .iter()
+            .map(|m| m.message.message_id.as_str())
+            .collect();
+        assert_eq!(got, [&ids[3], &ids[4], &ids[5], &ids[6], &ids[7], &ids[8]]);
+        assert!(w.has_older && w.has_newer);
+
+        // An exact fit at either end is not "more".
+        let w = messages_around(&conn, &t, &ids[1], 1, 8).unwrap().unwrap();
+        assert!(
+            !w.has_older,
+            "one older message was asked for and that is all there is"
+        );
+        assert!(!w.has_newer && w.messages.len() == 10);
+
+        let w = messages_around(&conn, &t, &ids[9], 0, 5).unwrap().unwrap();
+        assert_eq!(w.messages.len(), 1);
+        assert!(w.has_older && !w.has_newer);
+    }
+
+    #[test]
+    fn a_window_for_a_message_in_another_chat_or_none_is_refused() {
+        let (conn, t, ids) = thread_of(3);
+        let other = create_thread(&conn, "o", "user", "user").unwrap().thread_id;
+        assert!(
+            messages_around(&conn, &other, &ids[1], 1, 1)
+                .unwrap()
+                .is_none()
+        );
+        assert!(messages_around(&conn, &t, "nope", 1, 1).unwrap().is_none());
+        // Negative sizes are treated as zero rather than panicking.
+        let w = messages_around(&conn, &t, &ids[1], -4, -4)
+            .unwrap()
+            .unwrap();
+        assert_eq!(w.messages.len(), 1);
+    }
+
+    #[test]
+    fn paging_forward_from_a_message_returns_the_next_ones_oldest_first() {
+        let (conn, t, ids) = thread_of(6);
+        let page = get_messages_after(&conn, &t, &ids[2], 2).unwrap();
+        let got: Vec<&str> = page.iter().map(|m| m.message.message_id.as_str()).collect();
+        assert_eq!(got, [&ids[3], &ids[4]]);
+        assert!(
+            get_messages_after(&conn, &t, &ids[5], 5)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(get_messages_after(&conn, &t, "nope", 5).unwrap().is_empty());
     }
 }

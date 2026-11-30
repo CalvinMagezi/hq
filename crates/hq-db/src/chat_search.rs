@@ -19,6 +19,8 @@ pub struct Filters {
     pub role: Option<String>,
     pub after: Option<String>,
     pub before: Option<String>,
+    /// Only messages in chats from this platform (`web`, `telegram`, `discord`).
+    pub platform: Option<String>,
     pub limit: i64,
 }
 
@@ -67,7 +69,9 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
         "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at
            FROM chat_fts
            JOIN chat_messages m ON m.message_id = chat_fts.message_id
+           JOIN chat_threads th ON th.thread_id = m.thread_id
           WHERE chat_fts MATCH ?1
+            AND (?7 IS NULL OR th.platform = ?7)
             AND (?2 IS NULL OR m.thread_id = ?2)
             AND (?3 IS NULL OR m.role = ?3)
             AND (?4 IS NULL OR m.created_at > ?4)
@@ -82,7 +86,8 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
             f.role,
             f.after,
             f.before,
-            f.limit.clamp(1, 100)
+            f.limit.clamp(1, 100),
+            f.platform
         ],
         |row| {
             let message = ChatMessage {
@@ -141,22 +146,27 @@ fn run_fold_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<FoldH
         "SELECT t.id, t.thread_id, t.tier, t.message_count, t.summary
            FROM fold_fts
            JOIN thread_folds t ON t.id = fold_fts.fold_id
+           JOIN chat_threads th ON th.thread_id = t.thread_id
           WHERE fold_fts MATCH ?1 AND (?2 IS NULL OR t.thread_id = ?2)
+            AND (?4 IS NULL OR th.platform = ?4)
           ORDER BY bm25(fold_fts)
           LIMIT ?3",
     )?;
-    let rows = stmt.query_map(params![fts, f.thread_id, f.limit.clamp(1, 20)], |row| {
-        let id: String = row.get(0)?;
-        Ok(FoldHit {
-            fold_ref: format!("f:{}", thread_folds::short(&id)),
-            thread_id: row.get(1)?,
-            tier: row.get(2)?,
-            message_count: row.get(3)?,
-            summary: row.get(4)?,
-            matched_by: "keyword",
-            similarity: None,
-        })
-    })?;
+    let rows = stmt.query_map(
+        params![fts, f.thread_id, f.limit.clamp(1, 20), f.platform],
+        |row| {
+            let id: String = row.get(0)?;
+            Ok(FoldHit {
+                fold_ref: format!("f:{}", thread_folds::short(&id)),
+                thread_id: row.get(1)?,
+                tier: row.get(2)?,
+                message_count: row.get(3)?,
+                summary: row.get(4)?,
+                matched_by: "keyword",
+                similarity: None,
+            })
+        },
+    )?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
 }
@@ -260,6 +270,26 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn search_can_be_limited_to_one_platform() {
+        let (conn, _, _) = setup();
+        let tg = crate::chat::find_or_create_platform_thread(&conn, "telegram", "42", "Telegram")
+            .unwrap();
+        add_message(&conn, &tg.thread_id, "user", "The bus fare is UGX 30,000").unwrap();
+        let all = search_messages(&conn, "bus", &filters()).unwrap();
+        assert_eq!(all.len(), 3);
+        let web = Filters {
+            platform: Some("web".into()),
+            ..filters()
+        };
+        assert_eq!(search_messages(&conn, "bus", &web).unwrap().len(), 2);
+        let none = Filters {
+            platform: Some("discord".into()),
+            ..filters()
+        };
+        assert!(search_messages(&conn, "bus", &none).unwrap().is_empty());
     }
 
     #[test]

@@ -865,6 +865,25 @@
     <string name="chat_latest">Latest</string>
     <string name="chat_archive">Archive</string>
     <string name="chat_search_chats">Search chats</string>
+    <string name="chat_search_hint">Type two letters or more to search what was said.</string>
+    <string name="chat_search_matters">Matters</string>
+    <string name="chat_search_messages">Messages</string>
+    <string name="chat_search_from_any">Anyone</string>
+    <string name="chat_search_from_me">From me</string>
+    <string name="chat_search_from_hq">From HQ</string>
+    <string name="chat_search_working">Searching what was said</string>
+    <string name="chat_search_none">Nothing said in your chats matches \"%1$s\".</string>
+    <string name="chat_search_failed">Search did not work. Check your connection and try again.</string>
+    <plurals name="chat_search_matter_size">
+        <item quantity="one">%1$s message summarised</item>
+        <item quantity="other">%1$s messages summarised</item>
+    </plurals>
+    <string name="chat_search_you_said">You: %1$s</string>
+    <string name="chat_window_title">In %1$s</string>
+    <string name="chat_window_earlier">Earlier in this chat</string>
+    <string name="chat_window_later">Later in this chat</string>
+    <string name="chat_window_gone">That message is no longer in the chat. It may have been rewound or removed.</string>
+    <string name="chat_window_open">Open chat</string>
     <string name="chat_new_chat">New chat</string>
     <string name="chat_chats">Chats</string>
     <string name="chat_message_hq">Message HQ</string>

@@ -128,3 +128,9 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 dialog.hq-sheet.hq-html-fullscreen{width:min(96vw,1400px);max-width:96vw;height:90dvh;max-height:90dvh}
 dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .hq-html-frame-full{min-height:0;height:100%}
+/* Search across what was said: filter chips, result rows, and the window a result opens in. */
+.hq-find-filters{display:flex;gap:8px;padding:4px 16px 8px}
+.hq-find-row{width:100%;text-align:left;background:none;border:0;cursor:pointer}
+.hq-find-row mark{background:var(--a-accent-soft, rgba(255,200,0,.35));color:inherit;border-radius:2px;padding:0 1px}
+.hq-window{display:flex;flex-direction:column;gap:12px}
+.hq-window-hit{border-radius:12px;outline:2px solid var(--a-accent, currentColor);outline-offset:6px}

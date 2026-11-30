@@ -184,6 +184,10 @@ export const threadApi = {
     return hqJson(`/api/threads/${encodeURIComponent(threadId)}/messages?limit=${limit}${cursor}`)
   },
 
+  /** The `limit` messages just newer than message `after`, oldest first. */
+  getMessagesAfter: (threadId: string, limit: number, after: string): Promise<ApiMessage[]> =>
+    hqJson(`/api/threads/${encodeURIComponent(threadId)}/messages?limit=${limit}&after=${encodeURIComponent(after)}`),
+
   archiveThread: (threadId: string): Promise<void> =>
     hqJson(`/api/threads/${encodeURIComponent(threadId)}/archive`, 'POST'),
 

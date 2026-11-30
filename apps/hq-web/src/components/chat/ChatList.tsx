@@ -6,6 +6,7 @@ import { t } from '~/strings'
 import { groupChats, isSpokenThread } from '~/lib/chatGroups'
 import { plainPreview } from '~/lib/replyText'
 import { useDraftText } from './draftStore'
+import { ChatSearchResults, searchIsLive } from './ChatSearchResults'
 import './chat.css'
 
 interface Props {
@@ -25,6 +26,7 @@ export function ChatList({ loading, onNew, onOpen, onArchive, withHead = true }:
   const activeThreadId = useThreadStore((s) => s.activeThreadId)
   const [query, setQuery] = useState('')
 
+  const searching = searchIsLive(query)
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return threads
@@ -48,7 +50,12 @@ export function ChatList({ loading, onNew, onOpen, onArchive, withHead = true }:
           <input id="hq-chat-find" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('chat_search_chats')} />
         </div>
       </div>
-      <nav className="hq-chat-list-rows" aria-label={t('chat_chats')}>
+      {searching && (
+        <div className="hq-chat-list-rows">
+          <ChatSearchResults query={query} onOpenChat={onOpen} />
+        </div>
+      )}
+      <nav className="hq-chat-list-rows" aria-label={t('chat_chats')} hidden={searching}>
         {loading && threads.length === 0 && <p className="a-body-sm a-muted hq-chat-empty">{t('chat_list_loading')}</p>}
         {!loading && shown.length === 0 && (
           <div className="hq-chat-empty">
