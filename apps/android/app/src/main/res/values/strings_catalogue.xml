@@ -45,6 +45,7 @@
     <string name="outbox_line_offline_window">Saved in HQ Hub. It will try again when you\'re back online.</string>
     <string name="outbox_line_next_window">Saved in HQ Hub. It is next.</string>
     <string name="outbox_sending">Sending %1$s of %2$s</string>
+    <string name="outbox_line_behind_reply">HQ is finishing a reply. This one is next.</string>
     <string name="outbox_send_now">Send now</string>
     <string name="outbox_remove">Remove</string>
     <string name="outbox_shared_send">Send turns on when HQ is back. Your text stays in the box.</string>
@@ -2321,6 +2322,7 @@
     <string name="chat_attach">Attach files</string>
     <string name="chat_send_waiting_files">Waiting for files</string>
     <string name="chat_stop">Stop</string>
+    <string name="chat_send_next">Send after this reply</string>
     <string name="chat_editing">Editing a message</string>
     <string name="chat_editing_line">Sending replaces what came after</string>
     <string name="chat_stop_editing">Stop editing</string>

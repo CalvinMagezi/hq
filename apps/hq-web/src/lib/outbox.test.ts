@@ -79,6 +79,21 @@ describe('outbox', () => {
     expect(seen).toEqual(['c2', 'c1'])
   })
 
+  test('a busy chat holds back only its own messages and the drain moves on', async () => {
+    const o = createOutbox(memoryStore(), () => 2000)
+    await o.add(entry(1, { thread_id: 'a' }))
+    await o.add(entry(2, { thread_id: 'b' }))
+    await o.add(entry(3, { thread_id: 'a' }))
+    const seen: string[] = []
+    await o.drain('hq-a', async (e) => (seen.push(e.client_id), e.thread_id === 'a' ? 'busy' : 'sent'))
+    expect(seen).toEqual(['c1', 'c2', 'c3'])
+    const left = await o.list('hq-a')
+    expect(left.map((e) => [e.client_id, e.attempts])).toEqual([
+      ['c1', 0],
+      ['c3', 0],
+    ])
+  })
+
   test('keeps one client id across retries and stops at a retry with progress', async () => {
     const o = createOutbox(memoryStore(), () => 2000)
     const id = newClientId()

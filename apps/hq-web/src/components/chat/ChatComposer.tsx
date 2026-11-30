@@ -35,6 +35,23 @@ interface Props {
 }
 
 /** Message input with attachments, the slash-command palette and the send/stop button. */
+interface SendInputs {
+  connected: boolean
+  running: boolean
+  canQueue: boolean
+  /** No files attached or kept: only plain text can wait in the outbox. */
+  plain: boolean
+  /** A file is still uploading or too big. */
+  blocked: boolean
+  hasContent: boolean
+}
+
+/** Whether Send is live, and whether pressing it queues the message (HQ out of reach, or a reply still running). */
+export function sendState({ connected, running, canQueue, plain, blocked, hasContent }: SendInputs): { queueing: boolean; canSend: boolean } {
+  const queueing = (!connected || running) && canQueue && plain
+  return { queueing, canSend: (connected || queueing) && (!running || queueing) && !blocked && hasContent }
+}
+
 export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function ChatComposer(
   { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false },
   ref,
@@ -70,10 +87,17 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
 
   const uploading = attachments.some((a) => a.status === 'uploading')
   const hasReady = attachments.some((a) => a.status === 'ready')
-  // One reply at a time per chat: while one runs the button stops it, and Enter waits.
-  const queueing = !connected && canQueue && attachments.length === 0 && !hasKeptFiles
+  // One reply runs at a time per chat. Plain text can still wait: behind a running reply it goes out
+  // the moment that reply ends, and with the socket down it waits in the outbox.
   const hasBigFile = attachments.some((a) => tooBig(a.file))
-  const canSend = (connected || queueing) && !running && !uploading && !hasBigFile && (!!value.trim() || hasReady || hasKeptFiles)
+  const { canSend } = sendState({
+    connected,
+    running,
+    canQueue,
+    plain: attachments.length === 0 && !hasKeptFiles,
+    blocked: uploading || hasBigFile,
+    hasContent: !!value.trim() || hasReady || hasKeptFiles,
+  })
 
   const pickCommand = (cmd: string) => {
     const def = SLASH_COMMANDS.find((c) => c.name === cmd)
@@ -210,9 +234,16 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
           />
         </div>
         {running ? (
-          <button type="button" className="a-send stop" onClick={onStop} aria-label={t('chat_stop')}>
-            <Square className="a-ic sm" aria-hidden="true" />
-          </button>
+          <>
+            {canSend && (
+              <button type="button" className="a-send" onClick={() => onSend()} title={t('chat_send_next')} aria-label={t('chat_send_next')}>
+                <Send className="a-ic sm" aria-hidden="true" />
+              </button>
+            )}
+            <button type="button" className="a-send stop" onClick={onStop} aria-label={t('chat_stop')}>
+              <Square className="a-ic sm" aria-hidden="true" />
+            </button>
+          </>
         ) : (
           <button type="button" className="a-send" onClick={() => onSend()} disabled={!canSend} title={sendTitle} aria-label={t('chat_send')}>
             <Send className="a-ic sm" aria-hidden="true" />

@@ -264,7 +264,8 @@ export function ChatView({ active, threadId }: Props) {
 
   const handleSend = async (overrideContent?: string) => {
     // With the socket down a plain message waits in the outbox; anything else waits for the socket.
-    if (!connected && (await queueOffline(overrideContent))) return
+    // The same wait holds while a reply runs: a plain message goes out when that reply ends.
+    if ((!connected || liveTurn) && (await queueOffline(overrideContent))) return
     // A send on a closed socket is dropped, which would leave the chat stuck on "working".
     if (!connected || liveTurn || attachments.some((a) => a.status === 'uploading')) return
     const content = overrideContent ?? input.trim()
@@ -585,6 +586,7 @@ export function ChatView({ active, threadId }: Props) {
         state={outboxChat.state}
         inHub={inHub}
         sending={outboxChat.sending}
+        behindReply={!!liveTurn}
         textOf={(e) => (e.payload as { content: string }).content}
         onRemove={(id) => void outboxChat.remove(id)}
         onSendNow={(id) => void outboxChat.sendNow(id)}

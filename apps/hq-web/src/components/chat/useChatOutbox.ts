@@ -60,8 +60,8 @@ export function useChatOutbox(threadId: string | null) {
             count('outbox.repeats_dropped', NOTICED_VERSION)
             finish('sent')
           }
-          // A reply already running in that chat: wait for it, then try again.
-          if (msg.type === 'chat_rejected') finish(msg.running === true ? 'retry' : 'gone')
+          // A reply already running in that chat: it waits for that reply to end (the drain runs again on turn_end).
+          if (msg.type === 'chat_rejected') finish(msg.running === true ? 'busy' : 'gone')
         })
         const timer = setTimeout(() => finish('retry'), ACK_TIMEOUT_MS)
         const left = send({ type: 'chat', content: payload.content, thread_id: entry.thread_id, client_id: entry.client_id })
