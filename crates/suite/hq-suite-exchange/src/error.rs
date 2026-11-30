@@ -23,6 +23,8 @@ pub enum ReadError {
     NotOurs,
     #[error("This workbook was published for a different file.")]
     WrongFile,
+    #[error("This workbook is from an earlier publish. Publish again and copy the changes over.")]
+    OlderPublish,
     #[error("The columns of this workbook are not the ones HQ published.")]
     LayoutChanged,
 }
@@ -47,6 +49,8 @@ impl From<FormulaReadError> for ReadError {
 pub enum ExchangeError {
     #[error("the file id must be 32 lowercase hex characters")]
     BadFileId,
+    #[error("the publish id must be 32 lowercase hex characters")]
+    BadPublishId,
     #[error("the sheet name is not usable")]
     BadSheetName,
     #[error("a column is not usable")]

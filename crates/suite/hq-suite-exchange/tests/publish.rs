@@ -7,6 +7,7 @@ use hq_suite_exchange::{
 use hq_suite_md::ColType;
 use hq_suite_xlsx::{SheetSpec, write_xlsx};
 
+const PUB_A: &str = "aaaa1111bbbb2222cccc3333dddd4444";
 const ID_A: &str = "0123456789abcdef0123456789abcdef";
 const ID_B: &str = "fedcba9876543210fedcba9876543210";
 
@@ -48,7 +49,9 @@ fn marker(id: &str, columns: &[ColumnSpec]) -> Marker {
 }
 
 fn publish(spec: &ExchangeSpec, id: &str) -> Vec<u8> {
-    write_exchange(spec, &marker(id, &spec.columns)).unwrap().0
+    write_exchange(spec, &marker(id, &spec.columns), PUB_A)
+        .unwrap()
+        .0
 }
 
 #[test]
@@ -141,12 +144,40 @@ fn a_marker_with_a_bad_file_id_is_not_ours() {
     let mut s = spec();
     s.rows.truncate(1);
     assert_eq!(
-        write_exchange(&s, &marker("short", &s.columns)).unwrap_err(),
+        write_exchange(&s, &marker("short", &s.columns), PUB_A).unwrap_err(),
         ExchangeError::BadFileId
     );
     assert_eq!(
-        write_exchange(&s, &marker(&ID_A.to_uppercase(), &s.columns)).unwrap_err(),
+        write_exchange(&s, &marker(&ID_A.to_uppercase(), &s.columns), PUB_A).unwrap_err(),
         ExchangeError::BadFileId
+    );
+}
+
+#[test]
+fn a_bad_publish_id_is_refused() {
+    let mut s = spec();
+    s.rows.truncate(1);
+    for bad in ["", "short", &PUB_A.to_uppercase()] {
+        assert_eq!(
+            write_exchange(&s, &marker(ID_A, &s.columns), bad).unwrap_err(),
+            ExchangeError::BadPublishId,
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn the_publish_id_is_the_one_given_so_unchanged_rows_can_still_be_a_new_publish() {
+    let s = spec();
+    let m = marker(ID_A, &s.columns);
+    let a = write_exchange(&s, &m, PUB_A).unwrap().0;
+    let b = write_exchange(&s, &m, "11112222333344445555666677778888")
+        .unwrap()
+        .0;
+    assert_eq!(snapshot_of(&a, &s.columns).unwrap().publish_id, PUB_A);
+    assert_eq!(
+        snapshot_of(&b, &s.columns).unwrap().publish_id,
+        "11112222333344445555666677778888"
     );
 }
 
@@ -156,25 +187,25 @@ fn bad_input_is_refused_by_kind() {
     let mut dup = spec();
     dup.rows[1].id = "r1".into();
     assert_eq!(
-        write_exchange(&dup, &m(&dup)).unwrap_err(),
+        write_exchange(&dup, &m(&dup), PUB_A).unwrap_err(),
         ExchangeError::BadRow
     );
     let mut short = spec();
     short.rows[0].cells.pop();
     assert_eq!(
-        write_exchange(&short, &m(&short)).unwrap_err(),
+        write_exchange(&short, &m(&short), PUB_A).unwrap_err(),
         ExchangeError::BadRow
     );
     let mut name = spec();
     name.sheet = "_HQ".into();
     assert_eq!(
-        write_exchange(&name, &m(&name)).unwrap_err(),
+        write_exchange(&name, &m(&name), PUB_A).unwrap_err(),
         ExchangeError::BadSheetName
     );
     let mut ty = spec();
     ty.columns[0].ty = "not a type".into();
     assert_eq!(
-        write_exchange(&ty, &m(&ty)).unwrap_err(),
+        write_exchange(&ty, &m(&ty), PUB_A).unwrap_err(),
         ExchangeError::BadColumn
     );
     let mut many = spec();
@@ -185,7 +216,7 @@ fn bad_input_is_refused_by_kind() {
         })
         .collect();
     assert_eq!(
-        write_exchange(&many, &m(&many)).unwrap_err(),
+        write_exchange(&many, &m(&many), PUB_A).unwrap_err(),
         ExchangeError::TooBig
     );
 }

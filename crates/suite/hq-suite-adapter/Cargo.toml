@@ -27,6 +27,7 @@ hq-suite-md = { workspace = true }
 hq-suite-sinks = { workspace = true }
 hq-suite-slides = { workspace = true }
 hq-suite-xlsx = { workspace = true }
+rand = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }
 serde_json = { workspace = true }
@@ -40,7 +41,6 @@ libc = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # Dev only: the test that proves the Suite reads the finance ledger. Nothing in src/ names it.
 hq-finance = { workspace = true }
-rand = { workspace = true }
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 toml = { workspace = true }

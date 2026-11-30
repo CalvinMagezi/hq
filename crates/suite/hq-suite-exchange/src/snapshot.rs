@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashSet};
 use hq_convert::ingest::{FormulaCaps, FormulaCell, Limits, read_formulas};
 use serde::{Deserialize, Serialize};
 
-use crate::marker::{MARKER_SHEET, Marker, marker_of};
+use crate::marker::{MARKER_SHEET, Marker, marker_of, publish_id_of};
 use crate::publish::ColumnSpec;
 use crate::{ReadError, layout_sha256};
 
@@ -25,6 +25,9 @@ pub struct SnapCell {
     pub value: String,
     /// The formula text without its leading `=`.
     pub formula: Option<String>,
+    /// Part of a shared formula, whose text is a template that cannot be compared.
+    #[serde(default)]
+    pub shared: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +49,10 @@ pub struct Snapshot {
     /// The canonical path the workbook was published to. The adapter fills it in; a file at any
     /// other path that carries this marker is a copy, and is not replaced.
     pub target: String,
+    /// Names the publish (line four of the hidden sheet); a returned file must carry the same one.
+    /// Empty in a snapshot taken before publishes were named: nothing returned matches it.
+    #[serde(default)]
+    pub publish_id: String,
     pub columns: Vec<ColumnSpec>,
     /// In published order.
     pub rows: Vec<SnapRow>,
@@ -88,6 +95,14 @@ impl Snapshot {
         if snap.schema_version != SCHEMA_VERSION {
             return Err(ReadError::Malformed);
         }
+        // read_back indexes a row's cells by column, so a short row must never get that far.
+        if snap
+            .rows
+            .iter()
+            .any(|r| r.cells.len() != snap.columns.len())
+        {
+            return Err(ReadError::Malformed);
+        }
         Ok(snap)
     }
 }
@@ -109,11 +124,30 @@ pub fn recognise(existing: &[u8], expected_file_id: Option<&str>) -> Result<Mark
     }
 }
 
-/// Reads the bytes HQ just wrote and records them. `columns` are what the workbook was published
-/// with: the file does not say who owns a column, so the caller supplies it and the marker's layout
-/// hash must match.
-pub fn snapshot_of(published: &[u8], columns: &[ColumnSpec]) -> Result<Snapshot, ReadError> {
-    let sheets = read_formulas(published, &exchange_limits(), &FormulaCaps::default())?;
+/// One data row of a workbook as it stands in the file.
+pub(crate) struct FileRow {
+    /// Zero based sheet row.
+    pub row: u32,
+    pub id: String,
+    pub cells: Vec<SnapCell>,
+}
+
+pub(crate) struct Table {
+    pub marker: Marker,
+    pub publish_id: Option<String>,
+    pub rows: Vec<FileRow>,
+}
+
+/// The one table reader, for the snapshot and for read back. The marker's layout must match
+/// `columns` and the header row must be `_id` plus the headers. With `strict`, anything right of
+/// the last column is an error (HQ wrote the file); without it, extra cells are the person's and
+/// are ignored. Rows are in file order and may have empty or repeated ids.
+pub(crate) fn table_of(
+    bytes: &[u8],
+    columns: &[ColumnSpec],
+    strict: bool,
+) -> Result<Table, ReadError> {
+    let sheets = read_formulas(bytes, &exchange_limits(), &FormulaCaps::default())?;
     let marker = marker_of(&sheets)?;
     if marker.layout_sha256 != layout_sha256(columns) {
         return Err(ReadError::LayoutChanged);
@@ -134,13 +168,16 @@ pub fn snapshot_of(published: &[u8], columns: &[ColumnSpec]) -> Result<Snapshot,
             .map(|c| SnapCell {
                 value: c.value.clone(),
                 formula: c.formula.clone(),
+                shared: c.shared,
             })
             .unwrap_or(SnapCell {
                 value: String::new(),
                 formula: None,
+                shared: false,
             })
     };
-    let wide = |cells: &[&FormulaCell]| cells.iter().any(|c| c.col as usize > columns.len());
+    let wide =
+        |cells: &[&FormulaCell]| strict && cells.iter().any(|c| c.col as usize > columns.len());
     let head = by_row.get(&0).ok_or(ReadError::LayoutChanged)?;
     let head_ok = at(head, 0).value == hq_suite_xlsx::ID_HEADER
         && !wide(head)
@@ -151,23 +188,48 @@ pub fn snapshot_of(published: &[u8], columns: &[ColumnSpec]) -> Result<Snapshot,
     if !head_ok {
         return Err(ReadError::LayoutChanged);
     }
+    let rows = by_row
+        .range(1..)
+        .map(|(row, cells)| {
+            if wide(cells) {
+                return Err(ReadError::Malformed);
+            }
+            Ok(FileRow {
+                row: *row,
+                id: at(cells, 0).value,
+                cells: (1..=columns.len()).map(|i| at(cells, i)).collect(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Table {
+        marker,
+        publish_id: publish_id_of(&sheets),
+        rows,
+    })
+}
+
+/// Reads the bytes HQ just wrote and records them. `columns` are what the workbook was published
+/// with: the file does not say who owns a column, so the caller supplies it and the marker's layout
+/// hash must match.
+pub fn snapshot_of(published: &[u8], columns: &[ColumnSpec]) -> Result<Snapshot, ReadError> {
+    let table = table_of(published, columns, true)?;
     let mut seen = HashSet::new();
     let mut rows = Vec::new();
-    for (_, cells) in by_row.range(1..) {
-        let id = at(cells, 0).value;
-        if id.is_empty() || wide(cells) || !seen.insert(id.clone()) {
+    for r in table.rows {
+        if r.id.is_empty() || !seen.insert(r.id.clone()) {
             return Err(ReadError::Malformed);
         }
         rows.push(SnapRow {
-            id,
-            cells: (1..=columns.len()).map(|i| at(cells, i)).collect(),
+            id: r.id,
+            cells: r.cells,
         });
     }
     Ok(Snapshot {
         schema_version: SCHEMA_VERSION,
-        marker,
+        marker: table.marker,
         workbook_sha256: sha256_hex(published),
         target: String::new(),
+        publish_id: table.publish_id.ok_or(ReadError::Malformed)?,
         columns: columns.to_vec(),
         rows,
     })

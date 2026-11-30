@@ -480,3 +480,95 @@ fn a_repeated_attribute_is_refused_because_the_reader_keeps_the_last_one() {
         );
     }
 }
+
+#[test]
+fn shared_cells_are_flagged_and_plain_ones_are_not() {
+    let b = book(
+        &sheet(
+            r#"<row r="1"><c r="A1"><f>1+1</f><v>2</v></c><c r="B1"><f t="shared" si="0" ref="B1:B2">A1*2</f><v>2</v></c></row><row r="2"><c r="B2"><f t="shared" si="0"/><v>4</v></c></row>"#,
+        ),
+        &[],
+    );
+    let c = &read(&b).unwrap()[0].cells;
+    assert!(!c[0].shared);
+    assert!(c[1].shared && c[2].shared);
+}
+
+#[test]
+fn an_orphan_shared_follower_is_a_flagged_formula_not_a_plain_cell() {
+    let b = cell_book(r#"<c r="A1"><f t="shared" si="3"/><v>7</v></c>"#);
+    let c = &read(&b).unwrap()[0].cells[0];
+    assert!(c.shared);
+    assert_eq!(c.formula.as_deref(), Some(""));
+    assert_eq!(c.value, "7");
+}
+
+#[test]
+fn a_repeated_si_attribute_is_refused() {
+    let b = cell_book(r#"<c r="A1"><f t="shared" si="0" si="999999" ref="A1:A2">1</f></c>"#);
+    assert!(read(&b).is_err());
+}
+
+// ---- text size: one long shared string used by many cells must not be copied without a bound ----
+
+fn small_text_caps(max_cell_chars: usize, max_text_bytes: usize) -> FormulaCaps {
+    FormulaCaps {
+        max_cell_chars,
+        max_text_bytes,
+        ..FormulaCaps::default()
+    }
+}
+
+/// A shared string of `len` characters, referenced by `cells` cells in column A.
+fn shared_text_book(len: usize, cells: usize) -> Vec<u8> {
+    let sst = format!(
+        r#"<?xml version="1.0"?><sst xmlns="{NS}" count="{cells}" uniqueCount="1"><si><t>{}</t></si></sst>"#,
+        "a".repeat(len)
+    );
+    let rows: String = (1..=cells)
+        .map(|r| format!(r#"<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>"#))
+        .collect();
+    book(&sheet(&rows), &[("xl/sharedStrings.xml", sst.into_bytes())])
+}
+
+#[test]
+fn one_cell_over_the_character_cap_is_refused() {
+    let caps = small_text_caps(10, 1000);
+    let at = shared_text_book(10, 1);
+    assert!(read_formulas(&at, &Limits::default(), &caps).is_ok());
+    let over = shared_text_book(11, 1);
+    assert_eq!(
+        read_formulas(&over, &Limits::default(), &caps).unwrap_err(),
+        FormulaReadError::TooLarge
+    );
+}
+
+#[test]
+fn many_cells_sharing_one_string_hit_the_text_budget() {
+    // 3 cells of 10 bytes fit a 30 byte budget; a fourth does not (the marker sheet adds 6 more).
+    let caps = small_text_caps(10, 36);
+    assert!(read_formulas(&shared_text_book(10, 3), &Limits::default(), &caps).is_ok());
+    assert_eq!(
+        read_formulas(&shared_text_book(10, 4), &Limits::default(), &caps).unwrap_err(),
+        FormulaReadError::TooLarge
+    );
+}
+
+#[test]
+fn formula_text_counts_towards_the_budget() {
+    let caps = small_text_caps(100, 20);
+    let b = cell_book(r#"<c r="A1"><f>AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</f><v>1</v></c>"#);
+    assert_eq!(
+        read_formulas(&b, &Limits::default(), &caps).unwrap_err(),
+        FormulaReadError::TooLarge
+    );
+}
+
+#[test]
+fn the_default_caps_are_excels_cell_limit_and_a_32_mib_budget() {
+    let c = FormulaCaps::default();
+    assert_eq!(
+        (c.max_cell_chars, c.max_text_bytes),
+        (32_767, 32 * 1024 * 1024)
+    );
+}
