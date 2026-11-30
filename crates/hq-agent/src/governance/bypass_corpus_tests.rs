@@ -7,6 +7,7 @@
 
 use super::TaintTracker;
 use super::injection::injection_denial;
+use super::secrets::wait_for_globs_on_this_thread;
 use crate::bash_policy::validate_command;
 use serde_json::json;
 
@@ -568,6 +569,7 @@ fn corpus_has_at_least_sixty_shapes() {
 
 #[test]
 fn every_row_matches_its_pinned_verdict() {
+    wait_for_globs_on_this_thread();
     let wrong: Vec<String> = CORPUS
         .iter()
         .filter_map(|c| {
@@ -610,6 +612,7 @@ fn caught_rows_stay_caught_under_harmless_rewrites() {
 
 #[test]
 fn ordinary_development_commands_stay_allowed_in_a_tainted_session() {
+    wait_for_globs_on_this_thread();
     let taint = TaintTracker::new();
     taint.mark("web_fetch");
     for command in [

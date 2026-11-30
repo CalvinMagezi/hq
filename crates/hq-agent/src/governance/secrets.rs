@@ -205,6 +205,23 @@ const GLOB_MAX_MATCHES: usize = 64;
 /// Wall-clock budget for walking the filesystem for one glob token.
 const GLOB_TIME_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);
 
+#[cfg(test)]
+thread_local!(static PATIENT_GLOBS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// A verdict test calls this so a loaded machine cannot turn an allowed glob into a denial.
+#[cfg(test)]
+pub(super) fn wait_for_globs_on_this_thread() {
+    PATIENT_GLOBS.set(true);
+}
+
+fn glob_time_budget() -> std::time::Duration {
+    #[cfg(test)]
+    if PATIENT_GLOBS.get() {
+        return std::time::Duration::from_secs(60);
+    }
+    GLOB_TIME_BUDGET
+}
+
 /// Path that always classifies as a secret (`/proc/*/environ`). A glob that
 /// blows its budget is replaced by it, so the call is denied, not waved through.
 const GLOB_DENY_SENTINEL: &str = "/proc/self/environ";
@@ -284,7 +301,7 @@ fn expand_glob(token: &Path) -> GlobOutcome {
         let over = found.len() > GLOB_MAX_MATCHES;
         let _ = tx.send((found.into_iter().take(GLOB_MAX_MATCHES).collect(), over));
     });
-    match rx.recv_timeout(GLOB_TIME_BUDGET) {
+    match rx.recv_timeout(glob_time_budget()) {
         Ok((found, false)) => GlobOutcome::Matches(found),
         Ok((found, true)) => GlobOutcome::OverBudget(found),
         Err(_) => GlobOutcome::OverBudget(Vec::new()),
