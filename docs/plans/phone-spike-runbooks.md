@@ -1,6 +1,6 @@
 # Spikes S2, S3 and S4: runbooks for physical phones
 
-> Planning note written 2026-11-29. Spikes S2 to S4 have not been run, so anything that depends on them is an assumption. Check paths and lines before relying on them.
+> Planning note written 2026-11-29. S2 has been run in part (`backup-on-phone-findings.md`); S3 and S4 have not, so anything that depends on them is an assumption. Check paths and lines before relying on them.
 
 These three spikes need real handsets, so no coding session can run them. Each one ends with a findings note in the repo at `docs/plans/<slug>-findings.md`: the question, what was tried, what happened and what it means for the workstream (brief, "Spikes first"). The slugs are:
 
@@ -12,6 +12,7 @@ These three spikes need real handsets, so no coding session can run them. Each o
 
 Rules for every spike:
 
+- **Never run these steps against a phone's everyday HQ.** `adb uninstall`, `pm clear` and writing into `files/hqhome` destroy real data. Use a spare phone, or a side by side app with its own package id.
 - **No personal data in a findings note.** No phone numbers, sender ids beyond the word "allowlisted sender", message text, names, account numbers, IMEIs or serial numbers. Describe a handset as "Android 13, mid range, 4 GB RAM, vendor skin A". Screenshots are cropped to the system dialog and checked for a status bar notification preview before they go in the repo; if in doubt, type the wording instead of attaching the picture.
 - **Write the exact words.** For any system screen, copy the title, body and button labels character for character, including the case. WS3 puts these words into the catalogue.
 - **Record the build.** The HQ version from Settings, the APK's SHA-256 (`shasum -a 256 <apk>`), and whether it was the release or a debug build.

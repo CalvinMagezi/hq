@@ -19,7 +19,7 @@ use crate::key::Argon2Cost;
 pub const PHRASE_WORDS: usize = 7;
 /// Part of the derivation, so it never changes. A new scheme gets a new version and a new salt.
 pub(crate) const PHRASE_SALT_V1: &[u8; 16] = b"hq-backup-words1";
-// PROVISIONAL until the phone spike S2 measures it; it is frozen for good once a release uses it.
+// Checked on a phone (docs/plans/backup-on-phone-findings.md); frozen for good once a release uses it.
 pub(crate) const PHRASE_COST_V1: Argon2Cost = Argon2Cost {
     memory_kib: 64 * 1024,
     passes: 3,

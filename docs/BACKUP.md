@@ -10,8 +10,8 @@ updated: 2026-11-19
 `hq backup` writes one encrypted file holding your vault's notes, a consistent copy of its
 database and, if you ask, your config. `hq restore` brings it back into a new folder. It needs no
 network and runs no other program, so it is built to behave the same on a server, a laptop and a
-phone. The tests run on macOS and, in CI, on Linux; the Android build of this crate has not been
-run on a phone yet.
+phone. The tests run on macOS and, in CI, on Linux. The Android build has been run on one phone
+by hand: see `docs/plans/backup-on-phone-findings.md`.
 
 ## Why this exists
 
@@ -82,9 +82,9 @@ they made, a backup cannot be opened.
 
 - The derivation is version 1 and a test pins its output. Changing the salt, the cost or the list
   would make every existing phrase open nothing, so a new scheme gets a new version instead.
-- The Argon2 cost (64 MiB, 3 passes, 1 lane) is **provisional** until the phone spike S2 has
-  measured it, and nothing calls any of this yet: no command prints or accepts words, and no
-  backup is made with them. See `docs/techdebt/backup-phrase-cost-from-s2.md`.
+- The Argon2 cost (64 MiB, 3 passes, 1 lane) was checked on a mid-range Android 13 phone, where it
+  takes under a second (`docs/plans/backup-on-phone-findings.md`). Nothing calls any of this yet:
+  no command prints or accepts words, and no backup is made with them.
 - Word list: "EFF's Short Wordlist #1", Electronic Frontier Foundation, from
   <https://www.eff.org/files/2016/09/08/eff_short_wordlist_1.txt>, licensed
   [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/). It is bundled unchanged, with
