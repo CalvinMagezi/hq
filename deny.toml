@@ -8,6 +8,12 @@ version = 2
 yanked = "deny"
 # Each ignore needs the advisory id and a reason. Keep each reason current.
 ignore = [
+    # curve25519-dalek 4.1.3 only (5.x is locked at the patched 5.1.0). 4.x has no patched
+    # release, and boringtun 0.7.1 holds x25519-dalek 2, which needs 4.x. The affected AVX-512
+    # backend of 4.x is built only by a nightly compiler for x86_64, and every HQ build uses a
+    # stable one. The advisory says x25519 is unaffected, and the worst ed25519 case is a valid
+    # signature rejected. Drop when nothing in the tree needs curve25519-dalek 4.
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 AVX-512 scalar multiplication. That backend needs a nightly compiler on 4.x and HQ builds on stable. Review on 2026-12-31." },
     { id = "RUSTSEC-2025-0012", reason = "backoff is unmaintained (no vulnerability). Pulled in only by async-openai 0.27; drop when async-openai is upgraded." },
     { id = "RUSTSEC-2024-0384", reason = "instant is unmaintained (no vulnerability). Transitive via backoff, same exit as RUSTSEC-2025-0012." },
     { id = "RUSTSEC-2024-0436", reason = "paste is an unmaintained proc-macro that runs at build time only. Transitive via rav1e/ravif/image." },
