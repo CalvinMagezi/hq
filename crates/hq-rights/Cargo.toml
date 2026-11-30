@@ -3,13 +3,14 @@ name = "hq-rights"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Data rights for the books: where a customer's name can be, and a read-only scan that counts it"
+description = "Data rights for the books: where a customer's name can be, a read-only scan and locate, and erasing the customer records"
 
 # Deliberately no dependency on a model, the network, an agent, a tool, the web server or a relay,
 # and none whose own dependencies reach an HTTP client or async runtime: customer names must have no
 # path to them. hq-backup is a dev-dependency only, as the oracle for `backup_name`. tests/boundary.rs fails if that changes. No `tracing`
 # either: the crate never logs, so it cannot log a name.
 [dependencies]
+hq-books = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

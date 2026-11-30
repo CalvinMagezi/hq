@@ -3872,6 +3872,7 @@ name = "hq-rights"
 version = "0.9.1"
 dependencies = [
  "hq-backup",
+ "hq-books",
  "hq-db",
  "rusqlite",
  "serde",

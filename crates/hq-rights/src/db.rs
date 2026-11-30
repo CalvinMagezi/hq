@@ -11,7 +11,7 @@ use crate::report::DatabaseCount;
 
 /// How the file is opened, chosen from the side files that exist, because opening a WAL database
 /// can itself write: a read-only connection creates a missing -wal and -shm.
-enum Mode {
+pub(crate) enum Mode {
     /// A -wal and -shm exist, as for a running HQ. A plain read-only connection reads through the
     /// WAL like any reader and cannot write the database or the WAL. It may touch the -shm file
     /// (read marks live there), and no other file.
@@ -35,7 +35,7 @@ fn side(path: &Path, suffix: &str) -> PathBuf {
 /// Which side files exist, by identity rather than size (a live -wal grows), so a file created,
 /// removed or replaced during the scan shows.
 #[derive(PartialEq, Eq)]
-struct SideFiles {
+pub(crate) struct SideFiles {
     wal: Option<u64>,
     wal_has_data: bool,
     shm: Option<u64>,
@@ -52,7 +52,7 @@ fn identity(_: &std::fs::Metadata) -> u64 {
     0
 }
 
-fn side_files(path: &Path) -> SideFiles {
+pub(crate) fn side_files(path: &Path) -> SideFiles {
     let wal = std::fs::symlink_metadata(side(path, "-wal")).ok();
     SideFiles {
         wal_has_data: wal.as_ref().is_some_and(|m| m.len() > 0),
@@ -66,11 +66,11 @@ fn side_files(path: &Path) -> SideFiles {
 }
 
 impl SideFiles {
-    fn same_as(&self, other: &Self) -> bool {
+    pub(crate) fn same_as(&self, other: &Self) -> bool {
         (self.wal, self.shm, self.journal) == (other.wal, other.shm, other.journal)
     }
 
-    fn mode(&self) -> Mode {
+    pub(crate) fn mode(&self) -> Mode {
         match (self.wal, self.shm) {
             _ if self.journal => Mode::HotJournal,
             (Some(_), Some(_)) => Mode::Live,
@@ -110,7 +110,7 @@ fn uri_of(path: &Path) -> Option<String> {
     Some(out)
 }
 
-fn open_read_only(path: &Path, mode: &Mode) -> Result<Connection> {
+pub(crate) fn open_read_only(path: &Path, mode: &Mode) -> Result<Connection> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let conn = match mode {
         Mode::Quiet => {
@@ -125,7 +125,7 @@ fn open_read_only(path: &Path, mode: &Mode) -> Result<Connection> {
     Ok(conn)
 }
 
-fn quote(ident: &str) -> String {
+pub(crate) fn quote(ident: &str) -> String {
     format!("\"{}\"", ident.replace('"', "\"\""))
 }
 

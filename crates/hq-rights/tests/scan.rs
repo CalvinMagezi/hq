@@ -125,11 +125,25 @@ fn a_backup_is_skipped_and_counted() {
         &f.roots
             .vault
             .join("_data/backups/hq-backup-20260101T000000Z.hqbak"),
-        NAME.as_bytes(),
+        &[b"HQBACKUP".as_slice(), NAME.as_bytes()].concat(),
     );
     let r = scan(&f.roots, NAME).unwrap();
     assert_eq!(r.backup_files_skipped, 1);
     assert_eq!(r.place(Place::VaultOther).hits(), 0);
+}
+
+#[test]
+fn a_file_only_named_like_a_backup_is_read() {
+    let f = fixture();
+    write(
+        &f.roots
+            .vault
+            .join("_data/backups/hq-backup-20260101T000000Z.hqbak"),
+        NAME.as_bytes(),
+    );
+    let r = scan(&f.roots, NAME).unwrap();
+    assert_eq!(r.backup_files_skipped, 0);
+    assert_eq!(r.place(Place::VaultOther).text_matches, 1);
 }
 
 #[test]

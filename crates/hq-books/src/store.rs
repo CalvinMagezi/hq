@@ -49,6 +49,21 @@ pub struct Removal {
     pub exchange_files: usize,
 }
 
+/// A step of `remove_customer`, for the crash tests.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemovalStage {
+    Exchange,
+    Ledger,
+    Customers,
+}
+
+/// A customer line found by id: the note's lines and, when the line exists, its number and name.
+struct Lookup {
+    lines: Vec<String>,
+    line: Option<(usize, Option<String>)>,
+}
+
 /// A handle on one vault's books. Cheap to make; every call reads the files fresh.
 #[derive(Debug, Clone)]
 pub struct Books {
@@ -426,30 +441,163 @@ impl Books {
         Ok(wanted.len())
     }
 
-    /// Removes one customer and every row that names them, from both notes. Ids are not reused:
-    /// the counters are left as they are. Safe to run again after a crash: the rows go first.
+    /// Removes one customer and every row that names them, from both notes, and sweeps the exchange
+    /// snapshots. Ids are not reused: the counters are left as they are.
+    ///
+    /// The order is the crash plan: snapshots first, then ledger rows, then the customer line last,
+    /// so a crash always leaves the customer there to prompt a rerun, and a rerun sweeps again. An
+    /// id that never existed (not below the id counter and not in the notes) changes nothing at
+    /// all, snapshots and temp files included. An id that existed and is gone may sweep again.
     ///
     /// This path reads only the `customer` and `id` columns by header, so a hand edit that breaks
     /// some other row cannot stop it. It also deletes both temp files a crashed write may have left.
     pub fn remove_customer(&self, id: CustomerId) -> Result<Removal, Error> {
+        self.remove_customer_until(id, None)
+    }
+
+    /// For tests only: fails with an I/O error just before `stage`, as a crash would.
+    #[doc(hidden)]
+    pub fn remove_customer_failing_before(
+        &self,
+        id: CustomerId,
+        stage: RemovalStage,
+    ) -> Result<Removal, Error> {
+        self.remove_customer_until(id, Some(stage))
+    }
+
+    fn remove_customer_until(
+        &self,
+        id: CustomerId,
+        fail_before: Option<RemovalStage>,
+    ) -> Result<Removal, Error> {
         let _g = self.lock(false)?;
+        let crash = |at: RemovalStage| {
+            if fail_before == Some(at) {
+                Err(Error::Io(std::io::Error::other("simulated crash")))
+            } else {
+                Ok(())
+            }
+        };
         for name in [LEDGER_FILE, CUSTOMERS_FILE] {
             self.check_links(Some(name))?;
+        }
+        if !self.ever_existed(id)? {
+            return Ok(Removal::default());
+        }
+        for name in [LEDGER_FILE, CUSTOMERS_FILE] {
             match std::fs::remove_file(self.file_path(&format!(".{name}.tmp"))) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e.into()),
             }
         }
-        let (rows, bad_rows) = self.drop_matching(LEDGER_FILE, "customer", id)?;
-        let (customers, bad_names) = self.drop_matching(CUSTOMERS_FILE, "id", id)?;
+        crash(RemovalStage::Exchange)?;
         let exchange_files = self.clear_exchange()?;
+        crash(RemovalStage::Ledger)?;
+        let (rows, bad_rows) = self.drop_matching(LEDGER_FILE, "customer", id)?;
+        crash(RemovalStage::Customers)?;
+        let (customers, bad_names) = self.drop_matching(CUSTOMERS_FILE, "id", id)?;
         Ok(Removal {
             rows,
             customers,
             unreadable: bad_rows + bad_names,
             exchange_files,
         })
+    }
+
+    /// The customer line for `id`, read by the `id` and `name` columns only, so a hand edit on any
+    /// other line or column cannot stop it. `None` when the file or the line is missing. A line
+    /// whose name cannot be placed (more cells than the header) is an error, never a guess.
+    pub fn customer_lenient(&self, id: CustomerId) -> Result<Option<Customer>, Error> {
+        let Some(found) = self.lookup_customer(id)? else {
+            return Ok(None);
+        };
+        match found.line {
+            None => Ok(None),
+            Some((_, Some(name))) => Ok(Some(Customer { id, name })),
+            Some((line, None)) => Err(note_err(line + 1, "the name cannot be read")),
+        }
+    }
+
+    /// `None` when `id` never existed. Otherwise how many ledger lines still name it, a line too
+    /// broken to place included. Read only.
+    pub fn ledger_lines_naming(&self, id: CustomerId) -> Result<Option<usize>, Error> {
+        if !self.ever_existed(id)? {
+            return Ok(None);
+        }
+        Ok(Some(self.count_ledger(id, true)?))
+    }
+
+    fn lookup_customer(&self, id: CustomerId) -> Result<Option<Lookup>, Error> {
+        let Some(note) = self.read_note(CUSTOMERS_FILE)? else {
+            return Ok(None);
+        };
+        let (lines, _, _) = split_lines(&note);
+        let table = parse_table(&lines).ok_or(note_err(1, "no sheet block"))?;
+        let id_col = table
+            .col("id")
+            .ok_or(note_err(table.header_at + 1, "a column is missing"))?;
+        let name_col = table.col("name");
+        let want = id.to_string();
+        let line = table
+            .rows
+            .iter()
+            .find(|(_, cells)| cells.get(id_col).is_some_and(|c| *c == want))
+            .map(|(line, cells)| {
+                let name = name_col
+                    .filter(|_| cells.len() <= table.header.len())
+                    .and_then(|i| cells.get(i))
+                    .map(|n| read_text(n));
+                (*line, name)
+            });
+        Ok(Some(Lookup { lines, line }))
+    }
+
+    /// True when `id` is a line in `customers.md`, names a row of `ledger.md` (a hand deleted
+    /// customer line or note leaves those), or is below the id counter (ids are never reused, so a
+    /// lower one was issued). Reads no column but `id` and `customer`.
+    fn ever_existed(&self, id: CustomerId) -> Result<bool, Error> {
+        let found = self.lookup_customer(id)?;
+        let listed = found.as_ref().is_some_and(|f| f.line.is_some());
+        if listed || self.count_ledger(id, false)? > 0 {
+            return Ok(true);
+        }
+        // The counter is read only when nothing names the id, so a broken one cannot block a
+        // customer who is listed.
+        let Some(found) = found else {
+            return Ok(false);
+        };
+        let stored = front_value(&found.lines, "books_next_customer")
+            .ok_or(note_err(1, "an id counter is missing"))?
+            .parse::<u64>()
+            .map_err(|_| note_err(1, "an id counter cannot be read"))?;
+        Ok(id.0 >= 1 && id.0 < stored)
+    }
+
+    /// Ledger lines whose `customer` cell is `id`. With `any_cell_if_shifted`, a line with more
+    /// cells than the header also counts when any cell is `id`: too weak to prove the id existed,
+    /// enough to say something may be left.
+    fn count_ledger(&self, id: CustomerId, any_cell_if_shifted: bool) -> Result<usize, Error> {
+        let Some(note) = self.read_note(LEDGER_FILE)? else {
+            return Ok(0);
+        };
+        let (lines, _, _) = split_lines(&note);
+        let table = parse_table(&lines).ok_or(note_err(1, "no sheet block"))?;
+        let col = table
+            .col("customer")
+            .ok_or(note_err(table.header_at + 1, "a column is missing"))?;
+        let want = id.to_string();
+        Ok(table
+            .rows
+            .iter()
+            .filter(|(_, cells)| {
+                if any_cell_if_shifted && cells.len() > table.header.len() {
+                    cells.contains(&want)
+                } else {
+                    cells.get(col).is_some_and(|c| *c == want)
+                }
+            })
+            .count())
     }
 
     /// Runs `f` while holding the write locks every change to the books takes, so a removal or an

@@ -9,7 +9,7 @@ use std::path::Path;
 const ALLOWED: &[(&str, &[&str])] = &[
     (
         "dependencies",
-        &["rusqlite", "serde", "serde_json", "thiserror"],
+        &["hq-books", "rusqlite", "serde", "serde_json", "thiserror"],
     ),
     (
         "dev-dependencies",
