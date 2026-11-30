@@ -1,5 +1,6 @@
 pub mod adoption;
 pub mod agents;
+pub mod approvals;
 pub mod chat;
 pub mod clean;
 pub mod config;

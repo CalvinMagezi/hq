@@ -28,6 +28,7 @@ use tracing::debug;
 
 use crate::tools::{AgentTool, ToolRegistry};
 
+pub mod approval_census;
 #[cfg(test)]
 mod bypass_corpus_tests;
 mod egress;

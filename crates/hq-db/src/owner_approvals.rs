@@ -70,6 +70,68 @@ pub fn waiting_calls(
     })
 }
 
+/// What became of an approval request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// The owner said yes (whether or not the call has run yet).
+    Approved,
+    /// The owner dismissed it.
+    Declined,
+    /// Nobody answered in time.
+    Expired,
+    /// Still waiting.
+    Waiting,
+}
+
+/// One request, as the census reads it: no message text, only the call and what became of it.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub tool: String,
+    pub args: serde_json::Value,
+    /// SQLite `datetime` text, UTC.
+    pub asked_at: String,
+    pub outcome: Outcome,
+}
+
+/// Every request asked in the last `days` days, oldest first. The call rows are kept 30 days.
+pub fn since(db: &Database, days: i64) -> Result<Vec<Request>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT o.tool, o.args, o.created_at, v.state, v.engagement
+               FROM owner_approvals o JOIN value_items v ON v.id = o.item_id
+              WHERE o.created_at >= datetime('now', ?1)
+              ORDER BY o.created_at, o.rowid",
+        )?;
+        let rows = stmt.query_map(params![format!("-{} days", days.max(1))], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (tool, args, asked_at, state, engagement) = row?;
+            let outcome = match (state.as_str(), engagement.as_deref()) {
+                ("engaged", Some("approved" | "used")) => Outcome::Approved,
+                ("dismissed", _) => Outcome::Declined,
+                ("expired", _) => Outcome::Expired,
+                _ => Outcome::Waiting,
+            };
+            out.push(Request {
+                tool,
+                args: serde_json::from_str(&args).unwrap_or(serde_json::Value::Null),
+                asked_at,
+                outcome,
+            });
+        }
+        Ok(out)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +152,41 @@ mod tests {
             .unwrap();
         assert_eq!(tool, "task_delete");
         assert_eq!(args, r#"{"id":"a"}"#);
+    }
+
+    #[test]
+    fn the_census_reads_what_became_of_each_request() {
+        let db = Database::open_memory().unwrap();
+        for (id, state, engagement) in [
+            ("a", "engaged", Some("approved")),
+            ("b", "engaged", Some("used")),
+            ("c", "dismissed", None),
+            ("d", "expired", None),
+            ("e", "pending", None),
+        ] {
+            db.with_conn(|c| {
+                c.execute(
+                    "INSERT INTO value_items (id, source_task, kind, title, body, state, engagement, created_at)
+                     VALUES (?1, 'owner-approval', 'action_needed', 't', 'b', ?2, ?3, datetime('now'))",
+                    params![id, state, engagement],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            record(&db, id, "bash", &serde_json::json!({"command": id})).unwrap();
+        }
+        let got = since(&db, 7).unwrap();
+        let outcomes: Vec<Outcome> = got.iter().map(|r| r.outcome).collect();
+        assert_eq!(
+            outcomes,
+            [
+                Outcome::Approved,
+                Outcome::Approved,
+                Outcome::Declined,
+                Outcome::Expired,
+                Outcome::Waiting
+            ]
+        );
+        assert!(since(&db, 7).unwrap().iter().all(|r| r.tool == "bash"));
     }
 }
