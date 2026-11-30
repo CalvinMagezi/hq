@@ -54,17 +54,6 @@ pub(crate) async fn status_handler(State(state): State<Arc<WsState>>) -> Respons
     )
 }
 
-pub(crate) async fn queue_handler(State(state): State<Arc<WsState>>) -> Response {
-    respond(
-        state
-            .db_blocking(move |c| {
-                let cfg = t::verification_policy(c)?;
-                Ok(serde_json::to_value(t::queue_health(c, &cfg)?)?)
-            })
-            .await,
-    )
-}
-
 #[derive(Debug, Deserialize)]
 pub(crate) struct BriefingParams {
     /// Hours back from now. Default 24.
@@ -522,7 +511,6 @@ mod tests {
 
     const ROUTES: &[(&str, &str)] = &[
         ("GET", "/api/verification/status"),
-        ("GET", "/api/verification/queue"),
         ("GET", "/api/verification/briefing"),
         ("GET", "/api/verification/sweeps"),
         ("POST", "/api/verification/sweeps"),

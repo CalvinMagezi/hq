@@ -158,8 +158,8 @@ returns a task's events oldest first.
   repeated `in_progress`) records nothing, and a lost claim
   (`expected_status` mismatch) rolls back with no event.
 - **Surface**: `Task` JSON (MCP `task_list`/`task_get`, REST list and PATCH)
-  carries both summaries; `task_get` adds `lifecycle_events`; REST has
-  `GET /api/tasks/{id}/events`. The detail drawer shows the two summaries.
+  carries both summaries; `task_get` adds `lifecycle_events`. The REST events
+  route was removed (nothing called it). The detail drawer shows the two summaries.
 - **Validate**: `cargo test -p hq-db tasks::` (repeated transitions, reopen,
   concurrent claims, legacy unknown, UTC format) and
   `migrations::tests::task_lifecycle_migration_keeps_existing_rows_unknown_and_rolls_back`.
@@ -407,7 +407,7 @@ status on its own: staleness is reported, never acted on.
   the daemon's `task-stale-digest` posts one web-only item a day. None of them changes a task.
 - **Epics are initiatives.** Nesting stays one level. A large piece of work is its own initiative
   with a task per workstream and sub-tasks under those, as this epic is filed. `initiative_progress`
-  and `GET /api/initiatives/{id}/progress` roll it up: tasks by status, share complete, summed
+  rolls it up: tasks by status, share complete, summed
   estimates, worked time and stale count.
 - **Archived tasks stay out of everything.** They do not launch or report sessions (a session
   already running on one stops recording to it), take sub-tasks or dependencies, appear in the

@@ -561,6 +561,5 @@ mod tests {
         assert!(!lite_allows("/api/tasks/abc/activity/"));
         // The rest of the task API is untouched.
         assert!(lite_allows("/api/tasks/abc/comments"));
-        assert!(lite_allows("/api/initiatives/abc/progress"));
     }
 }

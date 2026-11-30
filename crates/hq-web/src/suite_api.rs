@@ -9,7 +9,6 @@ use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hq_core::config::HqConfig;
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 
@@ -32,7 +31,6 @@ pub(crate) fn routes() -> Router<Arc<WsState>> {
         .route("/api/suite/offload", post(offload_handler))
         .route("/api/suite/abandon", post(abandon_handler))
         .route("/api/suite/undo", post(undo_handler))
-        .route("/api/suite/storage", get(storage_handler))
         .route("/api/suite/sinks", get(sinks_handler))
         .route("/api/suite/sinks/peer", post(sink_peer_handler))
         .route("/api/suite/sinks/check", post(sink_check_handler))
@@ -572,19 +570,6 @@ pub(crate) async fn edit_handler(
         state.announce_note(&path, revision);
     }
     Ok(Json(out))
-}
-
-pub(crate) async fn storage_handler(
-    State(state): State<Arc<WsState>>,
-) -> Result<impl IntoResponse, ApiError> {
-    let vault = state.vault_path.clone();
-    let budget =
-        tokio::task::spawn_blocking(|| HqConfig::load().ok().and_then(|c| c.suite.budget_mb))
-            .await
-            .map_err(ApiError::internal)?;
-    let text =
-        blocking(move || Ok(hq_suite_adapter::governor::storage_text(&vault, budget))).await?;
-    Ok(Json(serde_json::json!({ "text": text })))
 }
 
 #[cfg(test)]

@@ -700,23 +700,6 @@ pub(crate) async fn send_handler(
     }
 }
 
-/// The dialog a session waits at, as the host read it: number, question, command, options.
-pub(crate) async fn pending_handler(
-    State(state): State<Arc<WsState>>,
-    AxumPath(id): AxumPath<String>,
-) -> Response {
-    if let Err(e) = require_row(&state, &id) {
-        return e.into_response();
-    }
-    let db = Arc::new(state.db.clone());
-    let result = tokio::task::spawn_blocking(move || harness::answer::pending(&db, &id)).await;
-    match result {
-        Ok(Ok(report)) => Json(report).into_response(),
-        Ok(Err(e)) => session_error(e).into_response(),
-        Err(e) => ApiError::internal(e).into_response(),
-    }
-}
-
 #[derive(Deserialize)]
 pub(crate) struct AnswerBody {
     /// The dialog's number, from `pending_seq`.

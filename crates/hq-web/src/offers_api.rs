@@ -255,32 +255,6 @@ pub(crate) async fn answer_handler(
 }
 
 #[derive(Deserialize)]
-pub(crate) struct MessageBody {
-    message_id: String,
-}
-
-/// `POST /api/offers/later/open`: the person answers a Later offer from the chat instead of the
-/// inbox. The offer returns to the chat now and its inbox item is settled. 404 when nothing is
-/// parked for that reply.
-pub(crate) async fn later_open_handler(
-    State(state): State<Arc<WsState>>,
-    Json(body): Json<MessageBody>,
-) -> Result<impl IntoResponse, ApiError> {
-    let now = chrono::Utc::now().timestamp();
-    let db = state.db.clone();
-    let back = tokio::task::spawn_blocking(move || {
-        db.with_conn(|c| hq_db::offers::bring_back(c, &body.message_id, now))
-    })
-    .await
-    .map_err(ApiError::internal)?
-    .map_err(ApiError::internal)?;
-    match back {
-        Some(_) => Ok(Json(json!({ "ok": true }))),
-        None => Err(ApiError::not_found()),
-    }
-}
-
-#[derive(Deserialize)]
 pub(crate) struct TypeBody {
     /// An offer kind (`dated_todo`) or, for a pill, a capability id (`find-notes`).
     r#type: String,
@@ -600,34 +574,6 @@ mod tests {
             StatusCode::OK,
             "the offer stayed open, so a retry works"
         );
-    }
-
-    #[tokio::test]
-    async fn answering_a_later_offer_from_the_chat_brings_it_back_now() {
-        let (_vault, state) = state();
-        let (thread, message) = offered(&state, KIND);
-        answer(&state, &message, "later").await;
-        let open = |id: &str| MessageBody {
-            message_id: id.to_string(),
-        };
-        let ok = later_open_handler(State(state.clone()), Json(open(&message)))
-            .await
-            .map(IntoResponse::into_response);
-        assert_eq!(ok.unwrap().status(), StatusCode::OK);
-        let again = later_open_handler(State(state.clone()), Json(open(&message))).await;
-        assert!(again.is_err(), "once");
-        let offers: i64 = state
-            .db
-            .with_conn(|c| {
-                Ok(c.query_row(
-                    "SELECT COUNT(*) FROM chat_messages WHERE thread_id = ?1
-                      AND json_extract(meta, '$.offer.kind') IS NOT NULL",
-                    [&thread],
-                    |r| r.get(0),
-                )?)
-            })
-            .unwrap();
-        assert_eq!(offers, 1);
     }
 
     #[tokio::test]
