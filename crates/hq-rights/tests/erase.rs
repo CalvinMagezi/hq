@@ -363,7 +363,12 @@ fn a_binary_file_named_for_the_person_keeps_its_binary_flag() {
     body.extend_from_slice(NAME.as_bytes());
     write(&b.roots.vault.join(format!("Notebooks/{NAME}.bin")), &body);
     let l = locate(&b.roots, NAME).unwrap();
-    let item = l.items().iter().find(|i| i.thing == Thing::File).unwrap();
+    let named = format!("{NAME}.bin");
+    let item = l
+        .items()
+        .iter()
+        .find(|i| i.path().is_some_and(|p| p.ends_with(&named)))
+        .unwrap();
     assert!(item.binary && !item.name_only);
 }
 
