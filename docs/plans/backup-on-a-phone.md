@@ -23,6 +23,8 @@ A lost phone restores from a folder and a short phrase. The person never sees a 
 
 ## Spike results assumed (S2)
 
+S2 ran on one phone on 2026-11-30 (`backup-on-phone-findings.md`): the first two rows and the restore time hold. The screen off row is still an assumption.
+
 | Assumed | If different |
 |---|---|
 | `hq backup create`, `verify` and `restore` work in the Android build. | Blocked. Fix the failing call in `hq-backup` first (its own task), then resume. |

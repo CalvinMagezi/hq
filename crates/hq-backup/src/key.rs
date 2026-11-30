@@ -127,14 +127,14 @@ impl Secret {
     /// The key a backup phrase (see [`crate::generate_phrase`]) stands for. It is the same kind of
     /// secret as a key file, so it opens a backup made with the key file written by
     /// [`Secret::write_phrase_key_file`]. Free text is refused: only words from the list count.
-    #[cfg_attr(not(test), allow(dead_code))] // made pub with S2, see docs/techdebt/backup-phrase-cost-from-s2.md
+    #[cfg_attr(not(test), allow(dead_code))] // made pub with the command that calls it
     pub(crate) fn from_phrase(text: &str) -> Result<Self> {
         Ok(Self(Inner::Key(phrase_key(text)?)))
     }
 
     /// Writes the key for `phrase` to `path` like [`Secret::generate_key_file`]: readable only by
     /// you, refusing to replace a file. The file holds the key, never the words.
-    #[cfg_attr(not(test), allow(dead_code))] // made pub with S2, see docs/techdebt/backup-phrase-cost-from-s2.md
+    #[cfg_attr(not(test), allow(dead_code))] // made pub with the command that calls it
     pub(crate) fn write_phrase_key_file(phrase: &str, path: &Path) -> Result<()> {
         let key = phrase_key(phrase)?;
         write_key_file(&key, path)
