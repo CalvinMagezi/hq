@@ -11,6 +11,7 @@
 - Review A 8: two scratch files from the earlier attempt may remain in the OS temp folder; the owner deletes them.
 - Counts (`found_before`, not editable hits) include the database file's raw bytes as well as its rows.
 - Ledger rows behind a hand deleted customer line are reported, not removed, by `erase_subject`.
+- The books read only the first sheet block of a note, so a row pasted into a second block is neither shown nor removed.
 - Review B 1: compressed or container files (PDF, DOCX, XLSX, gzip) hold no raw name, so they show nothing; they are not detected or counted.
 - Review B 3: a real backup under a different file name is read as bytes, not counted as a backup.
 - Review B 4: links met are counted in `Located::links_not_followed` but do not change the outcome.

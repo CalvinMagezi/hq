@@ -557,3 +557,55 @@ fn ledger_rows_are_removed_even_when_the_customers_note_is_gone() {
     assert_eq!(b.remove_customer(c).unwrap().rows, 1);
     assert_eq!(b.ledger_lines_naming(c).unwrap(), None);
 }
+
+#[test]
+fn a_broken_note_is_refused_before_anything_is_swept_or_deleted() {
+    type Breaker = fn(String) -> String;
+    let cases: [(&str, &str, Breaker); 4] = [
+        ("ledger.md", "no sheet block", |t| {
+            t.replace("```sheet", "```text")
+        }),
+        ("ledger.md", "a column is missing", |t| {
+            t.replace("| customer", "| client")
+        }),
+        ("customers.md", "no sheet block", |t| {
+            t.replace("```sheet", "```text")
+        }),
+        ("customers.md", "a column is missing", |t| {
+            t.replace("| id", "| key")
+        }),
+    ];
+    for (file, reason, breaker) in cases {
+        let (d, b) = books();
+        let c = b.add_customer("Example Customer").unwrap();
+        edit(&d, file, breaker);
+        let ex = d.path().join(hq_books::EXCHANGE_REL);
+        std::fs::create_dir_all(&ex).unwrap();
+        std::fs::write(ex.join("a.snap.json"), "Example Customer").unwrap();
+        std::fs::write(path(&d, ".ledger.md.tmp"), "tmp one").unwrap();
+        std::fs::write(path(&d, ".customers.md.tmp"), "tmp two").unwrap();
+        let read = |n: &str| std::fs::read(path(&d, n)).unwrap();
+        let before = [
+            read("ledger.md"),
+            read("customers.md"),
+            read(".ledger.md.tmp"),
+            read(".customers.md.tmp"),
+        ];
+        let err = b.remove_customer(c).unwrap_err();
+        assert!(
+            matches!(&err, Error::BadNote { reason: got, .. } if *got == reason),
+            "{file} {reason}: {err:?}"
+        );
+        assert_eq!(
+            std::fs::read(ex.join("a.snap.json")).unwrap(),
+            b"Example Customer"
+        );
+        let after = [
+            read("ledger.md"),
+            read("customers.md"),
+            read(".ledger.md.tmp"),
+            read(".customers.md.tmp"),
+        ];
+        assert_eq!(before, after, "{file} {reason}");
+    }
+}
