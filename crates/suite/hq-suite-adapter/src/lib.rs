@@ -18,6 +18,7 @@ pub mod docs;
 pub mod edit;
 pub mod edit_plan;
 pub mod exchange;
+pub mod exchange_apply;
 pub mod filter;
 pub mod governor;
 pub mod measure;

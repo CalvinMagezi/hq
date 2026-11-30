@@ -29,10 +29,10 @@ use hq_suite_exchange::{
 use hq_suite_store::{SuitePaths, fsx};
 
 const SHEET: &str = "Ledger";
-const SNAP_DIR: &str = EXCHANGE_REL;
+pub(crate) const SNAP_DIR: &str = EXCHANGE_REL;
 const MAX_EXISTING: u64 = 16 * 1024 * 1024;
 
-static LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static LOCK: Mutex<()> = Mutex::new(());
 
 /// Why a publish was refused. Fixed wording: no paths and no names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +82,29 @@ pub struct PublishReport {
     pub bytes: usize,
 }
 
+/// The text of one ledger row's cells, in the column order of [`books_spec`]. Also what a row
+/// would be published as now, which apply compares with what was published.
+pub(crate) fn row_cells(
+    r: &hq_books::Row,
+    names: &HashMap<u64, String>,
+    digits: u8,
+) -> Vec<String> {
+    vec![
+        r.status.as_str().into(),
+        r.kind.as_str().into(),
+        names
+            .get(&r.customer.0)
+            .cloned()
+            .unwrap_or_else(|| r.customer.0.to_string()),
+        r.date.format("%Y-%m-%d").to_string(),
+        r.source.clone(),
+        r.against.map(|a| a.0.to_string()).unwrap_or_default(),
+        r.corrects.map(|a| a.0.to_string()).unwrap_or_default(),
+        if r.unsure { "unsure" } else { "ok" }.into(),
+        format_minor(r.amount, digits),
+    ]
+}
+
 /// The ledger as an exchange sheet. HQ owns what the books rules decide; the person edits who,
 /// when and how much.
 pub fn books_spec(books: &Books, currency: &Currency) -> Result<ExchangeSpec, PublishError> {
@@ -107,26 +130,14 @@ pub fn books_spec(books: &Books, currency: &Currency) -> Result<ExchangeSpec, Pu
         col("review", "text", Owner::Hq),
         col("amount", currency.code(), Owner::Person),
     ];
+    let digits = currency.digits();
     let rows = books
         .rows()
         .map_err(|_| PublishError::Build)?
         .into_iter()
         .map(|r| ExchangeRow {
             id: r.id.0.to_string(),
-            cells: vec![
-                r.status.as_str().into(),
-                r.kind.as_str().into(),
-                names
-                    .get(&r.customer.0)
-                    .cloned()
-                    .unwrap_or_else(|| r.customer.0.to_string()),
-                r.date.format("%Y-%m-%d").to_string(),
-                r.source,
-                r.against.map(|a| a.0.to_string()).unwrap_or_default(),
-                r.corrects.map(|a| a.0.to_string()).unwrap_or_default(),
-                if r.unsure { "unsure" } else { "ok" }.into(),
-                format_minor(r.amount, currency.digits()),
-            ],
+            cells: row_cells(&r, &names, digits),
         })
         .collect();
     Ok(ExchangeSpec {
@@ -190,7 +201,7 @@ fn read_existing(target: &Path) -> Result<Option<(Vec<u8>, fs::Metadata)>, Publi
 }
 
 /// The snapshot folder, made if missing and always `0700`, even when it already existed wider.
-fn private_dir(path: &Path) -> Result<(), PublishError> {
+pub(crate) fn private_dir(path: &Path) -> Result<(), PublishError> {
     if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err(PublishError::Io);
     }
@@ -207,7 +218,7 @@ fn private_dir(path: &Path) -> Result<(), PublishError> {
 
 /// Writes a new private file (`0600`, forced) next to where it will be renamed to. A stale one from
 /// a crash is removed first, so its mode and content never carry over.
-fn stage_private(path: &Path, bytes: &[u8]) -> Result<(), PublishError> {
+pub(crate) fn stage_private(path: &Path, bytes: &[u8]) -> Result<(), PublishError> {
     use std::io::Write;
     let _ = fs::remove_file(path);
     let mut o = fs::OpenOptions::new();
@@ -236,6 +247,11 @@ fn checked_parent(paths: &SuitePaths, target: &Path) -> Result<PathBuf, PublishE
         return Err(PublishError::BadTarget);
     }
     Ok(parent.join(name))
+}
+
+/// A fresh random id for one publish: a publish is single use, so even unchanged rows get a new one.
+fn new_publish_id() -> String {
+    hex::encode(rand::random::<[u8; 16]>())
 }
 
 /// Writes the ledger to `target` as a workbook. See the module notes for what is guaranteed.
@@ -310,7 +326,8 @@ fn publish_locked(
         file_id: file_id.clone(),
         layout_sha256: layout_sha256(&spec.columns),
     };
-    let (bytes, _) = write_exchange(&spec, &marker).map_err(|_| PublishError::Build)?;
+    let (bytes, _) =
+        write_exchange(&spec, &marker, &new_publish_id()).map_err(|_| PublishError::Build)?;
     let mut snap = snapshot_of(&bytes, &spec.columns).map_err(|_| PublishError::Build)?;
     snap.target = target_text;
 
@@ -339,6 +356,8 @@ fn publish_locked(
         let _ = fs::remove_file(&staged);
     }
     swapped?;
+    // A new publish starts a new run: the old state (even an unreadable one) must not outlive it.
+    let _ = fs::remove_file(snap_dir.join(format!("{file_id}.state.json")));
     Ok(PublishReport {
         file_id,
         rows: spec.rows.len(),

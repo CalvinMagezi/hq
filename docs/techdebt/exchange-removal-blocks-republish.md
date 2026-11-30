@@ -6,5 +6,5 @@
 **Remove when:** publish offers an explicit replace for a file that carries HQ's marker, or removal rewrites only the snapshots that name the customer.
 
 After any removal, publishing over an earlier workbook is refused until the person moves or deletes
-it. The reader also refuses a workbook holding an external hyperlink, which a person editing it can
-add; read back must decide whether to allow hyperlinks.
+it. Read back decided to keep refusing a workbook holding an external hyperlink
+(`exchange-hyperlinks-refuse-return.md`).

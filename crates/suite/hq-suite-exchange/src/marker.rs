@@ -70,3 +70,16 @@ pub(crate) fn marker_of(sheets: &[FormulaSheet]) -> Result<Marker, ReadError> {
         _ => Err(ReadError::NotOurs),
     }
 }
+
+/// The publish id on the hidden sheet (line four), if there is one.
+pub(crate) fn publish_id_of(sheets: &[FormulaSheet]) -> Option<String> {
+    let sheet = sheets
+        .iter()
+        .find(|s| s.name == MARKER_SHEET && !s.visible)?;
+    sheet
+        .cells
+        .iter()
+        .find(|c| c.row == 3 && c.col == 0)
+        .map(|c| c.value.clone())
+        .filter(|v| valid_file_id(v))
+}

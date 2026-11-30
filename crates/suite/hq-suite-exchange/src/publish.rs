@@ -59,13 +59,19 @@ impl std::fmt::Debug for ExchangeSpec {
 }
 
 /// Builds the workbook: a visible sheet with a hidden `_id` column, columns marked as HQ's (locked)
-/// or the person's (unlocked), and a hidden marker sheet.
+/// or the person's (unlocked), and a hidden marker sheet. `publish_id` names this one publish
+/// (32 lowercase hex characters, random, chosen by the caller): a returned file must carry the id
+/// of the publish on record, and a caller that records it as used makes a publish single use.
 pub fn write_exchange(
     spec: &ExchangeSpec,
     marker: &Marker,
+    publish_id: &str,
 ) -> Result<(Vec<u8>, XlsxReport), ExchangeError> {
     if !valid_file_id(&marker.file_id) {
         return Err(ExchangeError::BadFileId);
+    }
+    if !valid_file_id(publish_id) {
+        return Err(ExchangeError::BadPublishId);
     }
     if marker.layout_sha256 != layout_sha256(&spec.columns) {
         return Err(ExchangeError::BadColumn);
@@ -114,6 +120,7 @@ pub fn write_exchange(
             MARKER_MAGIC.to_string(),
             marker.file_id.clone(),
             marker.layout_sha256.clone(),
+            publish_id.to_string(),
         ],
     };
     write_sheet(&sheet).map_err(|_| ExchangeError::Write)

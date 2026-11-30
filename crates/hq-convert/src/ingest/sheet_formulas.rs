@@ -23,6 +23,11 @@ pub struct FormulaCaps {
     /// Cells with a value or a formula, over all sheets.
     pub max_cells: usize,
     pub max_sheets: usize,
+    /// Longest one cell's value or formula, in characters (Excel's own limit).
+    pub max_cell_chars: usize,
+    /// Bytes of value and formula text over all sheets, checked before each copy, so one long
+    /// shared string used by many cells cannot multiply.
+    pub max_text_bytes: usize,
 }
 
 impl Default for FormulaCaps {
@@ -32,6 +37,8 @@ impl Default for FormulaCaps {
             max_cols: 100,
             max_cells: 500_000,
             max_sheets: 64,
+            max_cell_chars: 32_767,
+            max_text_bytes: 32 * 1024 * 1024,
         }
     }
 }
@@ -54,6 +61,9 @@ pub struct FormulaCell {
     /// The formula without its leading `=`. A cell that continues a shared formula holds an empty
     /// string: it is a formula, and its text is the anchor cell's, not expanded.
     pub formula: Option<String>,
+    /// Part of a shared formula (its anchor or a cell that continues it, an orphan follower
+    /// included). The text of such a cell is a template, so a caller must not trust it to compare.
+    pub shared: bool,
 }
 
 // A cell can hold a person's text, so it stays out of `{:?}`.
@@ -131,6 +141,31 @@ fn value_text(v: &DataRef<'_>) -> String {
     }
 }
 
+/// The text a cell would copy, measured in place so a cap can refuse before the copy.
+fn text_of<'a>(v: &'a DataRef<'_>) -> Option<&'a str> {
+    match v {
+        DataRef::String(s) | DataRef::DateTimeIso(s) | DataRef::DurationIso(s) => Some(s.as_str()),
+        DataRef::SharedString(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// Counts `text` against the caps. Bytes are checked first, so a long string is never scanned
+/// character by character unless it fits the byte budget.
+fn charge(text: &str, spent: &mut usize, caps: &FormulaCaps) -> Result<(), FormulaReadError> {
+    if text.len() > caps.max_cell_chars.saturating_mul(4) {
+        return Err(FormulaReadError::TooLarge);
+    }
+    *spent = spent.saturating_add(text.len());
+    if *spent > caps.max_text_bytes {
+        return Err(FormulaReadError::TooLarge);
+    }
+    if text.len() > caps.max_cell_chars && text.chars().count() > caps.max_cell_chars {
+        return Err(FormulaReadError::TooLarge);
+    }
+    Ok(())
+}
+
 /// Reads every sheet of an `.xlsx` file. Nothing is evaluated; nothing leaves the bytes.
 pub fn read_formulas(
     bytes: &[u8],
@@ -169,6 +204,7 @@ fn read_sheets(bytes: &[u8], caps: &FormulaCaps) -> Result<Vec<FormulaSheet>, Fo
     }
     let mut out = Vec::new();
     let mut total = 0usize;
+    let mut spent = 0usize;
     for (name, visible) in metas {
         let mut reader = book
             .worksheet_cells_reader(&name)
@@ -185,6 +221,11 @@ fn read_sheets(bytes: &[u8], caps: &FormulaCaps) -> Result<Vec<FormulaSheet>, Fo
             if c.pos.1 >= caps.max_cols {
                 return Err(FormulaReadError::TooManyColumns);
             }
+            let shared = matches!(
+                c.formula,
+                Some(XlsxFormulaMetadata::Shared { .. })
+                    | Some(XlsxFormulaMetadata::SharedDerived { .. })
+            );
             let formula = match c.formula {
                 Some(XlsxFormulaMetadata::Normal { formula })
                 | Some(XlsxFormulaMetadata::Shared { formula, .. }) => Some(formula),
@@ -202,11 +243,15 @@ fn read_sheets(bytes: &[u8], caps: &FormulaCaps) -> Result<Vec<FormulaSheet>, Fo
             if total > caps.max_cells {
                 return Err(FormulaReadError::TooLarge);
             }
+            // Before value_text copies a shared string once for every cell that uses it.
+            charge(text_of(&c.value).unwrap_or(""), &mut spent, caps)?;
+            charge(formula.as_deref().unwrap_or(""), &mut spent, caps)?;
             cells.push(FormulaCell {
                 row: c.pos.0,
                 col: c.pos.1,
                 value: value_text(&c.value),
                 formula,
+                shared,
             });
         }
         out.push(FormulaSheet {
