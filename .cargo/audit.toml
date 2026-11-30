@@ -2,6 +2,8 @@
 # two lists in step. The reason for each id lives in deny.toml.
 [advisories]
 ignore = [
+    # curve25519-dalek 4.1.3 AVX-512 backend, nightly builds only. Reason in deny.toml.
+    "RUSTSEC-2026-0620",
     # quick-xml 0.38.4 via typst -> hayagriva -> citationberg. Not reachable from
     # note content. Drop when citationberg depends on quick-xml >= 0.41.
     "RUSTSEC-2026-0194",
