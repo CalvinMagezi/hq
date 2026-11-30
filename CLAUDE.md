@@ -225,6 +225,7 @@ reference to them in old notes or skills as stale:
 - The Cursor and Claude Code singleton tools (replaced by `harness_session`),
   browser and computer-use automation, the Chrome extension bridge, and the
   desktop, mobile, WhatsApp and Obsidian clients.
+- Plan mode (`PermissionMode::Plan`, `SessionMode`): HQ plans in tasks and the vault before it executes.
 - `hq-audio` (voice transcription), `hq-company` (company registry and secret
   store), `hq-crypto`, `hq-calendar`, `hq-sync`, `hq-tui` and `hq-codegraph`.
   Email goes through the `gws` CLI; agents orient with `grep` and line-range

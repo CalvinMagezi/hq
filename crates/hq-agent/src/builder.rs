@@ -17,7 +17,7 @@ use hq_core::config::HqConfig;
 use hq_core::types::{PermissionMode, PermissionPreset, SecurityProfile};
 use hq_llm::provider::LlmProvider;
 
-use crate::session::{AgentSession, SessionConfig, SessionMode};
+use crate::session::{AgentSession, SessionConfig};
 use crate::tools::AgentTool;
 
 pub(crate) mod prompt;
@@ -577,14 +577,6 @@ impl SessionBuilder {
         self
     }
 
-    /// Set the session execution mode (Normal, Plan, or Execute).
-    pub fn mode(mut self, mode: SessionMode) -> Self {
-        self.session_config_override
-            .get_or_insert_with(SessionConfig::default)
-            .mode = mode;
-        self
-    }
-
     /// Points the provider and the session's model at the backend that serves `model`. Without a
     /// `backends:` chain the legacy router resolves the name itself, so only the model is set.
     fn pin_to(&mut self, model: &str) -> Result<()> {
@@ -713,6 +705,13 @@ impl SessionBuilder {
                 prompt::capability_block(&self.config, &names)
             })
             .flatten();
+        // A read-only session cannot write a plan, so it is not told to.
+        let plans_in_hq = self.permission_mode != PermissionMode::DontAsk
+            && prompt::plans_in_hq(
+                &governed_registry.names().collect(),
+                self.subagent_depth,
+                self.worker_checkouts.is_some(),
+            );
         let weak_catalog = matches!(self.session_profile, SessionProfile::Weak)
             .then(|| governed_registry.catalog_block_by_category())
             .filter(|b| !b.is_empty());
@@ -769,6 +768,7 @@ impl SessionBuilder {
                 tool_notes: tool_notes.as_deref(),
                 weak_catalog: weak_catalog.as_deref(),
                 capability_block,
+                plans_in_hq,
                 context_window: session_config.context_window,
                 identity: hq_core::config::runtime_identity_block(&self.config),
             },

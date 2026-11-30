@@ -278,38 +278,23 @@ impl GovernedTool {
         self.run_tracked(id, args).await
     }
 
-    /// The DontAsk and Plan mode denials: both allow only read-only tools.
+    /// DontAsk allows only read-only tools.
     fn permission_mode_denial(&self) -> Option<ToolResult> {
-        let tool_name = self.inner.name();
-        if self.inner.is_read_only() {
+        if !matches!(self.permission_mode, PermissionMode::DontAsk) || self.inner.is_read_only() {
             return None;
         }
-        if matches!(self.permission_mode, PermissionMode::DontAsk) {
-            self.record_denial(
-                "denial threshold exceeded — consider adding a permanent allow rule",
-            );
-            debug!(
-                tool = tool_name,
-                "DontAsk mode — denying non-read-only tool"
-            );
-            self.notify_denial("DontAsk mode blocked a non-read-only tool");
-            return Some(text_result(format!(
-                "Tool '{}' requires write access but the current permission mode \
-                 (DontAsk) only allows read-only tools.",
-                tool_name
-            )));
-        }
-        if matches!(self.permission_mode, PermissionMode::Plan) {
-            self.record_denial("denial threshold exceeded in plan mode");
-            debug!(tool = tool_name, "Plan mode — denying non-read-only tool");
-            self.notify_denial("Plan mode blocked a non-read-only tool");
-            return Some(text_result(format!(
-                "Plan mode active: tool '{}' requires write access but only \
-                 read-only tools are allowed. Describe the plan in your reply instead.",
-                tool_name
-            )));
-        }
-        None
+        let tool_name = self.inner.name();
+        self.record_denial("denial threshold exceeded — consider adding a permanent allow rule");
+        debug!(
+            tool = tool_name,
+            "DontAsk mode — denying non-read-only tool"
+        );
+        self.notify_denial("DontAsk mode blocked a non-read-only tool");
+        Some(text_result(format!(
+            "Tool '{}' requires write access but the current permission mode \
+             (DontAsk) only allows read-only tools.",
+            tool_name
+        )))
     }
 
     fn needs_owner(&self, args: &Value) -> bool {
@@ -418,7 +403,7 @@ impl GovernedTool {
         }
 
         // Check path restrictions for filesystem tools.
-        // AcceptEdits and Plan modes still enforce path restrictions.
+        // AcceptEdits still enforces path restrictions.
         if PATH_TOOLS.contains(&tool_name)
             && let Some(denial) = self.check_paths(&args)
         {

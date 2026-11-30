@@ -21,6 +21,8 @@ pub(super) struct PromptInputs<'a> {
     pub(super) capability_block: Option<String>,
     pub(super) context_window: usize,
     pub(super) identity: String,
+    /// See `plans_in_hq`.
+    pub(super) plans_in_hq: bool,
 }
 
 impl SessionBuilder {
@@ -85,6 +87,7 @@ impl SessionBuilder {
                     tool_notes: inputs.tool_notes,
                     tool_catalog: inputs.weak_catalog,
                     can_build_self,
+                    plans_in_hq: inputs.plans_in_hq,
                     role: self.role,
                 },
             );
@@ -470,6 +473,7 @@ pub(super) struct DerivedPromptBlocks<'a> {
     /// `MachineProfile::can_build_self`. Gates the Self-Management block's
     /// claim that the agent can build/modify its own source here.
     pub(super) can_build_self: bool,
+    pub(super) plans_in_hq: bool,
     pub(super) role: SessionRole,
 }
 
@@ -478,6 +482,29 @@ const ORCHESTRATOR_ROLE_BLOCK: &str = "## Role\n\nYou are the HQ orchestrator. Y
     You do not edit repository files or run state-changing commands yourself. Code and file changes go to a child \
     agent or a coding-agent session started with a task ID, a goal and done criteria. Before answering from files, \
     search, read the relevant lines and cite them.\n";
+
+const PLANNING_BLOCK: &str = "## Planning\n\nFor work with several steps, or that changes something outside this chat, \
+    plan before you act: reuse or create a task, record the plan on it (in a linked vault note if it is long) and \
+    keep its status current. Questions and one-step requests need no plan.\n";
+
+/// Whether a session is told to plan in tasks and the vault. A sub-agent or a coding worker
+/// already has its task, and a session without these tools must not be told to call them.
+pub(super) fn plans_in_hq(
+    names: &std::collections::HashSet<&str>,
+    subagent_depth: u32,
+    is_worker: bool,
+) -> bool {
+    subagent_depth == 0
+        && !is_worker
+        && [
+            "task_list",
+            "task_create",
+            "task_update",
+            "vault_write_note",
+        ]
+        .iter()
+        .all(|tool| names.contains(tool))
+}
 
 /// The single injection point for every surface. Thirteen call sites reach
 /// this through `.harness_instructions()` — the CLI, hq-web, Discord, and the
@@ -497,6 +524,7 @@ pub(super) fn build_harness_block(
         tool_notes,
         tool_catalog,
         can_build_self,
+        plans_in_hq,
         role,
     } = derived;
     let mut parts = Vec::new();
@@ -540,6 +568,9 @@ pub(super) fn build_harness_block(
              **Key tools:** `grep`, `read_file`, `edit_file`.\n"
                 .to_string(),
         );
+    }
+    if plans_in_hq {
+        parts.push(PLANNING_BLOCK.to_string());
     }
     let delegation = match preset {
         crate::tool_policy::Preset::LocalGemma => {

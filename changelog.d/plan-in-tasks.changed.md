@@ -1,0 +1,1 @@
+**HQ plans in tasks and the vault before it acts.** For work with several steps, or work that changes\nsomething outside the chat, HQ now looks for a task or creates one, writes the plan there or in a\nlinked note, and keeps the status current. The old Plan mode, which nothing could select, is removed.\n
