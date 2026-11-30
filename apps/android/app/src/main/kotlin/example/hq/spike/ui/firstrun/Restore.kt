@@ -107,6 +107,46 @@ object RestoreLogic {
         }
     }
 
+    private const val LEFTOVER_PREFIX = ".hq-restore-"
+    private const val LEFTOVER_HEX = 12 // hq-backup: 6 random bytes, hex encoded
+
+    /** True for exactly `.hq-restore-` plus 12 hex digits, the name `hq restore` gives its work folder. */
+    fun isRestoreLeftover(name: String): Boolean = name.startsWith(LEFTOVER_PREFIX) &&
+        name.length == LEFTOVER_PREFIX.length + LEFTOVER_HEX &&
+        name.substring(LEFTOVER_PREFIX.length).all { it in '0'..'9' || it in 'a'..'f' }
+
+    /**
+     * Deletes the work folders an interrupted `hq restore` left directly inside [parent]. Only real folders with a
+     * matching name are touched; a symbolic link is never followed (one inside a leftover is unlinked, not entered).
+     * Returns how many were removed. A failure is swallowed: this must never fail a restore.
+     */
+    fun sweepLeftovers(parent: java.io.File): Int {
+        val names = parent.list() ?: return 0
+        var removed = 0
+        for (name in names.filter(::isRestoreLeftover)) {
+            val path = java.io.File(parent, name).toPath()
+            val real = try {
+                java.nio.file.Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+            } catch (_: Exception) {
+                false
+            }
+            if (!real) continue
+            try {
+                deleteTree(path)
+                removed++
+            } catch (_: Exception) {
+            }
+        }
+        return removed
+    }
+
+    private fun deleteTree(path: java.nio.file.Path) {
+        if (java.nio.file.Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            java.nio.file.Files.newDirectoryStream(path).use { children -> children.forEach(::deleteTree) }
+        }
+        java.nio.file.Files.delete(path)
+    }
+
     /** The first line of a passphrase file is the passphrase. */
     fun passphraseFileText(text: String): String = text.trim() + "\n"
 
@@ -120,6 +160,7 @@ object RestoreLogic {
  */
 object Restore {
     private const val WAIT_MINUTES = 30L
+    private const val KILL_WAIT_SECONDS = 10L
     private const val BUFFER_BYTES = 64 * 1024
     private const val OUTPUT_TAIL = 8
     private const val WORK = "restore"
@@ -135,6 +176,7 @@ object Restore {
         val held = HubService.holdHq()
         try {
             if (!held) return@withContext RestoreOutcome.Failed("HQ would not stop. Try again in a minute.")
+            RestoreLogic.sweepLeftovers(home)
             wipe(work)
             work.mkdirs()
             copy(app, archive, File(work, ARCHIVE))
@@ -159,6 +201,8 @@ object Restore {
             child.outputStream.close()
             if (!child.waitFor(WAIT_MINUTES, TimeUnit.MINUTES)) {
                 child.destroyForcibly()
+                // The sweep below must not run while the dying child can still write.
+                child.waitFor(KILL_WAIT_SECONDS, TimeUnit.SECONDS)
                 wipe(into)
                 return@withContext RestoreOutcome.Failed("It took too long.")
             }
@@ -180,6 +224,7 @@ object Restore {
             RestoreOutcome.Failed("A private file could not be made.")
         } finally {
             wipe(work)
+            if (held) RestoreLogic.sweepLeftovers(home)
             if (held) HubService.releaseHq()
         }
     }
