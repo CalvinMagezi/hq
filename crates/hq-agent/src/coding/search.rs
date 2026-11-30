@@ -357,7 +357,7 @@ fn format_size(bytes: u64) -> String {
 mod tests {
     use super::*;
 
-    // DontAsk and Plan modes admit only read-only tools, so a search tool that forgets the flag is
+    // DontAsk mode admits only read-only tools, so a search tool that forgets the flag is
     // refused there.
     #[test]
     fn the_search_tools_are_read_only() {

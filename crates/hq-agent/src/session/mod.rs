@@ -26,21 +26,6 @@ use crate::governance::GovernedRegistry;
 
 pub use context::estimate_token_count;
 
-/// Session execution mode.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum SessionMode {
-    /// Standard interactive session.
-    #[default]
-    Normal,
-    /// Plan mode: explore → plan → await approval. No writes allowed.
-    Plan,
-    /// Execute mode: follow a plan step-by-step with verification.
-    Execute {
-        /// Path to the plan file being executed.
-        plan_path: String,
-    },
-}
-
 /// Configuration for an agent session.
 #[derive(Debug, Clone)]
 pub struct SessionConfig {
@@ -57,7 +42,6 @@ pub struct SessionConfig {
     pub max_budget_usd: Option<f64>,
     /// Wall-clock limit in seconds. None = unlimited. Default = 5 hours.
     pub max_duration_secs: Option<u64>,
-    pub mode: SessionMode,
     pub agent_name: String,
     /// Whether to run the post-session background review hook.
     pub background_review: bool,
@@ -103,7 +87,6 @@ impl Default for SessionConfig {
             self_healing: SelfHealingConfig::default(),
             max_budget_usd: None,
             max_duration_secs: Some(18_000),
-            mode: SessionMode::default(),
             agent_name: "hq".to_string(),
             background_review: true,
             is_live_user_turn: false,

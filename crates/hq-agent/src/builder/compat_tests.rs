@@ -5,6 +5,7 @@
 use super::*;
 use crate::session::SessionConfig;
 use hq_core::config::HqConfig;
+use hq_core::types::PermissionMode;
 
 /// Web chat runs a hosted model, which selects the Cloud tool preset.
 const CLOUD_MODEL: &str = "claude-sonnet-5-5";
@@ -78,6 +79,13 @@ pub(super) async fn web_chat_tool_names() -> Vec<String> {
 }
 
 pub(super) async fn tool_names_for(role: SessionRole) -> Vec<String> {
+    let session = chat_session(role, PermissionMode::Default).await;
+    let mut names = session.tool_names().await;
+    names.sort();
+    names
+}
+
+async fn chat_session(role: SessionRole, mode: PermissionMode) -> crate::session::AgentSession {
     let vault = tempfile::TempDir::new().unwrap();
     let config = HqConfig {
         openrouter_api_key: Some("test-key-no-network".to_string()),
@@ -85,8 +93,9 @@ pub(super) async fn tool_names_for(role: SessionRole) -> Vec<String> {
         ..HqConfig::default()
     };
     let cwd = vault.path().to_path_buf();
-    let session = SessionBuilder::from_config(&config)
+    SessionBuilder::from_config(&config)
         .role(role)
+        .permission_mode(mode)
         .working_dir(cwd.clone())
         .session_config(SessionConfig {
             model: CLOUD_MODEL.to_string(),
@@ -95,10 +104,42 @@ pub(super) async fn tool_names_for(role: SessionRole) -> Vec<String> {
         .harness_instructions(crate::session_presets::chat_harness_instructions(&cwd))
         .build()
         .await
-        .expect("web chat session builds without a network call");
-    let mut names = session.tool_names().await;
-    names.sort();
-    names
+        .expect("web chat session builds without a network call")
+}
+
+#[tokio::test]
+async fn both_chat_roles_are_told_to_plan_in_tasks_and_the_vault() {
+    for role in [SessionRole::Implementor, SessionRole::Orchestrator] {
+        let session = chat_session(role, PermissionMode::Default).await;
+        let prompt = session.system_prompt().expect("chat has a system prompt");
+        assert!(prompt.contains("## Planning"), "{role:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_read_only_session_is_not_told_to_plan() {
+    let session = chat_session(SessionRole::Implementor, PermissionMode::DontAsk).await;
+    let prompt = session.system_prompt().expect("chat has a system prompt");
+    assert!(!prompt.contains("## Planning"));
+}
+
+#[test]
+fn only_a_top_level_session_with_the_tools_is_told_to_plan() {
+    let all = [
+        "task_list",
+        "task_create",
+        "task_update",
+        "vault_write_note",
+    ];
+    let names: std::collections::HashSet<&str> = all.into_iter().collect();
+    assert!(prompt::plans_in_hq(&names, 0, false));
+    assert!(!prompt::plans_in_hq(&names, 1, false), "sub-agent");
+    assert!(!prompt::plans_in_hq(&names, 0, true), "coding worker");
+    for missing in all {
+        let mut fewer = names.clone();
+        fewer.remove(missing);
+        assert!(!prompt::plans_in_hq(&fewer, 0, false), "without {missing}");
+    }
 }
 
 /// Today's web chat can do all of this. The orchestrator role must not take any of it away.

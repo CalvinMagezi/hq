@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::session::{SessionConfig, SessionMode};
+use crate::session::SessionConfig;
 
 /// `SessionConfig` for interactive terminal coding sessions (`hq chat`).
 pub fn code_session_config() -> SessionConfig {
@@ -12,7 +12,6 @@ pub fn code_session_config() -> SessionConfig {
         context_window: 32_000,
         temperature: Some(0.2),
         max_tokens: Some(4096),
-        mode: SessionMode::Normal,
         ..Default::default()
     }
 }
@@ -45,7 +44,6 @@ pub fn chat_session_config(config: &hq_core::config::HqConfig) -> SessionConfig 
         max_budget_usd: None,
         is_live_user_turn: true,
         copilot_step_credits: config.copilot_usage.per_step,
-        mode: SessionMode::Normal,
         ..Default::default()
     }
 }

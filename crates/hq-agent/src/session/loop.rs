@@ -16,10 +16,10 @@ use hq_llm::provider::ChatRequest;
 use std::sync::atomic::Ordering;
 use tracing::{debug, warn};
 
+use super::AgentSession;
 use super::context::estimate_token_count;
 use super::credits::StepUsage;
 use super::stream::{TurnOutput, wait_for_cancel};
-use super::{AgentSession, SessionMode};
 use crate::backend::BackendError;
 
 /// What the turn loop does after inspecting an error delivered in the stream.
@@ -547,8 +547,7 @@ impl AgentSession {
         None
     }
 
-    /// Build the ChatRequest for a turn, including deferred tool catalog injection
-    /// and plan-mode suffix.
+    /// Build the ChatRequest for a turn, including deferred tool catalog injection.
     ///
     /// When `include_tools` is `false` (a backend-managed CLI primary that runs
     /// its own tools), no HQ tool definitions or deferred catalog are attached —
@@ -585,15 +584,6 @@ impl AgentSession {
         }
 
         let mut request_messages = Vec::new();
-        let plan_mode_suffix = if self.config.mode == SessionMode::Plan {
-            Some(
-                "\n\n[PLAN MODE] You are in plan mode. Do NOT make any file modifications. \
-                 Only use read-only tools (read_file, find_files, grep, list_dir, web_search, \
-                 web_fetch). Analyze the codebase and produce a plan.",
-            )
-        } else {
-            None
-        };
         let sys_content = match (&self.system_prompt, deferred_catalog.is_empty()) {
             (Some(sys), false) => {
                 let catalog_lines: Vec<String> = deferred_catalog
@@ -607,10 +597,6 @@ impl AgentSession {
             }
             (Some(sys), true) => Some(sys.clone()),
             _ => None,
-        };
-        let sys_content = match (sys_content, plan_mode_suffix) {
-            (Some(s), Some(suffix)) => Some(format!("{s}{suffix}")),
-            (s, _) => s,
         };
         if let Some(content) = sys_content {
             request_messages.push(ChatMessage {

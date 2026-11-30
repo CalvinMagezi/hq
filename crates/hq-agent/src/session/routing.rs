@@ -86,27 +86,6 @@ impl AgentSession {
             return self.handle_tool_search(&tc.arguments).await;
         }
 
-        // Plan mode enforcement: block non-read-only tools at the session level.
-        if self.config.mode == super::SessionMode::Plan && tc.name != "tool_search" {
-            let tools = self.tools.lock().await;
-            if let Some(tool) = tools.get(&tc.name)
-                && !tool.is_read_only()
-            {
-                return Ok(hq_core::types::ToolResult {
-                    content: vec![ToolResultContent {
-                        r#type: "text".to_string(),
-                        text: format!(
-                            "[PLAN MODE] Tool '{}' is not read-only and cannot be used in plan mode. \
-                                 Only read-only tools are allowed. Produce a plan instead of executing changes.",
-                            tc.name
-                        ),
-                    }],
-                    details: None,
-                    context_modifier: None,
-                });
-            }
-        }
-
         if let Some(msg) = self
             .role_denial
             .as_ref()

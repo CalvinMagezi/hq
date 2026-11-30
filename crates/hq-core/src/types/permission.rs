@@ -97,8 +97,6 @@ pub enum PermissionMode {
     /// call-limit and validation checks. (default) See `docs/security/OWNER_APPROVAL.md`.
     #[default]
     Default,
-    /// Show a plan first; require explicit approval before any tool runs.
-    Plan,
     /// Auto-approve read-only and non-destructive tools; prompt for writes.
     AcceptEdits,
     /// Auto-approve everything that passes path and call-limit checks (power-user mode).
@@ -112,7 +110,6 @@ impl PermissionMode {
     pub fn title(&self) -> &'static str {
         match self {
             Self::Default => "Default",
-            Self::Plan => "Plan",
             Self::AcceptEdits => "Accept Edits",
             Self::BypassPermissions => "Bypass Permissions",
             Self::DontAsk => "Don't Ask",
