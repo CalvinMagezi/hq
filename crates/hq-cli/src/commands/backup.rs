@@ -13,12 +13,15 @@ const LIST_LIMIT: usize = 10;
 const BYTES_PER_GIB: u64 = 1024 * 1024 * 1024;
 const SECS_PER_HOUR: u64 = 3600;
 
-/// How to open or seal a backup. Exactly one of the three, or none when `backup.key_file` is set.
+/// How to open or seal a backup. Exactly one of the four, or none when `backup.key_file` is set.
 #[derive(Args, Clone)]
 pub struct SecretArgs {
     /// A key file made by `hq backup keygen` (recommended: nothing to forget or guess)
     #[arg(long, value_name = "FILE")]
     pub key_file: Option<PathBuf>,
+    /// A file whose first line is your seven backup words (made by `hq backup phrase`)
+    #[arg(long, value_name = "FILE")]
+    pub phrase_file: Option<PathBuf>,
     /// A file whose first line is the passphrase (a file, not the passphrase itself: arguments show in process lists)
     #[arg(long, value_name = "FILE")]
     pub passphrase_file: Option<PathBuf>,
@@ -81,6 +84,12 @@ pub enum BackupCommand {
         /// Where to write it; an existing file is never replaced
         path: PathBuf,
     },
+    /// Make seven backup words and a key file for them; the words are the only thing printed
+    Phrase {
+        /// Where to write the key file; an existing file is never replaced
+        #[arg(long, value_name = "FILE")]
+        key_out: PathBuf,
+    },
     /// Delete all but the newest backups in a folder
     Prune {
         dir: PathBuf,
@@ -105,6 +114,7 @@ pub fn run(config: &HqConfig, command: BackupCommand) -> Result<()> {
         } => verify(config, &archive, &secret, max_size_gib),
         BackupCommand::Status => status(config),
         BackupCommand::Restore(args) => restore(config, &args),
+        BackupCommand::Phrase { key_out } => phrase(&key_out),
         BackupCommand::Keygen { path } => keygen(&path),
         BackupCommand::Prune { dir, keep } => prune(&dir, keep),
     }
@@ -113,13 +123,20 @@ pub fn run(config: &HqConfig, command: BackupCommand) -> Result<()> {
 /// The secret the arguments name, else the key file from `backup.key_file`.
 fn secret(args: &SecretArgs, config: &HqConfig) -> Result<Secret> {
     let named = usize::from(args.key_file.is_some())
+        + usize::from(args.phrase_file.is_some())
         + usize::from(args.passphrase_file.is_some())
         + usize::from(args.passphrase_env);
     if named > 1 {
-        bail!("name one way to open the backup: --key-file, --passphrase-file or --passphrase-env");
+        bail!(
+            "name one way to open the backup: --key-file, --phrase-file, --passphrase-file or --passphrase-env"
+        );
     }
     if let Some(path) = &args.key_file {
         return Ok(Secret::key_file(path)?);
+    }
+    if let Some(path) = &args.phrase_file {
+        let text = hq_backup::read_private_file(path)?;
+        return Ok(Secret::from_phrase(text.lines().next().unwrap_or(""))?);
     }
     if let Some(path) = &args.passphrase_file {
         let text = hq_backup::read_private_file(path)?;
@@ -132,7 +149,7 @@ fn secret(args: &SecretArgs, config: &HqConfig) -> Result<Secret> {
         Some(path) => Ok(Secret::key_file(path)?),
         None => bail!(
             "say how the backup is sealed: --key-file <file> (make one with `hq backup keygen \
-             <file>`), --passphrase-file <file>, or --passphrase-env"
+             <file>`), --phrase-file <file>, --passphrase-file <file>, or --passphrase-env"
         ),
     }
 }
@@ -239,12 +256,34 @@ fn verify(
     Ok(())
 }
 
+/// Exit code for a restore whose key or phrase did not open the backup.
+const WRONG_SECRET_EXIT: i32 = 3;
+
+fn exit_code(err: &anyhow::Error) -> i32 {
+    match err.downcast_ref::<hq_backup::BackupError>() {
+        Some(hq_backup::BackupError::Decrypt) => WRONG_SECRET_EXIT,
+        _ => 1,
+    }
+}
+
 pub fn restore(config: &HqConfig, args: &RestoreArgs) -> Result<()> {
     let secret = secret(&args.secret, config)?;
+    let result = restore_with(&secret, args);
+    drop(secret);
+    match result {
+        Err(e) if exit_code(&e) != 1 => {
+            eprintln!("Error: {e:#}");
+            std::process::exit(exit_code(&e));
+        }
+        other => other,
+    }
+}
+
+fn restore_with(secret: &Secret, args: &RestoreArgs) -> Result<()> {
     let report = hq_backup::restore(&RestoreOptions {
         archive: &args.archive,
         into: &args.into,
-        secret: &secret,
+        secret,
         config_out: args.config_out.as_deref(),
         reindex: !args.no_reindex,
         max_bytes: gib_limit(args.max_size_gib),
@@ -270,6 +309,32 @@ pub fn restore(config: &HqConfig, args: &RestoreArgs) -> Result<()> {
         "To use it: HQ_VAULT_PATH={} hq status",
         report.vault.display()
     );
+    Ok(())
+}
+
+const NO_RECOVERY_WARNING: &str =
+    "Write these words down. Nobody can recover them, not even the HQ authors.";
+
+fn phrase(key_out: &Path) -> Result<()> {
+    let stdout = std::io::stdout();
+    phrase_to(key_out, &mut stdout.lock(), &mut std::io::stderr().lock())
+}
+
+/// Writes the key file, then the words to `out`. If the words cannot be delivered, the key file
+/// this run made is removed, so no key exists whose words nobody saw.
+fn phrase_to(
+    key_out: &Path,
+    out: &mut impl std::io::Write,
+    err: &mut impl std::io::Write,
+) -> Result<()> {
+    let words = hq_backup::generate_phrase()?;
+    Secret::write_phrase_key_file(&words, key_out)?;
+    let shown = writeln!(out, "{}", words.as_str()).and_then(|()| out.flush());
+    if let Err(e) = shown {
+        let _ = std::fs::remove_file(key_out);
+        return Err(anyhow::Error::new(e).context("could not show the backup words"));
+    }
+    let _ = writeln!(err, "{NO_RECOVERY_WARNING}");
     Ok(())
 }
 
@@ -353,6 +418,7 @@ mod tests {
     fn none() -> SecretArgs {
         SecretArgs {
             key_file: None,
+            phrase_file: None,
             passphrase_file: None,
             passphrase_env: false,
         }
@@ -398,6 +464,90 @@ mod tests {
             std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
             assert!(secret(&none(), &config).is_err());
         }
+    }
+
+    #[test]
+    fn a_wrong_secret_exits_with_code_3() {
+        let wrong: anyhow::Error = hq_backup::BackupError::Decrypt.into();
+        assert_eq!(exit_code(&wrong), 3);
+        let other: anyhow::Error = hq_backup::BackupError::Corrupt("x".into()).into();
+        assert_eq!(exit_code(&other), 1);
+        assert_eq!(exit_code(&anyhow::anyhow!("anything")), 1);
+    }
+
+    #[test]
+    fn a_phrase_file_counts_among_the_ways_and_never_echoes_the_words() {
+        let args = SecretArgs {
+            phrase_file: Some(PathBuf::from("/nonexistent/words")),
+            passphrase_env: true,
+            ..none()
+        };
+        let err = secret(&args, &HqConfig::default())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            err.contains("one way") && err.contains("--phrase-file"),
+            "{err}"
+        );
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("w.txt");
+        std::fs::write(&file, "zzzznotaword zzzznotaword\nsecond\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let args = SecretArgs {
+            phrase_file: Some(file),
+            ..none()
+        };
+        let err = secret(&args, &HqConfig::default())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(!err.contains("zzzznotaword"), "{err}");
+    }
+
+    #[test]
+    fn the_phrase_command_leaves_a_key_and_prints_only_the_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("b.key");
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        phrase_to(&key, &mut out, &mut err).unwrap();
+        let words = String::from_utf8(out).unwrap();
+        assert_eq!(words.matches('\n').count(), 1);
+        assert!(
+            String::from_utf8(err)
+                .unwrap()
+                .contains("Nobody can recover")
+        );
+        let on_disk = std::fs::read_to_string(&key).unwrap();
+        assert!(words.split_whitespace().all(|w| !on_disk.contains(w)));
+        assert!(Secret::from_phrase(words.trim()).is_ok());
+        let mut out2 = Vec::new();
+        assert!(phrase_to(&key, &mut out2, &mut Vec::new()).is_err());
+        assert!(out2.is_empty());
+    }
+
+    struct Broken;
+    impl std::io::Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("closed"))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("closed"))
+        }
+    }
+
+    #[test]
+    fn a_failed_write_of_the_words_removes_the_key_this_run_made() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = dir.path().join("b.key");
+        assert!(phrase_to(&key, &mut Broken, &mut Vec::new()).is_err());
+        assert!(!key.exists());
     }
 
     #[test]
