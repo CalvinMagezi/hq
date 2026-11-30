@@ -13,12 +13,12 @@ csv = "1"
 dirs = { workspace = true }
 docx-rs = "0.4.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-rust_xlsxwriter = "0.99"
+rust_xlsxwriter = "0.104"
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
-zip = { version = "8", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Typst is the layout engine behind PDF, PNG and SVG. Versions are pinned
 # exactly: its crates change their public API between minor releases.

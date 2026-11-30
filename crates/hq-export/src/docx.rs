@@ -833,7 +833,7 @@ mod tests {
             zip::ZipArchive::new(Cursor::new(&b[..]))
                 .unwrap()
                 .file_names()
-                .any(|n| n.starts_with("word/media/"))
+                .any(|n| n.unwrap().starts_with("word/media/"))
         );
         let xml = part(&b, "word/document.xml");
         // 600 px wide at 9525 EMU per pixel
@@ -882,7 +882,7 @@ mod tests {
             !zip::ZipArchive::new(Cursor::new(&b[..]))
                 .unwrap()
                 .file_names()
-                .any(|n| n.starts_with("word/media/"))
+                .any(|n| n.unwrap().starts_with("word/media/"))
         );
     }
 
