@@ -110,3 +110,71 @@ pub fn mtimes(root: &Path) -> BTreeMap<PathBuf, std::time::SystemTime> {
     }
     out
 }
+
+/// The only way a test may call `locate` or `erase_subject`: every root must sit inside the system
+/// temporary folder, so a wrong path can never reach a real vault, database or home.
+pub fn assert_temp_roots(roots: &Roots) {
+    let tmp = fs::canonicalize(std::env::temp_dir()).unwrap();
+    let mut all: Vec<&Path> = vec![roots.vault.as_path()];
+    all.extend(roots.database.as_deref());
+    all.extend(roots.hq_home.as_deref());
+    all.extend(roots.log_dirs.iter().map(|p| p.as_path()));
+    for p in all {
+        if let Ok(m) = fs::symlink_metadata(p) {
+            assert!(!m.file_type().is_symlink(), "root is a symlink");
+        }
+        let c = p
+            .ancestors()
+            .find_map(|a| fs::canonicalize(a).ok())
+            .expect("no part of the root exists");
+        assert!(c.starts_with(&tmp), "root outside the temp folder");
+    }
+}
+
+pub fn erase(
+    roots: &Roots,
+    id: hq_books::CustomerId,
+    name: &str,
+) -> hq_rights::Result<hq_rights::EraseReport> {
+    assert_temp_roots(roots);
+    hq_rights::erase_subject(roots, id, name)
+}
+
+pub fn locate(roots: &Roots, name: &str) -> hq_rights::Result<hq_rights::Located> {
+    assert_temp_roots(roots);
+    hq_rights::locate(roots, name)
+}
+
+pub const OTHER: &str = "Quorvex Daleheart";
+
+pub struct Books {
+    pub dir: TempDir,
+    pub roots: Roots,
+    pub id: hq_books::CustomerId,
+    pub other: hq_books::CustomerId,
+}
+
+/// A real books folder with two customers and a migrated database, and nothing else that holds the
+/// subject's name, so an erase can verify clean.
+pub fn books_fixture() -> Books {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault");
+    let b = hq_books::Books::new(&vault);
+    b.init(&hq_books::Currency::default()).unwrap();
+    let id = b.add_customer(NAME).unwrap();
+    let other = b.add_customer(OTHER).unwrap();
+    let db = vault.join("_data/vault.db");
+    drop(hq_db::Database::open(&db).unwrap());
+    let roots = Roots {
+        vault,
+        database: Some(db),
+        hq_home: None,
+        log_dirs: vec![],
+    };
+    Books {
+        dir,
+        roots,
+        id,
+        other,
+    }
+}

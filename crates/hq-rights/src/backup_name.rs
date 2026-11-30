@@ -4,6 +4,25 @@
 
 const PREFIX: &str = "hq-backup-";
 const SUFFIX: &str = ".hqbak";
+/// The first 8 bytes of an HQ backup archive; `tests/backup_name.rs` pins it to `hq-backup`.
+pub(crate) const BACKUP_MAGIC: [u8; 8] = *b"HQBACKUP";
+
+/// Whether the regular file at `path` starts with the backup magic. A link, a missing file or
+/// anything unreadable is not one.
+pub(crate) fn has_backup_magic(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !meta.file_type().is_file() {
+        return false;
+    }
+    let mut head = [0u8; 8];
+    std::fs::File::open(path)
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok()
+        && head == BACKUP_MAGIC
+}
 
 fn days_in(year: u32, month: u32) -> u32 {
     match month {

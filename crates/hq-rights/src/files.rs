@@ -7,14 +7,14 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::backup_name::is_backup_name;
+use crate::backup_name::{has_backup_magic, is_backup_name};
 use crate::needle::{Matcher, Needle, count_in};
 use crate::places::Place;
 use crate::report::{PlaceCount, Skipped};
 use crate::roots::Roots;
 
 const CHUNK: usize = 64 * 1024;
-const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// Which place a path under the vault belongs to, from its parts below the vault root.
 fn vault_place(rel: &[&OsStr]) -> Place {
@@ -53,14 +53,14 @@ fn home_place(rel: &[&OsStr]) -> Place {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Kind {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
     Vault,
     Home,
     Logs,
 }
 
-fn place_of(kind: Kind, rel: &[&OsStr]) -> Place {
+pub(crate) fn place_of(kind: Kind, rel: &[&OsStr]) -> Place {
     match kind {
         Kind::Vault => vault_place(rel),
         Kind::Home => home_place(rel),
@@ -70,14 +70,14 @@ fn place_of(kind: Kind, rel: &[&OsStr]) -> Place {
 
 /// Incremental UTF-8 check, so a file is told apart as text or binary while it streams.
 #[derive(Default)]
-struct TextCheck {
+pub(crate) struct TextCheck {
     pending: Vec<u8>,
     scratch: Vec<u8>,
     binary: bool,
 }
 
 impl TextCheck {
-    fn feed(&mut self, chunk: &[u8]) {
+    pub(crate) fn feed(&mut self, chunk: &[u8]) {
         if self.binary {
             return;
         }
@@ -97,13 +97,13 @@ impl TextCheck {
         }
     }
 
-    fn is_binary(&self) -> bool {
+    pub(crate) fn is_binary(&self) -> bool {
         self.binary || !self.pending.is_empty()
     }
 }
 
 /// Reads one file, returning its match count and whether it is binary.
-fn read_file(path: &Path, needle: &Needle) -> std::io::Result<(u64, bool)> {
+pub(crate) fn read_file(path: &Path, needle: &Needle) -> std::io::Result<(u64, bool)> {
     let mut file = fs::File::open(path)?;
     let mut matchers: Vec<Matcher> = needle
         .byte_spellings()
@@ -131,12 +131,8 @@ pub(crate) struct FileScan {
     pub skipped: Skipped,
 }
 
-pub(crate) fn scan_files(roots: &Roots, needle: &Needle, counted: &[Place]) -> FileScan {
-    let mut out = FileScan {
-        counts: counted.iter().map(|p| (*p, PlaceCount::new(*p))).collect(),
-        backups_skipped: 0,
-        skipped: Skipped::default(),
-    };
+/// The roots that exist, resolved, each once. A missing one is counted in `skipped`.
+pub(crate) fn resolve_roots(roots: &Roots, skipped: &mut Skipped) -> Vec<(Kind, PathBuf)> {
     let mut jobs: Vec<(Kind, &Path)> = vec![(Kind::Vault, roots.vault.as_path())];
     if let Some(h) = &roots.hq_home {
         jobs.push((Kind::Home, h));
@@ -147,9 +143,19 @@ pub(crate) fn scan_files(roots: &Roots, needle: &Needle, counted: &[Place]) -> F
         match fs::canonicalize(root) {
             Ok(c) if resolved.iter().any(|(_, r)| *r == c) => {}
             Ok(c) => resolved.push((kind, c)),
-            Err(_) => out.skipped.roots_missing += 1,
+            Err(_) => skipped.roots_missing += 1,
         }
     }
+    resolved
+}
+
+pub(crate) fn scan_files(roots: &Roots, needle: &Needle, counted: &[Place]) -> FileScan {
+    let mut out = FileScan {
+        counts: counted.iter().map(|p| (*p, PlaceCount::new(*p))).collect(),
+        backups_skipped: 0,
+        skipped: Skipped::default(),
+    };
+    let resolved = resolve_roots(roots, &mut out.skipped);
     // A root inside another is walked on its own, and left out of the outer walk, so nothing is
     // counted twice and memory does not grow with the number of files.
     let all: Vec<PathBuf> = resolved.iter().map(|(_, r)| r.clone()).collect();
@@ -176,11 +182,12 @@ fn walk(kind: Kind, root: PathBuf, roots: &[PathBuf], needle: &Needle, out: &mut
             child_rel.push(name.clone());
             let parts: Vec<&OsStr> = child_rel.iter().map(|s| s.as_os_str()).collect();
             let place = place_of(kind, &parts);
-            if name.to_str().is_some_and(is_backup_name) {
+            let path = dir.join(&name);
+            // Skipped only when it really is a backup archive: a file merely named like one is read.
+            if name.to_str().is_some_and(is_backup_name) && has_backup_magic(&path) {
                 out.backups_skipped += 1;
                 continue;
             }
-            let path = dir.join(&name);
             let count = out
                 .counts
                 .entry(place)

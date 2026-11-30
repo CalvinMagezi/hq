@@ -185,9 +185,57 @@ pub(crate) fn count_in(needle: &Needle, text: &str) -> u64 {
         .sum()
 }
 
+/// Occurrences of any spelling in `text`, as (whole word, inside a longer word). A boundary is a
+/// letter or digit (Unicode aware) touching the match on a side where the spelling itself ends in
+/// a letter or digit, so "Ann" is not whole in "annual".
+pub(crate) fn word_hits(needle: &Needle, text: &str) -> (u64, u64) {
+    let lower = text.to_ascii_lowercase();
+    needle.texts().fold((0, 0), |(w, i), s| {
+        let (sw, si) = spelling_hits(s, &lower);
+        (w + sw, i + si)
+    })
+}
+
+/// As [`word_hits`] for one spelling, in text already lower-cased (ASCII).
+pub(crate) fn spelling_hits(spelling: &str, lower: &str) -> (u64, u64) {
+    let (mut whole, mut inside) = (0, 0);
+    let first = spelling.chars().next().is_some_and(char::is_alphanumeric);
+    let last = spelling
+        .chars()
+        .next_back()
+        .is_some_and(char::is_alphanumeric);
+    for (at, m) in lower.match_indices(spelling) {
+        let before = lower[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
+        let after = lower[at + m.len()..]
+            .chars()
+            .next()
+            .is_some_and(char::is_alphanumeric);
+        if (first && before) || (last && after) {
+            inside += 1;
+        } else {
+            whole += 1;
+        }
+    }
+    (whole, inside)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_words_are_told_from_words_that_contain_the_name() {
+        let n = Needle::new("Ann").unwrap();
+        assert_eq!(
+            word_hits(&n, "Ann paid. annual, Hannah, (ANN), Anné"),
+            (2, 3)
+        );
+        let n = Needle::new("Zoë Müller").unwrap();
+        assert_eq!(word_hits(&n, "zoë müller, xzoë müllerx"), (1, 1));
+    }
 
     #[test]
     fn a_match_split_across_chunks_counts_once() {

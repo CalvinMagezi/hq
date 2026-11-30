@@ -1,0 +1,1 @@
+**Removing a customer now has a tested library path.** `hq-rights` can erase the customer records in the books and list every other place that still mentions the person (files, notes, chats, memories, tasks, reminders) so they can edit or delete those themselves. Nothing calls it yet, so no screen or command shows this.

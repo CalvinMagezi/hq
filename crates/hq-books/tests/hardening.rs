@@ -153,12 +153,77 @@ fn removal_works_through_hand_edits_and_indented_rows_and_cleans_both_temp_files
 }
 
 #[test]
-fn a_stale_temp_file_is_deleted_even_when_the_customer_is_unknown() {
+fn a_customer_id_that_never_existed_changes_nothing() {
     let (d, b) = books();
+    let c = b.add_customer("Example Customer").unwrap();
     std::fs::write(path(&d, ".customers.md.tmp"), "A Name").unwrap();
-    let gone = b.remove_customer(CustomerId(9)).unwrap();
-    assert_eq!((gone.rows, gone.customers), (0, 0));
-    assert!(!path(&d, ".customers.md.tmp").exists());
+    let ex = d.path().join(hq_books::EXCHANGE_REL);
+    std::fs::create_dir_all(&ex).unwrap();
+    std::fs::write(ex.join("a.snap.json"), "Example Customer").unwrap();
+    let ledger = std::fs::read(path(&d, "ledger.md")).unwrap();
+    let people = std::fs::read(path(&d, "customers.md")).unwrap();
+    for never in [CustomerId(c.0 + 1), CustomerId(9), CustomerId(0)] {
+        assert_eq!(b.remove_customer(never).unwrap(), Default::default());
+    }
+    assert_eq!(std::fs::read(path(&d, "ledger.md")).unwrap(), ledger);
+    assert_eq!(std::fs::read(path(&d, "customers.md")).unwrap(), people);
+    assert!(path(&d, ".customers.md.tmp").exists());
+    assert!(ex.join("a.snap.json").exists());
+}
+
+#[test]
+fn a_broken_counter_does_not_block_removing_a_listed_customer() {
+    let (d, b) = books();
+    let c = b.add_customer("Example Customer").unwrap();
+    edit(&d, "customers.md", |t| {
+        t.replace("books_next_customer:", "books_next_customer: x #")
+    });
+    assert_eq!(b.remove_customer(c).unwrap().customers, 1);
+    // Unlisted and no readable counter: refused, nothing changed.
+    assert!(b.remove_customer(CustomerId(7)).is_err());
+}
+
+#[test]
+fn a_customer_that_existed_and_is_gone_sweeps_the_exchange_again() {
+    let (d, b) = books();
+    let c = b.add_customer("Example Customer").unwrap();
+    b.remove_customer(c).unwrap();
+    let ex = d.path().join(hq_books::EXCHANGE_REL);
+    std::fs::create_dir_all(&ex).unwrap();
+    std::fs::write(ex.join("a.snap.json"), "x").unwrap();
+    assert_eq!(b.remove_customer(c).unwrap().exchange_files, 1);
+    assert!(!ex.join("a.snap.json").exists());
+}
+
+#[test]
+fn a_crash_between_steps_always_leaves_the_customer_to_prompt_a_rerun() {
+    use hq_books::RemovalStage::{Customers, Exchange, Ledger};
+    for (stage, snap_gone, rows_gone) in [
+        (Exchange, false, false),
+        (Ledger, true, false),
+        (Customers, true, true),
+    ] {
+        let (d, b) = books();
+        let c = b.add_customer("Example Customer").unwrap();
+        b.add_row(new_row(c, Kind::Agreed, 500, Status::Draft))
+            .unwrap();
+        let ex = d.path().join(hq_books::EXCHANGE_REL);
+        std::fs::create_dir_all(&ex).unwrap();
+        std::fs::write(ex.join("a.snap.json"), "Example Customer").unwrap();
+        assert!(b.remove_customer_failing_before(c, stage).is_err());
+        assert_eq!(!ex.join("a.snap.json").exists(), snap_gone, "{stage:?}");
+        assert_eq!(b.rows().unwrap().is_empty(), rows_gone, "{stage:?}");
+        assert!(
+            b.customers().unwrap().iter().any(|x| x.id == c),
+            "{stage:?}"
+        );
+        // A snapshot written after the crash is swept by the rerun.
+        std::fs::write(ex.join("b.snap.json"), "Example Customer").unwrap();
+        let done = b.remove_customer(c).unwrap();
+        assert_eq!(done.customers, 1);
+        assert!(b.customers().unwrap().is_empty() && b.rows().unwrap().is_empty());
+        assert!(!ex.join("b.snap.json").exists());
+    }
 }
 
 #[test]
@@ -414,4 +479,81 @@ fn a_removal_waits_for_work_done_under_the_write_lock() {
         removal.exchange_files, 1,
         "the file written under the lock was swept after it"
     );
+}
+
+#[test]
+fn a_lenient_lookup_survives_a_hand_edit_on_another_line() {
+    let (d, b) = books();
+    let one = b.add_customer("One Person").unwrap();
+    b.add_customer("Two Person").unwrap();
+    edit(&d, "customers.md", |t| t.replace("| c2 |", "| x2 |"));
+    assert!(b.customers().is_err(), "the strict read refuses");
+    let found = b.customer_lenient(one).unwrap().unwrap();
+    assert_eq!(found.name, "One Person");
+    assert!(b.customer_lenient(CustomerId(2)).unwrap().is_none());
+}
+
+#[test]
+fn a_lenient_lookup_refuses_a_line_whose_name_cannot_be_read() {
+    let (d, b) = books();
+    let one = b.add_customer("One Person").unwrap();
+    edit(&d, "customers.md", |t| {
+        t.replace("| c1 | One Person |", "| c1 | One Person | extra | cells |")
+    });
+    assert!(b.customer_lenient(one).is_err());
+}
+
+#[test]
+fn ledger_rows_of_a_hand_deleted_customer_line_are_still_removed() {
+    let (d, b) = books();
+    let c = b.add_customer("One Person").unwrap();
+    b.add_row(new_row(c, Kind::Agreed, 500, Status::Draft))
+        .unwrap();
+    edit(&d, "customers.md", |t| {
+        let t = t.replace("books_next_customer: 2", "books_next_customer: 1");
+        t.lines()
+            .filter(|l| !l.contains("One Person"))
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n"
+    });
+    let gone = b.remove_customer(c).unwrap();
+    assert_eq!(gone.rows, 1);
+    assert!(b.rows().unwrap().is_empty());
+}
+
+#[test]
+fn an_id_seen_only_inside_a_broken_ledger_line_does_not_count_as_existing() {
+    let (d, b) = books();
+    let c = b.add_customer("Example Customer").unwrap();
+    let p = path(&d, "ledger.md");
+    let note = std::fs::read_to_string(&p).unwrap();
+    // More cells than the header, with a stray "c9" outside the customer column.
+    let broken = format!("| r1 | draft | agreed | {c} | c9 | 2026-03-01 | m |  | ok |  | 1.00 |");
+    std::fs::write(
+        &p,
+        note.replacen("\n```\n", &format!("\n{broken}\n```\n"), 1),
+    )
+    .unwrap();
+    let ex = d.path().join(hq_books::EXCHANGE_REL);
+    std::fs::create_dir_all(&ex).unwrap();
+    std::fs::write(ex.join("a.snap.json"), "x").unwrap();
+    assert_eq!(
+        b.remove_customer(CustomerId(9)).unwrap(),
+        Default::default()
+    );
+    assert!(ex.join("a.snap.json").exists());
+    assert_eq!(b.ledger_lines_naming(CustomerId(9)).unwrap(), None);
+}
+
+#[test]
+fn ledger_rows_are_removed_even_when_the_customers_note_is_gone() {
+    let (d, b) = books();
+    let c = b.add_customer("Example Customer").unwrap();
+    b.add_row(new_row(c, Kind::Agreed, 500, Status::Draft))
+        .unwrap();
+    std::fs::remove_file(path(&d, "customers.md")).unwrap();
+    assert_eq!(b.ledger_lines_naming(c).unwrap(), Some(1));
+    assert_eq!(b.remove_customer(c).unwrap().rows, 1);
+    assert_eq!(b.ledger_lines_naming(c).unwrap(), None);
 }

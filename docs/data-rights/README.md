@@ -21,8 +21,9 @@ or failed, and the report counts each kind: a root that is missing or cannot be 
 that cannot be listed, an entry that cannot be examined (its name is still checked), a folder deeper
 than 64 levels, a pipe, socket or device, a file that cannot be read, a table that cannot be read, a
 database that is missing, linked or not a regular file, a database with a `-journal` or an
-unreplayed `-wal`, and a side file that appeared or vanished during the scan. Backup-named files are
-not counted against it: they are encrypted, so nothing can be found in them.
+unreplayed `-wal`, and a side file that appeared or vanished during the scan. A file is skipped as a backup only when its name is a scheduled backup's name and it starts
+with the backup archive header (`HQBACKUP`); those are counted apart and not counted against it,
+because they are encrypted and nothing can be found in them.
 
 A root inside another root is walked once, as itself, and left out of the outer walk. Memory does not
 grow with the number of files.
@@ -35,14 +36,15 @@ grow with the number of files.
 - Not found: nicknames, typos, other Unicode case, other Unicode normalization (a name typed with a
   composed accent against a decomposed one), a name split across lines, and UTF-16 inside database
   values.
-- No word boundary is checked: a short name also counts inside longer words.
+- The scan checks no word boundary: a short name also counts inside longer words. `locate` does
+  check word boundaries (Unicode aware) and counts hits inside longer words apart.
 - Binary files are searched as raw bytes only. A name inside a compressed or encrypted file (a
   workbook, a PDF, a backup) is not found.
 - Binary values in database columns are not read, and a table whose module is not built in is counted
   as unreadable.
 - Links inside a folder are never followed, so a file reached only through one is not counted.
-- Only files named exactly like a scheduled backup are skipped; a renamed or copied backup is read as
-  bytes and shows nothing.
+- A file is skipped as a backup only when both its name and its archive header match; a renamed or
+  copied backup is read as bytes and shows nothing.
 - A very large database value is copied a few times in memory while it is searched.
 
 ## Places
@@ -73,7 +75,7 @@ grow with the number of files.
 | `home_logs` | HQ home logs | counted | The logs folder under the HQ home folder, such as the web log. |
 | `home_run` | HQ home run state | counted | The run folder under the HQ home folder, such as the host session file. |
 | `home_other` | Anything else in the HQ home folder | counted | Configuration and other files in the HQ home folder. |
-| `backups` | Backups | not seen | Backup files are encrypted. A file named exactly like a scheduled backup is not opened by the scan; a renamed or copied backup is read as bytes and shows nothing. Older backups keep a copy until newer ones replace them. |
+| `backups` | Backups | not seen | Backup files are encrypted. A file with a scheduled backup's name and the backup archive header is not opened by the scan; a renamed or copied backup is read as bytes and shows nothing. Older backups keep a copy until newer ones replace them. |
 | `backup_keys` | Backup key files | not seen | A key file made from a backup phrase holds a derived key, not the words or any name. It cannot show a name and is not read for one. |
 | `update_snapshots` | Update snapshots | not seen | A copy of the database taken before an update or a restore lives outside the folders the scan is given. |
 | `suite_copies` | Suite cold storage and peer copies | not seen | Copies the Suite sends to a cold-storage folder or a peer are outside the folders the scan is given. |
@@ -122,3 +124,36 @@ copy that only a free page or an old WAL frame still holds is counted as a binar
 
 The `immutable=1` URI is built for Unix paths (raw bytes, percent-encoded). A Windows form is written
 and not run.
+
+## Erasing one customer
+
+`erase_subject(roots, id, typed_name)` removes only what HQ can remove exactly: the customer records
+in the books. Nothing calls it yet, so no screen or command shows it.
+
+**Removed:** the customer's line in `customers.md`, every ledger row naming the customer, the stale
+temporary copies of the two notes, and every file under `_data/books/exchange`. The customer must be
+listed and the typed name must match (trimmed, ASCII case-insensitive), or nothing changes. If the
+customer is already gone, a call only lists and reports.
+
+**Only listed:** everything else that mentions the person. `locate` returns, in memory only, the files
+(by path under a root), notes, chat threads, memories, tasks and reminders that hold the name as a
+whole word, so the person can edit or delete them. Database files, search indexes, embeddings, logs
+and run state are counted and never listed. HQ never rewrites, renames or deletes free text, notes,
+other database rows, files or logs. The list holds names in paths, so it is never written to disk.
+
+**Published workbooks:** erasing one customer removes every snapshot, so HQ forgets all published
+ledger workbooks, not only this customer's. Each must be deleted or published again by hand. The
+report counts the workbooks the snapshots named, and a count of 0 does not mean none exist.
+
+**Outcomes:**
+
+- `Remaining`: the customer records are gone (or already were) and everything HQ can open was looked
+  at. This is the normal result, not a failure, and it does not say the person is gone everywhere.
+- `Incomplete`: something could not be read or looked at (an unreadable book line, snapshot, folder or
+  table, no database root, or a failed second look).
+
+There is no "verified" outcome: HQ cannot prove a person is gone from compressed files, other letter
+case, renamed backups or the places in the table above that it does not see. Once the books have
+changed, a failed second look still gives a report; only a removal that itself fails part way is an
+error, and it is safe to run again. An id the books never issued is refused. Rows left behind a
+customer line someone deleted by hand are not removed: the result is `Incomplete`.

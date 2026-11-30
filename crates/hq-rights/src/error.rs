@@ -17,6 +17,14 @@ pub enum Error {
         crate::needle::MAX_NAME_BYTES
     )]
     NameTooLong,
+    #[error("no customer with that id is in the books")]
+    UnknownCustomer,
+    #[error("the typed name does not match the customer's name in the books")]
+    NameMismatch,
+    #[error("the customer notes could not be read; nothing was changed")]
+    BooksUnreadable,
+    #[error("removing the customer from the books failed part way; run it again")]
+    BooksFailed,
     #[error("the database could not be opened read only (sqlite code {0})")]
     Database(i32),
 }

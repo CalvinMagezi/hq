@@ -36,8 +36,13 @@ is, with one difference: this ledger holds customer names.
   plain text). `remove_customer` deletes every file in it and counts them in `Removal::exchange_files`;
   `EXCHANGE_REL` is the one name of the folder. `with_write_lock` lets a caller (the exchange publish)
   hold the books write lock around its own work, so a removal cannot interleave. Not reentrant.
-- **Removal is lenient.** `remove_customer` reads columns by header and never parses or validates
-  rows, so a hand edit elsewhere cannot block a data-rights request.
+- **Removal order is the crash plan.** `remove_customer` sweeps the snapshots first, then the ledger
+  rows, then the customer line, so a crash leaves the customer to prompt a rerun. An id that never
+  existed (not below the id counter, not in the notes) changes nothing, snapshots and temp files
+  included. `remove_customer_failing_before` is the test hook for a crash between steps.
+- **Removal is lenient.** `remove_customer` and `customer_lenient` read columns by header (`id`, `name`,
+  and the ledger's `customer`) and never parse or validate other rows, so a hand edit elsewhere cannot
+  block a data-rights request. An id counts as having existed when its line, a ledger row or the counter says so.
 - **Owner edits survive.** A note that exists is edited line by line (`note.rs`); confirming and editing a draft
   change only the cells that differ. Mixed line endings are normalised to the first style. A line counts
   as a row exactly as the Suite counts it (trimmed first). Text, `source` included, goes through

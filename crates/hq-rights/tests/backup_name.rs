@@ -51,3 +51,32 @@ fn the_copy_agrees_with_hq_backup() {
     }
     assert!(accepted > 100, "only {accepted} names were accepted");
 }
+
+#[test]
+fn the_magic_is_what_a_real_backup_starts_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(vault.join("_data")).unwrap();
+    std::fs::write(vault.join("note.md"), "x").unwrap();
+    let db = vault.join("_data/vault.db");
+    drop(hq_db::Database::open(&db).unwrap());
+    let out = dir.path().join("out.hqbak");
+    let secret = hq_backup::Secret::passphrase("correct horse battery staple").unwrap();
+    hq_backup::create(&hq_backup::BackupOptions {
+        vault: &vault,
+        db: &db,
+        config_file: None,
+        out: &out,
+        secret: &secret,
+        hq_version: "test",
+        cost: hq_backup::Argon2Cost {
+            memory_kib: 64,
+            passes: 1,
+            lanes: 1,
+        },
+        verify: false,
+    })
+    .unwrap();
+    let head = std::fs::read(&out).unwrap();
+    assert_eq!(&head[..8], &hq_rights::BACKUP_MAGIC_FOR_TESTS);
+}

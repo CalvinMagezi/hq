@@ -18,82 +18,72 @@ This workstream depends on B. Every PR below branches from `feat/hq-books` until
 A person who keeps their books in HQ can do three things:
 
 1. Take everything out, as plain files and as one spreadsheet.
-2. Delete one subject (one customer) from the ledger, the originals, the search index, the database and the logs.
+2. Delete one subject (one customer): HQ removes the customer records from the books and lists every other place that mentions them, so the person can edit or delete those themselves.
 3. Delete everything.
 
 Before each action they see what it reaches and what it does not. The screen says plainly that older backups keep a copy. A one-line notice the owner can send to their customers is provided. A page lists every place a copy can be.
 
 ## 2. The shape, in one paragraph
 
-A new library crate, `crates/hq-rights`, holds four things:
+A new library crate, `crates/hq-rights`, holds these things:
 
 - the inventory of places (`PLACES`)
 - a read-only `scan`, which counts where a name appears
-- `erase_subject` and `erase_everything`
-- `export_all`
+- a read-only `locate`, which lists what the person can open, edit or delete
+- `erase_subject`, which removes the customer records only (built)
+- `erase_everything` and `export_all` (planned, not built)
 
-The CLI and owner-only web routes call it.
+The CLI and owner-only web routes will call it. Nothing calls it yet.
 
-Erasure never runs while HQ has the data open. The owner's request is written to `~/.hq/run/erase-request.json`. It holds a customer id or "everything", never a name. HQ then restarts, and `hq start` carries out the request before it opens the database (`hq-cli/src/commands/start/mod.rs:27`). So no live session, relay or log writer can copy the name back.
+**Owner decision.** HQ erases only what it can erase exactly: the customer records in `hq-books`. It never rewrites, renames or deletes free text, notes, database rows outside the books, files or logs. Everything else that mentions the person is listed, and the person acts on that list.
 
-Erasing a subject means three things:
+Erasing a subject means:
 
-1. `Books::remove_customer` removes the customer exactly (B:`crates/hq-books/src/store.rs:330`).
-2. Every other occurrence of the customer's name, in any case, is replaced with `[removed]`:
-   - every TEXT column of every table in `vault.db`, found from the schema at run time rather than from a hand list
-   - every text file under the vault, `~/.hq`, and HQ's log folders
-   - every file or folder name
-3. The derived rows are dropped, the FTS indexes are optimised, the WAL is truncated and the database is `VACUUM`ed. This leaves no bytes behind.
+1. The customer must be in the books and the typed name must match. `Books::remove_customer` then removes the exchange snapshots first (every customer's: each holds the whole ledger), then the ledger rows, then the customer line, so a crash always leaves the customer there to prompt a rerun.
+2. `locate` lists, in memory only, the files, notes, chat threads, memories, tasks and reminders that hold the name as a whole word. Database files, indexes, embeddings, logs and run state are only counted.
+3. Published workbooks are counted, never deleted. Because the sweep forgets all snapshots, every published ledger workbook must be deleted or published again by hand, and a count of 0 does not mean none exist.
+
+`erase_subject` ends `Remaining` (the normal result: the records are gone and everything HQ can open was looked at) or `Incomplete`. There is no "verified clean" outcome, because HQ cannot prove a person is gone everywhere.
+
+"Delete everything" stays planned. It would run before HQ opens the database, from a request file in `~/.hq/run/` that holds the word "everything", never a name, so no live session, relay or log writer can copy data back (`hq-cli/src/commands/start/mod.rs:27`).
 
 Nothing in this design is reachable from a tool, the MCP gateway, chat, or Lite.
 
 ## 3. Done when (each line is a named test)
 
-### PR 1: hq-rights core, delete one subject, places
+### PR 1: hq-rights core, erase the customer records, locate, places (built)
 
 | Test | File | Proves |
 |---|---|---|
-| `erasing_a_subject_leaves_no_trace_anywhere` | `crates/hq-rights/tests/no_trace.rs` | **The CI gate.** See section 3.1 below. |
-| `the_fixture_holds_the_name_before_erasure` | same | The control. The same byte search finds the name in `vault.db`, the WAL, every seeded file and every seeded log before the erase. Without this, the gate could pass on an empty fixture. |
-| `a_table_added_later_is_reached_without_listing_it` | `crates/hq-rights/tests/db_pass.rs` | `CREATE TABLE later_feature(x TEXT, y TEXT)` holding the name is redacted, because the pass reads `sqlite_master` and `pragma_table_info` at run time. |
-| `append_only_verdicts_are_redacted_and_stay_append_only` | same | A `task_verdicts` row holding the name is redacted. Afterwards `UPDATE task_verdicts` still aborts with `verdicts are append-only` (trigger at `hq-db/sql/095_task_verification.sql:44`). |
-| `fts_tokens_are_gone_after_optimize` | same | `SELECT count(*) FROM chat_fts WHERE chat_fts MATCH 'zyxqv'` returns 0 for `chat_fts`, `fold_fts`, `memories_fts` and `notes_fts`. A raw byte search of the database file also finds nothing. |
-| `other_customers_and_notes_are_untouched` | `crates/hq-rights/tests/no_trace.rs` | A second customer, their rows, an unrelated note, and its search hit survive byte for byte. `PRAGMA integrity_check` returns `ok`. |
-| `case_and_json_spellings_are_reached` | `crates/hq-rights/tests/text_pass.rs` | `ZYXQV plumtree`, `Zyxqv Plumtree` and the JSON-escaped form inside a `meta` JSON column are all redacted. A different spelling (`Zyxq Plumtree`) is left alone, and the report says only the exact spelling is reached. |
-| `a_file_named_after_the_subject_is_renamed` | same | `Notebooks/clients/Zyxqv Plumtree.md` becomes `Notebooks/clients/removed.md`. A clash gets `removed-2.md`. A folder is renamed the same way. Index rows for the old path are removed (`hq-db/src/search/reconcile.rs:270`) and the new path is reconciled (`reconcile.rs:373`). |
-| `a_binary_file_holding_the_name_is_reported_not_changed` | same | A non-UTF-8 file containing the name bytes is left as it is. Its count shows up in `ErasureReport::binary_files_with_name`, and the screen lists it under "not reached". |
-| `backups_are_left_and_named` | `crates/hq-rights/tests/no_trace.rs` | A file named like a backup (`hq_backup::retention::is_backup_name`, `hq-backup/src/retention.rs:42`), with the name inside, is byte-identical afterwards. `ErasureReport::not_reached` contains `Place::Backups`. |
-| `scan_changes_nothing` | `crates/hq-rights/tests/scan.rs` | The sha256 of every file under the fixture, the database included, is the same before and after `scan`. |
-| `the_request_file_carries_no_name` | `crates/hq-rights/src/request.rs` (unit) | The serialised `EraseRequest` contains only `c<id>`, a kind, a nonce and a time. |
-| `reports_and_errors_carry_no_name` | `crates/hq-rights/src/report.rs` (unit) | `Debug`, `Display` and `serde_json` of `ScanReport`, `ErasureReport` and `rights::Error` never contain the name. They hold counts, `Place` keys and ids only. |
-| `a_rerun_after_a_crash_finishes_the_job` | `crates/hq-rights/tests/no_trace.rs` | Run the DB pass, skip the file pass (simulated crash), then run `carry_out_pending` again. The end state equals one clean run. The request file is deleted only after the final scan finds zero text hits. |
-| `the_name_is_read_from_the_books_not_the_request` | `crates/hq-rights/tests/no_trace.rs` | A request for an unknown `c<id>` erases nothing and reports `UnknownCustomer`. |
-| `manifest_has_no_path_to_a_model_or_the_network` | `crates/hq-rights/tests/boundary.rs` | The same check as `hq-finance/tests/boundary.rs`. It forbids `hq-llm`, `hq-memory`, `hq-agent`, `hq-tools`, `hq-mcp`, `hq-web`, `hq-relay`, `hq-bridge`, `reqwest`, `hyper`, `ureq` and `async-openai`. |
-| `no_model_facing_crate_depends_on_hq_rights` | same | `hq-tools`, `hq-tools-*`, `hq-agent`, `hq-mcp`, `hq-relay` and `hq-memory` do not list `hq-rights` in their `Cargo.toml`. The test reads `../*/Cargo.toml`. |
-| `cli_erase_refuses_without_a_terminal` | `crates/hq-cli/src/commands/books.rs` (unit) | `confirm(phrase, reader, is_tty=false)` returns `Err`. So does a call with `HQ_SESSION_ID` set (`hq-tools/src/harness_session/origin.rs:31`, set for harness panes at `hq-host/src/env.rs:75`). A wrong phrase also returns `Err`. |
-| `every_place_has_words` | `crates/hq-rights/tests/places.rs` | Every `Place` key has `data_place_<key>_title` and `data_place_<key>_reach` in `apps/strings/en.yaml`. Every row of `docs/data-rights/README.md` names a `Place` key. The test reads both files. |
+| `a_clean_erase_is_remaining_and_leaves_the_other_customer` | `crates/hq-rights/tests/erase.rs` | The customer line is gone, another customer is untouched, and the outcome is `Remaining`, not a failure. |
+| `a_wrong_typed_name_or_id_changes_nothing` | same | A mismatched name is refused and the tree hash is the same before and after. An id that never existed is refused. |
+| `a_hand_edit_on_another_customer_line_does_not_block_the_erase` | same | The precondition reads the `id` and `name` columns of the one line only. |
+| `a_customer_line_whose_name_cannot_be_read_is_refused_untouched` | same | An unreadable own name refuses, nothing changed. |
+| `no_database_root_ends_incomplete` | same | Without a database root the outcome is `Incomplete`. |
+| `a_note_that_mentions_the_person_is_listed_and_never_touched` | same | A note is listed by relative path and its bytes are unchanged. |
+| `whole_words_are_listed_and_longer_words_are_counted_apart` | same | "Ann" lists "Ann paid" and only counts "annual". |
+| `database_things_are_listed_by_what_the_person_can_open` | same | A chat thread is listed by id, an unmapped table is counted as not editable. |
+| `a_database_hit_is_one_item_and_never_the_database_file` | same | The database file is never listed as an editable item. |
+| `logs_are_counted_and_never_listed` | same | Logs are counted as not editable. |
+| `a_cut_list_says_so_and_is_never_complete` | same | The list stops at `MAX_ITEMS`, says so, and hits past the cut are still counted. |
+| `locate_is_read_only_and_its_debug_shows_no_name` | same | Hashes and mtimes are unchanged, and `Debug` shows counts only. |
+| `a_published_workbook_is_counted_never_deleted_and_is_remaining` | same | The workbook file survives, the snapshot is swept, the count is 1. |
+| `a_real_backup_is_remaining_and_a_lookalike_is_read` | same | A file with the backup magic is counted and not opened. A lookalike is read. |
+| `an_unreadable_book_line_is_incomplete` | same | A shifted line naming the id is left and makes the outcome `Incomplete`. |
+| `a_customer_already_gone_is_read_only` | same | A second call lists and reports and changes nothing. |
+| `links_met_in_a_root_are_counted_not_followed` | same | Links are counted in `Located` and never followed. |
+| `a_crash_between_steps_always_leaves_the_customer_to_prompt_a_rerun` | `crates/hq-books/tests/hardening.rs` | A failure before each of the three removal steps leaves the customer listed. |
+| `ledger_rows_of_a_hand_deleted_customer_line_are_still_removed` | same | A ledger row naming the id counts as the id having existed. |
+| `scan_changes_nothing` | `crates/hq-rights/tests/scan.rs` | The hash of every file under the fixture, the database included, is the same before and after `scan`. |
+| `reports_and_errors_carry_no_name` | same | `Debug` and `serde_json` of `ScanReport` never contain the name. |
+| `manifest_has_no_path_to_a_model_or_the_network` | `crates/hq-rights/tests/boundary.rs` | The same check as `hq-finance/tests/boundary.rs`. |
+| `every_place_has_words` | `crates/hq-rights/tests/places.rs` | Every `Place` key has words in `apps/strings/en.yaml` and a row in `docs/data-rights/README.md` (planned with the screens). |
 
-#### 3.1 How the CI gate works (`erasing_a_subject_leaves_no_trace_anywhere`)
+Planned with the CLI and the "delete everything" request: `the_request_file_carries_no_name`, `cli_erase_refuses_without_a_terminal` (`confirm(phrase, reader, is_tty=false)` returns `Err`, as does a call with `HQ_SESSION_ID` set, `hq-tools/src/harness_session/origin.rs:31`), and `no_model_facing_crate_depends_on_hq_rights`.
 
-**Fixture.** A temp folder holds `vault/`, `hqhome/` and `logs/`. The subject is `Zyxqv Plumtree`. The name is seeded into:
+#### 3.1 What the tests never do
 
-- the books
-- a chat thread title and message, so `chat_fts` gets a copy
-- a thread fold, plus its embedding
-- a memory, so `memories_fts` and `memory_embeddings` get copies
-- `consolidations`, `entity_nodes` and `value_items`
-- a task, a task comment and a `task_verdicts` row
-- `owner_approvals.args`, `tool_usage.error_msg`, `background_turns.prompt`, `subagent_runs.output_full` and `harness_sessions.goal`
-- `note_prev.text` and `vault_cache.content`
-- a note under `Notebooks/` that is indexed by reconcile, with the name in its path and body
-- `_threads/web.jsonl`, `_trash/<day>/x.md`, `_system/MEMORY.md`, `_graph/zyxqv-plumtree.md`, `_data/spill/s/x.txt` and `_data/books/.ledger.md.tmp`
-- `logs/hq-agent.log` and `hqhome/logs/web.log`
-
-**Action.** Write a request, then call `carry_out_pending`.
-
-**Check.** Read the bytes of every file under the temp folder, `vault.db`, `-wal` and `-shm` included. Every file and folder name is checked too. None may contain `zyxqv` in any ASCII case.
-
-The only exemption is a backup file. `backups_are_left_and_named` asserts it is untouched and reported.
+Every test passes its roots through the guard in `tests/common.rs`: each root must exist inside the system temporary folder (canonicalized, and not a link), or the test panics before any call.
 
 ### PR 2: export
 
@@ -137,46 +127,26 @@ The only exemption is a backup file. `backups_are_left_and_named` asserts it is 
 
 Reach codes:
 
-- **E**: erased by `erase_subject`
-- **X**: erased only by `erase_everything`
+- **C**: removed by `erase_subject` (the customer records in the books only)
+- **L**: listed by `locate` as something the person can open, edit or delete; HQ changes nothing
+- **K**: counted by `locate` and `scan` but never listed (nobody can edit it by hand)
+- **X**: removed only by `erase_everything` (planned)
 - **N**: not reached, and the screen says so
 
 ### 4.1 SQLite (`vault.db`, `config.db_path()`)
 
-The DB pass reaches every TEXT column of every ordinary table and every FTS5 table. The tables below are where a name is known to land today, from the migrations.
+The table pass reads every stored column of every table from the schema at run time, so a table added later is reached without a list. A hit in a table below is listed under the thing the person can open (`locate_db.rs`, mapped from the code that deletes each kind of thing). A hit in any other table is **K**. The database file and its side files are **K** too, never listed as a file.
 
-| Store | Created | Text that can hold a name | Reach and how |
-|---|---|---|---|
-| `chat_threads` | `hq-db/sql/013_chat_threads.sql:1` | `title`, `last_message_preview` | E, redact |
-| `chat_messages` | `013:13`, `meta` in 060 | `content`, `meta` JSON | E, redact. The trigger at `116_chat_search.sql:22` updates `chat_fts`. |
-| `chat_fts`, `fold_fts` (FTS5, own content) | `116_chat_search.sql:6`, `:31` | `content`, `summary` | E, via triggers, then `INSERT INTO x(x) VALUES('optimize')` |
-| `thread_folds` + `thread_fold_embeddings` | `115_thread_folds.sql:6`, `116:50` | `summary`, vector | E. Matching folds are deleted (embeddings cascade). The fold is rebuilt from redacted messages later. |
-| `memories` | `001_initial.sql:102` (+003, 058, 154, 162, 163) | `content`, `raw_text`, `summary`, `entities`, `topics`, `delta_summary` | E. Matching rows are deleted. `memories_fts` follows by trigger (`154_memory_index.sql:44-53`), and `memory_embeddings` cascades (`161_memory_embeddings.sql:6`). |
-| `consolidations` | `001:113` | `insight` | E, matching rows deleted |
-| `entity_nodes`, `entity_edges` | `058_memory_schema.sql:10`, `:20` | `canonical`, `display_name`, `relationship` | E. Matching nodes and their edges are deleted. |
-| `memory_tombstones` | `160_memory_tombstones.sql:4` | hash only | not touched (holds no text) |
-| `notes_fts` (FTS5, own content), `notes_fts_rows` | `001:2`, `151_notes_fts_rows.sql:8` | `path`, `title`, `content`, `tags` | E. Files changed by the file pass are re-reconciled (`reconcile.rs:373`) or removed (`reconcile.rs:270`). The generic pass is a backstop. Then optimise. |
-| `embeddings`, `sync_state`, `vault_cache` | `001:11`, `001:19`, `010_vault_cache.sql:2` (+019) | vector, `path`, `content` | E. Rows for changed paths are deleted (`reconcile.rs:260-262`). The embedding worker rebuilds them from redacted text. |
-| `note_prev` | `133:16` | full earlier note text | E, matching rows deleted |
-| `note_provenance`, `note_review_events` | `092_note_provenance.sql:5`, `:36` | `path`, `review_reason`, `reason` | E, redact |
-| `owner_approvals` | `113_owner_approvals.sql:4` | `args` (tool-call JSON) | E, redact |
-| `hq_asks` | `069_hq_asks.sql:5` | `answer`, `error` | E, redact |
-| `offer_schedule`, `offer_log`, `offer_later` | `121:2`, `128:7`, `128:41` | `line`, `reply`, `offer` | E, redact |
-| `value_items` (inbox) | `025_value_items.sql:1` | `title`, `body`, `link` | E, redact |
-| `dialog_alerts`, `owner_decisions` | `102:3`, `145:2` | `question`, `options`, `answer`, `chosen` | E, redact |
-| `reminders` | `156_reminders.sql:4` | `title`, `note` | E, redact |
-| `background_turns` | `034_background_turns.sql:4` | `prompt`, `result_text`, `blocked_detail` | E, redact |
-| `subagent_runs`, `subagent_events` | `067_subagent_runs.sql:5`, `:42` | `goal`, `output_full`, `output_preview`, `error`, `next_action`, `blocker_reason`, `last_error` | E, redact |
-| `harness_sessions`, `harness_session_events` | `031:3`, `064:8` | `label`, `goal`, `done_criteria`, `last_snapshot`, `detail` | E, redact |
-| `tasks`, `task_comments`, `task_checkpoints`, `task_audit` | `044_tasks.sql:24`, `:46`, `084:13`, `084:26` | `title`, `description`, `body`, `summary`, `next_step` | E, redact |
-| `task_verdicts` (append-only) | `095_task_verification.sql:7`, triggers `:44`, `:49` | `observations`, `criteria`, `reasons` | E, redact. In one transaction: drop `task_verdicts_no_update`, update, recreate it from the same SQL text. Covered by its own test. |
-| `tool_usage` | `015_tool_usage.sql:1` | `error_msg` | E, redact |
-| `vault_health_runs`, `vault_repairs` | `153:8`, `158:7` | `report`, `fixes` JSON | E, redact |
-| `link_captures`, `sandbox_grants`, `thread_seen_urls` | `117:2`, `148:5`, `140:3` | `url`, `reason`, `helper_reason`, `decision_note` | E, redact |
-| `task_outcomes`, `usage_daily` (usage ledger) | `012_task_outcomes.sql:5`, `078:19` | `task_hint` only | E, redact (no prompt text is stored there) |
-| Free pages and WAL frames | `hq-db/src/pool.rs:15-22` (`auto_vacuum=INCREMENTAL`, no `secure_delete`), WAL at `:111` | old page images | E. The erase connection sets `PRAGMA secure_delete=ON`, then runs `PRAGMA wal_checkpoint(TRUNCATE)`, a full `VACUUM`, and `wal_checkpoint(TRUNCATE)` again. Today only `incremental_vacuum(2000)` runs (`hq-cli/src/commands/start/daemon/tasks_slow/cleanup.rs:151`), so this step is required. |
-| `~/.hq/search_state.db` | `hq-tools-web/src/web/state.rs:24` | key-value state. The header says no queries are stored. | Byte-scanned. A hit is reported as binary. X deletes it. |
-| `V/_embeddings/*.db` | created at `hq-cli/src/commands/install.rs:19` (no writer found) | unknown | Byte-scanned and reported. X. |
+| Tables | Thing the person opens | Reach |
+|---|---|---|
+| `chat_threads`, `chat_messages`, `thread_folds` | chat thread, by thread id (no code deletes a thread yet; messages and folds go with it) | L |
+| `tasks`, `task_comments`, `task_events`, `task_checkpoints` | task, by display id (`tasks/archive.rs::purge_task` removes them together) | L |
+| `memories` | memory, by number (`hq-memory/src/forget.rs`) | L |
+| `reminders` | reminder, by id (`reminders.rs::cancel`) | L |
+| `vault_cache`, `note_prev`, `note_provenance`, `link_captures` | note, by vault path | L |
+| Every other table: embeddings, search indexes, verdicts, approvals, runs, usage rows, counters and the like | nothing a person can edit | K |
+| Free pages and WAL frames | old page images; HQ never vacuums or rewrites the database here | N |
+| `~/.hq/search_state.db`, `V/_embeddings/*.db` | binary files, read as bytes | K |
 
 ### 4.2 Files
 
@@ -184,23 +154,23 @@ The DB pass reaches every TEXT column of every ordinary table and every FTS5 tab
 
 | Place | Writer | Reach |
 |---|---|---|
-| `V/_data/books/customers.md`, `ledger.md`, stale temp files | B:`crates/hq-books/src/store.rs:20-21` | E. `remove_customer` runs first, then the text pass covers prose the owner typed into the notes. |
-| Originals: `V/_data/books/originals/c<id>/` | no writer yet (see Open question 1) | E, removed as a folder |
-| `V/Notebooks/**` (owner notes, insight notes `Notebooks/Memories/*`) | `hq-memory/src/consolidator.rs:578` | E, redact and rename, then reconcile |
-| `V/_threads/*.jsonl`, including `_threads/active` and `_threads/archived` (never trimmed) | `hq-agent/src/threads.rs:37`, trim at `:153` | E |
-| `V/_system/MEMORY.md`, `USER.md`, `notif-gate-log.jsonl`, `decision-shadow/*.jsonl`, `pending-emails.json` | `consolidator.rs:227`, `hq-daemon/src/user_model.rs:28`, `hq-daemon/src/notif_gate.rs:126`, `hq-llm/src/decision.rs:397`, `hq-daemon/src/email_triage.rs:17` | E |
-| `V/_graph/*.md`, `V/_graph/_archive/*.md` (never pruned) | `hq-memory/src/concept_pages.rs:162` | E, redact and rename |
-| `V/_archive/memories/*.jsonl`, `V/_archive/originals/**` | `hq-tools/src/vault/import.rs:949` | E (text files only) |
-| `V/_trash/**` (30-day day folders) | `hq-vault/src/reorg.rs:256`, purge at `:589` | E |
-| `V/_data/spill/**` (full tool outputs, 7 days) | `hq-tools/src/spill.rs:53` | E |
-| `V/_mailboxes/**`, `V/_events/**` | `hq-core/src/mailbox.rs:44`, `hq-daemon/src/agent_worker.rs:160` | E |
-| `V/Exports/**`, `V/_system/outputs/**` | `hq-tools/src/convert.rs:384`, `hq-tools/src/deliver.rs:178`, `hq-tools-web/src/imagegen.rs:169` | E for text. Images and PDFs are N (binary, reported). |
-| `V/_media/**` (chat uploads and relay media) | `hq-web/src/chat_uploads.rs:87`, `hq-relay/src/discord/media.rs:47`, `hq-relay/src/telegram/media.rs:122` | E for text files and names. Pictures and PDFs are N (binary, reported by count). |
-| `V/_data/suite/**`, `V/_media/cas/**` | `suite/hq-suite-store/src/paths.rs:7` | E for text. Binary is N. |
-| Service logs `~/Library/Logs/hq-agent.log`, `hq-agent.error.log`, `hq-host.log`, `hq-bridge.log` (Linux: the `agent-hq-*` units' log folder) | `hq-cli/src/commands/service.rs:179-189`, `host_install.rs:183`, `bridge_setup.rs:138`. No rotation. Raw WS text is logged at `hq-web/src/ws/mod.rs:144`. | E, rewritten in place. Truncate and write, so launchd's `O_APPEND` descriptor keeps working. |
-| `~/.hq/logs/web.log` | `hq-cli/src/commands/web.rs:925` | E, in place |
-| `~/.hq/run/host/session.json` | `hq-host/src/state.rs:112` | E |
-| Desktop `logs/host.log` | `hq-desktop/src/desktop.rs:22` | E, when the path resolves (Open question 4) |
+| `V/_data/books/customers.md`, `ledger.md`, stale temp files | B:`crates/hq-books/src/store.rs:20-21` | C. `remove_customer` removes the customer's rows and line, the stale temp files and every exchange snapshot. Prose the owner typed into these notes is L. |
+| Originals: `V/_data/books/originals/c<id>/` | no writer yet (see Open question 1) | L (not removed) |
+| `V/Notebooks/**` (owner notes, insight notes `Notebooks/Memories/*`) | `hq-memory/src/consolidator.rs:578` | L |
+| `V/_threads/*.jsonl`, including `_threads/active` and `_threads/archived` (never trimmed) | `hq-agent/src/threads.rs:37`, trim at `:153` | L |
+| `V/_system/MEMORY.md`, `USER.md`, `notif-gate-log.jsonl`, `decision-shadow/*.jsonl`, `pending-emails.json` | `consolidator.rs:227`, `hq-daemon/src/user_model.rs:28`, `hq-daemon/src/notif_gate.rs:126`, `hq-llm/src/decision.rs:397`, `hq-daemon/src/email_triage.rs:17` | L |
+| `V/_graph/*.md`, `V/_graph/_archive/*.md` (never pruned) | `hq-memory/src/concept_pages.rs:162` | L |
+| `V/_archive/memories/*.jsonl`, `V/_archive/originals/**` | `hq-tools/src/vault/import.rs:949` | L |
+| `V/_trash/**` (30-day day folders) | `hq-vault/src/reorg.rs:256`, purge at `:589` | L |
+| `V/_data/spill/**` (full tool outputs, 7 days) | `hq-tools/src/spill.rs:53` | L |
+| `V/_mailboxes/**`, `V/_events/**` | `hq-core/src/mailbox.rs:44`, `hq-daemon/src/agent_worker.rs:160` | L |
+| `V/Exports/**`, `V/_system/outputs/**` | `hq-tools/src/convert.rs:384`, `hq-tools/src/deliver.rs:178`, `hq-tools-web/src/imagegen.rs:169` | L for text and names. Images and PDFs are N (compressed, not read). |
+| `V/_media/**` (chat uploads and relay media) | `hq-web/src/chat_uploads.rs:87`, `hq-relay/src/discord/media.rs:47`, `hq-relay/src/telegram/media.rs:122` | L for text files and names. Pictures and PDFs are N. |
+| `V/_data/suite/**`, `V/_media/cas/**` | `suite/hq-suite-store/src/paths.rs:7` | L for text. Binary is N. |
+| Service logs `~/Library/Logs/hq-agent.log`, `hq-agent.error.log`, `hq-host.log`, `hq-bridge.log` (Linux: the `agent-hq-*` units' log folder) | `hq-cli/src/commands/service.rs:179-189`, `host_install.rs:183`, `bridge_setup.rs:138`. No rotation. Raw WS text is logged at `hq-web/src/ws/mod.rs:144`. | K: counted, never listed, never rewritten. |
+| `~/.hq/logs/web.log` | `hq-cli/src/commands/web.rs:925` | K |
+| `~/.hq/run/host/session.json` | `hq-host/src/state.rs:112` | L |
+| Desktop `logs/host.log` | `hq-desktop/src/desktop.rs:22` | K, when the path resolves (Open question 4) |
 | Backups `backup.dir/hq-backup-*.hqbak` | `hq-backup/src/archive.rs`, kept newest `keep` (`retention.rs:77`, default 7, `hq-core/src/config/backup.rs:38`) | **N**: "Older backups keep a copy until they are replaced." |
 | Update snapshots `…/update-snapshots/vault-*.db`, `<db>.pre-restore` | `hq-update/src/engine.rs:763`, `hq-update/src/dbops.rs:43` | N, said on the screen |
 | Suite cold-storage sink and peer copies | `suite/hq-suite-sinks/src/lib.rs`, `hq-suite-adapter/src/peer.rs:3` | N |
@@ -247,13 +217,13 @@ Web sign-in tokens live in the database, so the owner signs in again afterwards.
 - `src/places.rs`: `pub enum Place` (one variant per row of section 4) and `pub const PLACES: &[PlaceInfo]`.
 - `src/roots.rs`: `Roots`. The library never reads environment variables or `$HOME`; callers build `Roots`.
 - `src/needle.rs`: case-insensitive matching, built from `regex::escape`, with `(?i)` and the JSON-escaped variant.
-- `src/db_pass.rs`: schema walk, redact, delete derived rows, trigger handling, optimise, vacuum.
-- `src/file_pass.rs`: walk, UTF-8 check, size cap, in-place versus atomic rewrite, rename, backup skip.
-- `src/scan.rs`, `src/erase.rs`, `src/request.rs`, `src/report.rs`, `src/error.rs`.
+- `src/db.rs`, `src/files.rs`: the read-only schema walk and file walk (backup skip by archive header plus name).
+- `src/locate.rs`, `src/locate_db.rs`: the list a person can act on.
+- `src/erase.rs`: `erase_subject`. `src/report.rs`, `src/error.rs`. `src/request.rs` is planned with "delete everything".
 - `src/export.rs` (PR 2) and `src/everything.rs` (PR 3).
-- `tests/no_trace.rs`, `db_pass.rs`, `text_pass.rs`, `scan.rs`, `places.rs`, `boundary.rs`, `export.rs`, `everything.rs`, plus `tests/common/mod.rs` to build the fixture with real migrations through `Database::open`.
+- `tests/erase.rs`, `db_pass.rs`, `scan.rs`, `places.rs`, `boundary.rs`, plus `tests/common.rs` to build the fixture with real migrations through `Database::open`; `export.rs` and `everything.rs` are planned.
 - `CLAUDE.md`, which states these rules:
-  - never log or return text
+  - never log or return text; the `Located` list stays in memory
   - the DB pass is schema-driven
   - a new place means a new `Place` variant, a docs row and a string
   - only the owner's routes and an interactive CLI call this crate
@@ -270,14 +240,14 @@ Web sign-in tokens live in the database, so the owner signs in again afterwards.
 - `src/dispatch.rs:88-89`: add `Commands::Books { .. } | Commands::Data { .. }` to the same no-network group as `Finance`. Add the dispatch lines next to `:277`.
 - `src/commands/mod.rs:99`: `pub mod books; pub mod data;`.
 - `src/commands/books.rs` (new):
-  - `forget <cN>`: runs `scan` and prints counts per place. Asks for the customer's name to be typed on the terminal. Writes the request. Restarts HQ through the same path as `hq restart`, or carries out the request directly if HQ is not running.
+  - `forget <cN>` (planned): runs `locate`, shows the list, asks for the customer's name to be typed on the terminal, then calls `erase_subject` with HQ stopped.
 - `src/commands/data.rs` (new):
   - `export <dir>`
   - `erase-everything`, which asks for `ERASE_EVERYTHING_PHRASE`
   - `places`, which prints the table
 
   There is no `--yes` flag. `fn confirm(expected: &str, input: &mut dyn BufRead, is_tty: bool) -> anyhow::Result<()>` refuses when `!is_tty` or when `HQ_SESSION_ID` is set.
-- `src/commands/start/mod.rs:23-27`: before `Database::open`, call `hq_rights::carry_out_pending(&roots_from(config))?`. When no request file exists, this is one `stat` and nothing else, so stock HQ is unchanged.
+- `src/commands/start/mod.rs:23-27` (planned, with "delete everything"): before `Database::open`, call `hq_rights::carry_out_pending(&roots_from(config))?`. When no request file exists, this is one `stat` and nothing else, so stock HQ is unchanged.
 
 **Web (`crates/hq-web`)** (PR 4)
 
@@ -327,71 +297,38 @@ Web sign-in tokens live in the database, so the owner signs in again afterwards.
 
 ```rust
 pub struct Roots {
-    pub vault: PathBuf,            // config.vault_path
-    pub db: PathBuf,               // config.db_path()
-    pub hq_home: PathBuf,          // HqConfig::hq_dir(), hq-core/src/config/mod.rs:919
-    pub log_files: Vec<PathBuf>,   // service + host + bridge + desktop logs that exist
-    pub backup_dir: Option<PathBuf>, // config.backup.dir, never written
+    pub vault: PathBuf,
+    pub database: Option<PathBuf>, // None ends an erase Incomplete
+    pub hq_home: Option<PathBuf>,
+    pub log_dirs: Vec<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Place { Books, Originals, Chat, ChatSearch, Memory, MemorySearch, Embeddings, NoteIndex,
-    NoteHistory, Inbox, Tasks, Approvals, AgentRuns, ToolErrors, Notes, Threads, Trash, Spill,
-    Media, Exports, Logs, DbFreePages, Backups, UpdateSnapshots, Sinks, OtherMachines,
-    Providers, OtherBrowsers, Sync, Disk, OtherSpellings }
+pub enum Outcome { Remaining, Incomplete }      // no "verified": HQ cannot prove a person is gone
 
-pub struct PlaceInfo { pub place: Place, pub reach: Reach, pub source: &'static str /* file:line */ }
-pub enum Reach { Erased, OnlyEverything, NotReached }
-pub const PLACES: &[PlaceInfo];
+pub struct EraseReport {                         // no Serialize; Debug prints counts
+    pub changed_books: bool, pub rows_removed: usize, pub customers_removed: usize,
+    pub books_unreadable_lines: usize, pub snapshots_swept: usize,
+    pub published_workbooks: u64,                // counted, never deleted; 0 is not "none exist"
+    pub scan: Option<ScanReport>, pub after: Option<Located>, pub outcome: Outcome,
+}
 
-#[derive(Serialize, Deserialize)]
-pub enum EraseKind { Subject(hq_books::CustomerId /* "c12" */), Everything }
-#[derive(Serialize, Deserialize)]
-pub struct EraseRequest { pub kind: EraseKind, pub nonce: String, pub asked_at: DateTime<Utc> }
-pub const REQUEST_REL: &str = "run/erase-request.json";   // under hq_home
-pub const REPORT_REL: &str = "run/erase-report.json";
-
-#[derive(Debug, Default, Serialize)]
-pub struct ScanReport { pub hits: BTreeMap<Place, usize>, pub binary_files_with_name: usize,
-    pub files_too_large: usize, pub not_reached: Vec<Place> }
-#[derive(Debug, Default, Serialize)]
-pub struct ErasureReport { pub kind: &'static str, pub books: hq_books::Removal /* store.rs:27 */,
-    pub changed: BTreeMap<Place, usize>, pub renamed: usize, pub binary_files_with_name: usize,
-    pub remaining_text_hits: usize /* must be 0 */, pub not_reached: Vec<Place>,
-    pub finished_at: DateTime<Utc> }
-
-pub fn scan(roots: &Roots, who: hq_books::CustomerId) -> Result<ScanReport, Error>;
-pub fn request(roots: &Roots, kind: EraseKind) -> Result<(), Error>;   // writes REQUEST_REL, 0600
-pub fn carry_out_pending(roots: &Roots) -> Result<Option<ErasureReport>, Error>;
-pub fn erase_subject(roots: &Roots, who: hq_books::CustomerId) -> Result<ErasureReport, Error>;
-pub fn erase_everything(roots: &Roots) -> Result<ErasureReport, Error>;
-pub fn export_all(roots: &Roots, out: &Path) -> Result<ExportReport, Error>;   // PR 2
-pub fn books_workbook(vault: &Path) -> Result<Vec<u8>, Error>;                 // PR 2, for the route
-pub const ERASE_EVERYTHING_PHRASE: &str = "delete everything";
-
-#[derive(Debug, thiserror::Error)]   // variants carry ids and Place keys only
-pub enum Error { Io(std::io::ErrorKind), Db(&'static str), Books(hq_books::Error),
-    UnknownCustomer(hq_books::CustomerId), UnsafeRoot(&'static str), NoBooks }
+pub fn scan(roots: &Roots, name: &str) -> Result<ScanReport, Error>;
+pub fn locate(roots: &Roots, name: &str) -> Result<Located, Error>;      // in memory only
+pub fn erase_subject(roots: &Roots, id: hq_books::CustomerId, typed_name: &str)
+    -> Result<EraseReport, Error>;
+// Planned: erase_everything, export_all, books_workbook, request / carry_out_pending
 ```
 
 ### `erase_subject` order (each step can be run again)
 
-1. Load the name with `Books::customers()` (B:`store.rs:184`). Build the needle. Hold it only in this stack frame.
-2. `Books::remove_customer(id)` (B:`store.rs:330`). Remove `_data/books/originals/<id>/`.
-3. Run the DB pass in one `IMMEDIATE` transaction, with `PRAGMA secure_delete=ON` on the connection:
-   1. Delete matching rows in `memories`, `consolidations`, `thread_folds`, `entity_nodes` (and their edges) and `note_prev`.
-   2. For every ordinary table and every FTS5 table (`sqlite_master`, skipping FTS shadow tables `*_data`, `*_idx`, `*_content`, `*_docsize`, `*_config`), for each column of TEXT affinity: select rows where `instr(lower(col), lower(?))`, replace in Rust with the needle regex, and write the result back.
-   3. Handle the `task_verdicts` trigger as described in section 4.1.
-4. Run the file pass over `vault`, `hq_home` and `log_files`:
-   - Skip the live database files (handled in step 3) and backup-named files.
-   - A file over 64 MiB is counted, not read.
-   - A file that is not UTF-8 is byte-searched and only counted.
-   - Files are rewritten with an atomic replace that keeps the mode. Files in `log_files` and `*.log` are rewritten in place.
-   - Renames go deepest first.
-5. For each changed or renamed path under `Notebooks/`: `remove_path_everywhere` the old path, `reconcile_path` the new one, and delete its `embeddings` row.
-6. Optimise every FTS5 table, run `wal_checkpoint(TRUNCATE)`, `VACUUM`, and `wal_checkpoint(TRUNCATE)` again.
-7. Run `scan` again. If text hits remain, keep the request file for the next start and report it. Otherwise write `REPORT_REL` and delete the request file.
+1. Look up the customer by the `id` and `name` columns only. If listed, the typed name must match it (trim, ASCII case-insensitive), else nothing changes; a name that cannot be read refuses. An id that never existed is refused. One that existed and is gone is read-only: it locates and reports, and ledger rows still naming it make the outcome `Incomplete`.
+2. `locate`, then read the published workbook targets from the snapshots.
+3. `hq_books::remove_customer`: temp files, snapshots, ledger rows, and the customer line last.
+4. `scan` and `locate` again. After the books changed this never returns an error: a failed second look is `Incomplete` with `scan` or `after` empty.
+
+`Remaining` is the normal result and not a failure. `Incomplete` when something could not be read or looked at, or no database root was given.
+
+Published workbooks and backups are counted and never deleted.
 
 ## 7. Build footprint
 
@@ -424,16 +361,16 @@ The full workspace gates in root `CLAUDE.md` run once before each PR opens. No n
 | Export never puts names where tools or the index walk. | `export_refuses_a_target_inside_the_vault`, `export_leaves_out_keys_and_the_database` |
 | Spreadsheet injection. | `csv_cells_cannot_become_formulas`, `a_name_starting_with_equals_is_text_in_the_workbook` |
 | Delete everything cannot escape the vault. | `everything_refuses_a_vault_that_is_home_or_root`, `a_symlink_out_of_the_vault_is_removed_not_followed` |
-| Backups are never touched by either erase. | `backups_are_left_and_named` |
+| Backups are never touched by either erase, and a real one (by header) is counted. | `a_real_backup_is_remaining_and_a_lookalike_is_read` |
 
 **Not defended.** A harness with an unsandboxed shell running as the owner's user can already delete the vault with `rm`. That is outside HQ's boundary and is said in `docs/data-rights/README.md`.
 
 ## 9. Confirmation flow (screen and CLI)
 
-1. The owner picks a customer. A preview shows "This name appears in: 3 chat messages, 1 memory, 2 notes, 4 log lines …" from `ScanReport`, as counts only.
-2. Below it is the "Not reached" list from `not_reached`. The first line is always "Older backups keep a copy until they are replaced."
-3. A field asks the owner to type the customer's name. For everything, they type the phrase.
-4. "Delete for good" writes the request and restarts HQ. After the restart, the page reads `/api/data/erase/last` and shows the counts, plus `remaining_text_hits` when it is not zero, and wipes this browser.
+1. The owner picks a customer. A preview shows counts from `locate`: "This name appears in 3 chat threads, 1 memory, 2 notes ...", as counts only until they confirm.
+2. Below it is what HQ does not do: it removes the customer records only, and everything else is listed for them to edit or delete. The first line also says "Older backups keep a copy until they are replaced." It says every published ledger workbook must be deleted or published again by hand.
+3. A field asks the owner to type the customer's name. For everything (planned), they type the phrase.
+4. "Delete the customer records" calls `erase_subject`. The result page shows the list from `Located`. `Remaining` is shown as the normal result, never as a failure, and never as "gone everywhere".
 
 **The customer notice** (string `data_rights_notice`, with a copy button):
 
@@ -441,25 +378,19 @@ The full workspace gates in root `CLAUDE.md` run once before each PR opens. No n
 
 ## 10. Risks
 
-- **Over-redaction.** A name that is also a common word (for example "May") would be redacted everywhere.
-  - Mitigation: the preview counts first.
-  - `scan` refuses names shorter than 4 characters and reports `Error::NameTooShort`. That variant is added to `Error`; the owner can still use the books-only removal.
-- **Rewriting owner notes changes their content.** This is intended, and the preview shows the note count. Renamed notes break wiki links that named the person, which is also intended.
-- **`task_verdicts` trigger juggling.** It is done in one transaction with the original SQL text. If the trigger text ever changes in a migration, the test catches the drift by asserting the update still aborts afterwards.
-- **VACUUM cost on a large database** needs about twice the database size in free disk.
-  - `scan` reports the database size.
-  - The erase refuses up front with `Error::Io(StorageFull)` if free space is below 2x, before touching anything.
-- **Log rewrite race.** It is minimal because the erase runs before the daemon starts. The host and bridge services may still be writing; at worst a line is lost during the in-place rewrite.
+- **A short or common name** (for example "May") lists many unrelated places. `locate` matches whole words and counts hits inside longer words apart, and the name must be at least 3 characters.
+- **The list is sensitive.** Paths contain the name. It stays in memory, has no `Serialize` and no revealing `Debug`, and is never written to disk.
+- **One erase sweeps every customer's snapshots.** Each snapshot holds the whole ledger, so all must go. HQ then forgets all published workbooks; the owner deletes or republishes each by hand.
+- **The look is not complete.** Compressed files, other letter case, renamed backups, BLOB values and places HQ does not see are not read. See `docs/techdebt/rights-locate-limits.md` for each limit.
 - **WS5 drift.** If `Row` gains a field, `export_has_one_column_per_row_field` stops compiling, which is the intended signal. If `remove_customer` changes signature, PR 1 changes with it.
-- **Unicode case.** SQLite's `lower()` is ASCII only, so the SQL prefilter can miss `É` against `é`. To close that, the prefilter also matches the needle as written, and the final rescan uses the full regex, so a miss shows up as `remaining_text_hits > 0` and is never silent.
 
 ## 11. Open questions, with the default taken
 
 1. **What are "originals" for books?** Nothing in B writes them today.
    - Default: the reserved folder `_data/books/originals/c<id>/`, which is removed whole.
    - Pictures attached in chat (`_media`) cannot be searched and are listed as not reached.
-2. **Redact, or delete whole chat messages and notes?**
-   - Default: redact in place. Delete only derived rows (memories, insights, folds, earlier note text, embeddings), which are rebuilt from the redacted text.
+2. **Edit free text for the person?**
+   - Decided: no. HQ never rewrites or deletes free text, notes, other database rows, files or logs. It lists them.
 3. **Should "everything" include `~/.hq/config.yaml` and the keys?**
    - Default: no. HQ must still start. The screen says "Your settings and provider keys stay on this device."
 4. **Desktop log path** (`hq-desktop/src/desktop.rs:22`): the base folder was not verified.
@@ -471,6 +402,7 @@ The full workspace gates in root `CLAUDE.md` run once before each PR opens. No n
 
 ## 12. Not built
 
+- Rewriting, redacting or deleting free text, notes, other database rows, files or logs. Everything but the customer records is listed for the person.
 - Erasing from backups, update snapshots, sinks, paired machines, other browsers and phones, model providers, or chat apps. They are listed as not reached.
 - Matching other spellings, phone numbers or faces in pictures, and OCR of originals.
 - A model-facing tool or chat command for any of this, ever.
@@ -480,7 +412,7 @@ The full workspace gates in root `CLAUDE.md` run once before each PR opens. No n
 
 ## 13. PR split
 
-1. **`feat(rights): delete one customer everywhere`** (Lane A): crate core, places, `hq books forget`, the start hook, docs, the CI gate.
+1. **`feat(rights): erase a customer's records and list the rest`** (Lane A): crate core, places, `locate`, `erase_subject`, docs. `hq books forget` and the start hook follow with "delete everything".
 2. **`feat(rights): export everything as files and a spreadsheet`** (Lane A): `export_all`, `books_workbook`, `hq data export`.
 3. **`feat(rights): delete everything`** (Lane A): `erase_everything`, `hq data erase-everything`.
 4. **`feat(web): owner-only data rights routes`** (Lane A).
