@@ -9,7 +9,6 @@ use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use hq_core::config::HqConfig;
 use serde::Deserialize;
 use tokio::sync::Semaphore;
 
