@@ -484,6 +484,9 @@ impl Books {
         if !self.ever_existed(id)? {
             return Ok(Removal::default());
         }
+        // Read only: a note drop_matching would refuse must stop us before anything is deleted.
+        self.drop_plan(LEDGER_FILE, "customer")?;
+        self.drop_plan(CUSTOMERS_FILE, "id")?;
         for name in [LEDGER_FILE, CUSTOMERS_FILE] {
             match std::fs::remove_file(self.file_path(&format!(".{name}.tmp"))) {
                 Ok(()) => {}
@@ -642,6 +645,26 @@ impl Books {
         }
     }
 
+    /// Reads `file` and finds `column`, the one parse `drop_matching` needs. `None` for a missing
+    /// note; the error is the one a drop would return.
+    fn drop_plan(&self, file: &str, column: &str) -> Result<Option<DropPlan>, Error> {
+        let Some(note) = self.read_note(file)? else {
+            return Ok(None);
+        };
+        let (lines, eol, trailing) = split_lines(&note);
+        let table = parse_table(&lines).ok_or(note_err(1, "no sheet block"))?;
+        let col = table
+            .col(column)
+            .ok_or(note_err(table.header_at + 1, "a column is missing"))?;
+        Ok(Some(DropPlan {
+            lines,
+            eol,
+            trailing,
+            table,
+            col,
+        }))
+    }
+
     /// Drops every table line of `file` whose `column` cell is `id`, and counts the shifted lines
     /// that name the id but cannot be placed.
     fn drop_matching(
@@ -650,14 +673,16 @@ impl Books {
         column: &str,
         id: CustomerId,
     ) -> Result<(usize, usize), Error> {
-        let Some(note) = self.read_note(file)? else {
+        let Some(DropPlan {
+            mut lines,
+            eol,
+            trailing,
+            table,
+            col,
+        }) = self.drop_plan(file, column)?
+        else {
             return Ok((0, 0));
         };
-        let (mut lines, eol, trailing) = split_lines(&note);
-        let table = parse_table(&lines).ok_or(note_err(1, "no sheet block"))?;
-        let col = table
-            .col(column)
-            .ok_or(note_err(table.header_at + 1, "a column is missing"))?;
         let want = id.to_string();
         let (shifted, placed): (Vec<_>, Vec<_>) = table
             .rows
@@ -679,6 +704,14 @@ impl Books {
         self.write_note(file, &join_lines(&lines, eol, trailing))?;
         Ok((drop.len(), unreadable))
     }
+}
+
+struct DropPlan {
+    lines: Vec<String>,
+    eol: &'static str,
+    trailing: bool,
+    table: Table,
+    col: usize,
 }
 
 fn drop_lines(lines: &mut Vec<String>, drop: &HashSet<usize>) {

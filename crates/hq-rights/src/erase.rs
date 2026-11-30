@@ -163,12 +163,16 @@ fn conclude(
 }
 
 /// Distinct workbook targets named by the snapshots (`*.snap.json`; the read-back state files
-/// beside them name none), and how many could not be read. Links are not followed and count as
-/// unread, as does a folder that cannot be listed.
+/// beside them name none), and how many could not be read. A link of any name, or a linked folder, is
+/// never followed and counts as unread, as does a folder that cannot be listed.
 fn published_targets(vault: &Path) -> (u64, u64) {
     let mut targets = std::collections::BTreeSet::new();
     let mut unreadable = 0;
-    let mut stack = vec![vault.join(hq_books::EXCHANGE_REL)];
+    let root = vault.join(hq_books::EXCHANGE_REL);
+    if fs::symlink_metadata(&root).is_ok_and(|m| m.file_type().is_symlink()) {
+        return (0, 1);
+    }
+    let mut stack = vec![root];
     while let Some(dir) = stack.pop() {
         let entries = match fs::read_dir(&dir) {
             Ok(entries) => entries,
@@ -187,6 +191,10 @@ fn published_targets(vault: &Path) -> (u64, u64) {
                 unreadable += 1;
                 continue;
             };
+            if meta.file_type().is_symlink() {
+                unreadable += 1;
+                continue;
+            }
             if meta.is_dir() {
                 stack.push(path);
                 continue;

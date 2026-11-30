@@ -99,6 +99,43 @@ fn a_linked_snapshot_counts_as_unreadable() {
     assert!(elsewhere.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_of_any_name_in_the_exchange_counts_as_unreadable() {
+    let b = books_fixture();
+    let dir = b.roots.vault.join("_data/books/exchange");
+    let elsewhere = b.dir.path().join("elsewhere");
+    write(
+        &elsewhere.join("a.snap.json"),
+        b"{\"target\": \"out.xlsx\"}",
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, dir.join("shared")).unwrap();
+    let r = erase(&b.roots, b.id, NAME).unwrap();
+    assert_eq!(r.snapshots_unreadable, 1);
+    assert_eq!(r.published_workbooks, 0);
+    assert_eq!(r.outcome, Outcome::Incomplete);
+    assert!(elsewhere.join("a.snap.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_exchange_folder_is_unreadable_and_its_target_is_not_counted() {
+    let b = books_fixture();
+    let books_dir = b.roots.vault.join("_data/books");
+    let elsewhere = b.dir.path().join("elsewhere");
+    write(
+        &elsewhere.join("a.snap.json"),
+        b"{\"target\": \"out.xlsx\"}",
+    );
+    std::os::unix::fs::symlink(&elsewhere, books_dir.join("exchange")).unwrap();
+    let r = erase(&b.roots, b.id, NAME).unwrap();
+    assert_eq!(r.snapshots_unreadable, 1);
+    assert_eq!(r.published_workbooks, 0);
+    assert_eq!(r.outcome, Outcome::Incomplete);
+    assert!(elsewhere.join("a.snap.json").exists());
+}
+
 #[test]
 fn a_note_that_mentions_the_person_is_listed_and_never_touched() {
     let b = books_fixture();
