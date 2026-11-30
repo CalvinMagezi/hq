@@ -15,6 +15,21 @@ import kotlinx.coroutines.withContext
 sealed interface BackupSecret {
     class Passphrase(val text: String) : BackupSecret
     class KeyFile(val uri: Uri) : BackupSecret
+
+    /** The seven backup words. Written only to the private secret file, never logged or passed as an argument. */
+    class Words(val text: String) : BackupSecret
+}
+
+/** The three ways to open a backup, words first. */
+enum class SecretKind { Words, Passphrase, KeyFile }
+
+/** What is missing before a restore may start. */
+enum class RestoreProblem { None, NeedsWords, PassphraseShort, NeedsKey }
+
+/** Why a restore failed: a catalogue sentence, or the reason the child printed. */
+sealed interface RestoreFailure {
+    data class Sentence(@androidx.annotation.StringRes val id: Int) : RestoreFailure
+    data class Reason(val text: String) : RestoreFailure
 }
 
 sealed interface RestoreOutcome {
@@ -37,8 +52,33 @@ object RestoreLogic {
      * The whole command line. It names files only: the passphrase or key is in [secret], so it can never show in a
      * process list or a crash report.
      */
-    fun args(lib: String, archive: String, into: String, secret: String, secretIsKeyFile: Boolean): List<String> =
-        listOf(lib, "restore", archive, "--into", into, if (secretIsKeyFile) "--key-file" else "--passphrase-file", secret)
+    fun args(lib: String, archive: String, into: String, secret: String, kind: SecretKind): List<String> =
+        listOf(lib, "restore", archive, "--into", into, flagFor(kind), secret)
+
+    private fun flagFor(kind: SecretKind) = when (kind) {
+        SecretKind.Words -> "--phrase-file"
+        SecretKind.KeyFile -> "--key-file"
+        SecretKind.Passphrase -> "--passphrase-file"
+    }
+
+    /** Exit 3 means the secret did not open the backup (or its start is damaged); any other exit keeps the child's own reason. */
+    fun failureFor(exit: Int, kind: SecretKind, reason: String): RestoreFailure = when {
+        exit == EXIT_WRONG_SECRET && kind == SecretKind.Words -> RestoreFailure.Sentence(example.hq.spike.R.string.restore_wrong_words)
+        exit == EXIT_WRONG_SECRET -> RestoreFailure.Sentence(example.hq.spike.R.string.restore_wrong_secret)
+        else -> RestoreFailure.Reason(reason)
+    }
+
+    private const val EXIT_WRONG_SECRET = 3
+
+    /** The checks before a restore. Words get no length check: `hq` names a bad word by its position. */
+    fun problemFor(kind: SecretKind, text: String, keyChosen: Boolean): RestoreProblem = when (kind) {
+        SecretKind.Words -> if (text.isBlank()) RestoreProblem.NeedsWords else RestoreProblem.None
+        SecretKind.Passphrase -> if (passphraseProblem(text) != null) RestoreProblem.PassphraseShort else RestoreProblem.None
+        SecretKind.KeyFile -> if (keyChosen) RestoreProblem.None else RestoreProblem.NeedsKey
+    }
+
+    /** The words as one line with single spaces, which is what `--phrase-file` reads. */
+    fun wordsFileText(text: String): String = text.trim().split(Regex("\\s+")).joinToString(" ") + "\n"
 
     /** The child sees only what it needs: nothing from the app's environment, and no credential. */
     fun env(home: String, tmp: String, config: String, androidRoot: String?, androidData: String?): Map<String, String> = buildMap {
@@ -187,10 +227,11 @@ object Restore {
             when (secret) {
                 is BackupSecret.Passphrase -> secretFile.writeText(RestoreLogic.passphraseFileText(secret.text))
                 is BackupSecret.KeyFile -> copy(app, secret.uri, secretFile)
+                is BackupSecret.Words -> secretFile.writeText(RestoreLogic.wordsFileText(secret.text))
             }
             wipe(into)
             val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
-            val args = RestoreLogic.args(lib.path, File(work, ARCHIVE).path, into.path, secretFile.path, secret is BackupSecret.KeyFile)
+            val args = RestoreLogic.args(lib.path, File(work, ARCHIVE).path, into.path, secretFile.path, kindOf(secret))
             val output = File(work, OUTPUT)
             val pb = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(output)
             pb.environment().apply {
@@ -209,7 +250,10 @@ object Restore {
             if (child.exitValue() != 0) {
                 val reason = RestoreLogic.reason(output.readLines().takeLast(OUTPUT_TAIL))
                 wipe(into)
-                return@withContext RestoreOutcome.Failed(reason)
+                return@withContext RestoreOutcome.Failed(when (val f = RestoreLogic.failureFor(child.exitValue(), kindOf(secret), reason)) {
+                    is RestoreFailure.Sentence -> app.getString(f.id)
+                    is RestoreFailure.Reason -> f.text
+                })
             }
             if (!swap(home, into)) {
                 wipe(into)
@@ -227,6 +271,12 @@ object Restore {
             if (held) RestoreLogic.sweepLeftovers(home)
             if (held) HubService.releaseHq()
         }
+    }
+
+    private fun kindOf(secret: BackupSecret) = when (secret) {
+        is BackupSecret.Words -> SecretKind.Words
+        is BackupSecret.KeyFile -> SecretKind.KeyFile
+        is BackupSecret.Passphrase -> SecretKind.Passphrase
     }
 
     /** A copy saved by safe mode: plain files, no secret. The same swap, then the same steps as a move to a new phone. */

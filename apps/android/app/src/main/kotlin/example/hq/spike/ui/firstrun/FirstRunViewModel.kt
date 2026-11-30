@@ -31,7 +31,8 @@ data class FirstRunUi(
     val busy: Boolean = false,
     val backup: Uri? = null,
     val backupName: String? = null,
-    val useKeyFile: Boolean = false,
+    val secretKind: SecretKind = SecretKind.Words,
+    val words: String = "",
     val passphrase: String = "",
     val keyFile: Uri? = null,
     val keyFileName: String? = null,
@@ -69,7 +70,8 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         onModelNext = ::modelNext,
         onStart = ::start,
         onBackup = { uri, name -> mutableUi.update { it.copy(backup = uri, backupName = name, error = null) } },
-        onUseKeyFile = { on -> mutableUi.update { it.copy(useKeyFile = on, error = null) } },
+        onSecretKind = { k -> mutableUi.update { it.copy(secretKind = k, error = null) } },
+        onWords = { v -> mutableUi.update { it.copy(words = v, error = null) } },
         onPassphrase = { v -> mutableUi.update { it.copy(passphrase = v, error = null) } },
         onKeyFile = { uri, name -> mutableUi.update { it.copy(keyFile = uri, keyFileName = name, error = null) } },
         onRunRestore = ::restore,
@@ -152,7 +154,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
     private fun go(target: Step) {
         val step = if (target == Step.Chat || target == Step.Notify) Step.Start else target
         store.save(step)
-        mutableUi.update { it.copy(step = step, error = null, checkResult = null, restored = false) }
+        mutableUi.update { it.copy(step = step, error = null, checkResult = null, restored = false, words = "") }
     }
 
     private fun back() {
@@ -239,7 +241,8 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         val backup = s.backup
         val secret: BackupSecret? = when {
             backup == null -> null
-            s.useKeyFile -> s.keyFile?.let { BackupSecret.KeyFile(it) }
+            s.secretKind == SecretKind.KeyFile -> s.keyFile?.let { BackupSecret.KeyFile(it) }
+            s.secretKind == SecretKind.Words -> BackupSecret.Words(s.words)
             else -> BackupSecret.Passphrase(s.passphrase)
         }
         // A notes copy saved by safe mode is a plain .zip and needs no secret (N6).
@@ -247,9 +250,12 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         val problem = when {
             backup == null -> FirstRunWords.RESTORE_NEEDS_FILE
             isCopy -> null
-            s.useKeyFile && s.keyFile == null -> FirstRunWords.RESTORE_NEEDS_KEY
-            !s.useKeyFile -> RestoreLogic.passphraseProblem(s.passphrase)
-            else -> null
+            else -> when (RestoreLogic.problemFor(s.secretKind, if (s.secretKind == SecretKind.Words) s.words else s.passphrase, s.keyFile != null)) {
+                RestoreProblem.None -> null
+                RestoreProblem.NeedsWords -> getApplication<Application>().getString(R.string.restore_words_needed)
+                RestoreProblem.PassphraseShort -> FirstRunWords.ERR_PASSPHRASE_SHORT
+                RestoreProblem.NeedsKey -> FirstRunWords.RESTORE_NEEDS_KEY
+            }
         }
         if (problem != null || backup == null || (secret == null && !isCopy)) {
             mutableUi.update { it.copy(error = problem ?: FirstRunWords.RESTORE_NEEDS_FILE) }
@@ -260,7 +266,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
             val outcome = Restore.run(getApplication(), backup, secret ?: BackupSecret.Passphrase(""))
             mutableUi.update {
                 when (outcome) {
-                    RestoreOutcome.Done -> it.copy(restoring = false, restored = true, passphrase = "", keyFile = null, keyFileName = null)
+                    RestoreOutcome.Done -> it.copy(restoring = false, restored = true, words = "", passphrase = "", keyFile = null, keyFileName = null)
                     is RestoreOutcome.Failed -> it.copy(restoring = false, error = FirstRunWords.restoreFailedWith(outcome.reason))
                 }
             }
@@ -282,7 +288,8 @@ class FirstRunActions(
     val onModelNext: () -> Unit,
     val onStart: () -> Unit,
     val onBackup: (Uri, String?) -> Unit,
-    val onUseKeyFile: (Boolean) -> Unit,
+    val onSecretKind: (SecretKind) -> Unit,
+    val onWords: (String) -> Unit,
     val onPassphrase: (String) -> Unit,
     val onKeyFile: (Uri, String?) -> Unit,
     val onRunRestore: () -> Unit,

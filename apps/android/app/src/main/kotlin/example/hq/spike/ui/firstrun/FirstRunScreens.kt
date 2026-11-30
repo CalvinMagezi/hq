@@ -175,14 +175,18 @@ private fun RestoreStep(ui: FirstRunUi, actions: FirstRunActions) {
     Text(row ?: FirstRunWords.NO_FILE_CHOSEN, style = HqType.BodySm, color = Mts.InkMuted)
     Text(stringResource(R.string.restore_keys_again), style = HqType.BodySm, color = Mts.InkMuted)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Choice(FirstRunWords.USE_PASSPHRASE, !ui.useKeyFile, !ui.restoring, Modifier.weight(1f)) { actions.onUseKeyFile(false) }
-        Choice(FirstRunWords.USE_KEY_FILE, ui.useKeyFile, !ui.restoring, Modifier.weight(1f)) { actions.onUseKeyFile(true) }
+        Choice(stringResource(R.string.restore_words_choice), ui.secretKind == SecretKind.Words, !ui.restoring, Modifier.weight(1f)) { actions.onSecretKind(SecretKind.Words) }
+        Choice(FirstRunWords.USE_PASSPHRASE, ui.secretKind == SecretKind.Passphrase, !ui.restoring, Modifier.weight(1f)) { actions.onSecretKind(SecretKind.Passphrase) }
+        Choice(FirstRunWords.USE_KEY_FILE, ui.secretKind == SecretKind.KeyFile, !ui.restoring, Modifier.weight(1f)) { actions.onSecretKind(SecretKind.KeyFile) }
     }
-    if (ui.useKeyFile) {
-        OutlinePill(FirstRunWords.PICK_KEY_FILE, enabled = !ui.restoring) { pickKey.launch(arrayOf("*/*")) }
-        Text(ui.keyFileName ?: FirstRunWords.NO_FILE_CHOSEN, style = HqType.BodySm, color = Mts.InkMuted)
-    } else {
-        SecretField(FirstRunWords.PASSPHRASE_LABEL, ui.passphrase, FirstRunWords.PASSPHRASE_HINT, ui.showKey, !ui.restoring, onShow = actions.onShowKey, onChange = actions.onPassphrase)
+    when (ui.secretKind) {
+        SecretKind.KeyFile -> {
+            OutlinePill(FirstRunWords.PICK_KEY_FILE, enabled = !ui.restoring) { pickKey.launch(arrayOf("*/*")) }
+            Text(ui.keyFileName ?: FirstRunWords.NO_FILE_CHOSEN, style = HqType.BodySm, color = Mts.InkMuted)
+        }
+        SecretKind.Passphrase -> SecretField(FirstRunWords.PASSPHRASE_LABEL, ui.passphrase, FirstRunWords.PASSPHRASE_HINT, ui.showKey, !ui.restoring, onShow = actions.onShowKey, onChange = actions.onPassphrase)
+        // SecretField is a password-type field with autocorrect off, so the keyboard offers no suggestions or learning.
+        SecretKind.Words -> SecretField(stringResource(R.string.restore_words_label), ui.words, stringResource(R.string.restore_words_hint), ui.showKey, !ui.restoring, onShow = actions.onShowKey, onChange = actions.onWords)
     }
     ui.error?.let { Message(it) }
     if (ui.restoring) Text(FirstRunWords.RESTORING, style = HqType.BodySm, color = Mts.InkMuted)
