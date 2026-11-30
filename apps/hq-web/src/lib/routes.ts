@@ -82,6 +82,7 @@ export const SETTINGS_SECTIONS = [
   'messaging',
   'safety',
   'folders',
+  'access',
   'memory',
   'backup',
   'spending',

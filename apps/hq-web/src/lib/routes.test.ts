@@ -3,12 +3,22 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PLACES, ROUTE_TABLE, legacyRedirect, liteRedirect, phoneLink, placeOf, startPlace, targetHref } from './routes'
 import { placesFor, toEdition } from './edition'
+import { settingsGroups } from './settingsGroups'
 import { t } from '~/strings'
 
 const go = (pathname: string, search = '', hash = '', ctx = {}) => {
   const r = legacyRedirect({ pathname, search, hash }, ctx)
   return r && targetHref(r)
 }
+
+describe('settings rows', () => {
+  test('every row opens its own page, never the Settings home', () => {
+    for (const hub of [false, true]) {
+      const paths = settingsGroups({ lite: false, hub }).flatMap((g) => g.rows.map((r) => r.path))
+      for (const path of paths) if (path?.startsWith('/settings/')) expect([path, go(path)]).toEqual([path, null])
+    }
+  })
+})
 
 describe('route table (spec 01 checks 1 and 2)', () => {
   test('every old address redirects to the row that lists it', () => {
