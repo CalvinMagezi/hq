@@ -119,7 +119,7 @@ class RestoreLogicTest {
     private val secret = "correct horse battery staple"
 
     @Test fun thePassphraseIsNeverOnTheCommandLine() {
-        val args = RestoreLogic.args("/lib/libhq.so", "/cache/restore/backup.hqbak", "/files/hqhome/.vault-restoring", "/cache/restore/secret", secretIsKeyFile = false)
+        val args = RestoreLogic.args("/lib/libhq.so", "/cache/restore/backup.hqbak", "/files/hqhome/.vault-restoring", "/cache/restore/secret", kind = SecretKind.Passphrase)
         assertEquals(listOf("/lib/libhq.so", "restore", "/cache/restore/backup.hqbak", "--into", "/files/hqhome/.vault-restoring", "--passphrase-file", "/cache/restore/secret"), args)
         assertFalse(args.any { it.contains(secret) })
         assertFalse(args.contains("--passphrase"))
@@ -127,7 +127,7 @@ class RestoreLogicTest {
     }
 
     @Test fun aKeyFileIsPassedByPathToo() {
-        val args = RestoreLogic.args("/lib/libhq.so", "/a", "/b", "/c", secretIsKeyFile = true)
+        val args = RestoreLogic.args("/lib/libhq.so", "/a", "/b", "/c", kind = SecretKind.KeyFile)
         assertEquals(listOf("--key-file", "/c"), args.takeLast(2))
     }
 

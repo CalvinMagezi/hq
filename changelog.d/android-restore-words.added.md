@@ -1,0 +1,1 @@
+**The Android app can restore a backup from its seven words.** On the restore screen, choose "Use the words", type the words and restore. The passphrase and key file choices stay. If the words, passphrase or key do not open the backup, the app now says so instead of showing a raw error. The words are kept only in memory and in a private file that is wiped when the restore ends.
