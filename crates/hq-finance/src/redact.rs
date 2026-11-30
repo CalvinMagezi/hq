@@ -29,14 +29,13 @@ static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[A-Za-z][A-Za-z'\-]
 static NAME_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<NAME>(?:\s*<NAME>)+").unwrap());
 
 pub const NAME_TOKEN: &str = "<NAME>";
-const OTP_MARKER: &str = "<#>";
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
 const PLACEHOLDER_URL: &str = "https://example.com/x";
 
 /// Returns None when the message must never leave the phone, such as a one-time-code message.
 pub fn redact(body: &str, salt: &str) -> Option<String> {
-    if body.contains(OTP_MARKER) {
+    if crate::parse::contains_one_time_marker(body) {
         return None;
     }
     let no_url = URL.replace_all(body, PLACEHOLDER_URL);
@@ -118,6 +117,7 @@ mod tests {
     #[test]
     fn names_and_otps_do_not_survive() {
         assert!(redact("<#> code 123456", "s").is_none());
+        assert!(redact("You received UGX 5,000. Reason: <#> rent", "s").is_none());
         let out = redact(
             "You have sent UGX 50,000 to JANE DOE, 0771234567 on 2026-01-01",
             "s",

@@ -4,6 +4,7 @@
 
 use crate::export::drafts_from_messages;
 use crate::ledger::{self, STATUS_DRAFT};
+use crate::parse::is_one_time_code;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -34,6 +35,11 @@ pub struct Receipt {
     pub added: usize,
     /// Rows now waiting for the owner to confirm.
     pub waiting_for_review: usize,
+    /// Allowlisted messages dropped as one-time codes before parsing. The phone does not filter them.
+    pub one_time_codes: usize,
+    /// Allowlisted messages that gave no draft. Counted, never guessed. Promotions and notices are
+    /// included, so a high number is not by itself a sign of a parser fault.
+    pub unreadable: usize,
 }
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -53,10 +59,15 @@ pub fn import_messages(
         .iter()
         .filter(|m| senders.iter().any(|s| s.eq_ignore_ascii_case(&m.sender)))
         .collect();
+    let (codes, readable): (Vec<&Message>, Vec<&Message>) =
+        kept.iter().partition(|m| is_one_time_code(&m.body));
     let drafts = drafts_from_messages(
-        kept.iter()
+        readable
+            .iter()
             .map(|m| (m.sender.as_str(), m.date, m.body.as_str())),
     );
+    // drafts_from_messages never dedupes or adds, so this cannot underflow.
+    let unreadable = readable.len() - drafts.len();
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = ledger_path(vault);
     let existing = match std::fs::read_to_string(&path) {
@@ -74,6 +85,8 @@ pub fn import_messages(
         transactions: drafts.len(),
         added,
         waiting_for_review: count_waiting(&note),
+        one_time_codes: codes.len(),
+        unreadable,
     })
 }
 
@@ -153,6 +166,85 @@ mod tests {
     }
 
     #[test]
+    fn a_one_time_code_message_is_dropped_before_parsing() {
+        let dir = tempfile::tempdir().unwrap();
+        let coded = format!("<#> {SENT}");
+        let r =
+            import_messages(dir.path(), &[msg("MTNMobMoney", &coded)], &["MTNMobMoney"]).unwrap();
+        assert_eq!(
+            (r.transactions, r.one_time_codes, r.unreadable, r.added),
+            (0, 1, 0, 0)
+        );
+    }
+
+    #[test]
+    fn a_transaction_with_the_marker_inside_it_is_imported() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = SENT.replace("Reason: .", "Reason: <#> rent.");
+        let r =
+            import_messages(dir.path(), &[msg("MTNMobMoney", &body)], &["MTNMobMoney"]).unwrap();
+        assert_eq!((r.transactions, r.one_time_codes, r.added), (1, 0, 1));
+    }
+
+    #[test]
+    fn an_unparsable_allowlisted_message_is_counted_unreadable_and_adds_no_row() {
+        let dir = tempfile::tempdir().unwrap();
+        import_messages(dir.path(), &[msg("MTNMobMoney", SENT)], &["MTNMobMoney"]).unwrap();
+        let before = std::fs::read(ledger_path(dir.path())).unwrap();
+        let r = import_messages(
+            dir.path(),
+            &[
+                msg("MTNMobMoney", "Your code is 123456"),
+                msg("MTNMobMoney", "Dial *165#"),
+            ],
+            &["MTNMobMoney"],
+        )
+        .unwrap();
+        assert_eq!(
+            (r.unreadable, r.one_time_codes, r.transactions, r.added),
+            (2, 0, 0, 0)
+        );
+        assert_eq!(before, std::fs::read(ledger_path(dir.path())).unwrap());
+    }
+
+    #[test]
+    fn counts_balance_for_duplicates_failed_requested_codes_and_empty_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = import_messages(dir.path(), &[], &["MTNMobMoney"]).unwrap();
+        assert_eq!(
+            (
+                empty.seen,
+                empty.ignored,
+                empty.one_time_codes,
+                empty.unreadable,
+                empty.transactions
+            ),
+            (0, 0, 0, 0, 0)
+        );
+        let failed = "Your payment of UGX 5,000 to <NAME> has failed. ID: 1000000009.";
+        let requested =
+            "You have requested a withdrawal of UGX 20,000 from <NAME>. ID: 1000000010.";
+        let batch = [
+            msg("MTNMobMoney", SENT),
+            msg("MTNMobMoney", SENT),
+            msg("MTNMobMoney", failed),
+            msg("MTNMobMoney", requested),
+            msg("MTNMobMoney", "<#> code 123456"),
+            msg("MTNMobMoney", "Pay with MoMo! Dial *677#"),
+            msg("SOMEBANK", SENT),
+        ];
+        let r = import_messages(dir.path(), &batch, &["MTNMobMoney"]).unwrap();
+        assert_eq!((r.seen, r.ignored, r.one_time_codes), (7, 1, 1));
+        assert_eq!((r.transactions, r.unreadable), (4, 1));
+        assert_eq!(
+            r.ignored + r.one_time_codes + r.transactions + r.unreadable,
+            r.seen
+        );
+        // Failed and requested drafts make no row, and the duplicate is skipped.
+        assert_eq!(r.added, 1);
+    }
+
+    #[test]
     fn importing_the_same_batch_twice_adds_nothing_and_counts_the_drafts() {
         let dir = tempfile::tempdir().unwrap();
         let batch = [msg("MTNMobMoney", SENT)];
@@ -189,8 +281,8 @@ mod tests {
     fn the_receipt_holds_numbers_only() {
         let json = serde_json::to_string(&Receipt::default()).unwrap();
         assert!(
-            !json.contains('"') || json.matches('"').count() == 10,
-            "only five numeric fields: {json}"
+            !json.contains('"') || json.matches('"').count() == 14,
+            "only seven numeric fields: {json}"
         );
     }
 }

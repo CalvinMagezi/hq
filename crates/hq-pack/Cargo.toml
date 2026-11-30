@@ -1,0 +1,24 @@
+[package]
+name = "hq-pack"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deployment pack manifest types and validator (data only, a leaf crate)"
+
+[lib]
+name = "hq_pack"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+thiserror = { workspace = true }
+unsafe-libyaml = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+rand = { workspace = true }
+tempfile = { workspace = true }

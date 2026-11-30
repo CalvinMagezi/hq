@@ -17,6 +17,7 @@ pub mod dash_ops;
 pub mod docs;
 pub mod edit;
 pub mod edit_plan;
+pub mod exchange;
 pub mod filter;
 pub mod governor;
 pub mod measure;

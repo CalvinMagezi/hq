@@ -1,0 +1,1 @@
+**Review calls in the ledger library.** `hq-books` can now list drafts with the unsure ones first, confirm all the clear ones at once while skipping and reporting every other row, confirm one row you looked at, and edit or flag a draft. A confirmed row stays locked. Nothing calls these yet. Every ledger row now starts as a draft: adding a row already marked confirmed is refused.

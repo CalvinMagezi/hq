@@ -44,8 +44,17 @@ pub(crate) enum CachedValue {
     Error(String),
 }
 
+/// Exchange-only sheet options. A stock sheet has none, and its bytes do not change.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Layout {
+    pub hidden_cols: Vec<u32>,
+    pub unlocked_cols: Vec<u32>,
+}
+
 pub(crate) struct BuiltSheet {
     pub name: String,
+    pub hidden: bool,
+    pub layout: Option<Layout>,
     /// Rows of (column, cell), header first. Blank cells are absent.
     pub rows: Vec<Vec<(u32, Cell)>>,
     pub widths: Vec<usize>,
@@ -57,6 +66,11 @@ pub(crate) struct Built {
 }
 
 pub(crate) fn build(specs: &[SheetSpec]) -> Built {
+    build_with(specs, true)
+}
+
+/// With `formulas` off no cell is a formula: text that starts with `=` stays text.
+pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
     let names = unique_names(specs);
     let mut book = Workbook::new();
     let indices: Vec<usize> = names
@@ -76,6 +90,9 @@ pub(crate) fn build(specs: &[SheetSpec]) -> Built {
             let mut row_kinds = Vec::new();
             for (c, text) in row.iter().enumerate() {
                 let formula = formula_body(text).filter(|f| {
+                    if !formulas {
+                        return false;
+                    }
                     let ok = formula_is_safe(f) && book.formula_parses(si, f);
                     if !ok {
                         report.formulas_as_text += 1;
@@ -142,6 +159,8 @@ pub(crate) fn build(specs: &[SheetSpec]) -> Built {
         }
         sheets.push(BuiltSheet {
             name,
+            hidden: false,
+            layout: None,
             rows,
             widths: widths
                 .into_iter()

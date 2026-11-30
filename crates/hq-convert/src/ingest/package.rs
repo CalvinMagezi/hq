@@ -98,6 +98,47 @@ impl<'a> Package<'a> {
         Ok(())
     }
 
+    /// How many entries the container holds, duplicates included.
+    pub fn entry_count(&self) -> usize {
+        self.zip.len()
+    }
+
+    /// The entry at `index` with its name, under the same caps as [`Self::read`]. Reading by index
+    /// reaches entries that share a name, which a lookup by name cannot.
+    pub fn read_entry(&mut self, index: usize) -> Result<(String, Vec<u8>), ConvertError> {
+        let remaining = self.limits.max_total_bytes.saturating_sub(self.read_total);
+        let cap = self.limits.max_entry_bytes.min(remaining);
+        let mut file = self
+            .zip
+            .by_index(index)
+            .map_err(|e| ConvertError::InboundFailed(format!("unreadable zip entry: {e}")))?;
+        let name = file
+            .name()
+            .map_err(|e| ConvertError::InboundFailed(format!("unreadable zip entry name: {e}")))?
+            .into_owned();
+        if file.encrypted() {
+            return Err(ConvertError::Encrypted("a part is encrypted".into()));
+        }
+        if file.size() > cap {
+            return Err(ConvertError::TooLarge(format!(
+                "a part claims {} bytes (limit {cap})",
+                file.size()
+            )));
+        }
+        let mut buf = Vec::with_capacity(file.size().min(cap) as usize);
+        (&mut file)
+            .take(cap + 1)
+            .read_to_end(&mut buf)
+            .map_err(|e| ConvertError::InboundFailed(format!("cannot read a part: {e}")))?;
+        if buf.len() as u64 > cap {
+            return Err(ConvertError::TooLarge(format!(
+                "a part expands past the {cap} byte limit"
+            )));
+        }
+        self.read_total += buf.len() as u64;
+        Ok((name, buf))
+    }
+
     pub fn names(&self) -> &[String] {
         &self.names
     }
