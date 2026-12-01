@@ -371,7 +371,17 @@ impl GovernedTool {
         if !asks || site_allowed {
             return None;
         }
-        approval.check(tool_name, args).await
+        // Taint alone is what asked when no rule of the tool's own did.
+        let why = if default_ask || always_ask {
+            hq_db::owner_approvals::Why::Policy
+        } else {
+            hq_db::owner_approvals::Why::Taint
+        };
+        let because = super::AskedBecause {
+            why,
+            tainted: self.taint.is_tainted(),
+        };
+        approval.check_asked(tool_name, args, because).await
     }
 
     /// The full governance waterfall (call limits, permission-mode

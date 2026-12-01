@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use hq_db::owner_approvals::{Outcome, Request};
+use hq_db::owner_approvals::{Outcome, Request, Why};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -75,6 +75,8 @@ pub struct ClassCounts {
     pub declined: usize,
     pub expired: usize,
     pub waiting: usize,
+    /// Asked only because the chat had read untrusted text; nothing in the tool itself asks.
+    pub taint_only: usize,
 }
 
 impl ClassCounts {
@@ -89,6 +91,12 @@ impl ClassCounts {
 pub struct Census {
     pub days: i64,
     pub total: usize,
+    /// Requests that asked only because of taint (recorded since the reason was kept).
+    pub taint_only: usize,
+    /// Requests asked in a chat that had read untrusted text, whatever else made them ask.
+    pub in_tainted_chat: usize,
+    /// Requests from before the reason was recorded, so neither count above can include them.
+    pub reason_unrecorded: usize,
     pub by_class: BTreeMap<ApprovalClass, ClassCounts>,
     /// Requests per tool, most asked first.
     pub by_tool: Vec<(String, usize)>,
@@ -103,6 +111,9 @@ pub fn tally(days: i64, requests: &[Request]) -> Census {
     for r in requests {
         let c = by_class.entry(classify(&r.tool, &r.args)).or_default();
         c.asked += 1;
+        if r.why == Why::Taint {
+            c.taint_only += 1;
+        }
         match r.outcome {
             Outcome::Approved => c.approved += 1,
             Outcome::Declined => c.declined += 1,
@@ -121,6 +132,9 @@ pub fn tally(days: i64, requests: &[Request]) -> Census {
     Census {
         days,
         total: requests.len(),
+        taint_only: requests.iter().filter(|r| r.why == Why::Taint).count(),
+        in_tainted_chat: requests.iter().filter(|r| r.tainted).count(),
+        reason_unrecorded: requests.iter().filter(|r| r.why == Why::Unknown).count(),
         by_class,
         by_tool,
         biggest,
@@ -144,6 +158,8 @@ mod tests {
             args,
             asked_at: "2026-11-30 10:00:00".into(),
             outcome,
+            why: Why::Unknown,
+            tainted: false,
         }
     }
 
@@ -183,6 +199,31 @@ mod tests {
             Some(0.0)
         );
         assert_eq!(c.by_tool[0], ("web_fetch".to_string(), 3));
+    }
+
+    #[test]
+    fn taint_counts_use_the_recorded_reason_not_the_tool_name() {
+        let ask = |tool: &str, why: Why, tainted: bool| Request {
+            why,
+            tainted,
+            ..req(
+                tool,
+                json!({"url": "https://example.com/a"}),
+                Outcome::Approved,
+            )
+        };
+        let rows = vec![
+            ask("bash", Why::Policy, true),
+            ask("web_fetch", Why::Taint, true),
+            ask("web_fetch", Why::Taint, true),
+            ask("vault_read", Why::Unknown, false),
+        ];
+        let c = tally(7, &rows);
+        assert_eq!(c.taint_only, 2);
+        assert_eq!(c.in_tainted_chat, 3);
+        assert_eq!(c.reason_unrecorded, 1);
+        assert_eq!(c.by_class[&ApprovalClass::OutboundRead].taint_only, 2);
+        assert_eq!(c.by_class[&ApprovalClass::LocalChange].taint_only, 0);
     }
 
     #[test]

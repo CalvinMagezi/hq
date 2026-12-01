@@ -168,6 +168,23 @@ pub struct OwnerApproval {
     spoken: Option<String>,
 }
 
+/// Why a call is asking, for the approval census. Not used to decide anything.
+#[derive(Debug, Clone, Copy)]
+pub struct AskedBecause {
+    pub why: hq_db::owner_approvals::Why,
+    /// The chat had read untrusted text when it asked.
+    pub tainted: bool,
+}
+
+impl Default for AskedBecause {
+    fn default() -> Self {
+        Self {
+            why: hq_db::owner_approvals::Why::Unknown,
+            tainted: false,
+        }
+    }
+}
+
 /// The dedup-key prefix every request from chat `scope` starts with.
 pub fn owner_approval_prefix(scope: &str) -> String {
     format!("{KEY_PREFIX}:{scope}:")
@@ -306,6 +323,16 @@ impl OwnerApproval {
 
     /// `None` when the call may run now; otherwise the text the model gets instead.
     pub async fn check(&self, tool: &str, args: &Value) -> Option<String> {
+        self.check_asked(tool, args, AskedBecause::default()).await
+    }
+
+    /// [`Self::check`], recording why the call asks and whether the chat had read untrusted text.
+    pub async fn check_asked(
+        &self,
+        tool: &str,
+        args: &Value,
+        because: AskedBecause,
+    ) -> Option<String> {
         let stored = match self.stored_text(tool, args) {
             Ok(stored) => stored,
             Err(stop) => return Some(stop),
@@ -315,7 +342,7 @@ impl OwnerApproval {
             Gate::Run => return self.unchanged(tool, args, stored.as_deref()),
             Gate::Stop(text) => return Some(text),
             Gate::Ask => {
-                if let Err(refused) = self.ask(tool, args, &key, stored.as_deref()) {
+                if let Err(refused) = self.ask(tool, args, &key, stored.as_deref(), because) {
                     return Some(refused);
                 }
             }
@@ -355,7 +382,14 @@ impl OwnerApproval {
         }
     }
 
-    fn ask(&self, tool: &str, args: &Value, key: &str, stored: Option<&str>) -> Result<(), String> {
+    fn ask(
+        &self,
+        tool: &str,
+        args: &Value,
+        key: &str,
+        stored: Option<&str>,
+        because: AskedBecause,
+    ) -> Result<(), String> {
         let waiting = value_items::count_waiting_with_prefix(&self.db, &self.prefix())
             .map_err(|_| lookup_failed())?;
         if waiting >= MAX_WAITING_APPROVALS {
@@ -395,8 +429,15 @@ impl OwnerApproval {
         .owner_only(true);
         item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(APPROVAL_TTL_HOURS));
         // The call first: an item the apps can see always has its call to quote.
-        hq_db::owner_approvals::record(&self.db, &item.id, tool, &held)
-            .map_err(|_| lookup_failed())?;
+        hq_db::owner_approvals::record_why(
+            &self.db,
+            &item.id,
+            tool,
+            &held,
+            because.why,
+            because.tainted,
+        )
+        .map_err(|_| lookup_failed())?;
         value_items::insert(&self.db, &item).map_err(|_| lookup_failed())
     }
 

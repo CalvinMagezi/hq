@@ -84,6 +84,32 @@ fn render(c: &Census, out: &mut dyn Write) -> Result<()> {
             percent(n.approval_rate())
         )?;
     }
+    writeln!(out, "\nWhy they asked:")?;
+    let recorded = c.total - c.reason_unrecorded;
+    if recorded == 0 {
+        writeln!(
+            out,
+            "  The reason was not recorded for these requests (they are older than this feature)."
+        )?;
+    } else {
+        writeln!(
+            out,
+            "  {} of {} asked only because the chat had read untrusted text; nothing in the tool asks by itself.",
+            c.taint_only, recorded
+        )?;
+        writeln!(
+            out,
+            "  {} of {} were asked in a chat that had read untrusted text, for any reason.",
+            c.in_tainted_chat, recorded
+        )?;
+        if c.reason_unrecorded > 0 {
+            writeln!(
+                out,
+                "  {} older requests have no recorded reason and are left out of these two.",
+                c.reason_unrecorded
+            )?;
+        }
+    }
     writeln!(out, "\nMost asked tools:")?;
     for (tool, n) in c.by_tool.iter().take(TOP_TOOLS) {
         writeln!(out, "  {n:>5}  {tool}")?;
@@ -102,8 +128,8 @@ fn render(c: &Census, out: &mut dyn Write) -> Result<()> {
     writeln!(
         out,
         "\nA kind you nearly always approve is a candidate to run without asking. A kind you decline or\n\
-         let expire is working as a guard. Kinds that asked only because of earlier untrusted text show\n\
-         where the chat's caution never clears."
+         let expire is working as a guard. If most requests asked only because of taint, the fix is to\n\
+         scope taint to what the model can see, not to loosen the tools."
     )?;
     Ok(())
 }
