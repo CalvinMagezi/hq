@@ -47,6 +47,7 @@ outward actions. That ties the rule to the taint change in Phase 1.
 | Phase 0: fold recall test | Not run. Needs a real model: `cargo test -p hq-agent --test fold_recall -- --ignored` |
 | Phase 0: usage tally | Needs a week of the owner's real use |
 | Phase 1: taint scoped to the model's view | Not started. Needs the security review and the two-way test first, and must land before the threads merge |
+| Phase 4: inventory | Done, read-only: `docs/plans/one-assistant-phase4-inventory.md`. It adds five decisions, the sharpest being that Telegram's allowed chats default to guest |
 | Everything else | Not started. Phase 4 waits on four open decisions (old threads searchable until a digest is pulled, family channel still used, Lite on a machine the owner does not control, which chat app is used) |
 
 ## Where this plan is most likely wrong
