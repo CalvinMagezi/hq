@@ -137,7 +137,7 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 .hq-find-row .a-row-main .hq-find-text>*{display:inline;white-space:inherit;overflow:visible;text-overflow:clip;font:inherit;color:inherit}
 .hq-find-row .a-row-main .hq-find-text{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 /* The Shelf: files and links the chats hold, each with the chat it came from. */
-.hq-shelf-open{margin:4px 16px 0}
+.hq-shelf-open{margin:4px 0 0;align-self:flex-start}
 .hq-shelf-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
 .hq-shelf-item{display:flex;flex-direction:column;gap:2px;padding-bottom:12px;border-bottom:1px solid var(--line, rgba(255,255,255,.1))}
 .hq-shelf-main{display:flex;gap:12px;align-items:center;min-width:0;color:inherit;text-decoration:none}
