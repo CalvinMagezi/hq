@@ -101,7 +101,7 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
 function Marked({ text, query }: { text: string; query: string }) {
   const parts = highlightParts(text, query)
   return (
-    <span>
+    <span className="hq-find-text">
       {parts.map((part, i) => (
         <Part key={i} part={part} />
       ))}

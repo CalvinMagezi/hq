@@ -134,3 +134,5 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 .hq-find-row mark{background:var(--a-accent-soft, rgba(255,200,0,.35));color:inherit;border-radius:2px;padding:0 1px}
 .hq-window{display:flex;flex-direction:column;gap:12px}
 .hq-window-hit{border-radius:12px;outline:2px solid var(--a-accent, currentColor);outline-offset:6px}
+.hq-find-row .a-row-main .hq-find-text>*{display:inline;white-space:inherit;overflow:visible;text-overflow:clip;font:inherit;color:inherit}
+.hq-find-row .a-row-main .hq-find-text{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}

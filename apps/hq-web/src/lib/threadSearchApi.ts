@@ -52,6 +52,9 @@ export interface MessageWindow {
   hasNewer: boolean
 }
 
+/** Characters of a message shown before its first match in a result row. */
+const LEAD_CHARS = 24
+
 /** A search shorter than this is the chat list's own title filter; the server is not asked. */
 export const MIN_SEARCH_CHARS = 2
 
@@ -109,7 +112,8 @@ export function snippetAround(text: string, query: string, max = 160): string {
   if (flat.length <= max) return flat
   const words = query.toLowerCase().split(/\s+/).filter((w) => w.length >= 2)
   const at = Math.min(...words.map((w) => flat.toLowerCase().indexOf(w)).filter((i) => i >= 0), flat.length)
-  const start = at === flat.length ? 0 : Math.max(0, at - Math.floor(max / 3))
+  // Only a little context before the match: the row clips, and the match is what the eye looks for.
+  const start = at === flat.length ? 0 : Math.max(0, at - LEAD_CHARS)
   const end = Math.min(flat.length, start + max)
   return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
 }
