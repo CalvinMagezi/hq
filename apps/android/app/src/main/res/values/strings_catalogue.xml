@@ -880,6 +880,23 @@
         <item quantity="other">%1$s messages summarised</item>
     </plurals>
     <string name="chat_search_you_said">You: %1$s</string>
+    <string name="chat_search_has_files">Files</string>
+    <string name="shelf_title">Shelf</string>
+    <string name="shelf_made">Made by HQ</string>
+    <string name="shelf_shared">Shared by you</string>
+    <string name="shelf_links">Links</string>
+    <string name="shelf_loading">Loading the shelf</string>
+    <string name="shelf_failed">The shelf did not load. Check your connection and try again.</string>
+    <string name="shelf_empty_made">Nothing yet. Files HQ makes for you, like sheets and PDFs, collect here.</string>
+    <string name="shelf_empty_shared">Nothing yet. Files you attach in a chat collect here.</string>
+    <string name="shelf_empty_links">No links yet. Addresses said in your chats collect here.</string>
+    <string name="shelf_from_chat">In %1$s</string>
+    <string name="chat_search_has_links">Links</string>
+    <string name="chat_search_period">How far back to search</string>
+    <string name="chat_search_any_time">Any time</string>
+    <string name="chat_search_past_day">Past day</string>
+    <string name="chat_search_past_week">Past week</string>
+    <string name="chat_search_past_month">Past month</string>
     <string name="chat_window_title">In %1$s</string>
     <string name="chat_window_earlier">Earlier in this chat</string>
     <string name="chat_window_later">Later in this chat</string>

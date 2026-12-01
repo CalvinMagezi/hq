@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { relTime } from '~/lib/time'
-import { highlightParts, MIN_SEARCH_CHARS, searchThreads, snippetAround, type SearchFrom, type ThreadSearchResult } from '~/lib/threadSearchApi'
+import { highlightParts, MIN_SEARCH_CHARS, searchThreads, snippetAround, type SearchFrom, type SearchHas, type SearchPeriod, type ThreadSearchResult } from '~/lib/threadSearchApi'
 import { MessageWindowSheet } from './MessageWindowSheet'
 import './chat.css'
 
@@ -19,6 +19,8 @@ type State = { kind: 'working' } | { kind: 'failed' } | { kind: 'done'; result: 
 /** What was said, found by the words in it: summaries ("Matters") first, then the messages, each opening at its place. */
 export function ChatSearchResults({ query, onOpenChat }: Props) {
   const [from, setFrom] = useState<SearchFrom | undefined>(undefined)
+  const [has, setHas] = useState<SearchHas | undefined>(undefined)
+  const [period, setPeriod] = useState<SearchPeriod>('any')
   const [state, setState] = useState<State>({ kind: 'working' })
   const [open, setOpen] = useState<{ threadId: string; messageId: string; title: string } | null>(null)
   const text = query.trim()
@@ -27,7 +29,7 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
     setState({ kind: 'working' })
     let live = true
     const timer = setTimeout(() => {
-      searchThreads(text, from)
+      searchThreads(text, { from, has, period })
         .then((result) => live && setState({ kind: 'done', result }))
         .catch(() => live && setState({ kind: 'failed' }))
     }, DEBOUNCE_MS)
@@ -35,12 +37,23 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
       live = false
       clearTimeout(timer)
     }
-  }, [text, from])
+  }, [text, from, has, period])
 
   const filters: { key: SearchFrom | undefined; label: string }[] = [
     { key: undefined, label: t('chat_search_from_any') },
     { key: 'user', label: t('chat_search_from_me') },
     { key: 'assistant', label: t('chat_search_from_hq') },
+  ]
+
+  const kinds: { key: SearchHas; label: string }[] = [
+    { key: 'files', label: t('chat_search_has_files') },
+    { key: 'links', label: t('chat_search_has_links') },
+  ]
+  const periods: { key: SearchPeriod; label: string }[] = [
+    { key: 'any', label: t('chat_search_any_time') },
+    { key: 'day', label: t('chat_search_past_day') },
+    { key: 'week', label: t('chat_search_past_week') },
+    { key: 'month', label: t('chat_search_past_month') },
   ]
 
   return (
@@ -51,6 +64,21 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
             {f.label}
           </button>
         ))}
+        {kinds.map((k) => (
+          <button key={k.key} type="button" className={`a-chip${k.key === has ? ' on' : ''}`} aria-pressed={k.key === has} onClick={() => setHas(k.key === has ? undefined : k.key)}>
+            {k.label}
+          </button>
+        ))}
+        <label className="a-sr" htmlFor="hq-find-period">
+          {t('chat_search_period')}
+        </label>
+        <select id="hq-find-period" className="a-chip" value={period} onChange={(e) => setPeriod(e.target.value as SearchPeriod)}>
+          {periods.map((p) => (
+            <option key={p.key} value={p.key}>
+              {p.label}
+            </option>
+          ))}
+        </select>
       </div>
       {state.kind === 'working' && (
         <p className="a-body-sm a-muted hq-chat-empty" role="status">

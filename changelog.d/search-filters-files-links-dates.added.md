@@ -1,0 +1,1 @@
+**Narrow a search to files, links or a time.** The chat list's search now has Files and Links chips and a "how far back" choice (any time, past day, week or month), alongside Anyone, From me and From HQ. Files covers what you attached and what HQ made; Links covers any address said in a chat.

@@ -28,6 +28,8 @@ pub(crate) struct SearchQuery {
     /// Only messages after this instant (RFC 3339 or a date).
     after: Option<String>,
     before: Option<String>,
+    /// Keep only messages with `files` or `links`.
+    has: Option<String>,
     /// Restrict to one chat.
     thread_id: Option<String>,
     limit: Option<i64>,
@@ -86,7 +88,15 @@ pub(crate) async fn search_threads_handler(
         Some(r @ ("user" | "assistant")) => Some(r.to_string()),
         Some(_) => return ApiError::bad_request("from must be user or assistant").into_response(),
     };
+    let has = match q.has.as_deref() {
+        None | Some("") => None,
+        Some(word) => match hq_db::chat_search::Has::parse(word) {
+            Some(h) => Some(h),
+            None => return ApiError::bad_request("has must be files or links").into_response(),
+        },
+    };
     let filters = hq_db::chat_search::Filters {
+        has,
         thread_id: q.thread_id.filter(|t| !t.is_empty()),
         role,
         after: bound(q.after),
@@ -96,13 +106,17 @@ pub(crate) async fn search_threads_handler(
     };
     let found = state.db.with_conn(|conn| {
         let messages = hq_db::chat_search::search_messages(conn, &text, &filters)?;
-        // A summary is not "from" anyone and has no date of its own, so those filters skip them.
-        let matters =
-            if filters.role.is_none() && filters.after.is_none() && filters.before.is_none() {
-                hq_db::chat_search::search_folds(conn, &text, &filters)?
-            } else {
-                Vec::new()
-            };
+        // A summary is not "from" anyone, has no date of its own and holds no file, so those
+        // filters leave the Matters out.
+        let narrowed = filters.role.is_some()
+            || filters.after.is_some()
+            || filters.before.is_some()
+            || filters.has.is_some();
+        let matters = if narrowed {
+            Vec::new()
+        } else {
+            hq_db::chat_search::search_folds(conn, &text, &filters)?
+        };
         let title = |thread_id: &str| -> String {
             hq_db::chat::get_thread(conn, thread_id)
                 .ok()
@@ -177,6 +191,7 @@ mod tests {
         SearchQuery {
             q: Some(q.into()),
             from: None,
+            has: None,
             after: None,
             before: None,
             thread_id: None,
@@ -224,6 +239,31 @@ mod tests {
         let hits = json["messages"].as_array().unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["role"], "user");
+    }
+
+    #[tokio::test]
+    async fn has_keeps_messages_with_links_and_an_unknown_word_is_a_400() {
+        let (state, thread, _) = state_with_chat();
+        state
+            .db
+            .with_conn(|c| {
+                hq_db::chat::add_message(
+                    c,
+                    &thread,
+                    "assistant",
+                    "Bus times: https://example.com/b",
+                )
+            })
+            .unwrap();
+        let mut links = query("bus");
+        links.has = Some("links".into());
+        let json = body(search_threads_handler(State(state.clone()), Query(links)).await).await;
+        assert_eq!(json["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(json["matters"].as_array().unwrap().len(), 0);
+        let mut bad = query("bus");
+        bad.has = Some("photos".into());
+        let res = search_threads_handler(State(state), Query(bad)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
     }
 
     #[tokio::test]

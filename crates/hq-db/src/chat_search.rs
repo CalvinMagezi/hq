@@ -12,6 +12,33 @@ use crate::search::{
 };
 use crate::thread_folds::{self, Fold};
 
+/// A kind of message a search can be narrowed to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Has {
+    /// Sent with files attached, or a reply that made files.
+    Files,
+    /// Holds a web address.
+    Links,
+}
+
+impl Has {
+    /// The word a client sends: `files` or `links`.
+    pub fn parse(word: &str) -> Option<Self> {
+        match word {
+            "files" => Some(Self::Files),
+            "links" => Some(Self::Links),
+            _ => None,
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::Files => "files",
+            Self::Links => "links",
+        }
+    }
+}
+
 /// Filters shared by both kinds of hit.
 #[derive(Debug, Clone, Default)]
 pub struct Filters {
@@ -21,6 +48,8 @@ pub struct Filters {
     pub before: Option<String>,
     /// Only messages in chats from this platform (`web`, `telegram`, `discord`).
     pub platform: Option<String>,
+    /// Messages only: keep those with files or links.
+    pub has: Option<Has>,
     pub limit: i64,
 }
 
@@ -72,6 +101,11 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
            JOIN chat_threads th ON th.thread_id = m.thread_id
           WHERE chat_fts MATCH ?1
             AND (?7 IS NULL OR th.platform = ?7)
+            AND (?8 IS NULL
+                 OR (?8 = 'files' AND (instr(m.content, '<hq-attachments>') > 0
+                                       OR instr(COALESCE(m.meta, ''), '\"files\"') > 0))
+                 OR (?8 = 'links' AND (instr(m.content, 'http://') > 0
+                                       OR instr(m.content, 'https://') > 0)))
             AND (?2 IS NULL OR m.thread_id = ?2)
             AND (?3 IS NULL OR m.role = ?3)
             AND (?4 IS NULL OR m.created_at > ?4)
@@ -87,7 +121,8 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
             f.after,
             f.before,
             f.limit.clamp(1, 100),
-            f.platform
+            f.platform,
+            f.has.map(Has::word)
         ],
         |row| {
             let message = ChatMessage {
@@ -290,6 +325,38 @@ mod tests {
             ..filters()
         };
         assert!(search_messages(&conn, "bus", &none).unwrap().is_empty());
+    }
+
+    #[test]
+    fn search_can_keep_only_messages_with_files_or_links() {
+        let (conn, t, _) = setup();
+        add_message(
+            &conn,
+            &t,
+            "user",
+            "Receipt for the bus <hq-attachments>[{\"name\":\"r.pdf\"}]</hq-attachments>",
+        )
+        .unwrap();
+        add_message(
+            &conn,
+            &t,
+            "assistant",
+            "The bus times are at https://example.com/buses",
+        )
+        .unwrap();
+        let only = |has| Filters {
+            has: Some(has),
+            ..filters()
+        };
+        let files = search_messages(&conn, "bus", &only(Has::Files)).unwrap();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].message.content.contains("Receipt"));
+        let links = search_messages(&conn, "bus", &only(Has::Links)).unwrap();
+        assert_eq!(links.len(), 1);
+        assert!(links[0].message.content.contains("example.com"));
+        assert_eq!(search_messages(&conn, "bus", &filters()).unwrap().len(), 4);
+        assert_eq!(Has::parse("files"), Some(Has::Files));
+        assert_eq!(Has::parse("photos"), None);
     }
 
     #[test]

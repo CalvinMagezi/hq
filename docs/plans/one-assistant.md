@@ -43,6 +43,7 @@ outward actions. That ties the rule to the taint change in Phase 1.
 |---|---|
 | Phase 1: search that lands on the message | Done: `GET /api/threads/search`, `GET /api/threads/{id}/window`, results in the chat list, a read-only sheet that opens a result at its place |
 | Phase 2: queue with acknowledgement | Done on the web: plain text sent during a reply waits in the outbox and goes out when the reply ends. Android composer not changed yet |
+| Phase 1: search filters and the Shelf | Done: search narrows to files, links and a time period; a Shelf sheet lists files HQ made, files you shared and links, as a view over the messages. The "saved messages" part of the Shelf waits for star, which does not exist yet |
 | Phase 0: approval census | `hq approvals census` reads the approval records. Since migration 165 each request also records why it asked (tool policy, or taint alone) and whether the chat was tainted, so the taint share is exact for new requests. Older rows are counted but have no reason |
 | Phase 0: fold recall test | Not run. Needs a real model: `cargo test -p hq-agent --test fold_recall -- --ignored` |
 | Phase 0: usage tally | Needs a week of the owner's real use |

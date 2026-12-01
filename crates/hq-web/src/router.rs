@@ -247,6 +247,7 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/threads",
             get(threads_api::list_threads_handler).post(threads_api::create_thread_handler),
         )
+        .route("/api/shelf", get(shelf_api::shelf_handler))
         .route(
             "/api/threads/search",
             get(thread_search_api::search_threads_handler),

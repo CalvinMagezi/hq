@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { highlightParts, snippetAround, toMessageHit } from './threadSearchApi'
+import { highlightParts, periodStart, snippetAround, toMessageHit } from './threadSearchApi'
 
 describe('highlightParts', () => {
   test('wraps each search word, ignoring case', () => {
@@ -46,5 +46,17 @@ describe('toMessageHit', () => {
     const hit = toMessageHit({ message_id: 'm', thread_id: 't', role: 'user', content: 'hi', created_at: '2026-11-19T10:00:00Z', thread_title: 'Fees' })
     expect(hit).toMatchObject({ messageId: 'm', threadId: 't', threadTitle: 'Fees', role: 'user' })
     expect(hit.createdAt).toBe(Date.parse('2026-11-19T10:00:00Z'))
+  })
+})
+
+describe('periodStart', () => {
+  const now = Date.parse('2026-12-01T12:00:00Z')
+  test('all time sends no bound', () => {
+    expect(periodStart('any', now)).toBeUndefined()
+  })
+  test('a period starts that many days back', () => {
+    expect(periodStart('day', now)).toBe('2026-11-30T12:00:00.000Z')
+    expect(periodStart('week', now)).toBe('2026-11-24T12:00:00.000Z')
+    expect(periodStart('month', now)).toBe('2026-11-01T12:00:00.000Z')
   })
 })

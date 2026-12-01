@@ -74,9 +74,31 @@ export function toMatterHit(h: ApiMatterHit): MatterHit {
 }
 
 /** Messages and summaries that match, across every chat. `from` keeps one side of the conversation. */
-export async function searchThreads(query: string, from?: SearchFrom): Promise<ThreadSearchResult> {
+export type SearchHas = 'files' | 'links'
+
+/** How far back a search reaches: days, or all time. */
+export type SearchPeriod = 'any' | 'day' | 'week' | 'month'
+
+const PERIOD_DAYS: Record<Exclude<SearchPeriod, 'any'>, number> = { day: 1, week: 7, month: 30 }
+
+/** The instant a period starts, as the server reads it; `undefined` for all time. */
+export function periodStart(period: SearchPeriod, now: number = Date.now()): string | undefined {
+  if (period === 'any') return undefined
+  return new Date(now - PERIOD_DAYS[period] * 86_400_000).toISOString()
+}
+
+export interface SearchOptions {
+  from?: SearchFrom
+  has?: SearchHas
+  period?: SearchPeriod
+}
+
+export async function searchThreads(query: string, options: SearchOptions = {}): Promise<ThreadSearchResult> {
   const params = new URLSearchParams({ q: query.trim() })
-  if (from) params.set('from', from)
+  if (options.from) params.set('from', options.from)
+  if (options.has) params.set('has', options.has)
+  const after = periodStart(options.period ?? 'any')
+  if (after) params.set('after', after)
   const res = await hqJson<{ matters: ApiMatterHit[]; messages: ApiMessageHit[] }>(`/api/threads/search?${params}`)
   return { matters: res.matters.map(toMatterHit), messages: res.messages.map(toMessageHit) }
 }

@@ -261,6 +261,12 @@ fn split_marker(content: &str) -> (&str, Option<Vec<ChatAttachment>>) {
     (content[..start].trim_end(), serde_json::from_str(json).ok())
 }
 
+/// The files a saved message carried, from its attachment marker. Empty when there is none or it
+/// does not parse.
+pub(crate) fn attachments_in(content: &str) -> Vec<ChatAttachment> {
+    split_marker(content).1.unwrap_or_default()
+}
+
 /// A message's text without any attachment marker, including one a user typed.
 pub(crate) fn strip_marker(content: &str) -> String {
     split_marker(content).0.to_string()
