@@ -50,8 +50,8 @@ object TrafficWatch {
 
             // Signal strength alone changes the capabilities every few seconds on some phones; only a new network or a change
             // of metered is worth a look.
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                val now = network to !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                val now = network to !networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
                 if (now != seen) { seen = now; look(app) }
             }
 
