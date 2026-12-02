@@ -308,7 +308,28 @@ pub struct StoredMessage {
     /// thread's platform.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recorded_via: Option<String>,
+    /// Reply-to, star and off the record (migration 168).
+    #[serde(flatten)]
+    pub marks: Marks,
 }
+
+/// What the owner's app marked a message with. Set by the server from the owner's send or tap,
+/// never by the model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Marks {
+    /// The message this one answers, in the same thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<String>,
+    /// When the owner starred it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starred_at: Option<String>,
+    /// Sent off the record, or written in reply to such a message.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off_record: bool,
+}
+
+/// The columns [`stored_row`] reads, in order, for a `chat_messages` row aliased or not.
+pub(crate) const STORED_COLUMNS: &str = "message_id, thread_id, role, content, created_at, meta, recorded_via, reply_to, starred_at, off_record";
 
 const PREVIEW_CHARS: usize = 120;
 
@@ -332,9 +353,7 @@ pub fn add_message_with_meta(
     add_message_via(conn, thread_id, role, content, meta, None)
 }
 
-/// `add_message_with_meta` that also records where the message came from. `via` is set by the
-/// server from the connection or relay, never by the model; anything outside [`RECORDED_VIA`] is
-/// stored as `None`.
+/// `add_message_via` without marks.
 pub fn add_message_via(
     conn: &Connection,
     thread_id: &str,
@@ -343,16 +362,47 @@ pub fn add_message_via(
     meta: Option<&serde_json::Value>,
     via: Option<&str>,
 ) -> Result<ChatMessage> {
+    add_message_marked(conn, thread_id, role, content, meta, via, &Marks::default())
+}
+
+/// `add_message_with_meta` that also records where the message came from and how the owner's app
+/// marked it. `via` and `marks` are set by the server from the connection or relay, never by the
+/// model; a `via` outside [`RECORDED_VIA`] is stored as `None`, a `reply_to` that is not in this
+/// thread is dropped, and `starred_at` is ignored (a message is starred after it exists).
+pub fn add_message_marked(
+    conn: &Connection,
+    thread_id: &str,
+    role: &str,
+    content: &str,
+    meta: Option<&serde_json::Value>,
+    via: Option<&str>,
+    marks: &Marks,
+) -> Result<ChatMessage> {
     let via = via.filter(|v| RECORDED_VIA.contains(v));
+    let reply_to = match marks.reply_to.as_deref() {
+        Some(id) => message_position(conn, thread_id, id)?.map(|_| id.to_string()),
+        None => None,
+    };
     let message_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let preview: String = content.chars().take(PREVIEW_CHARS).collect();
     let meta_text = meta.map(serde_json::Value::to_string);
 
     conn.execute(
-        "INSERT INTO chat_messages (message_id, thread_id, role, content, created_at, meta, recorded_via)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![message_id, thread_id, role, content, now, meta_text, via],
+        "INSERT INTO chat_messages
+            (message_id, thread_id, role, content, created_at, meta, recorded_via, reply_to, off_record)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            message_id,
+            thread_id,
+            role,
+            content,
+            now,
+            meta_text,
+            via,
+            reply_to,
+            marks.off_record
+        ],
     )?;
 
     conn.execute(
@@ -414,15 +464,15 @@ pub fn get_messages_page(
         None => None,
     };
     let (created, rowid) = cursor.unzip();
-    let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at, meta, recorded_via FROM (
-            SELECT rowid AS rid, message_id, thread_id, role, content, created_at, meta, recorded_via
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {STORED_COLUMNS} FROM (
+            SELECT rowid AS rid, {STORED_COLUMNS}
               FROM chat_messages
              WHERE thread_id = ?1 AND (?2 IS NULL OR (created_at, rowid) < (?2, ?3))
              ORDER BY created_at DESC, rowid DESC
              LIMIT ?4
-         ) ORDER BY created_at ASC, rid ASC",
-    )?;
+         ) ORDER BY created_at ASC, rid ASC"
+    ))?;
     let rows = stmt.query_map(params![thread_id, created, rowid, limit], stored_row)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
@@ -440,13 +490,13 @@ pub fn get_messages_after(
     let Some((created, rowid)) = message_position(conn, thread_id, after)? else {
         return Ok(Vec::new());
     };
-    let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at, meta, recorded_via
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {STORED_COLUMNS}
            FROM chat_messages
           WHERE thread_id = ?1 AND (created_at, rowid) > (?2, ?3)
           ORDER BY created_at ASC, rowid ASC
-          LIMIT ?4",
-    )?;
+          LIMIT ?4"
+    ))?;
     let rows = stmt.query_map(params![thread_id, created, rowid, limit], stored_row)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
@@ -476,13 +526,13 @@ pub fn messages_around(
         return Ok(None);
     };
     let (before, after) = (before.max(0), after.max(0));
-    let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at, meta, recorded_via
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {STORED_COLUMNS}
            FROM chat_messages
           WHERE thread_id = ?1 AND (created_at, rowid) < (?2, ?3)
           ORDER BY created_at DESC, rowid DESC
-          LIMIT ?4",
-    )?;
+          LIMIT ?4"
+    ))?;
     // One extra row each way tells whether more exists without a second count query.
     let mut older = stmt
         .query_map(params![thread_id, created, rowid, before + 1], stored_row)?
@@ -492,8 +542,9 @@ pub fn messages_around(
     older.reverse();
 
     let target = conn.query_row(
-        "SELECT message_id, thread_id, role, content, created_at, meta, recorded_via
-           FROM chat_messages WHERE thread_id = ?1 AND message_id = ?2",
+        &format!(
+            "SELECT {STORED_COLUMNS} FROM chat_messages WHERE thread_id = ?1 AND message_id = ?2"
+        ),
         params![thread_id, message_id],
         stored_row,
     )?;
@@ -511,7 +562,8 @@ pub fn messages_around(
     }))
 }
 
-fn stored_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
+/// A [`STORED_COLUMNS`] row.
+pub(crate) fn stored_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
     let meta: Option<String> = row.get(5)?;
     Ok(StoredMessage {
         message: ChatMessage {
@@ -523,7 +575,60 @@ fn stored_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
         },
         meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
         recorded_via: row.get(6)?,
+        marks: Marks {
+            reply_to: row.get(7)?,
+            starred_at: row.get(8)?,
+            off_record: row.get(9)?,
+        },
     })
+}
+
+/// Stars or unstars a message. Returns false when it is not in that thread.
+pub fn set_starred(
+    conn: &Connection,
+    thread_id: &str,
+    message_id: &str,
+    starred: bool,
+) -> Result<bool> {
+    let at = starred.then(|| Utc::now().to_rfc3339());
+    let n = conn.execute(
+        "UPDATE chat_messages SET starred_at = CASE WHEN ?3 IS NULL THEN NULL ELSE COALESCE(starred_at, ?3) END
+          WHERE thread_id = ?1 AND message_id = ?2",
+        params![thread_id, message_id, at],
+    )?;
+    Ok(n > 0)
+}
+
+/// One message of a thread with its meta and marks, or `None` when it is not in that thread.
+pub fn get_stored(
+    conn: &Connection,
+    thread_id: &str,
+    message_id: &str,
+) -> Result<Option<StoredMessage>> {
+    conn.query_row(
+        &format!(
+            "SELECT {STORED_COLUMNS} FROM chat_messages WHERE thread_id = ?1 AND message_id = ?2"
+        ),
+        params![thread_id, message_id],
+        stored_row,
+    )
+    .optional()
+    .map_err(Into::into)
+}
+
+/// Whether the owner's latest message in a thread went off the record. Memory reads this at the
+/// start and end of a turn: an off-the-record turn looks nothing up and teaches HQ nothing. When
+/// it cannot be read the answer is yes, so a failure never leaks.
+pub fn latest_user_off_record(conn: &Connection, thread_id: &str) -> bool {
+    conn.query_row(
+        "SELECT off_record FROM chat_messages WHERE thread_id = ?1 AND role = 'user'
+          ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        params![thread_id],
+        |row| row.get::<_, bool>(0),
+    )
+    .optional()
+    .map(|v| v.unwrap_or(false))
+    .unwrap_or(true)
 }
 
 /// Where a message sits in its thread's order, or None when it is not in that thread.

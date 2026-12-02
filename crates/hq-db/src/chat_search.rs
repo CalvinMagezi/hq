@@ -226,6 +226,7 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Re
            JOIN chat_messages m ON m.message_id = chat_fts.message_id
            JOIN chat_threads th ON th.thread_id = m.thread_id
           WHERE chat_fts MATCH ?1
+            AND m.off_record = 0
             AND (?7 IS NULL OR COALESCE(m.recorded_via, th.platform) = ?7)
             AND (?10 IS NULL OR th.platform = ?10)
             AND (?2 IS NOT NULL OR th.thread_type <> 'machine')

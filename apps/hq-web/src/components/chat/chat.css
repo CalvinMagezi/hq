@@ -145,3 +145,48 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 .hq-shelf-main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hq-shelf-url{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hq-shelf-from{align-self:flex-start;margin-left:36px;font-size:12px}
+
+/* Reply-to: the quoted line above a reply and above the composer. */
+.hq-quote {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-left: 3px solid var(--line);
+  padding: 2px 8px;
+  margin-bottom: 6px;
+  min-width: 0;
+}
+.hq-quote-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hq-comp-reply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+}
+.hq-comp-reply .hq-quote {
+  flex: 1;
+  margin-bottom: 0;
+}
+/* A message is swiped to reply on touch screens; it must not steal vertical scrolls. */
+.hq-msg {
+  touch-action: pan-y;
+}
+/* Off the record: a dashed edge on the message and the composer, never colour alone. */
+.hq-off-record {
+  border-left: 2px dashed var(--ink-muted);
+  padding-left: 8px;
+}
+.a-comp[data-off-record] {
+  outline: 2px dashed var(--ink-muted);
+  outline-offset: 2px;
+}
+.hq-starred {
+  fill: currentColor;
+}
+.a-ib.on {
+  background: var(--surface-200);
+}

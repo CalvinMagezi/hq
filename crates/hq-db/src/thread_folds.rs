@@ -13,7 +13,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::chat::{ChatMessage, StoredMessage};
+use crate::chat::StoredMessage;
 
 /// One fold block.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +105,24 @@ pub fn active(conn: &Connection, thread_id: &str) -> Result<Vec<Fold>> {
         .map_err(Into::into)
 }
 
+/// Every active, untainted block of the owner's own chats on HQ (the main thread and the earlier
+/// web chats, never a machine, Private, Telegram or Discord thread), with its chat's title, oldest
+/// first. What the open matters note is built from.
+pub fn owner_active(conn: &Connection) -> Result<Vec<(Fold, String)>> {
+    let sql = format!(
+        "SELECT {FOLD_COLUMNS}, th.title FROM thread_folds f
+           JOIN chat_threads th ON th.thread_id = f.thread_id
+          WHERE f.superseded_by IS NULL AND f.tainted = 0
+            AND th.platform = 'web' AND th.thread_type <> 'machine' AND th.private = 0
+            AND th.status <> 'archived'
+          ORDER BY f.created_at ASC, f.rowid ASC"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map([], |row| Ok((fold_from_row(row)?, row.get(13)?)))?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
+}
+
 /// One block by id.
 pub fn get(conn: &Connection, id: &str) -> Result<Option<Fold>> {
     let sql = format!("SELECT {FOLD_COLUMNS} FROM thread_folds f WHERE f.id = ?1");
@@ -145,20 +163,7 @@ fn position(conn: &Connection, thread_id: &str, message_id: &str) -> Result<Opti
     .map_err(Into::into)
 }
 
-fn stored_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
-    let meta: Option<String> = row.get(5)?;
-    Ok(StoredMessage {
-        message: ChatMessage {
-            message_id: row.get(0)?,
-            thread_id: row.get(1)?,
-            role: row.get(2)?,
-            content: row.get(3)?,
-            created_at: row.get(4)?,
-        },
-        meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
-        recorded_via: None,
-    })
-}
+use crate::chat::{STORED_COLUMNS, stored_row as stored_from_row};
 
 /// The messages after `after` (all of them when `None`), oldest first, at most `limit` of the
 /// newest. An `after` that is not in the thread returns nothing.
@@ -176,15 +181,15 @@ pub fn messages_after(
         None => None,
     };
     let (created, rowid) = cursor.unzip();
-    let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at, meta FROM (
-            SELECT rowid AS rid, message_id, thread_id, role, content, created_at, meta
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {STORED_COLUMNS} FROM (
+            SELECT rowid AS rid, {STORED_COLUMNS}
               FROM chat_messages
              WHERE thread_id = ?1 AND (?2 IS NULL OR (created_at, rowid) > (?2, ?3))
              ORDER BY created_at DESC, rowid DESC
              LIMIT ?4
-         ) ORDER BY created_at ASC, rid ASC",
-    )?;
+         ) ORDER BY created_at ASC, rid ASC"
+    ))?;
     let rows = stmt.query_map(params![thread_id, created, rowid, limit], stored_from_row)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
@@ -205,11 +210,13 @@ pub fn messages_between(
         return Ok(Vec::new());
     };
     let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at, meta
+        &format!(
+            "SELECT {STORED_COLUMNS}
            FROM chat_messages
           WHERE thread_id = ?1 AND (created_at, rowid) >= (?2, ?3) AND (created_at, rowid) <= (?4, ?5)
           ORDER BY created_at ASC, rowid ASC
-          LIMIT ?6",
+          LIMIT ?6"
+        ),
     )?;
     let rows = stmt.query_map(params![thread_id, c1, r1, c2, r2, limit], stored_from_row)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()

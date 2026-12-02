@@ -74,6 +74,12 @@ enum ClientMsg {
         /// Which app wrote it (`web`, `android`, `desktop`), kept as the message's `recorded_via`.
         /// Display provenance only: it grants nothing. Older apps omit it and read as `web`.
         via: Option<String>,
+        /// The message this one answers (swipe-to-reply), in the same chat.
+        reply_to: Option<String>,
+        /// Sent off the record: never folded, learned from, searched or put on the Shelf, and out
+        /// of the model's view once an ordinary message follows.
+        #[serde(default)]
+        off_record: bool,
     },
     Stop {
         thread_id: Option<String>,
@@ -198,6 +204,8 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             source,
             device,
             via,
+            reply_to,
+            off_record,
         } => {
             let text = chat_uploads::strip_marker(&content);
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
@@ -214,6 +222,8 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         source: spoken_source(source.as_deref()),
                         device,
                         via: app_via(via.as_deref()),
+                        reply_to,
+                        off_record,
                     },
                 )
                 .await;
@@ -320,13 +330,17 @@ fn save_reply_message(
         .take(final_text, stopped)?;
     let saved = db
         .with_conn(|conn| {
-            hq_db::chat::add_message_via(
+            hq_db::chat::add_message_marked(
                 conn,
                 thread_id,
                 "assistant",
                 &reply.content,
                 reply.meta.as_ref(),
                 reply.via,
+                &hq_db::chat::Marks {
+                    off_record: reply.off_record,
+                    ..Default::default()
+                },
             )
         })
         .inspect_err(|e| tracing::warn!(thread_id, "could not save chat reply: {e}"))
@@ -350,6 +364,10 @@ struct ChatRequest {
     device: Option<crate::device_actions_api::DeviceInfo>,
     /// Which app wrote it; see [`app_via`].
     via: &'static str,
+    /// The message it answers, if the owner swiped one.
+    reply_to: Option<String>,
+    /// Sent off the record.
+    off_record: bool,
 }
 
 /// The apps that talk to the chat socket. Anything else, or nothing, is the web app.
@@ -432,10 +450,12 @@ async fn handle_chat(state: &Arc<WsState>, req: ChatRequest) {
     let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::recorded_via(Some(
         req.via,
     ))));
-    record
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .set_vault(state.vault_path.clone());
+    {
+        let mut r = record.lock().unwrap_or_else(|e| e.into_inner());
+        r.set_vault(state.vault_path.clone());
+        r.set_off_record(req.off_record);
+    }
+    let message = with_quote(state, tid.as_deref(), &req);
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),
@@ -457,7 +477,7 @@ async fn handle_chat(state: &Arc<WsState>, req: ChatRequest) {
             crate::device_actions_api::device_for_turn(state, t, req.device.as_ref())
         }),
     };
-    let abort = spawn_supervised(turn, config, req.text, history, req.files);
+    let abort = spawn_supervised(turn, config, message, history, req.files);
     if let Some(t) = tid {
         turns.insert(
             t,
@@ -526,7 +546,7 @@ fn open_thread(
     });
     let history = tid
         .as_deref()
-        .map(|t| thread_history(db, t, &fold_config(state)))
+        .map(|t| thread_history_before(db, t, &fold_config(state), req.off_record))
         .unwrap_or_default();
 
     let Some(t) = tid.as_deref() else {
@@ -544,7 +564,19 @@ fn open_thread(
     let meta = user_meta(req);
     let saved = db
         .with_conn(|conn| {
-            hq_db::chat::add_message_via(conn, t, "user", &stored, meta.as_ref(), Some(req.via))
+            hq_db::chat::add_message_marked(
+                conn,
+                t,
+                "user",
+                &stored,
+                meta.as_ref(),
+                Some(req.via),
+                &hq_db::chat::Marks {
+                    reply_to: req.reply_to.clone(),
+                    off_record: req.off_record,
+                    starred_at: None,
+                },
+            )
         })
         .ok();
     if let Some(id) = claimed {
@@ -616,14 +648,45 @@ fn thread_history(
     thread_id: &str,
     fold: &hq_core::config::ContextFoldConfig,
 ) -> ThreadHistory {
-    let view = hq_agent::fold::load_view(db, thread_id, fold)
+    let view = hq_agent::fold::load_view(db, thread_id, fold);
+    history_from(db, thread_id, view)
+}
+
+/// [`thread_history`] for the owner's message about to be saved, sent on or off the record: an
+/// ordinary message ends any off-the-record stretch before it.
+fn thread_history_before(
+    db: &hq_db::Database,
+    thread_id: &str,
+    fold: &hq_core::config::ContextFoldConfig,
+    off_record: bool,
+) -> ThreadHistory {
+    let view = hq_agent::fold::load_view_before(db, thread_id, fold, off_record);
+    history_from(db, thread_id, view)
+}
+
+fn history_from(
+    db: &hq_db::Database,
+    thread_id: &str,
+    view: anyhow::Result<hq_agent::fold::ThreadView>,
+) -> ThreadHistory {
+    let view = view
         .inspect_err(|e| tracing::warn!(thread_id, "could not load chat history: {e:#}"))
         .unwrap_or_default();
     // From the same view the model is sent, so a fold landing in between cannot hide a reply.
     let taint = hq_agent::fold::view_taint(&view, legacy_thread_taint(db, thread_id));
+    let shown: std::collections::HashMap<String, String> = view
+        .tail
+        .iter()
+        .map(|m| (m.message.message_id.clone(), m.message.content.clone()))
+        .collect();
     let tail = view.tail.into_iter().map(|stored| {
         let (m, meta) = (stored.message, stored.meta);
-        let text = chat_uploads::history_text(&m.content);
+        let mut text = chat_uploads::history_text(&m.content);
+        // A reply-to quotes only what is itself in view, so a quote never brings back a message
+        // that left it (an ended off-the-record stretch, or one folded away).
+        if let Some(quoted) = stored.marks.reply_to.as_ref().and_then(|id| shown.get(id)) {
+            text = quote_prefix(quoted, &text);
+        }
         let content = match (m.role.as_str(), ask::mcp_caller(meta.as_ref())) {
             ("user", Some(caller)) => ask::untrusted_question(&caller, &text),
             _ => text,
@@ -646,6 +709,39 @@ fn thread_history(
         .chain(tail)
         .collect();
     ThreadHistory { messages, taint }
+}
+
+/// Most characters of a quoted message the model is shown with a reply.
+const QUOTE_CHARS: usize = 300;
+
+/// The owner's words with the message they answered quoted in front.
+fn quote_prefix(quoted: &str, text: &str) -> String {
+    let quoted = chat_uploads::history_text(quoted);
+    let mut short: String = quoted.trim().chars().take(QUOTE_CHARS).collect();
+    if quoted.trim().chars().count() > QUOTE_CHARS {
+        short.push_str("...");
+    }
+    format!("[Replying to: \"{short}\"]\n{text}")
+}
+
+/// The turn's text for the model, with the message it answers quoted. The quote is dropped when
+/// that message is off the record and this one is not: an ordinary message cannot pull an ended
+/// stretch back into view.
+fn with_quote(state: &WsState, thread_id: Option<&str>, req: &ChatRequest) -> String {
+    let (Some(t), Some(id)) = (thread_id, req.reply_to.as_deref()) else {
+        return req.text.clone();
+    };
+    let quoted = state
+        .db
+        .with_conn(|c| hq_db::chat::get_stored(c, t, id))
+        .ok()
+        .flatten();
+    match quoted {
+        Some(q) if !q.marks.off_record || req.off_record => {
+            quote_prefix(&q.message.content, &req.text)
+        }
+        _ => req.text.clone(),
+    }
 }
 
 /// The thread-wide mark older builds wrote (`hq_db::thread_taint`), which `view_taint` still
@@ -1442,6 +1538,8 @@ mod tests {
             source: None,
             device: None,
             via: "web",
+            reply_to: None,
+            off_record: false,
         }
     }
 
@@ -1809,5 +1907,57 @@ mod tests {
             .with_conn(|c| hq_db::chat::list_threads(c, 50, 0, None))
             .unwrap_or_default();
         assert!(threads.is_empty(), "nothing was saved: {threads:?}");
+    }
+    #[tokio::test]
+    async fn an_off_the_record_send_is_marked_and_leaves_the_view_at_the_next_ordinary_one() {
+        let state = test_state();
+        let tid = state
+            .db
+            .with_conn(|c| {
+                let t = hq_db::chat::create_thread(c, "t", "user", "user")?.thread_id;
+                hq_db::chat::add_message(c, &t, "user", "on the record")?;
+                hq_db::chat::add_message(c, &t, "assistant", "noted")?;
+                Ok(t)
+            })
+            .unwrap();
+        let first = state
+            .db
+            .with_conn(|c| hq_db::chat::get_messages(c, &tid, 1))
+            .unwrap()[0]
+            .message_id
+            .clone();
+        let mut req = request(&tid, "between us, the salary is 2m", None);
+        req.off_record = true;
+        req.reply_to = Some(first.clone());
+        req.client_id = None;
+        handle_chat(&state, req).await;
+        state.active_chat_turns.write().await.clear();
+        let page = state
+            .db
+            .with_conn(|c| hq_db::chat::get_messages_page(c, &tid, 10, None))
+            .unwrap();
+        let secret = page.last().unwrap();
+        assert!(secret.marks.off_record);
+        assert_eq!(secret.marks.reply_to.as_deref(), Some(first.as_str()));
+
+        let fold = hq_core::config::ContextFoldConfig::default();
+        let still = thread_history_before(&state.db, &tid, &fold, true);
+        assert!(
+            still.messages.iter().any(|m| m.content.contains("salary")),
+            "a follow-up off the record still sees the stretch"
+        );
+        let after = thread_history_before(&state.db, &tid, &fold, false);
+        assert!(
+            !after.messages.iter().any(|m| m.content.contains("salary")),
+            "an ordinary message ends it"
+        );
+        assert!(after.messages.iter().any(|m| m.content == "noted"));
+
+        // An ordinary reply to the off-the-record message cannot quote it back into view.
+        let mut quoting = request(&tid, "what about it?", None);
+        quoting.reply_to = Some(secret.message.message_id.clone());
+        assert_eq!(with_quote(&state, Some(&tid), &quoting), "what about it?");
+        quoting.reply_to = Some(first);
+        assert!(with_quote(&state, Some(&tid), &quoting).starts_with("[Replying to: \"noted\"]"));
     }
 }

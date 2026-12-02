@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ExternalLink, FileText, Loader2 } from 'lucide-react'
+import { ExternalLink, FileText, Loader2, Star } from 'lucide-react'
 import { Sheet } from '~/components/ui/Sheet'
 import { t } from '~/strings'
 import { relTime } from '~/lib/time'
@@ -40,8 +40,14 @@ export function ShelfSheet({ onClose, onOpenChat }: Props) {
     { key: 'made', label: t('shelf_made') },
     { key: 'shared', label: t('shelf_shared') },
     { key: 'links', label: t('shelf_links') },
+    { key: 'saved', label: t('shelf_saved') },
   ]
-  const empty = tab === 'made' ? t('shelf_empty_made') : tab === 'shared' ? t('shelf_empty_shared') : t('shelf_empty_links')
+  const empty = {
+    made: t('shelf_empty_made'),
+    shared: t('shelf_empty_shared'),
+    links: t('shelf_empty_links'),
+    saved: t('shelf_empty_saved'),
+  }[tab]
 
   return (
     <Sheet title={t('shelf_title')} onClose={onClose} placement="side">
@@ -63,7 +69,7 @@ export function ShelfSheet({ onClose, onOpenChat }: Props) {
         <ul className="hq-shelf-list">
           {state.items.map((item) => (
             <li key={`${item.messageId}:${item.path ?? item.name}`} className="hq-shelf-item">
-              <ShelfRow item={item} onOpenFile={onClose} />
+              <ShelfRow item={item} onOpenFile={onClose} onOpenChat={() => onOpenChat(item.threadId)} />
               <button type="button" className="a-link hq-shelf-from" onClick={() => onOpenChat(item.threadId)}>
                 {t('shelf_from_chat', { title: item.threadTitle || t('chat_new_chat') })} · {relTime(item.createdAt)}
               </button>
@@ -75,7 +81,18 @@ export function ShelfSheet({ onClose, onOpenChat }: Props) {
   )
 }
 
-function ShelfRow({ item, onOpenFile }: { item: ShelfItem; onOpenFile: () => void }) {
+function ShelfRow({ item, onOpenFile, onOpenChat }: { item: ShelfItem; onOpenFile: () => void; onOpenChat: () => void }) {
+  if (item.kind === 'message') {
+    return (
+      <button type="button" className="hq-shelf-main" onClick={onOpenChat}>
+        <Star className="a-ic" aria-hidden="true" />
+        <span>
+          <b>{item.by === 'you' ? t('chat_reply_you') : t('chat_reply_hq')}</b>
+          <span className="a-cap a-muted">{item.name}</span>
+        </span>
+      </button>
+    )
+  }
   if (item.kind === 'file' && item.path) {
     return (
       <Link to="/notes/$" params={{ _splat: item.path }} onClick={onOpenFile} className="hq-shelf-main" title={t('chat_open_file', { name: item.name })}>

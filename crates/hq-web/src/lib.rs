@@ -60,6 +60,7 @@ mod sessions_api;
 mod settings_api;
 mod setup_api;
 mod shelf_api;
+mod star_api;
 mod subagent_followup;
 #[cfg(feature = "suite")]
 mod suite_api;

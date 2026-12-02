@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
-import { Mic, Copy, Check, FilePlus, ListChecks, Pencil, Plug, RotateCw, Terminal } from 'lucide-react'
+import { Mic, Copy, Check, EyeOff, FilePlus, ListChecks, Pencil, Plug, Reply, RotateCw, Star, Terminal } from 'lucide-react'
 import type { ToolStep } from '~/store/threadStore'
 import type { DriverMeta } from '~/lib/sessionsApi'
 import type { ChatAttachment } from '~/lib/chatUploads'
@@ -16,6 +16,7 @@ import { MessageAttachments } from './AttachmentChips'
 import { t, type StringKey } from '~/strings'
 import type { RecordedVia } from '~/lib/threadApi'
 import { MarkdownViewer } from '../MarkdownViewer'
+import { useSwipeToReply } from './useSwipeToReply'
 
 const COPIED_FLASH_MS = 1500
 export const HQ_MARK = '/icons/hq-mark-96.png'
@@ -41,6 +42,16 @@ interface DisplayMessage {
   files?: ReplyFile[]
   /** The notes HQ remembered and showed the model for this reply. */
   recalled?: number[]
+  /** Starred by the owner. */
+  starred?: boolean
+  /** Sent off the record, or HQ's answer to such a message. */
+  offRecord?: boolean
+}
+
+/** The message a reply answers, as its bubble quotes it. `null` text: it is no longer loaded here. */
+export interface Quoted {
+  role: 'user' | 'assistant'
+  text: string | null
 }
 
 interface Props {
@@ -65,14 +76,21 @@ interface Props {
   onOpenMade?: (note: MadeNote) => void
   /** Helpers still working in real state. */
   runningHelpers?: number
+  /** The message this one answers, quoted above it. */
+  quoted?: Quoted
+  /** Offered on saved messages: reply to this one (also a swipe to the right on a touch screen). */
+  onReply?: () => void
+  /** Offered on saved messages: star or unstar. */
+  onStar?: () => void
 }
 
 /**
  * One chat message. A streaming reply renders through this same layout
  * (thinking, tools, then text), so nothing moves when it becomes a saved message.
  */
-export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onStop, onOpenSource, onOpenMade, runningHelpers }: Props) {
+export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onStop, onOpenSource, onOpenMade, runningHelpers, quoted, onReply, onStar }: Props) {
   const [copied, setCopied] = useState(false)
+  const swipe = useSwipeToReply(live ? undefined : onReply)
   const isUser = message.role === 'user'
   const steps = message.toolSteps ?? []
   const replyCredits = isUser ? null : totalCredits(message.stepCredits)
@@ -87,7 +105,13 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
   }
 
   return (
-    <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg`}>
+    <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg${message.offRecord ? ' hq-off-record' : ''}`} {...swipe}>
+      {message.offRecord && (
+        <span className="a-cap a-muted hq-msg-label">
+          <EyeOff className="a-ic xs" aria-hidden="true" /> {t('chat_off_record_label')}
+        </span>
+      )}
+      {quoted && <QuoteLine quoted={quoted} />}
       {isUser && message.viaMcp && <McpLabel caller={message.viaMcp} />}
       {isUser && !message.viaMcp && message.recordedVia && <ViaLabel via={message.recordedVia} />}
       {isUser && message.spoken && (
@@ -127,6 +151,23 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
             )}
           </span>
           <span className="hq-msg-actions">
+            {onReply && (
+              <button type="button" onClick={onReply} className="a-ib sm" title={t('chat_reply')} aria-label={t('chat_reply')}>
+                <Reply className="a-ic xs" aria-hidden="true" />
+              </button>
+            )}
+            {onStar && (
+              <button
+                type="button"
+                onClick={onStar}
+                className="a-ib sm"
+                title={message.starred ? t('chat_unstar') : t('chat_star')}
+                aria-label={message.starred ? t('chat_unstar') : t('chat_star')}
+                aria-pressed={!!message.starred}
+              >
+                <Star className={`a-ic xs${message.starred ? ' hq-starred' : ''}`} aria-hidden="true" />
+              </button>
+            )}
             {onEdit && (
               <button type="button" onClick={onEdit} className="a-ib sm" title={t('chat_edit_resend')} aria-label={t('chat_edit_resend')}>
                 <Pencil className="a-ic xs" aria-hidden="true" />
@@ -155,6 +196,22 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
           </span>
         </div>
       )}
+    </div>
+  )
+}
+
+/** Most characters of a quoted message shown above a reply. */
+const QUOTE_CHARS = 140
+
+/** The message a reply answers, in one short line. */
+export function QuoteLine({ quoted }: { quoted: Quoted }) {
+  const who = quoted.role === 'user' ? t('chat_reply_you') : t('chat_reply_hq')
+  const flat = quoted.text?.replace(/\s+/g, ' ').trim() ?? ''
+  const text = quoted.text === null ? t('chat_quote_missing') : flat.length > QUOTE_CHARS ? `${flat.slice(0, QUOTE_CHARS)}...` : flat
+  return (
+    <div className="hq-quote">
+      <span className="a-cap a-muted">{t('chat_replying_to', { who })}</span>
+      <span className="a-cap hq-quote-text">{text}</span>
     </div>
   )
 }

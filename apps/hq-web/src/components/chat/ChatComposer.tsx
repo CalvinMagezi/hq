@@ -1,6 +1,7 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '~/strings'
-import { Plus, Send, Square, WifiOff } from 'lucide-react'
+import { EyeOff, Plus, Send, Square, WifiOff, X } from 'lucide-react'
+import { QuoteLine, type Quoted } from './ChatBubble'
 import { SlashCommandPalette, SLASH_COMMANDS, matchingSlashCommands, isSlashInput } from './SlashCommandPalette'
 import { enterSendsMessage, readEnterSends, writeEnterSends } from '~/lib/enterRule'
 import { tooBig } from '~/lib/chatUploads'
@@ -32,6 +33,12 @@ interface Props {
   canQueue?: boolean
   /** An edited message keeps its earlier files, so it can be sent with no new text or files. */
   hasKeptFiles?: boolean
+  /** The message the next send answers, shown above the box with a way to cancel. */
+  replyTo?: Quoted | null
+  onCancelReply?: () => void
+  /** The next send goes off the record. */
+  offRecord?: boolean
+  onToggleOffRecord?: () => void
 }
 
 /** Message input with attachments, the slash-command palette and the send/stop button. */
@@ -53,7 +60,7 @@ export function sendState({ connected, running, canQueue, plain, blocked, hasCon
 }
 
 export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function ChatComposer(
-  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false },
+  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord },
   ref,
 ) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -141,6 +148,11 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
         return
       }
     }
+    if (e.key === 'Escape' && replyTo && onCancelReply) {
+      e.preventDefault()
+      onCancelReply()
+      return
+    }
     if (e.key === 'Escape' && running) {
       onStop()
       return
@@ -190,8 +202,21 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
         </p>
       )}
       <ComposerAttachments items={attachments} onRemove={onRemoveAttachment} onRetry={onRetryAttachment} />
+      {replyTo && (
+        <div className="hq-comp-reply">
+          <QuoteLine quoted={replyTo} />
+          <button type="button" className="a-ib sm" onClick={onCancelReply} title={t('chat_reply_cancel')} aria-label={t('chat_reply_cancel')}>
+            <X className="a-ic xs" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+      {offRecord && (
+        <p role="status" className="a-cap hq-comp-note hq-off-record-note">
+          <EyeOff className="a-ic xs" aria-hidden="true" /> {t('chat_off_record_on')}
+        </p>
+      )}
 
-      <div className="a-comp">
+      <div className="a-comp" data-off-record={offRecord || undefined}>
       <div className="a-comp-in">
         <input
           ref={fileInputRef}
@@ -208,6 +233,18 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
         <button type="button" className="a-ib" onClick={() => fileInputRef.current?.click()} aria-label={t('chat_attach')}>
           <Plus className="a-ic" aria-hidden="true" />
         </button>
+        {onToggleOffRecord && (
+          <button
+            type="button"
+            className={`a-ib${offRecord ? ' on' : ''}`}
+            onClick={onToggleOffRecord}
+            aria-pressed={offRecord}
+            title={offRecord ? t('chat_off_record_on') : t('chat_off_record_off')}
+            aria-label={t('chat_off_record_off')}
+          >
+            <EyeOff className="a-ic" aria-hidden="true" />
+          </button>
+        )}
         <div className="a-comp-field">
           <label className="a-sr" htmlFor="hq-composer">
             {t('chat_message_hq')}
