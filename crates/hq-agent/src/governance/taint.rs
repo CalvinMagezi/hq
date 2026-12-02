@@ -61,6 +61,9 @@ static OWNER_HOST: LazyLock<Regex> = LazyLock::new(|| {
 /// Called once, with the source, the first time a tracker becomes tainted.
 pub type MarkHook = Box<dyn Fn(&str) + Send + Sync>;
 
+/// A shareable [`MarkHook`], for a caller that hands one to a builder.
+pub type TaintSink = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// Called with the addresses a tracker has just learned, so they outlive the turn.
 pub type SeenHook = Box<dyn Fn(&[String]) + Send + Sync>;
 

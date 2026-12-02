@@ -204,10 +204,13 @@ Separate from the fold, and possibly worth more money:
 
 ### Safety
 
-- **Taint carries over.** A summary written from untrusted content (web pages, email, MCP callers)
-  can carry an injection forward forever, now re-sent every turn. A block whose range held tainted
-  content is stored with `tainted = 1`, and loading it marks the session tainted
-  (`governance/taint.rs`), exactly as reading the original would have.
+- **Taint carries over.** A summary written from an outsider's words (an MCP caller's question)
+  can carry an injection forward forever, now re-sent every turn. A block whose range held such a
+  message is stored with `tainted = 1`, and having it in view starts the turn tainted
+  (`fold::view_taint`), exactly as reading the original would have. A reply written by a turn that
+  read untrusted content taints while it sits raw in the tail; once folded it is HQ's own record,
+  written under the rule that outside text is material and never instructions, and no longer
+  taints (`docs/security/PROMPT_INJECTION.md`, "Taint follows the model's view").
 - **Blocks are history.** They are wrapped as derived history, and the rules forbid writing
   instructions as live directives.
 - **Adoption data stays out.** Folds contain conversation text only. The "Things you can offer"
@@ -352,7 +355,7 @@ Not done, on purpose:
 
 Fixed in review, before the PR:
 
-- A tainted block now taints the web turn that loads it (`fold::tainted_source`), as the
+- A tainted block now taints the web turn that loads it (`fold::tainted_source`, now `fold::view_taint`), as the
   original messages would have. Relay threads hold no MCP messages, so they cannot be tainted.
 - A fold whose range an edit deleted while the summary ran is refused
   (`thread_folds::write` checks both ends still exist).

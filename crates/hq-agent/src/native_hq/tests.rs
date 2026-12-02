@@ -667,3 +667,49 @@ fn the_owner_clock_line_goes_to_the_owner_only_and_only_with_a_zone() {
         "a restricted audience is not told where the owner is"
     );
 }
+
+/// A turn tainted only by HQ's own earlier reply keeps the owner's words theirs (hosts they named
+/// still count for the fetch rule); one tainted by an outsider's words in view does not. Both
+/// report their starting source to the surface, so the reply they write is stamped.
+#[tokio::test]
+async fn history_taint_keeps_the_owners_words_and_outsider_taint_does_not() {
+    let vault = tempfile::TempDir::new().unwrap();
+    let config = HqConfig {
+        openrouter_api_key: Some("test-key-no-network".to_string()),
+        vault_path: vault.path().to_path_buf(),
+        ..Default::default()
+    };
+    let build = |history_taint: Option<&str>, untrusted_input: Option<&str>| {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = seen.clone();
+        let mut hooks = NativeHqHooks {
+            history_taint: history_taint.map(str::to_string),
+            untrusted_input: untrusted_input.map(str::to_string),
+            on_taint: Some(Arc::new(move |s: &str| sink.lock().unwrap().push(s.into()))),
+            ..Default::default()
+        };
+        let builder = native_builder(
+            &config,
+            "read docs.example.com for me",
+            String::new(),
+            vault.path().to_path_buf(),
+            SessionConfig::default(),
+            &mut hooks,
+        );
+        (builder, seen)
+    };
+
+    let (builder, seen) = build(Some("web_fetch"), None);
+    let session = builder.build().await.unwrap();
+    let taint = session.taint.clone().unwrap();
+    assert_eq!(taint.source().as_deref(), Some("web_fetch"));
+    assert!(taint.owner_named_host("docs.example.com"));
+    assert_eq!(*seen.lock().unwrap(), vec!["web_fetch".to_string()]);
+
+    let (builder, seen) = build(None, Some(crate::fold::TAINTED_FOLD_SOURCE));
+    let session = builder.build().await.unwrap();
+    let taint = session.taint.clone().unwrap();
+    assert!(taint.is_tainted());
+    assert!(!taint.owner_named_host("docs.example.com"));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}

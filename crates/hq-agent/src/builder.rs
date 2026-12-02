@@ -275,7 +275,8 @@ pub struct SessionBuilder {
     worker_checkouts: Option<PathBuf>,
     /// Why the session counts as having read untrusted text before its first tool call.
     untrusted_input: Option<String>,
-    taint_thread: Option<String>,
+    seen_urls_thread: Option<String>,
+    on_taint: Option<crate::governance::TaintSink>,
     /// Nobody is there to approve a call; see [`Self::unattended`].
     unattended: bool,
     /// Text the owner wrote themselves; see [`Self::owner_words`].
@@ -323,7 +324,8 @@ impl SessionBuilder {
             tool_deny_prefixes: Vec::new(),
             worker_checkouts: None,
             untrusted_input: None,
-            taint_thread: None,
+            seen_urls_thread: None,
+            on_taint: None,
             unattended: false,
             owner_words: Vec::new(),
             pinned_model: None,
@@ -550,11 +552,20 @@ impl SessionBuilder {
         self
     }
 
-    /// Carry taint across the turns of one chat thread: start tainted if an earlier turn read
-    /// untrusted content, and record the thread when this turn does. Unreadable state counts
-    /// as tainted.
-    pub fn taint_thread(mut self, thread_id: impl Into<String>) -> Self {
-        self.taint_thread = Some(thread_id.into());
+    /// Carry the addresses earlier turns of one chat thread saw arrive from outside, and record
+    /// the ones this turn sees. Taint itself is not carried: a turn starts tainted only from what
+    /// its history puts in the model's view (`hq_agent::fold::view_taint`, passed in as
+    /// [`Self::untrusted_input`]).
+    pub fn thread_seen_urls(mut self, thread_id: impl Into<String>) -> Self {
+        self.seen_urls_thread = Some(thread_id.into());
+        self
+    }
+
+    /// Called once, with the source, when this session (or a sub-agent sharing its tracker) is
+    /// first tainted, including a start from [`Self::untrusted_input`]. A chat surface uses it to
+    /// stamp the reply this turn writes, so a later turn knows the reply may carry outside text.
+    pub fn on_taint(mut self, hook: crate::governance::TaintSink) -> Self {
+        self.on_taint = Some(hook);
         self
     }
 
@@ -650,12 +661,9 @@ impl SessionBuilder {
         let allowed_paths = self.allowed_paths(&vault_path);
         let mut tools = self.native_tools(&vault_path, shared_db.clone());
         // One taint flag for this session and every sub-agent it spawns.
-        let taint = crate::governance::TaintTracker::new();
-        if let Some(source) = &self.untrusted_input {
-            taint.mark(source);
-        }
-        if let Some(thread_id) = &self.taint_thread {
-            carry_thread_taint(&taint, shared_db.as_ref(), thread_id);
+        let taint = start_taint(self.on_taint.clone(), self.untrusted_input.as_deref());
+        if let Some(thread_id) = &self.seen_urls_thread {
+            carry_seen_urls(&taint, shared_db.as_ref(), thread_id);
         }
         if self.unattended {
             taint.set_unattended();
@@ -799,25 +807,29 @@ mod compat_tests;
 #[cfg(test)]
 mod tests;
 
-/// Starts `taint` from the thread's recorded source and persists a new one the moment it is set.
-fn carry_thread_taint(
+/// The session's tracker: the hook first, so a turn that starts tainted reports it too, then the
+/// starting mark.
+fn start_taint(
+    on_taint: Option<crate::governance::TaintSink>,
+    untrusted_input: Option<&str>,
+) -> crate::governance::TaintTracker {
+    let taint = crate::governance::TaintTracker::new();
+    if let Some(hook) = on_taint {
+        taint.on_first_mark(Box::new(move |source| hook(source)));
+    }
+    if let Some(source) = untrusted_input {
+        taint.mark(source);
+    }
+    taint
+}
+
+/// Starts `taint` with the addresses earlier turns of the thread saw, and records new ones.
+fn carry_seen_urls(
     taint: &crate::governance::TaintTracker,
     db: Option<&Arc<hq_db::Database>>,
     thread_id: &str,
 ) {
-    use hq_db::thread_taint;
-    let Some(db) = db else {
-        taint.mark(thread_taint::UNREADABLE_SOURCE);
-        return;
-    };
-    match db.with_conn(|conn| thread_taint::source(conn, thread_id)) {
-        Ok(Some(source)) => taint.mark(&source),
-        Ok(None) => {}
-        Err(e) => {
-            tracing::warn!(%e, "thread taint unreadable; treating the thread as tainted");
-            taint.mark(thread_taint::UNREADABLE_SOURCE);
-        }
-    }
+    let Some(db) = db else { return };
     match db.with_conn(|conn| hq_db::thread_seen_urls::load(conn, thread_id)) {
         Ok(urls) => taint.load_seen(urls),
         Err(e) => {
@@ -830,12 +842,6 @@ fn carry_thread_taint(
             seen_db.with_conn(|conn| hq_db::thread_seen_urls::add(conn, &seen_thread, urls))
         {
             tracing::warn!(%e, "could not record the addresses this chat saw");
-        }
-    }));
-    let (db, thread_id) = (db.clone(), thread_id.to_string());
-    taint.on_first_mark(Box::new(move |source| {
-        if let Err(e) = db.with_conn(|conn| thread_taint::mark(conn, &thread_id, source)) {
-            tracing::warn!(%e, "could not record thread taint");
         }
     }));
 }

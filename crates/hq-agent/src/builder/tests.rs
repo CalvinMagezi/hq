@@ -1167,68 +1167,54 @@ fn memories_and_concept_matches_leave_the_system_prompt_for_the_turn_note() {
     assert!(!volatile.contains("an old line") && !stable.contains("an old line"));
 }
 
-mod thread_taint_carryover {
+mod taint_hook {
     use super::*;
-    use crate::governance::{TaintTracker, is_untrusted_source};
-    use hq_db::{chat, thread_taint};
+    use crate::governance::TaintSink;
+    use std::sync::Mutex;
 
-    fn db_with_threads() -> (Arc<hq_db::Database>, String, String, std::path::PathBuf) {
+    fn recorder() -> (TaintSink, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let hook: TaintSink = Arc::new(move |s: &str| sink.lock().unwrap().push(s.to_string()));
+        (hook, seen)
+    }
+
+    #[test]
+    fn a_turn_that_starts_tainted_reports_its_source_once() {
+        let (hook, seen) = recorder();
+        let taint = start_taint(Some(hook), Some("an hq_ask question"));
+        taint.mark("web_fetch");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec!["an hq_ask question".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_clean_turn_reports_its_first_read_only() {
+        let (hook, seen) = recorder();
+        let taint = start_taint(Some(hook), None);
+        assert!(!taint.is_tainted() && seen.lock().unwrap().is_empty());
+        taint.mark("vault_search");
+        taint.mark("web_fetch");
+        assert_eq!(*seen.lock().unwrap(), vec!["vault_search".to_string()]);
+    }
+
+    #[test]
+    fn a_thread_mark_no_longer_taints_the_tracker() {
         let dir = std::env::temp_dir().join(format!("hq-thread-taint-{}", uuid::Uuid::new_v4()));
         let db = Arc::new(hq_db::Database::open(&dir.join("vault.db")).unwrap());
-        let (a, b) = db
+        let thread = db
             .with_conn(|c| {
-                let a = chat::create_thread(c, "a", "user", "user")?.thread_id;
-                let b = chat::create_thread(c, "b", "user", "user")?.thread_id;
-                Ok((a, b))
+                let t = hq_db::chat::create_thread(c, "a", "user", "user")?.thread_id;
+                hq_db::thread_taint::mark(c, &t, "web_fetch")?;
+                Ok(t)
             })
             .unwrap();
-        (db, a, b, dir)
-    }
-
-    /// One turn: a fresh tracker for the thread, then the tool results the turn produced.
-    fn turn(db: &Arc<hq_db::Database>, thread: &str, tools: &[&str]) -> TaintTracker {
-        let taint = TaintTracker::new();
-        carry_thread_taint(&taint, Some(db), thread);
-        for tool in tools.iter().filter(|t| is_untrusted_source(t, "")) {
-            taint.mark(tool);
-        }
-        taint
-    }
-
-    #[test]
-    fn a_read_in_one_turn_taints_the_next_turn_of_that_thread_only() {
-        for source in [hq_tools::calendar::LIST_TOOL_NAME, "web_fetch"] {
-            let (db, a, b, dir) = db_with_threads();
-            assert!(!turn(&db, &a, &["vault_write_note"]).is_tainted());
-            assert!(turn(&db, &a, &[source]).is_tainted());
-            assert_eq!(turn(&db, &a, &[]).source().as_deref(), Some(source));
-            assert!(!turn(&db, &b, &[]).is_tainted());
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    }
-
-    #[test]
-    fn a_clean_thread_stays_clean() {
-        let (db, a, _, dir) = db_with_threads();
-        for _ in 0..3 {
-            assert!(!turn(&db, &a, &["vault_write_note"]).is_tainted());
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn an_unreadable_record_fails_closed() {
-        let (db, a, _, dir) = db_with_threads();
-        db.with_conn(|c| Ok(c.execute_batch("ALTER TABLE chat_threads DROP COLUMN taint_source")?))
-            .unwrap();
-        let taint = turn(&db, &a, &[]);
-        assert_eq!(
-            taint.source().as_deref(),
-            Some(thread_taint::UNREADABLE_SOURCE)
-        );
-        let no_db = TaintTracker::new();
-        carry_thread_taint(&no_db, None, &a);
-        assert!(no_db.is_tainted());
+        let taint = start_taint(None, None);
+        carry_seen_urls(&taint, Some(&db), &thread);
+        // The old thread-wide mark is the history's to weigh (`fold::view_taint`), not the tracker's.
+        assert!(!taint.is_tainted());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
