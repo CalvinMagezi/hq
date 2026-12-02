@@ -269,6 +269,10 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             get(threads_api::get_thread_messages_handler),
         )
         .route(
+            "/api/threads/{thread_id}/messages/{message_id}/star",
+            post(star_api::star_handler),
+        )
+        .route(
             "/api/threads/{thread_id}/window",
             get(thread_search_api::thread_window_handler),
         )

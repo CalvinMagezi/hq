@@ -78,6 +78,12 @@ export interface ThreadMessage {
   recalled?: number[]
   /** Where it was written, when that was not the web app: the phone, desktop, Telegram, Discord or the terminal. */
   recordedVia?: RecordedVia
+  /** The message this one answers, by id. */
+  replyTo?: string
+  /** Starred by the owner: on the Shelf's Saved list. */
+  starred?: boolean
+  /** Sent off the record (or HQ's reply to one): never in memory, summaries, search or the Shelf. */
+  offRecord?: boolean
 }
 
 /** A reply still streaming in one chat. Every chat has its own, so several run at once. */
@@ -118,6 +124,8 @@ interface ThreadState {
   prependMessages: (threadId: string, older: ThreadMessage[], more: boolean) => void
   /** Drop a message and everything after it (an edit or a regenerate replaces them). */
   removeFrom: (threadId: string, messageId: string) => void
+  /** Changes one saved message in place, such as its star. */
+  patchMessage: (threadId: string, messageId: string, patch: Partial<ThreadMessage>) => void
 
   startTurn: (threadId: string) => void
   /** Chats whose last turn ended while HQ waits for the owner's yes. */
@@ -224,6 +232,17 @@ export const useThreadStore = create<ThreadState>()(
             return {
               threadMessages: { ...s.threadMessages, [threadId]: [...fresh, ...current] },
               olderAvailable: { ...s.olderAvailable, [threadId]: more },
+            }
+          }),
+        patchMessage: (threadId, messageId, patch) =>
+          set((s) => {
+            const current = s.threadMessages[threadId]
+            if (!current?.some((m) => m.messageId === messageId)) return {}
+            return {
+              threadMessages: {
+                ...s.threadMessages,
+                [threadId]: current.map((m) => (m.messageId === messageId ? { ...m, ...patch } : m)),
+              },
             }
           }),
         removeFrom: (threadId, messageId) =>

@@ -225,6 +225,7 @@ async fn start_ask_turn(state: &Arc<WsState>, req: &AskStart<'_>) -> Result<Stri
         message,
         meta: Some(meta),
         recorded_via: None,
+        marks: Default::default(),
     };
     state.broadcast(
         &json!({"type": "turn_start", "thread_id": req.thread_id, "user_message": saved, "client_id": null, "replace_from": null})
@@ -953,6 +954,8 @@ mod tests {
                 source: None,
                 device: None,
                 via: "web",
+                reply_to: None,
+                off_record: false,
             },
         )
         .await;

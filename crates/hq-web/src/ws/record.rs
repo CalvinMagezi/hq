@@ -64,6 +64,8 @@ pub(super) struct TurnRecord {
     taint: Option<String>,
     /// Where the turn's message was written (`web`, `android`, `desktop`), saved on the reply too.
     via: Option<&'static str>,
+    /// The turn's message went off the record, so its reply does too.
+    off_record: bool,
 }
 
 /// Wall-clock start of a reply (milliseconds since the epoch), taken when its record is made.
@@ -98,6 +100,8 @@ pub(super) struct ReplyToSave {
     pub meta: Option<Value>,
     /// Where the reply was delivered: the same place its question was written.
     pub via: Option<&'static str>,
+    /// Answers an off-the-record message, so it is off the record too.
+    pub off_record: bool,
     /// The kind of offer the meta carries, to note it as shown once the reply has an id.
     pub offer_kind: Option<&'static str>,
 }
@@ -114,6 +118,11 @@ impl TurnRecord {
             via,
             ..Self::default()
         }
+    }
+
+    /// Marks the reply off the record, as its question was.
+    pub(super) fn set_off_record(&mut self, off_record: bool) {
+        self.off_record = off_record;
     }
 
     pub(super) fn with_driver(driver: Value) -> Self {
@@ -296,6 +305,7 @@ impl TurnRecord {
             content,
             meta,
             via: self.via,
+            off_record: self.off_record,
             offer_kind,
         })
     }

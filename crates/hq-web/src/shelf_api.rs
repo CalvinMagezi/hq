@@ -1,6 +1,6 @@
 //! `GET /api/shelf`: the files and links from the owner's chats, in one place. A view over the
-//! messages (`hq_db::chat_shelf`), split by who made it: files the owner shared, files HQ made, and
-//! links from either side. Each item names its chat and message so the app can jump back to it.
+//! messages (`hq_db::chat_shelf`), split by who made it: files the owner shared, files HQ made,
+//! links from either side, and messages the owner starred ("Saved"). Each item names its chat and message so the app can jump back to it.
 //! Nothing is stored for the Shelf and no model is involved.
 
 use axum::{
@@ -24,7 +24,7 @@ const MAX_URL_CHARS: usize = 500;
 
 #[derive(Deserialize)]
 pub(crate) struct ShelfQuery {
-    /// `files` or `links`.
+    /// `files`, `links` or `saved`.
     kind: Option<String>,
     /// For files: `you` (shared by the owner) or `hq` (made by HQ).
     by: Option<String>,
@@ -33,11 +33,11 @@ pub(crate) struct ShelfQuery {
 
 #[derive(Debug, Serialize, PartialEq)]
 struct ShelfItem {
-    /// `file` or `link`.
+    /// `file`, `link` or `message` (a starred message).
     kind: &'static str,
     /// `you` or `hq`.
     by: &'static str,
-    /// The file name, or the address for a link.
+    /// The file name, the address for a link, or the start of a starred message.
     name: String,
     /// A vault path for a file; a link has none.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,6 +115,20 @@ fn file_items(row: &Row, by: &'static str, files: Vec<serde_json::Value>) -> Vec
         .collect()
 }
 
+/// Most characters of a starred message the Shelf lists; the app opens the whole message.
+const SAVED_PREVIEW_CHARS: usize = 200;
+
+/// The start of a starred message on one line, without the attachment marker.
+fn saved_preview(content: &str) -> String {
+    let text = crate::chat_uploads::strip_marker(content);
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = flat.chars().take(SAVED_PREVIEW_CHARS).collect();
+    if flat.chars().count() > SAVED_PREVIEW_CHARS {
+        out.push_str("...");
+    }
+    out
+}
+
 fn items_from(source: Source, rows: Vec<Row>) -> Vec<ShelfItem> {
     let mut out = Vec::new();
     let mut seen_links = std::collections::HashSet::new();
@@ -138,6 +152,25 @@ fn items_from(source: Source, rows: Vec<Row>) -> Vec<ShelfItem> {
                     .cloned()
                     .unwrap_or_default();
                 out.extend(file_items(&row, "hq", files));
+            }
+            Source::Starred => {
+                let by = if row.stored.message.role == "user" {
+                    "you"
+                } else {
+                    "hq"
+                };
+                out.push(ShelfItem {
+                    kind: "message",
+                    by,
+                    name: saved_preview(&row.stored.message.content),
+                    path: None,
+                    mime: None,
+                    size: None,
+                    thread_id: row.stored.message.thread_id.clone(),
+                    thread_title: row.thread_title.clone(),
+                    message_id: row.stored.message.message_id.clone(),
+                    created_at: row.stored.message.created_at.clone(),
+                });
             }
             Source::Links => {
                 let by = if row.stored.message.role == "user" {
@@ -179,10 +212,11 @@ pub(crate) async fn shelf_handler(
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let source = match (q.kind.as_deref().unwrap_or("files"), q.by.as_deref()) {
         ("links", _) => Source::Links,
+        ("saved", _) => Source::Starred,
         ("files", Some("hq")) => Source::MadeFiles,
         ("files", None | Some("you") | Some("")) => Source::SharedFiles,
         ("files", Some(_)) => return ApiError::bad_request("by must be you or hq").into_response(),
-        _ => return ApiError::bad_request("kind must be files or links").into_response(),
+        _ => return ApiError::bad_request("kind must be files, links or saved").into_response(),
     };
     // Read a few messages more than items wanted (one message can hold several files, and a link
     // said twice shows once), not the whole history: whole messages are loaded, and a phone on a

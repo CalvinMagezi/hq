@@ -29,6 +29,7 @@ import example.hq.spike.ui.shell.UndoKind
 import example.hq.spike.data.Connection
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.NoteNotFound
+import example.hq.spike.data.SendMarks
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.chat.blocks.Attachments
@@ -118,6 +119,12 @@ class ChatActions(
     val onSessionDrive: (String, Boolean) -> Unit = { _, _ -> },
     val onStopWatching: (String) -> Unit = {},
     val onLocalOfferAnswer: (LocalOfferKind, Boolean) -> Unit = { _, _ -> },
+    /** Swipe or Reply on a message: the next send answers it. */
+    val onReply: (String) -> Unit = {},
+    val onCancelReply: () -> Unit = {},
+    val onToggleOffRecord: () -> Unit = {},
+    /** Stars a message for the Shelf, or takes the star off, by its id. */
+    val onStar: (String) -> Unit = {},
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -141,6 +148,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private class LastQuestion(val threadId: String?, val text: String, val files: List<Attachment>, val contexts: List<ContextRef>)
     private var lastQuestion: LastQuestion? = null
     private val sentReplace = mutableMapOf<String, String>()
+    /** The marks each question in flight was sent with, so Try again sends it the same way. */
+    private val sentMarks = mutableMapOf<String, SendMarks>()
     private val outbox = services.chatOutbox
 
     /** Waiting messages the owner removed, so their bubble goes instead of turning into a send. */
@@ -172,6 +181,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onOpenSessions = ::openSessions, onCloseSessions = ::closeSessions, onSessionDrive = ::setSessionDrive, onStopWatching = ::stopWatching,
         onSlash = { name -> setDraft(if (name == "/topic") "/topic " else name) },
         onLocalOfferAnswer = ::answerLocalOffer,
+        onReply = ::replyTo, onCancelReply = { _state.update { it.copy(replyingTo = null) } },
+        onToggleOffRecord = { _state.update { it.copy(offRecord = !it.offRecord) } }, onStar = ::star,
     )
 
     init {
@@ -213,7 +224,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.TurnStart -> {
                 event.clientId?.let { cid ->
                     pending -= cid
-                    sentContexts.remove(cid); sentFiles.remove(cid); sentReplace.remove(cid)
+                    sentContexts.remove(cid); sentFiles.remove(cid); sentReplace.remove(cid); sentMarks.remove(cid)
                 }
                 // A first message was sent before its chat had an id; Retry finds it by that id.
                 lastQuestion = lastQuestion?.let { q -> if (q.threadId == null && event.threadId != null && event.clientId != null) LastQuestion(event.threadId, q.text, q.files, q.contexts) else q }
@@ -272,28 +283,36 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val sendContexts = contexts ?: s.contexts
         if (text.isBlank() && sendFiles.isEmpty()) return
         val clientId = "local-${UUID.randomUUID()}"
+        // An edit, a retry or a regenerate keeps the replaced message's marks on the server; a new message takes the composer's.
+        val marks = if (replaceFrom != null) SendMarks() else SendMarks(s.replyingTo.takeIf { fromComposer }, s.offRecord)
         // Offline, behind a running reply, or behind messages already waiting in this chat: it waits on the phone, in order.
         val waitingHere = outbox.all().any { it.threadId == s.threadId }
-        if (replaceFrom == null && (s.offline || s.running || waitingHere)) return queue(clientId, text, sendFiles, sendContexts, fromComposer)
+        if (replaceFrom == null && (s.offline || s.running || waitingHere)) {
+            // The outbox keeps plain words only. An off-the-record message must never go out as an ordinary one, so it stays in the composer.
+            if (marks.offRecord) return _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_off_record_waits))) }
+            if (marks.replyTo == null) return queue(clientId, text, sendFiles, sendContexts, fromComposer)
+        }
         if (!s.connected || s.running) return
         pending += clientId
         lastQuestion = LastQuestion(s.threadId, text, sendFiles, sendContexts)
         val kept = if (replaceFrom == null) s.messages else s.messages.takeWhile { it.id != replaceFrom }
         if (fromComposer) { sentContexts[clientId] = sendContexts; sentFiles[clientId] = s.files }
         if (replaceFrom != null) sentReplace[clientId] = replaceFrom
+        sentMarks[clientId] = marks
+        val replaced = replaceFrom?.let { id -> s.messages.firstOrNull { it.id == id } }
         _state.update {
             val sent = it.copy(
-                messages = kept + UiMessage(clientId, Speaker.User, text, sending = true, files = sendFiles),
+                messages = kept + UiMessage(clientId, Speaker.User, text, sending = true, files = sendFiles, replyTo = marks.replyTo ?: replaced?.replyTo, offRecord = marks.offRecord || replaced?.offRecord == true),
                 failed = false,
                 editing = null,
                 offerResult = null,
                 scrollToBottom = it.scrollToBottom + 1,
                 composerSent = if (fromComposer) it.composerSent + 1 else it.composerSent,
             )
-            if (fromComposer) sent.copy(draft = "", contexts = emptyList(), files = emptyList()) else sent
+            if (fromComposer) sent.copy(draft = "", contexts = emptyList(), files = emptyList(), replyingTo = null) else sent
         }
         if (fromComposer) drafts.edit().remove(draftKey(s.threadId)).apply()
-        if (!services.connection.sendChat(withContext(text, sendContexts), s.threadId, clientId, replaceFrom, sendFiles)) markNotSent(clientId)
+        if (!services.connection.sendChat(withContext(text, sendContexts), s.threadId, clientId, replaceFrom, sendFiles, marks = marks)) markNotSent(clientId)
         else if (fromComposer) maybeOfferRepo(text)
     }
 
@@ -373,7 +392,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val files = sentFiles[messageId]?.mapNotNull { it.uploaded } ?: msg.files
         val replaceFrom = sentReplace[messageId]
         _state.update { it.copy(messages = updated) }
-        val sent = services.connection.sendChat(withContext(msg.text, contexts), s.threadId ?: mainThreadId, messageId, replaceFrom, files)
+        val sent = services.connection.sendChat(withContext(msg.text, contexts), s.threadId ?: mainThreadId, messageId, replaceFrom, files, marks = sentMarks[messageId] ?: SendMarks(msg.replyTo, msg.offRecord))
         if (!sent) markNotSent(messageId)
     }
 
@@ -400,7 +419,32 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun editResend(id: String) {
         val m = _state.value.messages.firstOrNull { it.id == id && it.speaker == Speaker.User } ?: return
         val files = m.files.map { PendingFile(UUID.randomUUID().toString(), "", it.name, it.size, it.mime, FileStatus.Ready, uploaded = it) }
-        _state.update { it.copy(pressed = null, draft = m.text, editing = m.id, files = files) }
+        _state.update { it.copy(pressed = null, draft = m.text, editing = m.id, files = files, replyingTo = null) }
+    }
+
+    /** The next send answers [id]; the field takes focus. */
+    private fun replyTo(id: String) {
+        if (_state.value.messages.none { it.id == id && !it.id.startsWith("local-") }) return
+        _state.update { it.copy(pressed = null, replyingTo = id, editing = null, focusDraft = it.focusDraft + 1) }
+    }
+
+    /** Stars a message at once and asks HQ; if HQ does not take it, the star goes back and a notice says so. */
+    private fun star(id: String) {
+        val s = _state.value
+        val tid = s.threadId ?: return
+        val m = s.messages.firstOrNull { it.id == id } ?: return
+        val want = !m.starred
+        fun mark(on: Boolean) = _state.update { st -> st.copy(messages = st.messages.map { if (it.id == id) it.copy(starred = on) else it }) }
+        _state.update { it.copy(pressed = null) }
+        mark(want)
+        viewModelScope.launch {
+            try {
+                client.star(tid, id, want)
+            } catch (e: HqUnavailable) {
+                mark(!want)
+                _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_star_failed))) }
+            }
+        }
     }
 
     private fun loadOlder() {
@@ -451,7 +495,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
             it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false, chatsOpen = false,
-                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, pressed = null, hasOlder = false, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi())
+                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi())
         }
         sessionsPoll?.cancel()
         mergeQueued()
@@ -510,7 +554,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) })
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord))
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),

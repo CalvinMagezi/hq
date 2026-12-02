@@ -164,10 +164,14 @@ pub fn wire_post_turn_ingestion(
         if !hq_db::owner_prefs::memory_learning_on(&db) {
             return;
         }
-        // A chat the owner marked Private teaches HQ nothing. Read every turn, like the pause.
+        // A chat the owner marked Private, or a turn sent off the record, teaches HQ nothing.
+        // Read every turn, like the pause.
         if let Some(thread_id) = &source.thread_id
             && db
-                .with_conn(|conn| Ok(hq_db::chat::thread_is_private(conn, thread_id)))
+                .with_conn(|conn| {
+                    Ok(hq_db::chat::thread_is_private(conn, thread_id)
+                        || hq_db::chat::latest_user_off_record(conn, thread_id))
+                })
                 .unwrap_or(true)
         {
             return;

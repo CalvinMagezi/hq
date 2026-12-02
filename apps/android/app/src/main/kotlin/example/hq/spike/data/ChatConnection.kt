@@ -15,6 +15,9 @@ import example.hq.spike.ui.chat.blocks.Attachment
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** The owner's marks on a message they send: the message it answers, and off the record. The server stores them; the model never sets them. */
+data class SendMarks(val replyTo: String? = null, val offRecord: Boolean = false)
+
 /**
  * One web socket to the local hq that stays up: a fresh single-use ticket for every connection and a
  * growing wait between attempts. Every chat's events arrive here, so readers filter by thread.
@@ -34,8 +37,8 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
     }
 
     /** False when there is no open socket, so the caller can keep the message as a draft. */
-    fun sendChat(content: String, threadId: String?, clientId: String, replaceFrom: String? = null, files: List<Attachment> = emptyList(), source: String? = null): Boolean =
-        write(chatFrame(content, threadId, clientId, replaceFrom, files, source))
+    fun sendChat(content: String, threadId: String?, clientId: String, replaceFrom: String? = null, files: List<Attachment> = emptyList(), source: String? = null, marks: SendMarks = SendMarks()): Boolean =
+        write(chatFrame(content, threadId, clientId, replaceFrom, files, source, marks = marks))
 
     fun stop(threadId: String): Boolean = write(JSONObject().put("type", "stop").put("thread_id", threadId))
 
@@ -100,12 +103,14 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
          */
         fun chatFrame(
             content: String, threadId: String?, clientId: String, replaceFrom: String?, files: List<Attachment>, source: String?,
+            marks: SendMarks = SendMarks(),
             zone: String = java.time.ZoneId.systemDefault().id, nowUtc: java.time.Instant = java.time.Instant.now(),
         ): JSONObject = JSONObject().put("type", "chat").put("content", content).put("thread_id", threadId ?: JSONObject.NULL).put("client_id", clientId)
             .put("via", "android")
             .put("attachments", JSONArray(files.map { JSONObject().put("name", it.name).put("path", it.path).put("mime", it.mime).put("size", it.size) }))
             .put("device", JSONObject().put("tz", zone).put("now_utc", nowUtc.toString()))
             .apply { replaceFrom?.let { put("replace_from", it) }; source?.let { put("source", it) } }
+            .apply { marks.replyTo?.let { put("reply_to", it) }; if (marks.offRecord) put("off_record", true) }
 
         private const val EVENT_BUFFER = 512
         private const val MIN_WAIT_MS = 1_000L

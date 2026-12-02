@@ -15,6 +15,7 @@
 //!   and the thread keeps its raw tail. `history_restore` brings a block's messages back.
 //! - Turn-aligned. A fold ends on a reply and the tail starts on the owner's next message.
 
+pub mod open_matters;
 pub mod rules;
 
 use std::collections::HashSet;
@@ -59,7 +60,48 @@ pub struct ThreadView {
 /// Loads the view of a thread. With folding off this is the newest [`UNFOLDED_WINDOW`] messages,
 /// as before. With it on, the tail is every message after the newest block, capped at three
 /// times the tail target so a fold that keeps failing never lets a turn grow without bound.
+///
+/// Off-the-record messages the owner has since moved on from are left out
+/// ([`hide_ended_off_record`]): the stored messages decide, so pass the turn's own message in.
 pub fn load_view(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Result<ThreadView> {
+    let mut view = load_raw_view(db, thread_id, cfg)?;
+    hide_ended_off_record(&mut view.tail, false);
+    Ok(view)
+}
+
+/// [`load_view`] for a turn whose own message is not stored yet: `next_off_record` says how it is
+/// being sent. An ordinary message ends every off-the-record stretch before it.
+pub fn load_view_before(
+    db: &Database,
+    thread_id: &str,
+    cfg: &ContextFoldConfig,
+    next_off_record: bool,
+) -> Result<ThreadView> {
+    let mut view = load_raw_view(db, thread_id, cfg)?;
+    hide_ended_off_record(&mut view.tail, !next_off_record);
+    Ok(view)
+}
+
+/// Drops off-the-record messages the owner has moved on from: every one before the owner's newest
+/// ordinary message, or all of them when `next_on_record` (the turn about to run was sent on the
+/// record). A stretch still going stays in view, so a follow-up inside it works.
+pub fn hide_ended_off_record(tail: &mut Vec<StoredMessage>, next_on_record: bool) {
+    let end = if next_on_record {
+        tail.len()
+    } else {
+        tail.iter()
+            .rposition(|m| m.message.role == "user" && !m.marks.off_record)
+            .unwrap_or(0)
+    };
+    let mut i = 0;
+    tail.retain(|m| {
+        let keep = !(m.marks.off_record && i < end);
+        i += 1;
+        keep
+    });
+}
+
+fn load_raw_view(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Result<ThreadView> {
     db.with_conn(|conn| {
         if !cfg.enabled {
             let tail = hq_db::chat::get_messages_page(conn, thread_id, UNFOLDED_WINDOW, None)?;
@@ -344,6 +386,9 @@ fn parse_relation_line(line: &str, range: &[StoredMessage]) -> Option<Relation> 
     })
 }
 
+/// The summary of a range that held only off-the-record messages: written without a model call.
+pub const OFF_RECORD_SUMMARY: &str = "Goal as of this block: none recorded. These messages were off the record and are not summarized.";
+
 /// What one call to [`fold_thread`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FoldOutcome {
@@ -448,7 +493,7 @@ pub fn guest_speaker(name: &str) -> String {
 /// `speaker` labels the thread's own user messages.
 pub fn render_input(messages: &[StoredMessage], speaker: &str) -> String {
     let mut out = String::new();
-    for m in messages {
+    for m in messages.iter().filter(|m| !m.marks.off_record) {
         let who = match m.message.role.as_str() {
             "user" if is_untrusted(m) => "someone other than the owner",
             "user" => speaker,
@@ -519,9 +564,19 @@ pub async fn fold_thread_as(
             break;
         };
         let range = &tail[..cut];
-        let input = render_input(range, speaker);
-        let raw = summarizer.summarize(rules::TIER1_RULES, &input).await?;
-        let (raw, mut relations) = split_relations(&raw, range);
+        // Off-the-record messages never reach a summary, a relation or the open matters note.
+        let on_record: Vec<StoredMessage> = range
+            .iter()
+            .filter(|m| !m.marks.off_record)
+            .cloned()
+            .collect();
+        let raw = if on_record.is_empty() {
+            OFF_RECORD_SUMMARY.to_string()
+        } else {
+            let input = render_input(&on_record, speaker);
+            summarizer.summarize(rules::TIER1_RULES, &input).await?
+        };
+        let (raw, mut relations) = split_relations(&raw, &on_record);
         let tainted = range.iter().any(is_untrusted);
         // Only the owner's own words may become edges in the owner's graph.
         if tainted || speaker != OWNER_SPEAKER {
@@ -688,6 +743,9 @@ pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig, speak
                 tracing::info!(thread_id, ?done, "chat history folded");
                 embed_folds(&db, &done).await;
                 record_relations(&db, &done);
+                if speaker == OWNER_SPEAKER {
+                    refresh_open_matters(&db);
+                }
             }
             Ok(_) => {}
             Err(e) => tracing::warn!(
@@ -731,6 +789,17 @@ pub fn record_relations_in(
         }
     }
     written
+}
+
+/// Rewrites the open matters note after a fold of an owner's chat. A failure only leaves the note
+/// as it was.
+fn refresh_open_matters(db: &Database) {
+    let Ok(config) = hq_core::config::HqConfig::load() else {
+        return;
+    };
+    if let Err(e) = open_matters::write(db, &config.vault_path) {
+        tracing::debug!("open matters note not written: {e:#}");
+    }
 }
 
 fn record_relations(db: &Database, done: &[FoldOutcome]) {

@@ -42,6 +42,28 @@ impl VaultLogShortcut {
     }
 }
 
+/// The folder under `Notebooks/` a `vault_note` goes in. Nested folders keep their separators
+/// (`Projects/Chamuka` is two folders, not one named `ProjectsChamuka`), a leading `Notebooks/`
+/// is not repeated, and traversal and empty segments are dropped. Nothing left means `Inbox`.
+fn notebook_folder(raw: &str) -> String {
+    let mut parts: Vec<String> = raw
+        .split(['/', '\\'])
+        .map(|part| part.replace("..", "").trim().to_string())
+        .filter(|part| !part.is_empty() && part != ".")
+        .collect();
+    if parts
+        .first()
+        .is_some_and(|first| first.eq_ignore_ascii_case("Notebooks"))
+    {
+        parts.remove(0);
+    }
+    if parts.is_empty() {
+        "Inbox".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
 #[async_trait::async_trait]
 impl HqTool for VaultFindShortcut {
     fn name(&self) -> &str {
@@ -113,7 +135,7 @@ impl HqTool for VaultNoteShortcut {
     }
 
     fn parameters(&self) -> Value {
-        json!({"type":"object","properties":{"content":{"type":"string","description":"Note content in markdown"},"title":{"type":"string","description":"Title (auto-generated if omitted)"},"folder":{"type":"string","description":"Sub-folder under Notebooks/ (default: Inbox)"}},"required":["content"]})
+        json!({"type":"object","properties":{"content":{"type":"string","description":"Note content in markdown"},"title":{"type":"string","description":"Title (auto-generated if omitted)"},"folder":{"type":"string","description":"Sub-folder under Notebooks/, nested folders allowed as Projects/Name (default: Inbox)"}},"required":["content"]})
     }
 
     fn tool_policy(&self) -> ToolPolicy {
@@ -136,29 +158,33 @@ impl HqTool for VaultNoteShortcut {
             .unwrap_or("Inbox")
             .to_string();
 
-        let title = if let Some(t) = args.get("title").and_then(|v| v.as_str()) {
-            t.to_string()
-        } else {
+        let folder = notebook_folder(&folder);
+
+        // Content that arrives with its own frontmatter keeps one block, merged with ours: wrapping
+        // it in a second block is what left nested and unreadable properties in notes.
+        let given_title = args.get("title").and_then(|v| v.as_str()).unwrap_or("");
+        let hq_vault::frontmatter::MergedNote {
+            mut frontmatter,
+            title,
+            content,
+            ..
+        } = hq_vault::frontmatter::merge_leading_frontmatter(
+            given_title.to_string(),
+            &content,
+            vec![],
+        );
+
+        let title = if title.trim().is_empty() {
             let first_line = content.lines().next().unwrap_or("Untitled");
             let stripped = first_line.trim_start_matches('#').trim();
-            let t: String = stripped.chars().take(60).collect();
-            if t.is_empty() {
-                "Untitled".to_string()
-            } else {
-                t
-            }
+            stripped.chars().take(60).collect::<String>()
+        } else {
+            title
         };
 
         // Strip path traversal sequences
-        let folder: String = folder.replace("..", "").replace(['/', '\\'], "");
-        let folder = if folder.is_empty() {
-            "Inbox".to_string()
-        } else {
-            folder
-        };
-
         let title: String = title.replace("..", "").replace(['/', '\\'], "");
-        let title = if title.is_empty() {
+        let title = if title.trim().is_empty() {
             "Untitled".to_string()
         } else {
             title
@@ -168,10 +194,11 @@ impl HqTool for VaultNoteShortcut {
         let relative_path = format!("Notebooks/{}/{}.md", folder, title);
         let note_path = self.vault_path.join(&relative_path);
 
-        let body = format!(
-            "---\ntitle: {}\ncreated: {}\n---\n\n{}",
-            title, date, content
-        );
+        frontmatter.insert("title".into(), serde_yaml::Value::String(title));
+        frontmatter
+            .entry("created".into())
+            .or_insert_with(|| serde_yaml::Value::String(date));
+        let body = hq_vault::frontmatter::serialize(&frontmatter, &content)?;
         let recorder = self.recorder.clone();
         let rel = relative_path.clone();
         // Run keep + write + record inside spawn_blocking so the NoteGuard is never held across .await.
@@ -348,6 +375,77 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result["path"], json!("Notebooks/Inbox/t.md"));
+    }
+
+    #[tokio::test]
+    async fn note_keeps_the_separators_of_a_nested_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        let result = tool
+            .execute(json!({"content": "body", "title": "t", "folder": "Projects/Chamuka"}))
+            .await
+            .unwrap();
+        assert_eq!(result["path"], json!("Notebooks/Projects/Chamuka/t.md"));
+        assert!(tmp.path().join("Notebooks/Projects/Chamuka/t.md").exists());
+        assert!(!tmp.path().join("Notebooks/ProjectsChamuka").exists());
+    }
+
+    #[tokio::test]
+    async fn note_does_not_repeat_a_leading_notebooks_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        let result = tool
+            .execute(json!({"content": "body", "title": "t", "folder": "Notebooks/Projects"}))
+            .await
+            .unwrap();
+        assert_eq!(result["path"], json!("Notebooks/Projects/t.md"));
+        let lone = tool
+            .execute(json!({"content": "body", "title": "u", "folder": "Notebooks"}))
+            .await
+            .unwrap();
+        assert_eq!(lone["path"], json!("Notebooks/Inbox/u.md"));
+    }
+
+    #[tokio::test]
+    async fn note_with_its_own_frontmatter_ends_up_with_one_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        let content = "---\ntitle: Weekly sync\ntags: [meeting]\n---\n\n# Weekly sync\n\nNotes.";
+        let result = tool.execute(json!({"content": content})).await.unwrap();
+        // The title comes from the block, not from the `---` that opens the text.
+        assert_eq!(result["path"], json!("Notebooks/Inbox/Weekly sync.md"));
+        let body = tokio::fs::read_to_string(tmp.path().join("Notebooks/Inbox/Weekly sync.md"))
+            .await
+            .unwrap();
+        let (block, rest) = hq_core::frontmatter_utils::split_frontmatter(&body);
+        assert!(block.is_some());
+        assert!(
+            !hq_vault::remediation::has_nested_frontmatter(rest),
+            "{body}"
+        );
+        assert!(body.contains("meeting"));
+        assert!(body.contains("created:"));
+        assert!(rest.contains("Notes."));
+    }
+
+    #[tokio::test]
+    async fn note_title_with_a_colon_still_reads_back_as_yaml() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        let title = "Sunbird meeting: local deployment";
+        tool.execute(json!({"content": "body", "title": title}))
+            .await
+            .unwrap();
+        let body = tokio::fs::read_to_string(
+            tmp.path()
+                .join("Notebooks/Inbox/Sunbird meeting: local deployment.md"),
+        )
+        .await
+        .unwrap();
+        let (block, _) = hq_core::frontmatter_utils::split_frontmatter(&body);
+        let parsed: std::collections::HashMap<String, serde_yaml::Value> =
+            serde_yaml::from_str(block.expect("a frontmatter block")).expect("valid YAML");
+        assert_eq!(parsed["title"].as_str(), Some(title));
     }
 
     #[tokio::test]
