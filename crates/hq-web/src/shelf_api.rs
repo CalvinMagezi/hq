@@ -17,6 +17,8 @@ use crate::error::ApiError;
 
 const DEFAULT_LIMIT: usize = 60;
 const MAX_LIMIT: usize = 200;
+/// Messages read per item asked for; see `shelf_handler`.
+const ROWS_PER_ITEM: i64 = 3;
 /// Longest address kept; a longer one is more likely a data blob than a link.
 const MAX_URL_CHARS: usize = 500;
 
@@ -179,9 +181,13 @@ pub(crate) async fn shelf_handler(
         ("files", Some(_)) => return ApiError::bad_request("by must be you or hq").into_response(),
         _ => return ApiError::bad_request("kind must be files or links").into_response(),
     };
+    // Read a few messages more than items wanted (one message can hold several files, and a link
+    // said twice shows once), not the whole history: whole messages are loaded, and a phone on a
+    // slow link is waiting on this.
+    let rows_wanted = (limit as i64).saturating_mul(ROWS_PER_ITEM);
     match state
         .db
-        .with_conn(|conn| hq_db::chat_shelf::rows(conn, source, hq_db::chat_shelf::MAX_ROWS))
+        .with_conn(|conn| hq_db::chat_shelf::rows(conn, source, rows_wanted))
     {
         Ok(rows) => {
             let mut items = items_from(source, rows);
