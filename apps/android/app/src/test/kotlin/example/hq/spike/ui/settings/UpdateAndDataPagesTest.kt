@@ -94,7 +94,7 @@ class UpdateAndDataPagesTest {
 
     @Test fun mobileDataCountsChatsUnderEverythingElse() {
         rule.setContent { HqTheme { Page { MobileData(SettingsUi(), SettingsActions()) } } }
-        rule.onNodeWithText("Mobile data used by HQ since this update").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("MOBILE DATA USED BY HQ SINCE THIS UPDATE").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Chats and everything else, about").performScrollTo().assertIsDisplayed()
     }
 
