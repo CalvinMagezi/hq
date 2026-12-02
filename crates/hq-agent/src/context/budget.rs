@@ -1,7 +1,7 @@
 use super::block::{BlockMetadata, ContextBlock};
-use super::bpe::count_tokens_deterministic;
 use super::cache_strategy::TokenizerDict;
 use super::reducer::{ContextReducer, SemanticReducer}; // Added SemanticReducer
+use super::token_count::count_tokens_deterministic;
 use hq_core::types::MessageRole;
 use std::sync::Arc;
 

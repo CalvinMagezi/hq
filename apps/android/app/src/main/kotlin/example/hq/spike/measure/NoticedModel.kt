@@ -19,6 +19,8 @@ data class NoticeLine(
     val counter: Counter,
     val shape: Shape,
     val asksPermission: Boolean = false,
+    /** Read from Android's per-app count ([TrafficWatch]), which HQ only trusts from Android 9. */
+    val fromTraffic: Boolean = false,
 )
 
 /** The words a cell needs that depend on the language. */
@@ -42,7 +44,7 @@ object Noticed {
         line(R.string.noticed_group_data, R.string.noticed_label_app_updates, R.string.noticed_what_data, Counter.DataAppUpdates, Shape.Megabytes),
         line(R.string.noticed_group_data, R.string.noticed_label_speech_model, R.string.noticed_what_data, Counter.DataSpeechModel, Shape.Megabytes),
         line(R.string.noticed_group_data, R.string.noticed_label_server_checks, R.string.noticed_what_data, Counter.DataServerChecks, Shape.Megabytes),
-        line(R.string.noticed_group_data, R.string.noticed_label_other, R.string.noticed_what_data, Counter.DataOther, Shape.Megabytes),
+        line(R.string.noticed_group_data, R.string.noticed_label_other, R.string.noticed_what_other, Counter.DataOther, Shape.Megabytes).copy(fromTraffic = true),
         line(R.string.noticed_group_undo, R.string.noticed_label_task_discarded, R.string.noticed_what_undo_task_discarded, Counter.UndoTaskDiscarded, Shape.OfTotal, two = true),
         line(R.string.noticed_group_undo, R.string.noticed_label_note_deleted, R.string.noticed_what_undo_note_deleted, Counter.UndoNoteDeleted, Shape.OfTotal, two = true),
         line(R.string.noticed_group_undo, R.string.noticed_label_helper_stopped, R.string.noticed_what_undo_helper_stopped, Counter.UndoHelperStopped, Shape.OfTotal, two = true),

@@ -88,6 +88,7 @@ fn stored(role: &str, content: &str) -> StoredMessage {
             created_at: "2026-11-07T10:00:00Z".into(),
         },
         meta: None,
+        recorded_via: None,
     }
 }
 

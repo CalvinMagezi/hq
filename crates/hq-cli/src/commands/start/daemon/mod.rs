@@ -290,13 +290,15 @@ fn scheduled_tasks(config: &HqConfig) -> Vec<DaemonTask> {
         tasks.retain(|t| LITE_DAEMON_TASKS.contains(&t.name));
     } else if config.profile.is_mobile() {
         tasks.retain(|t| !MOBILE_REMOVED_DAEMON_TASKS.contains(&t.name));
-        if config.mobile.data_saver {
-            let local = config.daemon.embedding_provider == EmbeddingProvider::Local;
-            tasks.retain(|t| {
-                !MOBILE_DATA_SAVER_REMOVED_DAEMON_TASKS.contains(&t.name)
-                    || (local && t.name == "inbox-triage")
-            });
-        }
+    }
+    // Outside the edition branch on purpose: the data saver asks only `saves_data`, so it outlives
+    // the editions.
+    if config.saves_data() {
+        let local = config.daemon.embedding_provider == EmbeddingProvider::Local;
+        tasks.retain(|t| {
+            !MOBILE_DATA_SAVER_REMOVED_DAEMON_TASKS.contains(&t.name)
+                || (local && t.name == "inbox-triage")
+        });
     }
     tasks
 }
@@ -314,7 +316,7 @@ fn accept_reload(
     if new.profile != old.profile {
         return Err("profile changed; restart hq to switch edition".into());
     }
-    if old.profile.is_mobile() && new.mobile.data_saver != old.mobile.data_saver {
+    if new.saves_data() != old.saves_data() {
         return Err("mobile.data_saver changed; restart hq to apply it".into());
     }
     // The embedding worker keeps the provider it started with; a half-applied switch to local

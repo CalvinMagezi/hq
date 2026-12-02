@@ -107,11 +107,13 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
 fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<MessageHit>> {
     let pattern = format!("%{}%", escape_like(&f.query));
     let mut stmt = conn.prepare(
-        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at
+        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at,
+                COALESCE(m.recorded_via, th.platform)
            FROM chat_messages m
            JOIN chat_threads th ON th.thread_id = m.thread_id
           WHERE m.content LIKE ?1 ESCAPE '\\'
             AND th.private = 0
+            AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?2 IS NULL OR m.thread_id = ?2)
             AND (?3 IS NULL OR m.role = ?3)
             AND (?4 IS NULL OR m.created_at > ?4)
@@ -122,21 +124,25 @@ fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<
     let rows = stmt.query_map(
         params![pattern, f.thread_id, f.role, f.after, f.before, f.limit],
         |row| {
-            Ok(ChatMessage {
-                message_id: row.get(0)?,
-                thread_id: row.get(1)?,
-                role: row.get(2)?,
-                content: row.get(3)?,
-                created_at: row.get(4)?,
-            })
+            Ok((
+                ChatMessage {
+                    message_id: row.get(0)?,
+                    thread_id: row.get(1)?,
+                    role: row.get(2)?,
+                    content: row.get(3)?,
+                    created_at: row.get(4)?,
+                },
+                row.get::<_, String>(5)?,
+            ))
         },
     )?;
     let mut out = Vec::new();
     for row in rows {
-        let message = row?;
+        let (message, recorded_via) = row?;
         let folded_into = chat_search::covering_fold(conn, &message)?.map(|b| b.short_ref());
         out.push(MessageHit {
             message_ref: thread_folds::message_ref(&message.message_id),
+            recorded_via,
             message,
             folded_into,
         });
@@ -522,6 +528,7 @@ mod provider_injection_tests {
                     .iter()
                     .cloned()
                     .map(|message| MessageHit {
+                        recorded_via: "web".into(),
                         message_ref: thread_folds::message_ref(&message.message_id),
                         message,
                         folded_into: None,

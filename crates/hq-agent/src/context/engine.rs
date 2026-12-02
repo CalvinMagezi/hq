@@ -1,13 +1,13 @@
 //! The modern candidate-driven context assembly engine.
 
 use super::block::{ContextBlock, TelemetryManifest};
-use super::bpe::count_tokens_deterministic;
 use super::budget::{ContextCandidate, allocate_knapsack, layer_priority};
 use super::cache_strategy::LlmCapabilities;
 use super::layers::FrameInput;
 use super::reducer::{
     ContextError, ContextReducer, DeduplicationReducer, SemanticReducer, WhitespaceReducer,
 };
+use super::token_count::count_tokens_deterministic;
 use super::trust;
 use hq_core::types::MessageRole;
 use std::sync::Arc;

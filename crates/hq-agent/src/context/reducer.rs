@@ -1,5 +1,5 @@
-use super::bpe::count_tokens_deterministic;
 use super::cache_strategy::TokenizerDict;
+use super::token_count::count_tokens_deterministic;
 use async_trait::async_trait;
 use hq_core::tokens::snap_to_char_boundary;
 use std::sync::Arc;

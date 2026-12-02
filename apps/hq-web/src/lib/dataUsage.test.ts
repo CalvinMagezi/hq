@@ -61,3 +61,11 @@ test('check 5: Data used shows three rows, the first "Data used by HQ this month
   const titles = [...html.matchAll(/<b>([^<]*)<\/b>/g)].map((m) => m[1])
   expect(titles).toEqual(['Data used by HQ this month', 'An hour with HQ open and idle', 'Opening Chat'])
 })
+
+test('a frame the browser sends counts as data used, like one it receives', async () => {
+  const { sendCounted } = await import('~/context/WebSocketContext')
+  const sent: string[] = []
+  sendCounted({ send: (t: string) => void sent.push(t) } as unknown as WebSocket, { type: 'chat', text: 'habari' })
+  expect(sent).toHaveLength(1)
+  expect(readDataUsed()).toBe(sent[0].length)
+})

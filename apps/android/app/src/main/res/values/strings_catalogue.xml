@@ -426,10 +426,11 @@
     <string name="dl_set_known_line">%1$s free · %2$s paid by the MB</string>
     <string name="dl_set_forget">Forget</string>
     <string name="dl_set_forgot">Wi-Fi answers forgotten</string>
-    <string name="dl_set_data_title">Data used by HQ this month</string>
+    <string name="dl_set_data_title">Mobile data used by HQ since this update</string>
     <string name="dl_set_data_updates">App updates</string>
     <string name="dl_set_data_speech">Speech model</string>
     <string name="dl_set_data_server">Talking to your server HQ</string>
+    <string name="dl_set_data_other">Chats and everything else, about</string>
     <string name="dl_set_storage_title">Unfinished downloads</string>
     <string name="dl_set_storage_line">%1$s · removed 14 days after the last byte</string>
     <string name="dl_set_remove">Remove</string>
@@ -548,6 +549,7 @@
     <string name="noticed_yes">Yes</string>
     <string name="noticed_no">No</string>
     <string name="noticed_not_asked">Not asked on this Android</string>
+    <string name="noticed_not_counted">Not counted on this Android</string>
     <string name="copy_details_title">Copy details</string>
     <string name="copy_details_sub">Shows you the text first</string>
     <string name="copy_details_body">This is what goes on the clipboard. Read it before you send it.</string>
@@ -573,7 +575,7 @@
     <string name="noticed_label_app_updates">App updates</string>
     <string name="noticed_label_speech_model">Speech model</string>
     <string name="noticed_label_server_checks">Server HQ checks</string>
-    <string name="noticed_label_other">Everything else, about</string>
+    <string name="noticed_label_other">Chats and everything else, about</string>
     <string name="noticed_label_task_discarded">Task discarded</string>
     <string name="noticed_label_note_deleted">Note deleted</string>
     <string name="noticed_label_helper_stopped">Helper stopped</string>
@@ -591,6 +593,7 @@
     <string name="noticed_what_tapped">\"HQ answered\" notices you tapped.</string>
     <string name="noticed_what_server_tapped">Server notices tapped, out of all posted.</string>
     <string name="noticed_what_data">Megabytes on mobile data and on Wi-Fi.</string>
+    <string name="noticed_what_other">Everything else HQ sent and received on this phone, by Android\'s own count, less the lines above. Most of it is chats: each message sends the AI service HQ\'s instructions and the conversation so far. Megabytes on mobile data and on Wi-Fi.</string>
     <string name="noticed_what_undo_task_discarded">How many times you tapped Undo after discarding a task, out of all the tasks you discarded.</string>
     <string name="noticed_what_undo_note_deleted">How many times you tapped Undo after deleting a note, out of all the notes you deleted.</string>
     <string name="noticed_what_undo_helper_stopped">How many times you tapped Undo after stopping a helper, out of all the helpers you stopped.</string>
@@ -2465,6 +2468,12 @@
     <string name="chat_acted_for_you">HQ acted for you</string>
     <string name="chat_via_mcp">via %1$s</string>
     <string name="chat_via_mcp_title">Asked through HQ\'s connector by an outside app</string>
+    <string name="chat_recorded_via_android">From your phone</string>
+    <string name="chat_recorded_via_desktop">From the desktop app</string>
+    <string name="chat_recorded_via_telegram">From Telegram</string>
+    <string name="chat_recorded_via_discord">From Discord</string>
+    <string name="chat_recorded_via_cli">From the terminal</string>
+    <string name="chat_main_not_private">Your main chat can\'t be made Private. Start a new chat and make that one Private instead.</string>
     <string name="chat_helper_update">An update from a helper this chat watches</string>
     <string name="chat_helper_acted">HQ answered in this helper for you</string>
     <string name="chat_helper_label">Helper %1$s</string>

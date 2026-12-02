@@ -1,13 +1,13 @@
 //! Token-budgeted context assembly: frames built from vault data, history and injected notes.
 
 pub mod block;
-pub mod bpe;
 pub mod budget;
 pub mod cache_strategy;
 pub mod compactor;
 pub mod engine;
 pub mod layers;
 pub mod reducer;
+pub mod token_count;
 pub mod trust;
 
 pub use engine::ContextEngine;

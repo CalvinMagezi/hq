@@ -5,6 +5,7 @@
 //! through authorization, media handling, commands, token replies and finally a
 //! native HQ turn.
 
+use crate::thread_sync::ChatPlace;
 use anyhow::Result;
 use hq_db::Database;
 use hq_vault::VaultClient;
@@ -47,6 +48,18 @@ type Threads = Arc<TokioMutex<HashMap<i64, ChannelState>>>;
 /// A short human-readable label for a Telegram chat, used as the Web UI
 /// thread title. Prefers group/channel title, then username, then first name,
 /// falling back to the raw chat id.
+/// Where a Telegram chat's messages are kept. Only the paired owner's own private chat appends
+/// to the main thread: a group, a co-owner listed in `telegram_users` or an allowed guest chat
+/// keeps a thread of its own, so nobody else's words land in the owner's main chat.
+fn chat_place(chat: &teloxide::types::Chat, owner_chat: Option<i64>) -> ChatPlace {
+    ChatPlace {
+        platform: "telegram",
+        external_id: chat.id.0.to_string(),
+        title: telegram_thread_title(chat),
+        main: chat.is_private() && owner_chat == Some(chat.id.0),
+    }
+}
+
 fn telegram_thread_title(chat: &teloxide::types::Chat) -> String {
     if let Some(title) = chat.title() {
         return format!("Telegram: {title}");
@@ -321,13 +334,8 @@ impl TgRelay {
             "telegram: incoming message"
         );
         if !raw_text.trim().is_empty() {
-            self.thread_sync.record(
-                "telegram",
-                &msg.chat.id.0.to_string(),
-                &telegram_thread_title(&msg.chat),
-                "user",
-                &raw_text,
-            );
+            self.thread_sync
+                .record(&self.place(&msg.chat), "user", &raw_text, None);
         }
         let media = handle_media(bot, msg, raw_text, &self.vault_path, &self.bot_token).await;
         let Some(group) = msg.media_group_id().map(|g| g.to_string()) else {
@@ -537,15 +545,12 @@ impl TgRelay {
             return;
         }
 
+        let mirror =
+            crate::native_run::Mirror::new(self.place(&msg.chat), self.thread_sync.clone());
         // Whitespace-only text can survive media handling; there is no task to run.
         let result = if text.trim().is_empty() {
             Err(anyhow::anyhow!("empty task description"))
         } else {
-            let mirror = crate::native_run::Mirror {
-                platform: "telegram",
-                thread_sync: self.thread_sync.clone(),
-                title: telegram_thread_title(&msg.chat),
-            };
             let threads = self.threads.clone();
             // A quote of someone else's words is untrusted text in the owner's turn.
             let untrusted_input = msg
@@ -561,14 +566,23 @@ impl TgRelay {
                 chat_key,
                 threads,
                 caller,
-                mirror,
+                mirror.clone(),
                 untrusted_input,
             );
             Ok(reply.await)
         };
         typing.abort();
         self.release_turn(chat_key, &result).await;
-        self.deliver_reply(bot, msg, placeholder_id, result).await;
+        self.deliver_reply(bot, msg, placeholder_id, &mirror, result)
+            .await;
+    }
+
+    /// Where this chat's messages are kept (see [`chat_place`]).
+    fn place(&self, chat: &teloxide::types::Chat) -> ChatPlace {
+        chat_place(
+            chat,
+            super::access::owner_chat_id(&self.vault_path, &self.hq_cfg.relay),
+        )
     }
 
     /// Record the outcome (failures too, see `record_turn_outcome`), free the
@@ -589,6 +603,7 @@ impl TgRelay {
         bot: &Bot,
         msg: &teloxide::types::Message,
         placeholder_id: MessageId,
+        mirror: &crate::native_run::Mirror,
         result: Result<String>,
     ) {
         let reply = match result {
@@ -609,13 +624,7 @@ impl TgRelay {
         };
         let _ = bot.delete_message(msg.chat.id, placeholder_id).await;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        self.thread_sync.record(
-            "telegram",
-            &msg.chat.id.0.to_string(),
-            &telegram_thread_title(&msg.chat),
-            "assistant",
-            &reply,
-        );
+        mirror.record_reply(&reply);
         for (i, chunk) in split_message(&reply, TG_MESSAGE_CHARS).iter().enumerate() {
             let mut req = bot.send_message(msg.chat.id, chunk.as_str());
             if i == 0 {

@@ -1,8 +1,10 @@
 # AgentHQ app for Android
 
-Packages `hq` (as `libhq.so`) and Caddy (as `libcaddy.so`) with the web UI into one APK. A
-foreground service runs both as children of the app and restarts them with backoff. Caddy starts
-only when `files/Caddyfile` exists (see `Caddyfile.example`); `hq` reads its settings from
+Packages `hq` (as `libhq.so`) with the web UI into one APK. A foreground service runs it as a
+child of the app and restarts it with backoff. A debug build can also carry Caddy (as `libcaddy.so`,
+from `-Phq.caddy`), which starts only when `files/Caddyfile` exists (see `Caddyfile.example`). A
+release does not carry it: nothing can place a Caddyfile without `run-as`, so it would be 16 MB of
+every download and update that never runs. `hq` reads its settings from
 `files/hqhome/config.yaml`.
 
 Build (Android Studio's JDK or any JDK 17+, Android SDK with platform android-36). Gradle wraps itself:
@@ -12,8 +14,9 @@ export JAVA_HOME=<a JDK 17 or newer> ANDROID_HOME=<the Android SDK>
 cd apps/android
 ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug      # what CI runs; no hq inside
 ./gradlew :app:assembleDebug \
-  -Phq.bin=<hq aarch64-linux-android> -Phq.caddy=<caddy linux arm64> \
-  -Phq.web=<apps/hq-web/dist/client> -Phq.keystore=<the signing key>      # the APK for a phone
+  -Phq.bin=<hq aarch64-linux-android> -Phq.web=<apps/hq-web/dist/client> \
+  -Phq.keystore=<the signing key>                                          # the APK for a phone
+  # add -Phq.caddy=<caddy linux arm64> to a debug build that should run a Caddyfile
 ```
 
 Build `hq` with `--features tunnel,bridge` (the CI recipe in `.github/workflows/android.yml`): the pairing
@@ -23,7 +26,7 @@ own data; it is not for a release, and the default id (`online.agenthq.app`) is 
 
 The `hq` binary must be built from 2026-10-08 or later: the standby start passes `hq web --supervised`, which keeps the web token out of `hq.log`, and an older binary exits on the unknown flag.
 
-All four `-P` paths must be absolute and must exist, and they come together: the build stops if one is
+The `-P` paths must be absolute and must exist, and hq, the web app and the key come together: the build stops if one is
 missing or wrong, so it cannot produce an APK without hq or signed with the wrong key. Put them in
 `~/.gradle/gradle.properties` if you build often; never in the repository.
 The APK is `app/build/outputs/apk/debug/app-debug.apk`. It is a debug build on purpose: the debuggable
@@ -41,13 +44,14 @@ and the file provider follow `applicationId`. A phone that ran the old `example.
 that app beside this one; they do not share data.
 
 A **release** build (`:app:assembleRelease`) is what people install. It is not debuggable, its Kotlin and
-library code is shrunk by R8 with names kept (`app/proguard-rules.pro`), it is signed only with the release key, and needs `-Phq.bin`, `-Phq.caddy` and `-Phq.web` like a phone build.
+library code is shrunk by R8 with names kept (`app/proguard-rules.pro`), it is signed only with the release
+key, and it needs `-Phq.bin` and `-Phq.web` like a phone build (and refuses `-Phq.caddy`).
 Gradle refuses to package it unless all three environment variables are set, and
 never signs it with a debug key:
 
 ```bash
 HQ_RELEASE_KEYSTORE=<path to the .jks> HQ_RELEASE_KEYSTORE_PASSWORD=<password> HQ_RELEASE_KEY_ALIAS=<alias> \
-  ./gradlew :app:assembleRelease -Phq.bin=... -Phq.caddy=... -Phq.web=... \
+  ./gradlew :app:assembleRelease -Phq.bin=... -Phq.web=... \
   -Phq.versionCode=<a number higher than the last release> -Phq.versionName=<version>
 ```
 

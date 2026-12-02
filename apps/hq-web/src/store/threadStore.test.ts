@@ -155,3 +155,11 @@ test('meaningful activity (appendMessage, finalizeTurn, confirmUserMessage) reor
   expect(useThreadStore.getState().threads.map((t) => t.threadId)).toEqual(['t2', 't1'])
   expect(useThreadStore.getState().threads[0].lastMessagePreview).toBe('assistant response')
 })
+
+test('the main chat stays on top whatever the earlier chats did since', () => {
+  const s = useThreadStore.getState()
+  const main = { ...thread('main'), updatedAt: 1000, createdAt: 1000, main: true }
+  const newer = { ...thread('newer'), updatedAt: 9000, createdAt: 9000 }
+  s.setThreads([newer, main])
+  expect(useThreadStore.getState().threads.map((t) => t.threadId)).toEqual(['main', 'newer'])
+})

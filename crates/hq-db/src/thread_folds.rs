@@ -156,6 +156,7 @@ fn stored_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
             created_at: row.get(4)?,
         },
         meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
+        recorded_via: None,
     })
 }
 

@@ -95,12 +95,14 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
     companion object {
         /**
          * The chat frame. `device` is the phone's own zone and clock for this turn only: HQ offers device tools such as
-         * calendar creation only when it is present, and drops it when the clock is far from its own.
+         * calendar creation only when it is present, and drops it when the clock is far from its own. `via` marks the message
+         * as written on the phone, so the one chat can say so; it grants nothing.
          */
         fun chatFrame(
             content: String, threadId: String?, clientId: String, replaceFrom: String?, files: List<Attachment>, source: String?,
             zone: String = java.time.ZoneId.systemDefault().id, nowUtc: java.time.Instant = java.time.Instant.now(),
         ): JSONObject = JSONObject().put("type", "chat").put("content", content).put("thread_id", threadId ?: JSONObject.NULL).put("client_id", clientId)
+            .put("via", "android")
             .put("attachments", JSONArray(files.map { JSONObject().put("name", it.name).put("path", it.path).put("mime", it.mime).put("size", it.size) }))
             .put("device", JSONObject().put("tz", zone).put("now_utc", nowUtc.toString()))
             .apply { replaceFrom?.let { put("replace_from", it) }; source?.let { put("source", it) } }

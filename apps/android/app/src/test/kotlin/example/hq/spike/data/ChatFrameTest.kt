@@ -12,6 +12,7 @@ class ChatFrameTest {
         assertEquals("Europe/London", f.getJSONObject("device").getString("tz"))
         assertEquals("2026-11-10T12:00:00Z", f.getJSONObject("device").getString("now_utc"))
         assertEquals("hi", f.getString("content"))
+        assertEquals("android", f.getString("via"))
     }
 
     @Test fun optionalFieldsStayOptional() {

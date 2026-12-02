@@ -41,6 +41,64 @@ class CountersTest {
         assertEquals(57, Noticed.mb(col.slot(Counter.DataSpeechModel, 1)))
     }
 
+    private val boot = 1_796_000_000_000L
+
+    @Test fun androidsCountLessThePurposesIsEverythingElseByNetwork() {
+        val c = open()
+        c.addTraffic(5_000_000, boot, metered = true)
+        assertEquals("the first look only sets the mark", 0, c.snapshot().current.slot(Counter.DataOther, 0))
+        c.addTraffic(5_042_000, boot, metered = true)
+        c.addBytes(DataPurpose.AppUpdates, metered = false, n = 1_000_000)
+        c.addTraffic(6_100_000, boot + 30_000, metered = false)
+        val col = c.snapshot().current
+        assertEquals(42_000, col.slot(Counter.DataOther, 0))
+        assertEquals(58_000, col.slot(Counter.DataOther, 1))
+        assertEquals(1_000_000, col.slot(Counter.DataAppUpdates, 1))
+    }
+
+    @Test fun aNewBootOrASmallerTotalOnlyMovesTheMark() {
+        val c = open()
+        c.addTraffic(9_000_000, boot, metered = true)
+        c.addTraffic(1_000, boot + 3_600_000, metered = true)
+        c.addTraffic(2_000, boot + 3_600_000, metered = true)
+        assertEquals(1_000, c.snapshot().current.slot(Counter.DataOther, 0))
+        c.addTraffic(500, boot + 3_600_000, metered = true)
+        c.addTraffic(900, boot + 3_600_000, metered = true)
+        assertEquals(1_400, c.snapshot().current.slot(Counter.DataOther, 0))
+    }
+
+    @Test fun theMarkSurvivesAReopenSoARestartOfTheAppCountsTheGap() {
+        open().addTraffic(1_000_000, boot, metered = true)
+        val again = open()
+        again.addTraffic(1_250_000, boot, metered = true)
+        assertEquals(250_000, again.snapshot().current.slot(Counter.DataOther, 0))
+    }
+
+    @Test fun whileCountingIsOffTheMarkStillMovesSoNothingComesBackLater() {
+        val c = open()
+        c.addTraffic(1_000, boot, metered = true)
+        c.setOn(false)
+        c.addBytes(DataPurpose.SpeechModel, metered = true, n = 700)
+        c.addTraffic(901_000, boot, metered = true)
+        c.setOn(true)
+        c.addTraffic(901_500, boot, metered = true)
+        val col = c.snapshot().current
+        assertEquals(500, col.slot(Counter.DataOther, 0))
+        assertEquals(0, col.slot(Counter.DataSpeechModel, 0))
+    }
+
+    @Test fun aPurposeThatAndroidCountedIsNotCountedTwice() {
+        val c = open()
+        c.addTraffic(0, boot, metered = true)
+        c.addBytes(DataPurpose.SpeechModel, metered = true, n = 2_000)
+        c.addTraffic(1_500, boot, metered = true)
+        assertEquals(0, c.snapshot().current.slot(Counter.DataOther, 0))
+    }
+
+    @Test fun onlyEverythingElseReadsAndroidsCount() {
+        assertEquals(listOf(Counter.DataOther), Noticed.lines.filter { it.fromTraffic }.map { it.counter })
+    }
+
     @Test fun aSlotOutsideTheCounterAndNonsenseAreIgnored() {
         val c = open()
         c.bump(Counter.LockedUnlocked, slot = 1)

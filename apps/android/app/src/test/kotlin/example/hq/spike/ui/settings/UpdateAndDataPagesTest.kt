@@ -92,6 +92,17 @@ class UpdateAndDataPagesTest {
         assertEquals(1, forgot)
     }
 
+    @Test fun mobileDataCountsChatsUnderEverythingElse() {
+        rule.setContent { HqTheme { Page { MobileData(SettingsUi(), SettingsActions()) } } }
+        rule.onNodeWithText("MOBILE DATA USED BY HQ SINCE THIS UPDATE").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Chats and everything else, about").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test @Config(sdk = [27], qualifiers = "w390dp-h1200dp-xxhdpi") fun beforeAndroid9MobileDataLeavesOutWhatItCannotCount() {
+        rule.setContent { HqTheme { Page { MobileData(SettingsUi(), SettingsActions()) } } }
+        rule.onAllNodesWithText("Chats and everything else, about").assertCountEquals(0)
+    }
+
     @Test fun mobileDataHasNoForgetWhenNoWifiIsKnown() {
         rule.setContent { HqTheme { Page { MobileData(SettingsUi(), SettingsActions()) } } }
         rule.onAllNodesWithText("Forget").assertCountEquals(0)

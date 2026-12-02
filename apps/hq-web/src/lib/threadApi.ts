@@ -85,6 +85,16 @@ export interface ApiMessage {
   content: string
   created_at: string
   meta?: ApiMessageMeta | null
+  /** Where it was written (web, android, desktop, telegram, discord, cli); absent on older messages. */
+  recorded_via?: string | null
+}
+
+/** The places a message can come from that are worth a label; the web app itself needs none. */
+const LABELLED_VIA = ['android', 'desktop', 'telegram', 'discord', 'cli'] as const
+export type RecordedVia = (typeof LABELLED_VIA)[number]
+
+export function toRecordedVia(raw: string | null | undefined): RecordedVia | undefined {
+  return LABELLED_VIA.find((v) => v === raw)
 }
 
 /** Tool arguments arrive as JSON text; anything unparsable is shown as-is. */
@@ -163,12 +173,17 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     nextSteps: toNextSteps(m.meta?.next_steps),
     files: toReplyFiles(m.meta?.files),
     recalled: toRecalled(m.meta?.recalled),
+    recordedVia: toRecordedVia(m.recorded_via),
   }
 }
 
 export const threadApi = {
-  /** Web chats only; `running` lists chats with a reply still in flight. */
-  listThreads: (): Promise<{ threads: ApiThread[]; running?: string[] }> => hqJson('/api/threads'),
+  /**
+   * The main chat first, then the earlier web chats; `running` lists chats with a reply still in
+   * flight. `main_thread_id` is absent from an HQ older than the one-thread change.
+   */
+  listThreads: (): Promise<{ threads: ApiThread[]; running?: string[]; main_thread_id?: string }> =>
+    hqJson('/api/threads'),
 
   createThread: (title: string): Promise<ApiThread> => hqJson('/api/threads', 'POST', { title }),
   renameThread: (threadId: string, title: string): Promise<{ thread_id: string; title: string }> =>
@@ -203,7 +218,7 @@ export const threadApi = {
 /** Reload the chat list, and mark chats whose reply is still running on the server. */
 export async function refreshThreads(): Promise<Thread[]> {
   const res = await threadApi.listThreads()
-  const threads = (res.threads ?? []).map(toThread)
+  const threads = (res.threads ?? []).map((t) => ({ ...toThread(t), main: t.thread_id === res.main_thread_id || undefined }))
   const store = useThreadStore.getState()
   store.setThreads(threads)
   const finished = store.syncRunning(res.running ?? [])

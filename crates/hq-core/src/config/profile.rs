@@ -93,13 +93,30 @@ impl Default for MobileConfig {
 }
 
 impl HqConfig {
+    /// Whether this instance holds its data use down: no note text sent out to be embedded, no
+    /// timed model or mail calls, no background skill review. Today that is the phone edition with
+    /// its data saver on (the default). Every data-saving behaviour asks this and never the
+    /// edition, so when the editions retire (Phase 4 of the one-assistant plan) only this answer
+    /// changes, to one taken from the device, and a phone on paid data keeps every saving.
+    /// `tests/data_saver_one_question.rs` fails if code reads `mobile.data_saver` anywhere else.
+    pub fn saves_data(&self) -> bool {
+        self.profile.is_mobile() && self.mobile.data_saver
+    }
+
+    /// Whether a chat request carries full schemas only for the daily tools and lists the rest by
+    /// name, which keeps a phone's fixed upload per message near 42 KB instead of 122 KB
+    /// (`docs/HQ_MOBILE.md`). The same rule as [`Self::saves_data`]: ask this, not the edition.
+    pub fn sends_slim_prompt(&self) -> bool {
+        self.profile.is_mobile()
+    }
+
     /// Whether finished sessions get a background skill review, which costs a model call. An
     /// explicit `governance.background_review` always wins; unset, a mobile instance with its
     /// data saver on skips it, like the other timed model calls.
     pub fn reviews_skills_in_background(&self) -> bool {
         self.governance
             .background_review
-            .unwrap_or(!(self.profile == Profile::Mobile && self.mobile.data_saver))
+            .unwrap_or(!self.saves_data())
     }
 
     /// Whether this instance embeds notes. Lite never does. A mobile instance with its data
@@ -109,7 +126,7 @@ impl HqConfig {
         let local = self.daemon.embedding_provider == super::EmbeddingProvider::Local;
         match self.profile {
             Profile::Lite => false,
-            Profile::Mobile => !self.mobile.data_saver || local,
+            Profile::Mobile => !self.saves_data() || local,
             Profile::Full => true,
         }
     }

@@ -62,6 +62,23 @@ struct Handler {
     thread_sync: crate::thread_sync::ThreadSync,
 }
 
+/// Where a Discord chat's messages are kept. A direct message reaches HQ only from an authorized
+/// owner (family members are admitted in the family channel only), so a DM appends to the main
+/// thread. A guild channel, the owner's mentions there included, keeps a thread of its own: other
+/// people write in it.
+pub(super) fn chat_place(
+    msg: &Message,
+    channel: u64,
+    title: &str,
+) -> crate::thread_sync::ChatPlace {
+    crate::thread_sync::ChatPlace {
+        platform: "discord",
+        external_id: channel.to_string(),
+        title: title.to_string(),
+        main: msg.guild_id.is_none(),
+    }
+}
+
 /// A short human-readable label for a Discord conversation, used as the Web
 /// UI thread title. No extra network/cache lookups — just what's already on
 /// the message.
@@ -134,13 +151,8 @@ impl EventHandler for Handler {
         let effective_channel = ChannelId::new(effective_channel_id);
 
         let title = discord_thread_title(&msg, msg.guild_id.is_none());
-        self.thread_sync.record(
-            "discord",
-            &effective_channel_id.to_string(),
-            &title,
-            "user",
-            &content,
-        );
+        let place = chat_place(&msg, effective_channel_id, &title);
+        self.thread_sync.record(&place, "user", &content, None);
         if !self.is_family_channel_or_thread(effective_channel_id).await {
             self.record_presence(effective_channel_id).await;
         }
