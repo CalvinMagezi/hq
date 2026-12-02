@@ -883,7 +883,7 @@
     <string name="chat_latest">Latest</string>
     <string name="chat_back_to_latest">Back to latest</string>
     <string name="chat_result_gone">That message is no longer there.</string>
-    <string name="chat_result_failed">Couldn\'t open that message. Try again.</string>
+    <string name="chat_result_failed">Couldn\'t open that message.</string>
     <string name="chat_archive">Archive</string>
     <string name="chat_search_chats">Search chats</string>
     <string name="chat_search_hint">Type two letters or more to search what was said.</string>
