@@ -180,7 +180,7 @@ export const en = {
   settings_model_loading: "Loading the list",
   settings_model_empty: "HQ has no models to offer yet.",
   settings_model_stale: "This is the list HQ saved earlier. It could not be refreshed just now.",
-  settings_model_switched: "HQ now uses {name}. It applies from your next message.",
+  settings_model_switched: "HQ now uses {name}",
   settings_model_failed: "HQ could not switch to {name}. Nothing changed.",
   tasks_send_back: "Send back",
   tasks_mark_done: "Mark done",
