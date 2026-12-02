@@ -74,6 +74,10 @@ data class StoredMessage(
     val offer: Offer? = null,
     /** Files this reply made, which the server checked against the vault (`meta.files`). */
     val files: List<ReplyFile> = emptyList(),
+    /** The owner's marks, set by the server from the app and never by the model: the message this one answers, when it was starred, and off the record. */
+    val replyTo: String? = null,
+    val starredAt: String? = null,
+    val offRecord: Boolean = false,
 ) {
     val spoken: Boolean get() = role == "user" && source == SPOKEN
 
@@ -94,6 +98,9 @@ data class StoredMessage(
                 clientId = meta?.optString("client_id", "")?.ifBlank { null },
                 offer = Offer.from(meta?.optJSONObject("offer")),
                 files = ReplyFile.listFrom(meta?.optJSONArray("files")),
+                replyTo = o.optStringOrNull("reply_to"),
+                starredAt = o.optStringOrNull("starred_at"),
+                offRecord = o.optBoolean("off_record", false),
             )
         }
     }

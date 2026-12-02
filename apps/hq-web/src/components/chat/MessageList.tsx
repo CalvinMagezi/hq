@@ -4,7 +4,7 @@ import { t } from '~/strings'
 import { useWS } from '~/context/WebSocketContext'
 import { useLiveTurn, useThreadStore, type ThreadMessage } from '~/store/threadStore'
 import { loadOlderMessages } from '~/lib/threadApi'
-import { ChatBubble } from './ChatBubble'
+import { ChatBubble, type Quoted } from './ChatBubble'
 import { StartScreen } from './StartScreen'
 import { LiveTurnView } from './LiveTurnView'
 import { StreamErrorBoundary } from './StreamErrorBoundary'
@@ -45,10 +45,21 @@ interface Props {
   onOpenSource?: (source: ReplySource) => void
   /** Shows a note a reply made in the pane. */
   onOpenMade?: (note: MadeNote) => void
+  /** Puts this message above the composer as the one the next message answers. */
+  onReply?: (message: ThreadMessage) => void
+  /** Stars or unstars a saved message. */
+  onStar?: (message: ThreadMessage) => void
+}
+
+/** The quoted line for a message that answers another, from the messages loaded here. */
+export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined): Quoted | undefined {
+  if (!replyTo) return undefined
+  const q = messages.find((x) => x.messageId === replyTo)
+  return q ? { role: q.role, text: q.content } : { role: 'assistant', text: null }
 }
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
-export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenSource, onOpenMade }: Props) {
+export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenSource, onOpenMade, onReply, onStar }: Props) {
   const liveTurn = useLiveTurn(threadId)
   const { connected } = useWS()
   const unansweredKey = connected ? 'fail_finish_reply_no_reply' : 'fail_finish_reply_unreachable'
@@ -106,7 +117,12 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                 recordedVia: m.recordedVia,
                 spoken: m.spoken,
                 recalled: m.recalled,
+                starred: m.starred,
+                offRecord: m.offRecord,
               }}
+              quoted={quotedFor(messages, m.replyTo)}
+              onReply={onReply && isSaved(m) && !m.driver ? () => onReply(m) : undefined}
+              onStar={onStar && isSaved(m) && !m.offRecord ? () => onStar(m) : undefined}
               onOpenSource={onOpenSource}
               onOpenMade={onOpenMade}
               onEdit={m.role === 'user' && !liveTurn && isSaved(m) && !isMcpLocked(messages, i) ? () => onEdit(m) : undefined}

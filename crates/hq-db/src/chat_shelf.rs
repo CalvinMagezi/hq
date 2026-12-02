@@ -6,7 +6,7 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 use serde::Serialize;
 
-use crate::chat::{ChatMessage, StoredMessage};
+use crate::chat::{STORED_COLUMNS, StoredMessage, stored_row};
 
 /// Which messages to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub enum Source {
     MadeFiles,
     /// Messages, from either side, that hold a web address.
     Links,
+    /// Messages the owner starred, newest star first.
+    Starred,
 }
 
 /// A message and the chat it is in.
@@ -32,8 +34,8 @@ pub const MAX_ROWS: i64 = 2_000;
 
 /// Up to `limit` messages of one source, newest first, from the owner's chats on HQ itself: the
 /// main thread (which the owner's Telegram and Discord also append to) and the earlier web chats.
-/// Machine threads are never on it. Private chats are left out unless `include_private` (the app
-/// lock was opened).
+/// Machine threads and off-the-record messages are never on it. Private chats are left out unless
+/// `include_private` (the app lock was opened).
 pub fn rows(
     conn: &Connection,
     source: Source,
@@ -46,31 +48,32 @@ pub fn rows(
             "m.role = 'assistant' AND instr(COALESCE(m.meta, ''), '\"files\"') > 0"
         }
         Source::Links => "(instr(m.content, 'http://') > 0 OR instr(m.content, 'https://') > 0)",
+        Source::Starred => "m.starred_at IS NOT NULL",
     };
+    let order = match source {
+        Source::Starred => "m.starred_at DESC, m.rowid DESC",
+        _ => "m.created_at DESC, m.rowid DESC",
+    };
+    let columns = STORED_COLUMNS
+        .split(", ")
+        .map(|c| format!("m.{c}"))
+        .collect::<Vec<_>>()
+        .join(", ");
     let sql = format!(
-        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at, m.meta, m.recorded_via, th.title
+        "SELECT {columns}, th.title
            FROM chat_messages m
            JOIN chat_threads th ON th.thread_id = m.thread_id
-          WHERE th.platform = 'web' AND th.thread_type <> 'machine' AND (?2 OR th.private = 0) AND {condition}
-          ORDER BY m.created_at DESC, m.rowid DESC
+          WHERE th.platform = 'web' AND th.thread_type <> 'machine' AND (?2 OR th.private = 0)
+            AND m.off_record = 0 AND {condition}
+          ORDER BY {order}
           LIMIT ?1"
     );
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params![limit.clamp(1, MAX_ROWS), include_private], |row| {
-        let meta: Option<String> = row.get(5)?;
+        let stored: StoredMessage = stored_row(row)?;
         Ok(Row {
-            stored: StoredMessage {
-                message: ChatMessage {
-                    message_id: row.get(0)?,
-                    thread_id: row.get(1)?,
-                    role: row.get(2)?,
-                    content: row.get(3)?,
-                    created_at: row.get(4)?,
-                },
-                meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
-                recorded_via: row.get(6)?,
-            },
-            thread_title: row.get(7)?,
+            stored,
+            thread_title: row.get(10)?,
         })
     })?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
@@ -121,6 +124,49 @@ mod tests {
             "newest first"
         );
         assert_eq!(rows(&conn, Source::Links, 1, false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn starred_messages_join_the_shelf_and_off_the_record_ones_never_do() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&conn).unwrap();
+        let t = create_thread(&conn, "School", "user", "web")
+            .unwrap()
+            .thread_id;
+        let a = add_message(&conn, &t, "user", "fees are UGX 450,000").unwrap();
+        let b = add_message(&conn, &t, "assistant", "noted").unwrap();
+        let secret = crate::chat::add_message_marked(
+            &conn,
+            &t,
+            "user",
+            "between us: https://example.com/x",
+            None,
+            None,
+            &crate::chat::Marks {
+                off_record: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(rows(&conn, Source::Starred, 10, false).unwrap().is_empty());
+        assert!(crate::chat::set_starred(&conn, &t, &b.message_id, true).unwrap());
+        assert!(crate::chat::set_starred(&conn, &t, &a.message_id, true).unwrap());
+        assert!(crate::chat::set_starred(&conn, &t, &secret.message_id, true).unwrap());
+        let starred = rows(&conn, Source::Starred, 10, false).unwrap();
+        let ids: Vec<_> = starred
+            .iter()
+            .map(|r| r.stored.message.message_id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [a.message_id.as_str(), b.message_id.as_str()],
+            "newest star first, no off-the-record"
+        );
+        assert!(starred[0].stored.marks.starred_at.is_some());
+        assert!(rows(&conn, Source::Links, 10, false).unwrap().is_empty());
+        assert!(crate::chat::set_starred(&conn, &t, &a.message_id, false).unwrap());
+        assert_eq!(rows(&conn, Source::Starred, 10, false).unwrap().len(), 1);
+        assert!(!crate::chat::set_starred(&conn, "other", &b.message_id, false).unwrap());
     }
 
     #[test]

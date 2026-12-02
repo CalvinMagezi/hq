@@ -89,6 +89,7 @@ fn stored(role: &str, content: &str) -> StoredMessage {
         },
         meta: None,
         recorded_via: None,
+        marks: Default::default(),
     }
 }
 
@@ -462,4 +463,116 @@ fn a_stamp_this_code_did_not_write_counts_as_tainted() {
         taint_of(&db, &t, &cfg(16)).as_deref(),
         Some(UNREADABLE_TAINT_SOURCE)
     );
+}
+
+fn off(role: &str, content: &str) -> StoredMessage {
+    let mut m = stored(role, content);
+    m.marks.off_record = true;
+    m
+}
+
+fn words(tail: &[StoredMessage]) -> Vec<&str> {
+    tail.iter().map(|m| m.message.content.as_str()).collect()
+}
+
+#[test]
+fn an_off_the_record_stretch_stays_in_view_until_an_ordinary_message() {
+    let base = vec![
+        stored("user", "on 1"),
+        stored("assistant", "re 1"),
+        off("user", "secret 1"),
+        off("assistant", "secret re 1"),
+        off("user", "secret 2"),
+        off("assistant", "secret re 2"),
+    ];
+    let mut still = base.clone();
+    hide_ended_off_record(&mut still, false);
+    assert_eq!(words(&still), words(&base), "the stretch is still going");
+
+    let mut next_on = base.clone();
+    hide_ended_off_record(&mut next_on, true);
+    assert_eq!(
+        words(&next_on),
+        ["on 1", "re 1"],
+        "an ordinary send ends it"
+    );
+
+    let mut stored_after = base.clone();
+    stored_after.push(stored("user", "on 2"));
+    stored_after.push(stored("assistant", "re 2"));
+    stored_after.push(off("user", "secret 3"));
+    hide_ended_off_record(&mut stored_after, false);
+    assert_eq!(
+        words(&stored_after),
+        ["on 1", "re 1", "on 2", "re 2", "secret 3"],
+        "an ended stretch is gone, a new one is in view"
+    );
+}
+
+#[tokio::test]
+async fn off_the_record_words_never_reach_a_summary() {
+    let db = Database::open_memory().unwrap();
+    let t = db
+        .with_conn(|conn| {
+            let t = create_thread(conn, "t", "user", "user")?.thread_id;
+            let secret = hq_db::chat::Marks {
+                off_record: true,
+                ..Default::default()
+            };
+            for i in 0..12 {
+                let role = if i % 2 == 0 { "user" } else { "assistant" };
+                let marks = if (4..8).contains(&i) {
+                    secret.clone()
+                } else {
+                    hq_db::chat::Marks::default()
+                };
+                let text = if marks.off_record {
+                    format!("FACT: secret {i}")
+                } else {
+                    format!("FACT: item {i}")
+                };
+                hq_db::chat::add_message_marked(conn, &t, role, &text, None, None, &marks)?;
+            }
+            Ok(t)
+        })
+        .unwrap();
+    let summarizer = KeepFacts::new();
+    let done = fold_thread(&db, &t, &cfg(2), &summarizer).await.unwrap();
+    assert!(!done.is_empty());
+    let blocks = db.with_conn(|c| thread_folds::active(c, &t)).unwrap();
+    let all: String = blocks.iter().map(|b| b.summary.clone()).collect();
+    assert!(all.contains("item 0"));
+    assert!(!all.contains("secret"), "{all}");
+}
+
+#[tokio::test]
+async fn a_range_of_only_off_the_record_messages_is_folded_without_a_model() {
+    let db = Database::open_memory().unwrap();
+    let t = db
+        .with_conn(|conn| {
+            let t = create_thread(conn, "t", "user", "user")?.thread_id;
+            let marks = hq_db::chat::Marks {
+                off_record: true,
+                ..Default::default()
+            };
+            for i in 0..10 {
+                let role = if i % 2 == 0 { "user" } else { "assistant" };
+                hq_db::chat::add_message_marked(
+                    conn,
+                    &t,
+                    role,
+                    &format!("FACT: secret {i}"),
+                    None,
+                    None,
+                    &marks,
+                )?;
+            }
+            Ok(t)
+        })
+        .unwrap();
+    let summarizer = KeepFacts::new();
+    fold_thread(&db, &t, &cfg(2), &summarizer).await.unwrap();
+    assert_eq!(summarizer.calls.load(Ordering::SeqCst), 0);
+    let blocks = db.with_conn(|c| thread_folds::active(c, &t)).unwrap();
+    assert!(blocks[0].summary.contains("off the record"));
 }

@@ -244,12 +244,15 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions) {
-    Box(
-        Modifier.combinedClickable(
+    // Reply and star need the server's id, which a message still on its way does not have yet.
+    val saved = !m.id.startsWith("local-") && !m.sending && !m.queued
+    Column(
+        Modifier.swipeToReply(saved && state.editing == null) { actions.onReply(m.id) }.combinedClickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = null,
             onLongClickLabel = "Message actions", onClick = {}, onLongClick = { if (!m.sending && !m.queued) actions.onLongPress(m.id) },
         ),
     ) {
+        MarkLine(m, m.replyTo?.let { id -> state.messages.firstOrNull { it.id == id } })
         if (m.speaker == Speaker.User) {
             UserBubble(
                 m.text, m.sending || m.queued, m.files, actions.onOpenFile,

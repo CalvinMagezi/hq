@@ -29,6 +29,7 @@ const CHAT_EVENTS = new Set([
   'reply_so_far',
   'subagent_start',
   'subagent_end',
+  'message_starred',
 ])
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
@@ -136,6 +137,11 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
     case 'thread_title':
       store.updateThread(tid, { title: str(msg.title) ?? '' })
       break
+    case 'message_starred': {
+      const id = str(msg.message_id)
+      if (id) store.patchMessage(tid, id, { starred: typeof msg.starred_at === 'string' || undefined })
+      break
+    }
     case 'thread_private':
       store.updateThread(tid, { private: msg.private === true })
       break

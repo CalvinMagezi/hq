@@ -87,6 +87,12 @@ export interface ApiMessage {
   meta?: ApiMessageMeta | null
   /** Where it was written (web, android, desktop, telegram, discord, cli); absent on older messages. */
   recorded_via?: string | null
+  /** The message this one answers (swipe-to-reply). */
+  reply_to?: string | null
+  /** When the owner starred it; starred messages are on the Shelf. */
+  starred_at?: string | null
+  /** Sent off the record, or HQ's reply to such a message. */
+  off_record?: boolean
 }
 
 /** The places a message can come from that are worth a label; the web app itself needs none. */
@@ -174,6 +180,9 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     files: toReplyFiles(m.meta?.files),
     recalled: toRecalled(m.meta?.recalled),
     recordedVia: toRecordedVia(m.recorded_via),
+    replyTo: m.reply_to || undefined,
+    starred: !!m.starred_at || undefined,
+    offRecord: m.off_record === true || undefined,
   }
 }
 
@@ -184,6 +193,10 @@ export const threadApi = {
    */
   listThreads: (): Promise<{ threads: ApiThread[]; running?: string[]; main_thread_id?: string }> =>
     hqJson('/api/threads'),
+
+  /** Stars or unstars a message; the server tells every tab with `message_starred`. */
+  starMessage: (threadId: string, messageId: string, starred: boolean): Promise<{ message_id: string; starred_at: string | null }> =>
+    hqJson(`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/star`, 'POST', { starred }),
 
   createThread: (title: string): Promise<ApiThread> => hqJson('/api/threads', 'POST', { title }),
   renameThread: (threadId: string, title: string): Promise<{ thread_id: string; title: string }> =>

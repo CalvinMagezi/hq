@@ -118,12 +118,16 @@ impl MemoryTurnRecall {
 impl TurnRecall for MemoryTurnRecall {
     async fn recall(&self, message: &str, prior_message: Option<&str>) -> Option<String> {
         let started = Instant::now();
-        // Read every turn, so switching a chat to Private applies to the very next message.
+        // Read every turn, so switching a chat to Private applies to the very next message. A
+        // message sent off the record is never used to look memories up either.
         if let Some(thread_id) = self.thread_id.clone() {
             let db = self.db.clone();
             let private = tokio::task::spawn_blocking(move || {
-                db.with_conn(|conn| Ok(hq_db::chat::thread_is_private(conn, &thread_id)))
-                    .unwrap_or(true)
+                db.with_conn(|conn| {
+                    Ok(hq_db::chat::thread_is_private(conn, &thread_id)
+                        || hq_db::chat::latest_user_off_record(conn, &thread_id))
+                })
+                .unwrap_or(true)
             })
             .await
             .unwrap_or(true);
@@ -354,6 +358,50 @@ mod tests {
             logged(&db),
             (2, 1),
             "two turns written down, one with a memory"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_off_the_record_message_looks_nothing_up() {
+        let (db, _) = db_with_feeds();
+        let thread = db
+            .with_conn(|c| {
+                let t = hq_db::chat::create_thread(c, "t", "user", "web")?.thread_id;
+                hq_db::chat::add_message_marked(
+                    c,
+                    &t,
+                    "user",
+                    "When does Acme Feeds deliver?",
+                    None,
+                    None,
+                    &hq_db::chat::Marks {
+                        off_record: true,
+                        ..Default::default()
+                    },
+                )?;
+                Ok(t)
+            })
+            .unwrap();
+        let recall = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s".into())
+            .with_thread(Some(thread.clone()));
+        assert!(
+            recall
+                .recall("When does Acme Feeds deliver?", None)
+                .await
+                .is_none()
+        );
+        // Back on the record, the same question brings the memory up.
+        db.with_conn(|c| {
+            hq_db::chat::add_message(c, &thread, "user", "When does Acme Feeds deliver?")
+        })
+        .unwrap();
+        let fresh = MemoryTurnRecall::for_test(db.clone(), MemoryRecall::Query, "s2".into())
+            .with_thread(Some(thread));
+        assert!(
+            fresh
+                .recall("When does Acme Feeds deliver?", None)
+                .await
+                .is_some()
         );
     }
 

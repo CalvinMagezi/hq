@@ -1,12 +1,12 @@
 import { hqJson } from './hqAuth'
 
-/** What the Shelf lists: files HQ made, files you shared, or links from either side. */
-export type ShelfTab = 'made' | 'shared' | 'links'
+/** What the Shelf lists: files HQ made, files you shared, links from either side, or messages you starred. */
+export type ShelfTab = 'made' | 'shared' | 'links' | 'saved'
 
 export interface ShelfItem {
-  kind: 'file' | 'link'
+  kind: 'file' | 'link' | 'message'
   by: 'you' | 'hq'
-  /** The file's name, or the address for a link. */
+  /** The file's name, the address for a link, or the start of a starred message. */
   name: string
   /** A vault path, for a file. */
   path?: string
@@ -33,7 +33,7 @@ interface ApiShelfItem {
 
 export function toShelfItem(i: ApiShelfItem): ShelfItem {
   return {
-    kind: i.kind === 'link' ? 'link' : 'file',
+    kind: i.kind === 'link' ? 'link' : i.kind === 'message' ? 'message' : 'file',
     by: i.by === 'you' ? 'you' : 'hq',
     name: i.name,
     path: i.path,
@@ -49,6 +49,7 @@ export function toShelfItem(i: ApiShelfItem): ShelfItem {
 /** The query string for one tab. */
 export function shelfQuery(tab: ShelfTab): string {
   if (tab === 'links') return 'kind=links'
+  if (tab === 'saved') return 'kind=saved'
   return `kind=files&by=${tab === 'made' ? 'hq' : 'you'}`
 }
 

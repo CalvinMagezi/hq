@@ -21,4 +21,22 @@ class ChatFrameTest {
         assertEquals(true, f.isNull("thread_id"))
         assertEquals(true, f.has("device"))
     }
+
+    @Test fun marksGoOnlyWhenSet() {
+        val plain = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), null)
+        assertFalse(plain.has("reply_to") || plain.has("off_record"))
+        val marked = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), null, marks = SendMarks(replyTo = "m9", offRecord = true))
+        assertEquals("m9", marked.getString("reply_to"))
+        assertEquals(true, marked.getBoolean("off_record"))
+    }
+
+    @Test fun storedMarksAreRead() {
+        val m = StoredMessage.from(org.json.JSONObject("""{"message_id":"m1","role":"user","content":"x","reply_to":"m0","starred_at":"2026-12-02T10:00:00Z","off_record":true}"""))
+        assertEquals("m0", m.replyTo)
+        assertEquals("2026-12-02T10:00:00Z", m.starredAt)
+        assertEquals(true, m.offRecord)
+        val old = StoredMessage.from(org.json.JSONObject("""{"message_id":"m1","role":"user","content":"x","reply_to":null}"""))
+        assertEquals(null, old.replyTo)
+        assertEquals(false, old.offRecord)
+    }
 }
