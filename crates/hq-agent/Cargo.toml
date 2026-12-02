@@ -40,10 +40,6 @@ libc = "0.2"
 tokio-stream = { workspace = true }
 url = { workspace = true }
 urlencoding = "2"
-tiktoken-rs = { workspace = true }
-lru = { workspace = true }
-blake3 = { workspace = true }
-once_cell = { workspace = true }
 
 [dev-dependencies]
 hq-core = { workspace = true, features = ["test-util"] }
