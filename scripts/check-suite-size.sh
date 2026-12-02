@@ -30,10 +30,15 @@ build() {
   size_of "$(bin_path)"
 }
 
+# The phone build has no Discord (its TLS needs OpenSSL, which Android builds leave out) and adds
+# the tunnel, as in .github/workflows/android.yml.
+base="discord,telegram,bridge"
+case "$target" in *-android*) base="telegram,tunnel,bridge" ;; esac
+
 echo "building without the suite..." >&2
-without=$(build "discord,telegram,bridge")
+without=$(build "$base")
 echo "building with the suite..." >&2
-with=$(build "discord,telegram,bridge,suite")
+with=$(build "$base,suite")
 
 delta=$((with - without))
 printf 'without suite: %d bytes\nwith suite:    %d bytes\nsuite adds:    %d bytes (budget %d)\n' \
