@@ -1,0 +1,1 @@
+**Phone search finds what was said.** Type two letters or more and messages from the main chat and the earlier chats show with a short snippet, who said it, when and where it was written. Tapping one opens the chat at that message with a brief highlight and a "Back to latest" pill; sending from there goes to the latest first.

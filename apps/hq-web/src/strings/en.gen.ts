@@ -1698,7 +1698,7 @@ export const en = {
   search_field_all: "Search the Vault, tasks, chats and helpers",
   search_field_notes: "Search the Vault",
   search_field_tasks: "Search tasks",
-  search_field_chats: "Search chats",
+  search_field_chats: "Search what was said",
   search_field_helpers: "Search helpers",
   search_field_notes_in: "Search the Vault in {folder}",
   search_field_lite: "Search the Vault and tasks",

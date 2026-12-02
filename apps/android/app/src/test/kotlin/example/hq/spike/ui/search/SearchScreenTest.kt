@@ -64,6 +64,18 @@ class SearchScreenTest {
         assertEquals(1, started)
     }
 
+    @Test fun aMessageFoundByWhatItSaysShowsItsSnippetAndOpensAtThatMessage() {
+        var opened: String? = null
+        val said = example.hq.spike.data.MessageHit(
+            "m1", "t1", "Main", true, "user", "2026-12-02T08:00:00Z", "android", false,
+            listOf(example.hq.spike.data.SnippetPart("Pay the ", false), example.hq.spike.data.SnippetPart("bursar", true)),
+        )
+        show(SearchUi(open = true, query = "bursar", scope = SearchScope.Chats, messages = listOf(said)), goes = SearchGoes({}, {}, {}, {}, {}, {}, onMessage = { opened = it.messageId }))
+        rule.onNodeWithText("Pay the bursar").assertIsDisplayed()
+        rule.onNodeWithText("Pay the bursar").performClick()
+        assertEquals("m1", opened)
+    }
+
     @Test fun aScopeWithNoMatchOffersSearchEverything() {
         var scope: SearchScope? = null
         show(SearchUi(open = true, query = "zzz", scope = SearchScope.Helpers), SearchActions(onScope = { scope = it }))
