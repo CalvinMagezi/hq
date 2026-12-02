@@ -103,7 +103,7 @@ object UsageWords {
      */
     fun activeModel(settings: JSONObject?): String? = settings.obj("model").let { it.text("active") ?: it.text("default_model") }
 
-    private const val BAR_MODEL_MAX = 22
+    private const val BAR_MODEL_MAX = 18
 
     /** The model as the top bar shows it beside the connection, worded as Settings words it; a long id is cut so "Connected" still fits. */
     fun barModel(model: String): String? = model.trim().takeIf { it.isNotEmpty() }?.let { if (it.length <= BAR_MODEL_MAX) it else it.take(BAR_MODEL_MAX - 1) + "\u2026" }

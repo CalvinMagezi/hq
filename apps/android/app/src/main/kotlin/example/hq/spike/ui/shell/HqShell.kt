@@ -179,7 +179,7 @@ fun TopBar(title: String, status: String, statusColor: Color, onSearch: () -> Un
                 // The word says what HQ is doing, so it is read out when it changes; the dot alone would say nothing.
                 Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (stopped) Icon(HqIcons.Stop, null, Modifier.size(12.dp), tint = statusColor) else Box(Modifier.size(8.dp).background(statusColor, CircleShape))
-                    Text(status, style = HqType.Caption, color = if (stopped) statusColor else Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(status, style = HqType.Caption, color = if (stopped) statusColor else Mts.InkMuted)
                 }
             },
         )

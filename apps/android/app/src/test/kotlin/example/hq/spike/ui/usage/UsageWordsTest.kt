@@ -77,7 +77,7 @@ class UsageWordsTest {
         assertEquals("gpt-6-luna", UsageWords.barModel("gpt-6-luna"))
         assertEquals("claude-haiku-5.5", UsageWords.barModel(" claude-haiku-5.5 "))
         val cut = UsageWords.barModel("anthropic/claude-sonnet-5-5-extended-context")!!
-        assertEquals(22, cut.length)
+        assertEquals(18, cut.length)
         assertTrue(cut.endsWith("\u2026"))
         assertNull(UsageWords.barModel("  "))
     }
