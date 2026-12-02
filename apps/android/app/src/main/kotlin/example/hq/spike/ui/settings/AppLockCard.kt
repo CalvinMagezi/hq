@@ -75,7 +75,8 @@ private fun resetKeyFor(context: android.content.Context, mode: PinSteps.Mode): 
 @Composable
 internal fun AppLockCard() {
     val context = LocalContext.current
-    val client = HqServices.get(context).client
+    // Screenshots and word checks draw Settings with no HQ behind it: the card needs a live one, so it stays out there.
+    val client = remember { runCatching { HqServices.get(context).client }.getOrNull() } ?: return
     val scope = rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<AppLock.Status?>(null) }
