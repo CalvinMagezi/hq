@@ -32,5 +32,15 @@ test-util = ["dep:tracing-subscriber"]
 tracing-subscriber = { workspace = true }
 tempfile = "3"
 
+# reqwest's TLS backend for every crate in the build (the workspace entry has none). Desktops and
+# servers keep native-tls, as before. Android uses rustls with the Mozilla roots compiled in:
+# native-tls there means a vendored OpenSSL (3.2 MB), and neither OpenSSL nor rustls-native-certs
+# knows where Android keeps its CA store, while an old phone's store may lack newer roots anyway.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { workspace = true, features = ["default-tls"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+reqwest = { workspace = true, features = ["rustls-tls-webpki-roots"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

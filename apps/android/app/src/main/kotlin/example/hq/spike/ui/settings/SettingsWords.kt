@@ -100,7 +100,14 @@ object SettingsWords {
 
     private fun app(w: Words, chat: JSONObject?, name: String): String = w.s(if (chat.obj(name)?.let { it.optBoolean("enabled") && it.optBoolean("token_set") } == true) R.string.settings_state_on else R.string.settings_state_off)
 
-    fun messagingStatus(w: Words, chat: JSONObject?): String = if (chat == null) notAnswered(w) else w.s(R.string.settings_messaging_status, app(w, chat, "telegram"), app(w, chat, "discord"))
+    /** Whether the hub can run this chat app. The phone's own HQ is built without Discord; an older hub sends no `built`. */
+    fun appBuilt(chat: JSONObject?, name: String): Boolean = chat.obj(name)?.optBoolean("built", true) != false
+
+    fun messagingStatus(w: Words, chat: JSONObject?): String = when {
+        chat == null -> notAnswered(w)
+        appBuilt(chat, "discord") -> w.s(R.string.settings_messaging_status, app(w, chat, "telegram"), app(w, chat, "discord"))
+        else -> w.s(R.string.settings_messaging_status_telegram, app(w, chat, "telegram"))
+    }
 
     private const val MILLIS_FROM = 100_000_000_000L
 

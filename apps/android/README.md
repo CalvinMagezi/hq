@@ -19,7 +19,7 @@ cd apps/android
   # add -Phq.caddy=<caddy linux arm64> to a debug build that should run a Caddyfile
 ```
 
-Build `hq` with `--features tunnel,bridge` (the CI recipe in `.github/workflows/android.yml`): the pairing
+Build `hq` with `--no-default-features --features telegram,suite,tunnel,bridge` (the CI recipe in `.github/workflows/android.yml`): the pairing
 screens need `hq bridge run`. Scanning a pairing code uses CameraX and ZXing (both Apache-2.0, no Google
 Play services). `-Phq.appId=<id>` builds a copy that installs beside the real app for a phone test with its
 own data; it is not for a release, and the default id (`online.agenthq.app`) is what updates the installed app.

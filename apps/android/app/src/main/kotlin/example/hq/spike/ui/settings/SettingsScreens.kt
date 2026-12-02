@@ -726,7 +726,7 @@ private fun Messaging(ui: SettingsUi, actions: SettingsActions) {
     Page {
         if (Unanswered(ui, "chatApps", ui.snap.chatApps != null)) return@Page
         Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf("telegram" to "Telegram", "discord" to "Discord").forEach { (key, name) -> AppCardView(SettingsWords.appCard(w, ui.snap.chatApps, key, name, ui.now), key, ui.restarting, actions) }
+            listOf("telegram" to "Telegram", "discord" to "Discord").filter { (key, _) -> SettingsWords.appBuilt(ui.snap.chatApps, key) }.forEach { (key, name) -> AppCardView(SettingsWords.appCard(w, ui.snap.chatApps, key, name, ui.now), key, ui.restarting, actions) }
         }
         Text(stringResource(if (ui.restarting) R.string.settings_restarting_dots else R.string.settings_changes_restart), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
     }

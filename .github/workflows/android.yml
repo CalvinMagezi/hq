@@ -96,13 +96,17 @@ jobs:
           export PATH="$tc:$PATH"
           # `tunnel`: the phone runs `hq net tunnel run` as a second process beside the hub.
           # `bridge`: the phone app drives `hq bridge run` (QR pairing, docs/PAIRING.md).
-          cargo build -p hq-cli --profile release-small --target "$HQ_TARGET" --features tunnel,bridge --locked
+          # No `discord`: its library does TLS only through OpenSSL, the phone's last user of it.
+          # Everything else uses rustls on Android (crates/hq-core/Cargo.toml).
+          cargo build -p hq-cli --profile release-small --target "$HQ_TARGET" --no-default-features --features telegram,suite,tunnel,bridge --locked
 
       - name: Check the binary
         run: |
           bin="target/$HQ_TARGET/release-small/hq"
           file "$bin" | grep -q "ARM aarch64" || { echo "not an aarch64 binary" >&2; file "$bin" >&2; exit 1; }
           bash scripts/check-android-alignment.sh "$bin" "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump"
+          # The phone build links no OpenSSL (3.2 MB); a dependency that turns native-tls back on fails here.
+          if grep -aq "OpenSSL 3\." "$bin"; then echo "OpenSSL is linked into the Android build" >&2; exit 1; fi
           ls -l "$bin"
 
       - name: Package

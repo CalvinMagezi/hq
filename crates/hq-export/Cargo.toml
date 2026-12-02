@@ -22,12 +22,21 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Typst is the layout engine behind PDF, PNG and SVG. Versions are pinned
 # exactly: its crates change their public API between minor releases.
-typst-as-lib = { version = "=0.17.0", features = ["typst-kit-fonts", "typst-kit-embed-fonts"] }
+typst-as-lib = { version = "=0.17.0", features = ["typst-kit-fonts"] }
 typst-layout = "=0.15.1"
 typst-pdf = "=0.15.1"
 typst-render = "=0.15.1"
 typst-svg = "=0.15.1"
 typst-utils = "=0.15.1"
 
+# Typst's own fonts (Libertinus, New Computer Modern and its math faces, DejaVu Sans Mono) are
+# about 9.7 MB. Desktops and servers keep them, since a minimal server may have no fonts at all.
+# Android leaves them out: every phone ships Roboto, Noto and a monospace face in /system/fonts,
+# which `render.rs` searches instead. Export never typesets math, so no math font is needed.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+typst-as-lib = { version = "=0.17.0", features = ["typst-kit-fonts", "typst-kit-embed-fonts"] }
+
 [dev-dependencies]
 tempfile = "3"
+# Typst's fonts as files, for the test that renders the way a phone does (from a font directory).
+typst-assets = { version = "=0.15.1", features = ["fonts"] }
