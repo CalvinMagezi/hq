@@ -4,6 +4,7 @@ import { isWebUrl, linkHost, shelfQuery, toShelfItem } from './shelfApi'
 describe('shelfQuery', () => {
   test('each tab asks for its own slice', () => {
     expect(shelfQuery('made')).toBe('kind=files&by=hq')
+    expect(shelfQuery('saved')).toBe('kind=saved')
     expect(shelfQuery('shared')).toBe('kind=files&by=you')
     expect(shelfQuery('links')).toBe('kind=links')
   })

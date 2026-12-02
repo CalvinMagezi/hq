@@ -162,6 +162,8 @@ fn note_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
 fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
         .route("/api/settings", get(settings_api::settings_handler))
+        .route("/api/models", get(model_api::list_handler))
+        .route("/api/model", post(model_api::pick_handler))
         .route(
             "/api/settings/provider-key",
             post(provider_keys::replace_handler),
@@ -265,6 +267,10 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route(
             "/api/threads/{thread_id}/messages",
             get(threads_api::get_thread_messages_handler),
+        )
+        .route(
+            "/api/threads/{thread_id}/messages/{message_id}/star",
+            post(star_api::star_handler),
         )
         .route(
             "/api/threads/{thread_id}/window",

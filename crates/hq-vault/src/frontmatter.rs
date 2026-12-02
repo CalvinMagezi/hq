@@ -20,8 +20,9 @@ pub(crate) fn parse(raw: &str) -> Result<(HashMap<String, serde_yaml::Value>, St
     Ok((frontmatter, result.content))
 }
 
-/// Serialize frontmatter + content back to a markdown string.
-pub(crate) fn serialize(
+/// Serialize frontmatter + content back to a markdown string. YAML quoting is the serializer's, so
+/// a title with a colon in it still reads back as one value.
+pub fn serialize(
     frontmatter: &HashMap<String, serde_yaml::Value>,
     content: &str,
 ) -> Result<String> {

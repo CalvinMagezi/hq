@@ -55,6 +55,8 @@ fun Composer(state: ChatUiState, actions: ChatActions, onVoice: () -> Unit = {})
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (state.files.isNotEmpty()) FileChips(state.files, actions)
+        state.replyingTo?.let { id -> ReplyBar(state.messages.firstOrNull { it.id == id }, actions.onCancelReply) }
+        if (state.offRecord) OffRecordLine()
         if (state.contexts.isNotEmpty() || state.editing != null) ItemChips(state, actions)
         MessageRow(state, actions, onVoice)
     }
@@ -161,6 +163,8 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
                 }
             },
         )
+        // Off the record sits by the send button; an edit keeps the edited message's marks, so it is not offered then.
+        if (state.editing == null) OffRecordToggle(state.offRecord, actions.onToggleOffRecord)
         val tick = rememberTick()
         // Three controls at rest: Plus, the field, and one button that is voice, send or stop.
         when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null)) {

@@ -63,6 +63,7 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             // A Private chat brings up nothing in any other chat, so the model never searches one.
             include_private: false,
             limit: filters.limit,
+            ..Default::default()
         };
         let query_vector = match &self.embedder {
             Some((embed, model)) => match embed(filters.query.clone()).await {
@@ -113,6 +114,7 @@ fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<
            JOIN chat_threads th ON th.thread_id = m.thread_id
           WHERE m.content LIKE ?1 ESCAPE '\\'
             AND th.private = 0
+            AND m.off_record = 0
             AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?2 IS NULL OR m.thread_id = ?2)
             AND (?3 IS NULL OR m.role = ?3)
@@ -340,7 +342,7 @@ impl HistoryRestoreTool {
                 )?;
                 return Ok(render(
                     json!({"fold_ref": fold.short_ref(), "thread_id": fold.thread_id, "summarized_messages": fold.message_count}),
-                    messages.into_iter().map(|m| m.message).collect(),
+                    on_record(messages),
                     fold.message_count,
                 ));
             }
@@ -351,10 +353,9 @@ impl HistoryRestoreTool {
             };
             let around = around.clamp(0, 20);
             let before = context_before(conn, &message, around)?;
-            let after = thread_folds::messages_after(conn, &message.thread_id, Some(&message.message_id), 10_000)?
+            let after = on_record(thread_folds::messages_after(conn, &message.thread_id, Some(&message.message_id), 10_000)?)
                 .into_iter()
-                .take(around as usize)
-                .map(|m| m.message);
+                .take(around as usize);
             let mut all = before;
             all.push(message.clone());
             all.extend(after);
@@ -380,6 +381,7 @@ fn find_message(
     let row = conn.query_row(
         "SELECT message_id, thread_id, role, content, created_at FROM chat_messages
           WHERE substr(message_id, 1, length(?1)) = ?1 AND (?2 IS NULL OR thread_id = ?2)
+            AND off_record = 0
           ORDER BY created_at DESC LIMIT 1",
         params![prefix, thread_id],
         |row| {
@@ -407,12 +409,21 @@ fn context_before(
     if n == 0 {
         return Ok(Vec::new());
     }
-    Ok(
-        hq_db::chat::get_messages_page(conn, &message.thread_id, n, Some(&message.message_id))?
-            .into_iter()
-            .map(|m| m.message)
-            .collect(),
-    )
+    Ok(on_record(hq_db::chat::get_messages_page(
+        conn,
+        &message.thread_id,
+        n,
+        Some(&message.message_id),
+    )?))
+}
+
+/// The messages without the ones sent off the record, which a restore never brings back.
+fn on_record(messages: Vec<hq_db::chat::StoredMessage>) -> Vec<ChatMessage> {
+    messages
+        .into_iter()
+        .filter(|m| !m.marks.off_record)
+        .map(|m| m.message)
+        .collect()
 }
 
 fn render(mut head: Value, messages: Vec<ChatMessage>, total: i64) -> Value {

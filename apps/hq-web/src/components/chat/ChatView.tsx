@@ -57,6 +57,15 @@ const DOCKED_QUERY = '(min-width: 1400px)'
 interface Editing {
   messageId: string
   attachments: ChatAttachment[]
+  /** The edited message's marks, kept on its replacement. */
+  replyTo?: string
+  offRecord?: boolean
+}
+
+/** How a message goes out beyond its words: what it answers, and whether it is off the record. */
+interface SendMarks {
+  replyTo?: string
+  offRecord?: boolean
 }
 
 interface Props {
@@ -101,6 +110,10 @@ export function ChatView({ active, threadId }: Props) {
     (hasViewer(readHqmd(shownContent)) || extractHtmlDocument(shownContent, pane.note) !== null)
   const [followSignal, setFollowSignal] = useState(0)
   const [editing, setEditing] = useState<Editing | null>(null)
+  // The message the next send answers (a swipe or Reply), and the off-the-record switch. Both are
+  // per chat: opening another chat clears them.
+  const [replyTo, setReplyTo] = useState<ThreadMessage | null>(null)
+  const [offRecord, setOffRecord] = useState(false)
   const sessionsOpen = pane.open && pane.tab === 'helpers'
   const watched = useThreadSessions(activeThreadId, active, sessionsOpen)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -159,6 +172,8 @@ export function ChatView({ active, threadId }: Props) {
 
   useEffect(() => {
     setEditing(null)
+    setReplyTo(null)
+    setOffRecord(false)
   }, [activeThreadId])
 
   // Whether the pane has room beside the chat; below that it lies over it.
@@ -233,7 +248,7 @@ export function ChatView({ active, threadId }: Props) {
   }
 
   /** Shows the message at once and starts the reply; the server's copy replaces it on turn_start. */
-  const sendChat = (tid: string, content: string, files: ChatAttachment[], replaceFrom?: string) => {
+  const sendChat = (tid: string, content: string, files: ChatAttachment[], replaceFrom?: string, marks: SendMarks = {}) => {
     const store = useThreadStore.getState()
     if (replaceFrom) store.removeFrom(tid, replaceFrom)
     // `local-` marks it unsaved here; the random rest keeps two devices from ever sharing one, since HQ drops repeats.
@@ -245,10 +260,22 @@ export function ChatView({ active, threadId }: Props) {
       content,
       createdAt: Date.now(),
       attachments: files.length > 0 ? files : undefined,
+      replyTo: marks.replyTo,
+      offRecord: marks.offRecord || undefined,
     })
     store.startTurn(tid)
     setFollowSignal((n) => n + 1)
-    const sent = send({ type: 'chat', content, thread_id: tid, attachments: files, client_id: clientId, replace_from: replaceFrom, via: appVia() })
+    const sent = send({
+      type: 'chat',
+      content,
+      thread_id: tid,
+      attachments: files,
+      client_id: clientId,
+      replace_from: replaceFrom,
+      via: appVia(),
+      reply_to: marks.replyTo,
+      off_record: marks.offRecord || undefined,
+    })
     // The socket closed after the connected check: the message never left, so undo it instead of waiting on a reply that cannot come.
     if (!sent) rejectSend(tid, clientId, t(sendFailureKey(connState)), false)
   }
@@ -264,7 +291,13 @@ export function ChatView({ active, threadId }: Props) {
     if (!content && kept.length === 0 && !attachments.some((a) => a.status === 'ready')) return
     const files = overrideContent ? [] : [...kept, ...takeReady()]
     const replaceFrom = overrideContent ? undefined : editing?.messageId
+    // An edit keeps what the edited message answered and how it was sent; a new message takes the
+    // composer's reply and switch.
+    const marks: SendMarks = editing && !overrideContent
+      ? { replyTo: editing.replyTo, offRecord: editing.offRecord }
+      : { replyTo: replyTo?.messageId, offRecord }
     setEditing(null)
+    setReplyTo(null)
     // Before the chat list has loaded nothing is open yet: a message still goes to the main chat, never a new one.
     let tid = activeThreadId ?? mainThreadId
     if (tid && tid !== activeThreadId) setActiveThread(tid)
@@ -278,13 +311,19 @@ export function ChatView({ active, threadId }: Props) {
       }
     }
     if (!replaceFrom && files.length === 0 && isSlashInput(content) && runSlashCommand(content)) return
-    sendChat(tid, content, files, replaceFrom)
+    sendChat(tid, content, files, replaceFrom, marks)
   }
 
   /** Puts a typed message in "Waiting to send" while HQ cannot be reached. Returns whether it did. */
   const queueOffline = async (overrideContent?: string): Promise<boolean> => {
     const content = overrideContent ?? input.trim()
     if (!outboxChat.enabled || !content || editing || attachments.length > 0 || !activeThreadId) return false
+    // The outbox keeps plain words only. An off-the-record message must never go out as an ordinary
+    // one, so it waits in the composer instead.
+    if (offRecord || replyTo) {
+      if (offRecord) useHQStore.getState().setSystemNotice(t('chat_off_record_waits'))
+      return offRecord
+    }
     const refused = await outboxChat.queue(activeThreadId, content)
     if (refused) {
       useHQStore.getState().setSystemNotice(refused)
@@ -295,9 +334,20 @@ export function ChatView({ active, threadId }: Props) {
   }
 
   const startEdit = (m: ThreadMessage) => {
-    setEditing({ messageId: m.messageId, attachments: m.attachments ?? [] })
+    setEditing({ messageId: m.messageId, attachments: m.attachments ?? [], replyTo: m.replyTo, offRecord: m.offRecord })
     draft.setText(m.content)
     focusInput()
+  }
+
+  /** Stars or unstars a message: shown at once, put back if HQ refuses. */
+  const starMessage = (m: ThreadMessage) => {
+    const next = !m.starred
+    const store = useThreadStore.getState()
+    store.patchMessage(m.threadId, m.messageId, { starred: next || undefined })
+    void threadApi.starMessage(m.threadId, m.messageId, next).catch(() => {
+      store.patchMessage(m.threadId, m.messageId, { starred: m.starred })
+      toastAlert(t('chat_star_failed'))
+    })
   }
 
   /** Keeps a reply as a note. The toast says so, offers to open it, and Undo puts it in the Trash. */
@@ -325,7 +375,12 @@ export function ChatView({ active, threadId }: Props) {
   const regenerate = () => {
     if (!activeThreadId || !connected || liveTurn) return
     const question = [...messages].reverse().find((m) => m.role === 'user' && isSaved(m))
-    if (question) sendChat(activeThreadId, question.content, question.attachments ?? [], question.messageId)
+    if (question) {
+      sendChat(activeThreadId, question.content, question.attachments ?? [], question.messageId, {
+        replyTo: question.replyTo,
+        offRecord: question.offRecord,
+      })
+    }
   }
 
   /** Yes sends the offer's request, or puts it in the composer when it needs the person's words. */
@@ -548,6 +603,11 @@ export function ChatView({ active, threadId }: Props) {
         onStop={handleStop}
         onOpenSource={openSource}
         onOpenMade={openMade}
+        onReply={(m) => {
+          setReplyTo(m)
+          focusInput()
+        }}
+        onStar={starMessage}
       />
 
       {!liveTurn && runningHelpersCount > 0 && (
@@ -613,7 +673,11 @@ export function ChatView({ active, threadId }: Props) {
         onStop={handleStop}
         onEditLast={editLast}
         running={!!liveTurn}
-        canQueue={outboxChat.enabled && !!activeThreadId && !editing}
+        canQueue={outboxChat.enabled && !!activeThreadId && !editing && !replyTo && !offRecord}
+        replyTo={replyTo ? { role: replyTo.role, text: replyTo.content } : null}
+        onCancelReply={() => setReplyTo(null)}
+        offRecord={offRecord}
+        onToggleOffRecord={() => setOffRecord(!offRecord)}
         attachments={attachments}
         onAddFiles={addFiles}
         onRemoveAttachment={draft.removeAttachment}

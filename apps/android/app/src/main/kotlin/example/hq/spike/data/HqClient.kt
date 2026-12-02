@@ -122,6 +122,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         send(authed("/api/threads/$threadId/archive").post(EMPTY_JSON).build()) { }
     }
 
+    /** Stars a message (it joins the Shelf's Saved list) or takes the star off; returns when it was starred, or null when it is off. */
+    suspend fun star(threadId: String, messageId: String, starred: Boolean): String? =
+        postJson("/api/threads/$threadId/messages/$messageId/star", JSONObject().put("starred", starred)).optStringOrNull("starred_at")
+
     /** A task as the lists and the detail page need it. Dates are `YYYY-MM-DD`; the ready time is UTC without a zone. */
     data class TaskItem(
         val id: String,

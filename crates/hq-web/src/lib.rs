@@ -35,6 +35,7 @@ mod helper_setup_api;
 mod lane_quotas_api;
 mod mcp_http;
 mod memory_api;
+mod model_api;
 mod note_ids;
 mod note_import;
 mod note_trash;
@@ -60,6 +61,7 @@ mod sessions_api;
 mod settings_api;
 mod setup_api;
 mod shelf_api;
+mod star_api;
 mod subagent_followup;
 #[cfg(feature = "suite")]
 mod suite_api;

@@ -17,6 +17,8 @@ sealed interface ChatEvent {
 
     /** HQ already has a message with this client id (a resend whose first answer was lost): no second copy, no second reply. */
     data class Duplicate(val clientId: String?, val threadId: String?, val messageId: String?) : ChatEvent
+    /** The owner starred a message or took the star off, here or on another device; [starredAt] is null when it is off. */
+    data class Starred(val threadId: String?, val messageId: String, val starredAt: String?) : ChatEvent
     data class Lagged(val skipped: Int) : ChatEvent
 
     /** A watched agent session of this chat changed (status, Drive, or it was added or dropped). */
@@ -49,6 +51,7 @@ sealed interface ChatEvent {
                 "chat_duplicate" -> Duplicate(o.optStringOrNull("client_id"), thread, o.optStringOrNull("message_id"))
                 "thread_title" -> thread?.let { Titled(it, o.optString("title")) }
                 "sessions:sync" -> SessionsChanged(thread)
+                "message_starred" -> o.optStringOrNull("message_id")?.let { Starred(thread, it, o.optStringOrNull("starred_at")) }
                 "stream_lag" -> Lagged(o.optInt("skipped"))
                 "reply_so_far" -> ReplySoFar(thread, o.optBoolean("running", false), o.optString("content"), o.optStringOrNull("message_id"))
                 "device_action" -> deviceAction(o)

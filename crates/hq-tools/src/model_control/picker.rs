@@ -1,0 +1,394 @@
+//! The model picker behind the phone's and the web's settings: one list of what the owner can
+//! switch to, kept on disk so it works offline and costs next to no data.
+//!
+//! The list is the Copilot subscription's live `/models` catalog (so a new model shows up without
+//! a release) plus every other backend the owner configured. The catalog is cached for
+//! [`CACHE_TTL`]; when it cannot be refreshed the last copy is served and marked stale. Nothing
+//! here names a model: what is pickable, how big its context is and whether it is a 1M variant all
+//! come from the catalog.
+
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Duration, Utc};
+use hq_core::config::HqConfig;
+use hq_llm::copilot_catalog::{CopilotModelInfo, fetch_live_catalog};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use super::is_copilot_backend;
+
+/// How long a fetched catalog is trusted before the next read refreshes it.
+pub const CACHE_TTL: Duration = Duration::hours(6);
+
+/// A context window of at least this many tokens is shown as a 1M model. A guess at where Copilot's
+/// 1M variants sit: they list about a million tokens, nothing else lists half of that.
+const MILLION_FLOOR: u64 = 900_000;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CatalogFile {
+    fetched_at: DateTime<Utc>,
+    models: Vec<CopilotModelInfo>,
+}
+
+fn cache_path() -> PathBuf {
+    HqConfig::hq_dir().join("cache").join("copilot-models.json")
+}
+
+fn read_cache(path: &Path) -> Option<CatalogFile> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+fn write_cache(path: &Path, file: &CatalogFile) {
+    // A cache that cannot be written only costs the next read a fetch.
+    let Ok(text) = serde_json::to_string(file) else {
+        return;
+    };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if hq_core::fs_private::write_private(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
+/// The models the owner can use as the main model: chat models the account may use, shown in
+/// Copilot's own picker, that can call tools (HQ is an agent; a model that cannot is no use).
+fn pickable(m: &CopilotModelInfo) -> bool {
+    m.kind.as_deref().is_none_or(|k| k == "chat")
+        && m.policy_state.as_deref().is_none_or(|s| s == "enabled")
+        && m.model_picker_enabled
+        && m.supports
+            .get("tool_calls")
+            .and_then(Value::as_bool)
+            .unwrap_or(true)
+}
+
+/// Where a catalog read came from.
+pub struct Catalog {
+    pub models: Vec<CopilotModelInfo>,
+    pub fetched_at: Option<DateTime<Utc>>,
+    /// The copy is older than [`CACHE_TTL`] because the refresh failed.
+    pub stale: bool,
+    /// Why there is no fresh list, when there is none.
+    pub error: Option<String>,
+}
+
+/// The catalog from the cache while it is fresh, else live (and cached), else the stale copy.
+pub async fn load_catalog(force: bool) -> Catalog {
+    let path = cache_path();
+    let cached = read_cache(&path);
+    if !force
+        && let Some(c) = &cached
+        && Utc::now() - c.fetched_at < CACHE_TTL
+    {
+        return Catalog {
+            models: c.models.clone(),
+            fetched_at: Some(c.fetched_at),
+            stale: false,
+            error: None,
+        };
+    }
+    match fetch_live_catalog().await {
+        Ok((models, _)) => {
+            let file = CatalogFile {
+                fetched_at: Utc::now(),
+                models,
+            };
+            write_cache(&path, &file);
+            Catalog {
+                models: file.models,
+                fetched_at: Some(file.fetched_at),
+                stale: false,
+                error: None,
+            }
+        }
+        Err(e) => match cached {
+            Some(c) => Catalog {
+                models: c.models,
+                fetched_at: Some(c.fetched_at),
+                stale: true,
+                error: Some(e.to_string()),
+            },
+            None => Catalog {
+                models: Vec::new(),
+                fetched_at: None,
+                stale: false,
+                error: Some(e.to_string()),
+            },
+        },
+    }
+}
+
+/// What the settings screens show.
+#[derive(Debug, Serialize)]
+pub struct PickerList {
+    pub active_model: String,
+    pub active_backend: String,
+    pub fetched_at: Option<DateTime<Utc>>,
+    pub stale: bool,
+    /// Why the Copilot list is missing or old.
+    pub note: Option<String>,
+    /// Copilot models the account can use, in the order Copilot lists them.
+    pub copilot: Vec<Value>,
+    /// Every configured backend the Copilot list does not already show.
+    pub chain: Vec<Value>,
+}
+
+/// Build the list from a catalog and the config. Pure, so the shape is testable.
+pub fn build_list(config: &HqConfig, catalog: &Catalog) -> PickerList {
+    let backends = &config.backends;
+    let model_of = |id: &str| {
+        backends.backends.iter().find(|b| {
+            b.enabled
+                && is_copilot_backend(b)
+                && b.model
+                    .as_deref()
+                    .is_some_and(|m| m.eq_ignore_ascii_case(id))
+        })
+    };
+    let primary_model = backends
+        .backend(&backends.primary)
+        .and_then(|b| b.model.clone())
+        .unwrap_or_default();
+    let copilot: Vec<Value> = catalog
+        .models
+        .iter()
+        .filter(|m| pickable(m))
+        .map(|m| {
+            let context = m.limits.context_window.or(m.limits.max_prompt);
+            json!({
+                "id": m.id,
+                "name": m.name.clone().unwrap_or_else(|| m.id.clone()),
+                "vendor": m.vendor,
+                "context": context,
+                "million": context.is_some_and(|c| c >= MILLION_FLOOR),
+                "preview": m.preview,
+                "declared": model_of(&m.id).is_some(),
+                "active": !primary_model.is_empty() && m.id.eq_ignore_ascii_case(&primary_model),
+            })
+        })
+        .collect();
+    let shown: Vec<&str> = catalog
+        .models
+        .iter()
+        .filter(|m| pickable(m))
+        .map(|m| m.id.as_str())
+        .collect();
+    let chain: Vec<Value> = backends
+        .backends
+        .iter()
+        .filter(|b| b.enabled)
+        .filter(|b| {
+            let listed = b.model.as_deref().is_some_and(|m| {
+                is_copilot_backend(b) && shown.iter().any(|s| s.eq_ignore_ascii_case(m))
+            });
+            !listed
+        })
+        .map(|b| {
+            json!({
+                "backend": b.name,
+                "model": b.model,
+                "host": b.endpoint.as_deref().map(host_of),
+                "copilot": is_copilot_backend(b),
+                "active": b.name == backends.primary,
+            })
+        })
+        .collect();
+    PickerList {
+        active_model: hq_core::config::resolve_session_model(config),
+        active_backend: backends.primary.clone(),
+        fetched_at: catalog.fetched_at,
+        stale: catalog.stale,
+        note: catalog.error.as_ref().map(|e| {
+            if catalog.fetched_at.is_some() {
+                format!("Showing the last list HQ saved: {e}")
+            } else {
+                format!("The Copilot list could not be read: {e}")
+            }
+        }),
+        copilot,
+        chain,
+    }
+}
+
+fn host_of(endpoint: &str) -> String {
+    endpoint
+        .split("://")
+        .last()
+        .unwrap_or(endpoint)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The list for the settings screens. `refresh` skips the cache.
+pub async fn picker_list(refresh: bool) -> PickerList {
+    let config = HqConfig::load().unwrap_or_default();
+    let catalog = if hq_core::config::copilot_active(&config) {
+        load_catalog(refresh).await
+    } else {
+        // No Copilot behind HQ: nothing to fetch, only the configured backends to show.
+        Catalog {
+            models: Vec::new(),
+            fetched_at: None,
+            stale: false,
+            error: None,
+        }
+    };
+    build_list(&config, &catalog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hq_core::config::{BackendEntry, BackendKind, BackendsConfig, WireApi};
+    use hq_llm::copilot_catalog::summarize_catalog;
+
+    fn catalog_body() -> Value {
+        json!({"data": [
+            {"id": "alpha-1", "name": "Alpha 1", "vendor": "A", "model_picker_enabled": true,
+             "policy": {"state": "enabled"},
+             "capabilities": {"type": "chat", "limits": {"max_context_window_tokens": 200000},
+                              "supports": {"tool_calls": true}}},
+            {"id": "alpha-1-1m", "name": "Alpha 1 (1M context)", "vendor": "A", "model_picker_enabled": true,
+             "capabilities": {"type": "chat", "limits": {"max_context_window_tokens": 1000000},
+                              "supports": {"tool_calls": true}}},
+            {"id": "embed-1", "model_picker_enabled": true, "capabilities": {"type": "embeddings"}},
+            {"id": "blocked-1", "model_picker_enabled": true, "policy": {"state": "disabled"},
+             "capabilities": {"type": "chat"}},
+            {"id": "hidden-1", "model_picker_enabled": false, "capabilities": {"type": "chat"}},
+            {"id": "no-tools-1", "model_picker_enabled": true,
+             "capabilities": {"type": "chat", "supports": {"tool_calls": false}}}
+        ]})
+    }
+
+    fn entry(name: &str, kind: BackendKind, endpoint: Option<&str>, model: &str) -> BackendEntry {
+        BackendEntry {
+            name: name.into(),
+            kind,
+            endpoint: endpoint.map(str::to_string),
+            credential_env: None,
+            model: Some(model.into()),
+            effort: None,
+            wire: WireApi::ChatCompletions,
+            enabled: true,
+            unix_socket: None,
+            prompted_tools: false,
+        }
+    }
+
+    fn config() -> HqConfig {
+        HqConfig {
+            backends: BackendsConfig {
+                primary: "pick".into(),
+                fallbacks: vec!["other".into()],
+                backends: vec![
+                    entry("pick", BackendKind::GithubCopilotApi, None, "alpha-1"),
+                    entry(
+                        "other",
+                        BackendKind::OpenaiCompatible,
+                        Some("https://api.example.com/v1"),
+                        "other-model",
+                    ),
+                ],
+                ..BackendsConfig::default()
+            },
+            ..HqConfig::default()
+        }
+    }
+
+    fn fresh(models: Vec<CopilotModelInfo>) -> Catalog {
+        Catalog {
+            models,
+            fetched_at: Some(Utc::now()),
+            stale: false,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn only_usable_chat_models_with_tools_are_offered() {
+        let list = build_list(&config(), &fresh(summarize_catalog(&catalog_body())));
+        let ids: Vec<&str> = list
+            .copilot
+            .iter()
+            .map(|m| m["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["alpha-1", "alpha-1-1m"]);
+    }
+
+    #[test]
+    fn a_one_million_window_is_flagged_and_a_smaller_one_is_not() {
+        let list = build_list(&config(), &fresh(summarize_catalog(&catalog_body())));
+        assert_eq!(list.copilot[0]["million"], json!(false));
+        assert_eq!(list.copilot[1]["million"], json!(true));
+        assert_eq!(list.copilot[1]["context"], json!(1_000_000));
+    }
+
+    #[test]
+    fn the_active_model_and_declared_backends_are_marked() {
+        let list = build_list(&config(), &fresh(summarize_catalog(&catalog_body())));
+        assert_eq!(list.active_model, "alpha-1");
+        assert_eq!(list.copilot[0]["active"], json!(true));
+        assert_eq!(list.copilot[0]["declared"], json!(true));
+        assert_eq!(list.copilot[1]["declared"], json!(false));
+    }
+
+    #[test]
+    fn other_backends_are_listed_and_a_listed_copilot_one_is_not_repeated() {
+        let list = build_list(&config(), &fresh(summarize_catalog(&catalog_body())));
+        let names: Vec<&str> = list
+            .chain
+            .iter()
+            .map(|b| b["backend"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["other"]);
+        assert_eq!(list.chain[0]["host"], json!("api.example.com"));
+    }
+
+    #[test]
+    fn with_no_catalog_the_chain_still_shows_every_backend() {
+        let none = Catalog {
+            models: Vec::new(),
+            fetched_at: None,
+            stale: false,
+            error: Some("offline".into()),
+        };
+        let list = build_list(&config(), &none);
+        assert!(list.copilot.is_empty());
+        assert_eq!(list.chain.len(), 2);
+        assert!(list.note.unwrap().contains("could not be read"));
+    }
+
+    #[test]
+    fn a_stale_cache_says_so() {
+        let stale = Catalog {
+            models: summarize_catalog(&catalog_body()),
+            fetched_at: Some(Utc::now() - Duration::days(2)),
+            stale: true,
+            error: Some("offline".into()),
+        };
+        let list = build_list(&config(), &stale);
+        assert!(list.stale);
+        assert!(list.note.unwrap().starts_with("Showing the last list"));
+        assert_eq!(list.copilot.len(), 2);
+    }
+
+    #[test]
+    fn the_cache_round_trips_and_a_broken_one_reads_as_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache").join("copilot-models.json");
+        assert!(read_cache(&path).is_none());
+        let file = CatalogFile {
+            fetched_at: Utc::now(),
+            models: summarize_catalog(&catalog_body()),
+        };
+        write_cache(&path, &file);
+        let back = read_cache(&path).unwrap();
+        assert_eq!(back.models, file.models);
+        std::fs::write(&path, "{ not json").unwrap();
+        assert!(read_cache(&path).is_none());
+    }
+}

@@ -170,6 +170,8 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
     val header = (if (isReply) "Reply" else "You") + if (time.isNotEmpty()) " · $time" else ""
     val canRegenerate = isReply && !state.running && state.messages.lastOrNull()?.id == message.id
     val canEdit = !isReply && !message.sending && !state.running
+    // Reply and star need the server's id, which a message still on its way does not have yet.
+    val saved = !message.id.startsWith("local-") && !message.sending && !message.queued
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = actions.onCloseSheet))
         Column(Modifier.fillMaxSize()) {
@@ -184,6 +186,8 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
                 ActionRow(HqIcons.TextCursor, "Select text", null, { actions.onSelectText(message.text) })
                 if (canRegenerate) ActionRow(HqIcons.RotateCw, "Regenerate reply", "Runs the last question again. This reply is replaced.", { actions.onRegenerate(message.id) })
                 if (canEdit) ActionRow(HqIcons.Edit, "Edit and resend", "Puts the question back in the box. Sending it replaces what came after.", { actions.onEditResend(message.id) })
+                if (saved) ActionRow(HqIcons.Reply, stringResource(R.string.chat_reply), null, { actions.onReply(message.id) })
+                if (saved) ActionRow(HqIcons.Star, stringResource(if (message.starred) R.string.chat_unstar else R.string.chat_star), null, { actions.onStar(message.id) }, tint = if (message.starred) Mts.Amber else Mts.Ink)
             }
         }
     }

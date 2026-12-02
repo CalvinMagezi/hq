@@ -37,17 +37,26 @@ data class UiMessage(
     val refused: String? = null,
     /** A waiting message held for 24 hours: it is not sent until Send now. */
     val waited: Boolean = false,
+    /** The id of the message this one answers (swipe or Reply), shown as a quote line above it. */
+    val replyTo: String? = null,
+    /** Saved to the Shelf by the owner. */
+    val starred: Boolean = false,
+    /** Sent off the record, or HQ's reply to such a message: kept out of HQ's memory, summaries and search. */
+    val offRecord: Boolean = false,
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
-        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList()): UiMessage {
+        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks()): UiMessage {
             // Only the user's own messages carry the marker; a model reply that contains one is just text.
-            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, clientId = clientId)
+            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord)
             val (text, files) = Attachments.split(content)
-            return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId)
+            return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord)
         }
     }
 }
+
+/** A saved message's marks as the server stored them. */
+data class Marks(val replyTo: String? = null, val starred: Boolean = false, val offRecord: Boolean = false)
 
 data class LiveStep(val step: ToolStep, val done: Boolean) {
     val id: String get() = step.id
@@ -113,6 +122,10 @@ data class ChatUiState(
     val pressed: String? = null,
     /** A saved question being edited; the next send replaces it and what came after. */
     val editing: String? = null,
+    /** The message the next send answers (swipe or Reply); shown as a bar above the field. */
+    val replyingTo: String? = null,
+    /** The composer's off-the-record switch. It stays on for each send until the owner turns it off. */
+    val offRecord: Boolean = false,
     /** Older messages are still on the server beyond what is loaded. */
     val hasOlder: Boolean = false,
     val noteMenu: Boolean = false,
@@ -247,6 +260,7 @@ object ChatReducer {
     fun apply(state: ChatUiState, event: ChatEvent, pendingClientIds: Set<String>): ChatUiState = when (event) {
         is ChatEvent.TurnStart -> turnStart(state, event, pendingClientIds)
         is ChatEvent.Titled -> if (event.threadId == state.threadId) state.copy(title = event.title) else state
+        is ChatEvent.Starred -> if (event.threadId == state.threadId) state.copy(messages = state.messages.map { if (it.id == event.messageId) it.copy(starred = event.starredAt != null) else it }) else state
         else -> if (event.threadOf() != null && event.threadOf() == state.threadId) reply(state, event) else state
     }
 
@@ -254,7 +268,7 @@ object ChatReducer {
         val mine = e.clientId != null && e.clientId in pending
         val here = e.threadId != null && (e.threadId == state.threadId || (state.threadId == null && mine))
         if (!here) return state
-        val saved = e.userMessage?.let { UiMessage.saved(it.id, Speaker.User, it.content) }
+        val saved = e.userMessage?.let { UiMessage.saved(it.id, Speaker.User, it.content, marks = Marks(it.replyTo, it.starredAt != null, it.offRecord)) }
         // An edit made in another tab or on another device replaced a question and what followed it.
         val base = if (!mine && e.replaceFrom != null) state.messages.takeWhile { it.id != e.replaceFrom } else state.messages
         val messages = when {
@@ -288,7 +302,9 @@ object ChatReducer {
     private fun finish(state: ChatUiState, live: LiveReply, e: ChatEvent.TurnEnd): ChatUiState {
         val steps = live.steps.map { it.step }
         val empty = live.text.isBlank() && steps.isEmpty()
-        val message = UiMessage(e.messageId ?: "reply-${state.messages.size}", Speaker.Reply, live.text, steps)
+        // HQ's reply to an off-the-record message is off the record too; the saved copy that replaces this one says so as well.
+        val offRecord = state.messages.lastOrNull { it.speaker == Speaker.User }?.offRecord == true
+        val message = UiMessage(e.messageId ?: "reply-${state.messages.size}", Speaker.Reply, live.text, steps, offRecord = offRecord)
         val added = !empty && state.messages.none { it.id == message.id }
         return state.copy(
             live = null,

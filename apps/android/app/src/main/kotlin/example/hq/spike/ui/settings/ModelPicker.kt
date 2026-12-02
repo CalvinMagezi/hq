@@ -1,0 +1,81 @@
+package example.hq.spike.ui.settings
+
+import android.content.Context
+import example.hq.spike.R
+import example.hq.spike.ui.shell.Words
+import org.json.JSONObject
+import java.io.File
+
+/** One Copilot model HQ can use, as `/api/models` lists it. Nothing here is a fixed list: a new model appears when Copilot adds it. */
+data class PickModel(val id: String, val name: String, val vendor: String?, val context: Long?, val million: Boolean, val preview: Boolean, val active: Boolean)
+
+/** A configured AI service that is not in the Copilot list. [backend] is what HQ is told to switch to. */
+data class PickBackend(val backend: String, val model: String?, val host: String?, val active: Boolean)
+
+data class ModelList(val activeModel: String, val models: List<PickModel>, val others: List<PickBackend>, val stale: Boolean) {
+    /** What the owner reads for [id], a model id or a service name. */
+    fun nameOf(id: String): String =
+        models.firstOrNull { it.id == id }?.name ?: others.firstOrNull { it.backend == id }?.let { it.model ?: it.backend } ?: id
+
+    /** Copilot models grouped by their maker, makers in the order the list first names them. */
+    fun byVendor(): List<Pair<String?, List<PickModel>>> = models.groupBy { it.vendor?.takeIf { v -> v.isNotBlank() } }.toList()
+
+    val isEmpty: Boolean get() = models.isEmpty() && others.isEmpty()
+
+    companion object {
+        fun parse(json: JSONObject): ModelList {
+            val models = json.optJSONArray("copilot")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    val m = a.optJSONObject(i) ?: return@mapNotNull null
+                    val id = m.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    PickModel(
+                        id = id,
+                        name = m.optString("name").takeIf { it.isNotBlank() } ?: id,
+                        vendor = m.optString("vendor").takeIf { it.isNotBlank() && it != "null" },
+                        context = if (m.isNull("context")) null else m.optLong("context").takeIf { it > 0 },
+                        million = m.optBoolean("million"),
+                        preview = m.optBoolean("preview"),
+                        active = m.optBoolean("active"),
+                    )
+                }
+            } ?: emptyList()
+            val others = json.optJSONArray("chain")?.let { a ->
+                (0 until a.length()).mapNotNull { i ->
+                    val b = a.optJSONObject(i) ?: return@mapNotNull null
+                    val name = b.optString("backend").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    PickBackend(name, b.optString("model").takeIf { it.isNotBlank() && it != "null" }, b.optString("host").takeIf { it.isNotBlank() && it != "null" }, b.optBoolean("active"))
+                }
+            } ?: emptyList()
+            return ModelList(json.optString("active_model"), models, others, json.optBoolean("stale"))
+        }
+    }
+}
+
+/** The sheet that picks the model. [list] is what is shown, [offline] says it is the copy kept on the phone, [picking] is the id being switched to. */
+data class ModelSheet(val list: ModelList? = null, val loading: Boolean = true, val offline: Boolean = false, val picking: String? = null, val error: String? = null)
+
+object ModelWords {
+    /** "1M context", "200K context", or nothing when Copilot does not say. */
+    fun context(w: Words, m: PickModel): String? = when {
+        m.million -> w.s(R.string.settings_model_context_m)
+        m.context == null -> null
+        else -> w.s(R.string.settings_model_context_k, (m.context / 1000).coerceAtLeast(1))
+    }
+
+    /** The second line of a model's row: its context, and Preview when Copilot calls it that. */
+    fun detail(w: Words, m: PickModel): String = listOfNotNull(context(w, m), if (m.preview) w.s(R.string.settings_model_preview) else null).joinToString(" · ")
+
+    /** The second line of another service's row: where it runs. */
+    fun detail(b: PickBackend): String = listOfNotNull(b.model, b.host).joinToString(" · ")
+}
+
+/** The last list HQ sent, kept on the phone so the sheet has something to show when HQ is out of reach. */
+object ModelCache {
+    private fun file(c: Context) = File(c.filesDir, "model-list.json")
+
+    fun read(c: Context): ModelList? = runCatching { ModelList.parse(JSONObject(file(c).readText())) }.getOrNull()
+
+    fun write(c: Context, json: JSONObject) {
+        runCatching { file(c).writeText(json.toString()) }
+    }
+}
