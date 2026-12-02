@@ -7,6 +7,12 @@ name: Release watchdog
 #
 # It never starts a second run for a commit that already has one (running, failed or cancelled),
 # so a red Release is not retried in a loop: re-run that by hand (docs/RELEASING.md).
+#
+# One narrow retry: on 2026-12-02 two Release runs in a row failed only because GitHub could not give
+# the macOS arm64 build leg a runner ("not acquired by Runner of type hosted even after multiple
+# attempts", a capacity notice), which skips Package and publishes nothing. That is not a build
+# failure, so the newest run gets its failed jobs re-run once (first attempt only). Anything else
+# red still waits for a person.
 on:
   schedule:
     - cron: "*/20 * * * *"
@@ -25,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      actions: write # dispatch release.yml
+      actions: write # dispatch release.yml, re-run its failed jobs
       contents: read # read main's head
     env:
       GH_TOKEN: ${{ github.token }}
@@ -51,3 +57,30 @@ jobs:
           fi
           echo "::warning::No Release run for ${head:0:7} after ${age} min; starting one."
           gh workflow run release.yml --repo "$REPO" --ref main
+
+      - name: Re-run the newest Release once if a build leg never got a runner
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?per_page=1" --jq '.workflow_runs[0]')
+          id=$(jq -r '.id' <<<"$run")
+          status=$(jq -r '.status' <<<"$run")
+          conclusion=$(jq -r '.conclusion // ""' <<<"$run")
+          attempt=$(jq -r '.run_attempt' <<<"$run")
+          echo "newest Release run $id: $status/$conclusion, attempt $attempt"
+          if [ "$status" != "completed" ] || [ "$conclusion" != "failure" ] || [ "$attempt" != "1" ]; then
+            echo "Nothing to retry."
+            exit 0
+          fi
+          # Only a leg GitHub never gave a runner counts; a failed step is a real failure.
+          jobs=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | .id')
+          lost=0
+          for job in $jobs; do
+            notes=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')
+            case "$notes" in *"not acquired by Runner"*) lost=1 ;; esac
+          done
+          if [ "$lost" != "1" ]; then
+            echo "The failure is not a missing runner; leaving it for a person."
+            exit 0
+          fi
+          echo "::warning::A build leg of Release run $id never got a runner; re-running its failed jobs once."
+          gh api -X POST "repos/$REPO/actions/runs/$id/rerun-failed-jobs"

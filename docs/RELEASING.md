@@ -43,6 +43,13 @@ main's head and, if it has no Release run after 15 minutes, starts one. It never
 for a commit that already has one, so a red Release is not retried in a loop. It cannot help if
 Actions itself is down.
 
+**One retry for a missing Mac runner.** GitHub sometimes cannot give the macOS arm64 build leg a runner
+("The job was not acquired by Runner of type hosted even after multiple attempts"; a capacity notice
+sits next to it). That skips Package and Sign, so nothing is published. On 2026-12-02 two runs in a
+row failed this way. The watchdog re-runs the failed jobs of the newest Release once, first attempt
+only, and only when a failed or cancelled job carries that message. Every other red run waits for a
+person.
+
 ## A Release went red
 
 Read the failing job before re-running. The flaky ones:
