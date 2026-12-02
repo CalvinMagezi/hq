@@ -104,7 +104,9 @@ tower-http = { version = "0.6", features = ["cors", "fs", "compression-gzip", "c
 serenity = { version = "0.12", default-features = false, features = ["default_no_backend", "native_tls_backend", "client", "gateway", "model"] }
 
 # Telegram
-teloxide = { version = "0.17", features = ["macros"] }
+# No TLS feature here: teloxide's client is a reqwest 0.12 one, so it uses whatever TLS backend
+# `hq-core` turns on for the target (native-tls on desktops and servers, rustls on Android).
+teloxide = { version = "0.17", default-features = false, features = ["macros", "ctrlc_handler"] }
 
 # Error handling
 thiserror = "2"
@@ -118,7 +120,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 figment = { version = "0.10", features = ["yaml", "env", "toml"] }
 
 # HTTP client
-reqwest = { version = "0.12", features = ["json", "stream", "multipart", "gzip"] }
+# The TLS backend is chosen per target in `hq-core` (every crate that makes requests depends on
+# it): native-tls on desktops and servers, rustls on Android so the phone links no OpenSSL.
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart", "gzip", "charset", "http2", "system-proxy"] }
 
 # Document conversion (inbound: transmutation, outbound: pandoc)
 hq-convert = { path = "crates/hq-convert" }
@@ -134,7 +138,8 @@ chrono = { version = "0.4", features = ["serde"] }
 tokio-stream = "0.1"
 tokio-util = "0.7"
 futures = "0.3"
-tokio-tungstenite = { version = "0.28", features = ["connect", "native-tls"] }
+# TLS (for wss://) is added by the crates that dial out: `hq-cli` (not on Android) and `hq-desktop`.
+tokio-tungstenite = { version = "0.28", features = ["connect"] }
 sha2 = "0.10"
 hex = "0.4"
 # Static (Model2Vec) embeddings on the device; local-only keeps out the hf-hub downloader.

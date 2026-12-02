@@ -62,7 +62,8 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
     }
     // Fonts listed after the first match are only reached for glyphs the first
     // lacks; anything still missing falls through to whatever else is installed.
-    for f in ["Noto Sans", "Libertinus Serif", "DejaVu Sans"] {
+    // Roboto is what an Android phone has, where the embedded Libertinus is left out.
+    for f in ["Noto Sans", "Libertinus Serif", "DejaVu Sans", "Roboto"] {
         fonts.push(literal(f));
     }
     let page = match mode {
@@ -89,7 +90,7 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
 #show heading: set block(above: 1.4em, below: 0.7em)
 #show link: set text(fill: accent)
 #show link: underline
-#show raw: set text(size: 0.9em)
+#show raw: set text(font: ("DejaVu Sans Mono", "Droid Sans Mono", "Cutive Mono"), size: 0.9em)
 #show raw.where(block: false): box.with(fill: luma(242), inset: (x: 3pt), outset: (y: 3pt), radius: 2pt)
 #show raw.where(block: true): block.with(fill: luma(245), inset: 9pt, radius: 3pt, width: 100%)
 #show quote.where(block: true): it => block(width: 100%, inset: (left: 12pt, y: 5pt), stroke: (left: 2.5pt + accent), fill: luma(247), it.body)

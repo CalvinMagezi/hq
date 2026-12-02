@@ -15,6 +15,7 @@ mod auto_title;
 mod budgets_api;
 mod capabilities_api;
 mod chat_apps;
+pub use chat_apps::set_discord_built;
 mod chat_folders_api;
 mod chat_uploads;
 mod coder_api;

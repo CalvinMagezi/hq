@@ -379,3 +379,26 @@ fn a_pairing_code_tells_the_owner_and_says_when_an_owner_was_removed() {
     assert!(title.contains("Discord"), "{title}");
     assert!(body.contains("becomes HQ's owner"), "{body}");
 }
+
+#[test]
+fn a_platform_left_out_of_the_build_is_reported_and_refused() {
+    // Telegram is always built; Discord follows the build (the phone build leaves it out).
+    assert!(Platform::Telegram.built_with(false));
+    assert!(!Platform::Discord.built_with(false));
+    assert!(Platform::Discord.built_with(true));
+    let err = require_built_with(Platform::Discord, false).unwrap_err();
+    assert_eq!(err.status(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(format!("{err:?}").contains("without Discord"));
+    assert!(require_built_with(Platform::Telegram, true).is_ok());
+
+    // A normal build reports every platform as built, so older apps and the web app see no change.
+    let v = vault();
+    let status = platform_status(
+        Platform::Discord,
+        &RelayConfig::default(),
+        None,
+        v.path(),
+        &no_env,
+    );
+    assert_eq!(status["built"], true);
+}

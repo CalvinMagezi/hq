@@ -13,7 +13,7 @@ hq-host = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }
 reqwest = { workspace = true }
-tokio-tungstenite = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["native-tls"] }
 futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
