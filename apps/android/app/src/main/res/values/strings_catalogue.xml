@@ -4710,6 +4710,7 @@
     <string name="chat_wait_offline">Waiting to send. It goes when you\'re back online.</string>
     <string name="chat_wait_reply">Waiting to send. It goes when this reply ends.</string>
     <string name="chat_wait_next">Waiting to send. It is next.</string>
+    <string name="chat_outbox_full">100 messages are already waiting to send.</string>
     <string name="chat_try_again">Try again</string>
     <string name="chat_chip_note_1">Summarise what you saved</string>
     <string name="chat_chip_note_2">Link to related notes</string>

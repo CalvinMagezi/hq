@@ -299,7 +299,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val entry = ChatOutbox.Entry(clientId, s.threadId, withContext(text, contexts), text, files, System.currentTimeMillis())
         if (outbox.add(entry) == ChatOutbox.Added.Full) {
-            _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.fail_add_outbox_full))) }
+            _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_outbox_full))) }
             return
         }
         pending += clientId
