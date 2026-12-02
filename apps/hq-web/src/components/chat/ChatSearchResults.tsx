@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { relTime } from '~/lib/time'
-import { highlightParts, MIN_SEARCH_CHARS, searchThreads, snippetAround, type SearchFrom, type SearchHas, type SearchPeriod, type ThreadSearchResult } from '~/lib/threadSearchApi'
+import { MIN_SEARCH_CHARS, searchThreads, type SearchFrom, type SearchHas, type SearchPeriod, type SnippetPart, type ThreadSearchResult } from '~/lib/threadSearchApi'
 import { MessageWindowSheet } from './MessageWindowSheet'
 import { lockNow, unlockToken } from '~/lib/appLock'
 import './chat.css'
@@ -15,7 +15,8 @@ interface Props {
   onOpenChat: (threadId: string) => void
 }
 
-type State = { kind: 'working' } | { kind: 'failed' } | { kind: 'done'; result: ThreadSearchResult }
+/** `busy` keeps the last answer on screen, dimmed, while the next one is fetched: a list that blanks on every pause flickers. */
+type State = { kind: 'working' } | { kind: 'failed' } | { kind: 'done'; result: ThreadSearchResult; busy?: boolean }
 
 /** What was said, found by the words in it: summaries ("Matters") first, then the messages, each opening at its place. */
 export function ChatSearchResults({ query, onOpenChat }: Props) {
@@ -27,7 +28,7 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
   const text = query.trim()
 
   useEffect(() => {
-    setState({ kind: 'working' })
+    setState((prev) => (prev.kind === 'done' ? { ...prev, busy: true } : { kind: 'working' }))
     let live = true
     const timer = setTimeout(() => {
       searchThreads(text, { from, has, period })
@@ -62,7 +63,7 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
   ]
 
   return (
-    <div className="hq-find-results">
+    <div className="hq-find-results" aria-busy={state.kind === 'done' && state.busy === true} style={state.kind === 'done' && state.busy ? { opacity: 0.6 } : undefined}>
       <div className="hq-find-filters" role="group" aria-label={t('chat_search_chats')}>
         {filters.map((f) => (
           <button key={f.label} type="button" className={`a-chip${f.key === from ? ' on' : ''}`} aria-pressed={f.key === from} onClick={() => setFrom(f.key)}>
@@ -101,6 +102,9 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
       {state.kind === 'done' && state.result.privateHidden && !unlockToken() && (
         <p className="a-cap a-muted hq-chat-empty">{t('chat_search_private_off')}</p>
       )}
+      {state.kind === 'done' && state.result.partial && state.result.messages.length > 0 && (
+        <p className="a-cap a-muted hq-chat-empty">{t('chat_search_partial')}</p>
+      )}
       {state.kind === 'done' && state.result.matters.length > 0 && (
         <section>
           <p className="a-grp">{t('chat_search_matters')}</p>
@@ -108,7 +112,7 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
             <button key={m.ref} type="button" className="a-row hq-find-row" onClick={() => onOpenChat(m.threadId)}>
               <span className="a-row-main">
                 <b>{m.threadTitle || t('chat_new_chat')}</b>
-                <Marked text={snippetAround(m.summary, text, 200)} query={text} />
+                <Marked parts={m.snippet} />
                 <span className="a-cap a-muted">{tn('chat_search_matter_size', m.messageCount)}</span>
               </span>
             </button>
@@ -122,7 +126,8 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
             <button key={m.messageId} type="button" className="a-row hq-find-row" onClick={() => setOpen({ threadId: m.threadId, messageId: m.messageId, title: m.threadTitle })}>
               <span className="a-row-main">
                 <b>{m.threadTitle || t('chat_new_chat')}</b>
-                <Marked text={m.role === 'user' ? t('chat_search_you_said', { text: snippetAround(m.content, text) }) : snippetAround(m.content, text)} query={text} />
+                {m.role === 'user' && <span className="a-cap a-muted">{t('chat_search_you')}</span>}
+                <Marked parts={m.snippet} />
               </span>
               <span className="a-row-trail">{relTime(m.createdAt)}</span>
             </button>
@@ -134,8 +139,7 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
   )
 }
 
-function Marked({ text, query }: { text: string; query: string }) {
-  const parts = highlightParts(text, query)
+function Marked({ parts }: { parts: SnippetPart[] }) {
   return (
     <span className="hq-find-text">
       {parts.map((part, i) => (
@@ -145,7 +149,7 @@ function Marked({ text, query }: { text: string; query: string }) {
   )
 }
 
-function Part({ part }: { part: { text: string; match: boolean } }) {
+function Part({ part }: { part: SnippetPart }) {
   const Tag = part.match ? 'mark' : 'span'
   return <Tag>{part.text}</Tag>
 }

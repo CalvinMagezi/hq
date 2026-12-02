@@ -878,11 +878,12 @@
     <string name="chat_search_working">Searching what was said</string>
     <string name="chat_search_none">Nothing said in your chats matches \"%1$s\".</string>
     <string name="chat_search_failed">Search did not work. Check your connection and try again.</string>
+    <string name="chat_search_partial">No message has all your words. These have some of them.</string>
     <plurals name="chat_search_matter_size">
         <item quantity="one">%1$s message summarised</item>
         <item quantity="other">%1$s messages summarised</item>
     </plurals>
-    <string name="chat_search_you_said">You: %1$s</string>
+    <string name="chat_search_you">You</string>
     <string name="chat_search_has_files">Files</string>
     <string name="shelf_title">Shelf</string>
     <string name="shelf_made">Made by HQ</string>
