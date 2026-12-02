@@ -16,6 +16,7 @@ mod verify;
 
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::Extension;
 use axum::Json;
@@ -108,6 +109,43 @@ impl Platform {
 
 const PLATFORMS: [Platform; 2] = [Platform::Telegram, Platform::Discord];
 
+/// Whether this binary can run a Discord relay. The phone build leaves Discord out (it is the only
+/// user of OpenSSL there), and `hq start` says so through [`set_discord_built`] before serving.
+static DISCORD_BUILT: AtomicBool = AtomicBool::new(true);
+
+/// Called by `hq start` with whether the `discord` feature was compiled in.
+pub fn set_discord_built(built: bool) {
+    DISCORD_BUILT.store(built, Ordering::Relaxed);
+}
+
+impl Platform {
+    /// Whether this HQ can run the relay at all. The apps hide a platform reported as `false`.
+    fn built(self) -> bool {
+        self.built_with(DISCORD_BUILT.load(Ordering::Relaxed))
+    }
+
+    fn built_with(self, discord_built: bool) -> bool {
+        match self {
+            Platform::Telegram => true,
+            Platform::Discord => discord_built,
+        }
+    }
+}
+
+fn require_built(platform: Platform) -> Result<(), ApiError> {
+    require_built_with(platform, platform.built())
+}
+
+fn require_built_with(platform: Platform, built: bool) -> Result<(), ApiError> {
+    if built {
+        return Ok(());
+    }
+    Err(ApiError::unprocessable(format!(
+        "This HQ was built without {}. Connect it to an HQ on a computer or server instead.",
+        platform.title()
+    )))
+}
+
 const NO_WEB_TOKEN: &str = "Managing chat apps from the web needs a web token (web_auth_token). Edit the relay section of the config on the server instead.";
 const TELEGRAM_OWNER_IN_CONFIG: &str = "The Telegram owner is set in the config file (relay.telegram_authorized_chat_id or a telegram_users owner), so it cannot be paired from here.";
 const DISCORD_ALLOWLIST_SET: &str = "Discord access is set by relay.discord_allowed_user_ids in the config file, so pairing is off.";
@@ -198,6 +236,7 @@ fn platform_status(
     let bot = token.and_then(|t| records::load_identity(vault, platform, t));
     let started_at = hq_core::daemon_restart::process_started_at();
     json!({
+        "built": platform.built(),
         "token_set": token.is_some(),
         "token_from_env": env_set(token_env),
         "enabled": platform.enabled(loaded),
@@ -288,6 +327,7 @@ pub(crate) async fn verify_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let platform = Platform::from_path(&raw)?;
     require_web_token(&state)?;
+    require_built(platform)?;
     let (raw, saved) = match body.token {
         Some(t) => (t, false),
         None => {
@@ -318,6 +358,7 @@ pub(crate) async fn save_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let platform = Platform::from_path(&raw)?;
     require_web_token(&state)?;
+    require_built(platform)?;
     refuse_if_env_locked(platform, &real_env_set)?;
     let token = clean_token(platform, &body.token)?;
     let v = verify::verify(platform, verify::api_base(platform), &token)
