@@ -206,7 +206,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { ChatReducer.apply(it, event, pending) }
         if (CalendarAsk.isCalendarEvent(event)) maybeOfferCalendar()
         when (event) {
-            is ChatEvent.Rejected -> if (event.clientId in pending) rejectSend(event.clientId!!, event.reason)
+            // A message that waited on the phone stays in the outbox, which keeps HQ's reason or sends it after the reply.
+            is ChatEvent.Rejected -> if (event.clientId in pending && outbox.all().none { it.clientId == event.clientId }) rejectSend(event.clientId!!, event.reason)
             is ChatEvent.TurnStart -> {
                 event.clientId?.let { cid ->
                     pending -= cid
