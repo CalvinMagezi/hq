@@ -5,13 +5,24 @@ import type { ThreadMessage } from '~/store/threadStore'
 /** Who said it: the filters read "from me" and "from HQ". */
 export type SearchFrom = 'user' | 'assistant'
 
+/** A run of a result's text, marked when it is a word the search matched. The server makes these. */
+export interface SnippetPart {
+  text: string
+  match: boolean
+}
+
 interface ApiMessageHit {
   message_id: string
   thread_id: string
   role: string
-  content: string
+  /** About 160 characters near the first match; the whole message is never sent. */
+  snippet: SnippetPart[]
   created_at: string
   thread_title: string
+  /** In the main thread (opens in the one chat) rather than an earlier chat (opens read-only). */
+  in_main?: boolean
+  /** Where it was written: web, android, telegram... */
+  recorded_via?: string
   /** The summary block that now stands for this message in HQ's view, once it has been folded. */
   folded_into?: string
 }
@@ -20,8 +31,9 @@ interface ApiMatterHit {
   fold_ref: string
   thread_id: string
   thread_title: string
+  in_main?: boolean
   message_count: number
-  summary: string
+  snippet: SnippetPart[]
 }
 
 export interface MessageHit {
@@ -29,8 +41,10 @@ export interface MessageHit {
   threadId: string
   threadTitle: string
   role: 'user' | 'assistant'
-  content: string
+  snippet: SnippetPart[]
   createdAt: number
+  inMain: boolean
+  recordedVia: string
 }
 
 export interface MatterHit {
@@ -38,12 +52,14 @@ export interface MatterHit {
   threadId: string
   threadTitle: string
   messageCount: number
-  summary: string
+  snippet: SnippetPart[]
 }
 
 export interface ThreadSearchResult {
   matters: MatterHit[]
   messages: MessageHit[]
+  /** No message held every word, so the messages hold some of them. */
+  partial: boolean
   /** Private chats were left out: the app is locked, or no PIN is set. */
   privateHidden: boolean
 }
@@ -54,9 +70,6 @@ export interface MessageWindow {
   hasNewer: boolean
 }
 
-/** Characters of a message shown before its first match in a result row. */
-const LEAD_CHARS = 24
-
 /** A search shorter than this is the chat list's own title filter; the server is not asked. */
 export const MIN_SEARCH_CHARS = 2
 
@@ -66,13 +79,15 @@ export function toMessageHit(h: ApiMessageHit): MessageHit {
     threadId: h.thread_id,
     threadTitle: h.thread_title,
     role: h.role === 'user' ? 'user' : 'assistant',
-    content: h.content,
+    snippet: h.snippet,
     createdAt: new Date(h.created_at).getTime(),
+    inMain: h.in_main === true,
+    recordedVia: h.recorded_via ?? '',
   }
 }
 
 export function toMatterHit(h: ApiMatterHit): MatterHit {
-  return { ref: h.fold_ref, threadId: h.thread_id, threadTitle: h.thread_title, messageCount: h.message_count, summary: h.summary }
+  return { ref: h.fold_ref, threadId: h.thread_id, threadTitle: h.thread_title, messageCount: h.message_count, snippet: h.snippet }
 }
 
 /** Messages and summaries that match, across every chat. `from` keeps one side of the conversation. */
@@ -101,8 +116,8 @@ export async function searchThreads(query: string, options: SearchOptions = {}):
   if (options.has) params.set('has', options.has)
   const after = periodStart(options.period ?? 'any')
   if (after) params.set('after', after)
-  const res = await hqJson<{ matters: ApiMatterHit[]; messages: ApiMessageHit[]; private_hidden?: boolean }>(`/api/threads/search?${params}`)
-  return { matters: res.matters.map(toMatterHit), messages: res.messages.map(toMessageHit), privateHidden: res.private_hidden === true }
+  const res = await hqJson<{ matters: ApiMatterHit[]; messages: ApiMessageHit[]; partial?: boolean; private_hidden?: boolean }>(`/api/threads/search?${params}`)
+  return { matters: res.matters.map(toMatterHit), messages: res.messages.map(toMessageHit), partial: res.partial === true, privateHidden: res.private_hidden === true }
 }
 
 interface ApiWindow {
@@ -116,28 +131,4 @@ export async function getMessageWindow(threadId: string, messageId: string, span
   const params = new URLSearchParams({ message: messageId, before: String(span), after: String(span) })
   const res = await hqJson<ApiWindow>(`/api/threads/${encodeURIComponent(threadId)}/window?${params}`)
   return { messages: res.messages.map(toThreadMessage), hasOlder: res.has_older, hasNewer: res.has_newer }
-}
-
-/** The search words with every match wrapped, so a result can show where it matched. */
-export function highlightParts(text: string, query: string): { text: string; match: boolean }[] {
-  const words = [...new Set(query.toLowerCase().split(/\s+/).filter((w) => w.length >= 2))]
-  if (words.length === 0 || !text) return [{ text, match: false }]
-  const escaped = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-  const re = new RegExp(`(${escaped.join('|')})`, 'gi')
-  return text
-    .split(re)
-    .filter((p) => p !== '')
-    .map((p) => ({ text: p, match: words.includes(p.toLowerCase()) }))
-}
-
-/** About `max` characters of `text` centred on the first match, with ellipses where it was cut. */
-export function snippetAround(text: string, query: string, max = 160): string {
-  const flat = text.replace(/\s+/g, ' ').trim()
-  if (flat.length <= max) return flat
-  const words = query.toLowerCase().split(/\s+/).filter((w) => w.length >= 2)
-  const at = Math.min(...words.map((w) => flat.toLowerCase().indexOf(w)).filter((i) => i >= 0), flat.length)
-  // Only a little context before the match: the row clips, and the match is what the eye looks for.
-  const start = at === flat.length ? 0 : Math.max(0, at - LEAD_CHARS)
-  const end = Math.min(flat.length, start + max)
-  return `${start > 0 ? '…' : ''}${flat.slice(start, end)}${end < flat.length ? '…' : ''}`
 }

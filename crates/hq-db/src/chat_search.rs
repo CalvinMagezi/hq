@@ -2,7 +2,7 @@
 //! (`docs/plans/context-fold.md`). Backs `session_search` and `history_restore`.
 
 use anyhow::Result;
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
 use crate::chat::ChatMessage;
@@ -54,6 +54,13 @@ pub struct Filters {
     /// Look in chats the owner marked Private too. Off unless the caller proved the app lock was
     /// opened: the model's own search never sets it, and the web sets it only for an unlocked app.
     pub include_private: bool,
+    /// Only chats on this platform (`web` is the owner's own chats, including the main thread
+    /// whichever app wrote into it). Unlike `platform`, this looks at the chat, not at where each
+    /// message was written, so a phone or Telegram message in the main thread is still found.
+    pub thread_platform: Option<String>,
+    /// Search as the owner types: the last word may be unfinished (a prefix), and recent messages
+    /// rank a little above old ones of the same relevance. Off for the model's own search.
+    pub as_you_type: bool,
     pub limit: i64,
 }
 
@@ -84,30 +91,143 @@ pub struct FoldHit {
     pub similarity: Option<f32>,
 }
 
-/// Messages matching `query`, best first. All terms must match; when none do, any term may.
-pub fn search_messages(conn: &Connection, query: &str, f: &Filters) -> Result<Vec<MessageHit>> {
-    let mut hits = run_message_query(conn, &sanitize_fts_query(query), f)?;
-    if hits.is_empty() {
-        hits = run_message_query(conn, &sanitize_fts_query_any(query), f)?;
-    }
-    for hit in &mut hits {
-        hit.folded_into = covering_fold(conn, &hit.message)?.map(|b| b.short_ref());
-    }
-    Ok(hits)
+/// A search's messages, and whether they matched only some of the words typed.
+#[derive(Debug, Clone, Default)]
+pub struct MessageSearch {
+    pub hits: Vec<MessageHit>,
+    /// True when no message held every word, so the hits hold some of them.
+    pub partial: bool,
 }
 
-fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<MessageHit>> {
+/// Fewer hits than this from the exact words, while typing, and the last word is tried as a prefix.
+const WIDEN_UNDER: usize = 5;
+/// While typing, this many times the wanted hits are read, so recency can lift a newer message.
+const POOL_FACTOR: i64 = 4;
+const POOL_MAX: i64 = 200;
+/// How much a message from today may outrank an older one of the same relevance, as a share of the
+/// best match's relevance, and the days after which that lift halves.
+const RECENCY_LIFT: f64 = 0.35;
+const RECENCY_HALF_LIFE_DAYS: f64 = 120.0;
+
+/// Messages matching `query`, best first. All terms must match; when none do, any term may.
+pub fn search_messages(conn: &Connection, query: &str, f: &Filters) -> Result<Vec<MessageHit>> {
+    Ok(search_messages_with_kind(conn, query, f)?.hits)
+}
+
+/// [`search_messages`], also saying whether the hits are partial matches.
+pub fn search_messages_with_kind(
+    conn: &Connection,
+    query: &str,
+    f: &Filters,
+) -> Result<MessageSearch> {
+    let wanted = f.limit.clamp(1, 100);
+    let pool = if f.as_you_type {
+        (wanted * POOL_FACTOR).min(POOL_MAX)
+    } else {
+        wanted
+    };
+    let mut partial = false;
+    let mut rows = run_message_query(conn, &sanitize_fts_query(query), f, pool)?;
+    if f.as_you_type && rows.len() < WIDEN_UNDER {
+        let prefixed = run_message_query(conn, &fts_all_last_prefix(query, " "), f, pool)?;
+        if prefixed.len() > rows.len() {
+            rows = prefixed;
+        }
+    }
+    if rows.is_empty() {
+        let any = if f.as_you_type {
+            fts_all_last_prefix(query, " OR ")
+        } else {
+            sanitize_fts_query_any(query)
+        };
+        rows = run_message_query(conn, &any, f, pool)?;
+        partial = !rows.is_empty() && terms_in(query) > 1;
+    }
+    if f.as_you_type {
+        blend_recency(&mut rows);
+    }
+    rows.truncate(wanted as usize);
+    let mut folds = FoldCover::default();
+    let mut hits = Vec::with_capacity(rows.len());
+    for row in rows {
+        let mut hit = row.hit;
+        hit.folded_into = folds.covering(conn, &hit.message, row.rowid)?;
+        hits.push(hit);
+    }
+    Ok(MessageSearch { hits, partial })
+}
+
+fn terms_in(query: &str) -> usize {
+    crate::chat_snippet::terms(query).len()
+}
+
+/// Every word quoted and the last one a prefix (`"bus" "mba"*`), joined by `joiner`.
+fn fts_all_last_prefix(query: &str, joiner: &str) -> String {
+    let words: Vec<&str> = query
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|t| !t.is_empty())
+        .collect();
+    let last = words.len().saturating_sub(1);
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            // A one-letter prefix would match half the chat.
+            if i == last && w.chars().count() >= 2 {
+                format!("\"{w}\"*")
+            } else {
+                format!("\"{w}\"")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(joiner)
+}
+
+/// A row read from the index, with what ranking needs and a hit does not carry.
+struct Row {
+    hit: MessageHit,
+    rowid: i64,
+    /// FTS5's `bm25`: lower (more negative) is a better match.
+    bm25: f64,
+}
+
+/// Re-orders by relevance plus a lift for recent messages. Relevance is each row's share of the
+/// best row's, so the lift is the same size whether the words are rare or common.
+fn blend_recency(rows: &mut [Row]) {
+    let now = chrono::Utc::now();
+    let best = rows.iter().map(|r| -r.bm25).fold(0.0_f64, f64::max);
+    let score = |r: &Row| {
+        let relevance = if best > 0.0 { -r.bm25 / best } else { 1.0 };
+        let age_days = chrono::DateTime::parse_from_rfc3339(&r.hit.message.created_at)
+            .map(|t| (now - t.with_timezone(&chrono::Utc)).num_seconds() as f64 / 86_400.0)
+            .unwrap_or(f64::MAX);
+        let lift = if age_days.is_finite() {
+            RECENCY_LIFT * 0.5_f64.powf(age_days.max(0.0) / RECENCY_HALF_LIFE_DAYS)
+        } else {
+            0.0
+        };
+        relevance + lift
+    };
+    rows.sort_by(|a, b| {
+        score(b)
+            .partial_cmp(&score(a))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+}
+
+fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Result<Vec<Row>> {
     if fts.is_empty() {
         return Ok(Vec::new());
     }
     let mut stmt = conn.prepare(
         "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at,
-                COALESCE(m.recorded_via, th.platform)
+                COALESCE(m.recorded_via, th.platform), m.rowid, bm25(chat_fts)
            FROM chat_fts
            JOIN chat_messages m ON m.message_id = chat_fts.message_id
            JOIN chat_threads th ON th.thread_id = m.thread_id
           WHERE chat_fts MATCH ?1
             AND (?7 IS NULL OR COALESCE(m.recorded_via, th.platform) = ?7)
+            AND (?10 IS NULL OR th.platform = ?10)
             AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?8 IS NULL
                  OR (?8 = 'files' AND (instr(m.content, '<hq-attachments>') > 0
@@ -129,10 +249,11 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
             f.role,
             f.after,
             f.before,
-            f.limit.clamp(1, 100),
+            pool,
             f.platform,
             f.has.map(Has::word),
-            f.include_private
+            f.include_private,
+            f.thread_platform
         ],
         |row| {
             let message = ChatMessage {
@@ -142,16 +263,76 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
                 content: row.get(3)?,
                 created_at: row.get(4)?,
             };
-            Ok(MessageHit {
-                message_ref: thread_folds::message_ref(&message.message_id),
-                recorded_via: row.get(5)?,
-                message,
-                folded_into: None,
+            Ok(Row {
+                hit: MessageHit {
+                    message_ref: thread_folds::message_ref(&message.message_id),
+                    recorded_via: row.get(5)?,
+                    message,
+                    folded_into: None,
+                },
+                rowid: row.get(6)?,
+                bm25: row.get(7)?,
             })
         },
     )?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
+}
+
+/// Which active block holds a message, for many hits in the same chat: each chat's blocks and
+/// their end positions are read once, and a hit is placed by comparing positions in memory.
+#[derive(Default)]
+struct FoldCover {
+    chats: std::collections::HashMap<String, Vec<(Fold, Option<Span>)>>,
+}
+
+/// `(created_at, rowid)` of a block's first and last message, the order messages are kept in.
+type Span = ((String, i64), (String, i64));
+
+impl FoldCover {
+    fn covering(
+        &mut self,
+        conn: &Connection,
+        message: &ChatMessage,
+        rowid: i64,
+    ) -> Result<Option<String>> {
+        if !self.chats.contains_key(&message.thread_id) {
+            let mut blocks = Vec::new();
+            for block in thread_folds::active(conn, &message.thread_id)? {
+                let span = block_span(conn, &block)?;
+                blocks.push((block, span));
+            }
+            self.chats.insert(message.thread_id.clone(), blocks);
+        }
+        let at = (message.created_at.clone(), rowid);
+        Ok(self.chats[&message.thread_id]
+            .iter()
+            .find(|(_, span)| matches!(span, Some((first, last)) if &at >= first && &at <= last))
+            .map(|(block, _)| block.short_ref()))
+    }
+}
+
+/// Where a block starts and ends; `None` when either end message is gone (a rewind), which means
+/// the block covers nothing.
+fn block_span(conn: &Connection, block: &Fold) -> Result<Option<Span>> {
+    let position = |id: &str| -> Result<Option<(String, i64)>> {
+        Ok(conn
+            .query_row(
+                "SELECT created_at, rowid FROM chat_messages WHERE message_id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    };
+    Ok(
+        match (
+            position(&block.first_msg_id)?,
+            position(&block.last_msg_id)?,
+        ) {
+            (Some(first), Some(last)) => Some((first, last)),
+            _ => None,
+        },
+    )
 }
 
 /// The active block whose range holds `message`, if it has been folded.
@@ -178,8 +359,19 @@ pub fn covering_fold(conn: &Connection, message: &ChatMessage) -> Result<Option<
 /// refs still restore, and an older, more detailed summary can hold the exact value.
 pub fn search_folds(conn: &Connection, query: &str, f: &Filters) -> Result<Vec<FoldHit>> {
     let mut hits = run_fold_query(conn, &sanitize_fts_query(query), f)?;
+    if f.as_you_type && hits.len() < WIDEN_UNDER {
+        let prefixed = run_fold_query(conn, &fts_all_last_prefix(query, " "), f)?;
+        if prefixed.len() > hits.len() {
+            hits = prefixed;
+        }
+    }
     if hits.is_empty() {
-        hits = run_fold_query(conn, &sanitize_fts_query_any(query), f)?;
+        let any = if f.as_you_type {
+            fts_all_last_prefix(query, " OR ")
+        } else {
+            sanitize_fts_query_any(query)
+        };
+        hits = run_fold_query(conn, &any, f)?;
     }
     Ok(hits)
 }
@@ -197,6 +389,7 @@ fn run_fold_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<FoldH
             AND (?4 IS NULL OR th.platform = ?4)
             AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?5 OR th.private = 0)
+            AND (?6 IS NULL OR th.platform = ?6)
           ORDER BY bm25(fold_fts)
           LIMIT ?3",
     )?;
@@ -206,7 +399,8 @@ fn run_fold_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<FoldH
             f.thread_id,
             f.limit.clamp(1, 20),
             f.platform,
-            f.include_private
+            f.include_private,
+            f.thread_platform
         ],
         |row| {
             let id: String = row.get(0)?;
@@ -257,23 +451,27 @@ pub fn search_folds_by_meaning(
           WHERE e.model = ?1 AND (?2 IS NULL OR e.thread_id = ?2)
             AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?3 OR th.private = 0)
+            AND (?4 IS NULL OR th.platform = ?4)
           LIMIT 5000",
     )?;
     let mut hits: Vec<FoldHit> = stmt
-        .query_map(params![model, f.thread_id, f.include_private], |row| {
-            let id: String = row.get(0)?;
-            let bytes: Vec<u8> = row.get(5)?;
-            let similarity = cosine_similarity(query_vector, &bytes_to_embedding(&bytes));
-            Ok(FoldHit {
-                fold_ref: format!("f:{}", thread_folds::short(&id)),
-                thread_id: row.get(1)?,
-                tier: row.get(2)?,
-                message_count: row.get(3)?,
-                summary: row.get(4)?,
-                matched_by: "meaning",
-                similarity: Some(similarity),
-            })
-        })?
+        .query_map(
+            params![model, f.thread_id, f.include_private, f.thread_platform],
+            |row| {
+                let id: String = row.get(0)?;
+                let bytes: Vec<u8> = row.get(5)?;
+                let similarity = cosine_similarity(query_vector, &bytes_to_embedding(&bytes));
+                Ok(FoldHit {
+                    fold_ref: format!("f:{}", thread_folds::short(&id)),
+                    thread_id: row.get(1)?,
+                    tier: row.get(2)?,
+                    message_count: row.get(3)?,
+                    summary: row.get(4)?,
+                    matched_by: "meaning",
+                    similarity: Some(similarity),
+                })
+            },
+        )?
         .collect::<rusqlite::Result<_>>()?;
     hits.retain(|h| h.similarity.unwrap_or(0.0) >= min_similarity);
     hits.sort_by(|a, b| {
@@ -347,6 +545,152 @@ mod tests {
             ..filters()
         };
         assert!(search_messages(&conn, "bus", &none).unwrap().is_empty());
+    }
+
+    fn typing() -> Filters {
+        Filters {
+            as_you_type: true,
+            ..filters()
+        }
+    }
+
+    #[test]
+    fn the_owners_chats_include_messages_written_from_any_app_but_not_other_platforms() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&conn).unwrap();
+        let main = crate::chat::main_thread(&conn).unwrap().thread_id;
+        for via in ["web", "android", "telegram", "discord", "desktop"] {
+            crate::chat::add_message_via(
+                &conn,
+                &main,
+                "user",
+                &format!("school fees note from {via}"),
+                None,
+                Some(via),
+            )
+            .unwrap();
+        }
+        let guest =
+            crate::chat::find_or_create_platform_thread(&conn, "telegram", "42", "Guest").unwrap();
+        add_message(&conn, &guest.thread_id, "user", "school fees from a guest").unwrap();
+        let owner = Filters {
+            thread_platform: Some("web".into()),
+            ..filters()
+        };
+        let hits = search_messages(&conn, "school fees", &owner).unwrap();
+        assert_eq!(hits.len(), 5, "every app's message in the main chat");
+        assert!(hits.iter().all(|h| h.message.thread_id == main));
+        let via: std::collections::BTreeSet<_> =
+            hits.iter().map(|h| h.recorded_via.as_str()).collect();
+        assert_eq!(via.len(), 5);
+        // Filtering on the message's own place is what used to drop all but the web ones.
+        let by_message = Filters {
+            platform: Some("web".into()),
+            ..filters()
+        };
+        assert_eq!(
+            search_messages(&conn, "school fees", &by_message)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn while_typing_the_last_word_may_be_unfinished() {
+        let (conn, _, ids) = setup();
+        assert!(
+            search_messages(&conn, "mba", &filters())
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(search_messages(&conn, "mba", &typing()).unwrap().len(), 1);
+        let hits = search_messages_with_kind(&conn, "bus mba", &typing()).unwrap();
+        assert_eq!(hits.hits.len(), 1);
+        assert_eq!(hits.hits[0].message.message_id, ids[2]);
+        assert!(!hits.partial);
+        // A finished word still finds what it did before.
+        assert_eq!(search_messages(&conn, "fees", &typing()).unwrap().len(), 2);
+        // One letter is not a prefix.
+        assert!(search_messages(&conn, "b", &typing()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_search_with_some_of_the_words_says_so() {
+        let (conn, _, _) = setup();
+        let some = search_messages_with_kind(&conn, "bus helicopter", &typing()).unwrap();
+        assert_eq!(some.hits.len(), 2);
+        assert!(some.partial);
+        let all = search_messages_with_kind(&conn, "bus morning", &typing()).unwrap();
+        assert!(!all.partial);
+        let one_word = search_messages_with_kind(&conn, "helicopter", &typing()).unwrap();
+        assert!(one_word.hits.is_empty() && !one_word.partial);
+    }
+
+    #[test]
+    fn while_typing_a_recent_message_outranks_an_old_one_of_the_same_relevance() {
+        let (conn, t, _) = setup();
+        let old = add_message(&conn, &t, "user", "Remember the maize price today")
+            .unwrap()
+            .message_id;
+        let new = add_message(&conn, &t, "user", "Remember the maize price today")
+            .unwrap()
+            .message_id;
+        let long_ago = (chrono::Utc::now() - chrono::Duration::days(400)).to_rfc3339();
+        conn.execute(
+            "UPDATE chat_messages SET created_at = ?1 WHERE message_id = ?2",
+            params![long_ago, old],
+        )
+        .unwrap();
+        let hits = search_messages(&conn, "maize price", &typing()).unwrap();
+        assert_eq!(hits[0].message.message_id, new);
+        assert_eq!(hits[1].message.message_id, old);
+        // A far better match still beats a fresher, weaker one.
+        let weak = add_message(
+            &conn,
+            &t,
+            "user",
+            "maize came up once in a long note about the farm and the weather and the roads",
+        )
+        .unwrap()
+        .message_id;
+        let hits = search_messages(&conn, "maize price", &typing()).unwrap();
+        assert_ne!(hits[0].message.message_id, weak);
+    }
+
+    #[test]
+    fn many_hits_in_one_chat_name_their_blocks_like_the_one_at_a_time_lookup() {
+        let (conn, t, ids) = setup();
+        let block = |first: &str, last: &str, summary: &str| {
+            insert(
+                &conn,
+                &NewFold {
+                    thread_id: &t,
+                    tier: 1,
+                    first_msg_id: first,
+                    last_msg_id: last,
+                    message_count: 2,
+                    summary,
+                    source_tokens: 40,
+                    summary_tokens: 12,
+                    tainted: false,
+                    model: "test",
+                },
+            )
+            .unwrap()
+        };
+        let a = block(&ids[0], &ids[1], "The fees block");
+        let b = block(&ids[2], &ids[3], "The bus block");
+        let fees = search_messages(&conn, "fees", &filters()).unwrap();
+        assert!(fees.iter().all(|h| h.folded_into == Some(a.short_ref())));
+        let bus = search_messages(&conn, "bus", &filters()).unwrap();
+        assert!(bus.iter().all(|h| h.folded_into == Some(b.short_ref())));
+        for hit in fees.iter().chain(bus.iter()) {
+            let one = covering_fold(&conn, &hit.message)
+                .unwrap()
+                .map(|f| f.short_ref());
+            assert_eq!(hit.folded_into, one);
+        }
     }
 
     #[test]

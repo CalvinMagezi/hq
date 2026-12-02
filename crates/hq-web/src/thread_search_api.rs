@@ -2,6 +2,7 @@
 //! messages and fold summaries ("matters") across the owner's web chats, and
 //! `GET /api/threads/{id}/window` returns the stretch of a chat around one message so a result
 //! can be opened at its place. Keyword only, no model involved.
+//! Results carry a short marked snippet, never the whole message.
 
 use axum::{
     Json,
@@ -10,6 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::WsState;
@@ -36,28 +38,52 @@ pub(crate) struct SearchQuery {
     limit: Option<i64>,
 }
 
+/// What a result row needs and no more: a short marked snippet instead of the whole message, so
+/// thirty rows of long replies never cross the network to a phone.
 #[derive(Serialize)]
 struct MessageResult {
-    #[serde(flatten)]
-    hit: hq_db::chat_search::MessageHit,
+    message_id: String,
+    message_ref: String,
+    thread_id: String,
     thread_title: String,
+    /// The main thread: a result there opens in the one chat. Any other is an earlier chat, which
+    /// opens read-only.
+    in_main: bool,
+    role: String,
+    #[serde(serialize_with = "hq_db::wire_time::utc")]
+    created_at: String,
+    /// Where it was written: `web`, `android`, `telegram`, ...
+    recorded_via: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folded_into: Option<String>,
+    snippet: Vec<hq_db::chat_snippet::Part>,
 }
 
 #[derive(Serialize)]
 struct MatterResult {
-    #[serde(flatten)]
-    hit: hq_db::chat_search::FoldHit,
+    fold_ref: String,
+    thread_id: String,
     thread_title: String,
+    in_main: bool,
+    tier: i64,
+    message_count: i64,
+    snippet: Vec<hq_db::chat_snippet::Part>,
 }
 
 #[derive(Serialize)]
 struct SearchResponse {
     matters: Vec<MatterResult>,
     messages: Vec<MessageResult>,
+    /// True when no message held every word typed, so the messages hold some of them.
+    partial: bool,
     /// True when Private chats were left out because the app is locked (or no PIN is set), so the
     /// app can say "Private chats are not searched" instead of showing a silent gap.
     private_hidden: bool,
 }
+
+/// Characters of a message or summary shown in a result row.
+const MESSAGE_SNIPPET: usize = 160;
+const MATTER_SNIPPET: usize = 200;
 
 /// A date typed as `2026-11-19` becomes the start of that day, so the filter can compare
 /// against stored RFC 3339 timestamps as text.
@@ -107,12 +133,17 @@ pub(crate) async fn search_threads_handler(
         role,
         after: bound(q.after),
         before: bound(q.before),
-        platform: Some("web".into()),
+        // The owner's own chats: the main thread whichever app wrote into it, and the earlier web
+        // chats. Not a filter on where each message was written, which would drop everything
+        // sent from the phone or Telegram. Guest and group chats have other platforms.
+        platform: None,
+        thread_platform: Some("web".into()),
+        as_you_type: true,
         include_private,
         limit: q.limit.unwrap_or(DEFAULT_LIMIT),
     };
     let found = state.db.with_conn(|conn| {
-        let messages = hq_db::chat_search::search_messages(conn, &text, &filters)?;
+        let found = hq_db::chat_search::search_messages_with_kind(conn, &text, &filters)?;
         // A summary is not "from" anyone, has no date of its own and holds no file, so those
         // filters leave the Matters out.
         let narrowed = filters.role.is_some()
@@ -124,27 +155,59 @@ pub(crate) async fn search_threads_handler(
         } else {
             hq_db::chat_search::search_folds(conn, &text, &filters)?
         };
-        let title = |thread_id: &str| -> String {
-            hq_db::chat::get_thread(conn, thread_id)
-                .ok()
-                .flatten()
-                .map(|t| t.title)
-                .unwrap_or_default()
+        // One lookup per chat, not per hit: in one long chat nearly every hit shares it.
+        let mut chats: HashMap<String, (String, bool)> = HashMap::new();
+        let mut chat = |thread_id: &str| -> (String, bool) {
+            chats
+                .entry(thread_id.to_string())
+                .or_insert_with(|| {
+                    hq_db::chat::get_thread(conn, thread_id)
+                        .ok()
+                        .flatten()
+                        .map(|t| (t.title, t.thread_type == hq_db::chat::MAIN_THREAD_TYPE))
+                        .unwrap_or_default()
+                })
+                .clone()
         };
         Ok(SearchResponse {
             private_hidden: !include_private,
+            partial: found.partial,
             matters: matters
                 .into_iter()
-                .map(|hit| MatterResult {
-                    thread_title: title(&hit.thread_id),
-                    hit,
+                .map(|hit| {
+                    let (thread_title, in_main) = chat(&hit.thread_id);
+                    MatterResult {
+                        snippet: hq_db::chat_snippet::snippet(&hit.summary, &text, MATTER_SNIPPET),
+                        fold_ref: hit.fold_ref,
+                        thread_id: hit.thread_id,
+                        thread_title,
+                        in_main,
+                        tier: hit.tier,
+                        message_count: hit.message_count,
+                    }
                 })
                 .collect(),
-            messages: messages
+            messages: found
+                .hits
                 .into_iter()
-                .map(|hit| MessageResult {
-                    thread_title: title(&hit.message.thread_id),
-                    hit,
+                .map(|hit| {
+                    let (thread_title, in_main) = chat(&hit.message.thread_id);
+                    MessageResult {
+                        snippet: hq_db::chat_snippet::snippet(
+                            &hit.message.content,
+                            &text,
+                            MESSAGE_SNIPPET,
+                        ),
+                        message_id: hit.message.message_id,
+                        message_ref: hit.message_ref,
+                        thread_id: hit.message.thread_id,
+                        thread_title,
+                        in_main,
+                        role: hit.message.role,
+                        created_at: hit.message.created_at,
+                        recorded_via: hit.recorded_via,
+                        folded_into: hit.folded_into,
+                    }
                 })
                 .collect(),
         })
@@ -268,6 +331,102 @@ mod tests {
         let hits = json["messages"].as_array().unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0]["role"], "user");
+    }
+
+    #[tokio::test]
+    async fn the_main_chat_is_searched_whichever_app_wrote_each_message() {
+        let (state, _, _) = state_with_chat();
+        let (main, phone) = state
+            .db
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                let phone = hq_db::chat::add_message_via(
+                    c,
+                    &main,
+                    "user",
+                    "Pay the school bursar on Monday",
+                    None,
+                    Some("android"),
+                )?
+                .message_id;
+                hq_db::chat::add_message_via(
+                    c,
+                    &main,
+                    "user",
+                    "school lunch money from Telegram",
+                    None,
+                    Some("telegram"),
+                )?;
+                // A guest's own Telegram chat is not the owner's history.
+                let guest =
+                    hq_db::chat::find_or_create_platform_thread(c, "telegram", "9", "Guest")?;
+                hq_db::chat::add_message(c, &guest.thread_id, "user", "school gossip")?;
+                Ok((main, phone))
+            })
+            .unwrap();
+        let json = body(
+            search_threads_handler(State(state), HeaderMap::new(), Query(query("school"))).await,
+        )
+        .await;
+        let hits = json["messages"].as_array().unwrap();
+        assert!(hits.iter().any(|h| h["message_id"] == phone.as_str()
+            && h["recorded_via"] == "android"
+            && h["in_main"] == true));
+        assert!(hits.iter().any(|h| h["recorded_via"] == "telegram"));
+        assert!(hits.iter().all(|h| h["thread_title"] != "Guest"));
+        assert!(hits.iter().any(|h| h["thread_id"] == main.as_str()));
+    }
+
+    #[tokio::test]
+    async fn a_row_carries_a_marked_snippet_and_never_the_whole_message() {
+        let (state, thread, _) = state_with_chat();
+        let long = format!(
+            "{} fees are due {}",
+            "pad ".repeat(200),
+            "tail ".repeat(200)
+        );
+        state
+            .db
+            .with_conn(|c| hq_db::chat::add_message(c, &thread, "assistant", &long))
+            .unwrap();
+        let json =
+            body(search_threads_handler(State(state), HeaderMap::new(), Query(query("fee"))).await)
+                .await;
+        for hit in json["messages"].as_array().unwrap() {
+            assert!(hit.get("content").is_none());
+            let parts = hit["snippet"].as_array().unwrap();
+            let shown: String = parts.iter().map(|p| p["text"].as_str().unwrap()).collect();
+            assert!(shown.chars().count() <= 162, "{shown}");
+            assert!(parts.iter().any(|p| p["match"] == true));
+        }
+        assert_eq!(json["partial"], false);
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_last_word_finds_the_message_and_some_words_are_flagged() {
+        let (state, _, ids) = state_with_chat();
+        let json = body(
+            search_threads_handler(
+                State(state.clone()),
+                HeaderMap::new(),
+                Query(query("bus fri")),
+            )
+            .await,
+        )
+        .await;
+        let hits = json["messages"].as_array().unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0]["message_id"], ids[2].as_str());
+        let json = body(
+            search_threads_handler(
+                State(state),
+                HeaderMap::new(),
+                Query(query("bus helicopter")),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(json["partial"], true);
     }
 
     #[tokio::test]
