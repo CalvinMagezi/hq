@@ -47,8 +47,9 @@ Actions itself is down.
 ("The job was not acquired by Runner of type hosted even after multiple attempts"; a capacity notice
 sits next to it). That skips Package and Sign, so nothing is published. On 2026-12-02 two runs in a
 row failed this way. The watchdog re-runs the failed jobs of the newest Release once, first attempt
-only, and only when a failed or cancelled job carries that message. Every other red run waits for a
-person.
+only, and only when a failed or cancelled job carries that message, or its log shows a package download
+refused with 429 or a 5xx (Maven Central did that to the Android APK build). Every other red run waits
+for a person.
 
 **Mac builds that never start do not hold a release back.** The Package job looks at why a build leg
 is not green. A Mac leg that GitHub never gave a runner (the same "not acquired by Runner" message)
