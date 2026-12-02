@@ -45,6 +45,11 @@ final class Alerts {
     private static final long SERVER_POLL_MS = 60_000;
     private static final String SEP = "\n";
     private static long lastServerPoll;
+    /** One poll at a time: the loop and a reminder's alarm both ask, and two at once would post the same notice twice. */
+    private static final Object POLLING = new Object();
+    /** What {@link #pollNow} reports: the phone's own HQ answered, and the server HQ answered (or the phone has none). */
+    static final int LOCAL_OK = 1;
+    static final int SERVER_OK = 2;
     // What is on the shade with its own notice, so a lock or an unlock can post the same items again in other words.
     private static final Map<String, JSONObject> SHOWN = new LinkedHashMap<>();
 
@@ -70,6 +75,12 @@ final class Alerts {
             } catch (IOException | JSONException | RuntimeException e) {
                 Log.w(HubService.TAG, "server alert poll failed: " + e.getClass().getSimpleName());
             }
+            // The next reminder's alarm is kept up to date, so a reminder can wake the phone at its time (ReminderWake).
+            try {
+                ReminderWake.refresh(c, false);
+            } catch (RuntimeException e) {
+                Log.w(HubService.TAG, "reminder alarm refresh failed: " + e.getClass().getSimpleName());
+            }
             // Notes and tasks saved while HQ was down go out as soon as it answers; the widgets learn what is in progress.
             try {
                 example.hq.spike.capture.OutboxSender.flushNow(c);
@@ -86,7 +97,38 @@ final class Alerts {
         }
     }
 
+    /**
+     * Asks both HQs now, without waiting for the loop's next turn or the server's one-minute gap, for a reminder's alarm.
+     * Returns which of them answered, as {@link #LOCAL_OK} and {@link #SERVER_OK}; a phone with no server counts that one as answered.
+     * Blocks on the network: never call it on the main thread.
+     */
+    static int pollNow(Context c) {
+        int answered = 0;
+        try {
+            poll(c);
+            answered |= LOCAL_OK;
+        } catch (IOException | JSONException | RuntimeException e) {
+            Log.w(HubService.TAG, "alarm poll failed: " + e.getClass().getSimpleName());
+        }
+        try {
+            synchronized (POLLING) {
+                lastServerPoll = 0;
+            }
+            pollServer(c);
+            answered |= SERVER_OK;
+        } catch (IOException | JSONException | RuntimeException e) {
+            Log.w(HubService.TAG, "alarm server poll failed: " + e.getClass().getSimpleName());
+        }
+        return answered;
+    }
+
     private static void poll(Context c) throws IOException, JSONException {
+        synchronized (POLLING) {
+            pollLocked(c);
+        }
+    }
+
+    private static void pollLocked(Context c) throws IOException, JSONException {
         Map<String, JSONObject> items = fetch(c);
         String newest = null;
         int needing = 0;
@@ -202,6 +244,12 @@ final class Alerts {
 
     /** The owner's HQ on a server, at most once a minute; nothing when the phone is not signed in to one. */
     private static void pollServer(Context c) throws IOException, JSONException {
+        synchronized (POLLING) {
+            pollServerLocked(c);
+        }
+    }
+
+    private static void pollServerLocked(Context c) throws IOException, JSONException {
         long now = android.os.SystemClock.elapsedRealtime();
         if (lastServerPoll != 0 && now - lastServerPoll < SERVER_POLL_MS) return;
         lastServerPoll = now;

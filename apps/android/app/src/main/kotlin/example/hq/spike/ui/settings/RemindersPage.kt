@@ -121,7 +121,11 @@ internal fun RemindersPage() {
     fun change(job: suspend () -> Unit) {
         scope.launch {
             failure = null
-            try { job(); reload++ } catch (e: HqUnavailable) { failure = e.serverMessage ?: context.getString(R.string.reminders_hq_offline) }
+            try {
+                job(); reload++
+                // The phone's alarm follows what was just set, snoozed or finished, so the next reminder wakes it at its time.
+                Thread { runCatching { example.hq.spike.ReminderWake.refresh(context.applicationContext, true) } }.start()
+            } catch (e: HqUnavailable) { failure = e.serverMessage ?: context.getString(R.string.reminders_hq_offline) }
         }
     }
     Page {
