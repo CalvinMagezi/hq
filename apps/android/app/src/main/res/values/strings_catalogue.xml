@@ -2391,7 +2391,7 @@
     <string name="chat_file_too_big">over 25 MB</string>
     <string name="chat_file_failed">couldn\'t upload</string>
     <string name="chat_file_empty">empty file</string>
-    <string name="chat_slash_unknown">That command is not used here. HQ keeps one long chat, so there is no new chat to start.</string>
+    <string name="chat_slash_unknown">HQ keeps one long chat, so there is no new chat to start.</string>
     <string name="fail_finish_reply_no_reply">Couldn\'t finish this reply. HQ didn\'t answer in time. Try again.</string>
     <string name="chat_banner_starting">HQ is starting. What you send waits here until HQ is up.</string>
     <string name="chat_banner_reconnecting">Reconnecting. The reply goes on when the link is back.</string>
