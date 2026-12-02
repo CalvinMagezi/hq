@@ -18,6 +18,7 @@ import example.hq.spike.NoticeWords
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqClient
+import example.hq.spike.data.messageWindow
 import example.hq.spike.R
 import org.json.JSONException
 import org.json.JSONObject
