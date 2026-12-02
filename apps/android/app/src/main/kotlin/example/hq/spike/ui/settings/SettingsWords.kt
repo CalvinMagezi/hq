@@ -12,6 +12,9 @@ import example.hq.spike.update.UpdateState
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** What HQ said when it answered a route with an error: the HTTP status and, when it sent one, its own sentence. */
+data class RouteFailure(val status: Int, val said: String? = null)
+
 /** What each Settings route answered; a null is a route that did not answer, so its rows say so instead of guessing. */
 data class SettingsSnapshot(
     val settings: JSONObject? = null,
@@ -21,6 +24,8 @@ data class SettingsSnapshot(
     val health: JSONObject? = null,
     /** Routes HQ answered with an error (not found, a server error): the page says that, not that HQ is not running. */
     val unavailable: Set<String> = emptySet(),
+    /** Why each route in [unavailable] failed, so the page can say what is wrong instead of one sentence for every error. */
+    val failures: Map<String, RouteFailure> = emptyMap(),
     /** What each AI service in use says about its balance and spend (/api/usage/providers), and the GitHub Copilot credits (/api/copilot-usage). */
     val providers: JSONObject? = null,
     val copilot: JSONObject? = null,
@@ -65,6 +70,37 @@ typealias Silences = SettingsWords.Silences
 /** The words of the Settings board, built from what the server sent. Pure, so each line can be tested from a real response. */
 object SettingsWords {
     private fun notAnswered(w: Words) = w.s(R.string.settings_no_answer_yet)
+
+    private const val HTTP_NOT_FOUND = 404
+    private const val HTTP_NOT_IMPLEMENTED = 501
+    private const val HTTP_UNAUTHORIZED = 401
+    private const val HTTP_FORBIDDEN = 403
+    private const val SAID_MAX = 160
+
+    /** True when an error answer means this HQ has no such route (an older build, or the page is switched off), not that something broke. */
+    fun notServed(f: RouteFailure?): Boolean = f?.status == HTTP_NOT_FOUND || f?.status == HTTP_NOT_IMPLEMENTED
+
+    /**
+     * What a page says when HQ answered it with an error: no such page on this HQ, a refused sign-in, or a problem HQ names in its own words.
+     * [f] null (an error answer with no detail) reads as a missing page, as before.
+     */
+    fun pageProblem(w: Words, f: RouteFailure?): String {
+        if (f == null || notServed(f)) return w.s(R.string.settings_page_unavailable)
+        if (f.status == HTTP_UNAUTHORIZED || f.status == HTTP_FORBIDDEN) return w.s(R.string.settings_page_refused, f.status)
+        val said = f.said?.trim().orEmpty()
+        return when {
+            said.isEmpty() -> w.s(R.string.settings_page_failed, f.status)
+            said.length > SAID_MAX -> w.s(R.string.settings_page_failed_said, f.status, said.take(SAID_MAX).trimEnd() + "…")
+            else -> w.s(R.string.settings_page_failed_said, f.status, said)
+        }
+    }
+
+    /** The line on a Home row whose route did not give it anything: that HQ has no such page, that it could not read it, or just that it has not answered. */
+    private fun missing(w: Words, snap: SettingsSnapshot, route: String): String = when {
+        route !in snap.unavailable -> notAnswered(w)
+        notServed(snap.failures[route]) -> w.s(R.string.settings_row_not_here)
+        else -> w.s(R.string.settings_row_could_not_read)
+    }
     private const val PERCENT = 100.0
     private const val SECONDS_PER_HOUR = 3_600.0
     private const val HOURS_PER_DAY = 24.0
@@ -88,8 +124,8 @@ object SettingsWords {
 
     fun keysParts(settings: JSONObject?): List<KeysPart> = if (settings == null) listOf(KeysPart.Phone) else listOf(KeysPart.Hq, KeysPart.Phone)
 
-    fun keysStatus(w: Words, s: JSONObject?, providers: JSONObject? = null): String {
-        if (s == null) return notAnswered(w)
+    fun keysStatus(w: Words, s: JSONObject?, providers: JSONObject? = null, none: String = notAnswered(w)): String {
+        if (s == null) return none
         // The AI HQ uses is the first one in its chain, whichever keys are stored: a stored key is not a choice.
         val services = UsageWords.providers(s, providers)
         if (services.isNotEmpty()) return w.n(R.plurals.settings_services_count, services.size, services.first(), services.size)
@@ -103,8 +139,8 @@ object SettingsWords {
     /** Whether the hub can run this chat app. The phone's own HQ is built without Discord; an older hub sends no `built`. */
     fun appBuilt(chat: JSONObject?, name: String): Boolean = chat.obj(name)?.optBoolean("built", true) != false
 
-    fun messagingStatus(w: Words, chat: JSONObject?): String = when {
-        chat == null -> notAnswered(w)
+    fun messagingStatus(w: Words, chat: JSONObject?, none: String = notAnswered(w)): String = when {
+        chat == null -> none
         appBuilt(chat, "discord") -> w.s(R.string.settings_messaging_status, app(w, chat, "telegram"), app(w, chat, "discord"))
         else -> w.s(R.string.settings_messaging_status_telegram, app(w, chat, "telegram"))
     }
@@ -144,8 +180,8 @@ object SettingsWords {
 
     fun clock(seconds: Long): String = String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60)
 
-    fun devicesStatus(w: Words, d: JSONObject?): String {
-        if (d == null) return notAnswered(w)
+    fun devicesStatus(w: Words, d: JSONObject?, none: String = notAnswered(w)): String {
+        if (d == null) return none
         val n = d.arr("devices").items().size
         return if (n == 0) w.s(R.string.settings_none_signed_in) else w.s(R.string.settings_n_signed_in, n)
     }
@@ -159,8 +195,8 @@ object SettingsWords {
 
     private fun money(v: Double) = "$" + String.format(java.util.Locale.ROOT, "%.2f", v)
 
-    fun spendingStatus(w: Words, b: JSONObject?): String {
-        if (b == null) return notAnswered(w)
+    fun spendingStatus(w: Words, b: JSONObject?, none: String = notAnswered(w)): String {
+        if (b == null) return none
         val all = b.arr("budgets").items()
         // The whole-spend budget (scope global), daily if there is one; a budget for one provider or model is not today's total.
         val head = all.firstOrNull { it.optString("scope") == "global" && it.optString("period") == "day" } ?: all.firstOrNull { it.optString("scope") == "global" }
@@ -257,8 +293,8 @@ object SettingsWords {
 
     private val PHONE_HOSTS = setOf("native", "local")
 
-    private fun computersHome(w: Words, s: JSONObject?): String {
-        if (s == null) return notAnswered(w)
+    private fun computersHome(w: Words, s: JSONObject?, none: String = notAnswered(w)): String {
+        if (s == null) return none
         val n = pairedComputers(s)
         return if (n == 0) w.s(R.string.settings_computers_none) else w.n(R.plurals.settings_computers_state, n, n)
     }
@@ -280,15 +316,15 @@ object SettingsWords {
         ),
         HomeGroup(
             w.s(R.string.settings_group_ai), listOf(
-                row(w, AI_SPECS[0], keysStatus(w, snap.settings, snap.providers)),
-                row(w, AI_SPECS[1], spendingStatus(w, snap.budgets)),
+                row(w, AI_SPECS[0], keysStatus(w, snap.settings, snap.providers, missing(w, snap, "settings"))),
+                row(w, AI_SPECS[1], spendingStatus(w, snap.budgets, missing(w, snap, "budgets"))),
             ),
         ),
         HomeGroup(
             w.s(R.string.settings_group_chats), listOf(
-                row(w, CHATS_SPECS[0], messagingStatus(w, snap.chatApps)),
-                row(w, CHATS_SPECS[1], devicesStatus(w, snap.devices)),
-                row(w, CHATS_SPECS[2], computersHome(w, snap.settings)),
+                row(w, CHATS_SPECS[0], messagingStatus(w, snap.chatApps, missing(w, snap, "chatApps"))),
+                row(w, CHATS_SPECS[1], devicesStatus(w, snap.devices, missing(w, snap, "devices"))),
+                row(w, CHATS_SPECS[2], computersHome(w, snap.settings, missing(w, snap, "settings"))),
                 row(w, CHATS_SPECS[3], githubStatus(w, snap.github), warn = githubWarns(snap.github)),
             ) + listOfNotNull(server),
             note = claudeViaLaptop(w),
@@ -297,7 +333,7 @@ object SettingsWords {
         HomeGroup(w.s(R.string.settings_group_phone), phone),
         HomeGroup(
             w.s(R.string.settings_group_safety), listOf(
-                row(w, SAFETY_SPECS[0], if (snap.settings == null) notAnswered(w) else w.s(R.string.connect_scope_read_only_title)),
+                row(w, SAFETY_SPECS[0], if (snap.settings == null) missing(w, snap, "settings") else w.s(R.string.connect_scope_read_only_title)),
                 row(w, SAFETY_SPECS[1], w.s(R.string.trail_suggests)),
                 row(w, SAFETY_SPECS[2], w.s(R.string.trail_memory)),
             ),

@@ -480,6 +480,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         val snap = SettingsSnapshot(
             body("settings"), body("chatApps"), body("devices"), body("budgets"), body("health"),
             unavailable = got.filterValues { it.body == null && it.answered }.keys,
+            failures = got.mapNotNull { (key, g) -> g.failure?.let { key to it } }.toMap(),
             providers = body("providers"), copilot = body("copilot"), forecast = body("forecast"), vault = body("vault"), github = body("github"),
         )
         val now = Instant.now()
@@ -489,9 +490,15 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** What one route gave back: its JSON, or none; and whether HQ answered at all (an error answer is not the same as no answer). */
-    private class Got(val body: JSONObject?, val answered: Boolean)
+    private class Got(val body: JSONObject?, val answered: Boolean, val failure: RouteFailure? = null)
 
-    private suspend fun get(path: String): Got = try { Got(client.json(path), true) } catch (e: HqUnavailable) { Got(null, e.message?.startsWith("HTTP ") == true) }
+    /** An error answer keeps its status and HQ's own sentence, so the page can say what went wrong; no answer at all keeps neither. */
+    private suspend fun get(path: String): Got = try {
+        Got(client.json(path), true)
+    } catch (e: HqUnavailable) {
+        val answered = e.message?.startsWith("HTTP ") == true
+        Got(null, answered, if (answered) RouteFailure(e.status, e.serverMessage) else null)
+    }
 
     private fun ctx(): Application = getApplication()
     private fun words() = Words.of(ctx())
