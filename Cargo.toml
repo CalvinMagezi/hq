@@ -218,6 +218,17 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# Debug and test builds (the test profile inherits dev) keep only line tables for workspace crates
+# and no debug info for dependencies. Full debug info in each of the ~100 integration test binaries
+# was what filled target/ (tens of GB). Panic backtraces still show file and line for HQ code;
+# dependency frames show function names only. For a debugger session, override locally with
+# CARGO_PROFILE_DEV_DEBUG=2.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
 # Debug builds run the Mojeek proof of work (thousands of PBKDF2 tries) too slowly otherwise.
 [profile.dev.package.ring]
 opt-level = 3
