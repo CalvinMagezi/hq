@@ -128,3 +128,20 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 dialog.hq-sheet.hq-html-fullscreen{width:min(96vw,1400px);max-width:96vw;height:90dvh;max-height:90dvh}
 dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .hq-html-frame-full{min-height:0;height:100%}
+/* Search across what was said: filter chips, result rows, and the window a result opens in. */
+.hq-find-filters{display:flex;flex-wrap:wrap;gap:8px;padding:4px 16px 8px}
+.hq-find-row{width:100%;text-align:left;background:none;border:0;cursor:pointer}
+.hq-find-row mark{background:var(--a-accent-soft, rgba(255,200,0,.35));color:inherit;border-radius:2px;padding:0 1px}
+.hq-window{display:flex;flex-direction:column;gap:12px}
+.hq-window-hit{border-radius:12px;outline:2px solid var(--a-accent, currentColor);outline-offset:6px}
+.hq-find-row .a-row-main .hq-find-text>*{display:inline;white-space:inherit;overflow:visible;text-overflow:clip;font:inherit;color:inherit}
+.hq-find-row .a-row-main .hq-find-text{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* The Shelf: files and links the chats hold, each with the chat it came from. */
+.hq-shelf-open{margin:4px 0 0;align-self:flex-start}
+.hq-shelf-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.hq-shelf-item{display:flex;flex-direction:column;gap:2px;padding-bottom:12px;border-bottom:1px solid var(--line, rgba(255,255,255,.1))}
+.hq-shelf-main{display:flex;gap:12px;align-items:center;min-width:0;color:inherit;text-decoration:none}
+.hq-shelf-main>span{min-width:0;display:flex;flex-direction:column}
+.hq-shelf-main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-shelf-url{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-shelf-from{align-self:flex-start;margin-left:36px;font-size:12px}

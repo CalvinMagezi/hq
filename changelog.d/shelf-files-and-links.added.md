@@ -1,0 +1,1 @@
+**A Shelf for the files and links in your chats.** The chat list has a new Shelf button. It lists files HQ made for you, files you shared, and links from either side, newest first, each with the chat it came from. Files open in the viewer you already use, and a link said twice shows once. It is only a view over your chats, so it can never disagree with them.

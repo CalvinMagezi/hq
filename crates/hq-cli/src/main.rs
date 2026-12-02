@@ -205,7 +205,7 @@ fn init_tracing() {
             && before_dashes.clone().any(|a| a == "--json"))
         || (args.get(1).is_some_and(|a| a == "web") && before_dashes.clone().any(|a| a == "link"))
         // Adoption reports are read over `adb` and piped; their logs stay out of the numbers.
-        || args.get(1).is_some_and(|a| a == "adoption" || a == "offers");
+        || args.get(1).is_some_and(|a| a == "adoption" || a == "offers" || a == "approvals");
     // iroh logs full endpoint ids at info; the edge keeps them out of its log unless asked.
     let is_edge = args
         .iter()

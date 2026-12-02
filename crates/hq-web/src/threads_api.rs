@@ -38,6 +38,9 @@ pub(crate) struct MessagesQuery {
     pub(crate) limit: Option<i64>,
     /// A message id: return the page just older than it.
     pub(crate) before: Option<String>,
+    /// A message id: return the page just newer than it, oldest first. For a chat opened at a
+    /// search result, paging down towards the present. Wins over `before` when both are sent.
+    pub(crate) after: Option<String>,
 }
 
 pub(crate) async fn list_threads_handler(
@@ -89,10 +92,11 @@ pub(crate) async fn get_thread_messages_handler(
         .unwrap_or(DEFAULT_MESSAGE_PAGE)
         .clamp(1, MAX_MESSAGE_PAGE);
     let before = q.before.as_deref().filter(|b| !b.is_empty());
-    match state
-        .db
-        .with_conn(|conn| hq_db::chat::get_messages_page(conn, &thread_id, limit, before))
-    {
+    let after = q.after.as_deref().filter(|a| !a.is_empty());
+    match state.db.with_conn(|conn| match after {
+        Some(after) => hq_db::chat::get_messages_after(conn, &thread_id, after, limit),
+        None => hq_db::chat::get_messages_page(conn, &thread_id, limit, before),
+    }) {
         Ok(messages) => Json(messages).into_response(),
         Err(e) => ApiError::internal(e).into_response(),
     }

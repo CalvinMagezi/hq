@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react'
-import { Archive, Plus, Search } from 'lucide-react'
+import { Archive, Library, Plus, Search } from 'lucide-react'
 import { useThreadStore, type Thread } from '~/store/threadStore'
 import { relTime } from '~/lib/time'
 import { t } from '~/strings'
 import { groupChats, isSpokenThread } from '~/lib/chatGroups'
 import { plainPreview } from '~/lib/replyText'
 import { useDraftText } from './draftStore'
+import { ChatSearchResults, searchIsLive } from './ChatSearchResults'
+import { ShelfSheet } from './ShelfSheet'
 import './chat.css'
 
 interface Props {
@@ -24,7 +26,9 @@ export function ChatList({ loading, onNew, onOpen, onArchive, withHead = true }:
   const saved = useThreadStore((s) => s.threadMessages)
   const activeThreadId = useThreadStore((s) => s.activeThreadId)
   const [query, setQuery] = useState('')
+  const [shelfOpen, setShelfOpen] = useState(false)
 
+  const searching = searchIsLive(query)
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return threads
@@ -47,8 +51,26 @@ export function ChatList({ loading, onNew, onOpen, onArchive, withHead = true }:
           <Search className="a-ic sm" aria-hidden="true" />
           <input id="hq-chat-find" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('chat_search_chats')} />
         </div>
+        <button type="button" className="a-btn quiet compact hq-shelf-open" onClick={() => setShelfOpen(true)}>
+          <Library className="a-ic sm" aria-hidden="true" />
+          {t('shelf_title')}
+        </button>
       </div>
-      <nav className="hq-chat-list-rows" aria-label={t('chat_chats')}>
+      {shelfOpen && (
+        <ShelfSheet
+          onClose={() => setShelfOpen(false)}
+          onOpenChat={(id) => {
+            setShelfOpen(false)
+            onOpen(id)
+          }}
+        />
+      )}
+      {searching && (
+        <div className="hq-chat-list-rows">
+          <ChatSearchResults query={query} onOpenChat={onOpen} />
+        </div>
+      )}
+      <nav className="hq-chat-list-rows" aria-label={t('chat_chats')} hidden={searching}>
         {loading && threads.length === 0 && <p className="a-body-sm a-muted hq-chat-empty">{t('chat_list_loading')}</p>}
         {!loading && shown.length === 0 && (
           <div className="hq-chat-empty">

@@ -424,6 +424,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Inbox(action) => commands::inbox::run(config, action),
         Commands::Trust(action) => commands::trust::run(config, action),
         Commands::Adoption { json } => commands::adoption::run_adoption(config, json),
+        Commands::Approvals(action) => commands::approvals::run(config, action),
         Commands::Offers(action) => commands::adoption::run_offers(config, action),
         Commands::Decisions { days, site } => {
             commands::decisions::run(config, days, site.as_deref())

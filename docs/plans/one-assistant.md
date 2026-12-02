@@ -1,0 +1,64 @@
+# HQ as one assistant: phased plan
+
+One long chat per person across web, phone, desktop, Telegram and Discord, that fixes two things
+the owner named: finding what was said, and running several jobs without approval spam. The work is
+ordered by which fault it fixes first. Cleanup comes last.
+
+## Decided
+
+- One main thread per person across every surface. No rooms, and no New chat, `/new`, `/reset`,
+  `/clear` or `/topic`; rewind and "off the record" replace them.
+- Many streams at once, no fixed cap, each showing what it is reading. The limits are review capacity
+  and spend.
+- Taint is scoped to what is in the model's view, after a security review. App lock ships with search.
+- Family and guest channels and the Full, Lite and Mobile profiles retire. Old threads are archived
+  in an encrypted bundle.
+
+## The five faults
+
+| # | What the owner experiences | Likely cause | Fixed in |
+|---|---|---|---|
+| 1 | Cannot remember which chat holds a topic | Many threads; the title is the only handle | Phase 1 |
+| 2 | Searching is hard | Search finds chats, not messages | Phase 1 |
+| 3 | A second request collides with a running reply | One reply per thread, second message refused | Phase 2 |
+| 4 | HQ forgets the earlier task when pushed down a new one (hypothesis) | The fold is by date, so one block mixes topics | Phase 3 |
+| 5 | Approval spam | Taint never clears (hypothesis), so outbound fetches ask forever | Phase 0 and 2 |
+
+## Phases and gates
+
+| Phase | What | Gate |
+|---|---|---|
+| 0 | Measure: approval census, fold recall test with interleaved topics, usage tally, draft the approval rule | Written numbers and one class of approval named as the biggest source |
+| 1 | Find things: search that lands on the message, taint scoped to the model's view, the main thread, open matters sheet, shelf, app lock and private zones, reply-to and off the record | Ten remembered things each found in two taps or fewer; a week without wanting New chat |
+| 2 | Several things at once: queue with acknowledgement, short foreground, streams, working view, approval rule, park and stop | Two jobs and three side questions in one thread with nothing rejected or lost; approval taps down |
+| 3 | Recall by matter (strands) and the attention view. Starts only if Phase 0 shows interleaved topics are lost | Strand recall beats the Phase 0 baseline; wrong-strand answers near zero |
+| 4 | Retire what no longer fits: inventory, New chat and the reset commands, archive old threads, family and guest, profiles | Last, because removing New chat before its replacements exist removes the escape hatch |
+
+One guard on the approval rule: a stream whose view holds untrusted content never inherits a grant for
+outward actions. That ties the rule to the taint change in Phase 1.
+
+## Status
+
+| Item | State |
+|---|---|
+| Phase 1: search that lands on the message | Done: `GET /api/threads/search`, `GET /api/threads/{id}/window`, results in the chat list, a read-only sheet that opens a result at its place |
+| Phase 2: queue with acknowledgement | Done on the web: plain text sent during a reply waits in the outbox and goes out when the reply ends. Android composer not changed yet |
+| Phase 1: search filters and the Shelf | Done: search narrows to files, links and a time period; a Shelf sheet lists files HQ made, files you shared and links, as a view over the messages. The "saved messages" part of the Shelf waits for star, which does not exist yet |
+| Phase 0: approval census | `hq approvals census` reads the approval records. Since migration 165 each request also records why it asked (tool policy, or taint alone) and whether the chat was tainted, so the taint share is exact for new requests. Older rows are counted but have no reason |
+| Phase 0: fold recall test | Not run. Needs a real model: `cargo test -p hq-agent --test fold_recall -- --ignored` |
+| Phase 0: usage tally | Needs a week of the owner's real use |
+| Phase 1: taint scoped to the model's view | Not started. Needs the security review and the two-way test first, and must land before the threads merge |
+| Phase 4: inventory | Done, read-only: `docs/plans/one-assistant-phase4-inventory.md`. It adds five decisions, the sharpest being that Telegram's allowed chats default to guest |
+| Everything else | Not started. Phase 4 waits on four open decisions (old threads searchable until a digest is pulled, family channel still used, Lite on a machine the owner does not control, which chat app is used) |
+
+## Where this plan is most likely wrong
+
+1. Archiving old threads fights the main complaint: they become unsearchable while they hold what the
+   owner wants to find. Keep the reversible hide, and run a one-time digest before the final delete.
+2. One searchable thread is one large target. Decide per client whether any work must stay out of it.
+3. Fewer approvals can hide the ones that matter, or be exploited by a web page. A stream with
+   untrusted content in view gets no standing grant.
+4. Dictated messages are messy, so full-text search alone is not enough on a phone.
+5. The working view can turn into wallpaper. Show change, and judge success by redirects that worked.
+
+All the gate numbers come from one user: a pass means "works for this owner", not "works for anyone".

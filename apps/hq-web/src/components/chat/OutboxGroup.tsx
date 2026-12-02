@@ -7,12 +7,14 @@ interface Props {
   inHub: boolean
   /** "Sending {n} of {m}" while the drain runs; the entry it is on. */
   sending?: { n: number; m: number; client_id: string }
+  /** A reply is running in this chat, so what waits goes out when it ends. */
+  behindReply?: boolean
   textOf: (entry: OutboxEntry) => string
   onRemove: (clientId: string) => void
   onSendNow: (clientId: string) => void
 }
 
-export function OutboxGroup({ entries, state, inHub, sending, textOf, onRemove, onSendNow }: Props) {
+export function OutboxGroup({ entries, state, inHub, sending, behindReply, textOf, onRemove, onSendNow }: Props) {
   if (entries.length === 0) return null
   return (
     <section aria-label={t('outbox_heading')}>
@@ -28,7 +30,9 @@ export function OutboxGroup({ entries, state, inHub, sending, textOf, onRemove, 
                 ? t('fail_send_message_waited')
                 : sending?.client_id === e.client_id
                   ? t('outbox_sending', { n: sending.n, m: sending.m })
-                  : lineFor(state, inHub)}
+                  : behindReply && state === 'next'
+                    ? t('outbox_line_behind_reply')
+                    : lineFor(state, inHub)}
             </span>
           </div>
           <div className="a-li-trail">

@@ -744,6 +744,10 @@ pub(crate) enum Commands {
         json: bool,
     },
 
+    /// What asked for your approval: `hq approvals census` counts it by kind of call and answer
+    #[command(subcommand)]
+    Approvals(commands::approvals::ApprovalsAction),
+
     /// The "I can also do this for you" offers: `hq offers replay` tunes them on past chats
     #[command(subcommand)]
     Offers(OffersAction),

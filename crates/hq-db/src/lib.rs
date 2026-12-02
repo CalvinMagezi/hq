@@ -8,6 +8,7 @@ pub mod bridge;
 pub mod bridge_setup;
 pub mod chat;
 pub mod chat_search;
+pub mod chat_shelf;
 pub mod client_ids;
 pub mod coder_jobs;
 pub mod context_audit;

@@ -58,6 +58,8 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             role: filters.role.clone(),
             after: filters.after.clone(),
             before: filters.before.clone(),
+            platform: None,
+            has: None,
             limit: filters.limit,
         };
         let query_vector = match &self.embedder {

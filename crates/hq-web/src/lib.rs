@@ -55,11 +55,13 @@ mod session_folders_api;
 mod sessions_api;
 mod settings_api;
 mod setup_api;
+mod shelf_api;
 mod subagent_followup;
 #[cfg(feature = "suite")]
 mod suite_api;
 mod tasks_api;
 mod tasks_watch;
+mod thread_search_api;
 mod threads_api;
 pub mod tls;
 mod usage_forecast_api;

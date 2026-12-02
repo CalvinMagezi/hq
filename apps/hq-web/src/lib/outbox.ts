@@ -24,7 +24,8 @@ export interface OutboxStore {
   save(hqId: string, entries: OutboxEntry[]): Promise<void>
 }
 
-export type SendResult = 'sent' | 'retry' | 'gone'
+/** `busy`: HQ is finishing a reply in that chat, so this one waits its turn and the drain moves on to the next. */
+export type SendResult = 'sent' | 'retry' | 'gone' | 'busy'
 export type AddResult = { ok: true } | { ok: false; reason: 'outbox_full'; message: string }
 export type OutboxLineState = 'starting' | 'unreachable' | 'offline' | 'next'
 
@@ -124,7 +125,7 @@ export function createOutbox(store: OutboxStore, now: () => number = Date.now) {
   const expired = (e: OutboxEntry, at: number) =>
     e.kind === 'message' && !e.waited && at - (e.resent_at ?? e.created_at) > MESSAGE_MAX_AGE_MS
 
-  /** Sends what waits, one at a time, oldest first; stops at the first that must wait longer. */
+  /** Sends what waits, one at a time, oldest first; stops at the first that must wait longer, and passes over one whose chat is busy. */
   async function drain(
     hqId: string,
     send: (entry: OutboxEntry) => Promise<SendResult>,
@@ -137,6 +138,8 @@ export function createOutbox(store: OutboxStore, now: () => number = Date.now) {
     for (const [i, entry] of queue.entries()) {
       onProgress?.(i + 1, queue.length)
       const result = await send(entry)
+      // A chat that is busy holds only its own messages back; another chat's can still go.
+      if (result === 'busy') continue
       if (result === 'retry') {
         await change(hqId, (list) =>
           list.map((e) => (e.client_id === entry.client_id ? { ...e, attempts: e.attempts + 1 } : e)),

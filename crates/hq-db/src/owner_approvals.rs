@@ -9,8 +9,50 @@ use crate::Database;
 /// Rows older than this are dropped when a new one is written; their items expired long ago.
 const KEEP_DAYS: i64 = 30;
 
+/// Why a call asked the owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Why {
+    /// The tool asks on its own: it changes something outside the vault and tasks.
+    Policy,
+    /// It would have run, but the chat had read untrusted text earlier.
+    Taint,
+    /// A row from before the reason was recorded.
+    Unknown,
+}
+
+impl Why {
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Policy => "policy",
+            Self::Taint => "taint",
+            Self::Unknown => "",
+        }
+    }
+
+    fn from_stored(s: &str) -> Self {
+        match s {
+            "policy" => Self::Policy,
+            "taint" => Self::Taint,
+            _ => Self::Unknown,
+        }
+    }
+}
+
 /// Records the call `item_id` asks about. `args` is the JSON the runtime holds.
 pub fn record(db: &Database, item_id: &str, tool: &str, args: &serde_json::Value) -> Result<()> {
+    record_why(db, item_id, tool, args, Why::Unknown, false)
+}
+
+/// [`record`], with why it asked and whether the chat had read untrusted text by then.
+pub fn record_why(
+    db: &Database,
+    item_id: &str,
+    tool: &str,
+    args: &serde_json::Value,
+    why: Why,
+    tainted: bool,
+) -> Result<()> {
     let args = serde_json::to_string(args)?;
     db.with_conn(|c| {
         c.execute(
@@ -18,8 +60,9 @@ pub fn record(db: &Database, item_id: &str, tool: &str, args: &serde_json::Value
             params![format!("-{KEEP_DAYS} days")],
         )?;
         c.execute(
-            "INSERT OR IGNORE INTO owner_approvals (item_id, tool, args) VALUES (?1, ?2, ?3)",
-            params![item_id, tool, args],
+            "INSERT OR IGNORE INTO owner_approvals (item_id, tool, args, why, tainted)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![item_id, tool, args, why.stored(), tainted],
         )?;
         Ok(())
     })
@@ -70,6 +113,75 @@ pub fn waiting_calls(
     })
 }
 
+/// What became of an approval request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// The owner said yes (whether or not the call has run yet).
+    Approved,
+    /// The owner dismissed it.
+    Declined,
+    /// Nobody answered in time.
+    Expired,
+    /// Still waiting.
+    Waiting,
+}
+
+/// One request, as the census reads it: no message text, only the call and what became of it.
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub tool: String,
+    pub args: serde_json::Value,
+    /// SQLite `datetime` text, UTC.
+    pub asked_at: String,
+    pub outcome: Outcome,
+    pub why: Why,
+    /// The chat had read untrusted text when it asked.
+    pub tainted: bool,
+}
+
+/// Every request asked in the last `days` days, oldest first. The call rows are kept 30 days.
+pub fn since(db: &Database, days: i64) -> Result<Vec<Request>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT o.tool, o.args, o.created_at, v.state, v.engagement, o.why, o.tainted
+               FROM owner_approvals o JOIN value_items v ON v.id = o.item_id
+              WHERE o.created_at >= datetime('now', ?1)
+              ORDER BY o.created_at, o.rowid",
+        )?;
+        let rows = stmt.query_map(params![format!("-{} days", days.max(1))], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, bool>(6)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (tool, args, asked_at, state, engagement, why, tainted) = row?;
+            let outcome = match (state.as_str(), engagement.as_deref()) {
+                ("engaged", Some("approved" | "used")) => Outcome::Approved,
+                ("dismissed", _) => Outcome::Declined,
+                ("expired", _) => Outcome::Expired,
+                _ => Outcome::Waiting,
+            };
+            out.push(Request {
+                tool,
+                args: serde_json::from_str(&args).unwrap_or(serde_json::Value::Null),
+                asked_at,
+                outcome,
+                why: Why::from_stored(&why),
+                tainted,
+            });
+        }
+        Ok(out)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +202,70 @@ mod tests {
             .unwrap();
         assert_eq!(tool, "task_delete");
         assert_eq!(args, r#"{"id":"a"}"#);
+    }
+
+    #[test]
+    fn the_census_reads_what_became_of_each_request() {
+        let db = Database::open_memory().unwrap();
+        for (id, state, engagement) in [
+            ("a", "engaged", Some("approved")),
+            ("b", "engaged", Some("used")),
+            ("c", "dismissed", None),
+            ("d", "expired", None),
+            ("e", "pending", None),
+        ] {
+            db.with_conn(|c| {
+                c.execute(
+                    "INSERT INTO value_items (id, source_task, kind, title, body, state, engagement, created_at)
+                     VALUES (?1, 'owner-approval', 'action_needed', 't', 'b', ?2, ?3, datetime('now'))",
+                    params![id, state, engagement],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+            record(&db, id, "bash", &serde_json::json!({"command": id})).unwrap();
+        }
+        let got = since(&db, 7).unwrap();
+        let outcomes: Vec<Outcome> = got.iter().map(|r| r.outcome).collect();
+        assert_eq!(
+            outcomes,
+            [
+                Outcome::Approved,
+                Outcome::Approved,
+                Outcome::Declined,
+                Outcome::Expired,
+                Outcome::Waiting
+            ]
+        );
+        assert!(since(&db, 7).unwrap().iter().all(|r| r.tool == "bash"));
+    }
+
+    #[test]
+    fn why_and_taint_are_kept_and_old_rows_read_as_unknown() {
+        let db = Database::open_memory().unwrap();
+        for id in ["p", "t", "o"] {
+            db.with_conn(|c| {
+                c.execute(
+                    "INSERT INTO value_items (id, source_task, kind, title, body, state, created_at)
+                     VALUES (?1, 'owner-approval', 'action_needed', 't', 'b', 'pending', datetime('now'))",
+                    params![id],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        }
+        let none = serde_json::json!({});
+        record_why(&db, "p", "bash", &none, Why::Policy, false).unwrap();
+        record_why(&db, "t", "web_fetch", &none, Why::Taint, true).unwrap();
+        record(&db, "o", "bash", &none).unwrap();
+        let got = since(&db, 7).unwrap();
+        let by = |tool: &str, why: Why| got.iter().any(|r| r.tool == tool && r.why == why);
+        assert!(by("web_fetch", Why::Taint) && by("bash", Why::Policy) && by("bash", Why::Unknown));
+        assert!(got.iter().find(|r| r.why == Why::Taint).unwrap().tainted);
+        assert!(
+            got.iter()
+                .filter(|r| r.why != Why::Taint)
+                .all(|r| !r.tainted)
+        );
     }
 }
