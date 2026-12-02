@@ -11,8 +11,9 @@ name: Release watchdog
 # One narrow retry: on 2026-12-02 two Release runs in a row failed only because GitHub could not give
 # the macOS arm64 build leg a runner ("not acquired by Runner of type hosted even after multiple
 # attempts", a capacity notice), which skips Package and publishes nothing. That is not a build
-# failure, so the newest run gets its failed jobs re-run once (first attempt only). Anything else
-# red still waits for a person.
+# failure, so the newest run gets its failed jobs re-run once (first attempt only). The same goes for a
+# Maven or npm download refused with 429 or a 5xx (Maven Central rate-limited the Android APK build on
+# 2026-12-02 with 27 "Too Many Requests" in a row). Anything else red still waits for a person.
 on:
   schedule:
     - cron: "*/20 * * * *"
@@ -58,7 +59,7 @@ jobs:
           echo "::warning::No Release run for ${head:0:7} after ${age} min; starting one."
           gh workflow run release.yml --repo "$REPO" --ref main
 
-      - name: Re-run the newest Release once if a build leg never got a runner
+      - name: Re-run the newest Release once if a job never got a runner or a download was refused
         run: |
           set -euo pipefail
           run=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?per_page=1" --jq '.workflow_runs[0]')
@@ -71,16 +72,21 @@ jobs:
             echo "Nothing to retry."
             exit 0
           fi
-          # Only a leg GitHub never gave a runner counts; a failed step is a real failure.
+          # Only two kinds of failure are retried: a job GitHub never gave a runner, and a job whose log shows
+          # a package download refused with 429 or a 5xx. A failed step of our own code is a real failure.
           jobs=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | .id')
           lost=0
           for job in $jobs; do
             notes=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')
-            case "$notes" in *"not acquired by Runner"*) lost=1 ;; esac
+            case "$notes" in *"not acquired by Runner"*) lost=1; continue ;; esac
+            log=$(gh api "repos/$REPO/actions/jobs/$job/logs" 2>/dev/null || true)
+            if grep -Eq "Received status code (429|5[0-9][0-9]) from server" <<<"$log"; then
+              lost=1
+            fi
           done
           if [ "$lost" != "1" ]; then
-            echo "The failure is not a missing runner; leaving it for a person."
+            echo "The failure is not a missing runner or a refused download; leaving it for a person."
             exit 0
           fi
-          echo "::warning::A build leg of Release run $id never got a runner; re-running its failed jobs once."
+          echo "::warning::Release run $id failed on a missing runner or a refused download; re-running its failed jobs once."
           gh api -X POST "repos/$REPO/actions/runs/$id/rerun-failed-jobs"
