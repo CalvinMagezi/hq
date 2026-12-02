@@ -146,7 +146,8 @@ jobs:
       sha256_darwin_aarch64: ${{ steps.hash.outputs.sha256_darwin_aarch64 }}
       sha256_darwin_x86_64: ${{ steps.hash.outputs.sha256_darwin_x86_64 }}
     strategy:
-      fail-fast: true
+      # A Mac leg GitHub cannot give a runner must not cancel the Linux legs: `package` decides what to do about it.
+      fail-fast: false
       matrix:
         include:
           - platform: linux-x86_64
@@ -274,18 +275,66 @@ jobs:
   # against the hash its own job published.
   package:
     name: Package
-    if: github.ref == 'refs/heads/main'
+    # `build` is allowed to be red here only so the step below can look at why: it passes a Mac leg that
+    # GitHub never gave a runner and refuses everything else.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.web.result == 'success' }}
     needs: [version, build, web]
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
       contents: read # checkout only
+      actions: read # list this run's jobs
+      checks: read # read why a job did not run
     outputs:
       manifest_sha256: ${{ steps.anchor.outputs.manifest_sha256 }}
+      platforms: ${{ steps.which.outputs.platforms }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Linux builds are required. A Mac build that never started because GitHub had no macOS arm64
+      # runner ("not acquired by Runner of type hosted", a capacity notice) is left out of this release:
+      # the phone and servers do not use it, and the next release carries the Mac builds again. A Mac
+      # build that ran and failed, or any other red job, still stops the release.
+      - name: Decide which platforms this release carries
+        id: which
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          platforms=""
+          missing=""
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100&filter=latest" --jq '.jobs[] | select(.name | startswith("Build ")) | select(.name | test("^Build (linux|darwin)-")) | [.id, (.name | sub("^Build "; "")), (.conclusion // "none")] | @tsv')
+          for platform in linux-x86_64 linux-aarch64 darwin-aarch64 darwin-x86_64; do
+            line=$(printf '%s\n' "$jobs" | awk -F'\t' -v p="$platform" '$2 == p { print; exit }')
+            [ -n "$line" ] || { echo "no build job found for $platform" >&2; exit 1; }
+            id=${line%%$'\t'*}
+            conclusion=${line##*$'\t'}
+            if [ "$conclusion" = "success" ]; then
+              platforms="$platforms $platform"
+              continue
+            fi
+            case "$platform" in
+              darwin-*)
+                notes=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
+                case "$notes" in
+                  *"not acquired by Runner"*)
+                    echo "::warning::$platform never got a runner; this release goes out without it."
+                    missing="$missing $platform"
+                    ;;
+                  *) echo "$platform build did not pass ($conclusion) and it did not fail for want of a runner" >&2; exit 1 ;;
+                esac
+                ;;
+              *) echo "$platform build did not pass ($conclusion)" >&2; exit 1 ;;
+            esac
+          done
+          platforms=${platforms# }
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "Carrying: $platforms"
+          [ -z "$missing" ] || echo "Left out:$missing"
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -302,20 +351,28 @@ jobs:
       # that holds this run's artifact token.
       - name: Check the artifacts against the hashes their jobs published
         env:
+          PLATFORMS: ${{ steps.which.outputs.platforms }}
           SHA_LINUX_X86_64: ${{ needs.build.outputs.sha256_linux_x86_64 }}
           SHA_LINUX_AARCH64: ${{ needs.build.outputs.sha256_linux_aarch64 }}
           SHA_DARWIN_AARCH64: ${{ needs.build.outputs.sha256_darwin_aarch64 }}
           SHA_DARWIN_X86_64: ${{ needs.build.outputs.sha256_darwin_x86_64 }}
           WEB_TREE_SHA256: ${{ needs.web.outputs.tree_sha256 }}
         run: |
-          for want in "$SHA_LINUX_X86_64" "$SHA_LINUX_AARCH64" "$SHA_DARWIN_AARCH64" "$SHA_DARWIN_X86_64" "$WEB_TREE_SHA256"; do
-            [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "a build job did not publish its hash" >&2; exit 1; }
+          set -euo pipefail
+          [[ "$WEB_TREE_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "the web job did not publish its hash" >&2; exit 1; }
+          lines=""
+          for platform in $PLATFORMS; do
+            var="SHA_$(printf '%s' "$platform" | tr 'a-z-' 'A-Z_')"
+            want="${!var}"
+            [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "the $platform build job did not publish its hash" >&2; exit 1; }
+            lines+="$want  hq-bins/hq-bin-$platform/hq"$'\n'
           done
-          printf '%s  %s\n' \
-            "$SHA_LINUX_X86_64" hq-bins/hq-bin-linux-x86_64/hq \
-            "$SHA_LINUX_AARCH64" hq-bins/hq-bin-linux-aarch64/hq \
-            "$SHA_DARWIN_AARCH64" hq-bins/hq-bin-darwin-aarch64/hq \
-            "$SHA_DARWIN_X86_64" hq-bins/hq-bin-darwin-x86_64/hq | sha256sum --check --strict -
+          printf '%s' "$lines" | sha256sum --check --strict -
+          # Only the platforms carried: a binary for a platform that was left out is not packaged.
+          for dir in hq-bins/*/; do
+            platform=${dir#hq-bins/hq-bin-}; platform=${platform%/}
+            case " $PLATFORMS " in *" $platform "*) ;; *) echo "unexpected build for $platform" >&2; exit 1 ;; esac
+          done
           # Every file, hidden ones included: the web job's tree has none, so one here was added later.
           tree=$(cd web-dist && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
           [ "${tree%% *}" = "$WEB_TREE_SHA256" ] || { echo "web-dist is not the tree the web job built" >&2; exit 1; }
@@ -326,6 +383,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
           GIT_SHA: ${{ github.sha }}
+          PLATFORMS: ${{ steps.which.outputs.platforms }}
           REQUIRES_SNAPSHOT: ${{ inputs.requires_db_snapshot || 'false' }}
           MIN_UPDATER: ${{ inputs.min_updater_version }}
         run: |
@@ -333,7 +391,7 @@ jobs:
           extra=()
           [ -z "$MIN_UPDATER" ] || extra+=(--min-updater-version "$MIN_UPDATER")
           bin_args=()
-          for platform in linux-x86_64 linux-aarch64 darwin-aarch64 darwin-x86_64; do
+          for platform in $PLATFORMS; do
             bin_args+=(--bin "$platform=hq-bins/hq-bin-$platform/hq")
           done
           bash scripts/release/package.sh --version "$VERSION" --git-sha "$GIT_SHA" --channel main \
@@ -398,6 +456,7 @@ jobs:
         env:
           GIT_SHA: ${{ github.sha }}
           MANIFEST_SHA256: ${{ needs.package.outputs.manifest_sha256 }}
+          PLATFORMS: ${{ needs.package.outputs.platforms }}
         run: |
           m=dist-release/manifest.json
           # Any job of this run could have replaced the release-dist artifact, so the bundle is the one
@@ -410,9 +469,14 @@ jobs:
           [ "$(jq -r .git_sha "$m")" = "$GIT_SHA" ] || { echo "manifest git_sha mismatch" >&2; exit 1; }
           [ "$(jq -r .channel "$m")" = "main" ] || { echo "manifest channel mismatch" >&2; exit 1; }
           # Exactly the expected artifacts, in the manifest and on disk, before anything is signed or uploaded.
-          expected=$(printf '%s\n' \
-            "hq-$VERSION-darwin-aarch64.tar.gz" "hq-$VERSION-darwin-x86_64.tar.gz" "hq-$VERSION-linux-aarch64.tar.gz" \
-            "hq-$VERSION-linux-x86_64.tar.gz" "hq-web-$VERSION.tar.gz" | LC_ALL=C sort)
+          # The platforms are what `package` published as its own output; both Linux builds are always among them.
+          for must in linux-x86_64 linux-aarch64; do
+            case " $PLATFORMS " in *" $must "*) ;; *) echo "package did not carry $must" >&2; exit 1 ;; esac
+          done
+          for p in $PLATFORMS; do
+            [[ "$p" =~ ^(linux|darwin)-(x86_64|aarch64)$ ]] || { echo "unexpected platform '$p'" >&2; exit 1; }
+          done
+          expected=$( { for p in $PLATFORMS; do echo "hq-$VERSION-$p.tar.gz"; done; echo "hq-web-$VERSION.tar.gz"; } | LC_ALL=C sort)
           listed=$(jq -r '.artifacts[].name' "$m" | LC_ALL=C sort)
           [ "$listed" = "$expected" ] || { echo "manifest artifacts are not the expected set:" >&2; echo "$listed" >&2; exit 1; }
           on_disk=$(cd dist-release && find . -mindepth 1 | sed 's#^\./##' | LC_ALL=C sort)
