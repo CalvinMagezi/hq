@@ -91,6 +91,7 @@ import example.hq.spike.measure.Counters
 import example.hq.spike.measure.CellWords
 import example.hq.spike.measure.Noticed
 import example.hq.spike.measure.NoticeLine
+import example.hq.spike.measure.TrafficWatch
 import example.hq.spike.update.UpdateLogic
 import example.hq.spike.update.Updater
 import example.hq.spike.update.UpdateState
@@ -115,7 +116,8 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun NoticedPage(counters: Counters) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var snap by remember { mutableStateOf(counters.snapshot()) }
+    // A look first, so "Everything else" includes the chats since the last timed look.
+    var snap by remember { TrafficWatch.look(context, counters); mutableStateOf(counters.snapshot()) }
     var line by remember { mutableStateOf<NoticeLine?>(null) }
     var askClear by remember { mutableStateOf(false) }
     val config = LocalConfiguration.current
@@ -123,6 +125,7 @@ internal fun NoticedPage(counters: Counters) {
     val words = CellWords({ a, b -> context.getString(R.string.noticed_of, a.toString(), b.toString()) }, stringResource(R.string.noticed_yes), stringResource(R.string.noticed_no))
     val asksPermission = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU
     val notAsked = stringResource(R.string.noticed_not_asked)
+    val notCounted = stringResource(R.string.noticed_not_counted)
     Page {
         Text(stringResource(R.string.noticed_intro), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp))
         if (!snap.on) Box(Modifier.padding(top = 12.dp)) { Notice(stringResource(R.string.noticed_off_note, Noticed.day(snap.stoppedOn)), HqIcons.Info, warn = true) }
@@ -137,8 +140,9 @@ internal fun NoticedPage(counters: Counters) {
             Group {
                 rows.forEachIndexed { i, l ->
                     if (i > 0) Divider()
-                    val skipped = l.asksPermission && !asksPermission
-                    val now = if (skipped) notAsked else Noticed.cell(snap.current, l, words)
+                    val uncounted = l.fromTraffic && !TrafficWatch.supported()
+                    val skipped = (l.asksPermission && !asksPermission) || uncounted
+                    val now = if (uncounted) notCounted else if (skipped) notAsked else Noticed.cell(snap.current, l, words)
                     val before = if (skipped) null else snap.previous?.let { Noticed.cell(it, l, words) }
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { line = l }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(l.label), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f))

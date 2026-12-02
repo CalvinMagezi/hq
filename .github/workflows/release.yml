@@ -29,9 +29,6 @@ env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: "1.98.1"
   BUN_VERSION: "1.3.14"
-  # Caddy for the Android APK (linux/arm64), pinned by version and checksum like the other tools.
-  CADDY_VERSION: "2.11.7"
-  CADDY_ARM64_SHA256: "d8fc6d179a5d283028a472a5618564f6ad8a86fed513e64f032b3b0b7cc45e42"
 
 # Linux binaries are built on ubuntu-22.04 images so they only need glibc 2.35 and
 # run on Ubuntu 22.04 hosts and newer. A newer runner image links against a newer
@@ -520,7 +517,7 @@ jobs:
 
       # The expected hashes are job outputs of `android-hq` and `web`, not files from the artifacts,
       # which any job of this run could have replaced.
-      - name: Check hq and the web build, and fetch the pinned Caddy
+      - name: Check hq and the web build
         env:
           HQ_SHA256: ${{ needs.android-hq.outputs.sha256 }}
           WEB_TREE_SHA256: ${{ needs.web.outputs.tree_sha256 }}
@@ -531,11 +528,6 @@ jobs:
           tree=$(cd android-in/web && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
           [ "${tree%% *}" = "$WEB_TREE_SHA256" ] || { echo "web-dist is not the tree the web job built" >&2; exit 1; }
           [ -z "$(find android-in/hq android-in/web ! -type f ! -type d)" ] || { echo "artifacts hold something other than files" >&2; exit 1; }
-          mkdir -p android-in/caddy
-          url="https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_arm64.tar.gz"
-          curl -fsSL --retry 3 -o android-in/caddy.tar.gz "$url"
-          echo "$CADDY_ARM64_SHA256  android-in/caddy.tar.gz" | sha256sum -c -
-          tar -xzf android-in/caddy.tar.gz -C android-in/caddy caddy
 
       - name: Install an Android platform
         run: |
@@ -566,7 +558,6 @@ jobs:
           # versionCode rises with every release run, which is all Android needs to accept the update.
           ./gradlew :app:assembleRelease --no-daemon --console=plain \
             -Phq.bin="$GITHUB_WORKSPACE/android-in/hq/hq-android-arm64" \
-            -Phq.caddy="$GITHUB_WORKSPACE/android-in/caddy/caddy" \
             -Phq.web="$GITHUB_WORKSPACE/android-in/web" \
             -Phq.versionCode="$RUN_NUMBER" -Phq.versionName="$VERSION" \
             -Phq.releasesRepo="${{ github.repository }}"

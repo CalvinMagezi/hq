@@ -83,6 +83,25 @@ The coding-agent tools, the session supervisor and the host event loops stay: th
 instance runs sessions on a host somewhere else. A built-in host on the phone itself is not
 something to run; point `agent_host.default_host` at a configured remote host.
 
+## When the editions retire
+
+The one-assistant plan retires the Full, Lite and Mobile profiles. The phone's savings must outlive
+them, so none of them asks the edition directly:
+
+- `HqConfig::saves_data` (in `crates/hq-core/src/config/profile.rs`) answers for the data saver:
+  no note text embedded remotely, the timed model and mail calls off, no background skill review.
+- `HqConfig::sends_slim_prompt` answers for the slim tool list that keeps a message near 42 KB.
+
+Retiring the edition means changing those two answers to come from the device (an Android build,
+a metered network), not deleting them. `a_phone_at_its_defaults_saves_data_and_sends_the_slim_prompt`
+in `crates/hq-core/src/config/mod.rs` keeps the result honest (rewrite its setup, never its
+assertions), and `crates/hq-core/tests/data_saver_one_question.rs` fails if code reads
+`mobile.data_saver` anywhere but `profile.rs`.
+
+The phone's own data count is separate from HQ: the app reads Android's per-app byte count
+(`TrafficStats`, Android 9 and newer) and shows what is not updates, the speech model or server
+checks as "Chats and everything else" (`apps/android/.../measure/TrafficWatch.kt`).
+
 ## Building for Android
 
 `.github/workflows/android.yml` builds `hq-cli` for `aarch64-linux-android` with `--profile

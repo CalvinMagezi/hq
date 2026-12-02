@@ -4,9 +4,10 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The hq and Caddy binaries and the built web app are inputs, not repository files. Pass them as
-// -Phq.bin=, -Phq.caddy= and -Phq.web= (README). Without them the APK still builds, minus hq, which is
-// what CI needs for its unit tests and lint.
+// The hq binary and the built web app are inputs, not repository files. Pass them as -Phq.bin= and
+// -Phq.web= (README). Without them the APK still builds, minus hq, which is what CI needs for its unit tests
+// and lint. -Phq.caddy= adds Caddy to a debug build only: it starts only from a Caddyfile placed with
+// `adb shell run-as`, which a release build does not allow, so a release would carry 16 MB that never runs.
 val hqBin = providers.gradleProperty("hq.bin")
 val caddyBin = providers.gradleProperty("hq.caddy")
 val webDir = providers.gradleProperty("hq.web")
@@ -31,11 +32,12 @@ fun requireAbsolutePath(name: String, path: String) {
     }
 }
 
-// A phone build needs hq, Caddy and the web app together. A missing or misspelled path would otherwise be
+// A phone build needs hq and the web app together. A missing or misspelled path would otherwise be
 // skipped and the APK would install over the working app without hq, so fail here instead.
-val hqInputs = mapOf("hq.bin" to hqBin, "hq.caddy" to caddyBin, "hq.web" to webDir)
-if (hqInputs.values.any { it.isPresent } || keystore.isPresent) {
+val hqInputs = mapOf("hq.bin" to hqBin, "hq.web" to webDir)
+if (hqInputs.values.any { it.isPresent } || keystore.isPresent || caddyBin.isPresent) {
     hqInputs.forEach { (name, value) -> value.orNull?.let { requireAbsolutePath(name, it) } }
+    caddyBin.orNull?.let { requireAbsolutePath("hq.caddy", it) }
     keystore.orNull?.let { requireAbsolutePath("hq.keystore", it) }
 }
 
@@ -57,11 +59,14 @@ gradle.taskGraph.whenReady {
         }
         if (!File(releaseKeystore.get()).isFile) throw GradleException("HQ_RELEASE_KEYSTORE=${releaseKeystore.get()} is not a file")
         if (missingInputs().isNotEmpty()) {
-            throw GradleException("A release build needs hq, Caddy and the web app: ${missingInputs().joinToString()} is missing")
+            throw GradleException("A release build needs hq and the web app: ${missingInputs().joinToString()} is missing")
+        }
+        if (caddyBin.isPresent) {
+            throw GradleException("-Phq.caddy is for a debug build: a release cannot be given a Caddyfile, so Caddy would never run")
         }
     }
     if (":app:packageDebug" in packaged && hqInputs.values.any { it.isPresent } && !keystore.isPresent) {
-        throw GradleException("-Phq.keystore is missing: a phone build needs hq.bin, hq.caddy, hq.web and hq.keystore together")
+        throw GradleException("-Phq.keystore is missing: a phone build needs hq.bin, hq.web and hq.keystore together")
     }
 }
 
@@ -123,7 +128,7 @@ android {
         }
         release {
             isDebuggable = false
-            // hq and Caddy are shipped as they are, so there is no code to shrink.
+            // hq is shipped as it is, and the Kotlin code is not shrunk yet (R8 needs a device pass first).
             isMinifyEnabled = false
             // Left unset without the key; the task graph check above stops the build first.
             if (releaseKeystore.isPresent) signingConfig = signingConfigs.getByName("release")

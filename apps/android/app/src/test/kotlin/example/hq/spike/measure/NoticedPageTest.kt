@@ -90,6 +90,11 @@ class NoticedPageTest {
         rule.onAllNodesWithTextCount(text(R.string.noticed_not_asked), 3)
     }
 
+    @Test @Config(sdk = [27], qualifiers = "w390dp-h1200dp-xxhdpi") fun beforeAndroid9EverythingElseSaysNotCounted() {
+        rule.setContent { HqTheme { NoticedPage(counters()) } }
+        rule.onAllNodesWithTextCount(text(R.string.noticed_not_counted), 1)
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(t: String, n: Int) {
         assertEquals(n, onAllNodes(androidx.compose.ui.test.hasText(t)).fetchSemanticsNodes().size)
     }
