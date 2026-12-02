@@ -108,6 +108,13 @@ const CONFIG_RELOAD_INTERVAL_SECS: u64 = 60;
 /// How often task state is persisted (seconds), rather than on every tick.
 const STATE_SAVE_INTERVAL_SECS: u64 = 60;
 
+/// How often `DAEMON-STATUS.md` and `_system/.daemon-metrics.json` are rewritten (seconds). They
+/// used to be rewritten on every 5 second tick: about 12 KB a time, 140 KB a minute, forever, and
+/// `DAEMON-STATUS.md` sits in the vault root, so the note watcher indexed it again each time. That
+/// is the idle flash wear and battery drain on a phone. Both are read for display only, and a
+/// minute-old report is as useful as a 5 second old one.
+const STATUS_WRITE_INTERVAL_SECS: u64 = 60;
+
 pub async fn run_daemon(
     config: &HqConfig,
     vault: Arc<hq_vault::VaultClient>,
@@ -174,6 +181,7 @@ pub async fn run_daemon(
     let mut tasks = scheduled_tasks(&config);
     let (mut task_state, missed) = load_task_state(&vault_path, &tasks);
     let mut save_ticker = TickCounter::every_secs(STATE_SAVE_INTERVAL_SECS);
+    let mut status_ticker = TickCounter::every_secs_first_now(STATUS_WRITE_INTERVAL_SECS);
 
     write_cron_schedule(&vault_path, &tasks);
     write_daemon_status(&vault_path, &tasks, &started_at);
@@ -200,14 +208,16 @@ pub async fn run_daemon(
                     warn!("daemon: failed to save task state: {e}");
                 }
                 reloader.poll(&mut config);
-                write_daemon_status(&vault_path, &tasks, &started_at);
-                write_daemon_metrics(
-                    &vault_path,
-                    &tasks,
-                    &started_at,
-                    vault_watch.as_deref(),
-                    embedding_worker.as_deref(),
-                );
+                if status_ticker.fire() {
+                    write_daemon_status(&vault_path, &tasks, &started_at);
+                    write_daemon_metrics(
+                        &vault_path,
+                        &tasks,
+                        &started_at,
+                        vault_watch.as_deref(),
+                        embedding_worker.as_deref(),
+                    );
+                }
             }
             _ = shutdown.wait() => {
                 info!("daemon: shutdown signal received, cleaning up");
@@ -236,6 +246,13 @@ impl TickCounter {
             ticks: 0,
             every: (secs / TICK_INTERVAL.as_secs()).max(1),
         }
+    }
+
+    /// Like [`Self::every_secs`], but the first call fires, so a report exists right after start.
+    fn every_secs_first_now(secs: u64) -> Self {
+        let mut counter = Self::every_secs(secs);
+        counter.ticks = counter.every - 1;
+        counter
     }
 
     fn fire(&mut self) -> bool {
@@ -1126,6 +1143,28 @@ mod lite_tests {
 #[cfg(test)]
 mod status_tests {
     use super::*;
+
+    /// The status files are written on the first tick, then once a minute: 12 ticks of 5 seconds.
+    #[test]
+    fn the_status_files_are_written_at_once_and_then_once_a_minute() {
+        let mut ticker = TickCounter::every_secs_first_now(STATUS_WRITE_INTERVAL_SECS);
+        let fired: Vec<bool> = (0..25).map(|_| ticker.fire()).collect();
+        let at: Vec<usize> = fired
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| f.then_some(i))
+            .collect();
+        let gap = (STATUS_WRITE_INTERVAL_SECS / TICK_INTERVAL.as_secs()) as usize;
+        assert_eq!(at, vec![0, gap, 2 * gap]);
+    }
+
+    #[test]
+    fn a_plain_counter_still_waits_a_full_period_before_its_first_fire() {
+        let mut ticker = TickCounter::every_secs(STATE_SAVE_INTERVAL_SECS);
+        let gap = (STATE_SAVE_INTERVAL_SECS / TICK_INTERVAL.as_secs()) as usize;
+        assert!((0..gap - 1).all(|_| !ticker.fire()));
+        assert!(ticker.fire());
+    }
 
     /// The status table quotes each task's last error, cut to 60 characters. Errors here carry
     /// em dashes, and a byte cut inside one used to panic the status writer.

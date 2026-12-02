@@ -1,6 +1,6 @@
 //! A point-in-time report of the watcher and its pipeline, for the health surfaces.
 //!
-//! The daemon writes it into `_system/.daemon-metrics.json` on every tick; `hq doctor` and the
+//! The daemon writes it into `_system/.daemon-metrics.json` once a minute; `hq doctor` and the
 //! MCP health tools read it from there, since they run in other processes.
 
 use std::path::Path;
