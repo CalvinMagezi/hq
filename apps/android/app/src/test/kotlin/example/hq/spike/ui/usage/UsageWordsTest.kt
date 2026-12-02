@@ -63,6 +63,25 @@ class UsageWordsTest {
         assertEquals("gpt-6-luna", chain.first().model)
     }
 
+    @Test fun theModelIsWhatSettingsNamesNotTheChainsFirstRow() {
+        assertEquals("gpt-6-luna", UsageWords.activeModel(settings))
+        // The chain is empty (no order, or the usage routes disagree), yet the model is still known: the bar never says "not set" while Settings names one.
+        assertTrue(UsageWords.chain(JSONObject("""{"model":{"active":"gpt-6-astra"},"backends":{"configured":false,"entries":[]}}""")).isEmpty())
+        assertEquals("gpt-6-astra", UsageWords.activeModel(JSONObject("""{"model":{"active":"gpt-6-astra"},"backends":{"configured":false,"entries":[]}}""")))
+        assertEquals("fallback-model", UsageWords.activeModel(JSONObject("""{"model":{"active":"","default_model":"fallback-model"}}""")))
+        assertNull(UsageWords.activeModel(JSONObject("""{"model":{}}""")))
+        assertNull(UsageWords.activeModel(null))
+    }
+
+    @Test fun theBarShowsTheModelAsNamedAndCutsOnlyALongOne() {
+        assertEquals("gpt-6-luna", UsageWords.barModel("gpt-6-luna"))
+        assertEquals("claude-haiku-5.5", UsageWords.barModel(" claude-haiku-5.5 "))
+        val cut = UsageWords.barModel("anthropic/claude-sonnet-5-5-extended-context")!!
+        assertEquals(18, cut.length)
+        assertTrue(cut.endsWith("\u2026"))
+        assertNull(UsageWords.barModel("  "))
+    }
+
     @Test fun noOrderMeansNoChain() {
         assertTrue(UsageWords.chain(JSONObject("""{"backends":{"configured":false,"primary":"","fallbacks":[],"entries":[]}}""")).isEmpty())
         assertTrue(UsageWords.chain(null).isEmpty())

@@ -1163,7 +1163,7 @@
     <string name="chat_keys_vault">In the Vault</string>
     <string name="key_palette">Search, jump, ask</string>
     <string name="key_new_note">New note</string>
-    <string name="key_new_chat">New chat</string>
+    <string name="key_new_chat">Message HQ</string>
     <string name="key_pane">Work pane open or closed</string>
     <string name="key_keys">Show this list</string>
     <string name="key_send">Send</string>
@@ -1171,7 +1171,6 @@
     <string name="key_stop">Stop HQ</string>
     <string name="key_edit_last">Edit your last message (empty box)</string>
     <string name="key_copy_last">Copy the last reply</string>
-    <string name="key_chat_move">Previous or next chat</string>
     <string name="key_inbox_move">Next and previous item</string>
     <string name="key_inbox_back">Back to the list</string>
     <string name="key_inbox_clear">Clear an update</string>
@@ -1790,7 +1789,7 @@
     <string name="hub_menu_go">Go</string>
     <string name="hub_menu_view">View</string>
     <string name="hub_menu_new_note">New note</string>
-    <string name="hub_menu_new_chat">New chat</string>
+    <string name="hub_menu_new_chat">Message HQ</string>
     <string name="hub_menu_vault">Vault</string>
     <string name="hub_menu_chat">Chat</string>
     <string name="hub_menu_inbox">Inbox</string>
@@ -2905,7 +2904,7 @@
     <string name="palette_ask">Ask HQ about “%1$s”</string>
     <string name="palette_ask_line">Starts a new chat with this question.</string>
     <string name="palette_new_note">New note</string>
-    <string name="palette_new_chat">New chat</string>
+    <string name="palette_new_chat">Message HQ</string>
     <string name="palette_pane">Work pane</string>
     <string name="palette_go_vault">Go to the Vault</string>
     <string name="palette_go_chat">Go to Chat</string>
@@ -4839,10 +4838,6 @@
     <string name="chat_chip_neutral_1">Tell me more about that</string>
     <string name="chat_chip_neutral_2">Make this shorter</string>
     <string name="chat_chip_neutral_3">Turn into next steps</string>
-    <string name="chat_title_menu_label">Chat options</string>
-    <string name="chat_title_model">Model: %1$s</string>
-    <string name="chat_title_model_unset">Model: not set</string>
-    <string name="chat_title_all_chats">All chats</string>
     <string name="chat_ask_calendar">HQ needs calendar access to check or add events on your phone.</string>
     <string name="chat_ask_calendar_allow">Allow</string>
     <string name="chat_ask_calendar_blocked">Calendar access is off, turn it on in app settings.</string>

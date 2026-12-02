@@ -551,7 +551,7 @@ object SettingsWords {
         return FactRow(r.provider, value, (windows.joinToString(" · ") + if (fromLedger && windows.isNotEmpty()) " " + w.s(R.string.settings_own_record) else "").ifBlank { null })
     }
 
-    fun activeModel(w: Words, s: JSONObject?): String = s.obj("model").text("active") ?: s.obj("model").text("default_model") ?: w.s(R.string.settings_key_not_set)
+    fun activeModel(w: Words, s: JSONObject?): String = example.hq.spike.ui.usage.UsageWords.activeModel(s) ?: w.s(R.string.settings_key_not_set)
 
     fun fallbackRows(w: Words, s: JSONObject?): List<Pair<String, String>> {
         val b = s.obj("backends") ?: return emptyList()

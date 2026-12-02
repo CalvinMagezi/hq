@@ -139,6 +139,8 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 .hq-shelf-url{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hq-shelf-from{align-self:flex-start;margin-left:36px;font-size:12px}
 
+.hq-chat-model{flex:none;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none}
+
 /* Reply-to: the quoted line above a reply and above the composer. */
 .hq-quote {
   display: flex;

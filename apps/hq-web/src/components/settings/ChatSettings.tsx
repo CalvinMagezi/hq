@@ -32,7 +32,6 @@ const KEYS: { place: StringKey; rows: { what: StringKey; keys: string }[] }[] = 
       { what: 'key_stop', keys: 'Esc' },
       { what: 'key_edit_last', keys: 'Up' },
       { what: 'key_copy_last', keys: 'Ctrl Shift C' },
-      { what: 'key_chat_move', keys: 'Alt Up, Alt Down' },
     ],
   },
   {

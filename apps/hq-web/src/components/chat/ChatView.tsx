@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { newClientId } from '~/lib/outbox'
 import { ArrowLeft, Lock, PanelRight, Paperclip, PencilLine, Search, X } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
@@ -41,6 +41,7 @@ import { useThreadHelperRuns } from '~/store/helperRunsStore'
 import { readAutoOpened, shouldAutoOpen, writeAutoOpened } from '~/lib/workPane'
 import { readPaneMode } from '~/lib/paneMode'
 import { useQuery } from '@tanstack/react-query'
+import { fetchSettings } from '~/lib/settingsApi'
 import { appVia } from '~/lib/appVia'
 import { hasViewer, readHqmd } from '~/lib/hqmd'
 import { extractHtmlDocument } from '~/lib/htmlDashboard'
@@ -102,6 +103,8 @@ export function ChatView({ active, threadId }: Props) {
   const panes = useWorkPane.getState
   // A sheet, slides or dashboard needs more room than a note: the pane widens for it, from the copy already loaded.
   const shownNote = useQuery({ queryKey: ['pane-note', pane.note], enabled: false })
+  // Which AI answers, read from the same settings the Settings page and its picker show, so the three never disagree.
+  const modelName = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data
   const shownContent = (shownNote.data as { content?: string } | undefined)?.content
   const wideKind =
     pane.open &&
@@ -548,6 +551,11 @@ export function ChatView({ active, threadId }: Props) {
       )}
       <div className="a-pane-head">
         <ChatTitle title={title} onRename={activeThreadId ? renameChat : undefined} />
+        {modelName && (
+          <Link to="/settings" className="hq-chat-model a-muted a-body-sm" title={t('settings_which_ai')}>
+            {modelName}
+          </Link>
+        )}
         <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
           <Search className="a-ic sm" aria-hidden="true" />
         </button>
