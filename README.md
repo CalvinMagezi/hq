@@ -446,7 +446,7 @@ Recurring work uses watches: `/watch <minutes> [for <N>h] <prompt>` registers a 
 
 The daemon ticks every 5 seconds and runs 18 interval tasks in three tiers: fast (approvals, harness-session supervision, heartbeat, value-bus delivery, email poll), memory (consolidation, embeddings, note tagging, forgetting), and maintenance (vault health, thread rotation, clean-up, disk watchdog, SQLite vacuum). Two loops run beside the scheduler: the agent worker, which triages inbound events and email, and the machine profile, which records the host's CLIs in `MACHINE.md`.
 
-Status is written to `.vault/DAEMON-STATUS.md` after every tick.
+Status is written to `.vault/DAEMON-STATUS.md` (and `_system/.daemon-metrics.json`) at start and then once a minute.
 
 ```bash
 hq start daemon      # start the background daemon
