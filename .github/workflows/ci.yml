@@ -138,7 +138,7 @@ jobs:
       - name: Build web app
         working-directory: apps/hq-web
         run: |
-          bun install --frozen-lockfile
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile
           bun run build
 
       # nextest runs every test in its own process and does not stop at the first failing binary.

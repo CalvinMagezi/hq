@@ -32,9 +32,15 @@ import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
+private const val HTTP_NOT_FOUND = 404
+private const val HTTP_NOT_IMPLEMENTED = 501
+
 private sealed interface Read {
     data object Loading : Read
     data object Unknown : Read
+
+    /** HQ should have answered and did not: [code] is its HTTP status, or 0 when it did not answer at all. Shows Try again. */
+    data class Failed(val code: Int) : Read
     data class Got(val summary: SuggestSummary) : Read
 }
 
@@ -48,6 +54,7 @@ internal fun SuggestsPage() {
     val client = remember { HqServices.get(context).client }
     var read by remember { mutableStateOf<Read>(Read.Loading) }
     var ask by rememberSaveable { mutableStateOf(false) }
+    var reload by remember { mutableStateOf(0) }
     val clear by SuggestsClear.state.collectAsState()
     val busy = clear == ClearState.Busy
     val cleared = clear == ClearState.Done
@@ -55,10 +62,11 @@ internal fun SuggestsPage() {
         read = try {
             SuggestFacts.parse(client.json("/api/offers/summary").toString())?.let { Read.Got(it) } ?: Read.Unknown
         } catch (e: HqUnavailable) {
-            Read.Unknown
+            // A route this HQ does not have is "not said yet"; anything else is a failure that can be tried again.
+            if (e.status == HTTP_NOT_FOUND || e.status == HTTP_NOT_IMPLEMENTED) Read.Unknown else Read.Failed(e.status.coerceAtLeast(0))
         }
     }
-    LaunchedEffect(Unit) { load() }
+    LaunchedEffect(reload) { load() }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { SuggestsClear.reset() } }
     val days = (read as? Read.Got)?.summary?.days ?: SuggestFacts.DEFAULT_DAYS
     Page {
@@ -68,12 +76,14 @@ internal fun SuggestsPage() {
             when (val r = read) {
                 Read.Loading -> Line(stringResource(R.string.settings_suggests_loading), null)
                 Read.Unknown -> Line(stringResource(R.string.settings_suggests_unknown), null)
+                is Read.Failed -> Line(if (r.code > 0) stringResource(R.string.settings_suggests_failed, r.code) else stringResource(R.string.settings_suggests_unknown), null)
                 is Read.Got -> if (r.summary.rows.isEmpty()) Line(pluralStringResource(R.plurals.settings_suggests_empty, r.summary.days, r.summary.days), null) else r.summary.rows.forEachIndexed { i, row ->
                     if (i > 0) Divider()
                     Line(row.says, stringResource(R.string.settings_suggests_line, row.shown, row.tapped, row.notNow, row.later, row.never))
                 }
             }
         }
+        if (read is Read.Failed) TryAgain { read = Read.Loading; reload++ }
         // Clear is only offered when HQ answered: an HQ without the routes has nothing to forget.
         if (read is Read.Got) {
             Label(stringResource(R.string.settings_suggests_clear))

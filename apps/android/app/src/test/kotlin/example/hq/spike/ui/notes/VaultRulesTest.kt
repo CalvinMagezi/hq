@@ -39,6 +39,12 @@ class VaultRulesTest {
         assertEquals(ReviewMark.None, VaultRules.markOf("accepted"))
     }
 
+    @Test fun `open matters are the unticked lines of the note`() {
+        val note = "---\ntitle: Open matters\n---\n\n# Open matters\n\n## Main\n\n- [ ] Send the quote (as of 2026-12-01)\n- [x] Done thing\n  - [ ] Indented one\n"
+        assertEquals(2, VaultRules.openMatters(note))
+        assertEquals(0, VaultRules.openMatters("# Open matters\n\nNothing open right now.\n"))
+    }
+
     @Test fun `only an HQ note shows the HQ word`() {
         assertTrue(VaultRules.writtenByHq(note("a.md", "hq")))
         assertFalse(VaultRules.writtenByHq(note("a.md", "you")))

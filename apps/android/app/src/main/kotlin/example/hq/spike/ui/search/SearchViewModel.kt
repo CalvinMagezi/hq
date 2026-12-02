@@ -7,6 +7,8 @@ import androidx.lifecycle.viewModelScope
 import example.hq.spike.R
 import example.hq.spike.data.Connection
 import example.hq.spike.data.HqClient.TaskItem
+import example.hq.spike.data.MessageHit
+import example.hq.spike.data.searchMessages
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.ui.chat.ChatRow
@@ -15,6 +17,7 @@ import example.hq.spike.ui.helpers.HelperCard
 import example.hq.spike.ui.notes.SearchHit
 import example.hq.spike.ui.startup.StartRules
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +59,10 @@ data class SearchUi(
     val notes: List<SearchHit> = emptyList(),
     val tasks: List<TaskItem> = emptyList(),
     val chats: List<ChatRow> = emptyList(),
+    /** What was said, found in the text of messages (the main chat and earlier ones), asked of HQ. */
+    val messages: List<MessageHit> = emptyList(),
+    /** No message held every word typed, so the messages hold some of them. */
+    val messagesPartial: Boolean = false,
     val helpers: List<HelperCard> = emptyList(),
     val loading: Boolean = false,
     /** Set when notes (and so chats) could not be searched; null otherwise, so "Nothing matches that" is never said for a failed ask. */
@@ -210,7 +217,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         _state.update {
             it.copy(
                 query = q, tasks = tasks, chats = chats, helpers = helpers, hqDown = down, cleared = false,
-                notes = if (searching) it.notes else emptyList(), folders = if (searching) it.folders else null,
+                notes = if (searching) it.notes else emptyList(), messages = if (searching) it.messages else emptyList(), messagesPartial = searching && it.messagesPartial, folders = if (searching) it.folders else null,
                 notesFail = if (searching && down) NotesFail.of(services.status.value) else null,
                 loading = searching && !down,
                 savedAtMs = StartRules.lastAnswer(getApplication()).takeIf { t -> down && t > 0 },
@@ -222,17 +229,37 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         val tag = _state.value.tag
         job = viewModelScope.launch {
             delay(DEBOUNCE_MS)
-            val found = try {
-                client.searchNoteHits(q.trim(), NOTE_HITS, folder, byHq, tag).map { SearchHit(it.path, it.title.ifBlank { NoteRefs.title(it.path) }, it.notebook, it.snippet) }
-            } catch (e: HqUnavailable) { null }
+            // Notes and messages are asked together; each keeps the list it had until its own answer lands.
+            val notesAsk = async {
+                try {
+                    client.searchNoteHits(q.trim(), NOTE_HITS, folder, byHq, tag).map { SearchHit(it.path, it.title.ifBlank { NoteRefs.title(it.path) }, it.notebook, it.snippet) }
+                } catch (e: HqUnavailable) { null }
+            }
+            val messagesAsk = async {
+                // Two letters at least; an HQ that predates the route (404) simply has no messages to show.
+                if (SearchMatch.tidy(q).length < MIN_MESSAGE_CHARS) return@async MessageAnswer.Skipped
+                try { MessageAnswer.Found(client.searchMessages(SearchMatch.tidy(q), MESSAGE_HITS)) } catch (e: HqUnavailable) {
+                    if (e.status == HTTP_NOT_FOUND) MessageAnswer.Skipped else MessageAnswer.Failed
+                }
+            }
+            val found = notesAsk.await()
+            val said = messagesAsk.await()
             _state.update { s ->
                 if (s.query != q || s.folder != folder || s.writtenByHq != byHq || s.tag != tag) s
                 else s.copy(
-                    notes = found ?: emptyList(), loading = false, notesFail = if (found == null) NotesFail.of(services.status.value) else null,
+                    notes = found ?: emptyList(), loading = false,
+                    notesFail = if (found == null || said is MessageAnswer.Failed) NotesFail.of(services.status.value) else null,
+                    messages = (said as? MessageAnswer.Found)?.search?.hits ?: emptyList(), messagesPartial = (said as? MessageAnswer.Found)?.search?.partial ?: false,
                     folders = if (found != null && folder == null) folderCounts(found) else s.folders,
                 )
             }
         }
+    }
+
+    private sealed interface MessageAnswer {
+        data object Skipped : MessageAnswer
+        data object Failed : MessageAnswer
+        data class Found(val search: example.hq.spike.data.MessageSearch) : MessageAnswer
     }
 
     /** Notes per top folder from a whole page of hits, or null when HQ cut the list and a count would be wrong. */
@@ -245,5 +272,8 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         private const val RECENT = "recent"
         private const val DEBOUNCE_MS = 250L
         const val NOTE_HITS = 30
+        const val MESSAGE_HITS = 30
+        const val MIN_MESSAGE_CHARS = 2
+        private const val HTTP_NOT_FOUND = 404
     }
 }

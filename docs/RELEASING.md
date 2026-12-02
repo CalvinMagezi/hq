@@ -1,0 +1,65 @@
+---
+audience: owner
+order: 25
+summary: "How to run a Release by hand, and what to check when a merge to main builds nothing."
+updated: 2026-12-02
+---
+
+# Running and unsticking a Release
+
+Every push to `main` runs the **Release** workflow: test, build, sign, publish, then the Android APK.
+It is serialized (one at a time, a newer waiting run replaces an older waiting one) and takes about
+40 to 60 minutes. Start here when a merge has not produced a build.
+
+## Run a Release by hand
+
+Any of these starts the same run on `main`:
+
+- **Phone or browser:** GitHub, the repository, Actions, Release, Run workflow, branch `main`, Run.
+  Leave both inputs alone (`requires_db_snapshot` is for a schema change that needs the database
+  restored on rollback, and `min_updater_version` strands older updaters if raised).
+- **Laptop:** `gh workflow run release.yml --ref main`
+- **Laptop, only if it is missing:** `scripts/release/status.sh --run` (prints main's head, the newest
+  release and the last Release runs first, and starts one only when main's head has none).
+
+A cloud session cannot do this: its token gets a 403 on workflow dispatch. Use one of the above.
+
+## It did not start after a merge
+
+Check, in this order:
+
+1. `scripts/release/status.sh`. If main's head has a Release run, it is not missing: look at its jobs.
+   Release waits for the one before it, so a run that says "queued" with another Release running is
+   normal.
+2. If it says no run, look at the Actions page for **any** workflow starting on that push (CI,
+   Android). If none started either, GitHub dropped the push event. That happened on 2026-12-02: four
+   merges in a row started nothing while pull request events kept working, and GitHub does not
+   replay a dropped push. Run Release by hand (above).
+3. If nothing starts even by hand, check github.com/githubstatus and the repository's Actions
+   settings and billing page (hosted minutes used up, Actions disabled).
+
+**Release watchdog** (`release-watchdog.yml`) does step 2 for you: every 20 minutes it looks at
+main's head and, if it has no Release run after 15 minutes, starts one. It never starts a second run
+for a commit that already has one, so a red Release is not retried in a loop. It cannot help if
+Actions itself is down.
+
+## A Release went red
+
+Read the failing job before re-running. The flaky ones:
+
+- **Maven (Android APK, app CI):** a dropped Maven Central or Google download. The Gradle build now
+  retries each download (`apps/android/gradle.properties`) and the Gradle steps retry as a whole
+  (`scripts/ci/retry.sh`). If it still fails, re-run the failed jobs.
+- **`bun install` integrity check failed for tarball:** the npm registry served a bad file. The
+  install steps retry; re-run if it persists.
+- **A yanked crate (cargo-deny, cargo audit):** a real signal, not a flake. Run `cargo update -p <crate>`
+  and merge the lockfile change; the check goes green on the next push.
+
+Re-run only the failed jobs from the run page ("Re-run failed jobs"). A completed Release run number
+is immutable: a re-run of the same run number that already published fails clearly, so start a new
+run instead (`deploy/runner/RUNBOOK.md`, "Release model").
+
+## Long waits are not stalls
+
+A run that has been queued for under an hour behind another Release is waiting its turn. Only
+worry when nothing at all is running and main's head has no run.

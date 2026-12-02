@@ -706,6 +706,7 @@ class ShellActivity : ComponentActivity() {
                 onTask = { t -> shownResult { go(Place.Tasks); tasks.openById(t.id) { } } },
                 onChat = { c -> shownResult { go(Place.Chat); chat.actions.onOpenChat(c.id) } },
                 onHelper = { h -> shownResult { go(Place.Helpers); helpers.openSession(h.id) } },
+                onMessage = { m -> shownResult { go(Place.Chat); chat.openAt(m.threadId, m.messageId) } },
                 onAsk = { hits ->
                     search.actions.onHide(); resumeSearch = false
                     chat.startChatWith(hits.map { ContextRef(ContextRef.Kind.Note, it.path, it.title) })

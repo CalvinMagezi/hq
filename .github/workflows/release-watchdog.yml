@@ -1,0 +1,53 @@
+name: Release watchdog
+
+# Release runs on every push to main. On 2026-12-02 four merges in a row started nothing at all (no
+# Release, no CI, no Android run; pull request events kept working), so main sat unbuilt for hours.
+# GitHub does not replay a push event it dropped. This job notices that main's newest commit has no
+# Release run and starts one, so a missed push costs at most one interval instead of a night.
+#
+# It never starts a second run for a commit that already has one (running, failed or cancelled),
+# so a red Release is not retried in a loop: re-run that by hand (docs/RELEASING.md).
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-watchdog
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Start a Release if main has none
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # dispatch release.yml
+      contents: read # read main's head
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      # A push that is still being picked up is not missing yet.
+      GRACE_MINUTES: "15"
+    steps:
+      - name: Look for a Release run on main's head
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$REPO/commits/main" --jq '.sha')
+          when=$(gh api "repos/$REPO/commits/main" --jq '.commit.committer.date')
+          age=$(( ( $(date -u +%s) - $(date -u -d "$when" +%s) ) / 60 ))
+          runs=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?head_sha=$head&per_page=1" --jq '.total_count')
+          echo "main is ${head:0:7}, committed ${age} min ago, Release runs for it: $runs"
+          if [ "$runs" != "0" ]; then
+            echo "A Release run exists for this commit; nothing to do."
+            exit 0
+          fi
+          if [ "$age" -lt "$GRACE_MINUTES" ]; then
+            echo "Too new to call it missing; the next run will look again."
+            exit 0
+          fi
+          echo "::warning::No Release run for ${head:0:7} after ${age} min; starting one."
+          gh workflow run release.yml --repo "$REPO" --ref main
