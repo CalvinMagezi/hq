@@ -94,6 +94,8 @@ data class SettingsUi(
     val backup: BackupFacts = BackupFacts(),
     /** The sheet that takes a key, while it is open. The key itself is never kept here. */
     val keySheet: KeySheet? = null,
+    /** The sheet that picks which AI HQ uses, while it is open. */
+    val modelSheet: ModelSheet? = null,
     /** What is being asked or done on the Other devices page. */
     val busy: String? = null,
     val askSignOutAll: Boolean = false,
@@ -203,6 +205,9 @@ class SettingsActions(
     val onSignOutAllConfirm: () -> Unit = {},
     val onCopy: (String) -> Unit = {},
     val onKeyOpen: (KeySheet) -> Unit = {},
+    val onModelOpen: () -> Unit = {},
+    val onModelClose: () -> Unit = {},
+    val onModelPick: (String) -> Unit = {},
     val onAskRemoveKey: (String?) -> Unit = {},
     val onRemoveKey: () -> Unit = {},
     val onReplaceKey: () -> Unit = {},
@@ -285,6 +290,9 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onSignOutAllConfirm = ::signOutAll,
         onCopy = { text -> copyText(text) },
         onKeyOpen = { k -> _state.update { it.copy(keySheet = k) } },
+        onModelOpen = ::openModels,
+        onModelClose = { _state.update { if (it.modelSheet?.picking != null) it else it.copy(modelSheet = null) } },
+        onModelPick = ::pickModel,
         onKeyClose = { _state.update { if (it.keySheet?.checking == true) it else it.copy(keySheet = null) } },
         onKeySave = ::saveKey,
         onShareOpens = { v -> CapturePrefs.setShareOpens(ctx(), v); _state.update { it.copy(capture = it.capture.copy(shareOpens = v)) } },
@@ -640,6 +648,38 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                 refreshNow()
             } catch (e: HqUnavailable) {
                 _state.update { it.copy(keySheet = it.keySheet?.copy(checking = false, error = SettingsWords.keyFailure(words(), e.status))) }
+            }
+        }
+    }
+
+    /** Opens the model sheet on the copy kept on the phone, then replaces it with what HQ says now. */
+    private fun openModels() {
+        if (_state.value.modelSheet != null) return
+        _state.update { it.copy(modelSheet = ModelSheet(list = ModelCache.read(ctx()))) }
+        viewModelScope.launch {
+            try {
+                val json = client.json("/api/models")
+                withContext(Dispatchers.IO) { ModelCache.write(ctx(), json) }
+                _state.update { it.copy(modelSheet = it.modelSheet?.copy(list = ModelList.parse(json), loading = false, offline = false)) }
+            } catch (e: HqUnavailable) {
+                _state.update { it.copy(modelSheet = it.modelSheet?.copy(loading = false, offline = true)) }
+            }
+        }
+    }
+
+    /** Tells HQ to use [id] from the next message on. HQ keeps the choice, so every chat and task follows it until it is changed again. */
+    private fun pickModel(id: String) {
+        val sheet = _state.value.modelSheet ?: return
+        if (sheet.picking != null || sheet.offline) return
+        val name = sheet.list?.nameOf(id) ?: id
+        _state.update { it.copy(modelSheet = sheet.copy(picking = id, error = null)) }
+        viewModelScope.launch {
+            try {
+                client.postJson("/api/model", JSONObject().put("model", id))
+                _state.update { it.copy(modelSheet = null, line = words().s(R.string.settings_model_switched, name)) }
+                refreshNow()
+            } catch (e: HqUnavailable) {
+                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = words().s(R.string.settings_model_failed, name))) }
             }
         }
     }
