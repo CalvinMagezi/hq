@@ -121,18 +121,49 @@ pub fn owner_text(text: &str) -> String {
         .join("\n")
 }
 
-/// The first sentence the owner wrote, marked "Asked:" when it is a question.
+/// What the owner said, in their own sentences, marked "Asked:" when it opens with a question.
 fn summarize(owner: &str) -> String {
-    match first_sentence(owner, OWNER_CHARS) {
-        Some(s) if s.trim_end_matches("...").ends_with('?') => format!("Asked: {s}"),
-        Some(s) => s,
-        None => String::new(),
-    }
+    summary_within(owner, OWNER_CHARS)
 }
 
-/// The first sentence of prose in `body`, skipping headings, list markers and code.
-fn first_sentence(body: &str, max_chars: usize) -> Option<String> {
+/// The owner's sentences in order, up to `max_chars`, so a fact that follows a greeting, a
+/// question or a list of other things is not lost. A sentence of one or two words ("Hi.", "Okay
+/// so.", "Three things.") says nothing on its own and is left out, unless it holds a number or is
+/// a question. The first sentence alone may be cut to fit; later ones are kept whole or not at all.
+fn summary_within(body: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut asked = false;
+    for sentence in sentences(body) {
+        if !says_something(&sentence) {
+            continue;
+        }
+        if out.is_empty() {
+            asked = sentence.ends_with('?');
+            out = cap_chars(&sentence, max_chars);
+            if out.ends_with("...") {
+                break;
+            }
+            continue;
+        }
+        if out.chars().count() + 1 + sentence.chars().count() > max_chars {
+            break;
+        }
+        out.push(' ');
+        out.push_str(&sentence);
+    }
+    if asked { format!("Asked: {out}") } else { out }
+}
+
+fn says_something(sentence: &str) -> bool {
+    sentence.split_whitespace().count() >= 3
+        || sentence.ends_with('?')
+        || sentence.chars().any(|c| c.is_ascii_digit())
+}
+
+/// The sentences of prose in `body`, skipping headings, list markers and code.
+fn sentences(body: &str) -> Vec<String> {
     let mut in_code = false;
+    let mut found = Vec::new();
     for line in body.lines() {
         let line = line.trim();
         if line.starts_with("```") {
@@ -143,16 +174,22 @@ fn first_sentence(body: &str, max_chars: usize) -> Option<String> {
         if in_code || line.starts_with('#') || prose.len() < 3 {
             continue;
         }
-        let end = prose
-            .char_indices()
-            .find(|&(i, c)| {
-                matches!(c, '.' | '?' | '!') && prose[i + c.len_utf8()..].starts_with(' ')
-            })
-            .map_or(prose.len(), |(i, c)| i + c.len_utf8());
-        let sentence = &prose[..end];
-        return Some(cap_chars(sentence, max_chars));
+        let mut rest = prose;
+        while !rest.is_empty() {
+            let end = rest
+                .char_indices()
+                .find(|&(i, c)| {
+                    matches!(c, '.' | '?' | '!') && rest[i + c.len_utf8()..].starts_with(' ')
+                })
+                .map_or(rest.len(), |(i, c)| i + c.len_utf8());
+            let sentence = rest[..end].trim();
+            if !sentence.is_empty() {
+                found.push(sentence.to_string());
+            }
+            rest = rest[end..].trim_start();
+        }
     }
-    None
+    found
 }
 
 fn cap_chars(s: &str, max: usize) -> String {
@@ -239,9 +276,14 @@ mod tests {
     #[test]
     fn a_statement_is_kept_as_the_owner_said_it() {
         let turn = "user: Acme Feeds delivers on Thursdays now. Please keep that in mind.\n---\nassistant: Noted, I will remember Fridays.";
-        assert_eq!(
-            summarize(&owner_text(turn)),
-            "Acme Feeds delivers on Thursdays now."
+        let summary = summarize(&owner_text(turn));
+        assert!(
+            summary.starts_with("Acme Feeds delivers on Thursdays now."),
+            "{summary}"
+        );
+        assert!(
+            !summary.contains("Fridays"),
+            "the answer is not the owner's"
         );
     }
 
@@ -281,8 +323,40 @@ mod tests {
     #[test]
     fn code_and_list_markers_are_skipped_and_long_sentences_capped() {
         let body = "```\nlet x = 1;\n```\n- Rebuilt the APK and installed it on the phone without losing any data at all, which took a while";
-        let s = first_sentence(body, 40).unwrap();
+        let s = summary_within(body, 40);
         assert!(s.starts_with("Rebuilt the APK"), "{s}");
         assert!(s.ends_with("..."), "{s}");
+    }
+
+    #[test]
+    fn a_fact_after_a_greeting_or_a_question_is_still_kept() {
+        let s =
+            summarize("Good morning. Before I forget, the generator is serviced every 6 weeks.");
+        assert_eq!(
+            s,
+            "Before I forget, the generator is serviced every 6 weeks."
+        );
+        let s = summarize("Can you check the schedule? Acme Feeds moved to Wednesdays.");
+        assert_eq!(
+            s,
+            "Asked: Can you check the schedule? Acme Feeds moved to Wednesdays."
+        );
+    }
+
+    #[test]
+    fn a_greeting_alone_is_not_a_memory() {
+        assert_eq!(summarize("Hi."), "");
+        assert_eq!(summarize("Okay so."), "");
+        assert_eq!(summarize("Thanks!"), "");
+    }
+
+    #[test]
+    fn later_sentences_are_kept_whole_or_not_at_all() {
+        let body = "The shop opens at seven every day. Deliveries are accepted until nine only.";
+        assert_eq!(
+            summary_within(body, 60),
+            "The shop opens at seven every day."
+        );
+        assert_eq!(summary_within(body, 200), body);
     }
 }

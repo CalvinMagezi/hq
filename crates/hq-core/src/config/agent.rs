@@ -37,7 +37,8 @@ pub struct DaemonConfig {
     #[serde(default)]
     pub embedding_provider: EmbeddingProvider,
 
-    /// How a chat turn becomes a memory: `llm` asks a model, `local` asks none.
+    /// How a chat turn becomes a memory: `local` (the default) asks no model and sends nothing
+    /// out, `llm` asks one model call per turn, which sees the owner's words.
     #[serde(default)]
     pub memory_extraction: MemoryExtraction,
 
@@ -105,11 +106,13 @@ pub struct DaemonConfig {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MemoryExtraction {
-    /// One model call per turn writes the summary, names, topics and importance.
-    #[default]
+    /// One model call per turn writes the summary, names, topics and importance. The turn text
+    /// goes to the configured model provider, so this is opt-in.
     Llm,
-    /// No model: an extractive summary, recurring names, tags borrowed from the nearest tagged
-    /// notes (with the local embedder), and a salience-based importance.
+    /// No model: the owner's own sentences as the summary, recurring names, tags borrowed from
+    /// the nearest tagged notes (with the local embedder), and a salience-based importance.
+    /// Scored by `crates/hq-memory/tests/extraction_eval.rs`.
+    #[default]
     Local,
 }
 
