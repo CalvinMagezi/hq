@@ -103,7 +103,11 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
 
     suspend fun threads(limit: Int = THREAD_PAGE): ThreadList = send(authed("/api/threads?limit=$limit").build()) { body ->
         val o = JSONObject(body)
-        ThreadList(o.getJSONArray("threads").objects().map(ChatThread::from), o.optJSONArray("running").strings().toSet())
+        ThreadList(
+            o.getJSONArray("threads").objects().map(ChatThread::from),
+            o.optJSONArray("running").strings().toSet(),
+            o.optStringOrNull("main_thread_id"),
+        )
     }
 
     /** Oldest first within the page. Pass the oldest id you have as [before] for the page above it. */

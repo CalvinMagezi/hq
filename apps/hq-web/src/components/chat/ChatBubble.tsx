@@ -13,7 +13,8 @@ import { RememberedChip } from './RememberedChip'
 import { madeNotes, relevantSources, type MadeNote, type ReplySource } from '~/lib/replySources'
 import { ThinkingPanel } from './ThinkingPanel'
 import { MessageAttachments } from './AttachmentChips'
-import { t } from '~/strings'
+import { t, type StringKey } from '~/strings'
+import type { RecordedVia } from '~/lib/threadApi'
 import { MarkdownViewer } from '../MarkdownViewer'
 
 const COPIED_FLASH_MS = 1500
@@ -32,6 +33,8 @@ interface DisplayMessage {
   driver?: DriverMeta
   /** The MCP client that asked this question, when it did not come from this chat's composer. */
   viaMcp?: string
+  /** Written on the phone, desktop, Telegram, Discord or the terminal rather than the web app. */
+  recordedVia?: RecordedVia
   /** Asked by voice. */
   spoken?: boolean
   /** Files this reply made, checked by the server. */
@@ -86,6 +89,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
   return (
     <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg`}>
       {isUser && message.viaMcp && <McpLabel caller={message.viaMcp} />}
+      {isUser && !message.viaMcp && message.recordedVia && <ViaLabel via={message.recordedVia} />}
       {isUser && message.spoken && (
         <span className="a-cap a-muted hq-msg-label">
           <Mic className="a-ic xs" aria-hidden="true" /> {t('chat_spoken')}
@@ -163,6 +167,19 @@ function McpLabel({ caller }: { caller: string }) {
       <span>{t('chat_via_mcp', { caller })}</span>
     </div>
   )
+}
+
+const VIA_LINES: Record<RecordedVia, StringKey> = {
+  android: 'chat_recorded_via_android',
+  desktop: 'chat_recorded_via_desktop',
+  telegram: 'chat_recorded_via_telegram',
+  discord: 'chat_recorded_via_discord',
+  cli: 'chat_recorded_via_cli',
+}
+
+/** Where a message in the one chat was written, when that was not this web app. */
+function ViaLabel({ via }: { via: RecordedVia }) {
+  return <div className="a-cap a-muted hq-msg-label">{t(VIA_LINES[via])}</div>
 }
 
 /** Marks a message HQ posted for a watched session rather than in answer to the user. */

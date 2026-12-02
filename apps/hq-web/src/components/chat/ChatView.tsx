@@ -42,6 +42,7 @@ import { useThreadHelperRuns } from '~/store/helperRunsStore'
 import { readAutoOpened, shouldAutoOpen, writeAutoOpened } from '~/lib/workPane'
 import { readPaneMode } from '~/lib/paneMode'
 import { useQuery } from '@tanstack/react-query'
+import { appVia } from '~/lib/appVia'
 import { hasViewer, readHqmd } from '~/lib/hqmd'
 import { extractHtmlDocument } from '~/lib/htmlDashboard'
 
@@ -134,8 +135,11 @@ export function ChatView({ active, threadId }: Props) {
     refreshThreads()
       .then((list) => {
         const current = useThreadStore.getState().activeThreadId
-        // A remembered chat that is gone opens the start screen, not another chat.
-        if (current && !list.some((t) => t.threadId === current)) setActiveThread(null)
+        const main = list.find((t) => t.main)?.threadId ?? null
+        // A remembered chat that is gone opens the main chat (or, on an older HQ, the start screen).
+        if (current && !list.some((t) => t.threadId === current)) setActiveThread(main)
+        // Opening Chat with nothing chosen lands in the main chat; "New chat" (compose) still starts one.
+        else if (!current && !linked && !compose && main) setActiveThread(main)
       })
       .catch((err) => console.warn('ChatView: failed to list threads', err))
       .finally(() => setLoadingThreads(false))
@@ -205,6 +209,8 @@ export function ChatView({ active, threadId }: Props) {
   }
 
   const archiveThread = useCallback(async (id: string) => {
+    // The main chat is never archived (HQ refuses it too): every app writes to it.
+    if (useThreadStore.getState().threads.some((x) => x.threadId === id && x.main)) return
     try {
       await threadApi.archiveThread(id)
       const next = useThreadStore.getState().threads.filter((t) => t.threadId !== id)
@@ -257,7 +263,7 @@ export function ChatView({ active, threadId }: Props) {
     })
     store.startTurn(tid)
     setFollowSignal((n) => n + 1)
-    const sent = send({ type: 'chat', content, thread_id: tid, attachments: files, client_id: clientId, replace_from: replaceFrom })
+    const sent = send({ type: 'chat', content, thread_id: tid, attachments: files, client_id: clientId, replace_from: replaceFrom, via: appVia() })
     // The socket closed after the connected check: the message never left, so undo it instead of waiting on a reply that cannot come.
     if (!sent) rejectSend(tid, clientId, t(sendFailureKey(connState)), false)
   }
@@ -397,7 +403,12 @@ export function ChatView({ active, threadId }: Props) {
   const togglePrivate = () => {
     if (!activeThreadId) return
     const id = activeThreadId
-    const before = threads.find((x) => x.threadId === id)?.private === true
+    const thread = threads.find((x) => x.threadId === id)
+    const before = thread?.private === true
+    if (thread?.main && !before) {
+      toastNotice(t('chat_main_not_private'))
+      return
+    }
     useThreadStore.getState().updateThread(id, { private: !before })
     threadApi.setPrivate(id, !before).catch(() => {
       useThreadStore.getState().updateThread(id, { private: before })

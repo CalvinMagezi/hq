@@ -103,6 +103,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                 stopped: m.stopped,
                 driver: m.driver,
                 viaMcp: m.viaMcp,
+                recordedVia: m.recordedVia,
                 spoken: m.spoken,
                 recalled: m.recalled,
               }}

@@ -224,6 +224,7 @@ async fn start_ask_turn(state: &Arc<WsState>, req: &AskStart<'_>) -> Result<Stri
     let saved = hq_db::chat::StoredMessage {
         message,
         meta: Some(meta),
+        recorded_via: None,
     };
     state.broadcast(
         &json!({"type": "turn_start", "thread_id": req.thread_id, "user_message": saved, "client_id": null, "replace_from": null})
@@ -951,6 +952,7 @@ mod tests {
                 replace_from: Some(ids[0].clone()),
                 source: None,
                 device: None,
+                via: "web",
             },
         )
         .await;

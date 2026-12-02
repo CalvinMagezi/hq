@@ -221,7 +221,8 @@ pub fn open(conn: &Connection, new: &NewAsk<'_>) -> Result<OpenedAsk> {
             Some(t) => (t.thread_id, false),
         },
         ThreadTarget::New { title } => (
-            crate::chat::create_thread(&tx, title, "user", "user")?.thread_id,
+            crate::chat::create_thread(&tx, title, "mcp", crate::chat::MACHINE_THREAD_TYPE)?
+                .thread_id,
             true,
         ),
     };
@@ -411,10 +412,16 @@ mod tests {
         assert!(first.created && first.new_thread);
         assert!(!again.created && !again.new_thread);
         assert_eq!(first.row.ask_id, again.row.ask_id);
-        let threads = db
-            .with_conn(|c| crate::chat::list_threads(c, 50, 0, Some("web")))
+        let threads: i64 = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM chat_threads WHERE thread_type = 'machine'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
             .unwrap();
-        assert_eq!(threads.len(), 1);
+        assert_eq!(threads, 1, "one machine thread, kept out of the chat list");
         let other = open(Some("k2"));
         assert_ne!(other.row.ask_id, first.row.ask_id);
         db.with_conn(|c| fail_all_pending(c, "test")).unwrap();

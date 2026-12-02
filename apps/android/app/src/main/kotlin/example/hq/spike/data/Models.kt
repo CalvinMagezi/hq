@@ -105,7 +105,8 @@ data class NoteBody(
     val writtenBy: String = WRITTEN_BY_YOU, val review: String? = null, val why: String? = null, val tags: List<String> = emptyList(),
 )
 
-data class ThreadList(val threads: List<ChatThread>, val running: Set<String>)
+/** [mainThreadId]: the one chat every app, Telegram and Discord append to; null from an HQ older than that change. */
+data class ThreadList(val threads: List<ChatThread>, val running: Set<String>, val mainThreadId: String? = null)
 
 private fun JSONArray?.toToolSteps(): List<ToolStep> {
     if (this == null) return emptyList()

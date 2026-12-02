@@ -5,6 +5,7 @@ import type { ChatAttachment } from '~/lib/chatUploads'
 import type { DriverMeta } from '~/lib/sessionsApi'
 import { firstUnclaimedStep, type StepCredit } from '~/lib/stepCredits'
 import type { ReplyFile } from '~/lib/replyFiles'
+import type { RecordedVia } from '~/lib/threadApi'
 
 // What survives on the device for instant chat loads: recent threads and their latest messages.
 const SAVED_THREADS = 20
@@ -31,6 +32,8 @@ export interface Thread {
   unreadCount: number
   /** The owner closed this chat off from memory: nothing is brought up in it and nothing is learned from it. */
   private?: boolean
+  /** The one chat every app, Telegram and Discord append to. Listed first, opened by default. */
+  main?: boolean
 }
 
 export interface NextStep {
@@ -73,6 +76,8 @@ export interface ThreadMessage {
   files?: ReplyFile[]
   /** The notes HQ remembered and showed the model for this reply, by number. */
   recalled?: number[]
+  /** Where it was written, when that was not the web app: the phone, desktop, Telegram, Discord or the terminal. */
+  recordedVia?: RecordedVia
 }
 
 /** A reply still streaming in one chat. Every chat has its own, so several run at once. */
@@ -148,12 +153,15 @@ function finishSteps(steps: ToolStep[]): ToolStep[] {
 
 /**
  * Sorts threads with latest meaningful activity first, with deterministic tie-breaking:
+ * 0. the main chat first
  * 1. `updatedAt` descending (latest activity)
  * 2. `createdAt` descending (newest thread)
  * 3. `threadId` descending (stable deterministic tie-break matching backend SQL)
  */
 function sortThreads(threads: Thread[]): Thread[] {
   return [...threads].sort((a, b) => {
+    // The main chat stays on top; the others are the earlier chats, newest first.
+    if (a.main !== b.main) return a.main ? -1 : 1
     if (b.updatedAt !== a.updatedAt) {
       return b.updatedAt - a.updatedAt
     }

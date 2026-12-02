@@ -71,6 +71,9 @@ enum ClientMsg {
         /// The phone's zone and clock, sent by the Android app. Used for this turn only; its
         /// presence is what offers the device tools (calendar). Older apps omit it.
         device: Option<crate::device_actions_api::DeviceInfo>,
+        /// Which app wrote it (`web`, `android`, `desktop`), kept as the message's `recorded_via`.
+        /// Display provenance only: it grants nothing. Older apps omit it and read as `web`.
+        via: Option<String>,
     },
     Stop {
         thread_id: Option<String>,
@@ -194,6 +197,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             replace_from,
             source,
             device,
+            via,
         } => {
             let text = chat_uploads::strip_marker(&content);
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
@@ -209,6 +213,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         replace_from,
                         source: spoken_source(source.as_deref()),
                         device,
+                        via: app_via(via.as_deref()),
                     },
                 )
                 .await;
@@ -315,12 +320,13 @@ fn save_reply_message(
         .take(final_text, stopped)?;
     let saved = db
         .with_conn(|conn| {
-            hq_db::chat::add_message_with_meta(
+            hq_db::chat::add_message_via(
                 conn,
                 thread_id,
                 "assistant",
                 &reply.content,
                 reply.meta.as_ref(),
+                reply.via,
             )
         })
         .inspect_err(|e| tracing::warn!(thread_id, "could not save chat reply: {e}"))
@@ -342,6 +348,17 @@ struct ChatRequest {
     source: Option<&'static str>,
     /// What the phone reported with this message; dropped after the turn starts.
     device: Option<crate::device_actions_api::DeviceInfo>,
+    /// Which app wrote it; see [`app_via`].
+    via: &'static str,
+}
+
+/// The apps that talk to the chat socket. Anything else, or nothing, is the web app.
+fn app_via(raw: Option<&str>) -> &'static str {
+    match raw {
+        Some("android") => "android",
+        Some("desktop") => "desktop",
+        _ => "web",
+    }
 }
 
 /// The one source a chat message may carry: it marks a spoken question in every app (D7).
@@ -412,7 +429,9 @@ async fn handle_chat(state: &Arc<WsState>, req: ChatRequest) {
     let Some(config) = load_config(state, &tid) else {
         return;
     };
-    let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+    let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::recorded_via(Some(
+        req.via,
+    ))));
     record
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -525,7 +544,7 @@ fn open_thread(
     let meta = user_meta(req);
     let saved = db
         .with_conn(|conn| {
-            hq_db::chat::add_message_with_meta(conn, t, "user", &stored, meta.as_ref())
+            hq_db::chat::add_message_via(conn, t, "user", &stored, meta.as_ref(), Some(req.via))
         })
         .ok();
     if let Some(id) = claimed {
@@ -547,13 +566,18 @@ fn open_thread(
             "type": "turn_start",
             "thread_id": t,
             "user_message": saved,
+            "recorded_via": req.via,
             "client_id": req.client_id,
             "replace_from": req.replace_from,
             "source": req.source,
         })
         .to_string(),
     );
-    // Name a new chat after its opening message so parallel chats are tellable apart.
+    // Name a new chat after its opening message so parallel chats are tellable apart. The main
+    // thread keeps its name: it is not about its first message.
+    let is_main = db
+        .with_conn(|conn| hq_db::chat::is_main_thread(conn, t))
+        .unwrap_or(false);
     let mut title = thread_title(&user_clean);
     if title.is_empty() {
         title = metas
@@ -562,6 +586,7 @@ fn open_thread(
             .unwrap_or_default();
     }
     if history.messages.is_empty()
+        && !is_main
         && !title.is_empty()
         && db
             .with_conn(|conn| hq_db::chat::set_thread_title(conn, t, &title))
@@ -1416,6 +1441,7 @@ mod tests {
             replace_from: replace_from.map(Into::into),
             source: None,
             device: None,
+            via: "web",
         }
     }
 
@@ -1450,6 +1476,36 @@ mod tests {
             state.active_chat_turns.read().await.is_empty(),
             "no second reply"
         );
+    }
+
+    #[tokio::test]
+    async fn a_message_to_the_main_thread_keeps_its_app_and_does_not_rename_the_chat() {
+        let state = test_state();
+        let main = state
+            .db
+            .with_conn(hq_db::chat::main_thread)
+            .unwrap()
+            .thread_id;
+        let mut req = request(&main, "Plan the school run", None);
+        req.via = app_via(Some("android"));
+        handle_chat(&state, req).await;
+        let page = state
+            .db
+            .with_conn(|c| hq_db::chat::get_messages_page(c, &main, 10, None))
+            .unwrap();
+        assert_eq!(page[0].recorded_via.as_deref(), Some("android"));
+        let title = state
+            .db
+            .with_conn(|c| hq_db::chat::get_thread(c, &main))
+            .unwrap()
+            .unwrap()
+            .title;
+        assert_eq!(
+            title, "HQ",
+            "the main chat is not named after its first message"
+        );
+        assert_eq!(app_via(Some("smart-fridge")), "web");
+        assert_eq!(app_via(None), "web");
     }
 
     /// A reply that is running: what it wrote so far, and a task that never ends on its own.

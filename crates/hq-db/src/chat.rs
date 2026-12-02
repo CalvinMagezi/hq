@@ -35,6 +35,64 @@ fn default_platform() -> String {
     "web".to_string()
 }
 
+/// The one thread per install that every surface appends to (`docs/plans/one-assistant.md`).
+pub const MAIN_THREAD_TYPE: &str = "main";
+/// A thread a machine opened, such as an MCP client's `hq_ask`: kept for the caller that owns it,
+/// never listed as a chat and left out of default search.
+pub const MACHINE_THREAD_TYPE: &str = "machine";
+/// The places a message can be recorded from. Display provenance only: it grants nothing.
+pub const RECORDED_VIA: &[&str] = &["web", "android", "desktop", "telegram", "discord", "cli"];
+/// The main thread's title until the owner renames it.
+const MAIN_THREAD_TITLE: &str = "HQ";
+
+/// The main thread, made on first use. Safe to race: the unique index on the `main` type keeps a
+/// second insert out, and both callers then read the same row.
+pub fn main_thread(conn: &Connection) -> Result<ChatThread> {
+    if let Some(t) = find_main_thread(conn)? {
+        return Ok(t);
+    }
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT OR IGNORE INTO chat_threads
+            (thread_id, title, thread_type, initiated_by, status, created_at, updated_at)
+         VALUES (?1, ?2, ?3, 'user', 'active', ?4, ?4)",
+        params![
+            Uuid::new_v4().to_string(),
+            MAIN_THREAD_TITLE,
+            MAIN_THREAD_TYPE,
+            now
+        ],
+    )?;
+    find_main_thread(conn)?.ok_or_else(|| anyhow::anyhow!("main thread not found after create"))
+}
+
+/// Whether `thread_id` is the main thread.
+pub fn is_main_thread(conn: &Connection, thread_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM chat_threads WHERE thread_id = ?1 AND thread_type = ?2",
+            params![thread_id, MAIN_THREAD_TYPE],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// The main thread if it exists yet, without making it.
+pub fn find_main_thread(conn: &Connection) -> Result<Option<ChatThread>> {
+    let id = conn
+        .query_row(
+            "SELECT thread_id FROM chat_threads WHERE thread_type = ?1",
+            [MAIN_THREAD_TYPE],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    match id {
+        Some(id) => get_thread(conn, &id),
+        None => Ok(None),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub message_id: String,
@@ -150,7 +208,23 @@ pub fn set_thread_title(conn: &Connection, thread_id: &str, title: &str) -> Resu
 }
 
 /// Marks a chat Private, or lets HQ remember in it again. False when there is no such chat.
+/// The main thread can never be Private: it is the one every surface writes to, so closing it would
+/// hide the owner's own chat behind the lock. Private chats stay separate threads.
 pub fn set_thread_private(conn: &Connection, thread_id: &str, private: bool) -> Result<bool> {
+    if private {
+        let kind: Option<String> = conn
+            .query_row(
+                "SELECT thread_type FROM chat_threads WHERE thread_id = ?1",
+                [thread_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if kind.as_deref() == Some(MAIN_THREAD_TYPE) {
+            anyhow::bail!(
+                "the main chat cannot be made Private; start a Private chat for this instead"
+            );
+        }
+    }
     Ok(conn.execute(
         "UPDATE chat_threads SET private = ?2 WHERE thread_id = ?1",
         params![thread_id, private],
@@ -179,7 +253,7 @@ pub fn list_threads(
                 created_at, updated_at, last_message_preview, unread_count, note_path,
                 platform, external_id, private
            FROM chat_threads
-          WHERE status = 'active'";
+          WHERE status = 'active' AND thread_type <> 'machine'";
 
     let map_row = |row: &rusqlite::Row| -> rusqlite::Result<ChatThread> {
         Ok(ChatThread {
@@ -229,6 +303,11 @@ pub struct StoredMessage {
     pub message: ChatMessage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub meta: Option<serde_json::Value>,
+    /// Where the message was written or delivered (`web`, `android`, `desktop`, `telegram`,
+    /// `discord`, `cli`). `None` for messages from before migration 167: read those as their
+    /// thread's platform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded_via: Option<String>,
 }
 
 const PREVIEW_CHARS: usize = 120;
@@ -250,15 +329,30 @@ pub fn add_message_with_meta(
     content: &str,
     meta: Option<&serde_json::Value>,
 ) -> Result<ChatMessage> {
+    add_message_via(conn, thread_id, role, content, meta, None)
+}
+
+/// `add_message_with_meta` that also records where the message came from. `via` is set by the
+/// server from the connection or relay, never by the model; anything outside [`RECORDED_VIA`] is
+/// stored as `None`.
+pub fn add_message_via(
+    conn: &Connection,
+    thread_id: &str,
+    role: &str,
+    content: &str,
+    meta: Option<&serde_json::Value>,
+    via: Option<&str>,
+) -> Result<ChatMessage> {
+    let via = via.filter(|v| RECORDED_VIA.contains(v));
     let message_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let preview: String = content.chars().take(PREVIEW_CHARS).collect();
     let meta_text = meta.map(serde_json::Value::to_string);
 
     conn.execute(
-        "INSERT INTO chat_messages (message_id, thread_id, role, content, created_at, meta)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![message_id, thread_id, role, content, now, meta_text],
+        "INSERT INTO chat_messages (message_id, thread_id, role, content, created_at, meta, recorded_via)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![message_id, thread_id, role, content, now, meta_text, via],
     )?;
 
     conn.execute(
@@ -321,27 +415,15 @@ pub fn get_messages_page(
     };
     let (created, rowid) = cursor.unzip();
     let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at, meta FROM (
-            SELECT rowid AS rid, message_id, thread_id, role, content, created_at, meta
+        "SELECT message_id, thread_id, role, content, created_at, meta, recorded_via FROM (
+            SELECT rowid AS rid, message_id, thread_id, role, content, created_at, meta, recorded_via
               FROM chat_messages
              WHERE thread_id = ?1 AND (?2 IS NULL OR (created_at, rowid) < (?2, ?3))
              ORDER BY created_at DESC, rowid DESC
              LIMIT ?4
          ) ORDER BY created_at ASC, rid ASC",
     )?;
-    let rows = stmt.query_map(params![thread_id, created, rowid, limit], |row| {
-        let meta: Option<String> = row.get(5)?;
-        Ok(StoredMessage {
-            message: ChatMessage {
-                message_id: row.get(0)?,
-                thread_id: row.get(1)?,
-                role: row.get(2)?,
-                content: row.get(3)?,
-                created_at: row.get(4)?,
-            },
-            meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
-        })
-    })?;
+    let rows = stmt.query_map(params![thread_id, created, rowid, limit], stored_row)?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
 }
@@ -359,7 +441,7 @@ pub fn get_messages_after(
         return Ok(Vec::new());
     };
     let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at, meta
+        "SELECT message_id, thread_id, role, content, created_at, meta, recorded_via
            FROM chat_messages
           WHERE thread_id = ?1 AND (created_at, rowid) > (?2, ?3)
           ORDER BY created_at ASC, rowid ASC
@@ -395,7 +477,7 @@ pub fn messages_around(
     };
     let (before, after) = (before.max(0), after.max(0));
     let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at, meta
+        "SELECT message_id, thread_id, role, content, created_at, meta, recorded_via
            FROM chat_messages
           WHERE thread_id = ?1 AND (created_at, rowid) < (?2, ?3)
           ORDER BY created_at DESC, rowid DESC
@@ -410,7 +492,7 @@ pub fn messages_around(
     older.reverse();
 
     let target = conn.query_row(
-        "SELECT message_id, thread_id, role, content, created_at, meta
+        "SELECT message_id, thread_id, role, content, created_at, meta, recorded_via
            FROM chat_messages WHERE thread_id = ?1 AND message_id = ?2",
         params![thread_id, message_id],
         stored_row,
@@ -440,6 +522,7 @@ fn stored_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<StoredMessage> {
             created_at: row.get(4)?,
         },
         meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
+        recorded_via: row.get(6)?,
     })
 }
 
@@ -557,11 +640,12 @@ pub fn unarchive_thread(conn: &Connection, thread_id: &str, window_secs: i64) ->
     Ok(n > 0)
 }
 
+/// Archives a chat. The main thread is never archived: every surface writes to it.
 pub fn archive_thread(conn: &Connection, thread_id: &str) -> Result<()> {
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "UPDATE chat_threads SET status = 'archived', updated_at = ?1
-          WHERE thread_id = ?2",
+          WHERE thread_id = ?2 AND thread_type <> 'main'",
         params![now, thread_id],
     )?;
     Ok(())
@@ -959,3 +1043,7 @@ mod tests {
         assert!(get_messages_after(&conn, &t, "nope", 5).unwrap().is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "chat/main_thread_tests.rs"]
+mod main_thread_tests;
