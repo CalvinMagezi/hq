@@ -53,10 +53,10 @@ object SearchWords {
     }
 
     fun countOf(ui: SearchUi, scope: SearchScope) = when (scope) {
-        SearchScope.All -> ui.notes.size + ui.tasks.size + ui.chats.size + ui.helpers.size
+        SearchScope.All -> ui.notes.size + ui.tasks.size + ui.chats.size + ui.messages.size + ui.helpers.size
         SearchScope.Notes -> ui.notes.size
         SearchScope.Tasks -> ui.tasks.size
-        SearchScope.Chats -> ui.chats.size
+        SearchScope.Chats -> ui.chats.size + ui.messages.size
         SearchScope.Helpers -> ui.helpers.size
     }
 
@@ -68,7 +68,7 @@ object SearchWords {
             SearchScope.All -> countOf(ui, SearchScope.All) == 0 && !failed
             SearchScope.Notes -> ui.notes.isEmpty() && !failed
             SearchScope.Tasks -> ui.tasks.isEmpty()
-            SearchScope.Chats -> ui.chats.isEmpty() && !failed
+            SearchScope.Chats -> ui.chats.isEmpty() && ui.messages.isEmpty() && !failed
             SearchScope.Helpers -> ui.helpers.isEmpty()
         }
     }
@@ -90,6 +90,36 @@ object SearchWords {
 
     /** "Projects" or "Projects / Agent-HQ": the folder as the owner reads it. */
     fun trail(folder: String): String = folder.split('/').filter { it.isNotBlank() }.joinToString(" / ")
+
+    /** Who said it, when and where it was written, one line under a message found by its text; the folded and earlier-chat marks follow. */
+    fun messageLine(w: Words, hit: example.hq.spike.data.MessageHit, now: java.time.Instant = java.time.Instant.now()): String {
+        val who = w.s(if (hit.role == "user") R.string.search_msg_you else R.string.search_msg_hq)
+        val via = when (hit.recordedVia) {
+            "android" -> w.s(R.string.search_via_android)
+            "web" -> w.s(R.string.search_via_web)
+            "telegram" -> w.s(R.string.search_via_telegram)
+            "discord" -> w.s(R.string.search_via_discord)
+            else -> null
+        }
+        return listOfNotNull(
+            who, whenWords(w, hit.createdAt, now), via,
+            w.s(R.string.search_msg_folded).takeIf { hit.folded },
+            w.s(R.string.search_msg_earlier, hit.threadTitle).takeIf { !hit.inMain && hit.threadTitle.isNotBlank() },
+        ).joinToString(" · ")
+    }
+
+    /** The time of day for today, "Tue 3 Nov" for this year, and the year too for an earlier one: one long chat spans years. */
+    fun whenWords(w: Words, createdAt: String, now: java.time.Instant): String? {
+        val at = example.hq.spike.data.Instants.parse(createdAt) ?: return null
+        val zone = java.time.ZoneId.systemDefault()
+        if (!needsYear(at, now, zone)) return w.clockOrDay(at, now, zone)
+        val locale = java.util.Locale.getDefault()
+        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, "EEEdMMMyyyy")
+        return at.atZone(zone).format(java.time.format.DateTimeFormatter.ofPattern(pattern, locale))
+    }
+
+    /** True when [at] is not in the same calendar year as [now]. */
+    fun needsYear(at: java.time.Instant, now: java.time.Instant, zone: java.time.ZoneId): Boolean = at.atZone(zone).year != now.atZone(zone).year
 
     fun savedLine(w: Words, ui: SearchUi): String? {
         val at = ui.savedAtMs ?: return null
