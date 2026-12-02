@@ -18,6 +18,7 @@ import example.hq.spike.NoticeWords
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqClient
+import example.hq.spike.data.messageWindow
 import example.hq.spike.R
 import org.json.JSONException
 import org.json.JSONObject
@@ -98,6 +99,10 @@ class ChatActions(
     val onEditResend: (String) -> Unit = {},
     val onCancelEdit: () -> Unit = {},
     val onLoadOlder: () -> Unit = {},
+    /** The bottom of an old place was reached: the next stretch is added. */
+    val onLoadNewer: () -> Unit = {},
+    /** Back to the newest messages after a search result opened an old place. */
+    val onToLatest: () -> Unit = {},
     val onSlash: (String) -> Unit = {},
     val onNoteMenu: (Boolean) -> Unit = {},
     val onTogglePin: () -> Unit = {},
@@ -145,6 +150,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val composer = ComposerController(app, client, _state, viewModelScope)
     private val exporter = NoteExporter(app, client, viewModelScope)
     private var loadingOlder = false
+    private var loadingNewer = false
+    private var focusCount = 0
     private class LastQuestion(val threadId: String?, val text: String, val files: List<Attachment>, val contexts: List<ContextRef>)
     private var lastQuestion: LastQuestion? = null
     private val sentReplace = mutableMapOf<String, String>()
@@ -176,7 +183,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onRegenerate = ::regenerate, onEditResend = ::editResend, onCancelEdit = { _state.update { s -> s.copy(editing = null, draft = "", files = s.files.filter { it.uri.isNotEmpty() }) } },
         onNoteMenu = { open -> _state.update { it.copy(noteMenu = open) } }, onTogglePin = ::togglePin,
         onExport = { _state.value.note?.let { n -> _state.update { it.copy(noteMenu = false) }; exporter.choose(n.path, n.title, n.body) } }, onExportFormat = exporter::start, onExportClose = exporter::close, onExportAgain = exporter::again,
-        onLoadOlder = ::loadOlder, onOffer = ::answerOffer, onScheduleOffer = ::scheduleOffer, onFewer = { id -> tellHq(id, "fewer", R.string.chat_pill_fewer_done) }, onNever = { id -> tellHq(id, "never", R.string.chat_pill_never_done) },
+        onLoadOlder = ::loadOlder, onLoadNewer = ::loadNewer, onToLatest = { viewModelScope.launch { toLatest() } }, onOffer = ::answerOffer, onScheduleOffer = ::scheduleOffer, onFewer = { id -> tellHq(id, "fewer", R.string.chat_pill_fewer_done) }, onNever = { id -> tellHq(id, "never", R.string.chat_pill_never_done) },
         onPinChat = ::pinChat,
         onOpenSessions = ::openSessions, onCloseSessions = ::closeSessions, onSessionDrive = ::setSessionDrive, onStopWatching = ::stopWatching,
         onSlash = { name -> setDraft(if (name == "/topic") "/topic " else name) },
@@ -216,7 +223,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun handle(event: ChatEvent) {
-        _state.update { ChatReducer.apply(it, event, pending) }
+        // Opened part way back from a search result: live frames would land in the middle of old messages, so they wait for the latest.
+        if (!heldWhileAway(event)) _state.update { ChatReducer.apply(it, event, pending) }
         if (CalendarAsk.isCalendarEvent(event)) maybeOfferCalendar()
         when (event) {
             // A message that waited on the phone stays in the outbox, which keeps HQ's reason or sends it after the reply.
@@ -245,6 +253,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.SessionsChanged -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { refreshSessions(id) } }
             else -> {}
         }
+    }
+
+    /** True for a frame of the reply being written in the open chat while it is showing an old place. */
+    private fun heldWhileAway(event: ChatEvent): Boolean {
+        val s = _state.value
+        if (!s.hasNewer) return false
+        val thread = when (event) {
+            is ChatEvent.TurnStart -> event.threadId
+            is ChatEvent.Text -> event.threadId
+            is ChatEvent.Reasoning -> event.threadId
+            is ChatEvent.ToolStarted -> event.threadId
+            is ChatEvent.ToolProgress -> event.threadId
+            is ChatEvent.ToolFinished -> event.threadId
+            is ChatEvent.TurnEnd -> event.threadId
+            is ChatEvent.Failed -> event.threadId
+            else -> return false
+        }
+        return thread == s.threadId
     }
 
     /** After a reconnect: a reply we think is still running may have finished while the socket was down. */
@@ -282,6 +308,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val sendFiles = files ?: s.files.mapNotNull { it.uploaded }
         val sendContexts = contexts ?: s.contexts
         if (text.isBlank() && sendFiles.isEmpty()) return
+        // Viewing an old place: go to the latest first, so the reply never lands out of sight.
+        if (s.hasNewer && replaceFrom == null) {
+            viewModelScope.launch { if (toLatest()) submit(text, null, files, contexts) }
+            return
+        }
         val clientId = "local-${UUID.randomUUID()}"
         // An edit, a retry or a regenerate keeps the replaced message's marks on the server; a new message takes the composer's.
         val marks = if (replaceFrom != null) SendMarks() else SendMarks(s.replyingTo.takeIf { fromComposer }, s.offRecord)
@@ -306,6 +337,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 failed = false,
                 editing = null,
                 offerResult = null,
+                hasNewer = false,
+                focus = null,
                 scrollToBottom = it.scrollToBottom + 1,
                 composerSent = if (fromComposer) it.composerSent + 1 else it.composerSent,
             )
@@ -466,6 +499,79 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Opens a chat at one message, for a search result: the stretch around it is shown, the list scrolls to it, and the way back to the
+     * latest stays one tap away. The main chat stays the main chat; a result in an earlier chat opens there, with the bar back to main.
+     */
+    fun openAt(threadId: String, messageId: String) {
+        viewModelScope.launch {
+            val w = try { client.messageWindow(threadId, messageId, WINDOW_SPAN, WINDOW_SPAN) } catch (e: HqUnavailable) {
+                // A 423 shows the lock screen on its own (the client does it); a message that was rewound away is gone.
+                val line = if (e.status == HTTP_NOT_FOUND) R.string.chat_result_gone else R.string.chat_result_failed
+                if (e.status != HTTP_LOCKED) _state.update { it.copy(notice = Notice(getApplication<Application>().getString(line))) }
+                return@launch
+            }
+            val row = _state.value.chats.firstOrNull { it.id == threadId }
+            val shown = OfferFlow.strip(w.messages.map(::toUi), _state.value.answeredOffers)
+            sessionsPoll?.cancel()
+            _state.update {
+                it.copy(
+                    threadId = threadId, earlier = mainThreadId != null && threadId != mainThreadId, title = row?.title ?: it.title,
+                    messages = shown, hasOlder = w.hasOlder, hasNewer = w.hasNewer, focus = Focus(messageId, ++focusCount),
+                    live = null, failed = false, chatsOpen = false, draft = drafts.getString(draftKey(threadId), "").orEmpty(), contexts = emptyList(), files = emptyList(),
+                    editing = null, replyingTo = null, offRecord = false, pressed = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(),
+                )
+            }
+            mergeQueued()
+            launch { refreshSessions(threadId) }
+        }
+    }
+
+    /** The newest loaded message was reached in an old place: the next stretch below it is added, and at the end the chat is live again. */
+    private fun loadNewer() {
+        val s = _state.value
+        val tid = s.threadId ?: return
+        if (!s.hasNewer || loadingNewer) return
+        val last = s.messages.lastOrNull { !it.id.startsWith("local-") } ?: return
+        loadingNewer = true
+        viewModelScope.launch {
+            try {
+                val w = client.messageWindow(tid, last.id, before = 0, after = HqClient.MESSAGE_PAGE)
+                val newer = w.messages.filter { it.id != last.id }.map(::toUi)
+                var reachedLatest = false
+                _state.update {
+                    if (it.threadId != tid || !it.hasNewer) it
+                    else {
+                        reachedLatest = !w.hasNewer
+                        it.copy(messages = it.messages + newer, hasNewer = w.hasNewer)
+                    }
+                }
+                // Replies that finished while frames were held are read now.
+                if (reachedLatest) reconcile()
+            } catch (e: HqUnavailable) {
+                // The next time the bottom is reached it tries again.
+            } finally {
+                loadingNewer = false
+            }
+        }
+    }
+
+    /** Back to the newest messages of the open chat. False when HQ did not answer, and nothing changed. */
+    private suspend fun toLatest(): Boolean {
+        val id = _state.value.threadId ?: return false
+        val page = try { client.messages(id) } catch (e: HqUnavailable) {
+            _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_result_failed))) }
+            return false
+        }
+        val shown = OfferFlow.strip(page.sortedBy { it.createdAt }.map(::toUi), _state.value.answeredOffers)
+        _state.update {
+            if (it.threadId != id) it
+            else it.copy(messages = shown, hasOlder = page.size >= HqClient.MESSAGE_PAGE, hasNewer = false, focus = null, scrollToBottom = it.scrollToBottom + 1)
+        }
+        mergeQueued()
+        return true
+    }
+
     private fun stop() {
         val id = _state.value.threadId ?: return
         if (services.connection.stop(id)) _state.update { it.copy(notice = Notice("Stopped. What I had so far is kept.")) }
@@ -495,7 +601,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
             it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false, chatsOpen = false,
-                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi())
+                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi())
         }
         sessionsPoll?.cancel()
         mergeQueued()
@@ -544,7 +650,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             sentContexts.remove(cid); sentFiles.remove(cid); sentReplace.remove(cid)
         }
         _state.update {
-            if (it.threadId != id) return@update it
+            // An old place opened from a search result is not the newest page; the way back to the latest reads that.
+            if (it.threadId != id || it.hasNewer) return@update it
             // Sends the server has not acknowledged yet stay at the end.
             val unsaved = MessageSendState.unsavedLocals(it.messages, shown)
             val full = page.size >= HqClient.MESSAGE_PAGE
@@ -992,6 +1099,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         const val RESULT_MS = 6_000L
         const val ARCHIVE_UNDO_MS = 8_000L
         const val HTTP_NOT_FOUND = 404
+        const val HTTP_LOCKED = 423
+        /** Neighbours shown on each side of a search result. */
+        const val WINDOW_SPAN = 20
         const val HTTP_CONFLICT = 409
         const val SESSIONS_POLL_MS = 5_000L
         const val NEW_CHAT_KEY = "new"

@@ -104,6 +104,7 @@ fun NotesOverlays(ui: NotesUi, actions: NotesActions, onAskHq: (List<Pair<String
                 is NotesRoute.Write -> ui.write?.let { WritePage(it, ui.folders, actions) }
                 is NotesRoute.Trash -> TrashPage(ui, actions)
                 is NotesRoute.Health -> HealthPage(ui, actions)
+                is NotesRoute.Starred -> StarredPage(ui, actions)
             }
         }
     }
@@ -579,6 +580,43 @@ private fun LeaveDialog(name: String, actions: NotesActions) {
 }
 
 /** What the notes check found, one thing to a row: the link or the notes, where, and a Fix or Open button. */
+/** The messages starred in the chat, newest first. A tap shows the whole message; a note it links to opens in the reader. */
+@Composable
+private fun StarredPage(ui: NotesUi, actions: NotesActions) {
+    val view = ui.starred
+    val copied = stringResource(R.string.chat_copied)
+    val handlers = remember(actions, copied) { BlockActions(onOpenNote = actions.onOpenNote, onCopied = { actions.onNotice(copied) }) }
+    Column(Modifier.fillMaxSize()) {
+        TopBar(stringResource(R.string.vault_chat_starred), null, actions.onBack)
+        when {
+            !view.loaded -> Text(stringResource(R.string.vault_starred_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
+            view.failed -> Text(stringResource(R.string.vault_starred_failed), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
+            view.items.isEmpty() -> Text(stringResource(R.string.vault_starred_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
+            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
+                items(view.items, key = { it.messageId }) { item ->
+                    val whole = view.open[item.messageId]
+                    val who = stringResource(if (item.byYou) R.string.shelf_saved_you else R.string.shelf_saved_hq)
+                    val age = NoteTime.short(item.createdAt).let { if (it == "now") "just now" else if (it.isEmpty()) "" else "$it ago" }
+                    Column(
+                        Modifier.fillMaxWidth().drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }.padding(horizontal = 16.dp),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { actions.onToggleStarred(item.messageId) }.padding(vertical = 12.dp),
+                        ) {
+                            Text(listOf(who, age).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.Caption, color = Mts.InkMuted)
+                            if (whole == null) Text(item.preview, style = HqType.Body, color = Mts.Ink, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                        }
+                        if (whole != null) {
+                            val text = remember(whole) { example.hq.spike.ui.chat.blocks.Attachments.split(whole).first }
+                            example.hq.spike.ui.chat.blocks.ReplyBody(text, handlers, Modifier.padding(bottom = 12.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HealthPage(ui: NotesUi, actions: NotesActions) {
     val health = ui.health

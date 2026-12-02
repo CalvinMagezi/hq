@@ -43,6 +43,8 @@ import example.hq.spike.data.vaultHealth
 import example.hq.spike.data.markNoteSeen
 import example.hq.spike.data.keepNote
 import example.hq.spike.data.pinnedNotes
+import example.hq.spike.data.savedMessages
+import example.hq.spike.data.messageText
 import example.hq.spike.data.folders
 import example.hq.spike.data.folderListing
 import example.hq.spike.data.createNote
@@ -105,6 +107,10 @@ class NotesActions(
     val onHoldReload: (Boolean) -> Unit = {},
     /** Opens the page that lists what the notes check found. */
     val onOpenHealth: () -> Unit = {},
+    /** Opens the page listing the messages starred in the chat. */
+    val onOpenStarred: () -> Unit = {},
+    /** Shows or hides the whole text of one starred message (by message id). */
+    val onToggleStarred: (String) -> Unit = {},
     /** Fixes these (by the ids the check named), or every certain fix when the list is empty. */
     val onHealthFix: (List<String>) -> Unit = {},
     /** Puts back the notes of one repair run. */
@@ -148,6 +154,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         onScrolled = scrolls::save, scrollOf = scrolls::restore,
         onReload = { (_state.value.top as? NotesRoute.Reader)?.let { loadReader(it.path) } },
         onHoldReload = ::holdReload,
+        onOpenStarred = ::openStarred, onToggleStarred = ::toggleStarred,
         onOpenHealth = { push(NotesRoute.Health) }, onHealthFix = ::fixHealth, onHealthUndo = ::undoHealth,
         onHealthSetAside = ::setAsideHealth, onHealthCountAgain = ::countHealthAgain,
     )
@@ -236,11 +243,15 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val folders = async { guard { client.folders() } }
             val trash = async { guard { client.trash().first.size } }
             val health = async { guard { client.vaultHealth() } }
+            val matters = async { openMatters() }
+            val saved = async { guard { client.savedMessages() } }
             val sig = signals.await()
             val pin = pinned.await()
             val fol = folders.await()
             val tr = trash.await()
             val checked = VaultHealthParse.from(health.await())
+            val mattersNow = matters.await()
+            val savedNow = saved.await()
             slowJob?.cancel()
             // Worked out here, not inside the update below: an update can run twice and must give the same answer.
             val fresh = sig?.let { freshAfter(it) } ?: false
@@ -248,8 +259,58 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 if (sig == null && pin == null && fol == null) it.copy(loaded = true, slow = false, offline = VaultRules.isOffline(status), error = !VaultRules.isOffline(status))
                 else {
                     val base = if (sig != null) VaultReducer.signals(it, sig.recent, sig.hasNew, VaultRules.dotCleared(visible, fresh, it.dotCleared)) else it
-                    base.copy(loaded = true, slow = false, offline = false, error = false, pinned = pin ?: it.pinned, folders = fol ?: it.folders, trashCount = tr ?: it.trashCount, health = checked ?: it.health)
+                    base.copy(loaded = true, slow = false, offline = false, error = false, pinned = pin ?: it.pinned, folders = fol ?: it.folders, trashCount = tr ?: it.trashCount, health = checked ?: it.health,
+                        matters = if (mattersNow is Matters.Unknown) it.matters else (mattersNow as? Matters.Count)?.n,
+                        starred = if (savedNow == null) it.starred else it.starred.copy(items = savedNow, loaded = true, failed = false))
                 }
+            }
+        }
+    }
+
+    /** What reading the open matters note found. */
+    private sealed interface Matters {
+        data class Count(val n: Int) : Matters
+        data object None : Matters
+        data object Unknown : Matters
+    }
+
+    private suspend fun openMatters(): Matters = try {
+        Matters.Count(VaultRules.openMatters(client.note(VaultRules.MATTERS_PATH).content))
+    } catch (e: NoteNotFound) {
+        Matters.None
+    } catch (e: HqUnavailable) {
+        Matters.Unknown
+    }
+
+    private fun openStarred() {
+        push(NotesRoute.Starred)
+        viewModelScope.launch {
+            val items = try { client.savedMessages() } catch (e: HqUnavailable) { null }
+            _state.update { s ->
+                if (items == null) s.copy(starred = s.starred.copy(loaded = true, failed = s.starred.items.isEmpty()))
+                else s.copy(starred = s.starred.copy(loaded = true, failed = false, items = items))
+            }
+        }
+    }
+
+    /** Shows the whole message under its row, or folds it away again. The list holds only the start of each. */
+    private fun toggleStarred(messageId: String) {
+        val view = _state.value.starred
+        if (messageId in view.open) {
+            _state.update { it.copy(starred = it.starred.copy(open = it.starred.open - messageId)) }
+            return
+        }
+        val item = view.items.firstOrNull { it.messageId == messageId } ?: return
+        if (messageId in view.busy) return
+        val app = getApplication<Application>()
+        _state.update { it.copy(starred = it.starred.copy(busy = it.starred.busy + messageId)) }
+        viewModelScope.launch {
+            try {
+                // Gone (a rewound chat) leaves the start the list already has.
+                val text = client.messageText(item.threadId, item.messageId) ?: item.preview
+                _state.update { it.copy(starred = it.starred.copy(open = it.starred.open + (messageId to text), busy = it.starred.busy - messageId)) }
+            } catch (e: HqUnavailable) {
+                _state.update { it.copy(starred = it.starred.copy(busy = it.starred.busy - messageId), notice = Notice(app.getString(R.string.vault_starred_open_failed))) }
             }
         }
     }

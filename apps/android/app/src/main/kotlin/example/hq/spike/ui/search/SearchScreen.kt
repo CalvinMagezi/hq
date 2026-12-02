@@ -80,6 +80,8 @@ class SearchGoes(
     val onHelper: (HelperCard) -> Unit,
     val onAsk: (List<SearchHit>) -> Unit,
     val onStartHq: () -> Unit,
+    /** A message found by what it says: the chat opens at that message. */
+    val onMessage: (example.hq.spike.data.MessageHit) -> Unit = {},
 )
 
 
@@ -244,9 +246,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(ui: SearchUi,
         item(key = "h-tasks") { GroupHeader(SearchScope.Tasks, ui.tasks.size, ui.tasks.size > cap) { actions.onScope(SearchScope.Tasks) } }
         items(ui.tasks.take(cap).size, key = { "t-${ui.tasks[it].id}" }) { i -> TaskHitRow(ui.tasks[i]) { pick { goes.onTask(ui.tasks[i]) } } }
     }
-    if ((all || ui.scope == SearchScope.Chats) && ui.chats.isNotEmpty()) {
-        item(key = "h-chats") { GroupHeader(SearchScope.Chats, ui.chats.size, ui.chats.size > cap) { actions.onScope(SearchScope.Chats) } }
-        items(ui.chats.take(cap).size, key = { "c-${ui.chats[it].id}" }) { i -> ChatHitRow(ui.chats[i]) { pick { goes.onChat(ui.chats[i]) } } }
+    if ((all || ui.scope == SearchScope.Chats) && (ui.chats.isNotEmpty() || ui.messages.isNotEmpty())) {
+        val total = ui.messages.size + ui.chats.size
+        item(key = "h-chats") { GroupHeader(SearchScope.Chats, total, total > cap) { actions.onScope(SearchScope.Chats) } }
+        if (ui.messagesPartial && ui.messages.isNotEmpty()) item(key = "partial") { Text(stringResource(R.string.search_messages_partial), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
+        // What was said first, then chats whose name matches (the earlier ones; the main chat has no name worth searching).
+        val said = ui.messages.take(cap)
+        items(said.size, key = { "m-${said[it].messageId}" }) { i -> MessageHitRow(said[i]) { pick { goes.onMessage(said[i]) } } }
+        val titled = ui.chats.take((cap - said.size).coerceAtLeast(0))
+        items(titled.size, key = { "c-${titled[it].id}" }) { i -> ChatHitRow(titled[i]) { pick { goes.onChat(titled[i]) } } }
     }
     if ((all || ui.scope == SearchScope.Helpers) && ui.helpers.isNotEmpty()) {
         item(key = "h-helpers") { GroupHeader(SearchScope.Helpers, ui.helpers.size, ui.helpers.size > cap) { actions.onScope(SearchScope.Helpers) } }
@@ -349,6 +357,21 @@ private fun ChatHitRow(chat: ChatRow, onClick: () -> Unit) {
         Text(chat.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (chat.subtitle.isNotBlank()) Text(chat.subtitle, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** One message found by what it says: the words that matched in bold, then who said it, when, and where it was written. */
+@Composable
+private fun MessageHitRow(hit: example.hq.spike.data.MessageHit, onClick: () -> Unit) {
+    val w = rememberWords()
+    Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).rowLine().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(snippetText(hit.snippet), style = HqType.Body, color = Mts.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(SearchWords.messageLine(w, hit), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+/** HQ's marked snippet: the matched words in bold, the rest plain. */
+internal fun snippetText(parts: List<example.hq.spike.data.SnippetPart>): AnnotatedString = buildAnnotatedString {
+    parts.forEach { p -> if (p.matched) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(p.text) } else append(p.text) }
 }
 
 @Composable

@@ -61,10 +61,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val POLL_MS = 20_000L
+private const val REASON_MAX = 160
 
 private sealed interface RemindersRead {
     data object Loading : RemindersRead
-    data object Offline : RemindersRead
+    /** HQ did not answer ([failure] null), or answered with an error. */
+    data class Offline(val failure: RouteFailure? = null) : RemindersRead
     data class Got(val list: ReminderList) : RemindersRead
 }
 
@@ -111,7 +113,7 @@ internal fun RemindersPage() {
     var reload by remember { mutableStateOf(0) }
     LaunchedEffect(finished, reload) {
         while (true) {
-            read = try { RemindersRead.Got(client.reminders(done = finished)) } catch (e: HqUnavailable) { RemindersRead.Offline }
+            read = try { RemindersRead.Got(client.reminders(done = finished)) } catch (e: HqUnavailable) { RemindersRead.Offline(if (e.status > 0) RouteFailure(e.status, e.serverMessage) else null) }
             delay(POLL_MS)
         }
     }
@@ -143,7 +145,17 @@ internal fun RemindersPage() {
         failure?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         when (val r = read) {
             RemindersRead.Loading -> Text(stringResource(R.string.reminders_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
-            RemindersRead.Offline -> Text(stringResource(R.string.reminders_hq_offline), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
+            is RemindersRead.Offline -> {
+                val f = r.failure
+                val said = f?.said?.take(REASON_MAX)
+                val line = when {
+                    f == null -> stringResource(R.string.reminders_hq_offline)
+                    said.isNullOrBlank() -> stringResource(R.string.reminders_load_failed)
+                    else -> stringResource(R.string.reminders_load_failed_said, f.status, said)
+                }
+                Text(line, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
+                TryAgain { read = RemindersRead.Loading; reload++ }
+            }
             is RemindersRead.Got -> {
                 val saved = r.list.timeZone
                 Text(

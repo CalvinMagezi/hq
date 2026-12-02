@@ -1,0 +1,1 @@
+**Builds start and finish more reliably.** A watchdog now starts a Release when a push to main did not (GitHub dropped four in a row on 2026-12-02), the Android and web build steps retry dropped Maven and npm downloads, and `docs/RELEASING.md` says how to run a Release by hand and what to check when one stalls.

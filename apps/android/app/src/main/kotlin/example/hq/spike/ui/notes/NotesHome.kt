@@ -80,6 +80,7 @@ private fun NotesList(ui: NotesUi, actions: NotesActions) {
         example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Notes, list)
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
             item { val open = example.hq.spike.ui.shell.LocalOpenSearch.current; SearchPill { open(example.hq.spike.ui.search.SearchStart(example.hq.spike.ui.search.SearchScope.Notes)) } }
+            item { FromChat(ui, actions) }
             item { StateLine(ui, actions) }
             item { VaultHealthCard(ui, actions) }
             val chips = VaultRules.chips(ui.topFolders, ui.trashCount)
@@ -99,6 +100,31 @@ private fun NotesList(ui: NotesUi, actions: NotesActions) {
             }
         }
         NewNoteButton(stringResource(R.string.vault_new), Modifier.align(Alignment.BottomEnd).padding(16.dp), onLongClick = { actions.onNew(INBOX) }) { actions.onNewSheet(true) }
+    }
+}
+
+/** What the chat holds that belongs with the notes: what is still open, and the messages starred. A row is drawn only when it has something to open. */
+@Composable
+private fun FromChat(ui: NotesUi, actions: NotesActions) {
+    val matters = ui.matters
+    val starred = ui.starred.items.size
+    if (matters == null && starred == 0) return
+    Column(Modifier.padding(top = 8.dp)) {
+        if (matters != null) ChatRow(HqIcons.Tasks, stringResource(R.string.vault_chat_matters), example.hq.spike.ui.shell.Counts.badge(matters)) { actions.onOpenNote(VaultRules.MATTERS_PATH) }
+        if (starred > 0) ChatRow(HqIcons.Star, stringResource(R.string.vault_chat_starred), example.hq.spike.ui.shell.Counts.badge(starred), actions.onOpenStarred)
+    }
+}
+
+@Composable
+private fun ChatRow(icon: ImageVector, label: String, count: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick)
+            .drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }.padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = Mts.Ink)
+        Text(label, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(count, style = HqType.BodySm, color = Mts.InkMuted)
     }
 }
 
