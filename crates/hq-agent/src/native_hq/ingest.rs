@@ -131,6 +131,12 @@ impl TurnSource {
     }
 }
 
+/// The gate that asks a decision model whether a turn is worth a note: none when extraction is
+/// local, because `memory_extraction: local` means no model sees the owner's words.
+fn turn_decisions(local: bool) -> Option<Arc<hq_llm::decision::Decisions>> {
+    if local { None } else { hq_llm::decision::get() }
+}
+
 /// Wire memory extraction: after each completed prompt, the user message and
 /// final reply go (fire-and-forget, so it never delays a reply) through the
 /// turn gate and one `MemoryIngester` call. `source` says which interface and
@@ -195,8 +201,9 @@ pub fn wire_post_turn_ingestion(
         let (db, vault_path, source) = (db.clone(), vault_path.clone(), source.clone());
         let (session_id, llm) = (session_id.clone(), llm.clone());
         tokio::spawn(async move {
-            // Skips the extraction call for a turn that is confidently ephemeral.
-            let decisions = hq_llm::decision::get();
+            // Skips the extraction call for a turn that is confidently ephemeral. Local extraction
+            // makes no call to skip, and the gate would itself send the turn to a model.
+            let decisions = turn_decisions(local);
             if !asked_to_remember
                 && !hq_memory::turn_gate::admit(decisions.as_ref(), &session_id, &text).await
             {

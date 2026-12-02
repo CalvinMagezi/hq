@@ -152,7 +152,7 @@ impl MemoryIngester {
                     Ok(e) => (e, "model"),
                     Err(e) => {
                         // A failed model call must not lose what the owner said: the on-device
-                        // extractor keeps the first sentence and the names in it. The row says
+                        // extractor keeps the owner's sentences and the names in them. The row says
                         // so, and `hq memory stats` counts them.
                         warn!(error = %e, "memory extraction failed, using the local extractor");
                         (
