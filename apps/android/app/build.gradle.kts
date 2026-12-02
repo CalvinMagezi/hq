@@ -123,8 +123,11 @@ android {
         }
         release {
             isDebuggable = false
-            // hq and Caddy are shipped as they are, so there is no code to shrink.
-            isMinifyEnabled = false
+            // R8 shrinks the app's own code and its libraries (about 35 MB of dex unshrunk). hq and Caddy are
+            // native and shipped as they are. Names are kept (proguard-rules.pro), so a stack trace in a log
+            // reads without a mapping file.
+            isMinifyEnabled = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Left unset without the key; the task graph check above stops the build first.
             if (releaseKeystore.isPresent) signingConfig = signingConfigs.getByName("release")
         }
