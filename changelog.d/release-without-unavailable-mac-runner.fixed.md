@@ -1,0 +1,1 @@
+A release is no longer lost when GitHub has no macOS runner free. The Mac build that never started is left out of that release (Linux and Android still publish, and the next release carries the Mac builds again); a Mac build that fails for any other reason still stops the release.

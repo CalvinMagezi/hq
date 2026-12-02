@@ -50,6 +50,14 @@ row failed this way. The watchdog re-runs the failed jobs of the newest Release 
 only, and only when a failed or cancelled job carries that message. Every other red run waits for a
 person.
 
+**Mac builds that never start do not hold a release back.** The Package job looks at why a build leg
+is not green. A Mac leg that GitHub never gave a runner (the same "not acquired by Runner" message)
+is left out: the release carries the other platforms and the manifest lists only what is in it, so
+the phone and servers still get their build. Macs on the main channel simply have nothing new from
+that release (the updater says the platform is not published, and does not treat it as an error), and
+the next release carries the Mac builds again. Both Linux builds are always required. A Mac build
+that ran and failed, or any other red job, still stops the release.
+
 ## A Release went red
 
 Read the failing job before re-running. The flaky ones:
