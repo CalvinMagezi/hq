@@ -63,6 +63,7 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             // A Private chat brings up nothing in any other chat, so the model never searches one.
             include_private: false,
             limit: filters.limit,
+            ..Default::default()
         };
         let query_vector = match &self.embedder {
             Some((embed, model)) => match embed(filters.query.clone()).await {
