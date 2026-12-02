@@ -1697,6 +1697,7 @@
     <string name="hub_menu_inbox">Inbox</string>
     <string name="hub_menu_palette">Command palette</string>
     <string name="hub_menu_pane">Work pane</string>
+    <string name="hub_menu_reload">Reload</string>
     <string name="hub_claude_moved">Claude\'s entries for HQ now point to the renamed app: %1$s.</string>
     <string name="dev_off_title">Pair a phone or another computer</string>
     <string name="dev_off_state">Off</string>

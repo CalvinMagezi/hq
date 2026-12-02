@@ -5,6 +5,10 @@ import { useSyncExternalStore } from 'react'
 import { t } from '~/strings'
 import { setUpgradeHandler } from './hqAuth'
 import { useToasts } from './toast'
+import { STALE_SHELL_MESSAGE } from './swCache'
+
+/** The event the desktop app's Reload sends the page (`RELOAD_EVENT` in crates/hq-desktop/src/menu.rs). */
+export const MENU_RELOAD_EVENT = 'hq:reload'
 
 declare const __APP_VERSION__: string
 
@@ -26,22 +30,25 @@ interface Skew {
   waiting: boolean
   /** HQ refused a call from this page with 426. */
   refused: boolean
+  /** A slow load got the worker's saved shell, and HQ now serves another build. */
+  stale: boolean
 }
 
-let skew: Skew = { hello: false, waiting: false, refused: false }
+const NO_SKEW: Skew = { hello: false, waiting: false, refused: false, stale: false }
+let skew: Skew = { ...NO_SKEW }
 const listeners = new Set<() => void>()
 let toastId: number | null = null
 
 function set(next: Partial<Skew>) {
   const merged = { ...skew, ...next }
-  if (merged.hello === skew.hello && merged.waiting === skew.waiting && merged.refused === skew.refused) return
+  if (merged.hello === skew.hello && merged.waiting === skew.waiting && merged.refused === skew.refused && merged.stale === skew.stale) return
   skew = merged
   for (const l of listeners) l()
   if (isNewer() && !(toastId !== null && useToasts.getState().toasts.some((x) => x.id === toastId))) showNewerToast()
 }
 
 export function isNewer(s: Skew = skew): boolean {
-  return s.hello || s.waiting || s.refused
+  return s.hello || s.waiting || s.refused || s.stale
 }
 
 /** V1: one toast that stays until used or closed, with Reload. */
@@ -56,6 +63,33 @@ export function noteHelloVersion(hello: { min_client?: number } | null) {
 
 export function noteWaitingWorker(waiting: boolean) {
   set({ waiting })
+}
+
+/** The worker answered a slow load with a saved shell from an older build than HQ serves. */
+export function noteStaleShell() {
+  set({ stale: true })
+}
+
+/** Listens for the worker's word that this page is an old build. Returns the way to stop. */
+export function listenForStaleShell(container: Pick<ServiceWorkerContainer, 'addEventListener' | 'removeEventListener'>): () => void {
+  const onMessage = (event: Event) => {
+    if ((event as MessageEvent).data?.type === STALE_SHELL_MESSAGE) noteStaleShell()
+  }
+  container.addEventListener('message', onMessage)
+  return () => container.removeEventListener('message', onMessage)
+}
+
+/**
+ * The desktop app's Reload (Cmd-R) sends `hq:reload` first. Cancelling it tells the app this page
+ * reloads itself, so the drafts are written down and a waiting worker takes over.
+ */
+export function listenForMenuReload(target: Pick<Window, 'addEventListener' | 'removeEventListener'>, reload?: () => void): () => void {
+  const onReload = (event: Event) => {
+    event.preventDefault()
+    void reloadForNewer(reload)
+  }
+  target.addEventListener(MENU_RELOAD_EVENT, onReload)
+  return () => target.removeEventListener(MENU_RELOAD_EVENT, onReload)
 }
 
 /** V4: HQ refused a call for an old page. */
@@ -133,7 +167,7 @@ export function failureLine(err: unknown, newerKey: Parameters<typeof t>[0], fal
 }
 
 export function resetVersionForTests() {
-  skew = { hello: false, waiting: false, refused: false }
+  skew = { ...NO_SKEW }
   toastId = null
   flushers.clear()
 }

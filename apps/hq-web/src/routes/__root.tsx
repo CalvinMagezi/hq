@@ -44,7 +44,7 @@ import { chipLabel, chipTitle, type CopilotUsage } from '~/lib/copilotUsageApi'
 import { hasWebToken, hqJson, needsSignIn, onSignInChange, refuseSignIn, signedOutElsewhere, takeSignInArrival, wasSignedOut } from '~/lib/hqAuth'
 import { lastKnownEdition, setEdition, useEdition } from '~/lib/edition'
 import { fetchHello } from '~/lib/hello'
-import { noteHelloVersion, noteWaitingWorker } from '~/lib/version'
+import { listenForMenuReload, listenForStaleShell, noteHelloVersion, noteWaitingWorker } from '~/lib/version'
 import { noteHqTimeZone } from '~/lib/time'
 import { legacyRedirect, liteRedirect } from '~/lib/routes'
 import { toastNotice } from '~/lib/toast'
@@ -301,6 +301,8 @@ function VaultShell({ embedded }: { embedded: boolean }) {
 
   // Another tab of this HQ was refused and wiped the browser: this one shows nothing either.
   useEffect(() => listenForWipe(signedOutElsewhere), [])
+  // The desktop app's Reload ('hq:reload'): drafts first, then the newer build.
+  useEffect(() => listenForMenuReload(window), [])
   // A shared computer signs out after 30 minutes with no input, wiping what this tab held.
   useEffect(() => (isSharedComputer() && !signInNeeded ? watchIdle(refuseSignIn) : undefined), [signInNeeded])
 
@@ -321,6 +323,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
     const checkForUpdate = () => void registration?.update().catch(() => undefined)
     const stopUpdateTimer = visibleTimer(checkForUpdate, SW_UPDATE_CHECK_MS)
 
+    const stopStaleListener = listenForStaleShell(navigator.serviceWorker)
     navigator.serviceWorker
       .register('/sw.js')
       .then((reg) => {
@@ -352,6 +355,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
     }, ROUTE_CHUNKS_SETTLE_MS))
     return () => {
       stopUpdateTimer()
+      stopStaleListener()
     }
   }, [])
 

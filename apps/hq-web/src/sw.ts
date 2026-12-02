@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { planPush, type PushKind, type Shown } from './lib/pushFold'
-import { SW_CACHED_API } from './lib/swCache'
+import { STALE_SHELL_MESSAGE, SW_CACHED_API, shellBuild } from './lib/swCache'
 
 declare const self: ServiceWorkerGlobalScope
 
@@ -69,6 +69,12 @@ function markedFromCache(res: Response): Response {
   const headers = new Headers(res.headers)
   headers.set(FROM_CACHE_HEADER, '1')
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+}
+
+/** Tells the page a navigation opened that it is running an older build than HQ serves. */
+async function tellStale(clientId: string): Promise<void> {
+  const client = clientId ? await self.clients.get(clientId) : undefined
+  client?.postMessage({ type: STALE_SHELL_MESSAGE })
 }
 
 /** Resolves with the network response, or null once `ms` passes or the fetch fails. */
@@ -235,14 +241,37 @@ self.addEventListener('fetch', (event) => {
   // Pages: every route is the same SPA shell. Network first, cached shell after 3s.
   if (request.mode === 'navigate') {
     const { quick, full } = networkWithin(request, NAV_TIMEOUT_MS)
-    event.waitUntil(full.then((res) => (res.ok ? cacheShell(res) : undefined)).catch(() => undefined))
+    // The saved shell's text when the page got one, so the late answer can say whether it was old.
+    let markServed: (html: Promise<string> | null) => void = () => undefined
+    const served = new Promise<Promise<string> | null>((resolve) => (markServed = resolve))
+    event.waitUntil(
+      full
+        .then(async (res) => {
+          if (!res.ok) return
+          const fresh = res.clone()
+          await cacheShell(res)
+          const saved = await served
+          if (!saved) return
+          // A slow link got the saved shell. If HQ now serves another build, the page says so and
+          // offers Reload, instead of running the old build until something else reloads it.
+          if (shellBuild(await saved) !== shellBuild(await fresh.text())) await tellStale(event.resultingClientId)
+        })
+        .catch(() => undefined),
+    )
     event.respondWith(
       (async () => {
         const res = await quick
-        if (res?.ok) return res
+        if (res?.ok) {
+          markServed(null)
+          return res
+        }
         const shell = await caches.match('/', MATCH)
+        markServed(shell ? shell.clone().text() : null)
         return shell ?? res ?? (await caches.match('/offline.html', MATCH)) ?? Response.error()
-      })(),
+      })().catch((err) => {
+        markServed(null)
+        throw err
+      }),
     )
     return
   }

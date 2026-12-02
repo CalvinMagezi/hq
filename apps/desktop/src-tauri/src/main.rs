@@ -4,6 +4,7 @@
 //! All logic lives in `hq-desktop`; this file only turns its calls into commands and windows.
 
 mod commands;
+mod menu;
 #[cfg(target_os = "macos")]
 mod native;
 
@@ -82,6 +83,8 @@ fn main() {
         .manage(desktop.clone())
         .manage(startup)
         .invoke_handler(commands::handler())
+        .menu(menu::build)
+        .on_menu_event(menu::handle)
         .setup(move |app| {
             WebviewWindowBuilder::new(app, CONTROL, WebviewUrl::App("index.html".into()))
                 .title(hq_desktop::window::CONTROL_TITLE)

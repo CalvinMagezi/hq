@@ -1713,6 +1713,7 @@ hub_menu_chat: "Chat"
 hub_menu_inbox: "Inbox"
 hub_menu_palette: "Command palette"
 hub_menu_pane: "Work pane"
+hub_menu_reload: "Reload"
 hub_claude_moved: "Claude's entries for HQ now point to the renamed app: {names}."
 
 dev_off_title: "Pair a phone or another computer"

@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { HqHttpError, readJson } from './hqAuth'
 import { useToasts } from './toast'
+import { STALE_SHELL_MESSAGE, shellBuild } from './swCache'
 import {
   CLIENT_LEVEL,
   failureLine,
   keepUnsaved,
+  listenForMenuReload,
+  listenForStaleShell,
+  MENU_RELOAD_EVENT,
   noteHelloVersion,
   onBeforeReload,
   pageIsOlder,
@@ -73,5 +77,40 @@ describe('Reload keeps drafts', () => {
     keepUnsaved('note:a.md', 'half typed')
     expect(takeUnsaved('note:a.md')).toBe('half typed')
     expect(takeUnsaved('note:a.md')).toBeNull()
+  })
+})
+
+describe('an old build kept by a slow load', () => {
+  test('the worker saying the shell was stale shows the Reload toast, once', () => {
+    const target = new EventTarget()
+    const stop = listenForStaleShell(target)
+    target.dispatchEvent(Object.assign(new Event('message'), { data: { type: STALE_SHELL_MESSAGE } }))
+    target.dispatchEvent(Object.assign(new Event('message'), { data: { type: STALE_SHELL_MESSAGE } }))
+    target.dispatchEvent(Object.assign(new Event('message'), { data: { type: 'something-else' } }))
+    stop()
+    expect(useToasts.getState().toasts.map((x) => x.text)).toEqual([NEWER_TEXT])
+  })
+
+  test('two shells of one build match whatever else differs, another build does not', () => {
+    const a = '<script src="/assets/index-AAA.js"></script><link href="/assets/index-BBB.css">'
+    const sameBuild = '<!-- served 2 --><link href="/assets/index-BBB.css"><script src="/assets/index-AAA.js"></script>'
+    const newer = '<script src="/assets/index-CCC.js"></script><link href="/assets/index-BBB.css">'
+    expect(shellBuild(a)).toBe(shellBuild(sameBuild))
+    expect(shellBuild(a)).not.toBe(shellBuild(newer))
+  })
+})
+
+describe("the desktop app's Reload", () => {
+  test('the page takes hq:reload over and reloads after writing drafts down', async () => {
+    const target = new EventTarget()
+    const order: string[] = []
+    onBeforeReload(() => order.push('draft'))
+    const stop = listenForMenuReload(target, () => order.push('reload'))
+    const event = new Event(MENU_RELOAD_EVENT, { cancelable: true })
+    expect(target.dispatchEvent(event)).toBe(false)
+    await new Promise((r) => setTimeout(r, 0))
+    stop()
+    expect(order).toEqual(['draft', 'reload'])
+    expect(target.dispatchEvent(new Event(MENU_RELOAD_EVENT, { cancelable: true }))).toBe(true)
   })
 })
