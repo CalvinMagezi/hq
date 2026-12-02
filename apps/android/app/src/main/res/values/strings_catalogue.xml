@@ -3886,6 +3886,13 @@
     <string name="settings_none_tools">No tool is connected.</string>
     <string name="settings_none_computers">No computer is listed.</string>
     <string name="settings_page_unavailable">HQ answered, but this page is not available here. It may be switched off in this edition or setup.</string>
+    <string name="settings_page_failed_said">HQ hit a problem reading this page (code %1$s). It says: %2$s</string>
+    <string name="settings_page_failed">HQ hit a problem reading this page (code %1$s). Try again.</string>
+    <string name="settings_page_refused">HQ did not accept this phone\'s sign-in (code %1$s). Try again; if it keeps happening, sign this phone in again.</string>
+    <string name="settings_row_not_here">Not in this HQ</string>
+    <string name="settings_row_could_not_read">HQ could not read this</string>
+    <string name="reminders_load_failed_said">Your reminders could not be loaded (code %1$s). HQ says: %2$s</string>
+    <string name="settings_suggests_failed">HQ could not read this (code %1$s).</string>
     <string name="settings_no_answer_stopped">HQ has stopped, so there is nothing to show yet. Try again when it is back.</string>
     <string name="settings_label_model">Model</string>
     <string name="settings_which_ai_uses">Which AI HQ uses</string>

@@ -45,6 +45,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import java.time.Instant
 import androidx.lifecycle.repeatOnLifecycle
@@ -109,6 +112,7 @@ import example.hq.spike.NotifOrigin
 import example.hq.spike.ui.webhost.WebPage
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 private const val LINE_MS = 4_000L
@@ -186,6 +190,8 @@ internal fun title(page: SettingsPage) = when (page) {
 @Composable
 fun SettingsHost(ui: SettingsUi, actions: SettingsActions) {
     val owner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+    val retry = remember(actions) { { scope.launch { actions.onRefresh() }; Unit } }
     // One loop for as long as Settings is open and the app is in front: closing Settings ends it, and opening it again starts one.
     LaunchedEffect(ui.open) {
         if (ui.open) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -200,7 +206,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions) {
                 IconAction(HqIcons.ArrowBack, stringResource(R.string.notify_back), iconSize = 24.dp, onClick = actions.onBack)
                 Text(pageTitle(ui), style = HqType.ScreenTitle, color = Mts.Ink, modifier = Modifier.padding(start = 4.dp))
             }
-            when (ui.page) {
+            CompositionLocalProvider(LocalSettingsRetry provides retry) { when (ui.page) {
                 SettingsPage.Home -> Home(ui, actions)
                 SettingsPage.Safety -> Safety(ui, actions)
                 SettingsPage.Keys -> Keys(ui, actions)
@@ -226,7 +232,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions) {
                 SettingsPage.Noticed -> NoticedPage(Counters.get(androidx.compose.ui.platform.LocalContext.current))
                 SettingsPage.Origins -> ReadOnlyList(ui, stringResource(R.string.settings_none_origins)) { SettingsWords.originRows(ui.snap.settings).forEach { MonoRow(it) } }
                 SettingsPage.Computers -> ComputersAndTools(ui, actions.onSectionConsumed)
-            }
+            } }
         }
         val context = androidx.compose.ui.platform.LocalContext.current
         ui.askMode?.let { toActive ->
@@ -409,14 +415,42 @@ private fun Waiting(ui: SettingsUi) {
     if (!ui.loaded) Text(stringResource(R.string.settings_asking_hq), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
 }
 
-/** True when the page has nothing to show yet: it says it is asking, or why there is nothing (no answer, or an error answer). */
+/** Asks HQ again for everything Settings shows, now rather than at the next 15 second look. */
+internal val LocalSettingsRetry = staticCompositionLocalOf<() -> Unit> { {} }
+
+/** One row that tries again; the page shows what changes when HQ answers. */
+@Composable
+internal fun TryAgain(onClick: () -> Unit) {
+    Group {
+        Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
+            Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.Ink)
+        }
+    }
+}
+
+/**
+ * True when the page has nothing to show yet: it says it is asking, or why there is nothing (no answer, or an error answer).
+ * An error answer says what HQ said, because "not available here" is wrong when HQ simply failed; a page HQ could not read or reach has Try again.
+ */
 @Composable
 private fun Unanswered(ui: SettingsUi, route: String, have: Boolean): Boolean {
     if (have) return false
+    val w = example.hq.spike.ui.shell.rememberWords()
+    val retry = LocalSettingsRetry.current
     when {
         !ui.loaded -> Waiting(ui)
-        route in ui.snap.unavailable -> Notice(stringResource(R.string.settings_page_unavailable), HqIcons.Info)
-        else -> NoAnswer()
+        route in ui.snap.unavailable -> {
+            val failure = ui.snap.failures[route]
+            val broke = failure != null && !SettingsWords.notServed(failure)
+            Column {
+                Notice(SettingsWords.pageProblem(w, failure), if (broke) HqIcons.Warning else HqIcons.Info, warn = broke)
+                if (broke) TryAgain(retry)
+            }
+        }
+        else -> Column {
+            NoAnswer()
+            TryAgain(retry)
+        }
     }
     return true
 }
