@@ -54,6 +54,8 @@ const GONE_REASON: &str = "That message is no longer in this chat, so it could n
 /// What a browser may send over the socket. Unknown types are logged and ignored.
 #[derive(serde::Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
+// One frame lives for one dispatch, so boxing the large variant would buy nothing.
+#[allow(clippy::large_enum_variant)]
 enum ClientMsg {
     Chat {
         #[serde(default)]
@@ -410,14 +412,16 @@ fn reject(state: &WsState, thread_id: &str, client_id: Option<&str>, reason: &st
 /// Starts a reply. The busy check, an edit's delete, the save and the
 /// registration of the new turn all happen under one lock, so two tabs
 /// sending at once cannot both start a reply in the same chat.
-async fn handle_chat(state: &Arc<WsState>, req: ChatRequest) {
+async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
     let mut turns = state.active_chat_turns.write().await;
-    if let Some(t) = &req.thread_id {
+    if let Some(t) = req.thread_id.clone() {
+        let t = &t;
         if turns.contains_key(t) {
             reject(state, t, req.client_id.as_deref(), BUSY_REASON, true);
             return;
         }
-        if let Some(from) = &req.replace_from {
+        if let Some(from) = req.replace_from.clone() {
+            let from = &from;
             if ask::replaces_mcp_question(&state.db, t, from) {
                 reject(
                     state,
@@ -428,6 +432,7 @@ async fn handle_chat(state: &Arc<WsState>, req: ChatRequest) {
                 );
                 return;
             }
+            keep_replaced_marks(state, t, from, &mut req);
             let deleted = state
                 .db
                 .with_conn(|conn| hq_db::chat::delete_messages_from(conn, t, from))
@@ -487,6 +492,26 @@ async fn handle_chat(state: &Arc<WsState>, req: ChatRequest) {
                 ask_id: None,
             },
         );
+    }
+}
+
+/// An edit or regenerate keeps the marks of the message it replaces: a message sent off the record
+/// stays off it whatever the app sends (an older app does not know the flag), and a reply keeps what
+/// it answered unless the new send names another. When the old message cannot be read, the edit is
+/// treated as off the record, so a failure never moves words onto the record.
+fn keep_replaced_marks(state: &WsState, thread_id: &str, from: &str, req: &mut ChatRequest) {
+    let old = state
+        .db
+        .with_conn(|c| hq_db::chat::get_stored(c, thread_id, from));
+    match old {
+        Ok(Some(old)) => {
+            req.off_record |= old.marks.off_record;
+            if req.reply_to.is_none() {
+                req.reply_to = old.marks.reply_to;
+            }
+        }
+        Ok(None) => {}
+        Err(_) => req.off_record = true,
     }
 }
 
@@ -617,8 +642,10 @@ fn open_thread(
             .map(|a| thread_title(&a.name))
             .unwrap_or_default();
     }
+    // An off-the-record opening message does not name the chat: the title would outlive the stretch.
     if history.messages.is_empty()
         && !is_main
+        && !req.off_record
         && !title.is_empty()
         && db
             .with_conn(|conn| hq_db::chat::set_thread_title(conn, t, &title))
@@ -1959,5 +1986,38 @@ mod tests {
         assert_eq!(with_quote(&state, Some(&tid), &quoting), "what about it?");
         quoting.reply_to = Some(first);
         assert!(with_quote(&state, Some(&tid), &quoting).starts_with("[Replying to: \"noted\"]"));
+    }
+    #[tokio::test]
+    async fn an_edit_of_an_off_the_record_message_stays_off_the_record() {
+        let state = test_state();
+        let (tid, old) = state
+            .db
+            .with_conn(|c| {
+                let t = hq_db::chat::create_thread(c, "t", "user", "user")?.thread_id;
+                let m = hq_db::chat::add_message_marked(
+                    c,
+                    &t,
+                    "user",
+                    "between us",
+                    None,
+                    None,
+                    &hq_db::chat::Marks {
+                        off_record: true,
+                        ..Default::default()
+                    },
+                )?;
+                Ok((t, m.message_id))
+            })
+            .unwrap();
+        // An app that does not know the flag edits it.
+        let mut req = request(&tid, "between us, changed", Some(&old));
+        req.client_id = None;
+        handle_chat(&state, req).await;
+        let page = state
+            .db
+            .with_conn(|c| hq_db::chat::get_messages_page(c, &tid, 10, None))
+            .unwrap();
+        assert_eq!(page.len(), 1);
+        assert!(page[0].marks.off_record);
     }
 }

@@ -890,6 +890,8 @@
     <string name="shelf_shared">Shared by you</string>
     <string name="shelf_links">Links</string>
     <string name="shelf_saved">Saved</string>
+    <string name="shelf_saved_you">You</string>
+    <string name="shelf_saved_hq">HQ</string>
     <string name="shelf_empty_saved">Nothing saved yet. Star a message in the chat to keep it here.</string>
     <string name="shelf_loading">Loading the shelf</string>
     <string name="shelf_failed">The shelf did not load. Check your connection and try again.</string>
@@ -2471,7 +2473,7 @@
     <string name="chat_reply">Reply to this message</string>
     <string name="chat_replying_to">Replying to %1$s</string>
     <string name="chat_reply_cancel">Stop replying to this message</string>
-    <string name="chat_reply_you">yourself</string>
+    <string name="chat_reply_you">your message</string>
     <string name="chat_reply_hq">HQ</string>
     <string name="chat_quote_missing">A message that is no longer shown</string>
     <string name="chat_star">Save this message to the Shelf</string>

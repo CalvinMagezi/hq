@@ -87,7 +87,7 @@ function ShelfRow({ item, onOpenFile, onOpenChat }: { item: ShelfItem; onOpenFil
       <button type="button" className="hq-shelf-main" onClick={onOpenChat}>
         <Star className="a-ic" aria-hidden="true" />
         <span>
-          <b>{item.by === 'you' ? t('chat_reply_you') : t('chat_reply_hq')}</b>
+          <b>{item.by === 'you' ? t('shelf_saved_you') : t('shelf_saved_hq')}</b>
           <span className="a-cap a-muted">{item.name}</span>
         </span>
       </button>
