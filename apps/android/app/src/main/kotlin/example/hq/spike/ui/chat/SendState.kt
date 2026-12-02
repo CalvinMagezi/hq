@@ -47,4 +47,16 @@ object MessageSendState {
             .map { if (it.queued) it.copy(queued = false, refused = null, waited = false, sending = true) else it }
         return kept + waiting
     }
+
+    /** Transitions a notSent message to sending=true, notSent=false once; returns null if already sending or sent. */
+    fun beginRetry(messages: List<UiMessage>, messageId: String): Pair<List<UiMessage>, UiMessage?> {
+        val msg = messages.firstOrNull { it.id == messageId && it.speaker == Speaker.User }
+        if (msg == null || !msg.notSent || msg.sending) return messages to null
+        val updated = messages.map { if (it.id == messageId) it.copy(sending = true, notSent = false) else it }
+        return updated to msg
+    }
+
+    /** When a rejected send had truncated a tail for edit/regenerate, reload the thread to restore it. */
+    fun shouldReloadOnReject(replacedId: String?, threadId: String?): Boolean =
+        replacedId != null && threadId != null
 }
