@@ -30,12 +30,15 @@ import example.hq.spike.data.AppLock
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.lockStatus
 import example.hq.spike.data.removePin
+import example.hq.spike.data.ResetKey
 import example.hq.spike.data.savePin
 import example.hq.spike.ui.lock.PinPad
 import example.hq.spike.ui.lock.refusal
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** The steps of setting, changing or turning off the PIN, one number pad at a time. Pure, so it is tested without a phone. */
 object PinSteps {
@@ -61,6 +64,13 @@ object PinSteps {
     }
 }
 
+/**
+ * The reset key to send with a saved PIN: a new one when the PIN is first set, or when this phone has none yet. A change
+ * keeps the key HQ already holds, so a refused change (wrong current PIN) never leaves the phone with a key HQ does not know.
+ */
+private fun resetKeyFor(context: android.content.Context, mode: PinSteps.Mode): String? =
+    if (mode == PinSteps.Mode.Set || !ResetKey.exists()) ResetKey.make(context) else null
+
 /** Settings, Safety: the app lock. Off says what that leaves open; on says when HQ asks. */
 @Composable
 internal fun AppLockCard() {
@@ -81,6 +91,8 @@ internal fun AppLockCard() {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (s.set) stringResource(R.string.lock_section_on, s.awayMinutes.toString()) else stringResource(R.string.lock_section_off), style = HqType.BodySm, color = Mts.InkMuted)
             line?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
+            // With no screen lock there is nothing to guard a reset key, so a forgotten PIN cannot be reset here.
+            if (!ResetKey.phoneIsSecure(context)) Text(stringResource(R.string.lock_no_screen_lock), style = HqType.BodySm, color = Mts.Amber)
             if (s.set) {
                 TextButton({ flow = PinSteps.start(PinSteps.Mode.Change); line = null }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.lock_change), style = HqType.BodyBold, color = Mts.BrandBlue) }
                 TextButton({ flow = PinSteps.start(PinSteps.Mode.Remove); line = null }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.lock_remove), style = HqType.BodyBold, color = Mts.BrandBlue) }
@@ -117,7 +129,7 @@ internal fun AppLockCard() {
                     is PinSteps.Next.Send -> {
                         busy = true
                         scope.launch {
-                            val outcome = if (next.mode == PinSteps.Mode.Remove) client.removePin(next.current) else client.savePin(next.pin, next.current)
+                            val outcome = if (next.mode == PinSteps.Mode.Remove) client.removePin(next.current) else client.savePin(next.pin, next.current, withContext(Dispatchers.Default) { resetKeyFor(context, next.mode) })
                             busy = false
                             if (outcome == AppLock.Outcome.Open) {
                                 AppLock.rememberSet(context, next.mode != PinSteps.Mode.Remove)

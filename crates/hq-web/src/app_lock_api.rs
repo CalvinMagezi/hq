@@ -28,16 +28,18 @@ use crate::error::ApiError;
 pub(crate) const UNLOCK_HEADER: &str = "x-hq-unlock";
 /// An unlock not used for this long ends. The app locks itself sooner (after [`AWAY_MINUTES`]
 /// away); this is the floor for a client that never does.
-pub(crate) const UNLOCK_IDLE: Duration = Duration::from_secs(15 * 60);
+pub(crate) const UNLOCK_IDLE: Duration = Duration::from_secs(30 * 60);
 /// Minutes away before the app asks for the PIN again. Sent to clients so web and Android agree.
 pub(crate) const AWAY_MINUTES: u64 = 5;
 /// Live unlocks kept at most; the oldest goes first. One person has a handful of devices.
 const MAX_UNLOCKS: usize = 16;
 
-/// Live unlocks and when each was last used.
+/// Live unlocks and when each was last used, and the one open reset challenge
+/// (`app_lock_reset.rs`).
 #[derive(Default)]
 pub(crate) struct Unlocks {
     inner: Mutex<HashMap<String, Instant>>,
+    pub(crate) challenge: Mutex<Option<(String, Instant)>>,
 }
 
 impl Unlocks {
@@ -60,7 +62,7 @@ impl Unlocks {
     }
 
     /// True for a live unlock, which this use keeps alive.
-    fn touch(&self, token: &str, now: Instant) -> bool {
+    pub(crate) fn touch(&self, token: &str, now: Instant) -> bool {
         let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         match map.get_mut(token) {
             Some(used) if now.duration_since(*used) < UNLOCK_IDLE => {
@@ -82,7 +84,7 @@ impl Unlocks {
             .remove(token);
     }
 
-    fn revoke_all(&self) {
+    pub(crate) fn revoke_all(&self) {
         self.inner.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 }
@@ -135,14 +137,21 @@ pub(crate) async fn lock_status_handler(
 ) -> Response {
     let open = unlocked(&state, &headers);
     match state
-        .db_blocking(|conn| app_lock::status(conn, chrono::Utc::now()))
+        .db_blocking(|conn| {
+            Ok((
+                app_lock::status(conn, chrono::Utc::now())?,
+                app_lock::reset_key(conn)?.is_some(),
+            ))
+        })
         .await
     {
-        Ok(s) => Json(serde_json::json!({
+        Ok((s, reset)) => Json(serde_json::json!({
             "set": s.set,
             "wait_secs": s.wait_secs,
             "unlocked": s.set && open,
             "away_minutes": AWAY_MINUTES,
+            // A phone holds a key behind its own screen lock that can set a new PIN.
+            "reset": s.set && reset,
         }))
         .into_response(),
         Err(e) => ApiError::internal(e).into_response(),
@@ -156,6 +165,10 @@ pub(crate) struct PinBody {
     /// The PIN in use now, to change or remove it.
     #[serde(default)]
     current: String,
+    /// With a new PIN: the public half (base64 X.509 `SubjectPublicKeyInfo`, P-256) of a key the
+    /// phone keeps behind its own screen lock, so a forgotten PIN can be reset there.
+    #[serde(default)]
+    reset_key: Option<String>,
 }
 
 /// Checks `pin` on a blocking thread (the hash takes a moment on a slow phone).
@@ -206,6 +219,16 @@ pub(crate) async fn set_pin_handler(
         ))
         .into_response();
     }
+    let reset_key = match body.reset_key.as_deref().filter(|k| !k.is_empty()) {
+        None => None,
+        Some(k) => match crate::app_lock_reset::parse_reset_key(k) {
+            Some(der) => Some(der),
+            None => {
+                return ApiError::bad_request("reset_key must be a base64 P-256 public key")
+                    .into_response();
+            }
+        },
+    };
     match state.db_blocking(app_lock::is_set).await {
         Ok(true) => match check(&state, body.current).await {
             Ok(Check::Right) => {}
@@ -217,7 +240,13 @@ pub(crate) async fn set_pin_handler(
     }
     let pin = body.pin;
     match state
-        .db_blocking(move |conn| app_lock::set_pin(conn, &pin, chrono::Utc::now()))
+        .db_blocking(move |conn| {
+            app_lock::set_pin(conn, &pin, chrono::Utc::now())?;
+            if let Some(key) = reset_key {
+                app_lock::set_reset_key(conn, &key)?;
+            }
+            Ok(())
+        })
         .await
     {
         Ok(()) => {
@@ -272,6 +301,7 @@ mod tests {
         Json(PinBody {
             pin: p.into(),
             current: String::new(),
+            reset_key: None,
         })
     }
 
@@ -352,6 +382,7 @@ mod tests {
             Json(PinBody {
                 pin: "1357".into(),
                 current: "2580".into(),
+                reset_key: None,
             }),
         )
         .await;
@@ -366,6 +397,7 @@ mod tests {
             Json(PinBody {
                 pin: String::new(),
                 current: "0000".into(),
+                reset_key: None,
             }),
         )
         .await;
@@ -375,6 +407,7 @@ mod tests {
             Json(PinBody {
                 pin: String::new(),
                 current: "1357".into(),
+                reset_key: None,
             }),
         )
         .await;

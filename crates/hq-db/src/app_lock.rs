@@ -138,6 +138,26 @@ pub fn set_pin(conn: &Connection, pin: &str, now: DateTime<Utc>) -> Result<()> {
     Ok(())
 }
 
+/// Keeps the public key a phone holds behind its screen lock (an X.509 `SubjectPublicKeyInfo`),
+/// replacing any earlier one. Nothing happens when no PIN is set.
+pub fn set_reset_key(conn: &Connection, key: &[u8]) -> Result<()> {
+    conn.execute(
+        "UPDATE app_lock SET reset_key = ?1 WHERE id = 1",
+        params![key],
+    )?;
+    Ok(())
+}
+
+/// The phone's reset key, when one was given with the PIN.
+pub fn reset_key(conn: &Connection) -> Result<Option<Vec<u8>>> {
+    Ok(conn
+        .query_row("SELECT reset_key FROM app_lock WHERE id = 1", [], |r| {
+            r.get::<_, Option<Vec<u8>>>(0)
+        })
+        .optional()?
+        .flatten())
+}
+
 /// Removes the PIN. True when there was one.
 pub fn clear(conn: &Connection) -> Result<bool> {
     Ok(conn.execute("DELETE FROM app_lock WHERE id = 1", [])? > 0)
@@ -290,8 +310,16 @@ mod tests {
         ));
         assert_eq!(check(&conn, "13579", now).unwrap(), Check::Right);
         assert!(set_pin(&conn, "12", now).is_err());
+        set_reset_key(&conn, b"key").unwrap();
+        set_pin(&conn, "24680", now).unwrap();
+        assert_eq!(
+            reset_key(&conn).unwrap().as_deref(),
+            Some(&b"key"[..]),
+            "a new PIN keeps the phone's reset key"
+        );
         assert!(clear(&conn).unwrap());
         assert!(!is_set(&conn).unwrap());
+        assert_eq!(reset_key(&conn).unwrap(), None);
         assert!(!clear(&conn).unwrap());
     }
 }

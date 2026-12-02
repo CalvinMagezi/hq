@@ -21,10 +21,39 @@ object AppLock {
     private const val PREFS = "app_lock"
     private const val KEY_SET = "set"
 
-    /** The live unlock, or null while locked (or when no PIN is set). */
-    @Volatile var token: String? = null
+    @Volatile private var live: String? = null
+    private val tokenListeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
 
-    data class Status(val set: Boolean, val waitSecs: Int, val unlocked: Boolean, val awayMinutes: Int)
+    /** The live unlock, or null while locked (or when no PIN is set). A change tells the chat socket at once. */
+    var token: String?
+        get() = live
+        set(value) {
+            if (live == value) return
+            live = value
+            tokenListeners.forEach { it() }
+        }
+
+    fun onTokenChange(listener: () -> Unit) { tokenListeners += listener }
+
+    /** The chat socket's frame carrying this unlock; with no token it locks the socket again. */
+    fun unlockFrame(token: String? = this.token): JSONObject =
+        JSONObject().put("type", "unlock").apply { if (token != null) put("token", token) }
+
+    /** Set by the shell: shows the lock screen. Called from any thread. */
+    @Volatile var onLocked: (() -> Unit)? = null
+
+    /** HQ answered 423 (a Private chat while its unlock has ended): forget the unlock and lock. */
+    fun locked() {
+        token = null
+        onLocked?.invoke()
+    }
+
+    /** A frame from the chat socket saying a message to a Private chat was refused because the app is locked. */
+    fun isLockedRefusal(frame: String): Boolean =
+        frame.contains("\"chat_rejected\"") && runCatching { JSONObject(frame).optBoolean("locked", false) }.getOrDefault(false)
+
+    /** [reset]: a phone's screen lock can reset this PIN (it gave HQ a key when the PIN was set). */
+    data class Status(val set: Boolean, val waitSecs: Int, val unlocked: Boolean, val awayMinutes: Int, val reset: Boolean = false)
 
     sealed interface Outcome {
         data object Open : Outcome
@@ -44,6 +73,7 @@ object AppLock {
         waitSecs = o.optInt("wait_secs", 0).coerceAtLeast(0),
         unlocked = o.optBoolean("unlocked", false),
         awayMinutes = o.optInt("away_minutes", DEFAULT_AWAY_MINUTES),
+        reset = o.optBoolean("reset", false),
     )
 
     /** What HQ's answer to a PIN means: 403 wrong, 429 still waiting, anything else could not be checked. */
@@ -87,9 +117,25 @@ private fun keep(o: JSONObject) {
 
 suspend fun HqClient.unlock(pin: String): AppLock.Outcome = lockPost("/api/lock/unlock", JSONObject().put("pin", pin), ::keep)
 
-/** Sets the PIN, or changes it when [current] is the one in use; this app stays unlocked. */
-suspend fun HqClient.savePin(pin: String, current: String): AppLock.Outcome =
-    lockPost("/api/lock/pin", JSONObject().put("pin", pin).put("current", current), ::keep)
+/**
+ * Sets the PIN, or changes it when [current] is the one in use; this app stays unlocked. [resetKey] is this phone's
+ * reset key ([ResetKey.make]), so the phone's own screen lock can reset a forgotten PIN; null keeps the one HQ has.
+ */
+suspend fun HqClient.savePin(pin: String, current: String, resetKey: String? = null): AppLock.Outcome =
+    lockPost("/api/lock/pin", JSONObject().put("pin", pin).put("current", current).apply { if (resetKey != null) put("reset_key", resetKey) }, ::keep)
+
+/** A one-time value for this phone to sign, or null when HQ holds no reset key or could not be reached. */
+suspend fun HqClient.resetChallenge(): String? = withContext(Dispatchers.IO) {
+    runCatching {
+        http.newCall(authed("/api/lock/reset/challenge").post(HqClient.EMPTY_JSON).build()).execute().use { r ->
+            if (r.isSuccessful) JSONObject(r.body.string()).optString("challenge").ifBlank { null } else null
+        }
+    }.getOrNull()
+}
+
+/** Sets a new PIN with [signature] over [challenge] from this phone's reset key. HQ unlocks this app on success. */
+suspend fun HqClient.resetPin(challenge: String, signature: String, pin: String): AppLock.Outcome =
+    lockPost("/api/lock/reset", JSONObject().put("challenge", challenge).put("signature", signature).put("pin", pin), ::keep)
 
 suspend fun HqClient.removePin(current: String): AppLock.Outcome =
     lockPost("/api/lock/remove", JSONObject().put("current", current)) { AppLock.token = null }

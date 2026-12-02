@@ -3,7 +3,7 @@
 // hands back is what lets this app see Private chats in search. The lock screen is AppLockGate.
 import { t, tn } from '~/strings'
 import { hqFetch } from './hqAuth'
-import { onUnlockChange, setUnlockToken, unlockToken } from './unlockToken'
+import { onUnlockChange, setLockedHandler, setUnlockToken, unlockToken } from './unlockToken'
 
 export interface LockStatus {
   set: boolean
@@ -149,5 +149,8 @@ export function lockNow() {
   if (had) void hqFetch('/api/lock/lock', { method: 'POST', headers: { 'X-HQ-Unlock': had } }).catch(() => undefined)
   lockListener?.()
 }
+
+// Any request HQ answers with 423 shows the lock screen.
+setLockedHandler(lockNow)
 
 export { onUnlockChange, unlockToken }

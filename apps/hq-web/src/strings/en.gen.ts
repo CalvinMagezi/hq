@@ -359,7 +359,7 @@ export const en = {
   lock_cant_reach: "Your HQ can't be reached, so the PIN can't be checked. Try again when it's back.",
   lock_delete_digit: "Delete a digit",
   lock_digit: "Digit {digit}",
-  lock_forgot: "Forgot it? Run hq lock clear on the machine HQ runs on to remove the PIN.",
+  lock_forgot: "Forgot it? Reset it on the Android phone you set it on, or run hq lock clear on the machine HQ runs on.",
   lock_section: "App lock",
   lock_section_off: "Off. Anyone holding this phone or computer can open HQ, and Private chats are not searched.",
   lock_section_on: "On. HQ asks for your PIN when opened and after {minutes} minutes away. Private chats are searched only while unlocked.",

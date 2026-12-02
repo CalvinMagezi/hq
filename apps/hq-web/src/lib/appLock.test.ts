@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { awayTooLong, readUnlockAnswer, refusalLine, toStatus, validPin } from './appLock'
-import { setUnlockToken, unlockToken, onUnlockChange } from './unlockToken'
+import { noteLocked, setLockedHandler, setUnlockToken, unlockFrame, unlockToken, onUnlockChange } from './unlockToken'
 
 describe('validPin', () => {
   test('four to eight digits, nothing else', () => {
@@ -56,5 +56,24 @@ describe('unlockToken', () => {
     setUnlockToken(null)
     expect(calls).toBe(2)
     stop()
+  })
+})
+
+describe('the chat socket and a 423', () => {
+  test('the unlock frame carries the token, and no token locks the socket', () => {
+    setUnlockToken('t1')
+    expect(unlockFrame()).toEqual({ type: 'unlock', token: 't1' })
+    setUnlockToken(null)
+    expect(unlockFrame()).toEqual({ type: 'unlock' })
+  })
+
+  test('a 423 reaches the lock', () => {
+    let calls = 0
+    setLockedHandler(() => calls++)
+    noteLocked()
+    expect(calls).toBe(1)
+    setLockedHandler(null)
+    noteLocked()
+    expect(calls).toBe(1)
   })
 })

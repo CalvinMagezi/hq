@@ -3,7 +3,7 @@
 // the server or its logs) and keeps it. With no token configured this is a no-op.
 import { markSynced } from './offlineCache'
 import { tokenStorage } from './sharedComputer'
-import { UNLOCK_HEADER, unlockToken } from './unlockToken'
+import { HTTP_LOCKED, noteLocked, UNLOCK_HEADER, unlockToken } from './unlockToken'
 
 const STORAGE_KEY = 'hq-web-token'
 const LINK_PARAM = 'token'
@@ -226,6 +226,7 @@ export async function hqFetch(input: string, init: RequestInit = {}): Promise<Re
   if (!SAFE_METHODS.has((init.method ?? 'GET').toUpperCase())) headers.set(CLIENT_HEADER, CLIENT_HEADER_VALUE)
   const res = await fetch(input, { ...init, headers })
   noteAuth(res, token)
+  if (res.status === HTTP_LOCKED) noteLocked()
   return res
 }
 

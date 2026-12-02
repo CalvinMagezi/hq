@@ -5,6 +5,7 @@ import { refreshThreads } from '~/lib/threadApi'
 import { handleChatEvent } from '~/lib/chatEvents'
 import { addSocketBytes } from '~/lib/dataUsage'
 import { socketUrl } from '../lib/hqAuth'
+import { onUnlockChange, unlockFrame } from '~/lib/unlockToken'
 
 type MessageHandler = (msg: Record<string, unknown>) => void
 
@@ -72,6 +73,8 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
         retryCount = 0
         setWsConnected(true)
         setConnected(true)
+        // A Private chat's frames reach this socket only once it carries the app's unlock.
+        ws?.send(JSON.stringify(unlockFrame()))
         // Replies may have finished while the socket was down; their turn_end is gone.
         const socket = ws
         void refreshThreads()
@@ -153,10 +156,15 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
     }
     window.addEventListener('online', reconnectNow)
     document.addEventListener('visibilitychange', reconnectNow)
+    // Unlocking or locking the app tells the open socket at once.
+    const offUnlock = onUnlockChange(() => {
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(unlockFrame()))
+    })
 
     void connect()
     return () => {
       disposed = true
+      offUnlock()
       window.removeEventListener('online', reconnectNow)
       document.removeEventListener('visibilitychange', reconnectNow)
       if (retryTimer) clearTimeout(retryTimer)

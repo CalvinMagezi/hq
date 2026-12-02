@@ -22,3 +22,22 @@ export function onUnlockChange(listener: () => void): () => void {
   listeners.add(listener)
   return () => listeners.delete(listener)
 }
+
+/** The chat socket's frame carrying this unlock; with no token it locks the socket again. */
+export function unlockFrame(): { type: 'unlock'; token?: string } {
+  return token ? { type: 'unlock', token } : { type: 'unlock' }
+}
+
+/** HQ answers 423 for a Private chat while the app is locked. */
+export const HTTP_LOCKED = 423
+let lockedHandler: (() => void) | null = null
+
+/** Set by the app lock: what to do when HQ says a request needs the PIN. */
+export function setLockedHandler(handler: (() => void) | null) {
+  lockedHandler = handler
+}
+
+/** Called by hqFetch on a 423: the unlock ended on HQ (idle, or locked elsewhere). */
+export function noteLocked() {
+  lockedHandler?.()
+}

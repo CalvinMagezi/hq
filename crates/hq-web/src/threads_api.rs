@@ -63,8 +63,16 @@ pub(crate) async fn list_threads_handler(
         .keys()
         .cloned()
         .collect();
+    let hide = crate::app_lock_gate::hide_private_previews(&state);
     match listed {
-        Ok(threads) => Json(ThreadsResponse { threads, running }).into_response(),
+        Ok(mut threads) => {
+            if hide {
+                for t in threads.iter_mut().filter(|t| t.private) {
+                    t.last_message_preview = None;
+                }
+            }
+            Json(ThreadsResponse { threads, running }).into_response()
+        }
         Err(e) => ApiError::internal(e).into_response(),
     }
 }

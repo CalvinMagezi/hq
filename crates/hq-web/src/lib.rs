@@ -8,6 +8,8 @@ pub use router::create_router;
 pub use vault_api::{lite_hides, lite_hides_resolved};
 mod adoption_api;
 mod app_lock_api;
+mod app_lock_gate;
+mod app_lock_reset;
 pub mod auth;
 mod auto_title;
 mod budgets_api;

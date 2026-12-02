@@ -177,6 +177,12 @@ class ShellActivity : ComponentActivity() {
     private var locked by mutableStateOf(false)
     private var stoppedAt: Long? = null
     private var awayMinutes = AppLock.DEFAULT_AWAY_MINUTES
+    private var lockHandler: (() -> Unit)? = null
+
+    override fun onDestroy() {
+        if (AppLock.onLocked === lockHandler) AppLock.onLocked = null
+        super.onDestroy()
+    }
 
     /** Asks HQ whether a PIN is set and whether this app's unlock still holds; HQ out of reach keeps what the phone remembered. */
     private fun readLock() {
@@ -471,6 +477,10 @@ class ShellActivity : ComponentActivity() {
         if (fixtureName == null) {
             locked = AppLock.wasSet(this) && AppLock.token == null
             readLock()
+            // HQ refused a Private chat because the unlock ended there (idle, or locked elsewhere): lock here too.
+            val onLocked = { runOnUiThread { locked = true } }
+            AppLock.onLocked = onLocked
+            lockHandler = onLocked
         }
         inboxFixture?.let(inbox::freeze)
         tasksFixture?.let(tasks::freeze)

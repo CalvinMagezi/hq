@@ -29,6 +29,8 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
 
     init {
         scope.launch { keepConnected() }
+        // Unlocking or locking the app tells the open socket at once: a Private chat's frames reach it only while unlocked.
+        AppLock.onTokenChange { write(AppLock.unlockFrame()) }
     }
 
     /** False when there is no open socket, so the caller can keep the message as a draft. */
@@ -72,11 +74,13 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             opened = true
             openedAt = System.currentTimeMillis()
+            webSocket.send(AppLock.unlockFrame().toString())
             _connected.value = true
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
             ChatEvent.parse(text)?.let { _events.tryEmit(it) }
+            if (AppLock.isLockedRefusal(text)) AppLock.locked()
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
