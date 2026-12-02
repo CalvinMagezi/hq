@@ -515,6 +515,37 @@ mod tests {
     }
 
     #[test]
+    fn an_off_the_record_message_is_never_found() {
+        let (conn, t, _) = setup();
+        crate::chat::add_message_marked(
+            &conn,
+            &t,
+            "user",
+            "between us, the clinic visit is on Tuesday",
+            None,
+            None,
+            &crate::chat::Marks {
+                off_record: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            search_messages(&conn, "clinic", &filters())
+                .unwrap()
+                .is_empty()
+        );
+        let indexed: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM chat_fts WHERE content LIKE '%clinic%'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(indexed, 0, "not even in the index");
+    }
+
+    #[test]
     fn messages_are_found_by_word_and_by_stem() {
         let (conn, _, ids) = setup();
         let hits = search_messages(&conn, "fee", &filters()).unwrap();
