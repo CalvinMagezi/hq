@@ -111,14 +111,86 @@ pub fn render_block(block: &Fold) -> String {
 pub const TAINTED_FOLD_SOURCE: &str =
     "a chat summary of messages from someone other than the owner";
 
-/// [`TAINTED_FOLD_SOURCE`] when any active block of the thread is tainted, otherwise `None`.
-/// A read failure counts as tainted: the policy fails closed.
-pub fn tainted_source(db: &Database, thread_id: &str) -> Option<String> {
-    let tainted = db
-        .with_conn(|conn| thread_folds::active(conn, thread_id))
-        .map(|blocks| blocks.iter().any(|b| b.tainted))
-        .unwrap_or(true);
-    tainted.then(|| TAINTED_FOLD_SOURCE.to_string())
+/// The taint source a turn starts with when its raw history holds a question from someone other
+/// than the owner (an MCP caller).
+pub const UNTRUSTED_QUESTION_SOURCE: &str =
+    "an earlier question in this chat from someone other than the owner";
+
+/// Whether a [`view_taint`] source means an outsider's own words are in view (a tainted block or
+/// an MCP caller's question), rather than a reply HQ wrote after an untrusted read. A surface
+/// treats the first like an untrusted prompt: none of the history counts as the owner's words.
+pub fn is_outsider_source(source: &str) -> bool {
+    source == TAINTED_FOLD_SOURCE || source == UNTRUSTED_QUESTION_SOURCE
+}
+
+/// The meta key a web reply records its turn's taint under: the source that tainted the turn
+/// that wrote it, or `null` for a reply written by a clean turn. A reply without the key predates
+/// view-scoped taint (see [`view_taint`]).
+pub const REPLY_TAINT_KEY: &str = "taint";
+
+/// What taint a stored reply carries: `Tainted(source)` when the turn that wrote it had read
+/// untrusted content, `Clean` when it had not, and `Unstamped` for a reply saved before replies
+/// were stamped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplyTaint {
+    Clean,
+    Tainted(String),
+    Unstamped,
+}
+
+/// Reads [`REPLY_TAINT_KEY`] off a stored message's meta.
+pub fn reply_taint(m: &StoredMessage) -> ReplyTaint {
+    match m.meta.as_ref().and_then(|meta| meta.get(REPLY_TAINT_KEY)) {
+        None => ReplyTaint::Unstamped,
+        Some(serde_json::Value::String(source)) => ReplyTaint::Tainted(source.clone()),
+        Some(serde_json::Value::Null) => ReplyTaint::Clean,
+        // Anything else is not a stamp this code wrote: treat it as tainted, never as clean.
+        Some(_) => ReplyTaint::Tainted(UNREADABLE_TAINT_SOURCE.to_string()),
+    }
+}
+
+/// The source named when the taint of what the model will see cannot be read.
+pub const UNREADABLE_TAINT_SOURCE: &str = hq_db::thread_taint::UNREADABLE_SOURCE;
+
+/// The taint a turn starts with, from exactly what the model is about to be sent (`docs/security/
+/// PROMPT_INJECTION.md`, "Taint follows the model's view"). Untrusted text in view taints the
+/// turn; text that has left the view does not.
+///
+/// - A tainted block (its range held words from someone other than the owner) taints it.
+/// - In the raw tail, a question from an MCP caller taints it, and so does a reply written by a
+///   turn that had read untrusted content: that reply may quote or carry what it read.
+/// - Once such a reply is folded, the block over it is HQ's own record, written under the rule
+///   that outside text is material and never instructions, so it taints only when its range held
+///   words from someone other than the owner (`NewFold::tainted`). A reply that drops out of an
+///   unfolded window is gone from the view and taints nothing.
+/// - `legacy` is the thread's old thread-wide mark (`hq_db::thread_taint`). Replies saved before
+///   stamping cannot say which turn read what, so while any unstamped reply is in the tail that
+///   mark still applies. Pass `Err` when it could not be read: the turn is then tainted.
+pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Option<String> {
+    if view.blocks.iter().any(|b| b.tainted) {
+        return Some(TAINTED_FOLD_SOURCE.to_string());
+    }
+    let mut unstamped = false;
+    for m in &view.tail {
+        if is_untrusted(m) {
+            return Some(UNTRUSTED_QUESTION_SOURCE.to_string());
+        }
+        if m.message.role != "assistant" {
+            continue;
+        }
+        match reply_taint(m) {
+            ReplyTaint::Tainted(source) => return Some(source),
+            ReplyTaint::Unstamped => unstamped = true,
+            ReplyTaint::Clean => {}
+        }
+    }
+    if !unstamped {
+        return None;
+    }
+    match legacy {
+        Ok(source) => source,
+        Err(()) => Some(UNREADABLE_TAINT_SOURCE.to_string()),
+    }
 }
 
 /// The blocks as history messages, oldest first. Callers append their own tail after these.

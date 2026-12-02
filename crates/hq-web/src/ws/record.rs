@@ -59,6 +59,9 @@ pub(super) struct TurnRecord {
     began: Began,
     /// The remembered notes shown to the model for this message, by number.
     recalled: Vec<i64>,
+    /// The source that first tainted the turn writing this reply. Always saved, as `null` for a
+    /// clean turn, so a later turn can tell a clean reply from one saved before stamping.
+    taint: Option<String>,
 }
 
 /// Wall-clock start of a reply (milliseconds since the epoch), taken when its record is made.
@@ -146,6 +149,11 @@ impl TurnRecord {
 
     pub(super) fn set_vault(&mut self, vault: std::path::PathBuf) {
         self.vault = Some(vault);
+    }
+
+    /// Records what tainted the turn writing this reply. The first source is kept.
+    pub(super) fn set_taint(&mut self, source: &str) {
+        self.taint.get_or_insert_with(|| source.to_string());
     }
 
     /// Adds the files a finished tool call named, when the tool is one that may name files.
@@ -307,7 +315,11 @@ impl TurnRecord {
         if let Some(driver) = &self.driver {
             meta.insert("driver".into(), driver.clone());
         }
-        (!meta.is_empty()).then_some(Value::Object(meta))
+        meta.insert(
+            hq_agent::fold::REPLY_TAINT_KEY.into(),
+            self.taint.clone().map_or(Value::Null, Value::String),
+        );
+        Some(Value::Object(meta))
     }
 }
 
@@ -641,6 +653,17 @@ mod tests {
     }
 
     #[test]
+    fn a_reply_is_stamped_with_the_first_source_that_tainted_its_turn() {
+        let mut r = TurnRecord::default();
+        r.observe(&SessionEvent::TextDelta("partial".into()));
+        r.set_taint("vault_search");
+        r.set_taint("web_fetch");
+        // Stopped mid-turn: what was saved still says what the turn had read.
+        let saved = r.take(None, true).unwrap();
+        assert_eq!(saved.meta.unwrap()["taint"], "vault_search");
+    }
+
+    #[test]
     fn only_the_first_taker_saves() {
         let mut r = TurnRecord::default();
         r.observe(&SessionEvent::TextDelta("partial".into()));
@@ -656,7 +679,8 @@ mod tests {
         r.observe(&SessionEvent::TextDelta("stream".into()));
         let saved = r.take(Some("final"), false).unwrap();
         assert_eq!(saved.content, "final");
-        assert!(saved.meta.is_none());
+        // A plain reply carries only its taint stamp: `null`, a clean turn.
+        assert_eq!(saved.meta, Some(json!({"taint": null})));
 
         assert!(TurnRecord::default().take(Some(""), false).is_none());
         assert!(

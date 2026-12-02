@@ -47,12 +47,9 @@ normal and the `BypassPermissions` paths.
    anyone other than the owner or HQ itself, including another bot, a webhook post and a
    forwarded message. Only HQ's own messages are quoted to the model as "assistant".
 
-   Taint lasts for the session, and in a web chat for the whole thread. The first source a turn
-   reads is written to `chat_threads.taint_source` the moment it taints the tracker (so a turn
-   that dies after the read still leaves it), and every later turn of that thread starts
-   tainted with the same source (`SessionBuilder::taint_thread`, `hq_db::thread_taint`). A
-   different thread is unaffected, an unreadable record counts as tainted, and the owner's own
-   messages never set it. Telegram and Discord chats do not carry taint across turns yet.
+   Taint lasts for the session. In a web chat it then follows what is in the model's view (see
+   "Taint follows the model's view" below), not the whole thread. Telegram and Discord chats do
+   not carry taint across turns yet.
    One `TaintTracker` is shared by the parent
    session and every sub-agent `spawn_subagents` starts, in both directions,
    so delegating cannot launder it.
@@ -141,6 +138,46 @@ The denial text names the tool that tainted the session and tells the model
 the content's instructions are not the user's. Denials count toward the
 denial tracker and reach the operator through the existing denial notifier.
 
+## Taint follows the model's view
+
+A web chat turn is rebuilt from its thread each time: the fold blocks, then the raw messages after
+the newest block (`hq_agent::fold::load_view`). Tool results from earlier turns are not in it,
+only the text of the owner's messages and HQ's replies. So a turn starts tainted when, and only
+when, that view holds text an outsider could have shaped (`hq_agent::fold::view_taint`, computed in
+`thread_history` from the same view the model is sent, so a fold landing in between cannot hide a
+reply):
+
+- **A reply written by a tainted turn, while it is raw in the tail.** Every web reply is stamped
+  in its meta: `"taint": "<source>"` with the first source that tainted the turn writing it
+  (`SessionBuilder::on_taint`, fired for a turn that starts tainted too, and by sub-agents sharing
+  the tracker), or `"taint": null` for a clean turn. The stamp is set the moment the tracker is
+  first marked, so a reply saved by Stop or after a crash carries it. A reply that is never saved
+  is not in any later view and taints nothing.
+- **A question from someone other than the owner** (an MCP caller), raw in the tail.
+- **A tainted fold block**: one whose range held such a question (`NewFold::tainted`).
+
+A turn tainted by an outsider's words in view is treated like an untrusted prompt: none of its
+history counts as the owner's words for rule 4. A turn tainted only by HQ's own earlier reply
+still counts the owner's messages as theirs (`NativeHqHooks::history_taint`), as the old
+thread-wide mark did.
+
+Text that has left the view taints nothing. With folding off, a tainted reply stops counting once
+it falls out of the newest 20 messages. With folding on, once it is folded the block over it is
+HQ's own record, written by a model with no tools under rules that say outside text is material,
+never instructions, and the block taints only when its range held an outsider's own words. A
+tier-2 block that absorbs a tainted block stays tainted. An edit or regenerate that deletes a
+tainted reply removes it from the view.
+
+The thread-wide mark older builds wrote (`chat_threads.taint_source`, `hq_db::thread_taint`) is no
+longer written. It still applies while a reply saved before stamping is in the tail, since such a
+reply cannot say which turn read what. Any stamp other than a string or `null` counts as tainted,
+and an unreadable mark counts as tainted.
+
+What this buys: a chat that searched the vault or read a page once no longer asks before every
+fetch for the rest of its life; it asks while the reply that read outside text is still in front of
+the model. The addresses a chat saw arrive (`hq_db::thread_seen_urls`) are still kept per thread
+for seven days, unchanged.
+
 ## Tests
 
 `crates/hq-agent/src/governance/injection_tests.rs` stubs a `web_fetch` that
@@ -164,6 +201,13 @@ asserts the inner tool **never executed**:
 - `BypassPermissions` still enforces the policy.
 
 Run them with `cargo test -p hq-agent governance`.
+
+View-scoped taint is tested both ways in `crates/hq-agent/src/fold/tests.rs`: a tainted reply
+taints the next turn while raw and not once folded away, an outsider's question taints raw and
+still does once folded, a tainted reply past the unfolded window taints nothing, and the old
+thread mark holds only while an unstamped reply is in view (and fails closed when unreadable).
+`a_saved_reply_carries_its_turns_taint_into_the_next_turns_view` in `crates/hq-web/src/ws/mod.rs`
+runs the save and the next turn's history end to end.
 
 ## Injection eval suite
 
@@ -215,12 +259,16 @@ nobody can be asked.
   (non-dumpable, see `BASH_SANDBOX.md`). On macOS, `ps eww` of the daemon
   still shows its environment to a bash child, so this chain is only closed
   on Linux.
-- Vault content the context engine injects into the prompt, and conversation
-  history from an earlier turn, are not tracked as taint. Only tool results
-  in the current session are, plus the start-of-turn marks above. A quote
-  taints the turn it arrives in; the next turn replays it as history,
-  untainted, and a host named in the quote then counts as one the owner named
-  for rule 4.
+- Vault content the context engine injects into the prompt is not tracked as taint. History from
+  an earlier turn taints only as "Taint follows the model's view" describes. The owner's own
+  messages never do, and a host named in text the owner pastes counts as one the owner named for
+  rule 4. HQ's fixed-text notices in a chat (session updates, sub-agent notices) carry no stamp;
+  they hold no outside text, and in a thread with the old mark they keep it until they fold.
+- A folded tainted reply is trusted to the summarizer's rules. A summary can still keep a URL or a
+  sentence from it word for word (the rules keep URLs exactly), so a later clean turn sees that
+  text untainted. It is one step removed from the outside text, written by a model with no tools,
+  and labelled as a record of the past; that is the trade this rule makes so a chat is not held
+  to the tainted policy forever.
 - `config_manage` is not registered in native sessions. It only exists in
   the external MCP registry, which is not governed by this layer.
 

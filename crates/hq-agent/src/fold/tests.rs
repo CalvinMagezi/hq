@@ -323,3 +323,142 @@ async fn needs_fold_matches_what_a_fold_would_do() {
     };
     assert!(!needs_fold(&db, &long, &off).unwrap());
 }
+
+/// A thread of `n` messages whose replies are stamped clean, except the reply at `tainted_at`
+/// (stamped with `web_fetch`) and the user message at `mcp_at` (an MCP caller's question).
+fn stamped_thread(
+    db: &Database,
+    n: usize,
+    tainted_at: Option<usize>,
+    mcp_at: Option<usize>,
+) -> String {
+    db.with_conn(|conn| {
+        let t = create_thread(conn, "t", "user", "user")?.thread_id;
+        for i in 0..n {
+            let (role, meta) = if i % 2 == 0 {
+                let mcp = (mcp_at == Some(i))
+                    .then(|| serde_json::json!({"source": {"kind": "mcp", "caller": "x"}}));
+                ("user", mcp)
+            } else {
+                let taint = if tainted_at == Some(i) {
+                    serde_json::json!("web_fetch")
+                } else {
+                    serde_json::Value::Null
+                };
+                (
+                    "assistant",
+                    Some(serde_json::json!({ REPLY_TAINT_KEY: taint })),
+                )
+            };
+            add_message_with_meta(conn, &t, role, &format!("FACT: item {i}"), meta.as_ref())?;
+        }
+        Ok(t)
+    })
+    .unwrap()
+}
+
+fn taint_of(db: &Database, t: &str, cfg: &ContextFoldConfig) -> Option<String> {
+    view_taint(&load_view(db, t, cfg).unwrap(), Ok(None))
+}
+
+#[tokio::test]
+async fn a_tainted_reply_taints_the_turn_while_in_view_and_not_once_folded_away() {
+    let db = Database::open_memory().unwrap();
+    let t = stamped_thread(&db, 20, Some(1), None);
+    // In the raw tail: the next turn starts tainted with the reply's source.
+    assert_eq!(taint_of(&db, &t, &cfg(8)).as_deref(), Some("web_fetch"));
+    // Folded: the block over it is HQ's record of owner-only words, and the turn is clean.
+    fold_thread(&db, &t, &cfg(8), &KeepFacts::new())
+        .await
+        .unwrap();
+    let view = load_view(&db, &t, &cfg(8)).unwrap();
+    assert!(!view.blocks.is_empty() && view.blocks.iter().all(|b| !b.tainted));
+    assert!(
+        view.tail
+            .iter()
+            .all(|m| reply_taint(m) != ReplyTaint::Tainted("web_fetch".into()))
+    );
+    assert_eq!(view_taint(&view, Ok(None)), None);
+}
+
+#[tokio::test]
+async fn an_outsiders_question_taints_in_the_tail_and_still_does_once_folded() {
+    let db = Database::open_memory().unwrap();
+    let t = stamped_thread(&db, 20, None, Some(2));
+    assert_eq!(
+        taint_of(&db, &t, &cfg(8)).as_deref(),
+        Some(UNTRUSTED_QUESTION_SOURCE)
+    );
+    fold_thread(&db, &t, &cfg(8), &KeepFacts::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        taint_of(&db, &t, &cfg(8)).as_deref(),
+        Some(TAINTED_FOLD_SOURCE)
+    );
+}
+
+#[test]
+fn a_tainted_reply_out_of_the_unfolded_window_taints_nothing() {
+    let db = Database::open_memory().unwrap();
+    let off = ContextFoldConfig {
+        enabled: false,
+        ..Default::default()
+    };
+    let near = stamped_thread(&db, 20, Some(1), None);
+    assert_eq!(taint_of(&db, &near, &off).as_deref(), Some("web_fetch"));
+    let far = stamped_thread(&db, 2 + UNFOLDED_WINDOW as usize, Some(1), None);
+    assert_eq!(taint_of(&db, &far, &off), None);
+}
+
+#[test]
+fn a_clean_thread_starts_clean() {
+    let db = Database::open_memory().unwrap();
+    let t = stamped_thread(&db, 12, None, None);
+    assert_eq!(taint_of(&db, &t, &cfg(16)), None);
+}
+
+#[test]
+fn the_old_thread_mark_holds_only_while_an_unstamped_reply_is_in_view() {
+    let db = Database::open_memory().unwrap();
+    let old = thread_with(&db, 6).0;
+    let view = load_view(&db, &old, &cfg(16)).unwrap();
+    assert_eq!(
+        view_taint(&view, Ok(Some("web_fetch".into()))).as_deref(),
+        Some("web_fetch")
+    );
+    assert_eq!(view_taint(&view, Ok(None)), None);
+    // Unreadable: fail closed.
+    assert_eq!(
+        view_taint(&view, Err(())).as_deref(),
+        Some(UNREADABLE_TAINT_SOURCE)
+    );
+    // Every reply in view is stamped: the old mark no longer applies.
+    let new = stamped_thread(&db, 6, None, None);
+    let view = load_view(&db, &new, &cfg(16)).unwrap();
+    assert_eq!(view_taint(&view, Ok(Some("web_fetch".into()))), None);
+    assert_eq!(view_taint(&view, Err(())), None);
+}
+
+#[test]
+fn a_stamp_this_code_did_not_write_counts_as_tainted() {
+    let db = Database::open_memory().unwrap();
+    let t = db
+        .with_conn(|conn| {
+            let t = create_thread(conn, "t", "user", "user")?.thread_id;
+            add_message(conn, &t, "user", "hi")?;
+            add_message_with_meta(
+                conn,
+                &t,
+                "assistant",
+                "hello",
+                Some(&serde_json::json!({ REPLY_TAINT_KEY: false })),
+            )?;
+            Ok(t)
+        })
+        .unwrap();
+    assert_eq!(
+        taint_of(&db, &t, &cfg(16)).as_deref(),
+        Some(UNREADABLE_TAINT_SOURCE)
+    );
+}

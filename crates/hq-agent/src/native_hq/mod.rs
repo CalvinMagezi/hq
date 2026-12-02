@@ -109,6 +109,13 @@ pub struct NativeHqHooks {
     pub worker_preset: bool,
     /// Start the turn tainted, naming why (see `SessionBuilder::untrusted_input`).
     pub untrusted_input: Option<String>,
+    /// Start the turn tainted because HQ's own earlier reply in view was written after an
+    /// untrusted read (`fold::view_taint`). Unlike `untrusted_input`, the prompt and the user
+    /// messages in `history` are still the owner's words.
+    pub history_taint: Option<String>,
+    /// Called once, with the source, when the turn is first tainted (see
+    /// `SessionBuilder::on_taint`).
+    pub on_taint: Option<crate::governance::TaintSink>,
     /// Nobody is there to approve a call: a watch firing, a turn the web driver or a follow-up
     /// started (see `SessionBuilder::unattended`).
     pub unattended: bool,
@@ -242,11 +249,17 @@ fn native_builder(
         base_builder = base_builder.worker_preset(hq_tools::github::clone_root());
     }
     if let Some(thread) = hooks.identity.as_ref().and_then(|i| i.web_thread()) {
-        base_builder = base_builder.taint_thread(thread);
+        base_builder = base_builder.thread_seen_urls(thread);
+    }
+    if let Some(hook) = &hooks.on_taint {
+        base_builder = base_builder.on_taint(hook.clone());
     }
     if let Some(source) = &hooks.untrusted_input {
         base_builder = base_builder.untrusted_input(source.clone());
-    } else if !hooks.prompt_by_hq {
+    } else if let Some(source) = &hooks.history_taint {
+        base_builder = base_builder.untrusted_input(source.clone());
+    }
+    if hooks.untrusted_input.is_none() && !hooks.prompt_by_hq {
         let earlier = hooks
             .history
             .iter()

@@ -469,7 +469,7 @@ fn open_thread(
     state: &WsState,
     req: &ChatRequest,
     claimed: Option<&str>,
-) -> (Option<String>, Vec<AgentMsg>) {
+) -> (Option<String>, ThreadHistory) {
     let (message, files) = (req.text.as_str(), req.files.as_slice());
     let db = &state.db;
     let tid = req.thread_id.clone().or_else(|| {
@@ -534,7 +534,7 @@ fn open_thread(
             .map(|a| thread_title(&a.name))
             .unwrap_or_default();
     }
-    if history.is_empty()
+    if history.messages.is_empty()
         && !title.is_empty()
         && db
             .with_conn(|conn| hq_db::chat::set_thread_title(conn, t, &title))
@@ -557,16 +557,18 @@ fn stored_text(req: &ChatRequest) -> String {
         .to_string()
 }
 
-/// A thread's history as the model sees it: its fold blocks (`hq_agent::fold`), then the
+/// A thread's history as the model sees it, and its taint: its fold blocks (`hq_agent::fold`), then the
 /// messages after the newest block. With folding off, the newest messages only.
 fn thread_history(
     db: &hq_db::Database,
     thread_id: &str,
     fold: &hq_core::config::ContextFoldConfig,
-) -> Vec<AgentMsg> {
+) -> ThreadHistory {
     let view = hq_agent::fold::load_view(db, thread_id, fold)
         .inspect_err(|e| tracing::warn!(thread_id, "could not load chat history: {e:#}"))
         .unwrap_or_default();
+    // From the same view the model is sent, so a fold landing in between cannot hide a reply.
+    let taint = hq_agent::fold::view_taint(&view, legacy_thread_taint(db, thread_id));
     let tail = view.tail.into_iter().map(|stored| {
         let (m, meta) = (stored.message, stored.meta);
         let text = chat_uploads::history_text(&m.content);
@@ -587,10 +589,31 @@ fn thread_history(
             reasoning_content: None,
         }
     });
-    hq_agent::fold::block_messages(&view.blocks)
+    let messages = hq_agent::fold::block_messages(&view.blocks)
         .into_iter()
         .chain(tail)
-        .collect()
+        .collect();
+    ThreadHistory { messages, taint }
+}
+
+/// The thread-wide mark older builds wrote (`hq_db::thread_taint`), which `view_taint` still
+/// honours while a reply saved before replies were stamped is in view. `Err` when unreadable.
+fn legacy_thread_taint(db: &hq_db::Database, thread_id: &str) -> Result<Option<String>, ()> {
+    db.with_conn(|conn| hq_db::thread_taint::source(conn, thread_id))
+        .map_err(|e| {
+            tracing::warn!(
+                thread_id,
+                "thread taint unreadable; treating it as tainted: {e:#}"
+            )
+        })
+}
+
+/// What a turn is sent from its thread's past, and the taint that past puts in the model's view.
+#[derive(Default)]
+pub(super) struct ThreadHistory {
+    pub(super) messages: Vec<AgentMsg>,
+    /// The source a turn starts tainted with (`hq_agent::fold::view_taint`), if any.
+    pub(super) taint: Option<String>,
 }
 
 /// The fold settings for a turn, read fresh so an edit applies without a restart.
@@ -740,7 +763,7 @@ fn spawn_supervised(
     turn: ChatTurn,
     config: Arc<hq_core::config::HqConfig>,
     message: String,
-    history: Vec<AgentMsg>,
+    history: ThreadHistory,
     files: Vec<ResolvedAttachment>,
 ) -> tokio::task::AbortHandle {
     let watcher = turn.clone();
@@ -772,9 +795,19 @@ impl ChatTurn {
         self,
         config: Arc<hq_core::config::HqConfig>,
         message: String,
-        history: Vec<AgentMsg>,
+        history: ThreadHistory,
         files: Vec<ResolvedAttachment>,
     ) {
+        let ThreadHistory {
+            messages: history,
+            taint: view_taint,
+        } = history;
+        // An outsider's words in view make the history no longer the owner's alone, as an
+        // untrusted prompt does; a reply HQ wrote after a read leaves the owner's words theirs.
+        let (outsider_taint, reply_taint) = match view_taint {
+            Some(s) if hq_agent::fold::is_outsider_source(&s) => (Some(s), None),
+            other => (None, other),
+        };
         // Reading files happens here, after turn_start, so a slow PDF never holds up the socket.
         let (message, image_parts) = chat_uploads::build_prompt(&message, &files).await;
         let streamed = Arc::new(AtomicBool::new(false));
@@ -822,10 +855,9 @@ impl ChatTurn {
                 .ask
                 .as_ref()
                 .and_then(ask::AskTurn::untrusted_source)
-                .or_else(|| {
-                    let thread = self.tid.as_deref()?;
-                    hq_agent::fold::tainted_source(&self.db, thread)
-                }),
+                .or_else(|| outsider_taint.clone()),
+            history_taint: reply_taint,
+            on_taint: Some(self.taint_sink()),
             pinned_model: self.ask.as_ref().and_then(|a| a.model.clone()),
             role: hooks_role,
             owner_approval: (!automated).then(|| self.owner_approval(&config)).flatten(),
@@ -1051,6 +1083,18 @@ impl ChatTurn {
         })
     }
 
+    /// Stamps this turn's reply with the source that first tainted the turn, so a later turn
+    /// that has the reply in view starts tainted (`hq_agent::fold::view_taint`).
+    fn taint_sink(&self) -> hq_agent::governance::TaintSink {
+        let record = self.record.clone();
+        Arc::new(move |source| {
+            record
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_taint(source);
+        })
+    }
+
     /// report_progress notes stream into the reply bubble; web has no
     /// background_turns row, so there is nothing else to update.
     fn progress_sink(&self) -> hq_agent::native_hq::ProgressSink {
@@ -1263,12 +1307,50 @@ mod tests {
                 Ok(t.thread_id)
             })
             .unwrap();
-        let history = thread_history(&state.db, &tid, &Default::default());
+        let history = thread_history(&state.db, &tid, &Default::default()).messages;
         assert_eq!(history.len(), 2);
         assert!(
             history
                 .iter()
                 .all(|m| !m.content.contains("secret-offer-line"))
+        );
+    }
+
+    #[test]
+    fn a_saved_reply_carries_its_turns_taint_into_the_next_turns_view() {
+        let state = test_state();
+        let reply = |taint: Option<&str>| {
+            let tid = state
+                .db
+                .with_conn(|c| Ok(hq_db::chat::create_thread(c, "t", "user", "user")?.thread_id))
+                .unwrap();
+            let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+            if let Some(source) = taint {
+                record.lock().unwrap().set_taint(source);
+            }
+            save_reply(
+                &state.db,
+                &tid,
+                &record,
+                Some("Here is what I found."),
+                false,
+            )
+            .unwrap();
+            tid
+        };
+        let tainted = reply(Some("web_fetch"));
+        let next = thread_history(&state.db, &tainted, &Default::default());
+        assert_eq!(next.taint.as_deref(), Some("web_fetch"));
+        assert_eq!(next.messages.len(), 1);
+        let clean = reply(None);
+        // The old thread-wide mark no longer applies once every reply in view is stamped.
+        state
+            .db
+            .with_conn(|c| hq_db::thread_taint::mark(c, &clean, "web_fetch"))
+            .unwrap();
+        assert_eq!(
+            thread_history(&state.db, &clean, &Default::default()).taint,
+            None
         );
     }
 

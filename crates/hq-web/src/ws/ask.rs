@@ -893,7 +893,8 @@ mod tests {
     fn later_turns_see_an_mcp_question_marked_as_untrusted() {
         let state = state();
         let (thread, _) = mixed_thread(&state);
-        let history = super::super::thread_history(&state.db, &thread, &Default::default());
+        let history =
+            super::super::thread_history(&state.db, &thread, &Default::default()).messages;
         assert!(
             history[0]
                 .content
