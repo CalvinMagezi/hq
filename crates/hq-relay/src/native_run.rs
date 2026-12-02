@@ -242,20 +242,44 @@ pub(crate) fn relay_fold_config(config: &HqConfig) -> hq_core::config::ContextFo
     }
 }
 
+/// What a relay turn reads before its own message: for the owner's own chat, the main thread's
+/// blocks and recent messages (what they said on the web too) and the taint they carry; for any
+/// other chat, its mirrored thread's blocks in front of the channel's own history.
+pub(crate) fn turn_history(
+    db: Option<&Database>,
+    config: &HqConfig,
+    mirror: &Mirror,
+    channel_history: Vec<ChatMessage>,
+) -> (Vec<ChatMessage>, Option<String>) {
+    if mirror.place.main {
+        let Some(db) = db else {
+            // No database: nothing to read the main chat from. Its own window is all there is.
+            return (channel_history, None);
+        };
+        let asked = mirror.thread_sync.last_user_message(&mirror.place);
+        let main = crate::main_chat::history(db, config, asked.as_deref());
+        return (main.messages, main.taint);
+    }
+    let history = fold_blocks(db, config, &mirror.place)
+        .into_iter()
+        .chain(channel_history)
+        .collect();
+    (history, None)
+}
+
 /// The fold blocks of a relay chat's mirrored thread, to go in front of the channel's own
 /// history. Empty when folding is off, the chat was never mirrored or the database is missing.
 pub(crate) fn fold_blocks(
     db: Option<&Database>,
     config: &HqConfig,
-    platform: &str,
-    external_id: &str,
+    place: &crate::thread_sync::ChatPlace,
 ) -> Vec<ChatMessage> {
     if !config.context_fold.enabled {
         return Vec::new();
     }
     let Some(db) = db else { return Vec::new() };
     let blocks = db.with_conn(|conn| {
-        let Some(thread) = hq_db::chat::find_platform_thread(conn, platform, external_id)? else {
+        let Some(thread) = place.existing_thread(conn)? else {
             return Ok(Vec::new());
         };
         hq_db::thread_folds::active(conn, &thread)
@@ -264,8 +288,8 @@ pub(crate) fn fold_blocks(
         Ok(blocks) => hq_agent::fold::block_messages(&blocks),
         Err(e) => {
             tracing::debug!(
-                platform,
-                external_id,
+                platform = place.platform,
+                external_id = %place.external_id,
                 "no fold blocks for relay chat: {e:#}"
             );
             Vec::new()
@@ -275,20 +299,22 @@ pub(crate) fn fold_blocks(
 
 /// After a relay reply: fold the mirrored thread's older messages in the background. `guest`
 /// names the person when the chat is not the owner's own, so the summary does not call them the
-/// owner.
+/// owner. The main thread folds with the web chat's settings, since the web reads it too.
 pub(crate) fn fold_after_turn(
     db: Option<&Arc<Database>>,
     config: &HqConfig,
-    platform: &str,
-    external_id: &str,
+    place: &crate::thread_sync::ChatPlace,
     guest: Option<&str>,
 ) {
-    let cfg = relay_fold_config(config);
+    let cfg = if place.main {
+        config.context_fold.clone()
+    } else {
+        relay_fold_config(config)
+    };
     let Some(db) = db.filter(|_| cfg.enabled) else {
         return;
     };
-    let thread =
-        db.with_conn(|conn| hq_db::chat::find_platform_thread(conn, platform, external_id));
+    let thread = db.with_conn(|conn| place.existing_thread(conn));
     if let Ok(Some(thread)) = thread {
         let speaker = guest.map_or_else(
             || hq_agent::fold::OWNER_SPEAKER.to_string(),
@@ -298,11 +324,39 @@ pub(crate) fn fold_after_turn(
     }
 }
 
-/// Where a chat turn's reply is mirrored for the web UI.
+/// Where a chat turn's messages are kept: the main thread for the owner's own chat, a platform
+/// thread for anyone else's.
+#[derive(Clone)]
 pub(crate) struct Mirror {
-    pub platform: &'static str,
+    pub place: crate::thread_sync::ChatPlace,
     pub thread_sync: crate::thread_sync::ThreadSync,
-    pub title: String,
+    /// The source that first tainted this turn, stamped on its reply in the main thread.
+    pub taint: crate::main_chat::TurnTaint,
+}
+
+impl Mirror {
+    pub(crate) fn new(
+        place: crate::thread_sync::ChatPlace,
+        thread_sync: crate::thread_sync::ThreadSync,
+    ) -> Self {
+        Self {
+            place,
+            thread_sync,
+            taint: Arc::default(),
+        }
+    }
+
+    /// Records the turn's reply, stamped with its taint in the main thread.
+    pub(crate) fn record_reply(&self, text: &str) {
+        crate::main_chat::record_reply(&self.thread_sync, &self.place, &self.taint, text);
+    }
+
+    /// The turn's taint sink, for a turn whose reply lands in the main thread.
+    pub(crate) fn taint_sink(&self) -> Option<hq_agent::governance::TaintSink> {
+        self.place
+            .main
+            .then(|| crate::main_chat::taint_sink(&self.taint))
+    }
 }
 
 /// Deliver a detached turn's result, then make it the turn's answer where the
@@ -320,13 +374,7 @@ pub(crate) fn detached_sink<K: ChatKey>(
     let state_file = Arc::new(state_file);
     Arc::new(move |outcome: DetachedTurnOutcome| {
         finish_detached(db.as_deref(), &send, &outcome);
-        mirror.thread_sync.record(
-            mirror.platform,
-            &key.to_string(),
-            &mirror.title,
-            "assistant",
-            &outcome.text,
-        );
+        mirror.record_reply(&outcome.text);
         let (threads, vault_path, state_file) =
             (threads.clone(), vault_path.clone(), state_file.clone());
         tokio::spawn(async move {
@@ -398,7 +446,13 @@ mod fold_tests {
         assert!(cfg.target_messages() * 2 <= crate::relay_common::KEPT_HISTORY);
 
         let db = Database::open_memory().unwrap();
-        assert!(fold_blocks(Some(&db), &config, "telegram", "42").is_empty());
+        let place = |platform: &'static str| crate::thread_sync::ChatPlace {
+            platform,
+            external_id: "42".into(),
+            title: "chat".into(),
+            main: false,
+        };
+        assert!(fold_blocks(Some(&db), &config, &place("telegram")).is_empty());
         db.with_conn(|c| {
             let t = hq_db::chat::find_or_create_platform_thread(c, "telegram", "42", "chat")?;
             let a = hq_db::chat::add_message(c, &t.thread_id, "user", "first")?;
@@ -420,14 +474,14 @@ mod fold_tests {
             )
         })
         .unwrap();
-        let blocks = fold_blocks(Some(&db), &config, "telegram", "42");
+        let blocks = fold_blocks(Some(&db), &config, &place("telegram"));
         assert_eq!(blocks.len(), 1);
         assert!(blocks[0].content.contains("the rent"));
-        assert!(fold_blocks(Some(&db), &config, "discord", "42").is_empty());
+        assert!(fold_blocks(Some(&db), &config, &place("discord")).is_empty());
 
         let mut off = config.clone();
         off.context_fold.enabled = false;
-        assert!(fold_blocks(Some(&db), &off, "telegram", "42").is_empty());
+        assert!(fold_blocks(Some(&db), &off, &place("telegram")).is_empty());
     }
 }
 
