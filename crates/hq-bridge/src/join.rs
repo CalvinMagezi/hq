@@ -48,13 +48,24 @@ impl JoinOptions {
 }
 
 /// A host that accepted the digits.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Joined {
     pub sas: String,
     /// The host's long-term identity, checked against what it promised before the digits.
     pub card: Card,
     /// What the host's registrar sent back (empty when pairing two devices).
     pub info: Option<serde_json::Value>,
+}
+
+/// The info may hold a secret (a provisioned key), so it is never printed.
+impl std::fmt::Debug for Joined {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Joined")
+            .field("sas", &self.sas)
+            .field("card", &self.card)
+            .field("info", &self.info.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

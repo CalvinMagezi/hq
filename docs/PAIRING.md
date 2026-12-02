@@ -137,6 +137,13 @@ limits (`LimitConfig`: 5 strikes per address, 20 per relay, 2 exchanges per sour
 sources remembered) and the two timeouts (10 s per step, 120 s for the person). The defaults are in
 `code.rs`, `limits.rs` and `host.rs`.
 
+### Handing over model access (`hq provision`)
+
+The same exchange runs under `hq/provision/<version>` for `hq provision give` and `hq provision receive`:
+someone with a paid model key hands it to another person's HQ in person, after typing the six digits that
+person's screen shows. Nothing is paired. How to use it: [First run](FIRST_RUN.md), "Set up by someone you
+trust"; the rules: `docs/security/PAIRING.md`, section 18.
+
 ### Registering a device with an `hq edge`
 
 The same exchange runs under the protocol name `hq/register/<version>` for the edge (workstream

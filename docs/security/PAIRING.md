@@ -508,3 +508,23 @@ cleared its row. Prompts and replies to a lent model cross the bridge like any s
 stream: end to end encrypted between the two paired keys, through the relay when there is no direct
 path (unless the hub's forward is `when: direct`, which pairing does not set).
 
+## 18. Model access handed over in person (`hq/provision/3`)
+
+`hq provision give` opens a pairing ticket with a third purpose, `Provision`
+(`crates/hq-bridge/src/provision.rs`). The one-time code, expiry, attempt caps, per-source limits,
+the commitment and the six digits are those of sections 4 and 5. Accepted, the giver's registrar
+returns `{provider, api_key, default_model}` in `Final.info`. Nothing is paired: the giver's card
+names a key made for the ticket, and the receiver dials from a throwaway endpoint, so neither side
+keeps the other's identity.
+
+| # | Who | Tries | What happens | Test |
+|---|---|---|---|---|
+| P1 | Anyone who sees the code | Takes the key | The key goes only to the device whose digits the giver typed; a wrong or missing answer sends nothing | `the_payload_is_sent_only_after_the_digits_are_accepted` |
+| P2 | A second device, or the same one again | Uses a spent code | The window is spent after one exchange and the registrar hands the payload out once | `a_provision_code_works_once`, `the_registrar_hands_the_payload_out_once` |
+| P3 | A pairing or edge ticket | Finishes a handover, or the other way round | The purpose is part of the ALPN; the gate closes the connection before any handler | `a_pair_ticket_cannot_finish_a_provision_and_back`, `protocol_names_carry_the_purpose_and_the_version` |
+| P4 | Anyone | Uses an expired code | Closed at the gate | `an_expired_provision_ticket_gives_nothing` |
+| P5 | Logs, panics, error text | Print the key | `Final`, `Joined` and `ProvisionPayload` redact it in `Debug`; provider errors pass through `scrub_key` | `the_key_never_appears_in_debug`, `a_bad_key_is_not_stored_and_the_error_hides_it` |
+| P6 | A hostile giver | Sends junk, or swaps a working key | The payload is parsed as untrusted input (known provider, key rules of first-run setup, a plain model name); it is stored only after a one-token test, and never over an existing key | `parse_payload_refuses_junk`, `receive_refuses_when_a_key_already_exists` |
+
+Residual: the receiver holds a working key and can read it from `config.yaml`, as with any key it
+typed itself. The giver limits what it can cost by giving a key with its own cap at the provider.

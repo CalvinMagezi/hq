@@ -10,28 +10,19 @@
 //! OpenRouter, Anthropic or Google is chosen is the one that answers the next turn.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
 use axum::response::IntoResponse;
 use hq_core::config::HqConfig;
 use hq_core::setup_provider::SetupProvider;
-use hq_core::types::{ChatMessage, MessageRole};
-use hq_llm::provider::{ChatRequest, LlmProvider};
-use hq_llm::{AnthropicProvider, OpenRouterProvider};
+pub(crate) use hq_core::setup_provider::first_key_patch;
+pub(crate) use hq_llm::key_check::{scrub_key, try_key};
 use serde::Deserialize;
 use serde_json::json;
 
 use crate::WsState;
 use crate::error::ApiError;
-
-const TEST_TIMEOUT: Duration = Duration::from_secs(15);
-const TEST_MAX_TOKENS: u32 = 1;
-const TEST_PROMPT: &str = "Reply with one word.";
-const MAX_KEY_CHARS: usize = 512;
-/// The router alias a config carries until someone picks a model; anything else is deliberate.
-const STOCK_DEFAULT_MODEL: &str = "relay";
 
 /// Serializes the "no key yet" check with the config write, so two setups cannot both pass it.
 /// Settings' key replacement takes it too.
@@ -63,77 +54,8 @@ async fn load_config() -> Result<HqConfig, ApiError> {
 }
 
 pub(crate) fn clean_key(raw: &str) -> Result<String, ApiError> {
-    let key = raw.trim();
-    if key.is_empty()
-        || key.chars().count() > MAX_KEY_CHARS
-        || key.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err(ApiError::bad_request("that does not look like an API key"));
-    }
-    Ok(key.to_string())
-}
-
-/// The model id the provider's own API expects: the router's `vendor/` prefix is dropped for the
-/// direct Anthropic and Google endpoints, and kept for OpenRouter.
-fn wire_model(provider: SetupProvider) -> &'static str {
-    let model = provider.cheap_model();
-    match provider {
-        SetupProvider::OpenRouter => model,
-        SetupProvider::Anthropic | SetupProvider::Google => {
-            model.split_once('/').map_or(model, |(_, m)| m)
-        }
-    }
-}
-
-fn client_for(provider: SetupProvider, key: &str) -> Box<dyn LlmProvider> {
-    match provider {
-        SetupProvider::OpenRouter => Box::new(OpenRouterProvider::new(key)),
-        SetupProvider::Anthropic => Box::new(AnthropicProvider::new(key)),
-        SetupProvider::Google => Box::new(OpenRouterProvider::new_with_base(
-            key,
-            hq_llm::openai_compat::GEMINI_OPENAI_BASE_URL,
-        )),
-    }
-}
-
-/// The provider's error text with the key taken out, so it can be shown and logged.
-pub(crate) fn scrub_key(error: &str, key: &str) -> String {
-    error.replace(key, "[key]")
-}
-
-/// One-token completion. The error text is the provider's and may contain the key: pass it
-/// through [`scrub_key`] before it goes anywhere.
-pub(crate) async fn try_key(provider: SetupProvider, key: &str) -> Result<(), String> {
-    let request = ChatRequest {
-        model: wire_model(provider).to_string(),
-        messages: vec![ChatMessage {
-            role: MessageRole::User,
-            content: TEST_PROMPT.to_string(),
-            tool_calls: Vec::new(),
-            tool_call_id: None,
-            reasoning_content: None,
-            image_parts: Vec::new(),
-        }],
-        tools: Vec::new(),
-        temperature: None,
-        max_tokens: Some(TEST_MAX_TOKENS),
-    };
-    let llm = client_for(provider, key);
-    match tokio::time::timeout(TEST_TIMEOUT, llm.chat(&request)).await {
-        Ok(Ok(_)) => Ok(()),
-        Ok(Err(e)) => Err(e.to_string()),
-        Err(_) => Err("the provider did not answer in time".to_string()),
-    }
-}
-
-/// The first model key: it also moves a stock or local default model onto that provider's
-/// cheap model, so the next turn has something to answer with.
-pub(crate) fn first_key_patch(config: &mut HqConfig, provider: SetupProvider, key: String) {
-    provider.set_key(config, key);
-    if config.default_model == STOCK_DEFAULT_MODEL || config.default_model.starts_with("ollama/") {
-        config.default_model = provider.cheap_model().to_string();
-    }
-    config.apply_cloud_key_flip(true);
+    hq_core::setup_provider::clean_key(raw)
+        .ok_or_else(|| ApiError::bad_request("that does not look like an API key"))
 }
 
 pub(crate) async fn status_handler(
@@ -214,27 +136,9 @@ mod tests {
     }
 
     #[test]
-    fn direct_providers_drop_the_router_vendor_prefix() {
-        assert_eq!(wire_model(SetupProvider::Anthropic), "claude-haiku-5.5");
-        assert_eq!(wire_model(SetupProvider::Google), "gemini-2.5-flash");
-        assert_eq!(
-            wire_model(SetupProvider::OpenRouter),
-            SetupProvider::OpenRouter.cheap_model()
-        );
-    }
-
-    #[test]
-    fn keys_are_trimmed_and_junk_is_refused() {
+    fn junk_keys_are_a_bad_request() {
         assert_eq!(clean_key("  sk-abc \n").unwrap(), "sk-abc");
-        for bad in [
-            "",
-            "   ",
-            "two words",
-            "a\tb",
-            &"k".repeat(MAX_KEY_CHARS + 1),
-        ] {
-            assert!(clean_key(bad).is_err(), "{bad:?}");
-        }
+        assert!(clean_key("two words").is_err());
     }
 
     /// One test owns the process env (HQ_CONFIG_PATH and the provider key variables),

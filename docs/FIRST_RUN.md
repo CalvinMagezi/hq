@@ -2,7 +2,7 @@
 audience: start
 order: 10
 summary: "Connect HQ to an AI service with one key, from the web app, with no terminal."
-updated: 2026-11-19
+updated: 2026-12-02
 ---
 
 # First run: connecting a model
@@ -42,6 +42,32 @@ Open HQ in the browser the first time, using the sign-in link your setup printed
 - The setup endpoints refuse to run on a server without a web token. They do not make an exception for requests that look local, because behind a proxy or `tailscale serve` every request looks local.
 - They refuse once any key exists (`409`), so the screen cannot be used to swap keys later. Replace or add a key from **Settings**, **Provider keys** instead (see below), or with `hq env` on the server.
 - Like other changes from the web app, the requests need the `X-HQ-Client` header, which a page on another site cannot add.
+
+## Set up by someone you trust
+
+A model key needs an account with a provider, and most providers take only a card in dollars. Someone who has one (a relative, a friend, a teacher, an organisation) can hand your HQ model access in person, so you never need a card or a key of your own.
+
+On their computer, with their key in an environment variable or ready to paste:
+
+```bash
+hq provision give --provider openrouter --key-from-env SPONSORED_KEY
+```
+
+It tests the key, then shows a QR code and a link that work once, for five minutes (`--ttl` to change). On yours:
+
+```bash
+hq provision receive 'hqpair://ticket/...'
+```
+
+Your screen shows six digits. Read them out; they type them on theirs. Only then is the key sent, and your HQ tests it before it stores it, the same way the setup screen does. Restart HQ if it is running.
+
+- **Give a key made for this person, with a spending limit.** Use is billed to whoever owns the key. On OpenRouter, make a separate key for each person and set its credit limit; the cap at the provider is what stops a runaway bill, and revoking that one key ends their access without touching yours (see [Spending limits](SPENDING_LIMITS.md), "At the service").
+- **The two machines must reach each other.** With no relay (the default) they need to be on the same network, or one must be reachable from the other. `--relay default` on both sides goes through n0's public relays instead.
+- **It never replaces a key.** An HQ that already has one refuses, and nothing changes. A key that fails the test is not stored.
+- **What the other side sees.** The receiver sees the name of the giver's machine (`--name` to change it). The key is never printed on either screen, never logged, and scrubbed from error text.
+- `--model` picks the model the person starts on; without it they start on the provider's low-cost model.
+
+The phone app and the web setup screen cannot receive model access this way yet; for now the person runs `hq provision receive` on the computer that runs their HQ.
 
 ## When it does not appear
 

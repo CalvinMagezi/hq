@@ -33,6 +33,54 @@ impl SetupProvider {
             Self::Google => config.google_ai_api_key = Some(key),
         }
     }
+
+    /// The name a person types or a payload carries: `openrouter`, `anthropic` or `google`.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::OpenRouter => "openrouter",
+            Self::Anthropic => "anthropic",
+            Self::Google => "google",
+        }
+    }
+}
+
+impl std::str::FromStr for SetupProvider {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().replace('_', "").as_str() {
+            "openrouter" => Ok(Self::OpenRouter),
+            "anthropic" => Ok(Self::Anthropic),
+            "google" => Ok(Self::Google),
+            _ => Err(format!(
+                "{s:?} is not a provider HQ can set up: use openrouter, anthropic or google"
+            )),
+        }
+    }
+}
+
+/// The longest text accepted as a provider key.
+pub const MAX_KEY_CHARS: usize = 512;
+
+/// The key with surrounding space trimmed, or `None` when the text cannot be a key: empty, too
+/// long, or holding a space or a control character.
+pub fn clean_key(raw: &str) -> Option<String> {
+    let key = raw.trim();
+    let junk = key.is_empty()
+        || key.chars().count() > MAX_KEY_CHARS
+        || key.chars().any(|c| c.is_whitespace() || c.is_control());
+    (!junk).then(|| key.to_string())
+}
+
+/// The first model key: it also moves a stock or local default model onto that provider's
+/// cheap model, so the next turn has something to answer with. Shared by the web setup screen
+/// and a key someone provisioned (`hq provision receive`).
+pub fn first_key_patch(config: &mut HqConfig, provider: SetupProvider, key: String) {
+    provider.set_key(config, key);
+    if config.default_model == ROUTER_DEFAULT_MODEL || config.default_model.starts_with("ollama/") {
+        config.default_model = provider.cheap_model().to_string();
+    }
+    config.apply_cloud_key_flip(true);
 }
 
 /// Provider whose cheap model a fresh config should start on: OpenRouter when its key is
@@ -123,6 +171,33 @@ pub fn follow_keys(config: &mut HqConfig, keyed: KeyedProviders) -> Option<&'sta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_trimmed_and_junk_is_refused() {
+        assert_eq!(clean_key("  sk-abc \n").as_deref(), Some("sk-abc"));
+        for bad in [
+            "",
+            "   ",
+            "two words",
+            "a\tb",
+            &"k".repeat(MAX_KEY_CHARS + 1),
+        ] {
+            assert!(clean_key(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_provider_name_round_trips_and_junk_is_refused() {
+        for p in [
+            SetupProvider::OpenRouter,
+            SetupProvider::Anthropic,
+            SetupProvider::Google,
+        ] {
+            assert_eq!(p.word().parse::<SetupProvider>(), Ok(p));
+        }
+        assert_eq!("OpenRouter".parse(), Ok(SetupProvider::OpenRouter));
+        assert!("openai".parse::<SetupProvider>().is_err());
+    }
 
     #[test]
     fn openrouter_wins_unless_a_direct_key_is_the_only_one() {
