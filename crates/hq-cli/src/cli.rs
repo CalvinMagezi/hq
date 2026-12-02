@@ -214,6 +214,11 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Bridge(commands::bridge::BridgeAction),
 
+    /// Model access from someone you trust, with no card of your own: give (shows a one-time code) or receive (`hq provision --help`)
+    #[cfg(all(unix, feature = "bridge"))]
+    #[command(subcommand)]
+    Provision(commands::provision::ProvisionAction),
+
     /// Add HQ to Claude Code and Claude Desktop through the paired hub: add, status, remove (`hq claude --help`)
     #[cfg(all(unix, feature = "bridge"))]
     #[command(subcommand)]

@@ -208,7 +208,7 @@ fn resolve_relay(text: &str, db: &Database) -> Result<String> {
         .unwrap_or_else(|| "none".to_string()))
 }
 
-fn relay_mode(text: &str) -> Result<RelayMode> {
+pub(crate) fn relay_mode(text: &str) -> Result<RelayMode> {
     match text {
         "none" => Ok(RelayMode::Disabled),
         "default" => {
@@ -611,7 +611,7 @@ fn report_setup(outcome: &hq_bridge::SetupOutcome) {
     }
 }
 
-fn read_link(arg: Option<String>) -> Result<String> {
+pub(crate) fn read_link(arg: Option<String>) -> Result<String> {
     use std::io::{BufRead, Read};
     match arg.as_deref() {
         Some(link) if link != "-" => Ok(link.to_string()),

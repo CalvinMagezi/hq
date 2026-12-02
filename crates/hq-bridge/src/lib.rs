@@ -17,6 +17,7 @@ pub mod host;
 pub mod join;
 pub mod key;
 pub mod limits;
+pub mod provision;
 pub mod qr;
 pub mod services;
 pub mod setup;

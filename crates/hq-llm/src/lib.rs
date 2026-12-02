@@ -15,6 +15,7 @@ pub mod decision_report;
 pub mod forecast;
 pub mod http;
 pub mod instrument;
+pub mod key_check;
 pub mod models;
 pub mod ollama;
 pub mod openai_compat;

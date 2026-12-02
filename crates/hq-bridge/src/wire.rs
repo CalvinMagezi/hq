@@ -86,7 +86,7 @@ pub enum Outcome {
     Unknown,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Final {
     pub result: Outcome,
     #[serde(default)]
@@ -98,6 +98,18 @@ pub struct Final {
     /// gave the device). Not used by pairing two devices.
     #[serde(default)]
     pub info: Option<serde_json::Value>,
+}
+
+/// The info may hold a secret (a provisioned key), so it is never printed.
+impl std::fmt::Debug for Final {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Final")
+            .field("result", &self.result)
+            .field("card", &self.card)
+            .field("bind_key", &"[redacted]")
+            .field("info", &self.info.as_ref().map(|_| "[redacted]"))
+            .finish()
+    }
 }
 
 pub fn b32(bytes: &[u8]) -> String {

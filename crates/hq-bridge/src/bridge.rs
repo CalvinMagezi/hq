@@ -836,8 +836,16 @@ impl Bridge {
         tuning: &Tuning,
         show_sas: impl FnOnce(&str),
     ) -> Result<JoinResult> {
-        if ticket.k != Purpose::Pair {
-            bail!("this ticket registers a device with an edge; it does not pair two machines");
+        match ticket.k {
+            Purpose::Pair => {}
+            Purpose::Register => {
+                bail!("this ticket registers a device with an edge; it does not pair two machines")
+            }
+            Purpose::Provision => {
+                bail!(
+                    "this ticket hands over model access (`hq provision receive`); it does not pair two machines"
+                )
+            }
         }
         let card = self.card();
         let mut opts = JoinOptions::new(&self.name, card.relays, card.addrs);
@@ -867,7 +875,7 @@ impl Bridge {
         show_sas: impl FnOnce(&str),
     ) -> Result<JoinResult> {
         if ticket.k != Purpose::Register {
-            bail!("this ticket pairs two machines; it does not register a device with an edge");
+            bail!("this ticket is not for an edge; it does not register a device with an edge");
         }
         // The edge dials this device through a relay it can see in its own list; the addresses
         // are left out, since the edge sees the one this connection came from anyway.

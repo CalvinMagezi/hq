@@ -34,6 +34,9 @@ pub enum Purpose {
     Pair,
     /// A device registers itself with an `hq edge` (the public forwarder).
     Register,
+    /// Someone the person trusts hands this device model access (`hq provision`): a provider,
+    /// a key and a default model, sent only after the digits matched.
+    Provision,
 }
 
 impl Purpose {
@@ -41,6 +44,7 @@ impl Purpose {
         match self {
             Purpose::Pair => "pair",
             Purpose::Register => "register",
+            Purpose::Provision => "provision",
         }
     }
 
@@ -62,7 +66,7 @@ impl Purpose {
         if hq != "hq" || rest.is_some() {
             return None;
         }
-        let purpose = [Purpose::Pair, Purpose::Register]
+        let purpose = [Purpose::Pair, Purpose::Register, Purpose::Provision]
             .into_iter()
             .find(|p| p.word() == word)?;
         Some((purpose, version.parse().ok()?))
@@ -419,7 +423,7 @@ mod tests {
 
     #[test]
     fn protocol_names_carry_the_purpose_and_the_version() {
-        for purpose in [Purpose::Pair, Purpose::Register] {
+        for purpose in [Purpose::Pair, Purpose::Register, Purpose::Provision] {
             for version in [3, 4] {
                 assert_eq!(
                     Purpose::from_alpn(&purpose.alpn(version)),
@@ -428,6 +432,8 @@ mod tests {
             }
         }
         assert_ne!(Purpose::Pair.alpn(3), Purpose::Register.alpn(3));
+        assert_ne!(Purpose::Pair.alpn(3), Purpose::Provision.alpn(3));
+        assert_ne!(Purpose::Register.alpn(3), Purpose::Provision.alpn(3));
         for bad in [
             &b"hq/pair"[..],
             b"hq/pair/x",
