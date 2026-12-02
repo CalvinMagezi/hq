@@ -40,6 +40,11 @@ const FROM_CACHE_HEADER = 'x-hq-cache'
 // header the saved copies lack, so a strict match would miss every cached chunk.
 const MATCH: CacheQueryOptions = { ignoreVary: true }
 
+/** Whether HQ asked that no copy of this answer be kept (a Private chat's). */
+function noStore(res: Response): boolean {
+  return /(^|,)\s*no-store\s*(,|$)/i.test(res.headers.get('Cache-Control') ?? '')
+}
+
 /** Files the app shell loads on start: the JS, CSS and fonts index.html references. */
 function referencedAssets(html: string): string[] {
   return [...new Set(html.match(/\/assets\/[\w.-]+\.(?:js|css|woff2)/g) ?? [])]
@@ -286,6 +291,8 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (!res.ok) return
           signedOut = false
+          // A Private chat's answers say no-store: keep no copy, and drop any kept before.
+          if (noStore(res)) return caches.open(cacheName).then((cache) => cache.delete(request, MATCH))
           const copy = res.clone()
           return caches
             .open(cacheName)

@@ -5,6 +5,7 @@ import { isHelperRun, type HelperRunState } from './helperRunsApi'
 import { loadMessages, parseToolArgs, refreshThreads, toThreadMessage, type ApiMessage } from './threadApi'
 import { alertReplyDone, chatOnScreen } from './replyAlerts'
 import { restoreDraft } from '~/components/chat/draftStore'
+import { noteLocked } from './unlockToken'
 
 type ChatEvent = Record<string, unknown>
 
@@ -196,6 +197,8 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
       break
     case 'chat_rejected':
       rejectSend(tid, str(msg.client_id), str(msg.reason) ?? 'The message was not sent', msg.running === true)
+      // A Private chat while the app is locked: the message waits as a draft behind the PIN.
+      if (msg.locked === true) noteLocked()
       break
     case 'relay_message': {
       const role = str(msg.role) ?? 'assistant'

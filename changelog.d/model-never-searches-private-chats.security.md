@@ -1,0 +1,1 @@
+**HQ's own chat search no longer reads Private chats.** The search HQ uses to recall earlier conversations could return messages from a chat you had marked Private, which broke the promise that a Private chat brings up nothing elsewhere. It now leaves them out, whether or not an app lock is set.

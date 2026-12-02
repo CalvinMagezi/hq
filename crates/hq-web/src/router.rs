@@ -248,6 +248,16 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             get(threads_api::list_threads_handler).post(threads_api::create_thread_handler),
         )
         .route("/api/shelf", get(shelf_api::shelf_handler))
+        .route("/api/lock", get(app_lock_api::lock_status_handler))
+        .route("/api/lock/unlock", post(app_lock_api::unlock_handler))
+        .route("/api/lock/lock", post(app_lock_api::lock_handler))
+        .route("/api/lock/pin", post(app_lock_api::set_pin_handler))
+        .route("/api/lock/remove", post(app_lock_api::remove_pin_handler))
+        .route(
+            "/api/lock/reset/challenge",
+            post(app_lock_reset::challenge_handler),
+        )
+        .route("/api/lock/reset", post(app_lock_reset::reset_handler))
         .route(
             "/api/threads/search",
             get(thread_search_api::search_threads_handler),
@@ -729,6 +739,11 @@ pub fn create_router(state: Arc<WsState>) -> Router {
         .layer(axum::middleware::from_fn(no_cache_shell))
         // Slow mobile links: gzip/brotli the PWA's JS and CSS and every JSON response.
         .layer(tower_http::compression::CompressionLayer::new())
+        // A Private chat's routes need a live unlock once a PIN is set, and are never cached.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            app_lock_gate::private_gate,
+        ))
         // Inside auth: a request that is not allowed in at all is refused first, and one that is
         // reaches a route Lite serves only if the profile lists it.
         .layer(axum::middleware::from_fn_with_state(

@@ -30,8 +30,14 @@ pub struct Row {
 /// Most rows one read returns, so a long history cannot make a request slow.
 pub const MAX_ROWS: i64 = 2_000;
 
-/// Up to `limit` messages of one source, newest first, from the owner's web chats.
-pub fn rows(conn: &Connection, source: Source, limit: i64) -> Result<Vec<Row>> {
+/// Up to `limit` messages of one source, newest first, from the owner's web chats. Private chats
+/// are left out unless `include_private` (the app lock was opened).
+pub fn rows(
+    conn: &Connection,
+    source: Source,
+    limit: i64,
+    include_private: bool,
+) -> Result<Vec<Row>> {
     let condition = match source {
         Source::SharedFiles => "m.role = 'user' AND instr(m.content, '<hq-attachments>') > 0",
         Source::MadeFiles => {
@@ -43,12 +49,12 @@ pub fn rows(conn: &Connection, source: Source, limit: i64) -> Result<Vec<Row>> {
         "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at, m.meta, th.title
            FROM chat_messages m
            JOIN chat_threads th ON th.thread_id = m.thread_id
-          WHERE th.platform = 'web' AND {condition}
+          WHERE th.platform = 'web' AND (?2 OR th.private = 0) AND {condition}
           ORDER BY m.created_at DESC, m.rowid DESC
           LIMIT ?1"
     );
     let mut stmt = conn.prepare(&sql)?;
-    let rows = stmt.query_map(params![limit.clamp(1, MAX_ROWS)], |row| {
+    let rows = stmt.query_map(params![limit.clamp(1, MAX_ROWS), include_private], |row| {
         let meta: Option<String> = row.get(5)?;
         Ok(Row {
             stored: StoredMessage {
@@ -99,19 +105,19 @@ mod tests {
         add_message(&conn, &t, "assistant", "read https://example.com/a").unwrap();
         add_message(&conn, &t, "user", "and http://example.org/b too").unwrap();
 
-        let shared = rows(&conn, Source::SharedFiles, 10).unwrap();
+        let shared = rows(&conn, Source::SharedFiles, 10, false).unwrap();
         assert_eq!(shared.len(), 1);
         assert_eq!(shared[0].thread_title, "School");
-        let made = rows(&conn, Source::MadeFiles, 10).unwrap();
+        let made = rows(&conn, Source::MadeFiles, 10, false).unwrap();
         assert_eq!(made.len(), 1);
         assert!(made[0].stored.meta.is_some());
-        let links = rows(&conn, Source::Links, 10).unwrap();
+        let links = rows(&conn, Source::Links, 10, false).unwrap();
         assert_eq!(links.len(), 2);
         assert!(
             links[0].stored.message.content.contains("example.org"),
             "newest first"
         );
-        assert_eq!(rows(&conn, Source::Links, 1).unwrap().len(), 1);
+        assert_eq!(rows(&conn, Source::Links, 1, false).unwrap().len(), 1);
     }
 
     #[test]
@@ -121,6 +127,19 @@ mod tests {
         let tg = crate::chat::find_or_create_platform_thread(&conn, "telegram", "9", "Telegram")
             .unwrap();
         add_message(&conn, &tg.thread_id, "user", "https://example.com/tg").unwrap();
-        assert!(rows(&conn, Source::Links, 10).unwrap().is_empty());
+        assert!(rows(&conn, Source::Links, 10, false).unwrap().is_empty());
+    }
+
+    #[test]
+    fn private_chats_stay_off_the_shelf_until_unlocked() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&conn).unwrap();
+        let t = create_thread(&conn, "Clinic", "user", "web")
+            .unwrap()
+            .thread_id;
+        add_message(&conn, &t, "user", "https://example.com/results").unwrap();
+        crate::chat::set_thread_private(&conn, &t, true).unwrap();
+        assert!(rows(&conn, Source::Links, 10, false).unwrap().is_empty());
+        assert_eq!(rows(&conn, Source::Links, 10, true).unwrap().len(), 1);
     }
 }

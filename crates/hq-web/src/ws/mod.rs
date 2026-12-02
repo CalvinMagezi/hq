@@ -48,6 +48,7 @@ const BUSY_REASON: &str =
     "A reply is still running in this chat. Stop it or wait for it to finish.";
 const LITE_CHAT_REASON: &str =
     "Chat is not part of HQ Lite. Use tasks and notes here, or run the full HQ for chat.";
+const LOCKED_REASON: &str = "This chat is private. Unlock HQ to write in it.";
 const GONE_REASON: &str = "That message is no longer in this chat, so it could not be edited.";
 
 /// What a browser may send over the socket. Unknown types are logged and ignored.
@@ -93,9 +94,23 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
     let mut rx = state.tx.subscribe();
     let mut signed_out = state.auth_epoch.subscribe();
     let (mut sender, mut receiver) = socket.split();
+    // This socket's view of the app lock: a Private chat's frames reach it only once unlocked.
+    let lock = Arc::new(crate::app_lock_gate::SocketLock::default());
+    // Frames for this socket alone, such as the refusal of a message sent into a locked chat.
+    let (own_tx, mut own_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
+    let send_state = state.clone();
+    let send_lock = lock.clone();
     let mut send_task = tokio::spawn(async move {
-        while let Some(frame) = next_frame(&mut rx).await {
+        loop {
+            let frame = tokio::select! {
+                f = next_frame(&mut rx) => match f {
+                    Some(f) if send_lock.may_send(&send_state, &f) => f,
+                    Some(_) => continue,
+                    None => break,
+                },
+                Some(f) = own_rx.recv() => f,
+            };
             if sender.send(Message::Text(frame.into())).await.is_err() {
                 break;
             }
@@ -105,7 +120,19 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
     let mut recv_task = tokio::spawn(async move {
         while let Some(Ok(msg)) = receiver.next().await {
             match msg {
-                Message::Text(text) => dispatch(&state, &text).await,
+                Message::Text(text) => match lock.inbound(&state, &text) {
+                    crate::app_lock_gate::Inbound::Pass => dispatch(&state, &text).await,
+                    crate::app_lock_gate::Inbound::Unlocked => {}
+                    crate::app_lock_gate::Inbound::Refuse {
+                        thread_id,
+                        client_id,
+                    } => {
+                        let _ = own_tx.send(
+                            json!({"type": "chat_rejected", "thread_id": thread_id, "client_id": client_id, "reason": LOCKED_REASON, "running": false, "locked": true})
+                                .to_string(),
+                        );
+                    }
+                },
                 Message::Close(_) => break,
                 _ => {}
             }

@@ -1,5 +1,6 @@
 import { Link, Outlet, createFileRoute, useLocation, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { AppLockSection } from '~/components/settings/AppLockSection'
 import { TrustedSites } from '~/components/settings/TrustedSites'
 import { HelpersAsk } from '~/components/settings/HelpersAsk'
 import { useEffect, useState } from 'react'
@@ -211,6 +212,7 @@ export function SafetyPage() {
   return (
     <>
       <SafetyView s={s} tab={tab} onTab={setTab} />
+      {tab === 'safety' && <AppLockSection />}
       {tab === 'safety' && <HelpersAsk />}
       {tab === 'safety' && <TrustedSites />}
     </>

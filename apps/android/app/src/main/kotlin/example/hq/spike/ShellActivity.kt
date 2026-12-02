@@ -6,6 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
@@ -108,6 +109,10 @@ import example.hq.spike.ui.usage.balanceFixture
 import example.hq.spike.ui.shell.NotBuilt
 import example.hq.spike.ui.shell.Place
 import example.hq.spike.ui.theme.HqTheme
+import example.hq.spike.ui.lock.LockScreen
+import example.hq.spike.data.AppLock
+import example.hq.spike.data.endUnlock
+import example.hq.spike.data.lockStatus
 
 /**
  * The native shell and the launcher screen. The WebView app (MainActivity) stays as a fallback that only
@@ -167,6 +172,40 @@ class ShellActivity : ComponentActivity() {
     private var upgraderOpen by mutableStateOf(false)
     private var postReplyNotifOpen by mutableStateOf(false)
     private var connectionOpen by mutableStateOf(false)
+
+    /** The app lock covers everything until the PIN is typed (data/AppLock.kt). */
+    private var locked by mutableStateOf(false)
+    private var stoppedAt: Long? = null
+    private var awayMinutes = AppLock.DEFAULT_AWAY_MINUTES
+    private var lockHandler: (() -> Unit)? = null
+
+    override fun onDestroy() {
+        if (AppLock.onLocked === lockHandler) AppLock.onLocked = null
+        super.onDestroy()
+    }
+
+    /** Asks HQ whether a PIN is set and whether this app's unlock still holds; HQ out of reach keeps what the phone remembered. */
+    private fun readLock() {
+        val client = HqServices.get(this).client
+        lifecycleScope.launch {
+            val status = runCatching { client.lockStatus() }.getOrNull() ?: return@launch
+            AppLock.rememberSet(this@ShellActivity, status.set)
+            awayMinutes = status.awayMinutes
+            // The recents screen keeps a picture of the last chat; with a lock it shows nothing.
+            if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!status.set)
+            if (status.set && !status.unlocked) {
+                AppLock.token = null
+                locked = true
+            } else if (!status.set) locked = false
+        }
+    }
+
+    /** Locks now: the unlock is forgotten here and ended on HQ. */
+    private fun lockNow() {
+        AppLock.token?.let { t -> lifecycleScope.launch { HqServices.get(this@ShellActivity).client.endUnlock(t) } }
+        AppLock.token = null
+        locked = true
+    }
     private var turnOnOrigin = NotifOrigin.Later
 
     private val askCalendarPermissions = registerForActivityResult(
@@ -233,10 +272,13 @@ class ShellActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         example.hq.spike.update.AppVisibility.visible = true
+        if (AppLock.wasSet(this) && AppLock.awayTooLong(stoppedAt, System.currentTimeMillis(), awayMinutes)) lockNow()
+        stoppedAt = null
     }
 
     override fun onStop() {
         example.hq.spike.update.AppVisibility.visible = false
+        stoppedAt = System.currentTimeMillis()
         super.onStop()
     }
 
@@ -431,6 +473,15 @@ class ShellActivity : ComponentActivity() {
         val settingsFixture = settingsFixture(fixtureName)
         val fixture = chatFixture(fixtureName) ?: (notesFixture ?: inboxFixture ?: tasksFixture ?: helpersFixture ?: settingsFixture)?.let { ChatUiState() }
         val services = HqServices.get(this)
+        // Screenshots of fixtures are never locked; a real open is, when a PIN is set.
+        if (fixtureName == null) {
+            locked = AppLock.wasSet(this) && AppLock.token == null
+            readLock()
+            // HQ refused a Private chat because the unlock ended there (idle, or locked elsewhere): lock here too.
+            val onLocked = { runOnUiThread { locked = true } }
+            AppLock.onLocked = onLocked
+            lockHandler = onLocked
+        }
         inboxFixture?.let(inbox::freeze)
         tasksFixture?.let(tasks::freeze)
         helpersFixture?.let(helpers::freeze)
@@ -562,6 +613,7 @@ class ShellActivity : ComponentActivity() {
                         else -> NotBuilt(place)
                     }
                 }
+                if (locked) LockScreen(onUnlocked = { locked = false })
             } }
         }
     }

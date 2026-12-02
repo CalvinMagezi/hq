@@ -448,6 +448,7 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
 
     /** The server wants this header on requests that change a helper, setup or a credential; sending it on every request is harmless. */
     internal fun authed(path: String) = Request.Builder().url(base + path).header("Authorization", "Bearer ${bearerToken()}").header("X-HQ-Client", "android")
+        .apply { AppLock.token?.let { header(AppLock.HEADER, it) } }
 
     /** Reads the sealed token now, so the first call from a screen does not wait on the Keystore. */
     fun warmUp() { runCatching { bearerToken() } }
@@ -479,6 +480,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
             response.use { r ->
                 val body = r.body.string()
                 if (!r.isSuccessful) {
+                    // A Private chat while the app is locked (its unlock ended on HQ): show the lock screen.
+                    if (r.code == HTTP_LOCKED) AppLock.locked()
                     val serverMsg = runCatching { JSONObject(body).optString("error", "").trim().ifBlank { null } }.getOrNull()
                     throw HqUnavailable("HTTP ${r.code} for ${request.url.encodedPath}", status = r.code, serverMessage = serverMsg)
                 }
@@ -505,6 +508,7 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         internal const val HTTP_CONFLICT = 409
         internal const val HTTP_BAD_REQUEST = 400
         internal const val HTTP_UNAUTHORIZED = 401
+        internal const val HTTP_LOCKED = 423
         internal const val HTTP_UNPROCESSABLE = 422
         private const val SUITE_READ_SECONDS = 300L
         private const val BEARER = "Bearer "

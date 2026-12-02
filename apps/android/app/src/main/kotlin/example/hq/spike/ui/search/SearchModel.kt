@@ -30,7 +30,9 @@ object SearchMatch {
     fun tasks(all: List<TaskItem>, q: String): List<TaskItem> =
         all.filter { hits("${it.displayId} ${it.title} ${it.description}", q) }.sortedWith(TasksLogic.byUrgency).take(MAX_PER_GROUP)
 
-    fun chats(all: List<ChatRow>, q: String): List<ChatRow> = all.filter { hits("${it.title} ${it.subtitle}", q) }.take(MAX_PER_GROUP)
+    /** A Private chat is matched only while the app lock is open, as HQ's own search does; [unlocked] is false with no PIN set. */
+    fun chats(all: List<ChatRow>, q: String, unlocked: Boolean = false): List<ChatRow> =
+        all.filter { (unlocked || !it.isPrivate) && hits("${it.title} ${it.subtitle}", q) }.take(MAX_PER_GROUP)
 
     /** Helpers are matched on the phone by what they work on and who does it. */
     fun helpers(all: List<HelperCard>, q: String): List<HelperCard> =

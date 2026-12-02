@@ -10,6 +10,8 @@ data class ChatThread(
     val updatedAt: String,
     val preview: String?,
     val unread: Int,
+    /** Marked Private by the owner: kept out of search on this phone while the app is locked or has no PIN. */
+    val isPrivate: Boolean = false,
 ) {
     companion object {
         fun from(o: JSONObject) = ChatThread(
@@ -18,6 +20,7 @@ data class ChatThread(
             updatedAt = o.optString("updated_at", ""),
             preview = o.optStringOrNull("last_message_preview"),
             unread = o.optInt("unread_count", 0),
+            isPrivate = o.optBoolean("private", false),
         )
     }
 }

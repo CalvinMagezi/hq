@@ -151,6 +151,8 @@ data class SettingsUi(
 enum class DlUndo { Forget, Remove }
 
 class SettingsActions(
+    /** A real HQ is behind these actions. Screenshots and word checks draw Settings without one, so cards that call HQ themselves stay out. */
+    val live: Boolean = false,
     val onOpen: () -> Unit = {},
     val onBack: () -> Unit = {},
     val onPage: (SettingsPage) -> Unit = {},
@@ -243,6 +245,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private var frozen = false
 
     val actions = SettingsActions(
+        live = true,
         onOpen = ::open,
         onBack = { _state.update { if (it.busyBehind()) it else if (it.stack.isEmpty()) it.copy(open = false, section = null, searchQuery = "") else it.copy(stack = it.stack.dropLast(1), section = null) } },
         onPage = { p -> openPage(p, null) },

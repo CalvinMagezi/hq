@@ -366,7 +366,9 @@ export const useThreadStore = create<ThreadState>()(
         const sorted = sortThreads(s.threads)
         const recent = sorted.slice(0, SAVED_THREADS)
         const threadMessages: Record<string, ThreadMessage[]> = {}
+        // A Private chat's messages are never kept on the device: HQ marks them no-store for the same reason.
         for (const t of recent) {
+          if (t.private) continue
           const msgs = s.threadMessages[t.threadId]
           if (msgs?.length) threadMessages[t.threadId] = msgs.slice(-SAVED_MESSAGES_PER_THREAD)
         }
