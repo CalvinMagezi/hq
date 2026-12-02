@@ -64,7 +64,7 @@ Leaving a ping alone is not an answer. A nudge keeps following up.
 
 ## Limits
 
-- Reminders ring from the machine that runs HQ. If it is off at the due time, the reminder rings when
+- Reminders ring from the machine that runs HQ. On the phone that holds for Standby too: the web process rings them itself, so a reminder set there still rings. If it is off at the due time, the reminder rings when
   HQ is back, labelled "Was due ...". `hq reminders doctor` says when any are overdue.
 - A reminder can arrive up to about 30 seconds late, plus the phone's own check of the inbox.
 - A reminder's text is part of its inbox item. It is pushed like other inbox items, and a push shows
