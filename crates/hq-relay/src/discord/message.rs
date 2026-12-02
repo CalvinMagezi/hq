@@ -272,11 +272,10 @@ impl Handler {
             None,
             Some(SKILL_HINT_BUDGET),
         );
-        let mirror = crate::native_run::Mirror {
-            platform: "discord",
-            thread_sync: self.thread_sync.clone(),
-            title: title.clone(),
-        };
+        let mirror = crate::native_run::Mirror::new(
+            super::chat_place(msg, channel_key, &title),
+            self.thread_sync.clone(),
+        );
         let guest_name = self
             .family_user_name(msg.author.id.get())
             .map(|s| s.to_string());
@@ -295,7 +294,7 @@ impl Handler {
             ctx.clone(),
             placeholder.id,
             images,
-            mirror,
+            mirror.clone(),
             guest_name,
             scope,
             untrusted_input,
@@ -323,7 +322,7 @@ impl Handler {
             effective_channel,
             &mut placeholder,
             result,
-            &title,
+            &mirror,
         )
         .await;
     }
@@ -335,7 +334,7 @@ impl Handler {
         effective_channel: ChannelId,
         placeholder: &mut Message,
         result: Result<String>,
-        title: &str,
+        mirror: &crate::native_run::Mirror,
     ) {
         let reply = match result {
             Ok(reply) if reply.is_empty() => {
@@ -361,13 +360,7 @@ impl Handler {
         };
         let _ = placeholder.delete(&ctx.http).await;
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        self.thread_sync.record(
-            "discord",
-            &effective_channel.get().to_string(),
-            title,
-            "assistant",
-            &reply,
-        );
+        mirror.record_reply(&reply);
         let mut last_sent: Option<Message> = None;
         for chunk in split_message(&reply, DC_MESSAGE_CHARS) {
             match effective_channel.say(&ctx.http, &chunk).await {

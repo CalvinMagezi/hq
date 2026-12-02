@@ -91,6 +91,9 @@ pub(super) async fn dispatch_hq(
         Some(&caller.identity.user_id),
         text,
     );
+    let (history, history_taint) =
+        crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
+    let (place, on_taint) = (mirror.place.clone(), mirror.taint_sink());
     let on_detached = crate::native_run::detached_sink(
         &threads,
         chat_key,
@@ -107,15 +110,9 @@ pub(super) async fn dispatch_hq(
         repo_root,
         session,
         hq_agent::native_hq::NativeHqHooks {
-            history: crate::native_run::fold_blocks(
-                row.db.as_deref(),
-                &config,
-                "telegram",
-                &chat_id.0.to_string(),
-            )
-            .into_iter()
-            .chain(inputs.history)
-            .collect(),
+            history,
+            history_taint,
+            on_taint,
             image_parts: inputs.images,
             on_event: Some(feed_hook(feed, fallback_seen.clone())),
             on_cancel: Some(crate::native_run::cancel_hook(&threads, chat_key)),
@@ -134,8 +131,7 @@ pub(super) async fn dispatch_hq(
     crate::native_run::fold_after_turn(
         row.db.as_ref(),
         &config,
-        "telegram",
-        &chat_id.0.to_string(),
+        &place,
         (caller.role == TelegramRole::Guest).then_some(caller.display_name.as_str()),
     );
 

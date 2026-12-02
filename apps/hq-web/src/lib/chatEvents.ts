@@ -2,7 +2,7 @@ import { useHQStore } from '~/store/hqStore'
 import { useHelperRunsStore } from '~/store/helperRunsStore'
 import { useThreadStore } from '~/store/threadStore'
 import { isHelperRun, type HelperRunState } from './helperRunsApi'
-import { loadMessages, parseToolArgs, refreshThreads, toThreadMessage, type ApiMessage } from './threadApi'
+import { loadMessages, parseToolArgs, refreshThreads, toRecordedVia, toThreadMessage, type ApiMessage } from './threadApi'
 import { alertReplyDone, chatOnScreen } from './replyAlerts'
 import { restoreDraft } from '~/components/chat/draftStore'
 import { noteLocked } from './unlockToken'
@@ -210,6 +210,7 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
         role: role as 'user' | 'assistant',
         content,
         createdAt,
+        recordedVia: toRecordedVia(str(msg.recorded_via)),
       })
       break
     }

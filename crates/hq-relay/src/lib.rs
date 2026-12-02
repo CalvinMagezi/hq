@@ -13,6 +13,7 @@
 
 mod chat_commands;
 mod heartbeat;
+mod main_chat;
 mod native_run;
 pub mod relay_common;
 mod session_info;
