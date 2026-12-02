@@ -27,6 +27,12 @@ object VaultRules {
 
     fun pinnedShown(pinned: List<NoteItem>): List<NoteItem> = pinned.take(MAX_PINNED)
 
+    /** The note HQ rewrites after each chat summary with what you asked for and have not finished (`hq_agent::fold::open_matters`). */
+    const val MATTERS_PATH = "Notebooks/Open matters.md"
+
+    /** How many open matters the note lists: its unticked checklist lines. The note says "Nothing open right now." when there are none. */
+    fun openMatters(note: String): Int = note.lineSequence().count { it.trimStart().startsWith("- [ ]") }
+
     /** The folder chips: [shown] in the row, [more] behind the More chip, and the Trash chip with its count (zero draws no number). */
     data class Chips(val shown: List<String>, val more: List<String>, val trash: Int) {
         val hasMore: Boolean get() = more.isNotEmpty()

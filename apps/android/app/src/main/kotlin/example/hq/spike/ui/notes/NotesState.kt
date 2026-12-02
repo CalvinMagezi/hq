@@ -29,6 +29,9 @@ sealed interface NotesRoute {
     data class Write(val path: String?) : NotesRoute
     data object Trash : NotesRoute
 
+    /** The messages starred in the chat. */
+    data object Starred : NotesRoute
+
     /** What the notes check found, with a repair beside each thing HQ can fix. */
     data object Health : NotesRoute
 }
@@ -42,6 +45,15 @@ sealed interface ReaderPhase {
 }
 
 data class TrashView(val loaded: Boolean = false, val failed: Boolean = false, val items: List<HqClient.TrashedNote> = emptyList(), val retentionDays: Int = 30, val open: Map<String, String> = emptyMap(), val busy: Set<String> = emptySet())
+
+/** The starred messages page: the list, and the whole text of the ones the owner opened (by message id). */
+data class StarredView(
+    val loaded: Boolean = false,
+    val failed: Boolean = false,
+    val items: List<example.hq.spike.data.SavedMessage> = emptyList(),
+    val open: Map<String, String> = emptyMap(),
+    val busy: Set<String> = emptySet(),
+)
 
 data class FolderView(val path: String, val folders: List<Pair<String, Int>> = emptyList(), val notes: List<String> = emptyList(), val loading: Boolean = true)
 
@@ -81,6 +93,9 @@ data class NotesUi(
     val recent: List<NoteItem> = emptyList(),
     val pinned: List<NoteItem> = emptyList(),
     val folders: List<String> = emptyList(),
+    /** How many open matters HQ lists; null when it has written no such note yet, so the home draws no row. */
+    val matters: Int? = null,
+    val starred: StarredView = StarredView(),
     val stack: List<NotesRoute> = emptyList(),
     val folder: FolderView? = null,
     val reader: ReaderPhase = ReaderPhase.Loading,

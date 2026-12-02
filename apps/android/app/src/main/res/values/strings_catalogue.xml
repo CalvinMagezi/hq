@@ -4588,6 +4588,12 @@
     <string name="vault_mark_hq">HQ</string>
     <string name="vault_mark_new">New</string>
     <string name="vault_mark_changed">Changed</string>
+    <string name="vault_chat_matters">Open matters</string>
+    <string name="vault_chat_starred">Starred messages</string>
+    <string name="vault_starred_loading">Getting starred messages</string>
+    <string name="vault_starred_empty">Nothing starred yet. Star a message in the chat to keep it here.</string>
+    <string name="vault_starred_failed">Starred messages did not load. Check your connection and try again.</string>
+    <string name="vault_starred_open_failed">Could not open that message, try again.</string>
     <string name="vault_hq_changed">HQ changed this.</string>
     <string name="vault_keep">Keep</string>
     <string name="vault_keep_failed">Could not keep this change, try again.</string>
