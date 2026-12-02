@@ -434,7 +434,7 @@ export function ChatAppsSection() {
       {!data.writable && <p className="a-muted a-body-sm">{t('settings_app_needs_token')}</p>}
       <RestartNotice restarter={restarter} />
       <ChatAppCard platform="telegram" data={data} restarter={restarter} />
-      <ChatAppCard platform="discord" data={data} restarter={restarter} />
+      {data.discord.built !== false && <ChatAppCard platform="discord" data={data} restarter={restarter} />}
     </section>
   )
 }

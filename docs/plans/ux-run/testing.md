@@ -43,7 +43,7 @@ owner should see, one line each.
    adb install -r app/build/outputs/apk/debug/app-debug.apk
    ```
 
-   Build `hq` for Android with `--features tunnel,bridge` (the recipe in `.github/workflows/android.yml`).
+   Build `hq` for Android with `--no-default-features --features telegram,suite,tunnel,bridge` (the recipe in `.github/workflows/android.yml`).
    Keep the `-P` paths in `~/.gradle/gradle.properties`, never in the repository.
 2. Never build a release locally. Releases come from CI (`release.yml`), and the update channel
    (`docs/UPDATE_SYSTEM.md`).

@@ -113,6 +113,14 @@ class SettingsWordsTest {
         assertEquals("No answer yet", SettingsWords.messagingStatus(testWords(), null))
     }
 
+    @Test fun aHubBuiltWithoutDiscordShowsOnlyTelegram() {
+        val phone = JSONObject("""{"telegram":{"token_set":true,"enabled":true,"built":true},"discord":{"built":false}}""")
+        assertEquals("Telegram on", SettingsWords.messagingStatus(testWords(), phone))
+        assertEquals(false, SettingsWords.appBuilt(phone, "discord"))
+        // An older hub sends no `built`: every app counts as built.
+        assertEquals(true, SettingsWords.appBuilt(JSONObject("""{"discord":{}}"""), "discord"))
+    }
+
     @Test fun devicesAreCounted() {
         assertEquals("1 signed in", SettingsWords.devicesStatus(testWords(), JSONObject("""{"devices":[{"id":"d1","label":"MacBook","created_at":"2026-10-20 10:00:00"}]}""")))
         assertEquals("None signed in", SettingsWords.devicesStatus(testWords(), JSONObject("""{"devices":[]}""")))

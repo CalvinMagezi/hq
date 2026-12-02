@@ -38,10 +38,17 @@ impl Default for RenderOptions {
     }
 }
 
+/// Where Android keeps the fonts every app may read. `fontdb`, which finds system fonts for
+/// Typst, knows no Android location, and the Android build carries no fonts of its own.
+#[cfg(target_os = "android")]
+const PLATFORM_FONT_DIRS: &[&str] = &["/system/fonts", "/product/fonts"];
+#[cfg(not(target_os = "android"))]
+const PLATFORM_FONT_DIRS: &[&str] = &[];
+
 /// Directories searched for fonts besides the system ones. This is how a
 /// machine gets CJK or brand fonts without them being bundled in the binary.
 fn font_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut dirs: Vec<PathBuf> = PLATFORM_FONT_DIRS.iter().map(PathBuf::from).collect();
     if let Some(dir) = std::env::var_os("HQ_EXPORT_FONT_DIR") {
         dirs.extend(std::env::split_paths(&dir));
     }
@@ -53,18 +60,44 @@ fn font_dirs(extra: &[PathBuf]) -> Vec<PathBuf> {
     dirs
 }
 
+/// Which fonts Typst may use besides the directories from [`font_dirs`].
+#[derive(Debug, Clone, Copy)]
+struct FontSearch {
+    /// The places `fontdb` knows for this OS (none on Android).
+    system: bool,
+    /// Typst's own fonts compiled into the binary. The Android build has none (see Cargo.toml).
+    bundled: bool,
+}
+
+const PLATFORM_FONTS: FontSearch = FontSearch {
+    system: true,
+    bundled: cfg!(not(target_os = "android")),
+};
+
+fn font_options(search: FontSearch, dirs: Vec<PathBuf>) -> TypstKitFontOptions {
+    let options = TypstKitFontOptions::default()
+        .include_system_fonts(search.system)
+        .include_dirs(dirs);
+    #[cfg(not(target_os = "android"))]
+    let options = options.include_embedded_fonts(search.bundled);
+    #[cfg(target_os = "android")]
+    debug_assert!(!search.bundled, "the Android build has no bundled fonts");
+    options
+}
+
 fn compile(
     doc: &Document,
     opts: &RenderOptions,
     mode: PageMode,
 ) -> Result<PagedDocument, ExportError> {
-    match compile_once(doc, opts, mode, opts.asset_root.as_deref()) {
+    let fonts = || font_options(PLATFORM_FONTS, font_dirs(&opts.font_dirs));
+    match compile_once(doc, opts, mode, opts.asset_root.as_deref(), fonts()) {
         Err(ExportError::Layout(msg)) if opts.asset_root.is_some() && msg.contains("image") => {
             // An attachment the engine cannot decode (corrupt, truncated, or a
             // format it does not support) must not cost the reader the whole
             // note. Retry with images off: they print as "[alt unavailable]".
             tracing::warn!(error = %msg, "export retried without images");
-            compile_once(doc, opts, mode, None)
+            compile_once(doc, opts, mode, None, fonts())
         }
         other => other,
     }
@@ -75,6 +108,7 @@ fn compile_once(
     opts: &RenderOptions,
     mode: PageMode,
     asset_root: Option<&std::path::Path>,
+    fonts: TypstKitFontOptions,
 ) -> Result<PagedDocument, ExportError> {
     let markup = typst_markup::build(doc, &opts.theme, mode, asset_root);
     let assets: Vec<(&str, &[u8])> = markup
@@ -84,12 +118,7 @@ fn compile_once(
         .collect();
     let engine = TypstEngine::builder()
         .main_file(markup.source.as_str())
-        .search_fonts_with(
-            TypstKitFontOptions::default()
-                .include_system_fonts(true)
-                .include_embedded_fonts(true)
-                .include_dirs(font_dirs(&opts.font_dirs)),
-        )
+        .search_fonts_with(fonts)
         .with_static_file_resolver(assets)
         .build();
     let warned = engine.compile::<PagedDocument>();
@@ -141,4 +170,46 @@ pub fn png(doc: &Document, opts: &RenderOptions) -> Result<Vec<u8>, ExportError>
         .first()
         .ok_or_else(|| ExportError::Render("document has no pages".into()))?;
     png_of(page, opts.png_pixels_per_pt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a phone export sees: no fonts in the binary, nothing `fontdb` knows, only a font
+    /// directory (`/system/fonts` there). The note must still lay out, with the directory's faces.
+    #[test]
+    fn a_pdf_needs_only_a_font_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        for (i, data) in typst_assets::fonts().enumerate() {
+            std::fs::write(dir.path().join(format!("font-{i}.otf")), data).unwrap();
+        }
+        let doc = Document::from_markdown(
+            "Phone export",
+            "Some **bold** and *italic* text.\n\n```\nlet x = 1;\n```\n",
+        );
+        let opts = RenderOptions::default();
+        let search = FontSearch {
+            system: false,
+            bundled: false,
+        };
+        let compiled = compile_once(
+            &doc,
+            &opts,
+            PageMode::Paged,
+            None,
+            font_options(search, vec![dir.path().to_path_buf()]),
+        )
+        .unwrap();
+        let pdf = typst_pdf::pdf(&compiled, &Default::default()).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(
+            text.contains("LibertinusSerif"),
+            "body font from the directory"
+        );
+        assert!(
+            text.contains("DejaVuSansMono"),
+            "code font from the directory"
+        );
+    }
 }
