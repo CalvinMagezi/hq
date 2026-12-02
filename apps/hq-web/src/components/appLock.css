@@ -1,0 +1,13 @@
+/* The app lock: covers everything, opaque, so nothing of a chat shows through on a lost phone. */
+.hq-lock{position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:calc(var(--safe-top, 0px) + 16px) 16px 24px;background:var(--surface-000);color:var(--ink);text-align:center;overflow:auto}
+.hq-lock-msg{min-height:20px;max-width:320px}
+.hq-lock .a-cap{max-width:320px}
+.hq-pin{display:flex;flex-direction:column;align-items:center;gap:16px}
+.hq-pin-dots{display:flex;gap:12px;min-height:14px}
+.hq-pin-dot{width:12px;height:12px;border-radius:50%;border:2px solid var(--ink-muted)}
+.hq-pin-dot.on{background:var(--ink);border-color:var(--ink)}
+.hq-pin-pad{display:grid;grid-template-columns:repeat(3,72px);gap:12px}
+.hq-pin-key{height:64px;border-radius:var(--radius-pill);background:var(--surface-200);color:var(--ink);font:600 24px/1 var(--font-sans);display:flex;align-items:center;justify-content:center;touch-action:manipulation}
+.hq-pin-key:disabled{opacity:.4}
+.hq-pin-key.go{background:var(--brand-green);color:var(--on-green)}
+@media (max-height:560px){.hq-pin-key{height:52px}.hq-pin-pad{gap:8px}}

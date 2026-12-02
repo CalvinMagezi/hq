@@ -29,6 +29,12 @@ class SearchMatchTest {
         assertEquals(listOf("a"), SearchMatch.chats(rows, "blocking").map { it.id })
     }
 
+    @Test fun aPrivateChatIsMatchedOnlyWhileUnlocked() {
+        val rows = listOf(ChatRow("a", "Clinic", "results came back", Group.Today, false, false, isPrivate = true), ChatRow("b", "Clinic bus", "", Group.Today, false, false))
+        assertEquals(listOf("b"), SearchMatch.chats(rows, "clinic").map { it.id })
+        assertEquals(listOf("a", "b"), SearchMatch.chats(rows, "clinic", unlocked = true).map { it.id })
+    }
+
     @Test fun recentSearchesKeepTheNewestOnceAndNotTheEmptyOne() {
         assertEquals(listOf("b", "a"), SearchMatch.remember(listOf("a"), "b"))
         assertEquals(listOf("A", "b"), SearchMatch.remember(listOf("b", "a"), " A "))

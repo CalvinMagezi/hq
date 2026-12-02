@@ -448,6 +448,7 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
 
     /** The server wants this header on requests that change a helper, setup or a credential; sending it on every request is harmless. */
     internal fun authed(path: String) = Request.Builder().url(base + path).header("Authorization", "Bearer ${bearerToken()}").header("X-HQ-Client", "android")
+        .apply { AppLock.token?.let { header(AppLock.HEADER, it) } }
 
     /** Reads the sealed token now, so the first call from a screen does not wait on the Keystore. */
     fun warmUp() { runCatching { bearerToken() } }

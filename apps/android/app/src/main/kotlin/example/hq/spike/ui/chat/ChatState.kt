@@ -67,6 +67,8 @@ data class ChatRow(val id: String, val title: String, val subtitle: String, val 
     val pinned: Boolean = false,
     /** A message is typed in this chat and not sent; the sheet says "Draft". */
     val hasDraft: Boolean = false,
+    /** Marked Private: search on this phone leaves it out unless the app is unlocked. */
+    val isPrivate: Boolean = false,
 )
 
 data class ChatUiState(

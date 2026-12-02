@@ -205,7 +205,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         // Matched before the state is updated: a long task list is not walked inside the update, which can run again.
         val tasks = SearchMatch.tasks(sources.tasks, q)
         val helpers = SearchMatch.helpers(sources.helpers, q)
-        val chats = if (down) emptyList() else SearchMatch.chats(sources.chats, q)
+        val chats = if (down) emptyList() else SearchMatch.chats(sources.chats, q, unlocked = example.hq.spike.data.AppLock.token != null)
         val searching = q.isNotBlank()
         _state.update {
             it.copy(

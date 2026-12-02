@@ -753,6 +753,10 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Approvals(commands::approvals::ApprovalsAction),
 
+    /// The app lock PIN: `hq lock status`, or `hq lock clear` for a forgotten PIN
+    #[command(subcommand)]
+    Lock(commands::lock::LockAction),
+
     /// The "I can also do this for you" offers: `hq offers replay` tunes them on past chats
     #[command(subcommand)]
     Offers(OffersAction),

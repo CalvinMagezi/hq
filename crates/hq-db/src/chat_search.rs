@@ -50,6 +50,9 @@ pub struct Filters {
     pub platform: Option<String>,
     /// Messages only: keep those with files or links.
     pub has: Option<Has>,
+    /// Look in chats the owner marked Private too. Off unless the caller proved the app lock was
+    /// opened: the model's own search never sets it, and the web sets it only for an unlocked app.
+    pub include_private: bool,
     pub limit: i64,
 }
 
@@ -110,6 +113,7 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
             AND (?3 IS NULL OR m.role = ?3)
             AND (?4 IS NULL OR m.created_at > ?4)
             AND (?5 IS NULL OR m.created_at < ?5)
+            AND (?9 OR th.private = 0)
           ORDER BY bm25(chat_fts)
           LIMIT ?6",
     )?;
@@ -122,7 +126,8 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
             f.before,
             f.limit.clamp(1, 100),
             f.platform,
-            f.has.map(Has::word)
+            f.has.map(Has::word),
+            f.include_private
         ],
         |row| {
             let message = ChatMessage {
@@ -184,11 +189,18 @@ fn run_fold_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<FoldH
            JOIN chat_threads th ON th.thread_id = t.thread_id
           WHERE fold_fts MATCH ?1 AND (?2 IS NULL OR t.thread_id = ?2)
             AND (?4 IS NULL OR th.platform = ?4)
+            AND (?5 OR th.private = 0)
           ORDER BY bm25(fold_fts)
           LIMIT ?3",
     )?;
     let rows = stmt.query_map(
-        params![fts, f.thread_id, f.limit.clamp(1, 20), f.platform],
+        params![
+            fts,
+            f.thread_id,
+            f.limit.clamp(1, 20),
+            f.platform,
+            f.include_private
+        ],
         |row| {
             let id: String = row.get(0)?;
             Ok(FoldHit {
@@ -234,11 +246,13 @@ pub fn search_folds_by_meaning(
         "SELECT t.id, t.thread_id, t.tier, t.message_count, t.summary, e.vector
            FROM thread_fold_embeddings e
            JOIN thread_folds t ON t.id = e.fold_id
+           JOIN chat_threads th ON th.thread_id = t.thread_id
           WHERE e.model = ?1 AND (?2 IS NULL OR e.thread_id = ?2)
+            AND (?3 OR th.private = 0)
           LIMIT 5000",
     )?;
     let mut hits: Vec<FoldHit> = stmt
-        .query_map(params![model, f.thread_id], |row| {
+        .query_map(params![model, f.thread_id, f.include_private], |row| {
             let id: String = row.get(0)?;
             let bytes: Vec<u8> = row.get(5)?;
             let similarity = cosine_similarity(query_vector, &bytes_to_embedding(&bytes));
@@ -325,6 +339,51 @@ mod tests {
             ..filters()
         };
         assert!(search_messages(&conn, "bus", &none).unwrap().is_empty());
+    }
+
+    #[test]
+    fn private_chats_are_searched_only_when_asked() {
+        let (conn, t, _) = setup();
+        let secret = create_thread(&conn, "Clinic", "user", "web")
+            .unwrap()
+            .thread_id;
+        let a = add_message(&conn, &secret, "user", "The clinic bus leaves at nine")
+            .unwrap()
+            .message_id;
+        let b = add_message(&conn, &secret, "assistant", "Noted")
+            .unwrap()
+            .message_id;
+        crate::chat::set_thread_private(&conn, &secret, true).unwrap();
+        insert(
+            &conn,
+            &NewFold {
+                thread_id: &secret,
+                tier: 1,
+                first_msg_id: &a,
+                last_msg_id: &b,
+                message_count: 2,
+                summary: "Clinic visit and the bus there",
+                source_tokens: 40,
+                summary_tokens: 12,
+                tainted: false,
+                model: "test",
+            },
+        )
+        .unwrap();
+        let hidden = search_messages(&conn, "bus", &filters()).unwrap();
+        assert!(hidden.iter().all(|h| h.message.thread_id == t));
+        assert!(
+            search_folds(&conn, "clinic", &filters())
+                .unwrap()
+                .is_empty()
+        );
+        let open = Filters {
+            include_private: true,
+            ..filters()
+        };
+        let all = search_messages(&conn, "bus", &open).unwrap();
+        assert!(all.iter().any(|h| h.message.thread_id == secret));
+        assert_eq!(search_folds(&conn, "clinic", &open).unwrap().len(), 1);
     }
 
     #[test]

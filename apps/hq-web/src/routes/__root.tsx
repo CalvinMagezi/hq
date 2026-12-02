@@ -20,6 +20,7 @@ import { SearchOverlay } from '~/components/SearchOverlay'
 import { QuickNoteOverlay } from '~/components/QuickNoteOverlay'
 import { VaultNoteDrawer } from '~/components/VaultNoteDrawer'
 import { InstallPrompt } from '~/components/InstallPrompt'
+import { AppLockGate } from '~/components/AppLockGate'
 import { openSignIn, SignedOutView, SignInPrompt } from '~/components/SignInPrompt'
 import { isCover, needsSignInPage, ownsSignedOut } from '~/lib/covers'
 import { BalanceChip, HeaderTitle, placeFact, placeTitle } from '~/components/StatusLine'
@@ -423,6 +424,8 @@ function VaultShell({ embedded }: { embedded: boolean }) {
             </div>
           </header>
         )}
+        {/* The Android app locks its own screen; the pages it shows inside it are never locked twice. */}
+        {!embedded && !signedOut && !signInNeeded && <AppLockGate />}
         <main className="a-main" id="hq-main">
           {!embedded && <SavedStrip state={connection.state} pathname={pathname} />}
           <div className="hq-place">

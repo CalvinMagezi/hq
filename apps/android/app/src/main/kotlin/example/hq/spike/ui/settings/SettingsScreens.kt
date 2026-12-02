@@ -612,6 +612,7 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
             }
         }
         Page(scroller) {
+            if (ui.safetyTab == SettingsWords.SafetyTab.Safety) AppLockCard()
             Notice(stringResource(R.string.settings_read_only_notice))
             val rows = SettingsWords.safetyRows(w, ui.snap.settings, ui.safetyTab)
             Box(Modifier.padding(top = 12.dp)) {

@@ -60,6 +60,8 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             before: filters.before.clone(),
             platform: None,
             has: None,
+            // A Private chat brings up nothing in any other chat, so the model never searches one.
+            include_private: false,
             limit: filters.limit,
         };
         let query_vector = match &self.embedder {
@@ -105,14 +107,16 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
 fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<MessageHit>> {
     let pattern = format!("%{}%", escape_like(&f.query));
     let mut stmt = conn.prepare(
-        "SELECT message_id, thread_id, role, content, created_at
-           FROM chat_messages
-          WHERE content LIKE ?1 ESCAPE '\\'
-            AND (?2 IS NULL OR thread_id = ?2)
-            AND (?3 IS NULL OR role = ?3)
-            AND (?4 IS NULL OR created_at > ?4)
-            AND (?5 IS NULL OR created_at < ?5)
-          ORDER BY created_at DESC
+        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at
+           FROM chat_messages m
+           JOIN chat_threads th ON th.thread_id = m.thread_id
+          WHERE m.content LIKE ?1 ESCAPE '\\'
+            AND th.private = 0
+            AND (?2 IS NULL OR m.thread_id = ?2)
+            AND (?3 IS NULL OR m.role = ?3)
+            AND (?4 IS NULL OR m.created_at > ?4)
+            AND (?5 IS NULL OR m.created_at < ?5)
+          ORDER BY m.created_at DESC
           LIMIT ?6",
     )?;
     let rows = stmt.query_map(
@@ -681,6 +685,25 @@ mod tests {
         assert_eq!(results[0]["content"], "goodbye world");
         assert_eq!(results[0]["thread_id"], thread_id);
         assert_eq!(results[0]["message_id"], msg.message_id);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_private_chat_is_never_searched_by_the_model() -> Result<()> {
+        let db = Arc::new(Database::open_memory()?);
+        let tool = SessionSearchTool::new(db.clone());
+        db.with_conn(|conn| {
+            let t = create_thread(conn, "Clinic", "user", "web")?;
+            add_message(conn, &t.thread_id, "user", "my test results came back")?;
+            hq_db::chat::set_thread_private(conn, &t.thread_id, true)?;
+            Ok(())
+        })?;
+        // Neither the keyword search nor the substring fallback ("resul" is a partial word) finds it.
+        for q in ["results", "resul"] {
+            let result = tool.execute(json!({ "query": q })).await?;
+            let results = result["results"].as_array().unwrap();
+            assert!(results.is_empty(), "{q} found a private chat: {result}");
+        }
         Ok(())
     }
 

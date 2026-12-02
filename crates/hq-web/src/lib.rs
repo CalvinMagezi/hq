@@ -7,6 +7,7 @@ pub use api::HEALTH_SERVICE;
 pub use router::create_router;
 pub use vault_api::{lite_hides, lite_hides_resolved};
 mod adoption_api;
+mod app_lock_api;
 pub mod auth;
 mod auto_title;
 mod budgets_api;
@@ -111,6 +112,8 @@ pub struct WsState {
     pub web_bind_is_loopback: bool,
     /// Single-use tickets for opening `/ws` when a web token is set.
     pub(crate) ws_tickets: Arc<auth::WsTickets>,
+    /// Live app-lock unlocks: only a request carrying one sees Private chats in search.
+    pub(crate) unlocks: app_lock_api::Unlocks,
     /// The claude.ai connector's origins, when `mcp_connector` is on and valid.
     pub(crate) connector: Option<hq_core::config::ConnectorSettings>,
     /// The connector's configuration as it was when the connector was configured, kept for the
@@ -176,6 +179,7 @@ impl WsState {
             allowed_origins,
             web_bind_is_loopback,
             ws_tickets: Arc::new(auth::WsTickets::default()),
+            unlocks: Default::default(),
             connector: None,
             connector_cfg: None,
             active_chat_turns: Arc::new(tokio::sync::RwLock::new(std::collections::HashMap::new())),

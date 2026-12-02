@@ -7,6 +7,10 @@ import { getMessageWindow, type MessageWindow } from '~/lib/threadSearchApi'
 import type { ThreadMessage } from '~/store/threadStore'
 import { ChatBubble } from './ChatBubble'
 import './chat.css'
+import { HqHttpError } from '~/lib/hqAuth'
+import { lockNow } from '~/lib/appLock'
+
+const HTTP_LOCKED = 423
 
 interface Props {
   threadId: string
@@ -37,7 +41,11 @@ export function MessageWindowSheet({ threadId, messageId, title, onClose, onOpen
     setGone(false)
     getMessageWindow(threadId, messageId)
       .then((w) => live && setWin(w))
-      .catch(() => live && setGone(true))
+      .catch((err) => {
+        // A Private chat while the app is locked: ask for the PIN instead of calling it gone.
+        if (err instanceof HqHttpError && err.status === HTTP_LOCKED) lockNow()
+        if (live) setGone(true)
+      })
     return () => {
       live = false
     }

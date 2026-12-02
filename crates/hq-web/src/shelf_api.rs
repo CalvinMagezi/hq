@@ -171,8 +171,11 @@ fn items_from(source: Source, rows: Vec<Row>) -> Vec<ShelfItem> {
 
 pub(crate) async fn shelf_handler(
     State(state): State<Arc<WsState>>,
+    headers: axum::http::HeaderMap,
     Query(q): Query<ShelfQuery>,
 ) -> Response {
+    // Private chats join the Shelf only for an unlocked app, as in search.
+    let include_private = crate::app_lock_api::unlocked(&state, &headers);
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let source = match (q.kind.as_deref().unwrap_or("files"), q.by.as_deref()) {
         ("links", _) => Source::Links,
@@ -187,7 +190,7 @@ pub(crate) async fn shelf_handler(
     let rows_wanted = (limit as i64).saturating_mul(ROWS_PER_ITEM);
     match state
         .db
-        .with_conn(|conn| hq_db::chat_shelf::rows(conn, source, rows_wanted))
+        .with_conn(|conn| hq_db::chat_shelf::rows(conn, source, rows_wanted, include_private))
     {
         Ok(rows) => {
             let mut items = items_from(source, rows);
@@ -267,28 +270,52 @@ mod tests {
             })
             .unwrap();
 
-        let mine =
-            body(shelf_handler(State(state.clone()), Query(query("files", Some("you")))).await)
-                .await;
+        let mine = body(
+            shelf_handler(
+                State(state.clone()),
+                Default::default(),
+                Query(query("files", Some("you"))),
+            )
+            .await,
+        )
+        .await;
         let items = mine["items"].as_array().unwrap();
         assert_eq!(items.len(), 1, "the path outside the vault is dropped");
         assert_eq!(items[0]["name"], "r.pdf");
         assert_eq!(items[0]["by"], "you");
         assert_eq!(items[0]["thread_title"], "School");
 
-        let made =
-            body(shelf_handler(State(state.clone()), Query(query("files", Some("hq")))).await)
-                .await;
+        let made = body(
+            shelf_handler(
+                State(state.clone()),
+                Default::default(),
+                Query(query("files", Some("hq"))),
+            )
+            .await,
+        )
+        .await;
         assert_eq!(made["items"][0]["path"], "Exports/s.xlsx");
         assert_eq!(made["items"][0]["by"], "hq");
 
-        let links =
-            body(shelf_handler(State(state.clone()), Query(query("links", None))).await).await;
+        let links = body(
+            shelf_handler(
+                State(state.clone()),
+                Default::default(),
+                Query(query("links", None)),
+            )
+            .await,
+        )
+        .await;
         let items = links["items"].as_array().unwrap();
         assert_eq!(items.len(), 1, "one link, said twice");
         assert_eq!(items[0]["by"], "you", "shown at its newest message");
 
-        let bad = shelf_handler(State(state), Query(query("photos", None))).await;
+        let bad = shelf_handler(
+            State(state),
+            Default::default(),
+            Query(query("photos", None)),
+        )
+        .await;
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
     }
 }

@@ -44,6 +44,8 @@ export interface MatterHit {
 export interface ThreadSearchResult {
   matters: MatterHit[]
   messages: MessageHit[]
+  /** Private chats were left out: the app is locked, or no PIN is set. */
+  privateHidden: boolean
 }
 
 export interface MessageWindow {
@@ -99,8 +101,8 @@ export async function searchThreads(query: string, options: SearchOptions = {}):
   if (options.has) params.set('has', options.has)
   const after = periodStart(options.period ?? 'any')
   if (after) params.set('after', after)
-  const res = await hqJson<{ matters: ApiMatterHit[]; messages: ApiMessageHit[] }>(`/api/threads/search?${params}`)
-  return { matters: res.matters.map(toMatterHit), messages: res.messages.map(toMessageHit) }
+  const res = await hqJson<{ matters: ApiMatterHit[]; messages: ApiMessageHit[]; private_hidden?: boolean }>(`/api/threads/search?${params}`)
+  return { matters: res.matters.map(toMatterHit), messages: res.messages.map(toMessageHit), privateHidden: res.private_hidden === true }
 }
 
 interface ApiWindow {

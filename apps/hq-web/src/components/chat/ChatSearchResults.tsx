@@ -4,6 +4,7 @@ import { t, tn } from '~/strings'
 import { relTime } from '~/lib/time'
 import { highlightParts, MIN_SEARCH_CHARS, searchThreads, snippetAround, type SearchFrom, type SearchHas, type SearchPeriod, type ThreadSearchResult } from '~/lib/threadSearchApi'
 import { MessageWindowSheet } from './MessageWindowSheet'
+import { lockNow, unlockToken } from '~/lib/appLock'
 import './chat.css'
 
 /** Wait for a pause in typing before asking the server. */
@@ -30,7 +31,11 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
     let live = true
     const timer = setTimeout(() => {
       searchThreads(text, { from, has, period })
-        .then((result) => live && setState({ kind: 'done', result }))
+        .then((result) => {
+          // Private chats were left out though this app holds an unlock: the server ended it, so lock.
+          if (result.privateHidden && unlockToken()) lockNow()
+          if (live) setState({ kind: 'done', result })
+        })
         .catch(() => live && setState({ kind: 'failed' }))
     }, DEBOUNCE_MS)
     return () => {
@@ -92,6 +97,9 @@ export function ChatSearchResults({ query, onOpenChat }: Props) {
       )}
       {state.kind === 'done' && state.result.matters.length === 0 && state.result.messages.length === 0 && (
         <p className="a-body-sm a-muted hq-chat-empty">{t('chat_search_none', { query: text })}</p>
+      )}
+      {state.kind === 'done' && state.result.privateHidden && !unlockToken() && (
+        <p className="a-cap a-muted hq-chat-empty">{t('chat_search_private_off')}</p>
       )}
       {state.kind === 'done' && state.result.matters.length > 0 && (
         <section>
