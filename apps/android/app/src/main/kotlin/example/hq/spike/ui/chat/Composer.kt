@@ -163,8 +163,12 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
         )
         val tick = rememberTick()
         // Three controls at rest: Plus, the field, and one button that is voice, send or stop.
-        when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null)) {
+        when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null)) {
             SendKey.Stop -> StopButton { tick(); actions.onStop() }
+            SendKey.StopAndSend -> {
+                StopButton { tick(); actions.onStop() }
+                SendButton(state.canSend) { tick(); actions.onSend() }
+            }
             SendKey.Send -> SendButton(state.canSend) { tick(); actions.onSend() }
             SendKey.Voice -> VoiceButton(onVoice)
         }

@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import example.hq.spike.AlertPoster
 import example.hq.spike.NoticeWords
 import example.hq.spike.data.ChatEvent
+import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqClient
 import example.hq.spike.R
 import org.json.JSONException
@@ -55,6 +56,8 @@ class ChatActions(
     val onDraft: (String) -> Unit = {},
     val onSend: () -> Unit = {},
     val onRetrySend: (String) -> Unit = {},
+    /** Removes a message still waiting on the phone to be sent. */
+    val onRemoveQueued: (String) -> Unit = {},
     val onFollowUp: (String) -> Unit = {},
     val onStop: () -> Unit = {},
     val onRetry: () -> Unit = {},
@@ -136,13 +139,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private class LastQuestion(val threadId: String?, val text: String, val files: List<Attachment>, val contexts: List<ContextRef>)
     private var lastQuestion: LastQuestion? = null
     private val sentReplace = mutableMapOf<String, String>()
+    private val outbox = services.chatOutbox
+
+    /** Waiting messages the owner removed, so their bubble goes instead of turning into a send. */
+    private val removedQueued = mutableSetOf<String>()
     private var archiving: Pair<String, Job>? = null
     private var frozen = false
     var onLocalOfferAccepted: (LocalOfferKind) -> Unit = {}
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onFollowUp = ::followUp, onStop = ::stop, onRetry = ::retry,
+        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onStop = ::stop, onRetry = ::retry,
         onOpenChats = ::openChats, onCloseChats = { _state.update { it.copy(chatsOpen = false) } }, onNewChat = { newChat() },
         onOpenChat = ::openThread, onSearchChats = { q -> _state.update { it.copy(chatSearch = q) } },
         onArchive = ::archive, onUndo = ::undoArchive, onDismissNotice = { commitArchive(); _state.update { it.copy(notice = null) } },
@@ -176,6 +183,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(connected = c, offlineSince = if (c) null else it.offlineSince ?: System.currentTimeMillis(), messages = msgs)
                 }
                 if (c) reconcile()
+            }
+        }
+        viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(outbox.entries, services.status) { _, st -> st is Connection.Offline }.collect { off ->
+                if (frozen) return@collect
+                _state.update { it.copy(offline = off) }
+                mergeQueued()
             }
         }
         // hq may still be starting when the app opens; open the latest chat the first time it answers.
@@ -212,6 +226,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             // A turn_end may be among the frames that were lost, so the running state is checked as after a reconnect.
             is ChatEvent.Lagged -> viewModelScope.launch { reconcile() }
+            // HQ already had a message that waited here: its saved copy is read in its place.
+            is ChatEvent.Duplicate -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { loadMessages(id) } }
             is ChatEvent.SessionsChanged -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { refreshSessions(id) } }
             else -> {}
         }
@@ -251,8 +267,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val fromComposer = files == null && contexts == null
         val sendFiles = files ?: s.files.mapNotNull { it.uploaded }
         val sendContexts = contexts ?: s.contexts
-        if ((text.isBlank() && sendFiles.isEmpty()) || !s.connected || s.running) return
+        if (text.isBlank() && sendFiles.isEmpty()) return
         val clientId = "local-${UUID.randomUUID()}"
+        // Offline, behind a running reply, or behind messages already waiting in this chat: it waits on the phone, in order.
+        val waitingHere = outbox.all().any { it.threadId == s.threadId }
+        if (replaceFrom == null && (s.offline || s.running || waitingHere)) return queue(clientId, text, sendFiles, sendContexts, fromComposer)
+        if (!s.connected || s.running) return
         pending += clientId
         lastQuestion = LastQuestion(s.threadId, text, sendFiles, sendContexts)
         val kept = if (replaceFrom == null) s.messages else s.messages.takeWhile { it.id != replaceFrom }
@@ -272,6 +292,43 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (fromComposer) drafts.edit().remove(draftKey(s.threadId)).apply()
         if (!services.connection.sendChat(withContext(text, sendContexts), s.threadId, clientId, replaceFrom, sendFiles)) markNotSent(clientId)
         else if (fromComposer) maybeOfferRepo(text)
+    }
+
+    private fun queue(clientId: String, text: String, files: List<Attachment>, contexts: List<ContextRef>, fromComposer: Boolean) {
+        val s = _state.value
+        val entry = ChatOutbox.Entry(clientId, s.threadId, withContext(text, contexts), text, files, System.currentTimeMillis())
+        if (outbox.add(entry) == ChatOutbox.Added.Full) {
+            _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.fail_add_outbox_full))) }
+            return
+        }
+        pending += clientId
+        _state.update {
+            val sent = it.copy(failed = false, offerResult = null, scrollToBottom = it.scrollToBottom + 1, composerSent = if (fromComposer) it.composerSent + 1 else it.composerSent)
+            if (fromComposer) sent.copy(draft = "", contexts = emptyList(), files = emptyList()) else sent
+        }
+        if (fromComposer) drafts.edit().remove(draftKey(s.threadId)).apply()
+        mergeQueued()
+        services.chatSender.pump()
+    }
+
+    /** Draws this chat's waiting messages at the end of the conversation, as the outbox holds them now. */
+    private fun mergeQueued() {
+        if (frozen) return
+        val now = System.currentTimeMillis()
+        _state.update { st ->
+            val waiting = outbox.all().filter { it.threadId == st.threadId }.map { e ->
+                pending += e.clientId
+                UiMessage(e.clientId, Speaker.User, e.text, files = e.files, queued = true, refused = e.failure, waited = e.waited(now))
+            }
+            st.copy(messages = MessageSendState.withQueued(st.messages, waiting, removedQueued))
+        }
+    }
+
+    private fun removeQueued(clientId: String) {
+        removedQueued += clientId
+        pending -= clientId
+        outbox.remove(clientId)
+        mergeQueued()
     }
 
     private fun followUp(text: String) {
@@ -299,6 +356,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun retrySend(messageId: String) {
+        // A waiting message HQ refused, or one held for 24 hours: it goes with the next send, same client id.
+        if (outbox.all().any { it.clientId == messageId }) {
+            outbox.retry(messageId)
+            services.chatSender.nudge()
+            return
+        }
         val s = _state.value
         val (updated, msg) = MessageSendState.beginRetry(s.messages, messageId)
         if (msg == null) return
@@ -324,7 +387,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val made = client.createThread(topic)
-                _state.update { ChatUiState(connected = it.connected, threadId = made.id, title = made.title.ifBlank { topic }, chats = it.chats, suggestions = it.suggestions, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared) }
+                _state.update { ChatUiState(connected = it.connected, threadId = made.id, title = made.title.ifBlank { topic }, chats = it.chats, suggestions = it.suggestions, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline) }
                 old?.let(::archive)
                 refreshChats()
             } catch (e: HqUnavailable) {
@@ -386,8 +449,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun newChat(keepSheet: Boolean = false) {
         sessionsPoll?.cancel()
         _state.update {
-            ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, chatsOpen = keepSheet && it.chatsOpen, suggestions = it.suggestions, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared)
+            ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, chatsOpen = keepSheet && it.chatsOpen, suggestions = it.suggestions, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
         }
+        mergeQueued()
     }
 
     private fun openThread(id: String) {
@@ -397,6 +461,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, pressed = null, hasOlder = false, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi())
         }
         sessionsPoll?.cancel()
+        mergeQueued()
         viewModelScope.launch { loadMessages(id) }
     }
 
@@ -449,6 +514,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val merged = ChatReducer.mergeLatest(it.messages, shown, full)
             it.copy(messages = merged + unsaved, hasOlder = if (merged.size > shown.size) it.hasOlder else full)
         }
+        mergeQueued()
     }
 
     private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) })

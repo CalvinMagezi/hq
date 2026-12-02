@@ -14,6 +14,9 @@ sealed interface ChatEvent {
     data class Failed(val threadId: String?, val message: String) : ChatEvent
     data class Rejected(val clientId: String?, val threadId: String?, val reason: String, val running: Boolean) : ChatEvent
     data class Titled(val threadId: String, val title: String) : ChatEvent
+
+    /** HQ already has a message with this client id (a resend whose first answer was lost): no second copy, no second reply. */
+    data class Duplicate(val clientId: String?, val threadId: String?, val messageId: String?) : ChatEvent
     data class Lagged(val skipped: Int) : ChatEvent
 
     /** A watched agent session of this chat changed (status, Drive, or it was added or dropped). */
@@ -43,6 +46,7 @@ sealed interface ChatEvent {
                 "turn_end" -> TurnEnd(thread, o.optStringOrNull("message_id"), o.optBoolean("stopped", false), o.optBoolean("waiting_for_owner", false))
                 "error" -> Failed(thread, o.optString("content"))
                 "chat_rejected" -> Rejected(o.optStringOrNull("client_id"), thread, o.optString("reason"), o.optBoolean("running", false))
+                "chat_duplicate" -> Duplicate(o.optStringOrNull("client_id"), thread, o.optStringOrNull("message_id"))
                 "thread_title" -> thread?.let { Titled(it, o.optString("title")) }
                 "sessions:sync" -> SessionsChanged(thread)
                 "stream_lag" -> Lagged(o.optInt("skipped"))

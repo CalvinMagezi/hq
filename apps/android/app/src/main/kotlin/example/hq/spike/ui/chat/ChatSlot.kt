@@ -11,8 +11,8 @@ enum class OfferAnswer(val wire: String) { Yes("yes"), NotNow("not_now"), Later(
 /** The one line an answered offer leaves in the slot. Yes leaves none: the request is sent or put in the box. */
 enum class OfferResult { Later, NotNow }
 
-/** The composer's one button on the right. */
-enum class SendKey { Voice, Send, Stop }
+/** The composer's button on the right; while HQ works and a new message is typed, Stop and Send sit side by side (Send waits it). */
+enum class SendKey { Voice, Send, Stop, StopAndSend }
 
 object ChatSlot {
     /** Approval wins over a server offer, that over a client-side ask, that over follow-up chips. Never two. */
@@ -31,8 +31,9 @@ object ChatSlot {
     /** An offer from before Later is scheduled with times; that stays for an HQ that cannot do Later. */
     fun schedulable(offer: Offer, laterSupported: Boolean): Boolean = !laterSupported && offer.kind.startsWith("next_")
 
-    /** Voice when there is nothing to send, Send when there is, Stop while HQ works. */
-    fun sendKey(running: Boolean, draft: String, hasAttachments: Boolean): SendKey = when {
+    /** Voice when there is nothing to send, Send when there is, Stop while HQ works, and Stop with Send when a typed message can wait for the reply. */
+    fun sendKey(running: Boolean, draft: String, hasAttachments: Boolean, canQueue: Boolean = false): SendKey = when {
+        running && canQueue && draft.isNotBlank() -> SendKey.StopAndSend
         running -> SendKey.Stop
         draft.isBlank() && !hasAttachments -> SendKey.Voice
         else -> SendKey.Send

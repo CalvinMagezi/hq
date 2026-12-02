@@ -63,6 +63,10 @@ fun UserBubble(
     spoken: Boolean = false,
     sendStatus: SendStatus? = null,
     onRetrySend: () -> Unit = {},
+    /** Removes a message that waits on the phone. */
+    onRemove: () -> Unit = {},
+    /** HQ's reason when it would not take a waiting message. */
+    refused: String? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         Column(Modifier.align(Alignment.CenterEnd).widthIn(max = maxWidth * USER_BUBBLE_SHARE).alpha(if (sending) 0.7f else 1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -78,17 +82,43 @@ fun UserBubble(
                 SendStatus.Sending -> Text(stringResource(R.string.chat_sending), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End))
                 SendStatus.NotSent -> Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.chat_not_sent), style = HqType.Caption, color = Mts.DangerText)
-                    Text(
-                        stringResource(R.string.chat_try_again),
-                        style = HqType.BodySmBold,
-                        color = Mts.BrandGreen,
-                        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onRetrySend).padding(horizontal = 8.dp, vertical = 12.dp),
-                    )
+                    BubbleAction(stringResource(R.string.chat_try_again), onRetrySend)
+                }
+                SendStatus.WaitOffline, SendStatus.WaitReply, SendStatus.WaitNext -> Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val line = when (sendStatus) {
+                        SendStatus.WaitOffline -> R.string.chat_wait_offline
+                        SendStatus.WaitReply -> R.string.chat_wait_reply
+                        else -> R.string.chat_wait_next
+                    }
+                    Text(stringResource(line), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
+                    BubbleAction(stringResource(R.string.outbox_remove), onRemove)
+                }
+                SendStatus.Refused, SendStatus.Waited -> Column(Modifier.align(Alignment.End), horizontalAlignment = Alignment.End) {
+                    if (sendStatus == SendStatus.Waited) Text(stringResource(R.string.fail_send_message_waited), style = HqType.Caption, color = Mts.DangerText)
+                    else {
+                        Text(stringResource(R.string.chat_not_sent), style = HqType.Caption, color = Mts.DangerText)
+                        refused?.takeIf { it.isNotBlank() }?.let { Text(it, style = HqType.Caption, color = Mts.InkMuted) }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BubbleAction(stringResource(if (sendStatus == SendStatus.Waited) R.string.outbox_send_now else R.string.chat_try_again), onRetrySend)
+                        BubbleAction(stringResource(R.string.outbox_remove), onRemove)
+                    }
                 }
                 null -> {}
             }
         }
     }
+}
+
+/** A small green word under a bubble (Try again, Remove), with a touch target of at least 48 dp in height. */
+@Composable
+private fun BubbleAction(label: String, onClick: () -> Unit) {
+    Text(
+        label,
+        style = HqType.BodySmBold,
+        color = Mts.BrandGreen,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp),
+    )
 }
 
 @Composable
