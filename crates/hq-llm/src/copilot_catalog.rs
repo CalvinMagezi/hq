@@ -8,17 +8,17 @@ use crate::copilot::{
     COPILOT_BASE_URL, COPILOT_INTEGRATION_ID, EDITOR_VERSION, cached_session_token,
 };
 use crate::provider::LlmError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ModelLimits {
     pub context_window: Option<u64>,
     pub max_prompt: Option<u64>,
     pub max_output: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CopilotModelInfo {
     pub id: String,
     pub name: Option<String>,

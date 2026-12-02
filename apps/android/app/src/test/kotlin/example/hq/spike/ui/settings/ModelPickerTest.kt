@@ -1,0 +1,67 @@
+package example.hq.spike.ui.settings
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import example.hq.spike.testing.testWords
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ModelPickerTest {
+    @org.junit.Before fun english() = java.util.Locale.setDefault(java.util.Locale.ENGLISH)
+
+    private val answer = JSONObject(
+        """{"active_model":"alpha-1","active_backend":"pick","fetched_at":"2026-12-02T10:00:00Z","stale":false,"note":null,
+        "copilot":[
+          {"id":"alpha-1","name":"Alpha 1","vendor":"A","context":200000,"million":false,"preview":false,"declared":true,"active":true},
+          {"id":"alpha-1-1m","name":"Alpha 1 (1M)","vendor":"A","context":1000000,"million":true,"preview":true,"declared":false,"active":false},
+          {"id":"beta-2","name":"Beta 2","vendor":null,"context":null,"million":false,"preview":false,"declared":false,"active":false}],
+        "chain":[{"backend":"other","model":"other-model","host":"api.example.com","copilot":false,"active":false}]}""",
+    )
+
+    @Test fun theListReadsEveryModelAndServiceAndTheActiveOne() {
+        val list = ModelList.parse(answer)
+        assertEquals(listOf("alpha-1", "alpha-1-1m", "beta-2"), list.models.map { it.id })
+        assertEquals("alpha-1", list.activeModel)
+        assertTrue(list.models[0].active)
+        assertEquals("other", list.others.single().backend)
+        assertFalse(list.isEmpty)
+    }
+
+    @Test fun aMissingVendorOrContextStaysNullInsteadOfTheWordNull() {
+        val beta = ModelList.parse(answer).models[2]
+        assertNull(beta.vendor)
+        assertNull(beta.context)
+    }
+
+    @Test fun theOneMillionVariantsCarryTheirFlag() {
+        val list = ModelList.parse(answer)
+        assertFalse(list.models[0].million)
+        assertTrue(list.models[1].million)
+    }
+
+    @Test fun aRowSaysItsContextAndPreview() {
+        val list = ModelList.parse(answer)
+        assertEquals("200K context", ModelWords.detail(testWords(), list.models[0]))
+        assertEquals("1M context · Preview", ModelWords.detail(testWords(), list.models[1]))
+        assertEquals("", ModelWords.detail(testWords(), list.models[2]))
+        assertEquals("other-model · api.example.com", ModelWords.detail(list.others[0]))
+    }
+
+    @Test fun aSwitchIsNamedByItsReadableNameOrFallsBackToTheId() {
+        val list = ModelList.parse(answer)
+        assertEquals("Alpha 1 (1M)", list.nameOf("alpha-1-1m"))
+        assertEquals("other-model", list.nameOf("other"))
+        assertEquals("unknown", list.nameOf("unknown"))
+    }
+
+    @Test fun anAnswerWithNothingInItIsEmptyNotACrash() {
+        assertTrue(ModelList.parse(JSONObject("{}")).isEmpty)
+    }
+}

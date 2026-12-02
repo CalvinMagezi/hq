@@ -234,6 +234,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions) {
             ConfirmDialog(if (toActive) ConfirmCopy.start(context, w.title, w.body) else ConfirmCopy.pause(context, w.title, w.body), actions.onModeCancel, actions.onModeConfirm)
         }
         ui.keySheet?.let { KeySheetView(it, actions) }
+        ui.modelSheet?.let { ModelSheetView(it, actions) }
         ui.askDisconnect?.let { p -> ConfirmDialog(ConfirmCopy.disconnectApp(context, SettingsWords.appName(p)), { actions.onAskDisconnect(null) }, actions.onDisconnect) }
         ui.askReplace?.let { p -> ConfirmDialog(ConfirmCopy.unlinkAccount(context, SettingsWords.appName(p)), { actions.onAskReplace(null) }, { actions.onPair(p, true) }) }
         ui.keyRemove?.let { q ->
@@ -676,7 +677,15 @@ private fun Keys(ui: SettingsUi, actions: SettingsActions) {
         if (SettingsWords.KeysPart.Hq in SettingsWords.keysParts(s) && s != null) {
             Label(stringResource(R.string.settings_label_model), Modifier.sectionTarget(scroller, ScrollTarget.KeysModel))
             Facts(listOf(FactRow(w.s(R.string.settings_which_ai_uses), SettingsWords.activeModel(w, s)), FactRow(w.s(R.string.settings_local_only), SettingsWords.onOff(w, s.optJSONObject("model")?.optBoolean("local_only") == true))))
-            Text(stringResource(R.string.settings_the_model_is_set), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
+            if (actions.live) {
+                Group {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onModelOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.settings_model_row), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+                        Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+                    }
+                }
+                Text(stringResource(R.string.settings_model_row_note), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
+            }
             val ai = SettingsWords.aiRows(w, ui.snap)
             if (ai.isNotEmpty()) {
                 Label(stringResource(R.string.settings_label_which_answers), Modifier.sectionTarget(scroller, ScrollTarget.KeysWhichAnswers))
