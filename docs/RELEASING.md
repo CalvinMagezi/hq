@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 25
+summary: "How to run a Release by hand, and what to check when a merge to main builds nothing."
+updated: 2026-12-02
+---
+
 # Running and unsticking a Release
 
 Every push to `main` runs the **Release** workflow: test, build, sign, publish, then the Android APK.
