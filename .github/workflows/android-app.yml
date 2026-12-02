@@ -23,7 +23,7 @@ jobs:
   sources:
     name: Build, test and lint the app
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,3 +44,12 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon --console=plain -Phq.releasesRepo="${{ github.repository }}"
+
+      - name: Shrink the release code with R8
+        # The release APK needs the signing key and hq, which a pull request has neither of, so this runs the
+        # R8 step on its own: a missing class or a broken keep rule fails here instead of in the release.
+        working-directory: apps/android
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          ./gradlew :app:minifyReleaseWithR8 --no-daemon --console=plain -Phq.releasesRepo="${{ github.repository }}"
+          find app/build/intermediates/dex/release -name '*.dex' -print0 | du -cb --files0-from=- | tail -1 | awk '{printf "release dex after R8: %.1f MB (35.1 MB before)\n", $1 / 1e6}'

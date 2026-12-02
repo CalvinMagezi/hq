@@ -43,8 +43,9 @@ The app id is `online.agenthq.app` and is fixed. The code keeps the Kotlin packa
 and the file provider follow `applicationId`. A phone that ran the old `example.hq.spike` build keeps
 that app beside this one; they do not share data.
 
-A **release** build (`:app:assembleRelease`) is what people install. It is not debuggable, is signed
-only with the release key, and needs `-Phq.bin` and `-Phq.web` like a phone build (and refuses `-Phq.caddy`).
+A **release** build (`:app:assembleRelease`) is what people install. It is not debuggable, its Kotlin and
+library code is shrunk by R8 with names kept (`app/proguard-rules.pro`), it is signed only with the release
+key, and it needs `-Phq.bin` and `-Phq.web` like a phone build (and refuses `-Phq.caddy`).
 Gradle refuses to package it unless all three environment variables are set, and
 never signs it with a debug key:
 
