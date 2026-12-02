@@ -312,6 +312,7 @@ class ShellActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.getStringExtra(EXTRA_SHEET) == "connection") connectionOpen = true
         countNoticeTap(intent)
+        takeGiftLink(intent)
         val link = linkOf(intent) ?: return
         // Shared text is kept even when the pages cannot be closed: it joins the chat's draft, and nothing typed there is lost.
         val shared = example.hq.spike.capture.CaptureActivity.takeDraft()
@@ -420,6 +421,17 @@ class ShellActivity : ComponentActivity() {
         return step
     }
 
+    /**
+     * A code that shares model access, opened from outside the app (`PairLinkActivity`): the first-run screen shows it
+     * for the person to confirm. On a phone already set up, the pairing screen says it changes nothing.
+     */
+    private fun takeGiftLink(intent: Intent) {
+        val link = example.hq.spike.ui.pairing.PairLink.accept(intent.getStringExtra(EXTRA_GIFT)) ?: return
+        intent.removeExtra(EXTRA_GIFT)
+        if (firstRunStep != null && firstRun.ui.value.step != null) firstRun.offerGift(link)
+        else startActivity(Intent(this, example.hq.spike.ui.pairing.PairingActivity::class.java).putExtra(example.hq.spike.ui.pairing.PairingActivity.EXTRA_LINK, link))
+    }
+
     /** Only the app's own "HQ answered" notice carries the extra, so a shared link or a widget is never counted. */
     private fun countNoticeTap(intent: Intent) {
         if (intent.getBooleanExtra(AlertPoster.EXTRA_NOTICE_TAP, false)) example.hq.spike.measure.Counters.get(this).bump(example.hq.spike.measure.Counter.NoticeTapped)
@@ -462,6 +474,7 @@ class ShellActivity : ComponentActivity() {
         // A rotation or a restore runs onCreate again with the launch intent; the link was applied the first time.
         if (savedInstanceState == null) {
             countNoticeTap(intent)
+            takeGiftLink(intent)
             linkOf(intent)?.let(::applyLink)
             example.hq.spike.capture.CaptureActivity.takeDraft()?.let(chat.actions.onDraft)
         }
@@ -766,6 +779,8 @@ class ShellActivity : ComponentActivity() {
     companion object {
         /** The running notice sets this to "connection" so a tap on a stopped HQ opens the sheet. */
         const val EXTRA_SHEET = "sheet"
+        /** A model access code from [example.hq.spike.ui.pairing.PairLinkActivity]. Only ever shown for confirmation. */
+        const val EXTRA_GIFT = "gift"
         /** How often the inbox is read while a reply runs, so a request it stops for shows in the chat. */
         const val CHAT_NEEDS_POLL_MS = 4_000L
         const val VAULT_DOT_POLL_MS = 120_000L

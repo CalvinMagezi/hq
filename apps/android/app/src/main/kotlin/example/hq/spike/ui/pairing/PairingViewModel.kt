@@ -128,12 +128,20 @@ class PairingViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val ok = PairLink.accept(link)
+        if (ok != null && PairLink.isGift(ok)) {
+            mutableUi.update { it.copy(screen = PairingScreen.Home, line = PairingWords.GIFT_CODE, lineIsError = true) }
+            return
+        }
         mutableUi.update { if (ok != null) it.copy(screen = PairingScreen.Confirm, link = ok, line = null, lineIsError = false) else it.copy(screen = PairingScreen.Home, line = PairingWords.NOT_OURS, lineIsError = true) }
     }
 
     /** The text of a scan or a paste. A code the person chose to scan or paste in this app starts at once. */
     fun joinText(text: String?) {
         val link = PairLink.accept(text)
+        if (link != null && PairLink.isGift(link)) {
+            mutableUi.update { it.copy(line = PairingWords.GIFT_CODE, lineIsError = true) }
+            return
+        }
         if (link == null) {
             mutableUi.update { it.copy(line = PairingWords.NOT_OURS, lineIsError = true) }
             return

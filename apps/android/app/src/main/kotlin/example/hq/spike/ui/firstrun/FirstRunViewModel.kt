@@ -7,9 +7,16 @@ import androidx.lifecycle.viewModelScope
 import example.hq.spike.HubService
 import example.hq.spike.KeyVault
 import example.hq.spike.R
+import example.hq.spike.bridge.BridgeSupervisor
+import example.hq.spike.bridge.GiftFailure
+import example.hq.spike.bridge.GiftState
+import example.hq.spike.data.HqServices
+import example.hq.spike.ui.pairing.PairLink
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -43,6 +50,7 @@ data class FirstRunUi(
     val movedChecking: Boolean = false,
     val movedForgot: Boolean = false,
     val confirmFresh: Boolean = false,
+    val gift: GiftUi = GiftUi(),
 )
 
 class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app) {
@@ -50,8 +58,24 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
     private val mutableUi = MutableStateFlow(FirstRunUi(step = initial))
     val ui: StateFlow<FirstRunUi> = mutableUi.asStateFlow()
 
+    /** A gift code taken while the bridge was still starting; sent as soon as it is up. */
+    private var pendingGift: String? = null
+    private var waitingJob: Job? = null
+
     init {
         Restore.clearStale(app)
+        // The bridge's report of a gift in progress joins the screen's state. It never holds the key.
+        viewModelScope.launch {
+            BridgeSupervisor.state.collect { b ->
+                mutableUi.update { it.copy(gift = it.gift.copy(state = b.gift, waiting = it.gift.waiting && b.gift == GiftState.Idle)) }
+                val link = pendingGift
+                if (b.running && link != null) {
+                    pendingGift = null
+                    waitingJob?.cancel()
+                    BridgeSupervisor.receiveGift(link)
+                }
+            }
+        }
         if (store.moved()) {
             mutableUi.update { it.copy(moved = true) }
             if (initial != null && initial != Step.Welcome && initial != Step.Restore) prepareMoved(notesOnly = false)
@@ -83,7 +107,80 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         onDeleteMoved = ::deleteMoved,
         onMovedRestore = { go(Step.Restore) },
         onNotesOnly = { prepareMoved(notesOnly = true) },
+        onGift = { go(Step.Gift) },
+        gift = GiftActions(
+            onMode = { m -> mutableUi.update { it.copy(gift = it.gift.copy(mode = m, line = null, link = "")) } },
+            onLink = { v -> mutableUi.update { it.copy(gift = it.gift.copy(link = v.take(PairLink.MAX_CHARS), line = null)) } },
+            onCode = ::takeGift,
+            onAgain = ::giftAgain,
+            onNext = { leaveGift(); go(Step.Start) },
+            onBack = ::back,
+        ),
     )
+
+    /**
+     * A link opened from outside the app (the stock camera, a chat): shown for the person to confirm, never followed,
+     * because anyone can send one. Ignored while a gift is under way.
+     */
+    fun offerGift(link: String) {
+        val ok = PairLink.accept(link) ?: return
+        val s = mutableUi.value
+        if (s.gift.waiting || s.gift.state.inFlight) return
+        BridgeSupervisor.forgetGift()
+        go(Step.Gift)
+        mutableUi.update { it.copy(gift = GiftUi(mode = GiftMode.Confirm, link = ok)) }
+    }
+
+    private fun takeGift(text: String) {
+        val s = mutableUi.value
+        // The scanner reads the same code many times a second: only the first one counts.
+        if (s.step != Step.Gift || s.gift.waiting || s.gift.state.inFlight) return
+        val link = PairLink.accept(text)
+        if (link == null || !PairLink.isGift(link)) {
+            mutableUi.update { it.copy(gift = it.gift.copy(line = GiftWords.NOT_A_CODE)) }
+            return
+        }
+        val app = getApplication<Application>()
+        mutableUi.update { it.copy(gift = it.gift.copy(waiting = true, line = null, link = "")) }
+        viewModelScope.launch {
+            // The phone's own sealed keys are checked here: the bridge cannot see them.
+            if (withContext(Dispatchers.IO) { KeyVault.hasModelKey(app) }) {
+                mutableUi.update { it.copy(gift = it.gift.copy(waiting = false)) }
+                BridgeSupervisor.giftFailed(GiftFailure.Keyed)
+                return@launch
+            }
+            HqServices.ensureHubRunning(app)
+            BridgeSupervisor.forgetGift()
+            BridgeSupervisor.startForPairing(app)
+            if (BridgeSupervisor.state.value.running) BridgeSupervisor.receiveGift(link)
+            else {
+                pendingGift = link
+                waitingJob = launch {
+                    delay(BRIDGE_START_WAIT_MS)
+                    if (pendingGift != null) {
+                        pendingGift = null
+                        mutableUi.update { it.copy(gift = it.gift.copy(waiting = false)) }
+                        BridgeSupervisor.giftFailed(GiftFailure.Stopped)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun giftAgain() {
+        BridgeSupervisor.forgetGift()
+        mutableUi.update { it.copy(gift = GiftUi()) }
+    }
+
+    /** Off the gift screen: a gift in progress is dropped, and the bridge goes off again unless the owner has it on. */
+    private fun leaveGift() {
+        pendingGift = null
+        waitingJob?.cancel()
+        if (mutableUi.value.gift.state.inFlight) BridgeSupervisor.cancelPairing()
+        BridgeSupervisor.forgetGift()
+        BridgeSupervisor.stopUnlessEnabled(getApplication())
+        mutableUi.update { it.copy(gift = GiftUi()) }
+    }
 
     /**
      * Before HQ runs on a copied vault: checks the database, then makes HQ forget what belonged to the old phone.
@@ -95,6 +192,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
     override fun onCleared() {
         // Leaving first run mid-check never keeps HQ stopped for good.
         if (movedHold) HubService.releaseHq()
+        if (mutableUi.value.step == Step.Gift) leaveGift()
         super.onCleared()
     }
 
@@ -160,6 +258,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
 
     private fun back() {
         val from = mutableUi.value.step ?: Step.Welcome
+        if (from == Step.Gift) leaveGift()
         go(FirstRunLogic.back(from, mutableUi.value.moved))
     }
 
@@ -301,4 +400,8 @@ class FirstRunActions(
     val onDeleteMoved: () -> Unit = {},
     val onMovedRestore: () -> Unit = {},
     val onNotesOnly: () -> Unit = {},
+    val onGift: () -> Unit = {},
+    val gift: GiftActions? = null,
 )
+
+private const val BRIDGE_START_WAIT_MS = 30_000L

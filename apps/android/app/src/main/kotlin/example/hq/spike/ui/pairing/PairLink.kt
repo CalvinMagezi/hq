@@ -22,6 +22,25 @@ object PairLink {
         return t.takeIf { body.length >= MIN_BODY_CHARS && body.all(::urlSafe) }
     }
 
+    /**
+     * True when [link] (already through [accept]) is a code that gives model access rather than one that pairs. Only
+     * picks the screen to open: `hq` reads the ticket again and refuses a code used for the wrong purpose.
+     */
+    fun isGift(link: String): Boolean {
+        val body = link.trim().substringAfter("://$ROUTE/", "")
+        if (body.isEmpty()) return false
+        return try {
+            val json = String(java.util.Base64.getUrlDecoder().decode(body.trimEnd('=')), Charsets.UTF_8)
+            org.json.JSONObject(json).optString("k") == GIFT_PURPOSE
+        } catch (_: IllegalArgumentException) {
+            false
+        } catch (_: org.json.JSONException) {
+            false
+        }
+    }
+
+    private const val GIFT_PURPOSE = "provision"
+
     private fun urlSafe(c: Char) = c.isLetterOrDigit() && c.code < 128 || c == '-' || c == '_'
 
     /** Short enough to read aloud: the first eight characters of a device id. */

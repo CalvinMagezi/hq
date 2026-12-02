@@ -526,5 +526,7 @@ keeps the other's identity.
 | P5 | Logs, panics, error text | Print the key | `Final`, `Joined` and `ProvisionPayload` redact it in `Debug`; provider errors pass through `scrub_key` | `the_key_never_appears_in_debug`, `a_bad_key_is_not_stored_and_the_error_hides_it` |
 | P6 | A hostile giver | Sends junk, or swaps a working key | The payload is parsed as untrusted input (known provider, key rules of first-run setup, a plain model name); it is stored only after a one-token test, and never over an existing key | `parse_payload_refuses_junk`, `receive_refuses_when_a_key_already_exists` |
 
-Residual: the receiver holds a working key and can read it from `config.yaml`, as with any key it
-typed itself. The giver limits what it can cost by giving a key with its own cap at the provider.
+| P7 | The phone app (`provision_receive` on `hq bridge run`) | Leaks the key on the way to its key store | `hq` tests the key, then hands it to the app in one event on the child's private standard output, the only event that carries a secret; the app seals it at once under one of three names, never over a stored key, and keeps only a key-free state for its screens. The giver's model is written only after the app says the key is sealed | `a_gift_is_tested_handed_to_the_app_and_its_model_kept_once_sealed`, `a_key_the_provider_refuses_never_reaches_the_app`, `GiftWireTest` |
+
+Residual: the receiver holds a working key and can read it from `config.yaml` (or, on the phone,
+from its key store), as with any key it typed itself. The giver limits what it can cost by giving a key with its own cap at the provider.

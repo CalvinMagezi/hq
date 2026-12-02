@@ -75,6 +75,7 @@ fun FirstRunHost(ui: FirstRunUi, actions: FirstRunActions) {
             Step.Model -> ModelStep(ui, actions)
             Step.Chat, Step.Notify, Step.Start -> StartStep(ui, actions)
             Step.Restore -> RestoreStep(ui, actions)
+            Step.Gift -> actions.gift?.let { GiftStep(ui.gift, it) }
         }
     }
 }
@@ -145,6 +146,8 @@ private fun ModelStep(ui: FirstRunUi, actions: FirstRunActions) {
         Text(FirstRunWords.CHECK_SKIP, style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f))
     }
     GreenPill(FirstRunWords.NEXT, enabled = !ui.checking, busy = ui.busy, onClick = actions.onModelNext)
+    // For someone with no card to pay a service: a person they trust shares theirs.
+    OutlinePill(GiftWords.ENTRY, enabled = !ui.busy, onClick = actions.onGift)
     TextAction(FirstRunWords.BACK, enabled = !ui.busy, onClick = actions.onBack)
 }
 

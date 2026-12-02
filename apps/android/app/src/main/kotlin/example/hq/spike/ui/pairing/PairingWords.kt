@@ -13,6 +13,7 @@ object PairingWords {
     const val SCAN_TITLE = "Scan a code"
     const val SCAN_HELP = "Point the camera at the code on the other device."
     const val NOT_OURS = "That is not an HQ pairing code."
+    const val GIFT_CODE = "This code shares access to an AI service. HQ on this phone is already set up, so nothing was changed."
     const val FINISH_FIRST = "Finish or cancel the pairing you are in before opening another link."
     const val NOT_REMOVED = "Could not remove it. Pairing is off. Switch it on and try again."
     const val CAMERA_NEEDED = "Scanning needs the camera. You can paste the link instead."

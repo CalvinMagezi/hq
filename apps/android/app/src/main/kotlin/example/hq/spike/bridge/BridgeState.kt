@@ -14,6 +14,35 @@ sealed interface JoinState {
     data class Failed(val why: String) : JoinState
 }
 
+/** Why model access did not arrive. The screen picks its plain words from this. */
+enum class GiftFailure { Keyed, BadLink, Unreachable, Refused, Declined, BadKey, NotSaved, Stopped, Other;
+    companion object {
+        fun of(reason: String): GiftFailure = when (reason) {
+            "keyed" -> Keyed
+            "bad_link" -> BadLink
+            "unreachable" -> Unreachable
+            "refused" -> Refused
+            "declined" -> Declined
+            "bad_key" -> BadKey
+            else -> Other
+        }
+    }
+}
+
+/** Receiving model access from someone the person trusts. Never holds the key. */
+sealed interface GiftState {
+    data object Idle : GiftState
+    data object Connecting : GiftState
+    data class ShowDigits(val value: String) : GiftState
+    data class Checking(val from: String) : GiftState
+    /** The key passed and is being sealed on this phone. */
+    data class Saving(val from: String) : GiftState
+    data class Done(val from: String, val model: String) : GiftState
+    data class Failed(val reason: GiftFailure, val why: String) : GiftState
+
+    val inFlight: Boolean get() = this is Connecting || this is ShowDigits || this is Checking || this is Saving
+}
+
 /** Everything the pairing screens show about the bridge process. */
 data class BridgeState(
     val enabled: Boolean = false,
@@ -26,6 +55,7 @@ data class BridgeState(
     val ticketEnd: TicketEnd? = null,
     val join: JoinState = JoinState.Idle,
     val peers: List<BridgePeer>? = null,
+    val gift: GiftState = GiftState.Idle,
     val line: String? = null,
     val lineIsError: Boolean = false,
 )
@@ -60,8 +90,16 @@ object BridgeReducer {
             // These two have a screen waiting for an answer that will not come, so they end it.
             "join" -> s.copy(join = JoinState.Failed(e.message))
             "open" -> s.copy(ticket = null, ticketEnd = TicketEnd.Failed, line = e.message, lineIsError = true)
+            "provision_receive" -> s.copy(gift = GiftState.Failed(GiftFailure.Other, e.message))
+            // The key is sealed; only the giver's model could not be written, so HQ starts on the provider's usual one.
+            "provision_saved" -> s.copy(gift = GiftState.Done((s.gift as? GiftState.Saving)?.from.orEmpty(), ""))
             else -> s.copy(line = e.message, lineIsError = true)
         }
+        is BridgeEvent.ProvisionDigits -> s.copy(gift = GiftState.ShowDigits(e.value))
+        is BridgeEvent.ProvisionChecking -> s.copy(gift = GiftState.Checking(e.from))
+        is BridgeEvent.ProvisionGiven -> s.copy(gift = GiftState.Saving(e.from))
+        is BridgeEvent.ProvisionDone -> s.copy(gift = GiftState.Done((s.gift as? GiftState.Saving)?.from.orEmpty(), e.model))
+        is BridgeEvent.ProvisionFailed -> s.copy(gift = GiftState.Failed(GiftFailure.of(e.reason), e.why))
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
     }
@@ -72,7 +110,11 @@ object BridgeReducer {
         // Nothing can be removed from a list the child is not there to change, and a join in flight is over.
         peers = null,
         join = if (s.join is JoinState.Connecting || s.join is JoinState.ShowDigits) JoinState.Failed(BRIDGE_STOPPED) else s.join,
+        gift = if (s.gift.inFlight) GiftState.Failed(GiftFailure.Stopped, BRIDGE_STOPPED) else s.gift,
     )
+
+    /** A gift left on screen when its screen closed is no longer something to show. */
+    fun resetGift(s: BridgeState): BridgeState = s.copy(gift = GiftState.Idle)
 
     const val BRIDGE_STOPPED = "Pairing stopped. Try again."
 
