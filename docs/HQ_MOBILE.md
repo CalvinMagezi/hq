@@ -225,7 +225,14 @@ link), `peers`, `revoke`, `network_change`, `ping`, `keep`, `keep_stop`, `quit`.
 ticket on show and a join in progress. Events, from `hq`:
 `ready`, `ticket`, `request` (a device waits for digits: its name and id, never the digits),
 `decision` (paired once the device is on the list, declined, or too late), `ticket_closed`, `digits` (what the phone shows while it
-joins), `joined`, `join_failed`, `peers`, `revoked`, `ping`, `keep`, `error`, `bye`. The six digits
+joins), `joined`, `join_failed`, `peers`, `revoked`, `ping`, `keep`, `error`, `bye`.
+Receiving model access from someone the person trusts (`docs/FIRST_RUN.md`, "Set up by someone you trust") adds the
+command `provision_receive` (a link) and the events `provision_digits` (read them out to the giver), `provision_checking`,
+`provision_given` and `provision_failed` (a `reason`: `keyed`, `bad_link`, `unreachable`, `refused`, `declined`,
+`bad_key`). `provision_given` is the one event that carries a key: `hq` has tested it, the app seals it in its key store
+at once (`BridgeSupervisor.sealGift`) and answers `provision_saved`, and only then does `hq` write the giver's model to
+`config.yaml` and say `provision_done`. The code is `crates/hq-cli/src/commands/bridge_provision.rs` and
+`apps/android/.../ui/firstrun/Gift.kt`. The six digits
 are compared inside `hq`: the app forwards what was typed and never learns the right answer, so a
 "yes" button cannot be built on it. Unknown events are skipped, so a newer `hq` does not break an older
 app. The code is `crates/hq-cli/src/commands/bridge_control.rs` (the loop works over any reader and

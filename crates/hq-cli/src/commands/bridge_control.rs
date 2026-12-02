@@ -10,6 +10,10 @@
 //! shows, the app forwards the typed text, and the comparison happens here. A button that says
 //! "yes" cannot be built on this protocol.
 
+#[path = "bridge_provision.rs"]
+mod provision;
+pub use provision::ProvisionSetup;
+
 use anyhow::{Result, anyhow};
 use hq_bridge::{
     Bridge, Connection, EndpointId, JoinResult, Ticket, Tuning, code::printable, echo,
@@ -63,16 +67,35 @@ const PROBE_LIMIT: Duration = Duration::from_millis(1500);
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum Command {
     Status,
-    Open { ttl_secs: Option<u64> },
+    Open {
+        ttl_secs: Option<u64>,
+    },
     Cancel,
-    Digits { value: String },
-    Join { link: String },
+    Digits {
+        value: String,
+    },
+    Join {
+        link: String,
+    },
     Peers,
-    Revoke { id: String },
+    Revoke {
+        id: String,
+    },
     NetworkChange,
-    Ping { id: String, count: Option<usize> },
-    Keep { id: String },
+    Ping {
+        id: String,
+        count: Option<usize>,
+    },
+    Keep {
+        id: String,
+    },
     KeepStop,
+    /// Receive model access from someone the person trusts (`bridge_provision.rs`).
+    ProvisionReceive {
+        link: String,
+    },
+    /// The app sealed the key it was handed.
+    ProvisionSaved,
     Quit,
 }
 
@@ -91,6 +114,7 @@ struct Slots {
     ticket: Option<TicketSlot>,
     join: Option<JoinHandle<()>>,
     keep: Option<JoinHandle<()>>,
+    provision: Option<JoinHandle<()>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
     pings: tokio::task::JoinSet<()>,
 }
@@ -104,6 +128,9 @@ pub struct Control {
     next_ticket: AtomicU64,
     /// Counts network changes. A dial that is waiting between attempts hears it and tries at once.
     network: watch::Sender<u64>,
+    provision: ProvisionSetup,
+    /// The giver's model, until the app says the key it was handed is sealed.
+    pending: Mutex<Option<provision::Pending>>,
 }
 
 /// Runs until `quit` or the end of `input`. Every event goes to `output`, one line each; nothing
@@ -112,6 +139,31 @@ pub async fn serve<R, W>(
     bridge: Bridge,
     relay: String,
     name: String,
+    input: R,
+    output: W,
+) -> Result<()>
+where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    serve_with(
+        bridge,
+        relay,
+        name,
+        ProvisionSetup::from_env(),
+        input,
+        output,
+    )
+    .await
+}
+
+/// [`serve`] with the setup for receiving model access spelled out (tests listen on loopback and
+/// test keys without a network).
+pub async fn serve_with<R, W>(
+    bridge: Bridge,
+    relay: String,
+    name: String,
+    provision: ProvisionSetup,
     mut input: R,
     output: W,
 ) -> Result<()>
@@ -145,6 +197,8 @@ where
         slots: Mutex::new(Slots::default()),
         next_ticket: AtomicU64::new(0),
         network,
+        provision,
+        pending: Mutex::new(None),
     });
     control
         .emit(json!({
@@ -234,6 +288,8 @@ impl Control {
             Command::Ping { id, count } => self.ping(id, count),
             Command::Keep { id } => self.keep(id),
             Command::KeepStop => self.keep_stop(),
+            Command::ProvisionReceive { link } => self.provision_receive(link),
+            Command::ProvisionSaved => self.provision_saved().await,
             Command::Quit => return false,
         }
         true
@@ -244,7 +300,8 @@ impl Control {
         if let Some(ticket) = slots.ticket.take() {
             let _ = ticket.stop.send(true);
         }
-        for task in [slots.join.take(), slots.keep.take()].into_iter().flatten() {
+        let tasks = [slots.join.take(), slots.keep.take(), slots.provision.take()];
+        for task in tasks.into_iter().flatten() {
             task.abort();
         }
         slots.pings.abort_all();
@@ -314,9 +371,13 @@ impl Control {
         if let Some(ticket) = slots.ticket.take() {
             let _ = ticket.stop.send(true);
         }
-        if let Some(task) = slots.join.take() {
+        for task in [slots.join.take(), slots.provision.take()]
+            .into_iter()
+            .flatten()
+        {
             task.abort();
         }
+        *self.pending.lock().unwrap() = None;
     }
 
     /// Owns the ticket until it ends. A device that passed the code waits here for the digits.
@@ -761,10 +822,25 @@ mod tests {
             .unwrap();
             let (commands, command_in) = tokio::io::duplex(64 * 1024);
             let (event_out, events) = tokio::io::duplex(64 * 1024);
-            let task = tokio::spawn(serve(
+            // Keys are "tested" without a network: one with "refused" in it fails.
+            let setup = ProvisionSetup {
+                bind: vec![LOOPBACK.parse().unwrap()],
+                config: dir.path().join("config.yaml"),
+                key_test: Arc::new(|_, key: String| {
+                    Box::pin(async move {
+                        if key.contains("refused") {
+                            Err(format!("401 for {key}"))
+                        } else {
+                            Ok(())
+                        }
+                    })
+                }),
+            };
+            let task = tokio::spawn(serve_with(
                 bridge,
                 "none".into(),
                 name.into(),
+                setup,
                 BufReader::new(command_in),
                 event_out,
             ));
@@ -844,6 +920,125 @@ mod tests {
                 sleep(Duration::from_secs(120)).await;
             })
         })
+    }
+
+    // ---- receiving model access
+
+    const GIFT_KEY: &str = "sk-or-v1-gift";
+
+    /// A giver's open code, as `hq provision give` shows it, on loopback with no relay.
+    async fn gift(
+        key: &str,
+        model: Option<&str>,
+    ) -> (
+        hq_bridge::OpenTicket,
+        Arc<hq_bridge::provision::ProvisionRegistrar>,
+    ) {
+        let payload = hq_bridge::provision::ProvisionPayload::new(
+            hq_core::setup_provider::SetupProvider::OpenRouter,
+            key,
+            model.map(Into::into),
+        )
+        .unwrap();
+        let net = hq_bridge::provision::Net {
+            bind: vec![LOOPBACK.parse().unwrap()],
+            relay: RelayMode::Disabled,
+            with_addrs: true,
+            tuning: Tuning::default(),
+        };
+        hq_bridge::provision::open_gift(payload, "Aunt's laptop", net)
+            .await
+            .unwrap()
+    }
+
+    /// The phone scans the giver's code; the giver types `typed`, or the digits the phone showed.
+    async fn hand_over(phone: &mut Side, open: &mut hq_bridge::OpenTicket, typed: Option<&str>) {
+        let link = open.ticket.link();
+        phone
+            .send(json!({"cmd": "provision_receive", "link": link}))
+            .await;
+        let shown = phone.until("provision_digits").await["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let request = timeout(GIVE_UP, open.requests.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let typed = typed.unwrap_or(&shown);
+        let _ = request.decide.send(typed == request.sas);
+    }
+
+    #[tokio::test]
+    async fn a_gift_is_tested_handed_to_the_app_and_its_model_kept_once_sealed() {
+        let mut phone = Side::new("phone").await;
+        let (mut open, registrar) = gift(GIFT_KEY, Some("x/given-model")).await;
+        hand_over(&mut phone, &mut open, None).await;
+        let checking = phone.until("provision_checking").await;
+        assert_eq!(checking["from"], "Aunt's laptop");
+        let given = phone.next().await;
+        assert_eq!(given["event"], "provision_given");
+        assert_eq!(given["key"], GIFT_KEY);
+        assert_eq!(given["credential"], "OPENROUTER_API_KEY");
+        assert_eq!(given["provider"], "openrouter");
+        assert!(registrar.handed_over());
+        let config = phone._dir.path().join("config.yaml");
+        // Nothing is written until the app says the key is sealed.
+        assert!(!config.exists());
+
+        phone.send(json!({"cmd": "provision_saved"})).await;
+        let done = phone.until("provision_done").await;
+        assert_eq!(done["model"], "x/given-model");
+        let text = std::fs::read_to_string(&config).unwrap();
+        assert!(text.contains("x/given-model"), "{text}");
+        assert!(!text.contains(GIFT_KEY), "the key never goes in the file");
+
+        // A second "saved" has nothing to save.
+        phone.send(json!({"cmd": "provision_saved"})).await;
+        assert_eq!(phone.until("error").await["cmd"], "provision_saved");
+    }
+
+    #[tokio::test]
+    async fn a_key_the_provider_refuses_never_reaches_the_app() {
+        let mut phone = Side::new("phone").await;
+        let key = "sk-or-v1-refused";
+        let (mut open, _) = gift(key, None).await;
+        hand_over(&mut phone, &mut open, None).await;
+        let failed = phone.until("provision_failed").await;
+        assert_eq!(failed["reason"], "bad_key");
+        assert!(!failed.to_string().contains(key), "{failed}");
+        phone.send(json!({"cmd": "provision_saved"})).await;
+        assert_eq!(phone.until("error").await["cmd"], "provision_saved");
+    }
+
+    #[tokio::test]
+    async fn wrong_digits_hand_nothing_over() {
+        let mut phone = Side::new("phone").await;
+        let (mut open, registrar) = gift(GIFT_KEY, None).await;
+        hand_over(&mut phone, &mut open, Some("000000")).await;
+        let failed = phone.until("provision_failed").await;
+        assert_eq!(failed["reason"], "declined");
+        assert!(!registrar.handed_over());
+    }
+
+    #[tokio::test]
+    async fn a_pairing_code_or_a_keyed_config_is_refused_before_dialing() {
+        let mut host = Side::new("host").await;
+        let mut phone = Side::new("phone").await;
+        host.send(json!({"cmd": "open"})).await;
+        let link = host.until("ticket").await["link"].clone();
+        phone
+            .send(json!({"cmd": "provision_receive", "link": link}))
+            .await;
+        assert_eq!(phone.until("provision_failed").await["reason"], "bad_link");
+
+        let config = phone._dir.path().join("config.yaml");
+        std::fs::write(&config, "anthropic_api_key: sk-ant-mine\n").unwrap();
+        let (open, _) = gift(GIFT_KEY, None).await;
+        phone
+            .send(json!({"cmd": "provision_receive", "link": open.ticket.link()}))
+            .await;
+        assert_eq!(phone.until("provision_failed").await["reason"], "keyed");
     }
 
     #[tokio::test]

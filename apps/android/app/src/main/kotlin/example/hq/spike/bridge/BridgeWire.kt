@@ -27,6 +27,21 @@ sealed interface BridgeEvent {
     data class Ping(val id: String, val connectMs: Long?, val medianMs: Long?, val path: String?, val error: String?) : BridgeEvent
     data class Keep(val id: String, val up: Boolean, val rttMs: Long?, val path: String?, val downMs: Long?) : BridgeEvent
     data class Failed(val cmd: String, val message: String) : BridgeEvent
+    /** Six digits to read out to the person giving model access; they type them on their machine. */
+    data class ProvisionDigits(val value: String) : BridgeEvent
+    /** The giver accepted the digits and sent a key; `hq` is testing it with the provider. */
+    data class ProvisionChecking(val from: String) : BridgeEvent
+    /**
+     * The key passed the test. The only event that holds a secret: it is sealed at once by [BridgeSupervisor] and never
+     * kept in screen state. [credential] is the name hq reads it from; [model] is the giver's choice, if any.
+     */
+    class ProvisionGiven(val from: String, val provider: String, val credential: String, val key: String, val model: String?) : BridgeEvent {
+        override fun toString() = "ProvisionGiven(from=$from, provider=$provider, credential=$credential, key=[redacted], model=$model)"
+    }
+    /** The giver's model, or the provider's low-cost one, is now the default. */
+    data class ProvisionDone(val model: String) : BridgeEvent
+    /** No key: [reason] is one of keyed, bad_link, unreachable, refused, declined, bad_key; [why] is detail. */
+    data class ProvisionFailed(val reason: String, val why: String) : BridgeEvent
     data object Bye : BridgeEvent
 }
 
@@ -51,6 +66,11 @@ object BridgeWire {
             "ping" -> BridgeEvent.Ping(o.optString("id"), o.longOrNull("connect_ms"), o.longOrNull("median_ms"), o.stringOrNull("path"), o.stringOrNull("error"))
             "keep" -> BridgeEvent.Keep(o.optString("id"), o.optString("state") == "up", o.longOrNull("rtt_ms"), o.stringOrNull("path"), o.longOrNull("down_ms"))
             "error" -> BridgeEvent.Failed(o.optString("cmd"), o.optString("message"))
+            "provision_digits" -> BridgeEvent.ProvisionDigits(o.optString("value"))
+            "provision_checking" -> BridgeEvent.ProvisionChecking(o.optString("from"))
+            "provision_given" -> BridgeEvent.ProvisionGiven(o.optString("from"), o.optString("provider"), o.optString("credential"), o.optString("key"), o.stringOrNull("model"))
+            "provision_done" -> BridgeEvent.ProvisionDone(o.optString("model"))
+            "provision_failed" -> BridgeEvent.ProvisionFailed(o.optString("reason"), o.optString("why"))
             "bye" -> BridgeEvent.Bye
             else -> null
         }
@@ -74,6 +94,8 @@ object BridgeWire {
     fun ping(id: String, count: Int = 3) = line("ping") { put("id", id); put("count", count) }
     fun keep(id: String) = line("keep") { put("id", id) }
     fun keepStop() = line("keep_stop")
+    fun provisionReceive(link: String) = line("provision_receive") { put("link", link) }
+    fun provisionSaved() = line("provision_saved")
     fun quit() = line("quit")
 
     private fun line(cmd: String, extra: JSONObject.() -> Unit = {}): String = JSONObject().put("cmd", cmd).apply(extra).toString()

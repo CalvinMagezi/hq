@@ -34,6 +34,16 @@ impl SetupProvider {
         }
     }
 
+    /// The variable HQ reads the key from when it is not in the config file: what the phone app
+    /// seals a key under. Google's is the one `KeyedProviders` looks at first among its two.
+    pub fn env_name(self) -> &'static str {
+        match self {
+            Self::OpenRouter => "OPENROUTER_API_KEY",
+            Self::Anthropic => "ANTHROPIC_API_KEY",
+            Self::Google => "GEMINI_API_KEY",
+        }
+    }
+
     /// The name a person types or a payload carries: `openrouter`, `anthropic` or `google`.
     pub fn word(self) -> &'static str {
         match self {
@@ -77,8 +87,15 @@ pub fn clean_key(raw: &str) -> Option<String> {
 /// and a key someone provisioned (`hq provision receive`).
 pub fn first_key_patch(config: &mut HqConfig, provider: SetupProvider, key: String) {
     provider.set_key(config, key);
+    start_on(config, provider, None);
+}
+
+/// The model half of [`first_key_patch`], for a key kept outside the config file (the phone seals
+/// it): a default model nobody chose moves to `model`, or to the provider's low-cost one, and a
+/// model the person picked stays.
+pub fn start_on(config: &mut HqConfig, provider: SetupProvider, model: Option<String>) {
     if config.default_model == ROUTER_DEFAULT_MODEL || config.default_model.starts_with("ollama/") {
-        config.default_model = provider.cheap_model().to_string();
+        config.default_model = model.unwrap_or_else(|| provider.cheap_model().to_string());
     }
     config.apply_cloud_key_flip(true);
 }
@@ -183,6 +200,37 @@ mod tests {
             &"k".repeat(MAX_KEY_CHARS + 1),
         ] {
             assert!(clean_key(bad).is_none(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_gifted_model_replaces_only_a_model_nobody_chose() {
+        let mut config = HqConfig {
+            default_model: ROUTER_DEFAULT_MODEL.into(),
+            ..HqConfig::default()
+        };
+        start_on(
+            &mut config,
+            SetupProvider::Anthropic,
+            Some("x/given".into()),
+        );
+        assert_eq!(config.default_model, "x/given");
+        config.default_model = "ollama/qwen".into();
+        start_on(&mut config, SetupProvider::Google, None);
+        assert_eq!(config.default_model, CHEAP_GOOGLE_MODEL);
+        config.default_model = "my/own".into();
+        start_on(&mut config, SetupProvider::Google, Some("x/given".into()));
+        assert_eq!(config.default_model, "my/own");
+        // The phone seals keys under the names KeyedProviders reads.
+        for p in [
+            SetupProvider::OpenRouter,
+            SetupProvider::Anthropic,
+            SetupProvider::Google,
+        ] {
+            let keyed = KeyedProviders::of(&HqConfig::default(), |n| {
+                (n == p.env_name()).then(|| "k".to_string())
+            });
+            assert!(keyed.has(p), "{p:?}");
         }
     }
 

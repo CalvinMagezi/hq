@@ -9,10 +9,11 @@ import java.io.IOException
 
 /**
  * The screens of the first-run flow. The required path is [Welcome], [Model], [Start].
+ * [Gift] hangs off [Model]: model access someone the person trusts hands over, instead of a key they paste.
  * [Restore] hangs off [Welcome] and ends at [Start]. [Moved] opens the flow on a phone the vault was copied to.
  * [Chat] and [Notify] are kept so a saved step from before the cut still decodes and lands on [Start].
  */
-enum class Step { Welcome, Moved, Model, Chat, Notify, Start, Restore }
+enum class Step { Welcome, Moved, Model, Chat, Notify, Start, Restore, Gift }
 
 /** The pure rules: which screen shows on launch, and where each button leads. */
 object FirstRunLogic {
@@ -40,6 +41,7 @@ object FirstRunLogic {
         Step.Notify -> Step.Start
         Step.Start -> Step.Start
         Step.Restore -> Step.Start
+        Step.Gift -> Step.Start
     }
 
     fun back(step: Step, moved: Boolean = false): Step = when (step) {
@@ -50,6 +52,7 @@ object FirstRunLogic {
         Step.Notify -> Step.Model
         Step.Start -> Step.Model
         Step.Restore -> Step.Welcome
+        Step.Gift -> Step.Model
     }
 }
 

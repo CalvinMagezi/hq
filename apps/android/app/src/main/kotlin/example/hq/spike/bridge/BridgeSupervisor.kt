@@ -3,6 +3,7 @@ package example.hq.spike.bridge
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import example.hq.spike.KeyVault
 import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
@@ -140,6 +141,17 @@ object BridgeSupervisor {
     fun ping(id: String): Boolean = send(BridgeWire.ping(id))
     fun networkChanged(): Boolean = send(BridgeWire.networkChange())
     fun forgetJoin() = flow.update(BridgeReducer::resetJoin)
+
+    /** Receives model access from someone the person trusts. The key that comes back is sealed in [handle]. */
+    fun receiveGift(link: String): Boolean {
+        flow.update { it.copy(gift = GiftState.Connecting) }
+        val sent = send(BridgeWire.provisionReceive(link))
+        if (!sent) flow.update { it.copy(gift = GiftState.Failed(GiftFailure.Stopped, BridgeReducer.BRIDGE_STOPPED)) }
+        return sent
+    }
+    fun forgetGift() = flow.update(BridgeReducer::resetGift)
+    /** A gift that ended on this side, before or without the bridge: the screen shows it like one the bridge reported. */
+    fun giftFailed(reason: GiftFailure) = flow.update { it.copy(gift = GiftState.Failed(reason, "")) }
     fun forgetTicketEnd() = flow.update { it.copy(ticketEnd = null) }
     fun dismissLine() = flow.update { it.copy(line = null, lineIsError = false) }
 
@@ -205,6 +217,7 @@ object BridgeSupervisor {
         // Names of events only: a ticket's link holds the one-time code and the digits are secret to the person.
         Log.i(TAG, "bridge: ${event.javaClass.simpleName}")
         flow.update { BridgeReducer.reduce(it, event, System.currentTimeMillis()) }
+        if (event is BridgeEvent.ProvisionGiven) sealGift(context, event)
         if (event is BridgeEvent.Ready) refreshPeers()
         if (event is BridgeEvent.Joined || (event is BridgeEvent.Decision && event.result == "paired")) {
             rememberPairing(context)
@@ -213,6 +226,21 @@ object BridgeSupervisor {
         // The host can see the device on its list a moment after it answered "too late"; the end of the ticket knows.
         if (event is BridgeEvent.TicketClosed && event.paired) rememberPairing(context)
         return event is BridgeEvent.Bye
+    }
+
+    /**
+     * Seals a key someone gave this phone, as a typed key is sealed, then tells `hq` so it keeps the giver's model.
+     * Only the names hq reads for the three providers it can be given, and never over a key already stored.
+     */
+    private fun sealGift(context: Context, gift: BridgeEvent.ProvisionGiven) {
+        val failure = when {
+            gift.credential !in GiftCredentials.NAMES -> GiftFailure.Other
+            KeyVault.hasModelKey(context) -> GiftFailure.Keyed
+            KeyVault.put(context, gift.credential, gift.key) != null -> GiftFailure.NotSaved
+            else -> null
+        }
+        if (failure == null) send(BridgeWire.provisionSaved())
+        else giftFailed(failure)
     }
 
     private fun launch(context: Context): Process {
