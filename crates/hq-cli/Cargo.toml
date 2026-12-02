@@ -68,14 +68,20 @@ rusqlite.workspace = true
 url = { workspace = true }
 mimalloc = { version = "0.1", default-features = false }
 
-# native-tls (pulled in transitively via reqwest/teloxide) links system
-# OpenSSL on Linux. Cross-compiling for Linux from a non-Linux host has no
-# target OpenSSL to find via pkg-config, and Android has none to find at
-# all, so build OpenSSL from source instead — irrelevant on macOS/Windows,
-# where native-tls uses the platform's own TLS backend and openssl-sys
-# isn't even pulled in.
-[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+# native-tls (reqwest, serenity) links system OpenSSL on Linux. Cross-compiling
+# for Linux from a non-Linux host has no target OpenSSL to find via pkg-config,
+# so build OpenSSL from source instead. Irrelevant on macOS and Windows, where
+# native-tls uses the platform's own TLS, and on Android, which builds without
+# Discord and uses rustls everywhere else (see `hq-core/Cargo.toml`), so it links
+# no OpenSSL at all.
+[target.'cfg(target_os = "linux")'.dependencies]
 openssl-sys = { version = "*", features = ["vendored"] }
+
+# `hq chat --remote` to a wss:// hub. Left out on Android, where the app has its own chat and
+# this would be the last user of OpenSSL.
+[target.'cfg(not(target_os = "android"))'.dependencies.tokio-tungstenite]
+workspace = true
+features = ["native-tls"]
 
 # The edge is a server program: it links iroh and the iroh relay, which the Android and Windows
 # builds do not carry. `hq edge` on those targets explains that and exits.

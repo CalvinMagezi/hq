@@ -12,6 +12,8 @@ export interface RelayStatus {
 }
 
 export interface ChatAppStatus {
+  /** False when this HQ was built without the app (the phone build has no Discord). Absent on older hubs. */
+  built?: boolean
   token_set: boolean
   token_from_env: boolean
   enabled: boolean

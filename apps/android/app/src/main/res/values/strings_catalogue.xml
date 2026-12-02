@@ -3913,6 +3913,7 @@
     <string name="settings_state_on">on</string>
     <string name="settings_state_off">off</string>
     <string name="settings_messaging_status">Telegram %1$s · Discord %2$s</string>
+    <string name="settings_messaging_status_telegram">Telegram %1$s</string>
     <string name="settings_none_signed_in">None signed in</string>
     <string name="settings_n_signed_in">%1$s signed in</string>
     <string name="settings_no_limit_set">No limit set</string>
