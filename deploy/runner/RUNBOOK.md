@@ -6,7 +6,7 @@ Releases are built and signed by GitHub Actions on **GitHub-hosted ephemeral run
 
 ## Release model
 
-`release.yml` (manual by default; uncomment its `push: branches: [main]` trigger to release on every push to `main`, which signs a release per merge, costs hosted minutes per push and needs the branch protection below) has three jobs, each on a fresh runner that is destroyed afterwards:
+`release.yml` (runs on every push to `main` and by hand; each merge signs a release, which costs hosted minutes per push and needs the branch protection below; a fork that wants manual releases only deletes the `push` trigger; when a merge does not start one, see `docs/RELEASING.md`) has three jobs, each on a fresh runner that is destroyed afterwards:
 
 - `test`: no environment, no secrets. Builds the web app, then `cargo test --workspace --locked` with `HQ_REQUIRE_BUILT_APP=1`.
 - `build`: no environment, no secrets. Builds `hq` and the web app, packages the unsigned artifacts and uploads them. It runs repository build code.
@@ -60,7 +60,7 @@ Account security: two-factor authentication for every account with write or admi
 
 ## Workflow notes
 
-The `release` and `promote` workflows refuse any ref but `main`, use `workflow_dispatch` (plus an optional `push` to `main` trigger for `release.yml`, commented out by default), and never use `pull_request*` triggers. `release` and `promote` use separate concurrency groups. `desktop-release` signs only from `main` or a `desktop-v*` tag whose commit is on `main`; `windows-lite` signs and attaches only from `main` or after a Release run.
+The `release` and `promote` workflows refuse any ref but `main`, use `workflow_dispatch` (plus a `push` to `main` trigger for `release.yml`), and never use `pull_request*` triggers. `release` and `promote` use separate concurrency groups. `desktop-release` signs only from `main` or a `desktop-v*` tag whose commit is on `main`; `windows-lite` signs and attaches only from `main` or after a Release run.
 
 ## Signing key (owner, on your own machine)
 

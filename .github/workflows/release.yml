@@ -76,7 +76,7 @@ jobs:
       - name: Build web app
         working-directory: apps/hq-web
         run: |
-          bun install --frozen-lockfile
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile
           bun run build
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -248,7 +248,7 @@ jobs:
       - name: Build web
         working-directory: apps/hq-web
         run: |
-          bun install --frozen-lockfile
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile
           bun run build
 
       # One hash over every file's path and content, published as a job output. The
@@ -556,7 +556,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           # versionCode rises with every release run, which is all Android needs to accept the update.
-          ./gradlew :app:assembleRelease --no-daemon --console=plain \
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:assembleRelease --no-daemon --console=plain \
             -Phq.bin="$GITHUB_WORKSPACE/android-in/hq/hq-android-arm64" \
             -Phq.web="$GITHUB_WORKSPACE/android-in/web" \
             -Phq.versionCode="$RUN_NUMBER" -Phq.versionName="$VERSION" \
