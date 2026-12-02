@@ -626,7 +626,21 @@
     <string name="settings_hq_tries_them_in">HQ tries them in this order and uses the first one that answers.</string>
     <string name="tasks_none_yet">None yet</string>
     <string name="settings_checking">Not read yet</string>
-    <string name="settings_the_model_is_set">The app cannot change which AI HQ uses yet.</string>
+    <string name="settings_model_row">Choose which AI HQ uses</string>
+    <string name="settings_model_row_note">Your pick is used for every chat and task, from your next message, until you change it.</string>
+    <string name="settings_model_sheet_title">Choose the AI</string>
+    <string name="settings_model_copilot_label">GitHub Copilot models</string>
+    <string name="settings_model_other_label">Your other AI services</string>
+    <string name="settings_model_context_k">%1$sK context</string>
+    <string name="settings_model_context_m">1M context</string>
+    <string name="settings_model_preview">Preview</string>
+    <string name="settings_model_in_use">In use</string>
+    <string name="settings_model_loading">Loading the list</string>
+    <string name="settings_model_empty">HQ has no models to offer yet.</string>
+    <string name="settings_model_stale">This is the list HQ saved earlier. It could not be refreshed just now.</string>
+    <string name="settings_model_offline">HQ could not be reached, so this is the list saved on your phone.</string>
+    <string name="settings_model_switched">HQ now uses %1$s</string>
+    <string name="settings_model_failed">HQ could not switch to %1$s. Nothing changed.</string>
     <string name="settings_asking_hq">Asking HQ…</string>
     <string name="tasks_filter">Filter</string>
     <string name="tasks_send_back">Send back</string>
@@ -878,11 +892,12 @@
     <string name="chat_search_working">Searching what was said</string>
     <string name="chat_search_none">Nothing said in your chats matches \"%1$s\".</string>
     <string name="chat_search_failed">Search did not work. Check your connection and try again.</string>
+    <string name="chat_search_partial">No message has all your words. These have some of them.</string>
     <plurals name="chat_search_matter_size">
         <item quantity="one">%1$s message summarised</item>
         <item quantity="other">%1$s messages summarised</item>
     </plurals>
-    <string name="chat_search_you_said">You: %1$s</string>
+    <string name="chat_search_you">You</string>
     <string name="chat_search_has_files">Files</string>
     <string name="shelf_title">Shelf</string>
     <string name="shelf_made">Made by HQ</string>

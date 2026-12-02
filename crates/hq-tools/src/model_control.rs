@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 use crate::copilot_credits;
 use crate::registry::HqTool;
 
+mod picker;
+pub use picker::{Catalog, PickerList, load_catalog, picker_list};
+
 pub fn create_model_tools() -> Vec<Box<dyn HqTool>> {
     vec![
         Box::new(CopilotModelsTool),
@@ -221,7 +224,7 @@ fn credits_json(
 
 const COPILOT_HOST: &str = "githubcopilot.com";
 
-fn is_copilot_backend(entry: &BackendEntry) -> bool {
+pub(crate) fn is_copilot_backend(entry: &BackendEntry) -> bool {
     entry.kind == BackendKind::GithubCopilotApi
         || entry
             .endpoint
@@ -295,11 +298,24 @@ fn backend_for_catalog_model(
     Some(entry)
 }
 
-/// Declare `name` from the live catalog when it is enabled there and the chain can carry it.
-async fn declare_from_catalog(config: &HqConfig, name: &str) -> Result<BackendEntry> {
-    let (models, _) = fetch_live_catalog()
-        .await
-        .map_err(|e| anyhow::anyhow!("no backend matches `{name}` and the Copilot catalog could not be read to declare one: {e}"))?;
+/// Declare `name` from the catalog when it is enabled there and the chain can carry it. `catalog`
+/// is a list the caller already holds (the picker's cached one); `None` reads the live catalog.
+async fn declare_from_catalog(
+    config: &HqConfig,
+    name: &str,
+    catalog: Option<&[CopilotModelInfo]>,
+) -> Result<BackendEntry> {
+    let fetched;
+    let models: &[CopilotModelInfo] = match catalog {
+        Some(models) => models,
+        None => {
+            fetched = fetch_live_catalog()
+                .await
+                .map_err(|e| anyhow::anyhow!("no backend matches `{name}` and the Copilot catalog could not be read to declare one: {e}"))?
+                .0;
+            &fetched
+        }
+    };
     let needle = name.to_lowercase();
     let Some(model) = models.iter().find(|m| m.id.to_lowercase() == needle) else {
         bail!(
@@ -385,37 +401,91 @@ impl HqTool for ModelSwitchTool {
                 json!({ "active_model": before, "primary": config.backends.primary, "chain": chain }),
             );
         };
-        let mut declared = None;
-        let backend = match resolve_model_arg(&config.backends, name) {
-            ModelResolution::Backend(b) => b,
-            ModelResolution::NoMatch(_) => {
-                let entry = declare_from_catalog(&config, name).await?;
-                declare_backend(&entry)?;
-                declared = Some(json!({
-                    "name": entry.name,
-                    "kind": serde_json::to_value(entry.kind).unwrap_or(Value::Null),
-                    "wire": serde_json::to_value(entry.wire).unwrap_or(Value::Null),
-                    "endpoint": entry.endpoint,
-                }));
-                entry.name
-            }
-        };
-        if backend == config.backends.primary {
-            return Ok(json!({ "changed": false, "primary": backend, "active_model": before }));
+        let out = switch_primary(name, None).await?;
+        if !out.changed {
+            return Ok(
+                json!({ "changed": false, "primary": out.backend, "active_model": out.previous_model }),
+            );
         }
-        let (model, _) = set_primary_backend(&backend)?;
-        let after = resolve_session_model(&HqConfig::load().unwrap_or_default());
         Ok(json!({
             "changed": true,
-            "previous_primary": config.backends.primary,
-            "previous_model": before,
-            "primary": backend,
-            "model": model,
-            "active_model": after,
+            "previous_primary": out.previous_primary,
+            "previous_model": out.previous_model,
+            "primary": out.backend,
+            "model": out.model,
+            "active_model": out.active_model,
             "applies": "globally, from the next message",
-            "declared_new_backend": declared,
+            "declared_new_backend": out.declared,
         }))
     }
+}
+
+/// What a switch did.
+#[derive(Debug, Clone)]
+pub struct SwitchOutcome {
+    pub changed: bool,
+    /// The backend that is primary now.
+    pub backend: String,
+    pub previous_primary: String,
+    pub previous_model: String,
+    /// The primary backend's declared model.
+    pub model: Option<String>,
+    /// What `resolve_session_model` reports after the switch.
+    pub active_model: String,
+    /// The backend declared for a catalog model that had none, when one was.
+    pub declared: Option<Value>,
+}
+
+/// Two switches at once would each edit the same file from the same starting text.
+static SWITCH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Make `name` (a backend name or a model id) the primary backend, declaring a backend for a
+/// catalog model that has none. The one path the chat command, the `model_switch` tool and the
+/// owner's settings routes share. `catalog` is a list the caller already holds, else it is read live.
+pub async fn switch_primary(
+    name: &str,
+    catalog: Option<&[CopilotModelInfo]>,
+) -> Result<SwitchOutcome> {
+    let _one_at_a_time = SWITCH_LOCK.lock().await;
+    let config = HqConfig::load().unwrap_or_default();
+    let before = resolve_session_model(&config);
+    let mut declared = None;
+    let backend = match resolve_model_arg(&config.backends, name) {
+        ModelResolution::Backend(b) => b,
+        ModelResolution::NoMatch(_) => {
+            let entry = declare_from_catalog(&config, name, catalog).await?;
+            declare_backend(&entry)?;
+            declared = Some(json!({
+                "name": entry.name,
+                "kind": serde_json::to_value(entry.kind).unwrap_or(Value::Null),
+                "wire": serde_json::to_value(entry.wire).unwrap_or(Value::Null),
+                "endpoint": entry.endpoint,
+            }));
+            entry.name
+        }
+    };
+    if backend == config.backends.primary {
+        return Ok(SwitchOutcome {
+            changed: false,
+            backend,
+            previous_primary: config.backends.primary.clone(),
+            previous_model: before.clone(),
+            model: None,
+            active_model: before,
+            declared,
+        });
+    }
+    let (model, _) = set_primary_backend(&backend)?;
+    let after = resolve_session_model(&HqConfig::load().unwrap_or_default());
+    Ok(SwitchOutcome {
+        changed: true,
+        backend,
+        previous_primary: config.backends.primary.clone(),
+        previous_model: before,
+        model,
+        active_model: after,
+        declared,
+    })
 }
 
 #[cfg(test)]
@@ -540,6 +610,53 @@ mod tests {
             backend_for_catalog_model(&existing, &catalog_model("gpt-6-astra", &["/responses"]))
                 .unwrap();
         assert_eq!(entry.name, "gpt-6-astra-copilot");
+    }
+
+    /// One test owns the process env (`HQ_CONFIG_PATH`), as the web setup test does.
+    #[tokio::test]
+    async fn a_pick_from_the_list_declares_the_model_once_and_keeps_the_fallback_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(
+            &path,
+            "default_model: x\nbackends:\n  version: 1\n  primary: copilot\n  fallbacks:\n    - luna\n  backends:\n  - name: copilot\n    kind: github-copilot-api\n    model: claude-sonnet-5\n    enabled: true\n  - name: luna\n    kind: openai-compatible\n    endpoint: https://api.githubcopilot.com\n    wire: responses\n    model: gpt-6-luna\n    enabled: true\n",
+        )
+        .unwrap();
+        unsafe { std::env::set_var("HQ_CONFIG_PATH", &path) };
+        let catalog = vec![catalog_model(
+            "claude-sonnet-5-1m",
+            &["/v1/messages", "/chat/completions"],
+        )];
+
+        let first = switch_primary("claude-sonnet-5-1m", Some(&catalog))
+            .await
+            .unwrap();
+        assert!(first.changed && first.declared.is_some());
+        assert_eq!(first.backend, "claude-sonnet-5-1m");
+        let saved = HqConfig::load().unwrap();
+        assert_eq!(saved.backends.primary, "claude-sonnet-5-1m");
+        assert_eq!(saved.backends.fallbacks, ["copilot", "luna"]);
+        assert_eq!(resolve_session_model(&saved), "claude-sonnet-5-1m");
+
+        let again = switch_primary("claude-sonnet-5-1m", Some(&catalog))
+            .await
+            .unwrap();
+        assert!(!again.changed, "picking what is in use changes nothing");
+        assert_eq!(
+            HqConfig::load().unwrap().backends.backends.len(),
+            3,
+            "a repeat pick does not declare it again"
+        );
+
+        let back = switch_primary("copilot", Some(&catalog)).await.unwrap();
+        assert!(back.changed && back.declared.is_none());
+        assert_eq!(HqConfig::load().unwrap().backends.primary, "copilot");
+
+        let err = switch_primary("not-a-model", Some(&catalog))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("neither a declared backend"));
+        assert_eq!(HqConfig::load().unwrap().backends.primary, "copilot");
     }
 
     #[test]
