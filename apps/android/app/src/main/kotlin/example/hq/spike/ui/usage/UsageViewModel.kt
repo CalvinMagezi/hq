@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** The balance chip in the top bar: what is left on the AI service HQ uses, read once a minute. */
+/** What is left on the AI service HQ uses, and the model it answers with, read once a minute. */
 class UsageViewModel(app: Application) : AndroidViewModel(app) {
     private val client = HqServices.get(app).client
     private val _chip = MutableStateFlow<BalanceChip?>(null)
@@ -39,14 +39,20 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun refresh() {
-        val routes = listOf("/api/settings", "/api/usage/providers", "/api/copilot-usage", "/api/budgets")
-        val got = coroutineScope { routes.map { path -> async { get(path) } }.awaitAll() }
-        if (frozen || got.all { it == null }) return
-        // A poll where the settings did not answer keeps the order HQ was last seen with, so the chip does not switch service for a minute.
-        val settings = got[0] ?: lastSettings
-        lastSettings = settings
-        _chip.value = UsageWords.chip(example.hq.spike.ui.shell.Words.of(getApplication()), UsageSnapshot(settings, got[1], got[2], got[3]))
-        _model.value = UsageWords.chain(settings, got[1]).firstOrNull()?.let { it.model.ifBlank { it.provider } }
+        coroutineScope {
+            // The model comes from the settings alone, so it shows the moment HQ answers: the Copilot quota call is slow and must not hold it back.
+            val settingsCall = async { get("/api/settings") }
+            val others = listOf("/api/usage/providers", "/api/copilot-usage", "/api/budgets").map { path -> async { get(path) } }
+            val fresh = settingsCall.await()
+            if (frozen) return@coroutineScope
+            // A poll where the settings did not answer keeps the order and the model HQ was last seen with, so neither flickers for a minute.
+            val settings = fresh ?: lastSettings
+            lastSettings = settings
+            UsageWords.activeModel(settings)?.let { _model.value = it }
+            val rest = others.awaitAll()
+            if (frozen || (fresh == null && rest.all { it == null })) return@coroutineScope
+            _chip.value = UsageWords.chip(example.hq.spike.ui.shell.Words.of(getApplication()), UsageSnapshot(settings, rest[0], rest[1], rest[2]))
+        }
     }
 
     private suspend fun get(path: String): JSONObject? = try { client.json(path) } catch (e: HqUnavailable) { null }

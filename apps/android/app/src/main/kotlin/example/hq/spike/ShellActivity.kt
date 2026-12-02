@@ -512,6 +512,8 @@ class ShellActivity : ComponentActivity() {
             val searchState by search.state.collectAsStateWithLifecycle()
             val balance by usage.chip.collectAsStateWithLifecycle()
             val activeModel by usage.model.collectAsStateWithLifecycle()
+            // A pick made in Settings reaches the model beside "Connected" at once, not at the next minute's poll.
+            LaunchedEffect(settingsState.snap.settings) { if (settingsState.snap.settings != null) usage.refresh() }
             val shown: Connection = if (fixture == null) status else Connection.Connected
             searchSources = { example.hq.spike.ui.search.SearchSources(tasksState.tasks, chatState.chats, helpersState.cards, shown is Connection.ServerUnreachable || shown is Connection.ServerSignedOut, (notesState.recent + notesState.pinned).flatMap { it.tags }.distinct()) }
             val startupFixture = when (fixtureName) { "x-starting" -> Startup.Starting; else -> null }
@@ -607,7 +609,14 @@ class ShellActivity : ComponentActivity() {
                     },
                     startAt = start, inboxBadge = if (badge > 0) badge else inboxState.badge, notesDot = notesState.dot, status = shown,
                     onSearch = { openSearch(example.hq.spike.ui.search.SearchStart()) }, onOpenSearch = ::openSearch, onSettings = settings.actions.onOpen, updateDot = settingsState.updateDot,
-                    subline = { place -> if (place == Place.Tasks && tasksState.tab == TaskTab.All) TaskFilterWords.bar(tasksState.scoped.count { TasksLogic.open(it) }) else null },
+                    subline = { place ->
+                        when {
+                            place == Place.Tasks && tasksState.tab == TaskTab.All -> TaskFilterWords.bar(tasksState.scoped.count { TasksLogic.open(it) })
+                            // The one chat has no name to show, so the bar says which AI is answering: the model Settings and the picker name.
+                            place == Place.Chat && shown is Connection.Connected -> activeModel?.let { example.hq.spike.ui.usage.UsageWords.barModel(it) }
+                            else -> null
+                        }
+                    },
                     topActions = { place ->
                         if (place == Place.Tasks && tasksState.tab == TaskTab.All) IconButton({ tasks.actions.onFilter(true) }, Modifier.size(48.dp)) { Icon(HqIcons.Filter, "Filter", Modifier.size(24.dp), tint = if (tasksState.scope == TaskScope.Everything) Mts.Ink else Mts.BrandGreen) }
                     },

@@ -96,6 +96,18 @@ object UsageWords {
         return rows.sortedBy { it.position }
     }
 
+    /**
+     * The model HQ answers with right now: the one `model.active` says in /api/settings, which is what the Settings page
+     * and the model picker show too. Null only while HQ has not said. Never read it from the chain's first row, which also
+     * waits on the usage routes and can disagree with the picker.
+     */
+    fun activeModel(settings: JSONObject?): String? = settings.obj("model").let { it.text("active") ?: it.text("default_model") }
+
+    private const val BAR_MODEL_MAX = 22
+
+    /** The model as the top bar shows it beside the connection, worded as Settings words it; a long id is cut so "Connected" still fits. */
+    fun barModel(model: String): String? = model.trim().takeIf { it.isNotEmpty() }?.let { if (it.length <= BAR_MODEL_MAX) it else it.take(BAR_MODEL_MAX - 1) + "\u2026" }
+
     /** The AI service that answers first, or null when HQ has no order set. */
     fun primaryProvider(settings: JSONObject?, providers: JSONObject? = null): String? = chain(settings, providers).firstOrNull()?.provider
 
