@@ -62,6 +62,8 @@ pub(super) struct TurnRecord {
     /// The source that first tainted the turn writing this reply. Always saved, as `null` for a
     /// clean turn, so a later turn can tell a clean reply from one saved before stamping.
     taint: Option<String>,
+    /// Where the turn's message was written (`web`, `android`, `desktop`), saved on the reply too.
+    via: Option<&'static str>,
 }
 
 /// Wall-clock start of a reply (milliseconds since the epoch), taken when its record is made.
@@ -94,6 +96,8 @@ struct StepRecord {
 pub(super) struct ReplyToSave {
     pub content: String,
     pub meta: Option<Value>,
+    /// Where the reply was delivered: the same place its question was written.
+    pub via: Option<&'static str>,
     /// The kind of offer the meta carries, to note it as shown once the reply has an id.
     pub offer_kind: Option<&'static str>,
 }
@@ -102,6 +106,14 @@ impl TurnRecord {
     /// The reply's text so far, for a page that lost its socket mid-reply.
     pub(super) fn content_so_far(&self) -> &str {
         &self.content
+    }
+
+    /// A record for a turn whose message was written at `via`.
+    pub(super) fn recorded_via(via: Option<&'static str>) -> Self {
+        Self {
+            via,
+            ..Self::default()
+        }
     }
 
     pub(super) fn with_driver(driver: Value) -> Self {
@@ -283,6 +295,7 @@ impl TurnRecord {
         Some(ReplyToSave {
             content,
             meta,
+            via: self.via,
             offer_kind,
         })
     }

@@ -19,6 +19,11 @@ pub(crate) struct ListQuery {
 #[derive(Serialize)]
 pub(crate) struct ThreadsResponse {
     pub(crate) threads: Vec<hq_db::chat::ChatThread>,
+    /// The one thread every surface appends to. Clients open it by default; the other chats are
+    /// the owner's earlier ones, still listed and searchable. On the first page it is always in
+    /// `threads`, first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) main_thread_id: Option<String>,
     /// Threads with a turn still in flight, so a client that reconnects
     /// mid-reply can show them as running instead of losing `turn_end`.
     pub(crate) running: Vec<String>,
@@ -47,14 +52,18 @@ pub(crate) async fn list_threads_handler(
     State(state): State<Arc<WsState>>,
     Query(q): Query<ListQuery>,
 ) -> Response {
-    // Web chat is its own surface; Telegram/Discord conversations stay there.
+    // The main thread plus the earlier web chats. Telegram and Discord chats that are not the
+    // owner's own stay on their platform; the owner's own append to the main thread.
+    let offset = q.offset.unwrap_or(0);
     let listed = state.db.with_conn(|conn| {
-        hq_db::chat::list_threads(
-            conn,
-            q.limit.unwrap_or(50),
-            q.offset.unwrap_or(0),
-            Some("web"),
-        )
+        let main = hq_db::chat::main_thread(conn)?;
+        let mut threads =
+            hq_db::chat::list_threads(conn, q.limit.unwrap_or(50), offset, Some("web"))?;
+        threads.retain(|t| t.thread_id != main.thread_id);
+        if offset == 0 {
+            threads.insert(0, main.clone());
+        }
+        Ok((threads, main.thread_id))
     });
     let running = state
         .active_chat_turns
@@ -65,13 +74,18 @@ pub(crate) async fn list_threads_handler(
         .collect();
     let hide = crate::app_lock_gate::hide_private_previews(&state);
     match listed {
-        Ok(mut threads) => {
+        Ok((mut threads, main_thread_id)) => {
             if hide {
                 for t in threads.iter_mut().filter(|t| t.private) {
                     t.last_message_preview = None;
                 }
             }
-            Json(ThreadsResponse { threads, running }).into_response()
+            Json(ThreadsResponse {
+                threads,
+                main_thread_id: Some(main_thread_id),
+                running,
+            })
+            .into_response()
         }
         Err(e) => ApiError::internal(e).into_response(),
     }
@@ -228,6 +242,12 @@ pub(crate) async fn private_thread_handler(
         return ApiError::bad_request("say whether it is private: {\"private\": true}")
             .into_response();
     };
+    if private && is_main(&state, &thread_id) {
+        return ApiError::Conflict(
+            "the main chat cannot be made Private; start a Private chat for this instead".into(),
+        )
+        .into_response();
+    }
     match state
         .db
         .with_conn(|conn| hq_db::chat::set_thread_private(conn, &thread_id, private))
@@ -249,6 +269,9 @@ pub(crate) async fn archive_thread_handler(
     State(state): State<Arc<WsState>>,
     Path(thread_id): Path<String>,
 ) -> Response {
+    if is_main(&state, &thread_id) {
+        return ApiError::Conflict("the main chat cannot be archived".into()).into_response();
+    }
     match state
         .db
         .with_conn(|conn| hq_db::chat::archive_thread(conn, &thread_id))
@@ -264,6 +287,15 @@ pub(crate) async fn archive_thread_handler(
         }
         Err(e) => ApiError::internal(e).into_response(),
     }
+}
+
+/// Whether `thread_id` is the main thread. A failed read counts as not main: the refusals that use
+/// this guard a mistake, not a secret, and the database layer refuses on its own as well.
+fn is_main(state: &WsState, thread_id: &str) -> bool {
+    state
+        .db
+        .with_conn(|c| hq_db::chat::is_main_thread(c, thread_id))
+        .unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -355,5 +387,56 @@ mod rename_tests {
         )
         .await;
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn the_main_thread_is_listed_first_and_cannot_be_made_private_or_archived() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+        let older = state
+            .db
+            .with_conn(|c| hq_db::chat::create_thread(c, "Fees", "user", "web"))
+            .unwrap()
+            .thread_id;
+        let listed = body(
+            list_threads_handler(
+                State(state.clone()),
+                Query(ListQuery {
+                    limit: None,
+                    offset: None,
+                }),
+            )
+            .await,
+        )
+        .await;
+        let main = listed["main_thread_id"].as_str().unwrap().to_string();
+        let ids: Vec<&str> = listed["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["thread_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [main.as_str(), older.as_str()],
+            "main first, the earlier chat kept"
+        );
+
+        let private = private_thread_handler(
+            State(state.clone()),
+            Path(main.clone()),
+            axum::Json(serde_json::json!({ "private": true })),
+        )
+        .await;
+        assert_eq!(private.status(), StatusCode::CONFLICT);
+        let archived = archive_thread_handler(State(state.clone()), Path(main.clone())).await;
+        assert_eq!(archived.status(), StatusCode::CONFLICT);
+        let still = state
+            .db
+            .with_conn(|c| hq_db::chat::get_thread(c, &main))
+            .unwrap()
+            .unwrap();
+        assert!(!still.private);
+        assert_eq!(still.status, "active");
     }
 }

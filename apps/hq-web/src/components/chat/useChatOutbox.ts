@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useWS } from '~/context/WebSocketContext'
 import { type ConnectionState, useSharedConnection } from '~/lib/connection'
 import { count } from '~/lib/noticed'
+import { appVia } from '~/lib/appVia'
 import { browserStore, createOutbox, newClientId, type OutboxEntry, type OutboxLineState, type SendResult } from '~/lib/outbox'
 import { currentHqId } from '~/lib/savedCopy'
 import { isSharedComputer } from '~/lib/sharedComputer'
@@ -64,7 +65,7 @@ export function useChatOutbox(threadId: string | null) {
           if (msg.type === 'chat_rejected') finish(msg.running === true ? 'busy' : 'gone')
         })
         const timer = setTimeout(() => finish('retry'), ACK_TIMEOUT_MS)
-        const left = send({ type: 'chat', content: payload.content, thread_id: entry.thread_id, client_id: entry.client_id })
+        const left = send({ type: 'chat', content: payload.content, thread_id: entry.thread_id, client_id: entry.client_id, via: appVia() })
         if (!left) finish('retry')
       }),
     [send, subscribe],

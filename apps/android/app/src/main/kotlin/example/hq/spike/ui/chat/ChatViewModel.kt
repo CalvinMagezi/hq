@@ -784,7 +784,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         refreshChats()
         val s = _state.value
         val untouched = s.threadId == null && s.messages.isEmpty() && s.draft.isBlank() && !s.chatsOpen
-        if (!openedLatest && untouched) s.chats.firstOrNull()?.let { openedLatest = true; openThread(it.id) }
+        // The main chat when HQ has one, else the newest chat as before.
+        val first = mainThreadId ?: s.chats.firstOrNull()?.id
+        if (!openedLatest && untouched) first?.let { openedLatest = true; openThread(it) }
     }
 
     /** What the empty chat offers: HQ's own pick of what works here. Keeps the last answer when hq is not reachable. */
@@ -793,8 +795,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(suggestions = picked, pillsCleared = false) }
     }
 
+    /** The main chat's id, once the list said which it is. Opened by default; never archived. */
+    private var mainThreadId: String? = null
+
     private suspend fun refreshChats() {
         val list = try { client.threads() } catch (e: HqUnavailable) { return }
+        mainThreadId = list.mainThreadId
         val spokenIds = SpokenThreads.all(getApplication())
         val rows = list.threads.map { t ->
             val group = ChatTime.group(t.updatedAt)
@@ -810,6 +816,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The server is told at once; Undo inside the window asks it to bring the chat back. */
     private fun archive(id: String) {
+        // HQ refuses to archive the main chat; do not hide it for the length of the undo.
+        if (id == mainThreadId) return
         archiving?.second?.cancel()
         commitArchive()
         val app = getApplication<Application>()

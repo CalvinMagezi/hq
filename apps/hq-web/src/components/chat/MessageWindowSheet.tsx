@@ -123,6 +123,7 @@ function Bubble({ m }: { m: ThreadMessage }) {
         stopped: m.stopped,
         driver: m.driver,
         viaMcp: m.viaMcp,
+        recordedVia: m.recordedVia,
         spoken: m.spoken,
       }}
     />

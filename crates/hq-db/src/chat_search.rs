@@ -46,7 +46,8 @@ pub struct Filters {
     pub role: Option<String>,
     pub after: Option<String>,
     pub before: Option<String>,
-    /// Only messages in chats from this platform (`web`, `telegram`, `discord`).
+    /// Only messages recorded via this place (`web`, `android`, `telegram`, ...). A message from
+    /// before `recorded_via` existed counts as its chat's platform.
     pub platform: Option<String>,
     /// Messages only: keep those with files or links.
     pub has: Option<Has>,
@@ -62,6 +63,8 @@ pub struct MessageHit {
     #[serde(flatten)]
     pub message: ChatMessage,
     pub message_ref: String,
+    /// Where the message was written: its `recorded_via`, or its chat's platform for older rows.
+    pub recorded_via: String,
     /// The active block whose range holds this message (`f:...`), when it has been folded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folded_into: Option<String>,
@@ -98,12 +101,14 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
         return Ok(Vec::new());
     }
     let mut stmt = conn.prepare(
-        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at
+        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at,
+                COALESCE(m.recorded_via, th.platform)
            FROM chat_fts
            JOIN chat_messages m ON m.message_id = chat_fts.message_id
            JOIN chat_threads th ON th.thread_id = m.thread_id
           WHERE chat_fts MATCH ?1
-            AND (?7 IS NULL OR th.platform = ?7)
+            AND (?7 IS NULL OR COALESCE(m.recorded_via, th.platform) = ?7)
+            AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?8 IS NULL
                  OR (?8 = 'files' AND (instr(m.content, '<hq-attachments>') > 0
                                        OR instr(COALESCE(m.meta, ''), '\"files\"') > 0))
@@ -139,6 +144,7 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<Me
             };
             Ok(MessageHit {
                 message_ref: thread_folds::message_ref(&message.message_id),
+                recorded_via: row.get(5)?,
                 message,
                 folded_into: None,
             })
@@ -189,6 +195,7 @@ fn run_fold_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<FoldH
            JOIN chat_threads th ON th.thread_id = t.thread_id
           WHERE fold_fts MATCH ?1 AND (?2 IS NULL OR t.thread_id = ?2)
             AND (?4 IS NULL OR th.platform = ?4)
+            AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?5 OR th.private = 0)
           ORDER BY bm25(fold_fts)
           LIMIT ?3",
@@ -248,6 +255,7 @@ pub fn search_folds_by_meaning(
            JOIN thread_folds t ON t.id = e.fold_id
            JOIN chat_threads th ON th.thread_id = t.thread_id
           WHERE e.model = ?1 AND (?2 IS NULL OR e.thread_id = ?2)
+            AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?3 OR th.private = 0)
           LIMIT 5000",
     )?;

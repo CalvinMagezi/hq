@@ -119,7 +119,7 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
       if (replaced) store.removeFrom(tid, replaced)
       store.setWaitingForOwner(tid, false)
       try {
-        if (saved) store.confirmUserMessage(tid, toThreadMessage(saved), str(msg.client_id))
+        if (saved) store.confirmUserMessage(tid, toThreadMessage({ ...saved, recorded_via: saved.recorded_via ?? str(msg.recorded_via) }), str(msg.client_id))
       } finally {
         // A saved message that cannot be read must not keep the reply from showing as running.
         store.startTurn(tid)

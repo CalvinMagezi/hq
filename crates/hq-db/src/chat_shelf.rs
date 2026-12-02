@@ -30,8 +30,10 @@ pub struct Row {
 /// Most rows one read returns, so a long history cannot make a request slow.
 pub const MAX_ROWS: i64 = 2_000;
 
-/// Up to `limit` messages of one source, newest first, from the owner's web chats. Private chats
-/// are left out unless `include_private` (the app lock was opened).
+/// Up to `limit` messages of one source, newest first, from the owner's chats on HQ itself: the
+/// main thread (which the owner's Telegram and Discord also append to) and the earlier web chats.
+/// Machine threads are never on it. Private chats are left out unless `include_private` (the app
+/// lock was opened).
 pub fn rows(
     conn: &Connection,
     source: Source,
@@ -46,10 +48,10 @@ pub fn rows(
         Source::Links => "(instr(m.content, 'http://') > 0 OR instr(m.content, 'https://') > 0)",
     };
     let sql = format!(
-        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at, m.meta, th.title
+        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at, m.meta, m.recorded_via, th.title
            FROM chat_messages m
            JOIN chat_threads th ON th.thread_id = m.thread_id
-          WHERE th.platform = 'web' AND (?2 OR th.private = 0) AND {condition}
+          WHERE th.platform = 'web' AND th.thread_type <> 'machine' AND (?2 OR th.private = 0) AND {condition}
           ORDER BY m.created_at DESC, m.rowid DESC
           LIMIT ?1"
     );
@@ -66,8 +68,9 @@ pub fn rows(
                     created_at: row.get(4)?,
                 },
                 meta: meta.and_then(|m| serde_json::from_str(&m).ok()),
+                recorded_via: row.get(6)?,
             },
-            thread_title: row.get(6)?,
+            thread_title: row.get(7)?,
         })
     })?;
     rows.collect::<rusqlite::Result<Vec<_>>>()
