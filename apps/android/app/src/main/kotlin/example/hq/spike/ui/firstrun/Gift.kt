@@ -84,7 +84,7 @@ object GiftWords {
     fun failed(reason: GiftFailure): String = when (reason) {
         GiftFailure.Keyed -> "HQ on this phone already has a key. Nothing was changed."
         GiftFailure.BadLink -> "That code is not for sharing access. Ask them to show it again."
-        GiftFailure.Unreachable -> "Could not reach their machine. Be on the same Wi-Fi as them, or ask them to make the code with a relay (--relay default). Then try again with a new code."
+        GiftFailure.Unreachable -> "Could not reach their machine. Join the same Wi-Fi as them, then ask for a new code."
         GiftFailure.Refused -> "Their machine said no. Ask them for a new code."
         GiftFailure.Declined -> "They did not type the numbers, or typed different ones. Ask them for a new code."
         GiftFailure.BadKey -> "The key they sent did not work with the AI service. Nothing was saved. Ask them to check it."
