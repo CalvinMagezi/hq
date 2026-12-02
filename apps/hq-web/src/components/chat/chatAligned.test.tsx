@@ -3,7 +3,6 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ChatRow, rowLine } from './ChatList'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRootRoute, createRouter } from '@tanstack/react-router'
 import { ChatBubble } from './ChatBubble'
@@ -13,48 +12,25 @@ const read = (p: string) => readFileSync(join(import.meta.dir, p), 'utf8')
 
 // web-matches-phone B1: Chat on the shared panes (AlignedChat).
 describe('Chat on the panes', () => {
-  test('the chats are the list pane, the chat the detail, the work pane the side pane, and a sheet below 1024 px', () => {
+  test('the one chat is the detail pane and the work pane the side pane; search is a sheet, and there is no chats list', () => {
     const view = read('ChatView.tsx')
     expect(view).toContain('<Panes')
-    expect(view).toMatch(/list=\{chatList\(true\)\}[\s\S]*side=\{pane\.open \? side : undefined\}/)
-    expect(view).toContain('placement="bottom"')
-    expect(view).toContain('a-ib a-back')
+    expect(view).toMatch(/detail=\{detail\}[\s\S]*side=\{pane\.open \? side : undefined\}/)
+    expect(view).not.toMatch(/list=\{|ChatList|NewChatButton|startNewThread|a-ib a-back/)
+    expect(view).toContain('<ChatFind')
+    expect(read('ChatFind.tsx')).toContain('placement="bottom"')
     // The pane has its own toggle at every width; the old details button hid itself when docked.
     expect(view).toContain("t('chat_pane_toggle')")
     expect(view).not.toContain('a-side-toggle')
     expect(view).not.toMatch(/emerald|amber-|neutral-9|ThreadSidebar|ChatHeader/)
   })
-  test('a chat row is the design row: title, its line, the time or Working, and an archive button named for it', () => {
-    const row = (thread: object, active: boolean, working: boolean) =>
-      renderToStaticMarkup(createElement(ChatRow, { thread: { status: 'active', createdAt: 0, updatedAt: Date.now(), unreadCount: 0, ...thread } as never, active, working, spoken: false, onOpen() {}, onArchive() {} }))
-    const html = row({ threadId: 'a', title: 'Release checklist', lastMessagePreview: 'Watching 1 helper' }, true, false) + row({ threadId: 'b', title: 'Soak test', unreadCount: 2 }, false, true)
-    expect(html).toContain('<a class="a-row" href="/chat/a" aria-current="page"><span class="a-row-main"><b>Release checklist</b><span>Watching 1 helper</span>')
-    expect(html).toContain('<span class="a-state working"><span class="a-spin" aria-hidden="true"></span>Working</span>')
-    expect(html).toContain('class="a-unread"')
-    expect(html).toContain('aria-label="Archive Soak test"')
-    expect(read('ChatList.tsx')).toContain('<p className="a-grp">')
-  })
-  test('a chat row shows its last line as plain words, not as markdown', () => {
-    const row = (preview: string) =>
-      renderToStaticMarkup(createElement(ChatRow, { thread: { threadId: 'p', title: 'Plan', status: 'active', createdAt: 0, updatedAt: Date.now(), unreadCount: 0, lastMessagePreview: preview } as never, active: false, working: false, spoken: false, onOpen() {}, onArchive() {} }))
-    const html = row('**Drive switched off for session kan') + row('Created **[Host Fleet and Worksp') + row('Saved the plan at **`Notebooks/P')
-    expect(html).toContain('<span>Drive switched off for session kan</span>')
-    expect(html).toContain('<span>Created Host Fleet and Worksp</span>')
-    expect(html).toContain('<span>Saved the plan at Notebooks/P</span>')
-    expect(html).not.toContain('**')
-  })
-  test('a chat with text the person began and did not send shows that text as a draft', () => {
-    const other = rowLine({ draft: 'Remind me to book the', active: false, spoken: false, preview: 'Done.' })
-    expect(other).toEqual({ hasDraft: true, line: 'Remind me to book the' })
-    // The open chat shows its composer, so its row stays as it was.
-    expect(rowLine({ draft: 'Remind me to book the', active: true, spoken: false, preview: 'Done.' })).toEqual({ hasDraft: false, line: 'Done.' })
-    // Spaces alone are not a draft.
-    expect(rowLine({ draft: '   ', active: false, spoken: false, preview: 'Done.' }).hasDraft).toBe(false)
-    expect(rowLine({ draft: '', active: false, spoken: true, preview: '**Heard** you' }).line).toBe('Spoken · Heard you')
-  })
-  test('the row marks a draft with the word Draft', () => {
-    expect(read('ChatList.tsx')).toContain("t('chat_row_draft')")
-    expect(read('ChatList.tsx')).toContain('useDraftText(th.threadId)')
+  test('an earlier chat opened from a result says so and is one tap from the main chat', () => {
+    const view = read('ChatView.tsx')
+    expect(view).toContain('data-testid="chat-earlier-bar"')
+    expect(view).toContain("t('chat_back_to_main')")
+    // The main chat is never offered Archive or Private from here; HQ refuses both.
+    expect(view).toContain('onArchive={inEarlierChat ?')
+    expect(view).toContain('activeThread && !activeThread.main && (')
   })
   test('a saved reply can be kept as a note or started as a task, with named buttons', () => {
     const bubble = (role: 'user' | 'assistant', handlers: object) =>

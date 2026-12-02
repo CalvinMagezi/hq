@@ -960,6 +960,10 @@
     <string name="chat_window_later">Later in this chat</string>
     <string name="chat_window_gone">That message is no longer in the chat. It may have been rewound or removed.</string>
     <string name="chat_window_open">Open chat</string>
+    <string name="chat_find_title">Search</string>
+    <string name="chat_find_hint">Search everything you and HQ have said, or open the Shelf for files and links. Earlier chats are kept and come up here.</string>
+    <string name="chat_earlier_bar">This is an earlier chat.</string>
+    <string name="chat_back_to_main">Back to main chat</string>
     <string name="chat_new_chat">New chat</string>
     <string name="chat_chats">Chats</string>
     <string name="chat_message_hq">Message HQ</string>
@@ -2103,9 +2107,6 @@
     <string name="gs_chat_action">Messaging apps</string>
     <string name="gs_done">Done</string>
     <string name="gs_mark_done">Mark done</string>
-    <string name="chat_list_empty_title">Your chats will show up here</string>
-    <string name="chat_list_empty_line">Ask anything in the box on the right. HQ names the chat after your first message.</string>
-    <string name="chat_list_loading">Loading chats…</string>
     <string name="chat_group_today">Today</string>
     <string name="chat_group_yesterday">Yesterday</string>
     <string name="chat_group_week">Previous 7 days</string>
@@ -2409,9 +2410,7 @@
     <string name="chat_file_too_big">over 25 MB</string>
     <string name="chat_file_failed">couldn\'t upload</string>
     <string name="chat_file_empty">empty file</string>
-    <string name="chat_slash_clear">Archive this chat and start a new one</string>
-    <string name="chat_slash_topic">Archive this chat and start a new one with that name</string>
-    <string name="chat_slash_unknown">That command is not used here. Send /clear to start a new chat.</string>
+    <string name="chat_slash_unknown">HQ keeps one long chat, so there is no new chat to start.</string>
     <string name="fail_finish_reply_no_reply">Couldn\'t finish this reply. HQ didn\'t answer in time. Try again.</string>
     <string name="chat_banner_starting">HQ is starting. What you send waits here until HQ is up.</string>
     <string name="chat_banner_reconnecting">Reconnecting. The reply goes on when the link is back.</string>
@@ -2505,7 +2504,6 @@
     <string name="chat_recorded_via_telegram">From Telegram</string>
     <string name="chat_recorded_via_discord">From Discord</string>
     <string name="chat_recorded_via_cli">From the terminal</string>
-    <string name="chat_main_not_private">Your main chat can\'t be made Private. Start a new chat and make that one Private instead.</string>
     <string name="chat_helper_update">An update from a helper this chat watches</string>
     <string name="chat_helper_acted">HQ answered in this helper for you</string>
     <string name="chat_helper_label">Helper %1$s</string>

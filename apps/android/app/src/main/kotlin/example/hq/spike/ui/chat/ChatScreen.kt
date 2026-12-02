@@ -85,8 +85,9 @@ fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (problemBar == null) example.hq.spike.ui.connection.ChatBanner(status, onStartHq, onAiKeys)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                NameRow(state, actions, Modifier.weight(1f))
+            // One long chat: no chat name row and no switcher. The bar shows only while an earlier chat is open, from a search result or a link.
+            if (state.earlier || state.sessions.count > 0) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.weight(1f)) else Box(Modifier.weight(1f))
                 if (state.sessions.count > 0) SessionsButton(state.sessions, actions.onOpenSessions)
             }
             DrivingStrip(state.sessions, actions.onOpenSessions)
@@ -152,60 +153,29 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (Strin
             ))
         }
         state.export?.let { ExportOverlay(it, ExportActions(actions.onExportFormat, actions.onExportClose, actions.onExportAgain, actions.onNotice)) }
-        if (state.chatsOpen) ChatsSheet(state, actions)
         if (state.sessions.open) SessionsSheet(state.sessions, actions)
         if (state.addOpen) AddSheet(actions, pickers)
         state.picker?.let { PickerSheet(it, actions) }
         state.pressed?.let { id -> state.messages.firstOrNull { it.id == id }?.let { MessageActionsSheet(state, it, blocks, actions) } }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
-        val coversBar = state.page != null || state.note != null || state.export != null || state.chatsOpen || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null
+        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null
         androidx.compose.runtime.CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides coversBar) {
             state.notice?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }
     }
 }
 
+/** The way back to the main chat, shown only while an earlier chat is open (from a search result or a link). */
 @Composable
-private fun NameRow(state: ChatUiState, actions: ChatActions, modifier: Modifier = Modifier) {
+private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(24.dp)
-    var menuOpen by remember { androidx.compose.runtime.mutableStateOf(false) }
-    val balance = example.hq.spike.ui.usage.LocalBalance.current
-    val onBalance = example.hq.spike.ui.usage.LocalOnBalance.current
-    val model = example.hq.spike.ui.usage.LocalModel.current
-    val currentRow = state.threadId?.let { id -> state.chats.firstOrNull { it.id == id } }
-    Box(modifier) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp).heightIn(min = 48.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
-                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_title_menu_label)) { menuOpen = true }.padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(if (state.messages.any { it.spoken }) HqIcons.Mic else HqIcons.Chat, null, Modifier.size(20.dp), tint = Mts.InkMuted)
-            Text(state.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Icon(HqIcons.ChevronDown, null, Modifier.size(18.dp), tint = Mts.InkMuted)
-        }
-        DropdownMenu(menuOpen, { menuOpen = false }) {
-            balance?.let { chip ->
-                DropdownMenuItem(
-                    text = { Text(chip.label, style = HqType.Body, color = Mts.Ink) },
-                    onClick = { menuOpen = false; onBalance(chip.target) },
-                )
-            }
-            val modelText = if (!model.isNullOrBlank()) stringResource(R.string.chat_title_model, model) else stringResource(R.string.chat_title_model_unset)
-            DropdownMenuItem(
-                text = { Text(modelText, style = HqType.BodySm, color = Mts.InkMuted) },
-                onClick = { menuOpen = false },
-            )
-            currentRow?.let { row ->
-                DropdownMenuItem(
-                    text = { Text(stringResource(if (row.pinned) R.string.chat_unpin else R.string.chat_pin), style = HqType.Body, color = Mts.Ink) },
-                    onClick = { menuOpen = false; actions.onPinChat(row.id) },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.chat_title_all_chats), style = HqType.BodyBold, color = Mts.Ink) },
-                onClick = { menuOpen = false; actions.onOpenChats() },
-            )
-        }
+    Row(
+        modifier.padding(start = 16.dp, end = 16.dp).heightIn(min = 48.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_back_to_main), onClick = onBack).padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(stringResource(R.string.chat_earlier_bar), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.chat_back_to_main), style = HqType.BodyBold, color = Mts.Ink, maxLines = 1)
     }
 }
 

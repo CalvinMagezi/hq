@@ -6,10 +6,8 @@ interface SlashCommandDef {
   description: Parameters<typeof t>[0]
 }
 
-export const SLASH_COMMANDS: SlashCommandDef[] = [
-  { name: '/clear', description: 'chat_slash_clear' },
-  { name: '/topic', args: '<name>', description: 'chat_slash_topic' },
-]
+/** None for now: `/clear` and `/topic` went with New chat, since HQ keeps one long chat. The palette stays for the next command. */
+export const SLASH_COMMANDS: SlashCommandDef[] = []
 
 export function isSlashInput(val: string): boolean {
   return val.trimStart().startsWith('/')
