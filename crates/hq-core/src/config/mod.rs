@@ -1190,4 +1190,23 @@ mod effective_profile_tests {
             Profile::Lite
         );
     }
+    /// The guard for retiring the editions: whatever replaces `profile`, a phone left at its
+    /// defaults must still save data and send the slim prompt. Rewrite the setup of this test when
+    /// the editions go, never its assertions.
+    #[test]
+    fn a_phone_at_its_defaults_saves_data_and_sends_the_slim_prompt() {
+        let phone = HqConfig {
+            profile: effective_profile(HqConfig::default().profile, Platform::Android),
+            ..HqConfig::default()
+        };
+        assert!(phone.saves_data());
+        assert!(phone.sends_slim_prompt());
+        assert!(!phone.reviews_skills_in_background());
+        let remote_embedder = phone.daemon.embedding_provider != EmbeddingProvider::Local;
+        assert_eq!(phone.embeds_notes(), !remote_embedder);
+
+        let server = HqConfig::default();
+        assert!(!server.saves_data());
+        assert!(!server.sends_slim_prompt());
+    }
 }

@@ -568,7 +568,7 @@ impl SessionBuilder {
             .filter(|t| self.worker_checkouts.is_none() || super::WORKER_TOOLS.contains(&t.name()))
             .collect::<Vec<_>>();
         let tools = self.apply_role(tools);
-        let mobile = self.config.profile.is_mobile();
+        let slim = self.config.sends_slim_prompt();
         if tools.is_empty() {
             tracing::warn!(
                 profile = ?self.session_profile,
@@ -603,7 +603,7 @@ impl SessionBuilder {
             tools,
             crate::governance::LiveUserTurn::from_session_config(session_config),
         );
-        if mobile {
+        if slim {
             governed_registry.keep_eager_only(MOBILE_EAGER_TOOLS.iter().map(|n| n.to_string()));
         }
         (governed_registry, preset)

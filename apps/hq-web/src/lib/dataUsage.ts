@@ -48,7 +48,7 @@ export function addBytes(bytes: number, now = new Date()) {
   }
 }
 
-/** A socket frame has no transfer size, so its text length stands for it. */
+/** A socket frame, sent or received, has no transfer size, so its text length stands for it. */
 export function addSocketBytes(length: number) {
   addBytes(length)
 }

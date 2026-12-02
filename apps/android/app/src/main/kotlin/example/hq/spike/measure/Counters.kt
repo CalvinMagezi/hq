@@ -73,6 +73,12 @@ class Counters internal constructor(private val file: File, private val version:
     private var current = CounterColumn(version, today(), emptyMap())
     private var previous: CounterColumn? = null
 
+    // The marks [addTraffic] counts from: Android's total at the last look, the boot it was on (epoch seconds), and [purposed] then.
+    private var seenTotal = -1L
+    private var seenBoot = 0L
+    private var purposed = 0L
+    private var seenPurposed = 0L
+
     init {
         load()
         if (current.version != version) {
@@ -90,7 +96,34 @@ class Counters internal constructor(private val file: File, private val version:
     }
 
     /** Bytes the app itself read for [purpose], on mobile data or not. */
-    fun addBytes(purpose: DataPurpose, metered: Boolean, n: Long) = bump(purpose.counter, if (metered) 0 else 1, n)
+    @Synchronized
+    fun addBytes(purpose: DataPurpose, metered: Boolean, n: Long) {
+        // Kept whether counting is on or not, so the share of Android's total that is not these purposes stays right.
+        if (n <= 0) return
+        purposed = minOf(MAX_VALUE, purposed + n)
+        if (on) bump(purpose.counter, if (metered) 0 else 1, n) else save()
+    }
+
+    /**
+     * Android's count of every byte this app sent and received ([total], from `TrafficStats` for the app's uid, which takes in
+     * the hq child, Caddy and the WebView: chats with the AI above all). What it grew by since the last look, less what
+     * [addBytes] already put under a purpose, is "everything else", put on [metered] or not. [bootMs] is when the phone
+     * started: Android's count starts again at zero on a restart, so a new boot or a smaller total only sets the mark.
+     */
+    @Synchronized
+    fun addTraffic(total: Long, bootMs: Long, metered: Boolean) {
+        if (total < 0) return
+        val boot = bootMs / 1000
+        val sameBoot = seenTotal >= 0 && kotlin.math.abs(boot - seenBoot) <= BOOT_SLACK_S && total >= seenTotal
+        if (sameBoot) {
+            val other = (total - seenTotal) - (purposed - seenPurposed).coerceAtLeast(0)
+            if (other > 0) bump(Counter.DataOther, if (metered) 0 else 1, other)
+        }
+        seenTotal = total
+        seenBoot = boot
+        seenPurposed = purposed
+        save()
+    }
 
     /** Records a state, such as "HQ is the assistant" (1) or not (0). */
     @Synchronized
@@ -134,6 +167,12 @@ class Counters internal constructor(private val file: File, private val version:
             stoppedOn = root.optString("stopped", "")
             current = column(root.optJSONObject("current")) ?: current
             previous = column(root.optJSONObject("previous"))
+            root.optJSONObject("t")?.let { t ->
+                seenTotal = whole(t.opt("n")).takeIf { t.has("n") } ?: -1L
+                seenBoot = whole(t.opt("b"))
+                purposed = whole(t.opt("p"))
+                seenPurposed = whole(t.opt("s"))
+            }
         } catch (_: JSONException) {
             on = true
             stoppedOn = ""
@@ -166,6 +205,7 @@ class Counters internal constructor(private val file: File, private val version:
         try {
             val root = JSONObject().put("on", on).put("stopped", stoppedOn).put("current", encode(current))
             previous?.let { root.put("previous", encode(it)) }
+            if (seenTotal >= 0) root.put("t", JSONObject().put("n", seenTotal).put("b", seenBoot).put("p", purposed).put("s", seenPurposed))
             val text = root.toString()
             if (text.toByteArray().size > MAX_BYTES) return
             file.parentFile?.mkdirs()
@@ -181,6 +221,9 @@ class Counters internal constructor(private val file: File, private val version:
         const val FILE = "counters.json"
         const val MAX_BYTES = 8 * 1024
         private const val MAX_VALUE = 999_999_999_999L
+
+        /** How far two readings of the boot time may differ and still be the same boot (the clock can be set meanwhile). */
+        internal const val BOOT_SLACK_S = 120L
         @Volatile private var shared: Counters? = null
 
         /** The one set of counters for this app. */

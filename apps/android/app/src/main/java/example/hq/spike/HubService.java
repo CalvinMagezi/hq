@@ -284,6 +284,7 @@ public class HubService extends Service {
             new Thread(() -> Alerts.watch(getApplicationContext(), () -> gen == generation.get()), "alerts").start();
             new Thread(() -> example.hq.spike.voice.VoiceHandoff.restore(getApplicationContext()), "voice-handoff").start();
             new Thread(() -> Updater.INSTANCE.watch(getApplicationContext(), () -> gen == generation.get()), "update-check").start();
+            new Thread(() -> example.hq.spike.measure.TrafficWatch.watch(getApplicationContext(), () -> gen == generation.get()), "data-count").start();
         }
         registerLockReceiver();
         // Does nothing until the owner has turned paired devices on (the pairing screen).
@@ -485,11 +486,13 @@ public class HubService extends Service {
         }
     }
 
-    /** The owner pushes files/Caddyfile (sites, bind address, certificates); without it Caddy stays off. */
+    /** On a debug build the owner pushes files/Caddyfile (sites, bind address, certificates); without it Caddy stays off. */
     private ProcessBuilder caddyProcess() {
         File caddyfile = new File(getFilesDir(), "Caddyfile");
         if (!caddyfile.isFile()) return null;
         File lib = new File(getApplicationInfo().nativeLibraryDir, "libcaddy.so");
+        // A release APK does not carry Caddy (it could never be given a Caddyfile), so a file left from an older build starts nothing.
+        if (!lib.isFile()) return null;
         File data = new File(getFilesDir(), "caddy");
         data.mkdirs();
         ProcessBuilder pb = new ProcessBuilder(lib.getPath(), "run", "--config", caddyfile.getPath(), "--adapter", "caddyfile");

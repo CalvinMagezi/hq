@@ -26,6 +26,13 @@ interface WebSocketContextValue {
   connected: boolean
 }
 
+/** Sends one frame and counts it: what this browser uploads is data used too, not only what it receives. */
+export function sendCounted(socket: WebSocket, data: object) {
+  const text = JSON.stringify(data)
+  socket.send(text)
+  addSocketBytes(text.length)
+}
+
 const WebSocketContext = createContext<WebSocketContextValue | null>(null)
 
 export function WebSocketProvider({ children }: { children: ReactNode }) {
@@ -82,7 +89,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
           .then(() => {
             // A reply running while the page was away: ask what it wrote so far.
             for (const id of Object.keys(useThreadStore.getState().live)) {
-              if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'resume', thread_id: id }))
+              if (socket?.readyState === WebSocket.OPEN) sendCounted(socket, { type: 'resume', thread_id: id })
             }
           })
       }
@@ -174,7 +181,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
 
   const send = useCallback((data: object) => {
     if (wsRef.current?.readyState !== WebSocket.OPEN) return false
-    wsRef.current.send(JSON.stringify(data))
+    sendCounted(wsRef.current, data)
     return true
   }, [])
 

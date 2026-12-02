@@ -44,6 +44,7 @@ import example.hq.spike.download.NetKind
 import example.hq.spike.download.Op
 import example.hq.spike.measure.Counter
 import example.hq.spike.measure.Counters
+import example.hq.spike.measure.TrafficWatch
 import example.hq.spike.ui.download.DownloadDialogs
 import example.hq.spike.ui.download.DownloadRow
 import example.hq.spike.ui.shell.rememberWords
@@ -249,7 +250,7 @@ private fun InstallPermissionSheet(onClose: () -> Unit) {
 internal fun MobileData(ui: SettingsUi, actions: SettingsActions) {
     val context = LocalContext.current
     val w = rememberWords()
-    val used = Counters.get(context).snapshot().current
+    val used = remember { TrafficWatch.look(context); Counters.get(context).snapshot().current }
     fun mb(c: Counter) = DownloadRules.doneText(used.slot(c, 0))
     Label(stringResource(R.string.dl_set_group))
     Group {
@@ -275,7 +276,7 @@ internal fun MobileData(ui: SettingsUi, actions: SettingsActions) {
             FactRow(stringResource(R.string.dl_set_data_updates), w.s(R.string.dl_mb, mb(Counter.DataAppUpdates))),
             FactRow(stringResource(R.string.dl_set_data_speech), w.s(R.string.dl_mb, mb(Counter.DataSpeechModel))),
             FactRow(stringResource(R.string.dl_set_data_server), w.s(R.string.dl_mb, mb(Counter.DataServerChecks))),
-        ),
+        ) + if (TrafficWatch.supported()) listOf(FactRow(stringResource(R.string.dl_set_data_other), w.s(R.string.dl_mb, mb(Counter.DataOther)))) else emptyList(),
     )
 }
 
