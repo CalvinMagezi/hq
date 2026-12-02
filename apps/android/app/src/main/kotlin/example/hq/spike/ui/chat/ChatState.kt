@@ -31,6 +31,12 @@ data class UiMessage(
     /** The owner asked this by voice. */
     val spoken: Boolean = false,
     val offer: Offer? = null,
+    /** Waiting on this phone to be sent ([example.hq.spike.data.ChatOutbox]): offline, or behind a reply still running. */
+    val queued: Boolean = false,
+    /** A waiting message HQ would not take, with HQ's reason; it stays until Try again or Remove. */
+    val refused: String? = null,
+    /** A waiting message held for 24 hours: it is not sent until Send now. */
+    val waited: Boolean = false,
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
@@ -71,6 +77,8 @@ data class ChatUiState(
     /** The last reply did not finish; the card offers Retry. */
     val failed: Boolean = false,
     val connected: Boolean = true,
+    /** The phone has had no working internet for 3 s: a message sent now waits on the phone and goes when it is back. */
+    val offline: Boolean = false,
     /** When the socket dropped (epoch milliseconds), so the status line can say how old what is shown is. */
     val offlineSince: Long? = null,
     val draft: String = "",
@@ -130,7 +138,12 @@ data class ChatUiState(
     val offered: UiMessage? get() = messages.lastOrNull()?.takeIf { it.speaker == Speaker.Reply && it.offer != null && live == null && !failed }
 
     val running: Boolean get() = live != null
-    val canSend: Boolean get() = (draft.isNotBlank() || files.isNotEmpty()) && connected && !running && files.all { it.status == FileStatus.Ready }
+    /**
+     * Offline or behind a running reply a new message waits on the phone and goes later, so Send stays on. An edit replaces what
+     * is already saved, so it still needs HQ now and no reply running.
+     */
+    val canSend: Boolean get() = (draft.isNotBlank() || files.isNotEmpty()) && files.all { it.status == FileStatus.Ready } &&
+        if (editing != null) connected && !running else connected || offline
 
     companion object {
         const val NEW_CHAT = "New chat"
@@ -241,6 +254,8 @@ object ChatReducer {
         // An edit made in another tab or on another device replaced a question and what followed it.
         val base = if (!mine && e.replaceFrom != null) state.messages.takeWhile { it.id != e.replaceFrom } else state.messages
         val messages = when {
+            // A message that waited on the phone may have left the list just before HQ's copy arrived: the saved copy is added then.
+            mine && saved != null && base.none { it.id == e.clientId } -> if (base.none { it.id == saved.id }) base + saved else base
             mine && saved != null -> base.map { if (it.id == e.clientId) saved else it }.distinctBy { it.id }
             saved != null && base.none { it.id == saved.id } -> base + saved
             else -> base

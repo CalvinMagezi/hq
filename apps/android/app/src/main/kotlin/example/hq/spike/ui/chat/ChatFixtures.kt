@@ -38,6 +38,16 @@ fun chatFixture(name: String?): ChatUiState? {
         ), chatsOpen = true)
         "offline" -> open.copy(messages = settled.take(2), connected = false, offlineSince = System.currentTimeMillis() - 60_000, draft = "Check the backup status")
         "failed" -> open.copy(failed = true)
+        // Two messages waiting on the phone behind a reply still being written, and one HQ held for a day.
+        "waiting" -> open.copy(
+            live = LiveReply(text = "Open Settings, then Battery,", steps = listOf(LiveStep(read, false))),
+            draft = "And for the Galaxy Tab?",
+            messages = settled + listOf(
+                UiMessage("q1", Speaker.User, "Also add it to my tasks.", queued = true),
+                UiMessage("q2", Speaker.User, "Check the backup status.", queued = true, waited = true),
+            ),
+        )
+        "waiting-offline" -> open.copy(offline = true, connected = true, messages = settled.take(2) + UiMessage("q1", Speaker.User, "Check the backup status", queued = true))
         else -> richFixture(name)
     }
 }

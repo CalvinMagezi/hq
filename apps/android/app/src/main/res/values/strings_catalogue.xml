@@ -4742,10 +4742,14 @@
     <string name="suite_sheet_drawing">Drawing your sheet…</string>
     <string name="suite_sheet_more">Showing %1$s of %2$s rows</string>
     <string name="suite_bar_failed">Couldn\'t do that, try again.</string>
-    <string name="chat_problem_offline">You\'re offline. Unsent messages show Not sent with Try again.</string>
+    <string name="chat_problem_offline">You\'re offline. Messages wait here and send when you\'re back online.</string>
     <string name="chat_problem_signed_out">Signed out of your server HQ.</string>
     <string name="chat_sending">Sending…</string>
     <string name="chat_not_sent">Not sent</string>
+    <string name="chat_wait_offline">Waiting to send. It goes when you\'re back online.</string>
+    <string name="chat_wait_reply">Waiting to send. It goes when this reply ends.</string>
+    <string name="chat_wait_next">Waiting to send. It is next.</string>
+    <string name="chat_outbox_full">100 messages are already waiting to send.</string>
     <string name="chat_try_again">Try again</string>
     <string name="chat_chip_note_1">Summarise what you saved</string>
     <string name="chat_chip_note_2">Link to related notes</string>

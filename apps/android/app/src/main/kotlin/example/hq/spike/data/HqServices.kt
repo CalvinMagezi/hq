@@ -27,6 +27,10 @@ class HqServices private constructor(private val app: Context) {
     val background = HqClient(token = { HubService.token(app) }, onSignedOut = { HubService.recoverToken(app) }, callSeconds = BACKGROUND_CALL_SECONDS)
     val connection = ChatConnection(client, scope)
 
+    /** Chat messages written offline or behind a running reply; [chatSender] sends them when the phone is back online or the reply ends. */
+    val chatOutbox = ChatOutbox(java.io.File(app.filesDir, CHAT_OUTBOX_FILE))
+    val chatSender = ChatOutboxSender(chatOutbox, send = { e -> connection.sendChat(e.content, e.threadId, e.clientId, files = e.files) })
+
     /** Saves calendar events HQ asks for; it listens on the same socket for as long as the process lives. */
     private val calendarPrefs = example.hq.spike.calendar.CalendarPrefs(app)
     val calendarStore = example.hq.spike.calendar.AndroidCalendarStore(app)
@@ -102,6 +106,12 @@ class HqServices private constructor(private val app: Context) {
         }
         // The 3 s offline wait and the 5 s chat-link wait have no event of their own, so the state is decided again every second.
         scope.launch { while (true) { delay(DOWN_POLL_MS); recompute() } }
+        scope.launch { connection.events.collect { chatSender.onEvent(it) } }
+        scope.launch {
+            kotlinx.coroutines.flow.combine(connection.connected, status) { up, s -> up && s !is Connection.Offline }
+                .collect { chatSender.setReady(it) }
+        }
+        scope.launch { while (true) { delay(DOWN_POLL_MS); chatSender.tick() } }
     }
 
     /** Reads the four steps once: the hub service, hq's process, its port. */
@@ -167,6 +177,7 @@ class HqServices private constructor(private val app: Context) {
 
     companion object {
         private const val BACKGROUND_CALL_SECONDS = 10L
+        const val CHAT_OUTBOX_FILE = "chat_outbox.json"
         private const val LIVE_POLL_MS = 5_000L
         private const val DOWN_POLL_MS = 1_000L
         private const val ANSWER_MARK_MS = 60_000L

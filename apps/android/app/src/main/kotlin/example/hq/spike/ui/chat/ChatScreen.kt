@@ -212,7 +212,9 @@ private fun NameRow(state: ChatUiState, actions: ChatActions, modifier: Modifier
 @Composable
 private fun Conversation(state: ChatUiState, actions: ChatActions) {
     // The list runs from the bottom, so the newest item is first and the failed card sits under a half-written reply.
-    val newestFirst = state.messages.asReversed()
+    val (waiting, shown) = state.messages.partition { it.queued }
+    val newestFirst = shown.asReversed()
+    val waitingFirst = waiting.asReversed()
     val blocks = rememberBlockActions(state, actions)
     val list = rememberLazyListState()
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
@@ -229,29 +231,37 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
             Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
+            // Messages waiting on the phone sit below a reply that is still being written: they go after it.
+            items(waitingFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks) }
             if (state.failed && state.live == null) item(key = "failed") { FailedCard(actions.onRetry) }
             state.live?.let { item(key = "live") { LiveReplyBubble(it, blocks) } }
-            items(newestFirst, key = { it.id }) { m ->
-                Box(
-                    Modifier.combinedClickable(
-                        interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = null,
-                        onLongClickLabel = "Message actions", onClick = {}, onLongClick = { if (!m.sending) actions.onLongPress(m.id) },
-                    ),
-                ) {
-                    if (m.speaker == Speaker.User) {
-                        UserBubble(
-                            m.text, m.sending, m.files, actions.onOpenFile,
-                            spoken = m.spoken,
-                            sendStatus = MessageSendState.statusFor(state.messages, m.id),
-                            onRetrySend = { actions.onRetrySend(m.id) },
-                        )
-                    } else {
-                        ReplyBubble(m, blocks)
-                    }
-                }
-            }
+            items(newestFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks) }
         }
         if (away) LatestPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) { scope.launch { list.animateScrollToItem(0) } }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions) {
+    Box(
+        Modifier.combinedClickable(
+            interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = null,
+            onLongClickLabel = "Message actions", onClick = {}, onLongClick = { if (!m.sending && !m.queued) actions.onLongPress(m.id) },
+        ),
+    ) {
+        if (m.speaker == Speaker.User) {
+            UserBubble(
+                m.text, m.sending || m.queued, m.files, actions.onOpenFile,
+                spoken = m.spoken,
+                sendStatus = MessageSendState.statusFor(state.messages, m.id, offline = state.offline, running = state.running),
+                onRetrySend = { actions.onRetrySend(m.id) },
+                onRemove = { actions.onRemoveQueued(m.id) },
+                refused = m.refused,
+            )
+        } else {
+            ReplyBubble(m, blocks)
+        }
     }
 }
 
