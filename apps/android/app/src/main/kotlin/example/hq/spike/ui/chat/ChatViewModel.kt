@@ -61,6 +61,8 @@ class ChatActions(
     val onFollowUp: (String) -> Unit = {},
     val onStop: () -> Unit = {},
     val onRetry: () -> Unit = {},
+    /** The way back to the main chat from an earlier one. */
+    val onBackToMain: () -> Unit = {},
     val onOpenChats: () -> Unit = {},
     val onCloseChats: () -> Unit = {},
     val onNewChat: () -> Unit = {},
@@ -150,7 +152,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = ChatActions(
         onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onStop = ::stop, onRetry = ::retry,
-        onOpenChats = ::openChats, onCloseChats = { _state.update { it.copy(chatsOpen = false) } }, onNewChat = { newChat() },
+        onBackToMain = ::backToMain, onOpenChats = ::openChats, onCloseChats = { _state.update { it.copy(chatsOpen = false) } }, onNewChat = { newChat() },
         onOpenChat = ::openThread, onSearchChats = { q -> _state.update { it.copy(chatSearch = q) } },
         onArchive = ::archive, onUndo = ::undoArchive, onDismissNotice = { commitArchive(); _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
@@ -257,7 +259,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (s.editing == null && s.files.isEmpty()) SlashCommands.parse(s.draft)?.let { return runSlash(it) }
         // hq swallows exactly this text and never answers, which would leave the message "sending" for good.
-        if (s.draft.trim() == "/reset") return _state.update { it.copy(notice = Notice("That command is not used here. Send /clear to start a new chat.")) }
+        if (s.draft.trim() == "/reset") return _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_slash_unknown))) }
         submit(s.draft.trim(), replaceFrom = s.editing)
     }
 
@@ -371,30 +373,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val files = sentFiles[messageId]?.mapNotNull { it.uploaded } ?: msg.files
         val replaceFrom = sentReplace[messageId]
         _state.update { it.copy(messages = updated) }
-        val sent = services.connection.sendChat(withContext(msg.text, contexts), s.threadId, messageId, replaceFrom, files)
+        val sent = services.connection.sendChat(withContext(msg.text, contexts), s.threadId ?: mainThreadId, messageId, replaceFrom, files)
         if (!sent) markNotSent(messageId)
     }
 
-    /** `/clear` and `/topic <name>` archive this chat and open a fresh one, as on the web. */
-    private fun runSlash(cmd: SlashCommands.Command) {
-        val old = _state.value.threadId
-        drafts.edit().remove(draftKey(old)).apply()
-        val topic = cmd.args.takeIf { cmd.name == "/topic" }
-        if (topic == null) {
-            newChat()
-            old?.let(::archive)
-            return
-        }
-        viewModelScope.launch {
-            try {
-                val made = client.createThread(topic)
-                _state.update { ChatUiState(connected = it.connected, threadId = made.id, title = made.title.ifBlank { topic }, chats = it.chats, suggestions = it.suggestions, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline) }
-                old?.let(::archive)
-                refreshChats()
-            } catch (e: HqUnavailable) {
-                _state.update { it.copy(notice = Notice("Couldn\'t start the new chat. HQ didn\'t answer in time. Try again.")) }
-            }
-        }
+    /** `/clear` and `/topic` are gone with New chat: the draft stays, and the line says why nothing happened. */
+    private fun runSlash(@Suppress("UNUSED_PARAMETER") cmd: SlashCommands.Command) {
+        val app = getApplication<Application>()
+        _state.update { it.copy(notice = Notice(app.getString(R.string.chat_slash_unknown))) }
     }
 
     /** Runs the last question again; only the last reply can be replaced, since the server drops what came after. */
@@ -447,7 +433,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         submit(q.text, replaceFrom = last.id, files = q.files, contexts = q.contexts)
     }
 
+    /** There is one long chat, so "a new chat" is the main chat when HQ has one; a blank chat only on an HQ that has none. */
     private fun newChat(keepSheet: Boolean = false) {
+        val main = mainThreadId
+        if (main != null) {
+            if (_state.value.threadId != main) openThread(main)
+            return
+        }
         sessionsPoll?.cancel()
         _state.update {
             ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, chatsOpen = keepSheet && it.chatsOpen, suggestions = it.suggestions, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
@@ -458,7 +450,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun openThread(id: String) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
-            it.copy(threadId = id, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false, chatsOpen = false,
+            it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false, chatsOpen = false,
                 draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, pressed = null, hasOlder = false, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi())
         }
         sessionsPoll?.cancel()
@@ -705,7 +697,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(page = Page.Table(table, caption)) }
     }
 
-    /** Starts a fresh chat with these notes attached, as "Ask HQ about these notes" does from search. */
+    /** Puts these notes in the main chat's box as attachments, as "Ask HQ about these notes" does from search. */
     fun startChatWith(items: List<ContextRef>) {
         newChat()
         _state.update { it.copy(contexts = items.take(MAX_ATTACHED)) }
@@ -772,6 +764,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun backToMain() {
+        mainThreadId?.let(::openThread)
+    }
+
     private fun openChats() {
         _state.update { it.copy(chatsOpen = true, chatSearch = "") }
         viewModelScope.launch { refreshChats() }
@@ -811,7 +807,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             ChatRow(t.id, t.title.ifBlank { ChatUiState.NEW_CHAT }, subtitle, group, t.id in list.running, t.unread > 0, spoken, hasDraft = drafts.getString(draftKey(t.id), "").orEmpty().isNotBlank(), isPrivate = t.isPrivate)
         }
         val shown = Pins.apply(rows.filter { it.id != archiving?.first }, Pins.parse(pins.getString(PIN_KEY, null)))
-        _state.update { s -> s.copy(chats = shown) }
+        _state.update { s -> s.copy(chats = shown, earlier = s.threadId != null && mainThreadId != null && s.threadId != mainThreadId) }
     }
 
     /** The server is told at once; Undo inside the window asks it to bring the chat back. */

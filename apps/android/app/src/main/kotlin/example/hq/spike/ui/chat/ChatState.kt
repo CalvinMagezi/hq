@@ -73,6 +73,8 @@ data class ChatRow(val id: String, val title: String, val subtitle: String, val 
 
 data class ChatUiState(
     val threadId: String? = null,
+    /** An earlier chat is open (from a search result or a link), not the main chat: the screen offers the way back. */
+    val earlier: Boolean = false,
     val title: String = NEW_CHAT,
     val messages: List<UiMessage> = emptyList(),
     val live: LiveReply? = null,
@@ -375,14 +377,13 @@ internal fun withContext(text: String, items: List<ContextRef>): String {
     return "<hq-context>The user attached these. Read each one before you answer: $list</hq-context>\n\n$text"
 }
 
-/** The two commands the web chat has: both archive this chat and open a fresh one, `/topic` with a name. */
+/** There are no slash commands: `/clear` and `/topic` went with New chat, since HQ keeps one long chat. Typing either is told so. */
 object SlashCommands {
     data class Command(val name: String, val args: String?)
 
-    val All = listOf(
-        Triple("/clear", "", "Archive this chat and start a new one"),
-        Triple("/topic", "<name>", "Archive this chat and start a new one with that name"),
-    )
+    private val Retired = setOf("/clear", "/topic")
+
+    val All = emptyList<Triple<String, String, String>>()
 
     fun parse(input: String): Command? {
         val t = input.trim()
@@ -390,7 +391,7 @@ object SlashCommands {
         val space = t.indexOf(' ')
         val name = (if (space < 0) t else t.substring(0, space)).lowercase()
         val args = if (space < 0) null else t.substring(space + 1).trim().ifEmpty { null }
-        return if (All.any { it.first == name }) Command(name, args) else null
+        return if (name in Retired) Command(name, args) else null
     }
 
     /** The commands to offer while the field starts with a slash and no space has been typed yet. */

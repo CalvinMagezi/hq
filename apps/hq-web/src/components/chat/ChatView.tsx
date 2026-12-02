@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { newClientId } from '~/lib/outbox'
-import { ChevronLeft, Lock, PanelRight, Paperclip, PencilLine, X } from 'lucide-react'
+import { ArrowLeft, Lock, PanelRight, Paperclip, PencilLine, Search, X } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
 import { useThreadStore, useLiveTurn, type ThreadMessage } from '~/store/threadStore'
 import { useWS } from '~/context/WebSocketContext'
@@ -20,9 +20,8 @@ import { answerOffer } from '~/lib/offersApi'
 import { NextSteps } from './NextSteps'
 import { type ChatAttachment } from '~/lib/chatUploads'
 import { parseSlashCommand, isSlashInput } from './SlashCommandPalette'
-import { ChatList, NewChatButton } from './ChatList'
+import { ChatFind } from './ChatFind'
 import { Panes } from '../ui/Panes'
-import { Sheet } from '../ui/Sheet'
 import { ChatComposer } from './ChatComposer'
 import { MessageList, isSaved } from './MessageList'
 import { OutboxGroup } from './OutboxGroup'
@@ -49,7 +48,7 @@ import { extractHtmlDocument } from '~/lib/htmlDashboard'
 const FOCUS_DELAY_MS = 50
 // A reply alert links here with the chat to open.
 const THREAD_PARAM = 'thread'
-// "Ask HQ", "New chat" and a note's Ask HQ link here to start a new chat.
+// "Ask HQ" and a note's Ask HQ link here with their words waiting in the main chat's box.
 const COMPOSE_PARAM = 'compose'
 // From here the details pane is docked and always shown.
 const DOCKED_QUERY = '(min-width: 1400px)'
@@ -67,7 +66,7 @@ interface Props {
   threadId?: string
 }
 
-/** The whole chat (AlignedChat): the chats list, the open chat and its details, on the shared panes. */
+/** The whole chat (AlignedChat): the one long chat and its details, on the shared panes. Anything earlier is found by search. */
 export function ChatView({ active, threadId }: Props) {
   const navigate = useNavigate()
   const chatDraft = useHQStore((s) => s.chatDraft)
@@ -86,9 +85,8 @@ export function ChatView({ active, threadId }: Props) {
   const outboxChat = useChatOutbox(activeThreadId)
   const waitingForOwner = useThreadStore((s) => (activeThreadId ? s.waiting[activeThreadId] === true : false))
 
-  const [loadingThreads, setLoadingThreads] = useState(false)
-  // Below 1024 px the chats list is a sheet; from 1024 it is the list pane.
-  const [listOpen, setListOpen] = useState(false)
+  // The search sheet: the only way back to anything said before.
+  const [findOpen, setFindOpen] = useState(false)
   // The work pane lies over the chat below 1400 px; from 1400 it sits beside it.
   const [docked, setDocked] = useState(false)
   const pane = usePane(activeThreadId)
@@ -116,11 +114,10 @@ export function ChatView({ active, threadId }: Props) {
   useEffect(() => {
     if (!active) return
     const linked = threadId ?? new URLSearchParams(window.location.search).get(THREAD_PARAM)
-    // "Ask HQ" and "New chat" link here with compose=1: the start screen, where their words wait in the box.
+    // "Ask HQ" links here with compose=1: their words wait in the main chat's box, there is no start screen to open.
     // The router writes its search values as JSON, so the 1 may come quoted.
     const compose = !linked && new URLSearchParams(window.location.search).get(COMPOSE_PARAM)?.replace(/"/g, '') === '1'
     if (compose) {
-      setActiveThread(null)
       const url = new URL(window.location.href)
       url.searchParams.delete(COMPOSE_PARAM)
       window.history.replaceState(null, '', url.toString())
@@ -131,18 +128,16 @@ export function ChatView({ active, threadId }: Props) {
       url.searchParams.delete(THREAD_PARAM)
       window.history.replaceState(null, '', url.toString())
     }
-    setLoadingThreads(true)
     refreshThreads()
       .then((list) => {
         const current = useThreadStore.getState().activeThreadId
         const main = list.find((t) => t.main)?.threadId ?? null
         // A remembered chat that is gone opens the main chat (or, on an older HQ, the start screen).
         if (current && !list.some((t) => t.threadId === current)) setActiveThread(main)
-        // Opening Chat with nothing chosen lands in the main chat; "New chat" (compose) still starts one.
-        else if (!current && !linked && !compose && main) setActiveThread(main)
+        // Opening Chat with nothing chosen lands in the main chat.
+        else if (!current && !linked && main) setActiveThread(main)
       })
       .catch((err) => console.warn('ChatView: failed to list threads', err))
-      .finally(() => setLoadingThreads(false))
     focusInput()
   }, [active, setActiveThread, threadId])
 
@@ -196,17 +191,11 @@ export function ChatView({ active, threadId }: Props) {
 
   const openThread = (id: string) => {
     setActiveThread(id)
-    setListOpen(false)
+    setFindOpen(false)
     focusInput()
   }
 
-  const startNewThread = async (title?: string) => {
-    try {
-      openThread(await newThread(title))
-    } catch (err) {
-      console.error('ChatView: failed to create a chat', err)
-    }
-  }
+  const mainThreadId = threads.find((x) => x.main)?.threadId ?? null
 
   const archiveThread = useCallback(async (id: string) => {
     // The main chat is never archived (HQ refuses it too): every app writes to it.
@@ -215,7 +204,7 @@ export function ChatView({ active, threadId }: Props) {
       await threadApi.archiveThread(id)
       const next = useThreadStore.getState().threads.filter((t) => t.threadId !== id)
       useThreadStore.getState().setThreads(next)
-      if (useThreadStore.getState().activeThreadId === id) setActiveThread(next[0]?.threadId ?? null)
+      if (useThreadStore.getState().activeThreadId === id) setActiveThread(next.find((x) => x.main)?.threadId ?? next[0]?.threadId ?? null)
       toastUndo(
         t('undo_chat_archived'),
         async () => {
@@ -231,20 +220,16 @@ export function ChatView({ active, threadId }: Props) {
     }
   }, [setActiveThread])
 
-  /** `/clear` and `/topic <name>` archive this chat and open a fresh one. */
-  const runSlashCommand = async (content: string, tid: string): Promise<boolean> => {
+  /** There are no slash commands: `/clear` and `/topic` went with New chat. A lone word after a slash is told so; anything longer is ordinary text. */
+  const runSlashCommand = (content: string): boolean => {
     const parsed = parseSlashCommand(content)
-    if (parsed?.command !== '/clear' && parsed?.command !== '/topic') {
-      // A lone word after a slash is a command that does not exist; anything longer is ordinary text.
-      if (parsed && parsed.args === null && /^\/[a-z]+$/.test(parsed.command)) {
-        toastNotice(t('chat_slash_unknown'))
-        return true
-      }
-      return false
+    if (!parsed) return false
+    const retired = parsed.command === '/clear' || parsed.command === '/topic'
+    if (retired || (parsed.args === null && /^\/[a-z]+$/.test(parsed.command))) {
+      toastNotice(t('chat_slash_unknown'))
+      return true
     }
-    await archiveThread(tid)
-    await startNewThread(parsed.command === '/topic' && parsed.args ? parsed.args : undefined)
-    return true
+    return false
   }
 
   /** Shows the message at once and starts the reply; the server's copy replaces it on turn_start. */
@@ -280,7 +265,9 @@ export function ChatView({ active, threadId }: Props) {
     const files = overrideContent ? [] : [...kept, ...takeReady()]
     const replaceFrom = overrideContent ? undefined : editing?.messageId
     setEditing(null)
-    let tid = activeThreadId
+    // Before the chat list has loaded nothing is open yet: a message still goes to the main chat, never a new one.
+    let tid = activeThreadId ?? mainThreadId
+    if (tid && tid !== activeThreadId) setActiveThread(tid)
     if (!tid) {
       try {
         tid = await newThread()
@@ -290,7 +277,7 @@ export function ChatView({ active, threadId }: Props) {
         return
       }
     }
-    if (!replaceFrom && files.length === 0 && isSlashInput(content) && (await runSlashCommand(content, tid))) return
+    if (!replaceFrom && files.length === 0 && isSlashInput(content) && runSlashCommand(content)) return
     sendChat(tid, content, files, replaceFrom)
   }
 
@@ -405,10 +392,6 @@ export function ChatView({ active, threadId }: Props) {
     const id = activeThreadId
     const thread = threads.find((x) => x.threadId === id)
     const before = thread?.private === true
-    if (thread?.main && !before) {
-      toastNotice(t('chat_main_not_private'))
-      return
-    }
     useThreadStore.getState().updateThread(id, { private: !before })
     threadApi.setPrivate(id, !before).catch(() => {
       useThreadStore.getState().updateThread(id, { private: before })
@@ -451,7 +434,7 @@ export function ChatView({ active, threadId }: Props) {
     if (mine && !liveTurn) startEdit(mine)
   }
 
-  // Keys for the whole chat: the pane, the neighbouring chats and the last reply.
+  // Keys for the whole chat: the pane and the last reply.
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
@@ -470,15 +453,6 @@ export function ChatView({ active, threadId }: Props) {
         }
         return
       }
-      if (e.altKey && !mod && !e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-        const list = useThreadStore.getState().threads
-        const at = list.findIndex((x) => x.threadId === activeThreadId)
-        const to = list[at + (e.key === 'ArrowUp' ? -1 : 1)]
-        if (to) {
-          e.preventDefault()
-          openThread(to.threadId)
-        }
-      }
     }
     // The desktop app's menu sends this for Work pane, since its key never reaches the page.
     const onTogglePane = () => {
@@ -494,20 +468,9 @@ export function ChatView({ active, threadId }: Props) {
 
   const activeThread = threads.find((t) => t.threadId === activeThreadId)
 
-  const chatList = (head: boolean) => (
-    <ChatList
-      loading={loadingThreads}
-      onNew={() => {
-        setListOpen(false)
-        void startNewThread()
-      }}
-      onOpen={openThread}
-      onArchive={(id) => void archiveThread(id)}
-      withHead={head}
-    />
-  )
-
   const title = activeThread?.title ?? t('chat_new_chat')
+  // An earlier chat is open (from a search result or an alert): the main chat is one tap back, and it cannot be archived or made Private from here.
+  const inEarlierChat = !!activeThread && !activeThread.main && mainThreadId !== null
   const isPrivate = activeThread?.private === true
   // The one slot above the box: an approval wins it, then an offer. Nothing offers anything while a reply streams.
   const offerOn = !liveTurn && messages.length > 0 && messages[messages.length - 1].offer ? messages[messages.length - 1] : null
@@ -529,21 +492,22 @@ export function ChatView({ active, threadId }: Props) {
         </div>
       )}
       <div className="a-pane-head">
-        <button type="button" className="a-ib a-back" aria-label={t('chat_chats')} onClick={() => setListOpen(true)}>
-          <ChevronLeft className="a-ic" aria-hidden="true" />
-        </button>
         <ChatTitle title={title} onRename={activeThreadId ? renameChat : undefined} />
-        <button
-          type="button"
-          className="a-ib sm"
-          aria-label={t('chat_private_label')}
-          aria-pressed={isPrivate}
-          title={t('chat_private_label')}
-          disabled={!activeThreadId}
-          onClick={togglePrivate}
-        >
-          <Lock className="a-ic sm" aria-hidden="true" />
+        <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
+          <Search className="a-ic sm" aria-hidden="true" />
         </button>
+        {activeThread && !activeThread.main && (
+          <button
+            type="button"
+            className="a-ib sm"
+            aria-label={t('chat_private_label')}
+            aria-pressed={isPrivate}
+            title={t('chat_private_label')}
+            onClick={togglePrivate}
+          >
+            <Lock className="a-ic sm" aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           className="a-ib sm"
@@ -556,6 +520,15 @@ export function ChatView({ active, threadId }: Props) {
           <PanelRight className="a-ic sm" aria-hidden="true" />
         </button>
       </div>
+      {inEarlierChat && (
+        <div className="a-stale" role="status" data-testid="chat-earlier-bar">
+          <span>{t('chat_earlier_bar')}</span>
+          <button type="button" className="a-btn quiet compact" onClick={() => mainThreadId && openThread(mainThreadId)}>
+            <ArrowLeft className="a-ic sm" aria-hidden="true" />
+            {t('chat_back_to_main')}
+          </button>
+        </div>
+      )}
       {isPrivate && (
         <p className="a-body-sm a-muted" role="status" data-testid="chat-private-note">
           {t('chat_private_note')}
@@ -673,7 +646,7 @@ export function ChatView({ active, threadId }: Props) {
           busy={watched.busy}
           onDrive={(id, drive) => void watched.setDrive(id, drive)}
           onUnwatch={(id) => void watched.unwatch(id)}
-          onArchive={() => void archiveThread(activeThreadId)}
+          onArchive={inEarlierChat ? () => void archiveThread(activeThreadId) : undefined}
           threadId={activeThreadId}
         />
       }
@@ -683,8 +656,6 @@ export function ChatView({ active, threadId }: Props) {
   return (
     <>
       <Panes
-        list={chatList(true)}
-        listLabel={t('chat_chats')}
         detail={detail}
         detailLabel={title}
         side={pane.open ? side : undefined}
@@ -693,17 +664,7 @@ export function ChatView({ active, threadId }: Props) {
         sideOpen={pane.open}
         className={wideKind ? 'hq-chat-panes hq-pane-wide' : 'hq-chat-panes'}
       />
-      {listOpen && (
-        <Sheet
-          title={t('chat_chats')}
-          placement="bottom"
-          className="hq-chats-sheet"
-          onClose={() => setListOpen(false)}
-          headActions={<NewChatButton onNew={() => { setListOpen(false); void startNewThread() }} />}
-        >
-          {chatList(false)}
-        </Sheet>
-      )}
+      {findOpen && <ChatFind onClose={() => setFindOpen(false)} onOpenChat={openThread} />}
     </>
   )
 }

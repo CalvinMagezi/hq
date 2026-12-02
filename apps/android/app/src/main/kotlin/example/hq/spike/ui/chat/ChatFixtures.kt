@@ -30,6 +30,7 @@ fun chatFixture(name: String?): ChatUiState? {
         "streaming" -> open.copy(
             live = LiveReply(steps = listOf(LiveStep(checked, true), LiveStep(read, true), LiveStep(ToolStep("c3", "vault_write_note", null, null, null), false))),
         )
+        "earlier" -> open.copy(earlier = true, messages = settled.take(2))
         "chats" -> open.copy(messages = settled.take(2), chats = rows, chatsOpen = true, notice = Notice("Chat archived", "Undo"))
         "chats-raw" -> open.copy(messages = settled.take(2), chats = listOf(
             ChatRow("p1", "We're making more progress in the plan", ChatPreview.snippet("Yes, that\u2019s a stronger direction: **HQ on t"), Group.Yesterday, running = false, unread = false),

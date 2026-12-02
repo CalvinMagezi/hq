@@ -31,17 +31,16 @@ class ChatTimeAndContextTest {
         assertEquals("", ChatTime.clock(""))
     }
 
-    @Test fun slashCommandsAreOnlyTheTwoTheWebHas() {
+    @Test fun theOldSlashCommandsAreRecognisedOnlyToBeTurnedDown() {
         assertEquals(SlashCommands.Command("/clear", null), SlashCommands.parse(" /clear "))
         assertEquals(SlashCommands.Command("/topic", "Soak week"), SlashCommands.parse("/Topic Soak week"))
         assertEquals(null, SlashCommands.parse("/shrug"))
         assertEquals(null, SlashCommands.parse("hello /clear"))
     }
 
-    @Test fun thePaletteOpensOnASlashAndClosesOnceAnArgumentIsTyped() {
-        assertEquals(listOf("/clear", "/topic"), SlashCommands.matching("/").map { it.first })
-        assertEquals(listOf("/topic"), SlashCommands.matching("/to").map { it.first })
-        assertEquals(emptyList<Any>(), SlashCommands.matching("/topic Soak"))
+    @Test fun thePaletteOffersNothingSinceThereAreNoCommands() {
+        assertEquals(emptyList<Any>(), SlashCommands.matching("/"))
+        assertEquals(emptyList<Any>(), SlashCommands.matching("/to"))
         assertEquals(emptyList<Any>(), SlashCommands.matching("hello"))
     }
 }

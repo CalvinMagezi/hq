@@ -1,16 +1,9 @@
 /* Chat's own classes from the Aligned Chat boards (`ac-*` there), beside the shared aligned-ui.css. */
-.hq-chatrow{position:relative}
-.hq-chatrow .hq-chatrow-archive{position:absolute;right:16px;top:50%;transform:translateY(-50%);display:none;background:var(--surface-100)}
-.hq-chatrow:hover .hq-chatrow-archive,.hq-chatrow:focus-within .hq-chatrow-archive{display:inline-flex}
-.hq-chatrow:hover .a-row,.hq-chatrow:focus-within .a-row{background:var(--surface-100)}
-.hq-chatrow:hover .a-row-trail,.hq-chatrow:focus-within .a-row-trail{visibility:hidden}
-.hq-chatrow .a-row[aria-current="page"]{background:var(--surface-200)}
-/* A touch screen has no hover, so the archive button stays in sight beside the time instead of hiding until hovered. */
-@media (hover:none){.hq-chatrow .a-row{padding-right:64px}.hq-chatrow .hq-chatrow-archive{display:inline-flex;right:12px;background:transparent;color:var(--ink-muted)}.hq-chatrow:hover .a-row-trail,.hq-chatrow:focus-within .a-row-trail{visibility:visible}}
 .hq-chat-list{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}
 .hq-chat-list-find{padding:8px 16px 4px}
 .hq-chat-list-rows{flex:1 1 auto;overflow:auto;padding-bottom:16px}
 .hq-chat-empty{padding:24px 24px;text-align:center}
+.hq-chat-find-hint{padding:16px 24px}
 /* The list rises 120 px down on a phone (AlignedChat, frame 3). */
 dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-swrow{display:flex;align-items:flex-start;gap:12px;padding:12px 0}
