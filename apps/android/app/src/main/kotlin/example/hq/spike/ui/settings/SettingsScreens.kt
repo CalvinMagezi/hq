@@ -667,6 +667,18 @@ private fun TrustedSites(sites: List<String>, onForget: (String) -> Unit, scroll
 
 // ---------------------------------------------------------------- AI service and keys
 
+/** The one row that opens the model sheet. */
+@Composable
+private fun ModelPickRow(actions: SettingsActions) {
+    Group {
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onModelOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.settings_model_row), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+            Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+        }
+    }
+    Text(stringResource(R.string.settings_model_row_note), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
+}
+
 @Composable
 private fun Keys(ui: SettingsUi, actions: SettingsActions) {
     val w = example.hq.spike.ui.shell.rememberWords()
@@ -677,15 +689,7 @@ private fun Keys(ui: SettingsUi, actions: SettingsActions) {
         if (SettingsWords.KeysPart.Hq in SettingsWords.keysParts(s) && s != null) {
             Label(stringResource(R.string.settings_label_model), Modifier.sectionTarget(scroller, ScrollTarget.KeysModel))
             Facts(listOf(FactRow(w.s(R.string.settings_which_ai_uses), SettingsWords.activeModel(w, s)), FactRow(w.s(R.string.settings_local_only), SettingsWords.onOff(w, s.optJSONObject("model")?.optBoolean("local_only") == true))))
-            if (actions.live) {
-                Group {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onModelOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.settings_model_row), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
-                        Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
-                    }
-                }
-                Text(stringResource(R.string.settings_model_row_note), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
-            }
+            if (actions.live) ModelPickRow(actions)
             val ai = SettingsWords.aiRows(w, ui.snap)
             if (ai.isNotEmpty()) {
                 Label(stringResource(R.string.settings_label_which_answers), Modifier.sectionTarget(scroller, ScrollTarget.KeysWhichAnswers))
@@ -721,7 +725,14 @@ private fun Keys(ui: SettingsUi, actions: SettingsActions) {
                     }
                 }
             }
-        } else Unanswered(ui, "settings", false)
+        } else {
+            // The picker asks HQ for its own list, so it does not wait on the settings call: when that one fails the owner can still choose, and the sheet says why if HQ will not answer.
+            if (actions.live) {
+                Label(stringResource(R.string.settings_label_model), Modifier.sectionTarget(scroller, ScrollTarget.KeysModel))
+                ModelPickRow(actions)
+            }
+            Unanswered(ui, "settings", false)
+        }
         Label(FirstRunWords.KEYS_TITLE, Modifier.sectionTarget(scroller, ScrollTarget.KeysStored))
         StoredKeysPage(ui, actions)
     }

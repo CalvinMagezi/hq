@@ -662,7 +662,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                 withContext(Dispatchers.IO) { ModelCache.write(ctx(), json) }
                 _state.update { it.copy(modelSheet = it.modelSheet?.copy(list = ModelList.parse(json), loading = false, offline = false)) }
             } catch (e: HqUnavailable) {
-                _state.update { it.copy(modelSheet = it.modelSheet?.copy(loading = false, offline = true)) }
+                _state.update { it.copy(modelSheet = it.modelSheet?.copy(loading = false, offline = true, status = e.status)) }
             }
         }
     }
@@ -679,7 +679,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(modelSheet = null, line = words().s(R.string.settings_model_switched, name)) }
                 refreshNow()
             } catch (e: HqUnavailable) {
-                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = words().s(R.string.settings_model_failed, name))) }
+                _state.update { it.copy(modelSheet = it.modelSheet?.copy(picking = null, error = if (e.status == 404) words().s(R.string.settings_model_old) else words().s(R.string.settings_model_failed, name))) }
             }
         }
     }

@@ -51,8 +51,8 @@ data class ModelList(val activeModel: String, val models: List<PickModel>, val o
     }
 }
 
-/** The sheet that picks the model. [list] is what is shown, [offline] says it is the copy kept on the phone, [picking] is the id being switched to. */
-data class ModelSheet(val list: ModelList? = null, val loading: Boolean = true, val offline: Boolean = false, val picking: String? = null, val error: String? = null)
+/** The sheet that picks the model. [list] is what is shown, [offline] says it is the copy kept on the phone, [picking] is the id being switched to. [status] is the HTTP status HQ answered the list with when it answered with an error, so the sheet can say "HQ is older than this app" instead of "HQ could not be reached". */
+data class ModelSheet(val list: ModelList? = null, val loading: Boolean = true, val offline: Boolean = false, val picking: String? = null, val error: String? = null, val status: Int = 0)
 
 object ModelWords {
     /** "1M context", "200K context", or nothing when Copilot does not say. */

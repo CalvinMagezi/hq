@@ -65,6 +65,8 @@ internal fun ModelSheetView(sheet: ModelSheet, actions: SettingsActions) {
             }
             Text(stringResource(R.string.settings_model_row_note), style = HqType.BodySm, color = Mts.InkMuted)
             when {
+                sheet.offline && sheet.status == 404 -> Text(stringResource(R.string.settings_model_old), style = SmallText, color = Mts.DangerText)
+                sheet.offline && sheet.status > 0 -> Text(stringResource(R.string.settings_model_error, sheet.status), style = SmallText, color = Mts.InkMuted)
                 sheet.offline -> Text(stringResource(R.string.settings_model_offline), style = SmallText, color = Mts.InkMuted)
                 list?.stale == true -> Text(stringResource(R.string.settings_model_stale), style = SmallText, color = Mts.InkMuted)
             }

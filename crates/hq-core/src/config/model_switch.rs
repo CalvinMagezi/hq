@@ -32,6 +32,76 @@ pub fn resolve_model_arg(backends: &super::BackendsConfig, name: &str) -> ModelR
     ModelResolution::NoMatch(name.trim().to_string())
 }
 
+/// The config text with `primary:` set to `name` and the chain's `fallbacks:` replaced by
+/// `fallbacks`, every other line as it was. The result is parsed back and must name `name` as the
+/// primary and list exactly `fallbacks`, so a pick can never leave a file HQ cannot load.
+///
+/// A list may sit at the key's own indent (`serde_yaml` writes it that way) or deeper; both are
+/// replaced whole, since a stray old item left behind makes the file unreadable.
+fn rewrite_primary(content: &str, name: &str, fallbacks: &[String]) -> anyhow::Result<String> {
+    let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
+    let mut replaced_primary = false;
+    let mut fallback_start: Option<usize> = None;
+    let mut fallback_end = 0usize;
+
+    for i in 0..lines.len() {
+        let line = lines[i].clone();
+        let t = line.trim_start();
+        let indent = line.len() - t.len();
+        if t.starts_with("primary:") && indent == 2 {
+            lines[i] = format!("{}primary: {}", " ".repeat(indent), name);
+            replaced_primary = true;
+        } else if t.starts_with("fallbacks:") && indent == 2 {
+            fallback_start = Some(i);
+            // Consume the existing `- item` lines, at the key's indent or deeper.
+            let mut j = i + 1;
+            while j < lines.len() {
+                let lt = lines[j].trim_start();
+                let lindent = lines[j].len() - lt.len();
+                if lindent >= indent && lt.starts_with("- ") {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            fallback_end = j;
+        }
+    }
+
+    if !replaced_primary {
+        anyhow::bail!("could not locate `primary:` line");
+    }
+
+    if let Some(start) = fallback_start {
+        let indent = lines[start].len() - lines[start].trim_start().len();
+        let mut replacement = vec![format!("{}fallbacks:", " ".repeat(indent))];
+        if fallbacks.is_empty() {
+            replacement[0].push_str(" []");
+        }
+        for f in fallbacks {
+            replacement.push(format!("{}- {}", " ".repeat(indent + 2), f));
+        }
+        lines.splice(start..fallback_end, replacement);
+    }
+
+    let updated = lines.join("\n") + "\n";
+    let parsed: serde_yaml::Value = serde_yaml::from_str(&updated)
+        .map_err(|e| anyhow::anyhow!("the edited config would not parse: {e}"))?;
+    let chain = &parsed["backends"];
+    let listed: Vec<&str> = chain["fallbacks"]
+        .as_sequence()
+        .map(|items| items.iter().filter_map(|i| i.as_str()).collect())
+        .unwrap_or_default();
+    let fallbacks_ok = fallback_start.is_none()
+        || listed == fallbacks.iter().map(String::as_str).collect::<Vec<_>>();
+    if chain["primary"].as_str() != Some(name) || !fallbacks_ok {
+        anyhow::bail!(
+            "the edited config does not name the new primary and fallbacks; nothing was written"
+        );
+    }
+    Ok(updated)
+}
+
 /// Promote a declared backend to primary in `~/.hq/config.yaml`, moving the
 /// old primary into the fallbacks (order otherwise preserved), and realign
 /// `default_model` to the new primary's model so legacy paths don't drift.
@@ -63,49 +133,11 @@ pub fn set_primary_backend(name: &str) -> anyhow::Result<(Option<String>, bool)>
         .collect();
     fallbacks.dedup();
 
-    let mut lines: Vec<String> = content.lines().map(|l| l.to_string()).collect();
-    let mut replaced_primary = false;
-    let mut fallback_start: Option<usize> = None;
-    let mut fallback_end = 0usize;
-
-    for i in 0..lines.len() {
-        let line = lines[i].clone();
-        let t = line.trim_start();
-        let indent = line.len() - t.len();
-        if t.starts_with("primary:") && indent == 2 {
-            lines[i] = format!("{}primary: {}", " ".repeat(indent), name);
-            replaced_primary = true;
-        } else if t.starts_with("fallbacks:") && indent == 2 {
-            fallback_start = Some(i);
-            // Consume existing `- item` lines at deeper indent.
-            let mut j = i + 1;
-            while j < lines.len() {
-                let lt = lines[j].trim_start();
-                let lindent = lines[j].len() - lt.len();
-                if lindent > indent && lt.starts_with("- ") {
-                    j += 1;
-                } else {
-                    break;
-                }
-            }
-            fallback_end = j;
-        }
-    }
-
-    if !replaced_primary {
-        anyhow::bail!("could not locate `primary:` line in {}", path.display());
-    }
-
-    if let Some(start) = fallback_start {
-        let indent = lines[start].len() - lines[start].trim_start().len();
-        let mut replacement = vec![format!("{}fallbacks:", " ".repeat(indent))];
-        for f in &fallbacks {
-            replacement.push(format!("{}- {}", " ".repeat(indent + 2), f));
-        }
-        lines.splice(start..fallback_end, replacement);
-    }
-
-    crate::fs_private::write_private(&path, lines.join("\n") + "\n")?;
+    let updated = rewrite_primary(&content, name, &fallbacks)
+        .map_err(|e| anyhow::anyhow!("{e} in {}", path.display()))?;
+    // Keep the file a copy of what it was, so a pick that goes wrong can be undone by hand.
+    crate::fs_private::write_private(&path.with_extension("yaml.bak-model-switch"), &content)?;
+    crate::fs_private::write_private(&path, updated)?;
 
     // Realign default_model so non-chain paths (status, legacy provider
     // construction, tool presets) resolve to the same model the chain runs.
@@ -238,5 +270,45 @@ mod tests {
     #[test]
     fn a_config_without_a_backends_list_is_refused() {
         assert!(insert_backend("default_model: x\n", &entry()).is_err());
+    }
+    /// What `serde_yaml` writes: the list items sit at the key's own indent.
+    const SAVED: &str = "default_model: x\nbackends:\n  version: 1\n  primary: copilot\n  fallbacks:\n  - luna\n  - astra\n  backends:\n  - name: copilot\n    kind: github-copilot-api\n";
+
+    #[test]
+    fn a_list_written_at_the_keys_own_indent_is_replaced_whole() {
+        let out = rewrite_primary(SAVED, "luna", &["copilot".into(), "astra".into()]).unwrap();
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(parsed["backends"]["primary"].as_str(), Some("luna"));
+        let listed: Vec<&str> = parsed["backends"]["fallbacks"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|i| i.as_str().unwrap())
+            .collect();
+        assert_eq!(listed, ["copilot", "astra"]);
+        assert_eq!(
+            parsed["backends"]["backends"][0]["name"].as_str(),
+            Some("copilot")
+        );
+    }
+
+    #[test]
+    fn a_deeper_list_and_an_empty_list_both_survive_a_pick() {
+        let out = rewrite_primary(CONFIG, "luna", &["copilot".into()]).unwrap();
+        assert!(out.contains("# keep this comment"));
+        let parsed: serde_yaml::Value = serde_yaml::from_str(&out).unwrap();
+        assert_eq!(parsed["backends"]["primary"].as_str(), Some("luna"));
+        let none = rewrite_primary(
+            "backends:\n  primary: a\n  fallbacks: []\n  backends: []\n",
+            "b",
+            &[],
+        )
+        .unwrap();
+        assert!(serde_yaml::from_str::<serde_yaml::Value>(&none).is_ok());
+    }
+
+    #[test]
+    fn a_config_with_no_primary_line_is_refused() {
+        assert!(rewrite_primary("default_model: x\n", "luna", &[]).is_err());
     }
 }

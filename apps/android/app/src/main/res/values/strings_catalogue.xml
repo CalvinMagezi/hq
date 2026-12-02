@@ -639,6 +639,8 @@
     <string name="settings_model_empty">HQ has no models to offer yet.</string>
     <string name="settings_model_stale">This is the list HQ saved earlier. It could not be refreshed just now.</string>
     <string name="settings_model_offline">HQ could not be reached, so this is the list saved on your phone.</string>
+    <string name="settings_model_error">HQ answered with an error (code %1$s), so this is the list saved on your phone.</string>
+    <string name="settings_model_old">This HQ is older than the app and cannot switch models yet. Update HQ, then open this again.</string>
     <string name="settings_model_switched">HQ now uses %1$s</string>
     <string name="settings_model_failed">HQ could not switch to %1$s. Nothing changed.</string>
     <string name="settings_asking_hq">Asking HQ…</string>
