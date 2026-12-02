@@ -55,6 +55,9 @@ data class UiMessage(
     }
 }
 
+/** The message a search result opened at; [nonce] changes on each open so the same message can be asked for twice. */
+data class Focus(val id: String, val nonce: Int = 0)
+
 /** A saved message's marks as the server stored them. */
 data class Marks(val replyTo: String? = null, val starred: Boolean = false, val offRecord: Boolean = false)
 
@@ -128,6 +131,10 @@ data class ChatUiState(
     val offRecord: Boolean = false,
     /** Older messages are still on the server beyond what is loaded. */
     val hasOlder: Boolean = false,
+    /** A search result opened the chat part way back: newer messages exist beyond what is shown, and live replies wait until the way back to the latest. */
+    val hasNewer: Boolean = false,
+    /** The message a search result opened at: the list scrolls to it and marks it for a moment. */
+    val focus: Focus? = null,
     val noteMenu: Boolean = false,
     val export: ExportState? = null,
     /** What the answered offer says in the slot above the composer, until the next message or a few seconds pass. */

@@ -881,6 +881,9 @@
     <string name="chat_hq_can_read_your">HQ can read your Vault and tasks, write to them, and send helpers to do work.</string>
     <string name="chat_what_would_you_like">What would you like to do\?</string>
     <string name="chat_latest">Latest</string>
+    <string name="chat_back_to_latest">Back to latest</string>
+    <string name="chat_result_gone">That message is no longer there.</string>
+    <string name="chat_result_failed">Couldn\'t open that message. Try again.</string>
     <string name="chat_archive">Archive</string>
     <string name="chat_search_chats">Search chats</string>
     <string name="chat_search_hint">Type two letters or more to search what was said.</string>
@@ -2874,7 +2877,7 @@
     <string name="search_field_all">Search the Vault, tasks, chats and helpers</string>
     <string name="search_field_notes">Search the Vault</string>
     <string name="search_field_tasks">Search tasks</string>
-    <string name="search_field_chats">Search chats</string>
+    <string name="search_field_chats">Search what was said</string>
     <string name="search_field_helpers">Search helpers</string>
     <string name="search_field_notes_in">Search the Vault in %1$s</string>
     <string name="search_field_lite">Search the Vault and tasks</string>
@@ -2940,6 +2943,15 @@
     <string name="search_none_notes">No notes match that.</string>
     <string name="search_none_tasks">No tasks match that.</string>
     <string name="search_none_chats">No chats match that.</string>
+    <string name="search_messages_partial">No message has every word, so these have some of them.</string>
+    <string name="search_msg_you">You</string>
+    <string name="search_msg_hq">HQ</string>
+    <string name="search_msg_folded">Folded</string>
+    <string name="search_msg_earlier">Earlier chat: %1$s</string>
+    <string name="search_via_android">Phone</string>
+    <string name="search_via_web">Web</string>
+    <string name="search_via_telegram">Telegram</string>
+    <string name="search_via_discord">Discord</string>
     <string name="search_none_helpers">No helpers match that.</string>
     <string name="search_everything">Search everything</string>
     <string name="search_loading">Searching your Vault</string>

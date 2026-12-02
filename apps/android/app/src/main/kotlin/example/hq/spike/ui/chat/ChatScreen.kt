@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -190,6 +191,23 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > LATEST_AFTER } }
     val scope = rememberCoroutineScope()
+    // A search result opened here: scroll to the message and mark it for a moment.
+    var lit by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.focus) {
+        val id = state.focus?.id ?: return@LaunchedEffect
+        val at = newestFirst.indexOfFirst { it.id == id }
+        if (at < 0) return@LaunchedEffect
+        // The list runs from the bottom: a negative offset lifts the message off the bottom edge so what came after it shows too.
+        list.scrollToItem(waitingFirst.size + at, -list.layoutInfo.viewportSize.height / 3)
+        lit = id
+        delay(LIT_MS)
+        lit = null
+    }
+    // In an old place the bottom of the list is not the latest: reaching it brings in the next stretch.
+    LaunchedEffect(list, state.hasNewer, state.threadId) {
+        if (!state.hasNewer) return@LaunchedEffect
+        snapshotFlow { list.firstVisibleItemIndex }.collect { if (it <= LATEST_AFTER) actions.onLoadNewer() }
+    }
     LaunchedEffect(state.scrollToBottom) { if (state.scrollToBottom > 0) list.animateScrollToItem(0) }
     LaunchedEffect(state.live) { if (state.live != null && list.firstVisibleItemIndex <= LATEST_AFTER) list.scrollToItem(0) }
     LaunchedEffect(list, state.hasOlder, state.threadId) {
@@ -205,19 +223,20 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
             items(waitingFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks) }
             if (state.failed && state.live == null) item(key = "failed") { FailedCard(actions.onRetry) }
             state.live?.let { item(key = "live") { LiveReplyBubble(it, blocks) } }
-            items(newestFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks) }
+            items(newestFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks, lit = m.id == lit) }
         }
-        if (away) LatestPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) { scope.launch { list.animateScrollToItem(0) } }
+        if (state.hasNewer) LatestPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), R.string.chat_back_to_latest, actions.onToLatest)
+        else if (away) LatestPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), R.string.chat_latest) { scope.launch { list.animateScrollToItem(0) } }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions) {
+private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions, lit: Boolean = false) {
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = !m.id.startsWith("local-") && !m.sending && !m.queued
     Column(
-        Modifier.swipeToReply(saved && state.editing == null) { actions.onReply(m.id) }.combinedClickable(
+        Modifier.then(if (lit) Modifier.clip(RoundedCornerShape(12.dp)).background(Mts.Surface200) else Modifier).swipeToReply(saved && state.editing == null) { actions.onReply(m.id) }.combinedClickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = null,
             onLongClickLabel = "Message actions", onClick = {}, onLongClick = { if (!m.sending && !m.queued) actions.onLongPress(m.id) },
         ),
@@ -240,18 +259,19 @@ private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, 
 
 /** Shown when the list is scrolled up: one tap returns to the newest message. */
 @Composable
-private fun LatestPill(modifier: Modifier, onClick: () -> Unit) {
+private fun LatestPill(modifier: Modifier, label: Int, onClick: () -> Unit) {
     Row(
         modifier.heightIn(min = 36.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.chat_latest), style = HqType.ToolLine, color = Mts.Ink)
+        Text(stringResource(label), style = HqType.ToolLine, color = Mts.Ink)
         Icon(HqIcons.ChevronDown, null, Modifier.size(18.dp), tint = Mts.Ink)
     }
 }
 
 private const val LATEST_AFTER = 2
 private const val OLDER_AHEAD = 3
+private const val LIT_MS = 2_000L
 
 private fun iconFor(group: String): ImageVector = when (group) {
     "tasks" -> HqIcons.Tasks
