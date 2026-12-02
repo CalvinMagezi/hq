@@ -207,6 +207,9 @@ async fn start(config: &HqConfig, mut args: StartArgs) -> Result<()> {
         super::start::build_web_state(&served, &vault, &db, Some(static_dir.clone()), token, &bind);
     starting.progress.at(STEP_ALMOST_READY);
     starting.ready(hq_web::create_router(state));
+    if rings_reminders_here(config) {
+        spawn_reminder_ringer(db.clone(), config.clone());
+    }
 
     report.pid = Some(std::process::id());
     write_state(&WebState {
@@ -225,6 +228,33 @@ async fn start(config: &HqConfig, mut args: StartArgs) -> Result<()> {
     };
     let _ = std::fs::remove_file(state_path());
     served
+}
+
+/// How often the web process rings due reminders when it is the only HQ process (the phone's Standby).
+const REMINDER_PASS_SECS: u64 = 30;
+
+/// Whether this web process rings the owner's reminders itself. `hq web` has no daemon, and on the
+/// phone Standby runs nothing else, so a reminder set there would otherwise be stored and never
+/// ring. Only the mobile edition does it: on a computer the daemon owns the pass, and two
+/// processes ringing from one database would race.
+fn rings_reminders_here(config: &HqConfig) -> bool {
+    config.profile.is_mobile() && config.daemon.reminders
+}
+
+/// Rings due reminders now (catching up on any that came due while the phone was off) and every
+/// half minute after. No model is involved.
+fn spawn_reminder_ringer(db: Arc<Database>, config: HqConfig) {
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(REMINDER_PASS_SECS));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tick.tick().await;
+            if let Err(e) = super::start::daemon::tasks_periodic::run_reminders(&db, &config).await
+            {
+                tracing::warn!("reminders: pass failed: {e}");
+            }
+        }
+    });
 }
 
 /// Start steps the port reports while HQ opens (`hq_web::hello::START_STEPS`).
@@ -1333,6 +1363,22 @@ mod tests {
             ..HqConfig::default()
         };
         assert_eq!(ensure_ui(&config, false, true).unwrap(), ui);
+    }
+
+    #[test]
+    fn only_the_phone_rings_reminders_from_the_web_process() {
+        let mut config = HqConfig::default();
+        assert!(
+            !rings_reminders_here(&config),
+            "a computer's daemon rings them"
+        );
+        config.profile = hq_core::config::Profile::Mobile;
+        assert!(rings_reminders_here(&config));
+        config.daemon.reminders = false;
+        assert!(
+            !rings_reminders_here(&config),
+            "daemon.reminders: false turns them off"
+        );
     }
 
     #[tokio::test]
