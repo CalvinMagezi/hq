@@ -188,3 +188,29 @@ describe('the pause switch', () => {
     expect(html({ learning: true, onLearning: noop, canChange: false })).toContain('disabled')
   })
 })
+
+describe('the summaries switch', () => {
+  const html = (over: Partial<MemoryViewProps>) => renderToStaticMarkup(createElement(MemoryView, props(over)))
+
+  test('is absent until the page can change it', () => {
+    expect(html({})).not.toContain('memory-consolidation')
+  })
+
+  test('says notes stay on the device while it is off', () => {
+    const out = html({ consolidation: false, onConsolidation: noop })
+    expect(out).toContain(t('memory_consolidation_off'))
+    expect(out).toContain('aria-checked="false"')
+  })
+
+  test('says what is sent while it is on', () => {
+    const out = html({ consolidation: true, onConsolidation: noop })
+    expect(out).toContain(t('memory_consolidation_on'))
+    expect(out).toContain('aria-checked="true"')
+  })
+
+  test('is disabled until HQ answers or while the page is offline, and never reads as on without an answer', () => {
+    expect(html({ consolidation: undefined, onConsolidation: noop })).toContain(t('memory_consolidation_off'))
+    expect(html({ consolidation: undefined, onConsolidation: noop })).toContain('disabled')
+    expect(html({ consolidation: true, onConsolidation: noop, canChange: false })).toContain('disabled')
+  })
+})

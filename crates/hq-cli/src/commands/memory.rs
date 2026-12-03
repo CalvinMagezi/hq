@@ -574,6 +574,17 @@ fn render_recall_report(r: &hq_db::memory_recall_log::Report, mode: MemoryRecall
     out
 }
 
+/// Whether HQ may send saved notes to a model to be summarised, said plainly with how to change it.
+fn consolidation_line(db: &hq_db::Database, config: &HqConfig) -> &'static str {
+    if !config.dream.enabled {
+        "off (dream.enabled is false in the config file)"
+    } else if hq_db::owner_prefs::memory_consolidation_on(db, config.daemon.memory_consolidation) {
+        "on: saved notes are sent to a model. Turn off in Settings > What HQ remembers"
+    } else {
+        "off: nothing is sent. To turn on: Settings > What HQ remembers, or set daemon.memory_consolidation: true"
+    }
+}
+
 /// Memory database counts and the activity dashboard.
 fn stats(config: &HqConfig) -> Result<()> {
     let db_path = config.db_path();
@@ -588,6 +599,7 @@ fn stats(config: &HqConfig) -> Result<()> {
         stats.total, stats.unconsolidated
     );
     println!("  Consolidations: {}", stats.consolidations);
+    println!("  Summaries:      {}", consolidation_line(&db, config));
     if stats.extractor_fallbacks > 0 {
         println!(
             "  Extractor:      {} written by the on-device extractor after a model call failed",

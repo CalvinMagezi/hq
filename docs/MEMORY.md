@@ -55,6 +55,21 @@ extra. In `shadow` mode nothing is shown to the model, so there is nothing to sh
 When the on-device model is already on the machine, HQ can also find a note by what it means, not
 only by its words. It never downloads the model for this.
 
+## Summaries of your notes (off by default)
+
+HQ can read your saved notes in the background and write a short summary of what they add up to,
+which is filed under `Notebooks/Memories/` and marked as inferred. To do that it sends up to 30 saved
+notes at a time to the model HQ is set up to use, usually a cloud service, about every two hours
+once five new notes are waiting. Nothing else in HQ needs the summaries, so this is **off**.
+
+To turn it on, use **Settings, What HQ remembers, Summarise notes with a model**, or set
+`daemon.memory_consolidation: true` in `~/.hq/config.yaml`. The switch in Settings wins over the
+file, and is read each run, so it needs no restart. `dream.enabled: false` in the file still stops it
+whatever the switch says. `hq memory stats` says which way it is set.
+
+Turning it off does not delete summaries already written. Notes that were never summarised stay as
+they are and are used in chats exactly the same.
+
 ## See it, correct it, delete it
 
 **Settings, What HQ remembers** (web, desktop and the Android app) lists every note with its date, whether it is
