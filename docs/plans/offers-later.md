@@ -77,3 +77,30 @@ step counts as a Yes in the summary; Later is its own count.
 
 `GET /api/capabilities` returns at most 3 suggestions, untried first. `says` and `example` in
 `capabilities.yaml` are at most 40 characters; a test fails on longer ones.
+
+## "Now" suggestions
+
+`GET /api/suggestions/now` (`crates/hq-web/src/now_api.rs`, ranker in
+`hq_tools::capabilities::now`) is what the apps show while the chat is idle: at most two lines from
+what is pending. It is not an offer under a reply and does not count against the hourly cap or the
+days between offers.
+
+| Kind | Comes from | Says |
+|---|---|---|
+| `now_due` | the owner's open tasks due or overdue (made in HQ's chat or assigned to `owner`; tomorrow's from 17:00) | one task by name, or a count |
+| `now_waiting` | blocked or in-review tasks that wait on the owner | one task by name, or a count |
+| `now_matter` | the open matters note's entries, 1 to 30 days old, not already covered by a task above | "Pick up: ..." |
+
+Nothing is suggested before 06:00 or from 22:00 in the owner's zone, or when nothing is pending.
+`POST /api/suggestions/now/answer { key, kind, answer }` takes `tapped`, `dismissed`, or (open matters only) `done`. The rows
+live in `offer_log` as `now:<key>:<day>` with `resurfaced = 1` (which the pacing ignores), so there
+is no new table. `hq_db::now_suggestions::blocked` turns them into rules: tapped stays away 2 days,
+dismissed 3 days, shown on 3 different days of a week with no answer stays away for the week, and a
+kind dismissed 3 times in two weeks with no tap stops until the dismissals age out. Never show and
+Fewer like this (`/api/offers/never`, `/api/offers/fewer`) accept the kinds above.
+
+`done` closes an open matter for good: one row `now:<matter key>:done`, outside the two-week window
+and untouched by a Clear of the offer choices. The open matters note skips such matters when it is
+rebuilt (`hq_agent::fold::open_matters::write`), so a summary that lists the item again does not
+bring it back. The matter's key is its asking message ref (`matter:m:1a2b3c4d`), or its first 60
+characters when the summary gave no ref (`hq_db::now_suggestions::matter_key`).

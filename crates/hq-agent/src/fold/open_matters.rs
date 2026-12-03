@@ -173,7 +173,15 @@ pub fn render(matters: &[Matter], updated: &str) -> String {
 /// Returns how many matters it lists.
 pub fn write(db: &Database, vault_path: &Path) -> Result<usize> {
     let blocks = db.with_conn(thread_folds::owner_active)?;
-    let matters = collect(&blocks);
+    // What the owner marked done stays off the list, however often a summary lists it again.
+    let done = db.with_conn(hq_db::now_suggestions::done_matters)?;
+    let mut matters = collect(&blocks);
+    matters.retain(|m| {
+        !done.contains(&hq_db::now_suggestions::matter_key(
+            m.message_ref.as_deref(),
+            &m.text,
+        ))
+    });
     let path = vault_path.join(NOTE_PATH);
     let existing = std::fs::read_to_string(&path).ok();
     if matters.is_empty() && existing.is_none() {
@@ -330,5 +338,22 @@ mod tests {
             .modified()
             .unwrap();
         assert_eq!(before, after, "unchanged matters do not rewrite the note");
+
+        // Marked done, it leaves the note and stays out when the next summary lists it again.
+        db.with_conn(|c| {
+            hq_db::now_suggestions::answer(
+                c,
+                &hq_db::now_suggestions::matter_key(Some("m:abcd1234"), "send the quote to Okello"),
+                "now_matter",
+                "2026-12-03",
+                hq_db::now_suggestions::NowAnswer::Done,
+                1_800_000_000,
+            )
+        })
+        .unwrap();
+        assert_eq!(write(&db, dir.path()).unwrap(), 0);
+        let note = std::fs::read_to_string(dir.path().join(NOTE_PATH)).unwrap();
+        assert!(!note.contains("Okello"));
+        assert!(note.contains("Nothing open right now."));
     }
 }
