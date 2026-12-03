@@ -10,6 +10,7 @@ use std::sync::Arc;
 const HANDOFF_KEY_ENV: &str = "AGENTHQ_HANDOFF_API_KEY";
 /// Env var holding the tasks-scoped key.
 const TASKS_KEY_ENV: &str = "AGENTHQ_TASKS_API_KEY";
+const PRESENCE_KEY_ENV: &str = "AGENTHQ_PRESENCE_API_KEY";
 /// Protocol versions HQ answers with, newest first. A client asking for one of these gets it
 /// back; any other request gets the newest.
 const PROTOCOL_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -27,7 +28,7 @@ pub(crate) fn rpc_err(id: Value, code: i64, message: impl Into<String>) -> Json<
 /// Auth: set AGENTHQ_API_KEY (full access) and/or AGENTHQ_SPARK_API_KEY
 /// (read-only allowlist) and/or AGENTHQ_TASKS_API_KEY (reads plus task writes,
 /// no session tools) and/or AGENTHQ_HANDOFF_API_KEY (reads plus task writes
-/// and session spawn/send) env vars; clients send x-api-key or
+/// and session spawn/send) and/or AGENTHQ_PRESENCE_API_KEY (`hq_presence` only) env vars; clients send x-api-key or
 /// Authorization: Bearer <key>. With no key set every call is refused, except
 /// under the loopback-only dev switch. See `crate::auth::resolve_identity`.
 pub(crate) async fn mcp_handler(
@@ -105,6 +106,7 @@ pub(crate) struct McpKeys {
     spark: Option<String>,
     handoff: Option<String>,
     tasks: Option<String>,
+    presence: Option<String>,
 }
 
 impl McpKeys {
@@ -118,7 +120,17 @@ impl McpKeys {
             tasks: std::env::var(TASKS_KEY_ENV)
                 .ok()
                 .filter(|k| !k.trim().is_empty()),
+            presence: std::env::var(PRESENCE_KEY_ENV)
+                .ok()
+                .filter(|k| !k.trim().is_empty()),
         }
+    }
+
+    /// Checked ahead of the other keys, so a value set for two scopes never widens to them.
+    fn is_presence(&self, secret: &str) -> bool {
+        self.presence
+            .as_deref()
+            .is_some_and(|k| crate::auth::tokens_match(secret, k))
     }
 
     #[cfg(test)]
@@ -140,6 +152,9 @@ impl McpKeys {
     /// Whether the request carries one of these keys. Session tokens, connector grants and the
     /// development switch count for nothing here.
     pub(crate) fn presented(&self, headers: &axum::http::HeaderMap) -> bool {
+        if self.is_presence(crate::auth::presented_secret(headers)) {
+            return true;
+        }
         crate::auth::resolve_identity(
             headers,
             self.full.as_deref(),
@@ -156,6 +171,7 @@ impl McpKeys {
             && self.spark.is_none()
             && self.handoff.is_none()
             && self.tasks.is_none()
+            && self.presence.is_none()
     }
 }
 
@@ -171,18 +187,23 @@ async fn handle_mcp(
     // A paired device's own key (minted at pairing) has the owner's full scope, whether or not
     // any key is configured in the environment, but only through the paired-devices door: on the
     // main listener (`tailscale serve`, Caddy, the public connector) it is nothing.
-    let identity = crate::auth::resolve_identity(
-        headers,
-        keys.full.as_deref(),
-        keys.spark.as_deref(),
-        keys.handoff.as_deref(),
-        keys.tasks.as_deref(),
-        door.dev_open,
-    )
-    .or_else(|| {
-        (door.paired_devices && device_key_for_secret(state, secret))
-            .then_some(crate::auth::ApiIdentity::Full)
-    });
+    let presence = keys.is_presence(secret);
+    let identity = if presence {
+        Some(crate::auth::ApiIdentity::Presence)
+    } else {
+        crate::auth::resolve_identity(
+            headers,
+            keys.full.as_deref(),
+            keys.spark.as_deref(),
+            keys.handoff.as_deref(),
+            keys.tasks.as_deref(),
+            door.dev_open && keys.presence.is_none(),
+        )
+        .or_else(|| {
+            (door.paired_devices && device_key_for_secret(state, secret))
+                .then_some(crate::auth::ApiIdentity::Full)
+        })
+    };
     // A launched agent's own token, when none of the configured keys matched.
     let session = match identity {
         Some(_) => None,
@@ -212,6 +233,7 @@ async fn handle_mcp(
         }
         (Some(crate::auth::ApiIdentity::Tasks), _) => Some(hq_mcp::gateway::TASKS_ALLOWLIST),
         (Some(crate::auth::ApiIdentity::Handoff), _) => Some(hq_mcp::gateway::HANDOFF_ALLOWLIST),
+        (Some(crate::auth::ApiIdentity::Presence), _) => Some(hq_mcp::gateway::PRESENCE_ALLOWLIST),
         (None, Some(g)) => grant_allowlist(g.grant_scope),
         (None, None) => Some(hq_mcp::gateway::SESSION_ALLOWLIST),
     };
@@ -461,6 +483,19 @@ mod tests {
         assert!(String::from_utf8_lossy(&bytes).contains("Unauthorized"));
     }
 
+    /// A value set for both scopes stays narrow, and the key counts as configured.
+    #[test]
+    fn the_presence_key_is_recognised_and_is_not_the_full_key() {
+        let keys = McpKeys {
+            full: Some("same".into()),
+            presence: Some("same".into()),
+            ..McpKeys::default()
+        };
+        assert!(keys.is_presence("same"));
+        assert!(!keys.is_presence("other") && !keys.is_presence(""));
+        assert!(!keys.none_configured());
+    }
+
     #[test]
     fn initialize_omits_instructions_instead_of_sending_null() {
         let spark: &[&str] = &["vault_read"];
@@ -551,6 +586,7 @@ mod tests {
             spark: Some(SPARK.into()),
             handoff: Some(HANDOFF.into()),
             tasks: Some(TASKS.into()),
+            presence: None,
         });
         axum::Router::new().route(
             "/mcp",

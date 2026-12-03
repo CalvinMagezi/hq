@@ -1,0 +1,145 @@
+use super::*;
+use hq_db::subagent_runs::NewRun;
+
+fn db() -> Arc<Database> {
+    Arc::new(Database::open_memory().unwrap())
+}
+
+fn tool(db: &Arc<Database>) -> PresenceTool {
+    PresenceTool {
+        db: db.clone(),
+        turns: Turns::default(),
+    }
+}
+
+fn add_run(db: &Database, id: &str) {
+    let run = NewRun {
+        run_id: id.into(),
+        parent_run_id: None,
+        parent_turn_id: None,
+        origin: None,
+        task_id: None,
+        child_id: "c".into(),
+        role: "verifier".into(),
+        goal: "x".repeat(200),
+        success_criteria: Vec::new(),
+        required_tools: Vec::new(),
+        detached: false,
+        owner_pid: None,
+        followup_depth: 0,
+    };
+    db.with_conn(|c| runs::insert_run(c, &run, Utc::now().timestamp()))
+        .unwrap();
+}
+
+fn add_session(db: &Database, id: &str, origin: &str, parent: Option<&str>, status: &str) {
+    db.with_conn(|c| {
+        sessions::insert(
+            c,
+            &sessions::NewSession {
+                id,
+                harness: "claude-code",
+                label: "worker",
+                cwd: "/tmp",
+                mission_id: None,
+                placement: sessions::Placement {
+                    host: "local",
+                    agent_name: id,
+                    workspace_id: "w",
+                    pane_id: "p",
+                },
+                purpose: None,
+            },
+        )?;
+        sessions::set_origin(c, id, origin)?;
+        if let Some(parent) = parent {
+            sessions::set_parent(c, id, parent, 1)?;
+        }
+        sessions::set_seen(c, id, status)
+    })
+    .unwrap();
+}
+
+fn ids(reply: &Value) -> Vec<(&str, &str)> {
+    reply["helpers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| (h["id"].as_str().unwrap(), h["state"].as_str().unwrap()))
+        .collect()
+}
+
+#[test]
+fn an_idle_hq_reports_no_turn_and_no_helpers() {
+    let reply = tool(&db()).reply(&json!({}), Utc::now()).unwrap();
+    assert_eq!(
+        reply["turn"],
+        json!({"active": false, "since": null, "activity": null})
+    );
+    assert_eq!(reply["helpers"], json!([]));
+    assert_eq!(reply["done_today"], 0);
+}
+
+#[test]
+fn a_running_turn_is_reported_until_it_ends() {
+    let tool = tool(&db());
+    let guard = tool.turns.begin();
+    let busy = tool.reply(&json!({}), Utc::now()).unwrap();
+    assert_eq!(busy["turn"]["active"], true);
+    assert_eq!(busy["turn"]["activity"], "thinking");
+    drop(guard);
+    let after = tool.reply(&json!({}), Utc::now()).unwrap();
+    assert_eq!(after["turn"]["active"], false);
+}
+
+#[test]
+fn a_short_run_is_listed_as_done_and_leaves_after_the_window() {
+    let db = db();
+    add_run(&db, "r1");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE subagent_runs SET exec_status = 'completed', settled_at = ?1",
+            [Utc::now().timestamp()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let tool = tool(&db);
+    let reply = tool.reply(&json!({}), Utc::now()).unwrap();
+    assert_eq!(ids(&reply), [("r1", "done")]);
+    assert!(reply["helpers"][0].get("title").is_none());
+    let later = Utc::now() + chrono::Duration::seconds(ENDED_WINDOW_SECS + 5);
+    assert_eq!(tool.reply(&json!({}), later).unwrap()["helpers"], json!([]));
+}
+
+#[test]
+fn only_sessions_hq_started_and_their_descendants_are_listed() {
+    let db = db();
+    add_session(&db, "mine", sessions::ORIGIN_ASK, None, "working");
+    add_session(&db, "child", sessions::ORIGIN_MCP, Some("mine"), "blocked");
+    add_session(&db, "theirs", sessions::ORIGIN_MCP, None, "working");
+    let reply = tool(&db).reply(&json!({}), Utc::now()).unwrap();
+    assert_eq!(ids(&reply), [("mine", "working"), ("child", "blocked")]);
+    assert_eq!(reply["helpers"][1]["parent_id"], "mine");
+}
+
+#[test]
+fn a_long_list_is_cut_and_counted_and_titles_stay_short() {
+    let db = db();
+    for n in 0..MAX_HELPERS + 3 {
+        add_run(&db, &format!("r{n}"));
+    }
+    let reply = tool(&db)
+        .reply(&json!({"title": true}), Utc::now())
+        .unwrap();
+    assert_eq!(reply["helpers"].as_array().unwrap().len(), MAX_HELPERS);
+    assert_eq!(reply["helpers_omitted"], 3);
+    let title = reply["helpers"][0]["title"].as_str().unwrap();
+    assert_eq!(title.chars().count(), MAX_TITLE_CHARS);
+}
+
+#[test]
+fn a_bad_since_is_refused() {
+    let reply = tool(&db()).reply(&json!({"since": "yesterday"}), Utc::now());
+    assert!(reply.is_err());
+}

@@ -343,6 +343,8 @@ pub async fn run_native_hq(
     hooks: NativeHqHooks,
 ) -> Result<NativeHqResult> {
     let mut hooks = hooks;
+    // Counts HQ as busy until this returns, or until a detached prompt finishes.
+    let presence = hq_core::presence::Turns::global().begin();
     let builder = native_builder(
         config,
         prompt,
@@ -394,6 +396,7 @@ pub async fn run_native_hq(
     if let Some(cb) = hooks.on_steer {
         cb(session.steer_handle());
     }
+    session.on_event(presence.observer());
     if let Some(sink) = hooks.on_event {
         session.on_event(sink);
     }
@@ -414,6 +417,7 @@ pub async fn run_native_hq(
             let sink = on_detached.expect("checked by match guard");
             let prompt_owned = prompt.to_string();
             let mut fut = Box::pin(async move {
+                let _presence = presence;
                 session
                     .prompt_stream_with_images(&prompt_owned, image_parts)
                     .await

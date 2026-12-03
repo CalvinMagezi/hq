@@ -1071,6 +1071,36 @@ pub fn tree_members(conn: &Connection, root: &str) -> Result<Vec<HarnessSessionR
     Ok(rows)
 }
 
+/// A session HQ started or one started under such a session, running or changed in the window,
+/// with when its newest turn finished if that was in the window too.
+pub fn list_started_by_hq(
+    conn: &Connection,
+    window_secs: i64,
+) -> Result<Vec<(HarnessSessionRow, Option<String>)>> {
+    let window = format!("-{window_secs} seconds");
+    let mut stmt = conn.prepare(&format!(
+        "WITH RECURSIVE ours(id) AS (
+           SELECT id FROM harness_sessions WHERE origin IN (?2, ?3, ?4)
+           UNION SELECT h.id FROM harness_sessions h JOIN ours ON h.parent_session_id = ours.id
+         )
+         SELECT {COLS}, (SELECT MAX(e.created_at) FROM harness_session_events e
+                         WHERE e.session_id = harness_sessions.id AND e.kind = 'finished'
+                           AND e.created_at >= datetime('now', ?1))
+         FROM harness_sessions
+         WHERE id IN (SELECT id FROM ours)
+           AND (status = 'running' OR updated_at >= datetime('now', ?1))
+         ORDER BY created_at DESC LIMIT 200"
+    ))?;
+    let finished_column = COLS.split(',').count();
+    let rows = stmt
+        .query_map(
+            params![window, ORIGIN_USER, ORIGIN_ASK, ORIGIN_STACK],
+            |r| Ok((row_to_session(r)?, r.get(finished_column)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Event kinds an observer can be told about.
 pub const OBSERVABLE_KINDS: &[&str] = &["finished", "blocked", "exited"];
 
