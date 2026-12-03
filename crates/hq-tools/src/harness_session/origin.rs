@@ -387,6 +387,53 @@ pub struct GoalText<'a> {
     pub done_criteria: Option<&'a str>,
 }
 
+/// The definition of done a task-linked session gets when nobody wrote one: observable
+/// without judging the work's quality, so the gate passes and HQ can steer. The driver still
+/// never completes a task; the owner (or HQ's own task checks) does.
+pub const DEFAULT_DONE: &str = "The work the task describes is finished, the repository's own checks for it pass, and the helper's last message says what changed and what it did not verify.";
+
+/// The longest launch prompt text kept as the goal of a session that has no task.
+const PROMPT_GOAL_CHARS: usize = 400;
+
+/// What a task-linked session counts as done: the task's `Acceptance criteria:` block when it
+/// has one, otherwise `DEFAULT_DONE`.
+pub(super) fn task_done(c: &rusqlite::Connection, task_id: &str) -> Option<String> {
+    let task = hq_db::tasks::get_task(c, task_id).ok().flatten()?;
+    Some(super::handoff::acceptance_of(&task.description).unwrap_or_else(|| DEFAULT_DONE.into()))
+}
+
+/// The owner's or the model's own first message as the goal of a session with no task and no
+/// stated goal, cut to a sentence or two. The gate still rejects one that says too little.
+pub(super) fn prompt_goal(prompt: Option<&str>) -> Option<String> {
+    let flat = prompt?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return None;
+    }
+    Some(flat.chars().take(PROMPT_GOAL_CHARS).collect())
+}
+
+/// The goal and definition of done a new session gets: what was typed, else the task's (title and
+/// description, acceptance criteria or `DEFAULT_DONE`), else for a session with no task the
+/// first message as the goal. A session with a task and no stated goal never takes its prompt.
+pub(super) fn goal_for(
+    c: &rusqlite::Connection,
+    task_id: Option<&str>,
+    prompt: Option<&str>,
+    given: GoalText<'_>,
+) -> (Option<String>, Option<String>) {
+    let own = |t: Option<&str>| {
+        t.map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let goal = own(given.goal).or_else(|| match task_id {
+        Some(id) => task_goal(c, id),
+        None => prompt_goal(prompt),
+    });
+    let done = own(given.done_criteria).or_else(|| task_id.and_then(|id| task_done(c, id)));
+    (goal, done)
+}
+
 /// A task's title and description as a session goal, so a tracked session has
 /// one without being told; the definition of done still has to be stated.
 pub(super) fn task_goal(c: &rusqlite::Connection, task_id: &str) -> Option<String> {

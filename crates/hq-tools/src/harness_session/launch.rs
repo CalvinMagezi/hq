@@ -984,13 +984,19 @@ pub(crate) async fn spawn_on(
         Some(task) => Some(db.with_conn(|c| mission::resolve_task(c, task))?),
         None => None,
     };
-    let task_goal = match (&mission_id, req.goal.goal) {
-        (Some(id), None) => db.with_conn(|c| Ok(task_goal(c, id)))?,
-        _ => None,
-    };
+    // What the session is for and when it is done, so HQ can drive it without anyone filling
+    // in a form. Typed text always wins; see `origin::goal_for`.
+    let (goal_text, done_text) = db.with_conn(|c| {
+        Ok(super::origin::goal_for(
+            c,
+            mission_id.as_deref(),
+            req.prompt,
+            req.goal,
+        ))
+    })?;
     let goal = GoalText {
-        goal: req.goal.goal.or(task_goal.as_deref()),
-        ..req.goal
+        goal: goal_text.as_deref(),
+        done_criteria: done_text.as_deref(),
     };
     let session_id = new_session_id(&harness.name);
     let folder = req.cwd.to_string_lossy().to_string();

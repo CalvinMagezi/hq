@@ -674,7 +674,13 @@ phone the same panel shows under the chat header with 44px controls, and the but
 the sessions waiting on an answer.
 
 A session no chat watched starts with Drive on (`agent_host.drive_new_watches`, default true)
-when it passes the goal gate below; without a usable goal it starts observation-only. Spawn, link and watch take `drive=false` to start with updates only, and on a session the
+when it passes the goal gate below. A session on a task takes the task as its goal and its
+`Acceptance criteria:` block, or a standard definition of done (`origin::DEFAULT_DONE`), when none was
+stated, and a session with no task takes its first message as the goal, so the gate passes without a
+form; a goal or definition of done that was typed and is vague still fails it, and the session starts
+observation-only. A helper the owner starts on the Helpers page is watched by the main chat (pass
+`drive: false` to `POST /api/harness-sessions` to opt out), and `POST .../adopt` with no chat named
+uses the main chat and follows the same default. Spawn, link and watch take `drive=false` to start with updates only, and on a session the
 chat already drives it stops driving. Every other case starts or stays off, so a tool can
 never turn Drive back on once the user switched it off:
 
@@ -704,14 +710,16 @@ A watched session sends nothing to Telegram, Discord or the value bus. The super
 each finished turn, block and exit into a durable wake on the row (`pm_wake`), and the web
 server's session driver (`crates/hq-web/src/session_driver.rs`) answers it in the chat:
 
-- **Watching only.** A short update names the session, what happened and where its task
-  stands. It never quotes the screen.
+- **Watching only.** A short update names the session, what happened, where its task stands and
+  why Drive is off. It never quotes the screen. A need starts with `Needs you:`; news does not. A
+  second finished turn is not announced again until something else has been said about the session.
 - **Driving.** HQ runs a turn in the chat as the session's project manager: it reads the
   session, then sends the next instruction, approves a permission prompt, resumes an exited
   session, or leaves a working one alone, all toward the linked task's goal. It asks you in
   the chat instead of acting when the step is outside the task, destructive, touches
   credentials, deploys to production unless the task says so, or spends money. It never
-  marks the task complete. A driven session also gets a check-in every
+  marks the task complete. Its reply is one line: `Sent to <session>: ... Continuing.` or
+  `Needs you: <the one specific question>.` A driven session also gets a check-in every
   `agent_host.driver_checkin_minutes` (default 30) while it runs and its host answers, to catch
   an agent that is stuck. After 48 driver turns in a day a session drops back to updates.
   A chat that is archived or deleted lets go of its sessions, whose events return to the
