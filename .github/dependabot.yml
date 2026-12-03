@@ -1,0 +1,17 @@
+# Keeps the commit-pinned actions in .github/workflows current. A pin never moves on its own, so
+# without this a fixed action stays on its old, vulnerable commit until someone notices.
+# One grouped pull request a month, read-only like any other PR (no secrets). Cargo, bun and
+# Gradle are left out on purpose: cargo audit and cargo deny already gate Rust, and
+# security alerts open their own pull requests.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
