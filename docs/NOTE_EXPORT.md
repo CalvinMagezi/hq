@@ -68,6 +68,12 @@ string and CSV gets a leading apostrophe.
   the vault (next to the note, from the vault root, or by file name).
 - `> [!tip] Title` callouts become coloured boxes in PDF, PNG, SVG and HTML, and
   panels in Jira markup. Colours follow the callout type.
+- A fenced `chart` block (the JSON of `docs/CHART_BLOCKS.md`) is drawn as a picture in PDF, PNG,
+  SVG and HTML when it is a bar, line, pie or donut chart within the limits (50 labels and 6
+  series for bars and lines, 12 slices for a pie, no negative slice). Every other writer, and an
+  area, stacked or scatter chart or one past those limits, gets a table of the same numbers. A
+  block whose JSON is not a valid chart stays a code block. Dashboard snapshots
+  (`office_export`, `suite.dashboard_refresh`) write their plots this way.
 - Code blocks are left as written. In PDF, PNG and SVG, lines longer than about
   90 characters are wrapped with a hanging indent, because a page cannot scroll.
 

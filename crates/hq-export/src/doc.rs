@@ -4,6 +4,7 @@
 //! then walk the same tree, so a fix to how a table or a callout is understood
 //! lands in every format at once.
 
+use crate::chart::Chart;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 /// A parsed note: a title plus a list of blocks.
@@ -40,6 +41,9 @@ pub enum Block {
     /// A chart or drawing written as inline SVG, already sanitised by
     /// [`crate::svg::extract_svgs`]. Only the HTML and Markdown writers draw it.
     Svg(String),
+    /// A fenced `chart` block (`docs/CHART_BLOCKS.md`). PDF, PNG, SVG and HTML draw the kinds
+    /// [`Chart::drawable`] accepts; every other writer, and every other kind, shows its table.
+    Chart(Chart),
     Rule,
 }
 
@@ -126,6 +130,9 @@ impl Document {
                 match block {
                     Block::Heading { content, .. } => *heading = Some(plain_text(content)),
                     Block::Table(t) => out.push((heading.clone(), t)),
+                    Block::Chart(c) => {
+                        out.push((c.title.clone().or_else(|| heading.clone()), c.table()))
+                    }
                     Block::Quote(b) | Block::Callout { body: b, .. } => walk(b, heading, out),
                     Block::List { items, .. } => {
                         for item in items {
@@ -454,13 +461,21 @@ fn finish(stack: &mut Vec<Frame>, end: TagEnd) {
                 items.push(ListItem { checked, blocks });
             }
         }
-        Frame::Code { lang, text } => push_block(
-            stack,
-            Block::Code {
-                lang,
-                text: text.trim_end_matches('\n').to_owned(),
-            },
-        ),
+        Frame::Code { lang, text } => {
+            let chart = (lang.as_deref() == Some("chart"))
+                .then(|| Chart::parse(&text))
+                .flatten();
+            push_block(
+                stack,
+                match chart {
+                    Some(c) => Block::Chart(c),
+                    None => Block::Code {
+                        lang,
+                        text: text.trim_end_matches('\n').to_owned(),
+                    },
+                },
+            )
+        }
         Frame::Table {
             aligns,
             header,

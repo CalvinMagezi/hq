@@ -3876,6 +3876,7 @@ dependencies = [
  "hq-backup",
  "hq-books",
  "hq-convert",
+ "hq-export",
  "hq-finance",
  "hq-suite-calc",
  "hq-suite-docs",

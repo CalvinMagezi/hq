@@ -272,6 +272,11 @@ impl Writer {
                 }
             }
             Block::Svg(_) => {}
+            Block::Chart(c) => {
+                for b in c.as_blocks() {
+                    self.block(&b, ctx, out);
+                }
+            }
             Block::Rule => out.push(Child::p(
                 d::Paragraph::new().align(d::AlignmentType::Center).add_run(
                     d::Run::new()
