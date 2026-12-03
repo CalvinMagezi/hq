@@ -49,11 +49,21 @@ impl HqTool for HostListTool {
     }
 }
 
+/// Marks a host row whose running code is older than the installed `hq`.
+pub fn add_stale(row: &mut Value, stale: Option<bool>) {
+    if stale == Some(true) {
+        row["binary_stale"] = json!(true);
+        row["restart_note"] = json!(super::backend::STALE_HOST_NOTE);
+    }
+}
+
 fn host_status(h: &dyn HostBackend) -> Value {
     match h.version() {
         Ok(version) => {
             let lockdown = h.lockdown_status().unwrap_or(Value::Null);
-            json!({ "host": h.name(), "reachable": true, "host_version": version, "lockdown": lockdown })
+            let mut row = json!({ "host": h.name(), "reachable": true, "host_version": version, "lockdown": lockdown });
+            add_stale(&mut row, h.binary_stale());
+            row
         }
         Err(e) => json!({ "host": h.name(), "reachable": false, "error": e.to_string() }),
     }

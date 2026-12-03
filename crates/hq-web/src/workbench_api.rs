@@ -95,7 +95,9 @@ fn host_row(h: &Host) -> Value {
     match (h.version(), workspace) {
         (Ok(version), Ok(workspace)) => {
             let lockdown = h.lockdown_status().unwrap_or(Value::Null);
-            json!({ "host": h.name(), "reachable": true, "host_version": version, "workspace": workspace, "lockdown": lockdown, "agents": installed_agents(h) })
+            let mut row = json!({ "host": h.name(), "reachable": true, "host_version": version, "workspace": workspace, "lockdown": lockdown, "agents": installed_agents(h) });
+            hq_tools::agent_host::tools::add_stale(&mut row, h.binary_stale());
+            row
         }
         (Ok(version), Err(e)) => {
             let lockdown = h.lockdown_status().unwrap_or(Value::Null);

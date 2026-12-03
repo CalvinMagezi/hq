@@ -115,6 +115,21 @@ pub fn refusal(dialog: &PendingDialog, choice: &Choice, who: Answerer) -> Option
             option.label
         ));
     }
+    // Saying yes to "Trust this folder?" saves the trust for good, and HQ never says it for the
+    // owner: a model, a policy or another agent may decline it, or leave it for the owner's tap.
+    if dialog.kind == "trust"
+        && !matches!(who, Answerer::Owner)
+        && super::policy::yes_option(dialog) == Some(*id)
+    {
+        return Some(format!(
+            "option {id} ({}) saves trust for this folder for good, so only the owner may pick it (the Trust button on the inbox card, the web Sessions panel or their phone). {} may decline it or leave it for the owner.",
+            option.label,
+            match who {
+                Answerer::Automated(by) => by,
+                _ => POLICY_LABEL,
+            }
+        ));
+    }
     match who {
         Answerer::Policy if option.remember => Some(format!(
             "option {id} ({}) lets the agent do more from now on without asking, so only the owner may pick it. {POLICY_LABEL} may pick a one-time answer or decline.",
@@ -291,6 +306,39 @@ mod tests {
             text: None,
             cwd: None,
         }
+    }
+
+    #[test]
+    fn only_the_owner_may_trust_a_folder() {
+        let mut d = dialog();
+        d.kind = "trust".into();
+        d.command = Some("/work/app".into());
+        d.options = ["Trust and continue", "Quit"]
+            .iter()
+            .enumerate()
+            .map(|(i, l)| PendingOption {
+                id: i as u32 + 1,
+                label: (*l).into(),
+                remember: false,
+                typed: false,
+                selected: i == 0,
+            })
+            .collect();
+        let yes = Choice::Option(1);
+        for who in [
+            Answerer::Automated("a Drive turn"),
+            Answerer::Automated("an agent session"),
+            Answerer::Policy,
+        ] {
+            let why = refusal(&d, &yes, who).unwrap();
+            assert!(why.contains("only the owner"), "{why}");
+            assert!(
+                refusal(&d, &Choice::Option(2), who).is_none(),
+                "quit is fine"
+            );
+            assert!(refusal(&d, &Choice::Decline(None), who).is_none());
+        }
+        assert!(refusal(&d, &yes, Answerer::Owner).is_none());
     }
 
     #[test]

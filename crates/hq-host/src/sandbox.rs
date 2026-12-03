@@ -527,7 +527,7 @@ fn claude_config(env: &[(String, String)]) -> Option<ClaudeConfig> {
     })
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())

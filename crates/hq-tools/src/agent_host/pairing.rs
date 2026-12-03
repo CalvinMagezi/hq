@@ -302,7 +302,10 @@ pub fn check_host(name: &str) -> serde_json::Value {
     };
     match host.version() {
         Ok(version) => {
-            serde_json::json!({ "host": name, "reachable": true, "host_version": version })
+            let mut row =
+                serde_json::json!({ "host": name, "reachable": true, "host_version": version });
+            super::tools::add_stale(&mut row, host.binary_stale());
+            row
         }
         Err(e) => serde_json::json!({
             "host": name,

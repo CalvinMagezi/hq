@@ -59,6 +59,10 @@ impl DialogAlert {
 /// hooks review) is left to the owner on the agent's own page.
 const APPROVING: &[&str] = &["yes", "allow", "approve", "accept"];
 
+/// What a trust dialog's yes may start with besides [`APPROVING`]: Codex words it "Trust and
+/// continue", with no "yes" in it. A button still only answers once the owner taps it.
+const TRUSTING: &[&str] = &["trust"];
+
 /// The one option a notification button may pick: it answers once (it is not a "remember"
 /// option), it opens no text field, and it reads as a yes. `None` when there is no such option,
 /// or the agent is asking a question rather than for permission.
@@ -71,7 +75,8 @@ pub fn approve_option(kind: &str, options: &[DialogOption]) -> Option<u32> {
         .filter(|o| !o.remember && !o.typed)
         .find(|o| {
             let label = o.label.trim().to_lowercase();
-            APPROVING.iter().any(|w| {
+            let extra: &[&str] = if kind == "trust" { TRUSTING } else { &[] };
+            APPROVING.iter().chain(extra).any(|w| {
                 label
                     .strip_prefix(w)
                     .is_some_and(|rest| rest.is_empty() || !rest.starts_with(char::is_alphanumeric))
@@ -304,6 +309,14 @@ mod tests {
             option(2, "Yes, I trust this folder", false, false),
         ];
         assert_eq!(approve_option("trust", &trust), Some(2));
+        // Codex's folder dialog says "Trust and continue", and "Quit" is not a yes.
+        let codex = [
+            option(1, "Trust and continue", false, false),
+            option(2, "Quit", false, false),
+        ];
+        assert_eq!(approve_option("trust", &codex), Some(1));
+        // Only a trust dialog reads "trust ..." as a yes.
+        assert_eq!(approve_option("command", &codex), None);
         // Codex's hooks review has no yes; trusting all is a remember option.
         let hooks = [
             option(1, "Review hooks", false, false),

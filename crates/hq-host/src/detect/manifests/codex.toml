@@ -15,9 +15,9 @@ updated_at = "2026-10-29T00:00:00Z"
 [dialogs.trust]
 kind = "trust"
 top = '^> You are in |Folder access'
-footer = '(?i)press enter to continue'
+footer = '(?i)press enter to continue|\benter continue\b'
 question = '(?i)\btrust\b.*\?'
-command_line = '^> You are in (.+)$'
+command_line = '^(?:> You are in |\s+)(/\S.*)$'
 option = '^(?:›|\s)\s*(?P<num>\d+)\.\s+(?P<label>\S.*)$'
 selected = '^›'
 answer = "arrows"

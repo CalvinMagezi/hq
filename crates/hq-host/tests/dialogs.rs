@@ -217,6 +217,25 @@ fn codex_trust_directory() {
 }
 
 #[test]
+fn codex_trust_folder_in_a_worktree() {
+    // Codex 0.17x: "Folder access", the folder on its own line, "enter continue · esc quit".
+    let d = read("codex", "blocked--trust-folder");
+    assert_eq!(d.kind, DialogKind::Trust);
+    assert_eq!(
+        d.command.as_deref(),
+        Some("/home/dev/worktrees/app/hs-codex-1"),
+        "the folder asked about, not the repository root named in the note"
+    );
+    assert_eq!(
+        options(&d),
+        [
+            (1, "Trust and continue", true, false, false),
+            (2, "Quit", false, false, false),
+        ]
+    );
+}
+
+#[test]
 fn codex_command_approval() {
     // Its window title says "Action Required", a blocked rule with no dialog; the dialog still reads.
     let d = read("codex", "blocked--command-approval");
