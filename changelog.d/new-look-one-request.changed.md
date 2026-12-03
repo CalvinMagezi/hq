@@ -1,0 +1,1 @@
+**One request shows one Allow once.** While the side pane shows Needs you, the chat keeps only a short line for each request, so the same request never has two buttons. The approval card now quotes the message HQ will send, first two lines, with the exact request one tap away under "Show the exact request".

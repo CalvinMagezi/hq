@@ -1,0 +1,1 @@
+**Access shows what HQ may do without asking in one place.** Three tiles show how many requests were allowed for you, asked you and refused in the last 7 days, from the numbers the page already loaded. Sites HQ reads without asking moved here from Safety.

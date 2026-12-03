@@ -195,8 +195,20 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 @container app (max-width:359px){.hq-need-words{display:none}}
 .hq-stub{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:8px 12px;border-radius:var(--radius-md);background:var(--surface-100);text-align:left;color:var(--ink)}
 .hq-stub:hover{background:var(--surface-200)}
-.hq-stub-state{flex:none;font:700 12px/16px var(--font-sans);color:var(--ink-muted)}
-.hq-stub-title{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-stub-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column}
+.hq-stub-main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hq-pane-tasks{display:flex;flex-direction:column}
 .hq-msg-sheet{display:flex;flex-direction:column;margin:0 -16px}
 .hq-msg-sheet .a-row{min-height:52px}
+.hq-away{display:flex;flex-direction:column;margin:8px 16px 0;padding:4px 12px;border-radius:var(--radius-md);background:var(--surface-100)}
+.hq-away-head{display:flex;align-items:baseline;gap:8px;min-height:36px}
+.hq-away-gap{flex:1 1 auto}
+.hq-away-rows{margin:0;padding:0;list-style:none}
+.hq-away-row{display:flex;align-items:center;gap:12px;min-height:44px}
+.hq-away-title{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-away-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;border-top:1px solid var(--hairline)}
+/* The made card on a phone is one tap target; Peek's footer has Open in Vault. */
+@container app (max-width:767px){.hq-made-row .a-chip{display:none}}
+.hq-made-open{text-align:left;background:none;border:0;padding:0;color:inherit;font:inherit;cursor:pointer}
+.hq-made-chev{display:none}
+@container app (max-width:767px){.hq-made-chev{display:block}}

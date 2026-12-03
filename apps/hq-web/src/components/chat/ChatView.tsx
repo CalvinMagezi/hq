@@ -37,6 +37,8 @@ import { WorkPane } from './WorkPane'
 import { WhatHqUsed } from './WhatHqUsed'
 import { ShelfSheet } from './ShelfSheet'
 import { NeedsYouPill } from './NeedsYouPill'
+import { AwayCard } from './AwayCard'
+import { awayView, readLeftAt, writeLeftAt } from '~/lib/awayCard'
 import { nextStarToast, rememberStarToast } from '~/lib/starToast'
 import { useWorkPane, usePane } from '~/store/workPaneStore'
 import { type MadeNote } from '~/lib/replySources'
@@ -108,6 +110,23 @@ export function ChatView({ active, threadId }: Props) {
   const modelName = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data
   // The reply whose "What HQ used" sheet is open.
   const [usedFor, setUsedFor] = useState<ThreadMessage | null>(null)
+  // "While you were away": read once as the chat opens, then kept current as the person leaves again.
+  const [away, setAway] = useState(() => ({ leftAt: readLeftAt(), now: Date.now(), cleared: false }))
+  const updates = useHQStore((s) => s.notifications)
+  useEffect(() => {
+    const mark = () => writeLeftAt(Date.now())
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') mark()
+    }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', mark)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', mark)
+      mark()
+    }
+  }, [])
+  const awayCard = away.cleared ? null : awayView(updates, away.leftAt, away.now)
   // The Shelf, opened from the toast that follows a star.
   const [shelfOpen, setShelfOpen] = useState(false)
   const [followSignal, setFollowSignal] = useState(0)
@@ -596,6 +615,16 @@ export function ChatView({ active, threadId }: Props) {
         <p className="a-body-sm a-muted" role="status" data-testid="chat-private-note">
           {t('chat_private_note')}
         </p>
+      )}
+      {awayCard && (
+        <AwayCard
+          view={awayCard}
+          onSeeAll={() => activeThreadId && panes().showTab(activeThreadId, 'activity')}
+          onClear={() => {
+            writeLeftAt(Date.now())
+            setAway((a) => ({ ...a, cleared: true }))
+          }}
+        />
       )}
       <DrivingStrip sessions={watched.sessions} onOpen={() => activeThreadId && panes().showTab(activeThreadId, 'helpers')} />
 

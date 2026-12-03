@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
@@ -133,8 +134,12 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             aria-label={t('chat_stub_open', { title: item.title })}
             onClick={() => threadId && useWorkPane.getState().showTab(threadId, 'needs')}
           >
-            <span className="hq-stub-state">{t('chat_stub_waiting')}</span>
-            <span className="hq-stub-title">{item.title}</span>
+            <span className="a-dot warn" aria-hidden="true" />
+            <span className="hq-stub-main">
+              <b>{item.title}</b>
+              <span className="a-body-sm a-muted">{t('chat_stub_waiting')}</span>
+            </span>
+            <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
           </button>
         ))}
         {pending.length === 0 && waiting && answered === 0 && (

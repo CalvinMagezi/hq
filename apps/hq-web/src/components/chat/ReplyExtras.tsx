@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { FileText, Globe, File as FileIcon, FileImage, FileSpreadsheet, Presentation } from 'lucide-react'
+import { ChevronRight, FileText, Globe, File as FileIcon, FileImage, FileSpreadsheet, Presentation } from 'lucide-react'
 import { downloadVaultFile, getExportFormats, getNote, makeExport } from '~/lib/vaultApi'
 import { readHqmd } from '~/lib/hqmd'
 import { isHtmlPath } from '~/lib/htmlDashboard'
@@ -26,10 +26,11 @@ export function MadeCard({ note, onOpen }: { note: MadeNote; onOpen: (note: Made
     <div className="hq-made hq-made-col">
       <div className="hq-made-row">
       <FileText className="a-ic" aria-hidden="true" />
-      <span className="hq-made-main">
+      <button type="button" className="hq-made-main hq-made-open" onClick={() => onOpen(note)}>
         <b>{note.title}</b>
         <span className="a-cap a-muted">{t('chat_made_saved', { folder })}</span>
-      </span>
+      </button>
+      <ChevronRight className="a-ic sm a-muted hq-made-chev" aria-hidden="true" />
       <button type="button" className="a-chip" onClick={() => onOpen(note)}>
         {t('chat_peek')}
       </button>

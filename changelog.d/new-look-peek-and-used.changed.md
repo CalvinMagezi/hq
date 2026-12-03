@@ -1,0 +1,1 @@
+**Read what HQ made without leaving the chat.** A made note opens in a Peek over the chat with Open in Vault in its footer. "What HQ used" under a reply replaces the Context tab and the source chips: sources, steps, seconds and cost in one sheet. On a touch screen, holding a message opens a sheet of its actions, and the first three stars say that the message went to the Shelf.
