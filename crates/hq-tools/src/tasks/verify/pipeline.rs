@@ -978,6 +978,7 @@ pub async fn finish_as(
             match (moved, follow_up) {
                 (Moved::Completed, Some((task, unblocked))) => {
                     crate::tasks::notify_unblocked(vault_path, &task, &unblocked, route_tags);
+                    crate::tasks::notify_completed(vault_path, &task, &completion_how(&verdict));
                 }
                 (Moved::Escalated, Some((task, _))) => {
                     crate::tasks::notify_owner_exception(vault_path.to_path_buf(), task, findings)
@@ -1000,6 +1001,23 @@ pub async fn finish_as(
                 waiting_for,
             })
         }
+    }
+}
+
+/// A short fixed sentence on how a verified completion was evidenced, for the owner's line and
+/// the day's note. It never repeats the verdict's free text, which carries task content.
+fn completion_how(v: &t::Verdict) -> String {
+    let what = if v.artifact.starts_with("pr:") {
+        format!("Merged ({}) with required checks green.", v.artifact)
+    } else if v.artifact.starts_with("note:") {
+        format!("The note it wrote was checked ({}).", v.artifact)
+    } else {
+        "Checked against what it produced.".to_string()
+    };
+    if v.reasons.contains("No reviewer read the work") {
+        format!("{what} No reviewer read the work against the task.")
+    } else {
+        what
     }
 }
 
@@ -1151,6 +1169,11 @@ pub async fn release_due_holds(env: &Env<'_>) -> Result<Released> {
             out.changed += counts.changed;
             if let Some((task, unblocked)) = follow_up {
                 crate::tasks::notify_unblocked(vault_path, &task, &unblocked, route_tags);
+                crate::tasks::notify_completed(
+                    vault_path,
+                    &task,
+                    "Completed after its veto window closed with no veto.",
+                );
             }
         }
     }
