@@ -1,0 +1,31 @@
+# Settings for zizmor, the workflow security linter (the `workflow-lint` job in ci.yml).
+# Anything listed here was reviewed when the linter was added; a new finding fails CI.
+# Entries are `file:line`, so editing one of those files can move a line and surface its finding
+# again. Update the line number here or fix the finding. Each fix that is made deletes its entry.
+rules:
+  # Style only: `uses: ./.github/workflows/android.yml` is correct and works.
+  self-repository:
+    disable: true
+
+  # windows-lite.yml runs only after our own Release run on main finished (head_repository is
+  # checked, and nothing from the triggering run is executed).
+  dangerous-triggers:
+    ignore:
+      - windows-lite.yml:11
+
+  # `env.SRC_SHA` is a commit id taken from our own workflow_run on main, never free text.
+  template-injection:
+    ignore:
+      - windows-lite.yml:80
+
+  # `install-tools.sh` prints the directory it just created under RUNNER_TEMP; the job holds the
+  # signing key but runs no build code (the same pattern as release.yml, which zizmor accepts).
+  github-env:
+    ignore:
+      - windows-lite.yml:134
+
+  # setup-bun caches its own download of the bun binary, keyed by version. The desktop release
+  # job builds with whatever bun it gets; moving to `no-cache: true` is on the follow-up list.
+  cache-poisoning:
+    ignore:
+      - desktop-release.yml:48

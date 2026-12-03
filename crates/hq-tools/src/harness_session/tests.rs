@@ -413,7 +413,7 @@ async fn a_launch_from_a_narrowed_chat_is_strict_though_it_runs_on_its_own_task(
         ..launch(host, "hs-n2", Some("free text"))
     };
 
-    super::narrow::scoped(launch_session(&db, &harness("claude-code"), l))
+    let report = super::narrow::scoped(launch_session(&db, &harness("claude-code"), l))
         .await
         .unwrap();
 
@@ -421,6 +421,47 @@ async fn a_launch_from_a_narrowed_chat_is_strict_though_it_runs_on_its_own_task(
         db.with_conn(|c| hq_db::session_policies::is_held_strict(c, "hs-n2"))
             .unwrap()
     );
+    // The caller's own words were dropped, and it is told so rather than left to find out.
+    let note = report["prompt_withheld"].as_str().unwrap_or_default();
+    assert!(
+        note.contains("harness_session_send") && note.contains("stored text"),
+        "{report}"
+    );
+}
+
+#[tokio::test]
+async fn a_narrowed_launch_that_had_no_prompt_of_its_own_reports_nothing_withheld() {
+    let (_dir, host) = fake_host(&[
+        ("workspace create", CREATED.into(), None),
+        ("agent start", OK.into(), None),
+        ("agent get", agent_json("hs-n4", "idle"), None),
+        ("agent prompt", OK.into(), None),
+    ]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let task = db
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'FR')",
+                [],
+            )?;
+            let new = hq_db::tasks::NewTask {
+                title: "narrow",
+                created_by: "test",
+                ..Default::default()
+            };
+            Ok(hq_db::tasks::create_task(c, "tk-1", "in-1", &new)?.id)
+        })
+        .unwrap();
+    let l = Launch {
+        mission_id: Some(&task),
+        ..launch(host, "hs-n4", None)
+    };
+
+    let report = super::narrow::scoped(launch_session(&db, &harness("claude-code"), l))
+        .await
+        .unwrap();
+
+    assert!(report.get("prompt_withheld").is_none(), "{report}");
 }
 
 #[tokio::test]

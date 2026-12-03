@@ -68,6 +68,7 @@ check "$F,$F,$F,$F,$T,$F" packages/agent-hq/bin/agent-hq.js
 check "$T,$F,$F,$T,$T,$F" scripts/windows/install.ps1
 check "$T,$F,$F,$F,$F,$F" scripts/personal-data-scan.sh
 check "$F,$F,$F,$F,$F,$T" .github/workflows/android.yml
+check "$F,$F,$F,$F,$F,$T" .github/zizmor.yml .github/actionlint.yaml   # the workflow linters read these
 check "$F,$F,$F,$F,$F,$F" .github/CODEOWNERS
 check "$T,$T,$T,$T,$T,$T" .github/workflows/ci.yml                  # a CI change runs all of CI
 check "$T,$T,$T,$T,$T,$T" some/unlisted/path.txt                    # unknown path: fail open

@@ -17,7 +17,7 @@ sealed interface Connection {
     data class ServerUnreachable(val sinceMs: Long) : Connection
     data object ServerSignedOut : Connection
     data class Offline(val sinceMs: Long) : Connection
-    data class AiNotAnswering(val service: String?, val atMs: Long) : Connection
+    data class AiNotAnswering(val service: String?, val atMs: Long, val kind: String? = null) : Connection
 }
 
 /** What the phone can see, from which [decide] picks one state. */
@@ -37,6 +37,8 @@ data class ConnectionInputs(
     val offlineSinceMs: Long?,
     val aiFailingService: String?,
     val aiFailingAtMs: Long?,
+    /** The failure class HQ recorded for the newest failed call (`auth`, `quota`, `rate_limit` ...), if it says. */
+    val aiFailingKind: String? = null,
 )
 
 object ConnectionRules {
@@ -66,12 +68,36 @@ object ConnectionRules {
             i.serverUnreachableSinceMs != null -> Connection.ServerUnreachable(i.serverUnreachableSinceMs)
             i.socketDownSinceMs != null -> Connection.Reconnecting(i.socketDownSinceMs)
             i.offlineSinceMs != null && i.nowMs - i.offlineSinceMs >= OFFLINE_AFTER_MS -> Connection.Offline(i.offlineSinceMs)
-            i.aiFailingAtMs != null && i.nowMs - i.aiFailingAtMs < AI_STATE_MS -> Connection.AiNotAnswering(i.aiFailingService, i.aiFailingAtMs)
+            i.aiFailingAtMs != null && i.nowMs - i.aiFailingAtMs < AI_STATE_MS -> Connection.AiNotAnswering(i.aiFailingService, i.aiFailingAtMs, i.aiFailingKind)
             else -> Connection.Connected
         }
     }
 
     private fun seconds(nowMs: Long, fromMs: Long?): Long = if (fromMs == null) 0 else maxOf(0L, (nowMs - fromMs) / 1000)
+}
+
+/** Why the AI service is not answering, as far as HQ's own record says. Each needs a different next step. */
+enum class AiCause {
+    /** The key was turned down: it will not fix itself. */
+    Key,
+    /** The account is out of credit or over its quota: it will not fix itself. */
+    Credit,
+    /** The service is limiting requests or is overloaded: waiting is the fix. */
+    Limited,
+    /** The chosen model is not available from the service. */
+    Model,
+    /** Timeouts, network trouble, server errors and anything unnamed: try again soon. */
+    Unknown;
+
+    companion object {
+        fun of(kind: String?): AiCause = when (kind) {
+            "auth" -> Key
+            "quota" -> Credit
+            "rate_limit", "overloaded" -> Limited
+            "not_found" -> Model
+            else -> Unknown
+        }
+    }
 }
 
 /** The dot beside the words: grey when all is well, blue while it works on it, amber when it needs you. */
