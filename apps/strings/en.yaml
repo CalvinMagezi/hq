@@ -1593,7 +1593,7 @@ bk_folder_gone: "HQ cannot reach {folder}. Choose it again, or pick another fold
 bk_folder_full: "{folder} has no room for the next copy. Free some space there, or pick another folder."
 bk_folder_not_whole: "{folder} did not keep the copy whole. Pick another folder."
 bk_folder_on_phone: "{folder} is on this phone, so a copy there is lost with it. Pick a memory card or a cloud drive."
-bk_folder_failed: "HQ could not use that folder. Pick another one."
+bk_folder_failed: "HQ could not use that folder."
 bk_words_title: "Your backup words"
 bk_words_intro: "Write these seven words on paper, in this order. They open your backups on a new phone."
 bk_words_no_recovery: "Nobody can get these words back, not even the people who made HQ. Without them a backup cannot be opened."

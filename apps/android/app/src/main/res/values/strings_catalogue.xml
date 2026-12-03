@@ -1566,7 +1566,7 @@
     <string name="bk_folder_full">%1$s has no room for the next copy. Free some space there, or pick another folder.</string>
     <string name="bk_folder_not_whole">%1$s did not keep the copy whole. Pick another folder.</string>
     <string name="bk_folder_on_phone">%1$s is on this phone, so a copy there is lost with it. Pick a memory card or a cloud drive.</string>
-    <string name="bk_folder_failed">HQ could not use that folder. Pick another one.</string>
+    <string name="bk_folder_failed">HQ could not use that folder.</string>
     <string name="bk_words_title">Your backup words</string>
     <string name="bk_words_intro">Write these seven words on paper, in this order. They open your backups on a new phone.</string>
     <string name="bk_words_no_recovery">Nobody can get these words back, not even the people who made HQ. Without them a backup cannot be opened.</string>
