@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
+import example.hq.spike.data.AiCause
 import example.hq.spike.data.Connection
 import example.hq.spike.ui.shell.AttentionKind
 import example.hq.spike.ui.shell.AttentionOrInline
@@ -33,7 +34,13 @@ object ChatBanner {
         is Connection.Stopped -> R.string.chat_bar_stopped
         is Connection.Reconnecting -> R.string.chat_bar_reconnecting
         is Connection.Offline -> R.string.chat_bar_offline
-        is Connection.AiNotAnswering -> R.string.chat_bar_ai_down
+        is Connection.AiNotAnswering -> when (AiCause.of(c.kind)) {
+            AiCause.Key -> R.string.chat_bar_ai_key
+            AiCause.Credit -> R.string.chat_bar_ai_credit
+            AiCause.Limited -> R.string.chat_bar_ai_limited
+            AiCause.Model -> R.string.chat_bar_ai_model
+            AiCause.Unknown -> R.string.chat_bar_ai_down
+        }
         is Connection.ServerUnreachable -> R.string.chat_bar_server
         Connection.ServerSignedOut -> R.string.chat_bar_signed_out
     }
@@ -57,8 +64,14 @@ private fun ChatBannerRow(status: Connection, @StringRes words: Int, onStartHq: 
         Text(stringResource(words), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f))
         when (status) {
             is Connection.Stopped -> TextButton(onStartHq) { Text(stringResource(R.string.conn_start_hq), style = HqType.BodyBold, color = Mts.BrandGreen) }
-            is Connection.AiNotAnswering -> TextButton(onAiKeys) { Text(stringResource(R.string.chat_bar_ai_action), style = HqType.BodyBold, color = Mts.BrandGreen) }
+            is Connection.AiNotAnswering -> AiAction(status.kind, onAiKeys)
             else -> Unit
         }
     }
+}
+
+/** The way to Settings, unless waiting is the fix: a service that is limiting requests clears by itself. */
+@Composable
+private fun AiAction(kind: String?, onAiKeys: () -> Unit) {
+    if (AiCause.of(kind) != AiCause.Limited) TextButton(onAiKeys) { Text(stringResource(R.string.chat_bar_ai_action), style = HqType.BodyBold, color = Mts.BrandGreen) }
 }

@@ -215,7 +215,6 @@ export function SafetyPage() {
       <SafetyView s={s} tab={tab} onTab={setTab} />
       {tab === 'safety' && <AppLockSection />}
       {tab === 'safety' && <HelpersAsk />}
-      {tab === 'safety' && <TrustedSites />}
     </>
   )
 }
@@ -291,6 +290,7 @@ export function AccessSection() {
       revokingId={act.isPending ? (act.variables ?? null) : null}
       error={revokeError}
       onRevoke={(id) => act.mutate(id)}
+      sites={<TrustedSites />}
     />
   )
 }

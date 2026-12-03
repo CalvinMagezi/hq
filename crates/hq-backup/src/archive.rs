@@ -278,7 +278,7 @@ fn make_work_dir(fallback: Option<&Path>, need: u64) -> Result<Cleanup> {
 /// Bytes free for an ordinary user on the file system holding `path`, if it can be told.
 #[cfg(unix)]
 #[allow(clippy::unnecessary_cast)]
-fn free_bytes(path: &Path) -> Option<u64> {
+pub fn free_bytes(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: an all-zero statvfs is a valid value to hand to the call that fills it.
@@ -291,7 +291,7 @@ fn free_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(not(unix))]
-fn free_bytes(_path: &Path) -> Option<u64> {
+pub fn free_bytes(_path: &Path) -> Option<u64> {
     None
 }
 

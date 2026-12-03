@@ -1,0 +1,1 @@
+**The head and the bar are slimmer.** The header shows the time again, and below 768 px the bar has two places, Vault and Chat. Inbox is no longer a place of its own: a "2 need you" pill in the chat head opens what waits for you, and the Inbox page and its links still work.

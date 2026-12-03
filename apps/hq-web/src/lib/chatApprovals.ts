@@ -30,3 +30,12 @@ export function splitSaid(description: string): { said: string | null; rest: str
   const [first, ...more] = text.split('\n')
   return { said: first.trim(), rest: more.join('\n').trim() }
 }
+
+/**
+ * One live Allow once per screen. While the pane shows Needs you the thread keeps only a stub for each request; otherwise
+ * the oldest request is live in the thread and the rest wait behind it as stubs.
+ */
+export function liveAndStubs<T>(pending: T[], paneShowsNeeds: boolean): { live: T[]; stubs: T[] } {
+  const live = paneShowsNeeds ? [] : pending.slice(0, 1)
+  return { live, stubs: pending.filter((i) => !live.includes(i)) }
+}

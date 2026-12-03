@@ -138,6 +138,41 @@ A backup that stays on the machine it protects is not much of a backup. Copy `di
 another computer, a cloud drive, a USB stick. The files are encrypted, so where they go is your
 choice. HQ does not upload them.
 
+## On the phone
+
+Settings, Backup, "Turn on backups" does what the section above describes, with nothing typed by
+hand:
+
+1. HQ makes seven backup words and the key they stand for (`hq backup phrase --key-out`). The app
+   shows the words once, asks for two of them back by position, and only then writes the key to
+   `hqhome/backup.key` and the `backup:` block to `config.yaml`. Leaving before that deletes the
+   new key, so no backup is ever sealed with words nobody wrote down. The words are never stored,
+   and the screen is kept out of screenshots.
+2. The daily task makes an encrypted backup into `files/backups` and keeps the newest two there.
+   The phone keeps few on purpose: the folder below holds the history.
+3. "Choose a folder" opens the system's folder picker once. The right to write there is kept, and
+   each new backup is copied into the folder as the same encrypted file, which keeps the newest
+   seven. The copy goes in under a `.partial` name and is renamed only when the folder reports the
+   whole size, so a copy cut short by a kill, a full card or a pulled cable never has a backup's
+   name and never pushes a good one out. Only `hq-backup-<time>.hqbak` names are ever deleted.
+4. A copy runs when the folder is chosen, when Settings opens and about once an hour while the hub
+   runs. It waits while the battery is under 15% and not charging, and it is refused when the
+   folder reports less room than the file needs. A backup that `hq` called incomplete is not
+   copied in place of a good one.
+5. When nothing has reached a place off the phone for a week, the Backup card turns amber and a
+   notice says so, at most every three days. A folder on the phone's own storage does not count
+   as off the phone. If backups were turned on and no folder was ever chosen, the week counts from
+   the day they were turned on.
+
+A scheduled backup is not tried when the disk has less free space than the vault's size plus
+200 MB. The status file then says how much is short, and no older backup is deleted.
+
+To restore on a new phone: First run, "Restore from a backup", pick the copy, "Use the words".
+Nobody can recover lost words. `crates/hq-cli/tests/fixtures/config/phone-backup-on.yaml` is what
+the app writes; a Rust test makes a backup from it, copies the file the way the app does, and
+restores it with the words alone. What has not been tried is in
+`docs/techdebt/phone-backup-not-run-on-a-phone.md`.
+
 ## What is in a backup
 
 - The vault's files, except logs, HQ's own lock files (`.daemon-lock`, `bot.lock` and the like,

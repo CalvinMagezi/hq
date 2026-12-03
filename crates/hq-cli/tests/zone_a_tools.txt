@@ -2,6 +2,7 @@
 # config_manage, helper_setup, vault_export, hq_coder and the office tool ask for some arguments;
 # harness_session_send and _publish ask once the chat has read outside text.
 # sandbox_request is itself the gate: it approves under the owner's profile, asks the owner, or refuses.
+# report_blocked moves only the caller's own task, and only from in progress to blocked, which asks the owner for something.
 # Add a line only after deciding the tool needs no approval.
 agent_delegate
 agent_message_send
@@ -44,6 +45,7 @@ office_file
 remind_cancel
 remind_create
 remind_update
+report_blocked
 sandbox_request
 space_create
 space_update

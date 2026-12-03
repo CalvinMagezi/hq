@@ -20,6 +20,9 @@ use hq_core::config::{BackupConfig, HqConfig};
 use tracing::{error, info, warn};
 
 const SECS_PER_HOUR: u64 = 3600;
+/// Room left free after a backup lands. A phone that runs out of space stops working as a
+/// whole, not only its backups, so a backup that would eat into this is not tried.
+const FREE_MARGIN: u64 = 200 * 1024 * 1024;
 
 /// Clears the flag when the job ends, however it ends.
 struct Running(&'static AtomicBool);
@@ -65,6 +68,44 @@ fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
     builder.create(dir)
 }
 
+/// The size of the files under `root`, links not followed. A guess at what a backup of it needs:
+/// the archive is compressed, so it is the safe side.
+fn tree_bytes(root: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file() {
+                total = total.saturating_add(entry.metadata().map_or(0, |m| m.len()));
+            }
+        }
+    }
+    total
+}
+
+/// Refuses a backup the disk has no room for, with a message the owner can act on. `free` is
+/// `None` when the file system cannot say, and then the backup is tried.
+fn room_for(free: Option<u64>, vault_bytes: u64) -> Result<()> {
+    let need = vault_bytes.saturating_add(FREE_MARGIN);
+    match free {
+        Some(free) if free < need => bail!(
+            "not enough free space for a backup: {} MB free, about {} MB needed. Free some space; \
+             the next backup tries again and the older backups are kept",
+            free / (1024 * 1024),
+            need / (1024 * 1024)
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// One due backup, with everything it needs.
 struct Job {
     config: HqConfig,
@@ -98,6 +139,10 @@ impl Job {
     fn execute(&self) -> Result<Done> {
         let cfg = &self.config.backup;
         hq_backup::sweep_partials(&self.dir);
+        room_for(
+            hq_backup::free_bytes(&self.dir),
+            tree_bytes(&self.config.vault_path),
+        )?;
         let previous_incomplete = self.previous_incomplete();
         let secret =
             Secret::key_file(&self.key_file).context("the backup key file cannot be used")?;
@@ -277,6 +322,29 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_the_disk_has_no_room_for_is_not_tried() {
+        const MB: u64 = 1024 * 1024;
+        assert!(room_for(Some(1000 * MB), 500 * MB).is_ok());
+        assert!(room_for(None, 500 * MB).is_ok());
+        let e = room_for(Some(600 * MB), 500 * MB).unwrap_err().to_string();
+        assert!(
+            e.contains("600 MB free") && e.contains("700 MB needed"),
+            "{e}"
+        );
+        assert!(e.contains("older backups are kept"), "{e}");
+    }
+
+    #[test]
+    fn the_vault_size_counts_files_in_folders_and_not_links() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
+        std::fs::write(dir.path().join("x"), [0u8; 10]).unwrap();
+        std::fs::write(dir.path().join("a/b/y"), [0u8; 5]).unwrap();
+        assert_eq!(tree_bytes(dir.path()), 15);
+        assert_eq!(tree_bytes(&dir.path().join("missing")), 0);
+    }
+
+    #[test]
     fn enabling_it_without_a_folder_a_key_or_a_sane_schedule_is_an_error() {
         let ok = BackupConfig {
             enabled: true,
@@ -406,6 +474,91 @@ mod tests {
             "{recorded:?}"
         );
         assert!(hq_backup::list(&backups).unwrap().is_empty());
+    }
+
+    /// The phone's whole path in one test: the config the app writes (a fixture the Kotlin writer's
+    /// own test keeps equal to its output), a backup the daemon task makes from it, a copy of that
+    /// file put in another folder the way the app's mirror does, and a restore from that copy with
+    /// only the seven words, as on a new phone.
+    #[test]
+    fn what_the_phone_writes_makes_a_backup_the_words_restore_from_the_copy() {
+        const PHONE_FILES: &str = "/data/user/0/example.app/files";
+        let dir = tempfile::tempdir().unwrap();
+        let files = dir.path().join("files");
+        let fixture = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/config/phone-backup-on.yaml"
+        );
+        let text = std::fs::read_to_string(fixture)
+            .unwrap()
+            .replace(PHONE_FILES, &files.display().to_string());
+        std::fs::create_dir_all(files.join("hqhome")).unwrap();
+        std::fs::write(files.join("hqhome/config.yaml"), text).unwrap();
+        let mut config = HqConfig::load_from_path(&files.join("hqhome/config.yaml")).unwrap();
+        assert!(config.backup.enabled);
+        assert_eq!(config.backup.dir, Some(files.join("backups")));
+
+        // The vault sits where the phone keeps it, beside the key file and not inside it.
+        config.vault_path = files.join("hqhome/.vault");
+        std::fs::create_dir_all(config.vault_path.join("Notebooks")).unwrap();
+        let note = config.vault_path.join("Notebooks/plan.md");
+        std::fs::write(&note, "# Plan\n\nBuy a goat.\n").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&note)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        drop(hq_db::Database::open(&config.db_path()).unwrap());
+
+        // What `hq backup phrase --key-out` does for the app: the words, and the key file they make.
+        let words = hq_backup::generate_phrase().unwrap();
+        let key = config.backup.key_file.clone().unwrap();
+        Secret::write_phrase_key_file(&words, &key).unwrap();
+
+        prepare(&config).unwrap().unwrap().run();
+        let recorded = status::read(&files.join("backups")).expect("the outcome is recorded");
+        assert!(recorded.ok, "{recorded:?}");
+        let made = hq_backup::list(&files.join("backups")).unwrap();
+        assert_eq!(made.len(), 1);
+
+        // The mirror's part: the file goes to another folder under a partial name, then its real one.
+        let folder = dir.path().join("sd-card");
+        std::fs::create_dir_all(&folder).unwrap();
+        let name = made[0].file_name().unwrap().to_str().unwrap().to_owned();
+        std::fs::copy(&made[0], folder.join(format!("{name}.partial"))).unwrap();
+        std::fs::rename(folder.join(format!("{name}.partial")), folder.join(&name)).unwrap();
+
+        // A new phone has the copy and the words, and nothing else.
+        let secret = Secret::from_phrase(&words).unwrap();
+        let into = dir.path().join("new-phone");
+        hq_backup::restore(&hq_backup::RestoreOptions {
+            archive: &folder.join(&name),
+            into: &into,
+            secret: &secret,
+            config_out: None,
+            reindex: false,
+            max_bytes: None,
+        })
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(into.join("Notebooks/plan.md")).unwrap(),
+            "# Plan\n\nBuy a goat.\n"
+        );
+        // The key file was never in the copy.
+        assert!(!into.join("backup.key").exists());
+        let wrong = Secret::from_phrase(&hq_backup::generate_phrase().unwrap()).unwrap();
+        assert!(
+            hq_backup::restore(&hq_backup::RestoreOptions {
+                archive: &folder.join(&name),
+                into: &dir.path().join("elsewhere"),
+                secret: &wrong,
+                config_out: None,
+                reindex: false,
+                max_bytes: None,
+            })
+            .is_err()
+        );
     }
 
     #[cfg(unix)]

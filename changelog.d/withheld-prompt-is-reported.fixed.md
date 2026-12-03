@@ -1,0 +1,1 @@
+**A chat is told when its helper's prompt was dropped.** After a chat read outside text, a helper it starts gets only its task's stored text. The start report now says the prompt was not typed and how to pass the rest on (the task description, or `harness_session_send` with your approval); before, only a resume said so.

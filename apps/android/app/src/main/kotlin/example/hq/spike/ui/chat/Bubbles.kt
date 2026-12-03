@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -136,12 +137,21 @@ private fun ReplyFrame(modifier: Modifier = Modifier, border: androidx.compose.u
 }
 
 @Composable
-fun ReplyBubble(message: UiMessage, blocks: BlockActions, lifted: Boolean = false, modifier: Modifier = Modifier) = ReplyFrame(modifier, if (lifted) Mts.Line else Mts.Hairline) {
+fun ReplyBubble(message: UiMessage, blocks: BlockActions, lifted: Boolean = false, modifier: Modifier = Modifier, onUsed: ((String) -> Unit)? = null) = ReplyFrame(modifier, if (lifted) Mts.Line else Mts.Hairline) {
     if (message.text.isNotBlank()) ReplyBody(message.text, blocks)
     val cards = remember(message.tools) { StepCards.of(message.tools) }
     message.files.forEach { f -> FileCardView(f, { blocks.onOpenFile(f) }, Modifier.padding(top = 12.dp), onExport = { format -> blocks.onExportFile(f, format) }) }
     ReplyCards(cards, message.createdAt.let { if (it.isBlank()) "just now" else ChatTime.since(it) }, blocks, Modifier.padding(top = 12.dp))
     if (message.tools.isNotEmpty()) ToolLine(message.tools)
+    if (onUsed != null && !lifted) WhatUsedLink { onUsed(message.id) }
+}
+
+/** "What HQ used", under a finished reply: opens the sheet of the notes and pages it drew on. */
+@Composable
+private fun WhatUsedLink(onClick: () -> Unit) {
+    Box(Modifier.padding(top = 4.dp).minimumInteractiveComponentSize().clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.CenterStart) {
+        Text(stringResource(R.string.chat_what_used), style = HqType.ToolLine, color = Mts.BrandBlue)
+    }
 }
 
 /** The collapsed "What I did" line under a finished reply; one tap shows the steps in plain words. */

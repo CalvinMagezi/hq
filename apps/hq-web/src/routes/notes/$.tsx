@@ -26,7 +26,7 @@ import { CopyPathMenu, type CopyMenuState } from '~/components/CopyPathMenu'
 import { ExportMenu, type ExportMenuState } from '~/components/ExportMenu'
 import { usePersistedState } from '~/lib/usePersistedState'
 import { NoteTasks } from '~/components/tasks/NoteTasks'
-import { NEW_CHAT_KEY, restoreDraft } from '~/components/chat/draftStore'
+import { AskDock, focusAsk } from '~/components/notes/AskDock'
 import { FolderView, NoteBar, NoteLayout, NoteMeta, SiblingLinks, BackLink } from '~/components/vault/NoteViews'
 import { VaultMissing } from '~/components/vault/VaultMissing'
 import { countNotes, existsInTree, parentPath } from '~/components/vault/noteRows'
@@ -192,10 +192,8 @@ function VaultFileView({ filePath, content, hash }: {
         }
     }
 
-    const handleAskHq = () => {
-        restoreDraft(NEW_CHAT_KEY, `\`${filePath}\``)
-        void navigate({ to: '/chat', search: { compose: '1' } })
-    }
+    // The note answers on the page: the question goes to the chat from the field below, and the reply comes back as a card.
+    const handleAskHq = () => focusAsk()
 
     const handleConvertToTask = () => {
         setChatDraft(
@@ -361,6 +359,7 @@ ${safeHtml}
                 {isMd && !editing && <NoteTasks path={filePath} />}
                 {isMd && !editing && parent !== null && siblings.data && <SiblingLinks parent={parent} entries={siblingEntries} current={filePath} />}
             </div>
+            {isMd && !editing && !lite && <AskDock path={filePath} />}
         </Suspense>
     )
 

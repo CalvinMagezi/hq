@@ -410,6 +410,9 @@ fn initialize_result(
         (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::TASKS_ALLOWLIST => {
             result["instructions"] = hq_mcp::gateway::tasks_scope_instructions().into();
         }
+        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::SESSION_ALLOWLIST => {
+            result["instructions"] = hq_mcp::gateway::session_scope_instructions().into();
+        }
         _ => {}
     }
     result
@@ -920,6 +923,23 @@ mod tests {
             let denied = rpc(&app, Some(&token), call_with(tool, json!({}))).await;
             assert!(denied.get("error").is_some(), "{tool}: {denied}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_session_token_connects_with_instructions_that_name_its_tools() {
+        let (app, token) = session_app();
+        let init = json!({"jsonrpc": "2.0", "id": 9, "method": "initialize",
+                          "params": {"protocolVersion": "2025-06-18"}});
+        let res = rpc(&app, Some(&token), init.clone()).await;
+        let text = res["result"]["instructions"].as_str().unwrap_or_default();
+        assert!(
+            text.contains("report_blocked") && text.contains("sandbox_request"),
+            "a helper is told how to get unstuck: {res}"
+        );
+        // The full key gets the catalog, never the helper's guide.
+        let full = rpc(&app, Some(FULL), init).await;
+        let full = full["result"]["instructions"].as_str().unwrap_or_default();
+        assert!(!full.contains("Working as an HQ helper"), "{full}");
     }
 
     #[tokio::test]

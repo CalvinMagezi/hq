@@ -184,6 +184,7 @@ internal fun title(page: SettingsPage) = when (page) {
     SettingsPage.Suggests -> stringResource(R.string.row_suggests)
     SettingsPage.Memory -> stringResource(R.string.row_memory)
     SettingsPage.Reminders -> stringResource(R.string.reminders_title)
+    SettingsPage.Access -> stringResource(R.string.grants_timeline_title)
 }
 
 /** Settings over the whole shell, with its own pages: Back goes up one page, then closes. */
@@ -229,6 +230,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions) {
                 SettingsPage.Suggests -> SuggestsPage()
                 SettingsPage.Memory -> MemoryPage()
                 SettingsPage.Reminders -> RemindersPage()
+                SettingsPage.Access -> AccessPage(ui, actions)
                 SettingsPage.Noticed -> NoticedPage(Counters.get(androidx.compose.ui.platform.LocalContext.current))
                 SettingsPage.Origins -> ReadOnlyList(ui, stringResource(R.string.settings_none_origins)) { SettingsWords.originRows(ui.snap.settings).forEach { MonoRow(it) } }
                 SettingsPage.Computers -> ComputersAndTools(ui, actions.onSectionConsumed)
@@ -285,7 +287,7 @@ internal val WIRED_SECTION_TARGETS: Set<Pair<SettingsPage, ScrollTarget>> = setO
     SettingsPage.Background to ScrollTarget.BackgroundRightNow,
     SettingsPage.Background to ScrollTarget.BackgroundKeepRunning,
     SettingsPage.Safety to ScrollTarget.SafetyAllowedAddresses,
-    SettingsPage.Safety to ScrollTarget.SafetyTrustedSites,
+    SettingsPage.Access to ScrollTarget.AccessTrustedSites,
     SettingsPage.Computers to ScrollTarget.ComputersList,
     SettingsPage.Computers to ScrollTarget.ComputersTools,
 )
@@ -567,7 +569,7 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
                         SettingsSearchResultRow(SettingsIndex.rowLabel(w, entry), i == 0) {
                             keyboard?.hide()
                             focusManager.clearFocus()
-                            if (entry.page != null) actions.onPageSection(entry.page, entry.sectionKey)
+                            if (entry.page != null) { SettingsRoutes.PARENT[entry.page]?.let(actions.onPage); actions.onPageSection(entry.page, entry.sectionKey) }
                             else actions.onPhoneRow(entry.rowKey)
                         }
                     }
@@ -654,7 +656,7 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
                 if (rows.isEmpty()) Unanswered(ui, "settings", false)
                 else Facts(rows, actions.onPage, scroller) { if (it.opens == SettingsPage.Origins) ScrollTarget.SafetyAllowedAddresses else null }
             }
-            if (ui.safetyTab == SettingsWords.SafetyTab.Safety && ui.trustedSites.isNotEmpty()) TrustedSites(ui.trustedSites, actions.onForgetSite, scroller)
+            if (ui.safetyTab == SettingsWords.SafetyTab.Safety) AccessRow { actions.onPage(SettingsPage.Access) }
             if (ui.safetyTab == SettingsWords.SafetyTab.Helpers && rows.isNotEmpty()) HelperPolicy(SettingsWords.helperPolicy(ui.snap.settings))
         }
     }
@@ -685,18 +687,6 @@ private fun HelperPolicy(current: SettingsWords.HelperPolicy?) {
     }
     if (current == null) Text(stringResource(R.string.settings_helper_policy_unknown), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
     Text(stringResource(R.string.settings_helper_policy_note), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
-}
-
-@Composable
-private fun TrustedSites(sites: List<String>, onForget: (String) -> Unit, scroller: SectionScroller? = null) {
-    Label(stringResource(R.string.sites_trusted_title), Modifier.sectionTarget(scroller, ScrollTarget.SafetyTrustedSites))
-    Text(stringResource(R.string.sites_trusted_body), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
-    sites.forEach { site ->
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(site, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
-            example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.sites_trusted_remove)) { onForget(site) }
-        }
-    }
 }
 
 // ---------------------------------------------------------------- AI service and keys

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PLACES, ROUTE_TABLE, legacyRedirect, liteRedirect, phoneLink, placeOf, startPlace, targetHref } from './routes'
+import { PLACES, ROUTE_TABLE, backToChatFrom, inNote, legacyRedirect, liteRedirect, phoneLink, placeOf, startPlace, targetHref } from './routes'
 import { placesFor, toEdition } from './edition'
 import { settingsGroups } from './settingsGroups'
 import { t } from '~/strings'
@@ -87,10 +87,10 @@ describe('Lite (spec 02)', () => {
   test('Notes, Tasks and Inbox are left alone', () => {
     for (const p of ['/notes', '/notes/a/b', '/tasks', '/inbox']) expect(liteRedirect(p)).toBeNull()
   })
-  test('the rail has Notes, Chat and Inbox, and Lite has no Chat', () => {
+  test('the rail has Notes and Chat, and Lite has the Inbox in place of Chat', () => {
     expect(placesFor('lite').map((p) => p.id)).toEqual(['notes', 'inbox'])
-    expect(placesFor('full').map((p) => p.id)).toEqual(['notes', 'chat', 'inbox'])
-    expect(placesFor('mobile').map((p) => p.id)).toEqual(['notes', 'chat', 'inbox'])
+    expect(placesFor('full').map((p) => p.id)).toEqual(['notes', 'chat'])
+    expect(placesFor('mobile').map((p) => p.id)).toEqual(['notes', 'chat'])
     expect(placesFor(null).map((p) => p.id)).toEqual(['notes', 'inbox'])
   })
   test('toEdition only trusts known names', () => {
@@ -120,4 +120,26 @@ describe('manifest (spec 01)', () => {
   test('exactly three shortcuts to current addresses', () => {
     expect(m.shortcuts.map((s: { url: string }) => s.url)).toEqual(['/chat', '/notes', '/inbox'])
   })
+})
+
+test('a note is open only on a file or a note by id, not on the home, a folder, the Trash or health', () => {
+  expect(inNote('/notes/Notebooks/Projects/Supplier%20quotes.md')).toBe(true)
+  expect(inNote('/notes/Notebooks/Report.html')).toBe(true)
+  expect(inNote('/notes/n/abc123')).toBe(true)
+  expect(inNote('/notes')).toBe(false)
+  expect(inNote('/notes/Notebooks/Projects')).toBe(false)
+  expect(inNote('/notes/trash')).toBe(false)
+  expect(inNote('/notes/health')).toBe(false)
+  expect(inNote('/chat')).toBe(false)
+})
+
+test('Chat is the back button only on the first note of a visit that began in a chat', () => {
+  const note = '/notes/Notebooks/Plan.md'
+  expect(backToChatFrom({ from: '/chat', note }, note)).toBe(true)
+  expect(backToChatFrom({ from: '/chat/abc', note }, note)).toBe(true)
+  // A note reached after browsing the Vault is not the one the chat opened.
+  expect(backToChatFrom({ from: '/chat', note }, '/notes/Notebooks/Other.md')).toBe(false)
+  expect(backToChatFrom({ from: '/tasks', note }, note)).toBe(false)
+  expect(backToChatFrom({ from: '/chatter', note }, note)).toBe(false)
+  expect(backToChatFrom({ from: '', note }, note)).toBe(false)
 })

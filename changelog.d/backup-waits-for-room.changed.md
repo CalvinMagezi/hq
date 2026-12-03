@@ -1,0 +1,1 @@
+**A scheduled backup no longer fills the disk.** When there is less free space than the vault needs plus 200 MB, the backup is not tried, the status says how much room is short, and the older backups are kept. On a phone this keeps a full phone usable.

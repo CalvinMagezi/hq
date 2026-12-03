@@ -6,6 +6,7 @@ import { Search, X } from 'lucide-react'
 import { t } from '~/strings'
 import { useHQStore } from '~/store/hqStore'
 import { useWorkPane } from '~/store/workPaneStore'
+import { useVaultNoteStore } from '~/store/vaultNoteStore'
 import { useThreadStore } from '~/store/threadStore'
 import { useSharedConnection } from '~/lib/connection'
 import { useEdition } from '~/lib/edition'
@@ -264,12 +265,8 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
           trail: folderTrail(h.notePath.split('/').slice(0, -1).join('/')),
           sub: h.snippet,
           open: () => void navigate({ to: '/notes/$', params: { _splat: h.notePath } }),
-          // Next to the chat, so the person can keep chatting and read the note at once.
-          openInPane: inChat
-            ? () => {
-                useWorkPane.getState().showNote(activeThreadId, h.notePath)
-              }
-            : undefined,
+          // A Peek over the chat, so the person can read the note and drop straight back into the thread.
+          openInPane: inChat ? () => void useVaultNoteStore.getState().openNote(h.notePath) : undefined,
           preview: { kind: t('chat_kind_note'), note: h.notePath, text: h.snippet },
         })),
       ],

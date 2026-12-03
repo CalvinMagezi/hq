@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import {
   activeResourceGrants,
   capabilityModeKey,
@@ -23,6 +24,8 @@ export interface AccessViewProps {
   error?: string | null
   onRevoke: (id: string) => void
   nowMs?: number
+  /** Sites HQ reads without asking, with their own Remove: one place for what HQ may do without asking. */
+  sites?: ReactNode
 }
 
 export function profileAllowLines(profile: SandboxGrantProfile): string[] {
@@ -34,7 +37,16 @@ export function profileAllowLines(profile: SandboxGrantProfile): string[] {
   return lines
 }
 
-/** Settings > Access: summary line, standing rules with Revoke, active session grants with Revoke, configured profiles, and history. */
+function Tile({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="hq-tile">
+      <dt className="a-cap a-muted">{label}</dt>
+      <dd className="a-h2">{value}</dd>
+    </div>
+  )
+}
+
+/** Settings > Access: three tiles, sites HQ reads without asking, standing rules with Revoke, active session grants with Revoke, configured profiles, and history. */
 export function AccessView({
   grants,
   profiles,
@@ -45,6 +57,7 @@ export function AccessView({
   error,
   onRevoke,
   nowMs = Date.now(),
+  sites,
 }: AccessViewProps) {
   const active = activeResourceGrants(grants)
   const history = historyResourceGrants(grants)
@@ -58,10 +71,21 @@ export function AccessView({
       )}
 
       {summary && (
-        <p className="a-body-sm a-muted" data-testid="access-summary">
-          {formatSandboxSummary(summary.days, summary.summary)}
-        </p>
+        <div data-testid="access-summary">
+          <dl className="hq-tiles">
+            <Tile label={t('grants_tile_allowed')} value={summary.summary.approved_by_policy} />
+            <Tile label={t('grants_tile_asked')} value={summary.summary.asked_owner} />
+            <Tile label={t('grants_tile_refused')} value={summary.summary.refused} />
+          </dl>
+          <p className="a-cap a-muted">{t('grants_tile_days')}</p>
+          {/* The same numbers as one sentence, for a screen reader and for the words people already search for. */}
+          <p className="sr-only">{formatSandboxSummary(summary.days, summary.summary)}</p>
+        </div>
       )}
+
+      <p className="a-body-sm a-muted">{t('grants_allowed_intro')}</p>
+
+      {sites}
 
       <section aria-labelledby="access-rules-head" className="flex flex-col gap-2">
         <h3 id="access-rules-head" className="a-grp">

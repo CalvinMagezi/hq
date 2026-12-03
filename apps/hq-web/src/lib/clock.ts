@@ -138,3 +138,18 @@ export function readClock(now: Date, zone: string): ClockReading {
   const day = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(now)
   return { time, abbrev, full: `${day}, ${time} ${abbrev} (${zone})` }
 }
+
+export interface ClockLine {
+  /** 24-hour "14:05". */
+  time: string
+  /** "Thu 3 Dec", the day the zone is on. */
+  day: string
+  /** "Kampala". */
+  city: string
+}
+
+/** What the header clock says: the time, the day and the city, for the zone the person chose. */
+export function clockLine(now: Date, zone: string): ClockLine {
+  const day = new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(now)
+  return { time: readClock(now, zone).time, day: day.replace(',', ''), city: zoneCity(zone) }
+}

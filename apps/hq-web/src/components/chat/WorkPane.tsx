@@ -1,57 +1,42 @@
-import { useState, type ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ExternalLink, FileText, ListChecks, MessageSquare, Maximize2, ArrowLeft, Pencil, Pin, PinOff, X } from 'lucide-react'
-import { t, tn } from '~/strings'
-import type { ToolStep } from '~/store/threadStore'
-import { formatCredits, totalCredits, type StepCredit } from '~/lib/stepCredits'
-import { sourcesOf, type MadeNote, type ReplySource } from '~/lib/replySources'
-import { deliverablesFirst, type ReplyFile } from '~/lib/replyFiles'
+import { FileText, X } from 'lucide-react'
+import { t } from '~/strings'
+import { InboxView } from '~/components/notifications/InboxView'
+import { useInbox } from '~/lib/useInbox'
+import { isHtmlPath } from '~/lib/htmlDashboard'
+import { downloadVaultFile } from '~/lib/vaultApi'
+import { fetchTasksClient, type TaskItem } from '~/lib/tasksApi'
 import { helperStatusLabel, type ChatHelperRun, type ChatHelperStatus } from '~/lib/subagentHelpers'
-import { secondsRunning } from '~/lib/liveLine'
-import { stripFrontmatter } from '~/lib/noteConflict'
-import { hasViewer, readHqmd } from '~/lib/hqmd'
-import { extractHtmlDocument, isHtmlPath } from '~/lib/htmlDashboard'
-import { downloadVaultFile, getNote, togglePinNote } from '~/lib/vaultApi'
+import { useHQStore } from '~/store/hqStore'
+import { useVaultNoteStore } from '~/store/vaultNoteStore'
+import { unreadUpdates } from '~/lib/inboxView'
+import type { InboxTab } from '~/lib/notificationsApi'
 import type { PaneState, PaneTab } from '~/lib/workPane'
-import { MarkdownViewer } from '../MarkdownViewer'
-import { NoteBody } from '../suite/NoteBody'
-import { FileCard, MadeCard, SourceIcon } from './ReplyExtras'
 
-const TABS: { id: PaneTab; label: 'chat_pane_result' | 'chat_pane_context' | 'chat_pane_helpers' }[] = [
-  { id: 'result', label: 'chat_pane_result' },
-  { id: 'context', label: 'chat_pane_context' },
+const TABS: { id: PaneTab; label: 'inbox_tab_needs' | 'chat_pane_activity' | 'chat_pane_tasks' | 'chat_pane_helpers' }[] = [
+  { id: 'needs', label: 'inbox_tab_needs' },
+  { id: 'activity', label: 'chat_pane_activity' },
+  { id: 'tasks', label: 'chat_pane_tasks' },
   { id: 'helpers', label: 'chat_pane_helpers' },
 ]
-
-const KIND_LABEL = { note: 'chat_kind_note', file: 'chat_kind_file', web: 'chat_kind_web' } as const
-// A preview in the Context tab shows the start of a note, not all of it.
-const PREVIEW_CHARS = 900
 
 interface Props {
   pane: PaneState
   onTab: (tab: PaneTab) => void
   onClose: () => void
-  /** What the reply so far has done: the Context tab reads it. */
-  steps: ToolStep[]
-  startedAt?: number
-  credits?: StepCredit[]
-  running: boolean
-  onSelectSource: (ref: string | null) => void
-  onSelectNote?: (path: string | null) => void
-  onAsk: (path: string) => void
-  onTask: (path: string) => void
-  /** Notes and files made across this chat. */
-  madeNotes?: MadeNote[]
-  madeFiles?: ReplyFile[]
   /** Sub-agent helpers asked in this chat. */
   chatHelpers?: ChatHelperRun[]
   /** The Helpers tab: the sessions this chat watches. */
   helpers: ReactNode
 }
 
-/** The pane beside a chat: what HQ made (Result), what it is leaning on (Context), and the helpers it watches. */
-export function WorkPane({ pane, onTab, onClose, steps, startedAt, credits, running, onSelectSource, onSelectNote, onAsk, onTask, madeNotes = [], madeFiles = [], chatHelpers = [], helpers }: Props) {
+/** The pane beside a chat: what needs the person, what happened, the tasks in progress, and the helpers this chat watches. */
+export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Props) {
+  const needs = useHQStore((s) => s.pendingApprovalsCount)
+  const unread = useHQStore((s) => unreadUpdates(s.unreadNotificationsCount, s.pendingApprovalsCount))
+  const count = (id: PaneTab) => (id === 'needs' ? needs : id === 'activity' ? unread : 0)
   return (
     <>
       <div className="a-pane-head hq-pane-head">
@@ -78,6 +63,7 @@ export function WorkPane({ pane, onTab, onClose, steps, startedAt, credits, runn
               }}
             >
               {t(tab.label)}
+              {count(tab.id) > 0 && <em className="a-count">{count(tab.id)}</em>}
             </button>
           ))}
         </div>
@@ -86,22 +72,12 @@ export function WorkPane({ pane, onTab, onClose, steps, startedAt, credits, runn
         </button>
       </div>
       <div id="hq-pane-panel" role="tabpanel" aria-labelledby={`hq-pane-tab-${pane.tab}`} className="hq-pane-body">
-        {pane.tab === 'result' && (
-          <ResultTab
-            path={pane.note}
-            notes={madeNotes}
-            files={madeFiles}
-            onSelectNote={onSelectNote}
-            onAsk={onAsk}
-            onTask={onTask}
-          />
-        )}
-        {pane.tab === 'context' && (
-          <ContextTab steps={steps} startedAt={startedAt} credits={credits} running={running} selected={pane.source} onSelect={onSelectSource} />
-        )}
+        {pane.tab === 'needs' && <NeedsTab />}
+        {pane.tab === 'activity' && <ActivityTab />}
+        {pane.tab === 'tasks' && <TasksTab />}
         {pane.tab === 'helpers' && (
           <>
-            {chatHelpers.length > 0 && <ChatHelpersSection helpers={chatHelpers} onOpenResult={onSelectNote} />}
+            {chatHelpers.length > 0 && <ChatHelpersSection helpers={chatHelpers} />}
             {helpers}
           </>
         )}
@@ -110,68 +86,56 @@ export function WorkPane({ pane, onTab, onClose, steps, startedAt, credits, runn
   )
 }
 
-function noteTitle(path: string): string {
-  return (path.split('/').filter(Boolean).pop() ?? path).replace(/\.md$/, '')
+/** The requests waiting for the person, each with its own answer. The thread shows a stub for each while this is open. */
+function NeedsTab() {
+  const { view } = useInbox({ tab: 'pending' })
+  return <InboxView {...view} embedded="needs" />
 }
 
-function ResultTab({
-  path,
-  notes,
-  files,
-  onSelectNote,
-  onAsk,
-  onTask,
-}: {
-  path: string | null
-  notes: MadeNote[]
-  files: ReplyFile[]
-  onSelectNote?: (path: string | null) => void
-  onAsk: (path: string) => void
-  onTask: (path: string) => void
-}) {
-  if (path) {
-    return (
-      <>
-        {onSelectNote && notes.length + files.length > 1 && (
-          <button type="button" className="a-btn quiet compact mb-2" onClick={() => onSelectNote(null)}>
-            <ArrowLeft className="a-ic xs" aria-hidden="true" />
-            {t('chat_pane_all_results')}
-          </button>
-        )}
-        <NoteResult key={path} path={path} onAsk={onAsk} onTask={onTask} />
-      </>
-    )
-  }
-  if (notes.length === 0 && files.length === 0) {
-    return (
-      <div className="hq-pane-empty">
-        <p className="a-body-b">{t('chat_pane_empty_title')}</p>
-        <p className="a-body-sm a-muted">{t('chat_pane_empty_line')}</p>
-      </div>
-    )
-  }
+/** What happened while the person was away: Updates, and Done under the same switch. */
+function ActivityTab() {
+  const [tab, setTab] = useState<InboxTab>('all')
+  const { view } = useInbox({ tab, onTab: setTab })
+  return <InboxView {...view} embedded="activity" />
+}
+
+const STATUS_ORDER: Record<string, number> = { blocked: 0, ready_for_review: 1, in_progress: 2, to_do: 3 }
+const STATUS_WORD = {
+  blocked: 'tasks_blocked',
+  ready_for_review: 'tasks_status_ready',
+  in_progress: 'tasks_status_in_progress',
+  to_do: 'tasks_status_to_do',
+} as const
+
+/** The tasks that are not done, those that need the person first. */
+export function openTasks(tasks: TaskItem[]): TaskItem[] {
+  return tasks
+    .filter((x) => x.status !== 'complete' && !x.archived_at)
+    .sort((a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9))
+}
+
+function TasksTab() {
+  const tasks = useQuery({ queryKey: ['pane-tasks'], queryFn: async () => (await fetchTasksClient()).tasks, staleTime: 30_000, retry: false })
+  const open = openTasks(tasks.data ?? [])
   return (
-    <div className="hq-ctx">
-      {files.length > 0 && (
-        <section>
-          <h3 className="a-grp">{t('chat_pane_made_files')}</h3>
-          <div className="hq-ctx-list">
-            {deliverablesFirst(files).map((f) => (
-              <FileCard key={f.path} file={f} onOpenNote={(note) => onSelectNote?.(note.path)} />
-            ))}
-          </div>
-        </section>
+    <div className="hq-pane-tasks">
+      {tasks.isPending && <p className="a-body-sm a-muted">{t('chat_pane_loading')}</p>}
+      {!tasks.isPending && open.length === 0 && (
+        <div className="hq-pane-empty">
+          <p className="a-body-sm a-muted">{t('chat_pane_no_tasks')}</p>
+        </div>
       )}
-      {notes.length > 0 && (
-        <section>
-          <h3 className="a-grp">{t('chat_pane_made_notes')}</h3>
-          <div className="hq-ctx-list">
-            {notes.map((n) => (
-              <MadeCard key={n.path} note={n} onOpen={(note) => onSelectNote?.(note.path)} />
-            ))}
-          </div>
-        </section>
-      )}
+      {open.map((task) => (
+        <Link key={task.id} to="/tasks" search={{ task: task.id }} className="a-li">
+          <span className="a-li-main">
+            <b>{task.title}</b>
+            <span>{t(STATUS_WORD[task.status as keyof typeof STATUS_WORD] ?? 'tasks_status_to_do')}</span>
+          </span>
+        </Link>
+      ))}
+      <Link to="/tasks" search={{}} className="a-btn quiet compact">
+        {t('chat_pane_tasks_all')}
+      </Link>
     </div>
   )
 }
@@ -187,12 +151,13 @@ function canOpenInPane(path: string): boolean {
   return /\.md$/i.test(path) || isHtmlPath(path)
 }
 
-function HelperResultChip({ link, onOpenResult }: { link: string; onOpenResult?: (path: string) => void }) {
+function HelperResultChip({ link }: { link: string }) {
   const fileName = link.split('/').filter(Boolean).pop() ?? link
   const label = t('chat_helper_open_result', { name: fileName })
-  if (canOpenInPane(link) && onOpenResult) {
+  // A note opens in a Peek over the chat; a page or dashboard opens in the Vault.
+  if (/\.md$/i.test(link)) {
     return (
-      <button type="button" className="a-chip" aria-label={label} onClick={() => onOpenResult(link)}>
+      <button type="button" className="a-chip" aria-label={label} onClick={(e) => useVaultNoteStore.getState().openNote(link, e.currentTarget)}>
         <FileText className="a-ic xs" aria-hidden="true" />
         {fileName}
       </button>
@@ -214,7 +179,7 @@ function HelperResultChip({ link, onOpenResult }: { link: string; onOpenResult?:
   )
 }
 
-function ChatHelpersSection({ helpers, onOpenResult }: { helpers: ChatHelperRun[]; onOpenResult?: (path: string) => void }) {
+function ChatHelpersSection({ helpers }: { helpers: ChatHelperRun[] }) {
   return (
     <div className="hq-chat-side">
       <p className="a-grp">
@@ -238,7 +203,7 @@ function ChatHelpersSection({ helpers, onOpenResult }: { helpers: ChatHelperRun[
               </div>
               {h.resultLink && (
                 <div className="a-chips">
-                  <HelperResultChip link={h.resultLink} onOpenResult={onOpenResult} />
+                  <HelperResultChip link={h.resultLink} />
                 </div>
               )}
             </li>
@@ -246,150 +211,5 @@ function ChatHelpersSection({ helpers, onOpenResult }: { helpers: ChatHelperRun[
         })}
       </ul>
     </div>
-  )
-}
-
-function NoteResult({ path, onAsk, onTask }: { path: string; onAsk: (path: string) => void; onTask: (path: string) => void }) {
-  const note = useQuery({ queryKey: ['pane-note', path], queryFn: () => getNote(path), retry: false })
-  const content = note.data?.content ?? ''
-  const pinnedNow = /^---[\s\S]*?^pinned:\s*true/m.test(content)
-  const [pinned, setPinned] = useState<boolean | null>(null)
-  const isPinned = pinned ?? pinnedNow
-  const missing = note.isError || (note.data && !note.data.isDir && content === '')
-  return (
-    <div className="hq-result">
-      <div className="hq-result-head">
-        <h3 className="a-h3">{noteTitle(path)}</h3>
-        <Link to="/notes/$" params={{ _splat: path }} className="a-ib sm" aria-label={t('chat_pane_open_vault')} title={t('chat_pane_open_vault')}>
-          <Maximize2 className="a-ic sm" aria-hidden="true" />
-        </Link>
-      </div>
-      <div className="a-chips an-bar" role="group" aria-label={t('notes_actions')}>
-        <Link to="/notes/$" params={{ _splat: path }} className="a-btn compact">
-          <Pencil className="a-ic" aria-hidden="true" />
-          {t('note_editor_edit')}
-        </Link>
-        <button type="button" className="a-chip" onClick={() => onAsk(path)}>
-          <MessageSquare className="a-ic xs" aria-hidden="true" />
-          {t('notes_ask_hq')}
-        </button>
-        <button type="button" className="a-chip" onClick={() => onTask(path)}>
-          <ListChecks className="a-ic xs" aria-hidden="true" />
-          {t('notes_make_task')}
-        </button>
-        <button
-          type="button"
-          className="a-chip"
-          aria-pressed={isPinned}
-          onClick={() => {
-            const next = !isPinned
-            setPinned(next)
-            void togglePinNote(path, next).catch(() => setPinned(!next))
-          }}
-        >
-          {isPinned ? <PinOff className="a-ic xs" aria-hidden="true" /> : <Pin className="a-ic xs" aria-hidden="true" />}
-          {isPinned ? t('pin_unpin') : t('notes_pin')}
-        </button>
-      </div>
-      {note.isPending && <p className="a-body-sm a-muted">{t('chat_pane_loading')}</p>}
-      {missing && <p role="alert" className="a-body-sm a-muted">{t('chat_pane_missing')}</p>}
-      {!missing && content !== '' && <ResultBody content={content} path={path} hash={note.data?.hash} onSaved={() => void note.refetch()} />}
-    </div>
-  )
-}
-
-/** The note as the pane shows it: a suite viewer for a sheet, slides or dashboard, else its text. */
-function ResultBody({ content, path, hash, onSaved }: { content: string; path: string; hash?: string; onSaved: () => void }) {
-  const suite = hasViewer(readHqmd(content)) || extractHtmlDocument(content, path) !== null
-  return suite ? <NoteBody content={content} activePath={path} hash={hash} onSaved={onSaved} /> : <MarkdownViewer content={stripFrontmatter(content)} bare />
-}
-
-interface ContextProps {
-  steps: ToolStep[]
-  startedAt?: number
-  credits?: StepCredit[]
-  running: boolean
-  selected: string | null
-  onSelect: (ref: string | null) => void
-}
-
-function ContextTab({ steps, startedAt, credits, running, selected, onSelect }: ContextProps) {
-  const sources = sourcesOf(steps)
-  const reading = sources.filter((s) => s.reading)
-  const used = sources.filter((s) => !s.reading && s.kind === 'note')
-  const others = sources.filter((s) => !s.reading && s.kind !== 'note')
-  const total = totalCredits(credits)
-  const chosen = sources.find((s) => s.ref === selected) ?? null
-  const row = (s: ReplySource) => (
-    <li key={s.ref}>
-      <button type="button" className="hq-ctx-row" aria-current={s.ref === selected ? 'true' : undefined} onClick={() => onSelect(s.ref === selected ? null : s.ref)}>
-        <SourceIcon kind={s.kind} />
-        <span className="hq-ctx-main">
-          <b>{s.title}</b>
-          <span className="a-cap a-muted">{t(KIND_LABEL[s.kind])}</span>
-        </span>
-      </button>
-    </li>
-  )
-  return (
-    <div className="hq-ctx">
-      {reading.length > 0 && (
-        <section>
-          <h3 className="a-grp">{t('chat_ctx_reading')}</h3>
-          <ul className="hq-ctx-list">{reading.map(row)}</ul>
-        </section>
-      )}
-      {used.length > 0 && (
-        <section>
-          <h3 className="a-grp">{t('chat_ctx_used')}</h3>
-          <ul className="hq-ctx-list">{used.map(row)}</ul>
-        </section>
-      )}
-      <section>
-        <h3 className="a-grp">{t('chat_ctx_sources')}</h3>
-        {others.length > 0 ? <ul className="hq-ctx-list">{others.map(row)}</ul> : <p className="a-body-sm a-muted hq-ctx-none">{t('chat_ctx_none')}</p>}
-      </section>
-      {chosen && <SourceDetail source={chosen} />}
-      <section>
-        <h3 className="a-grp">{t('chat_ctx_reply')}</h3>
-        <dl className="hq-ctx-facts">
-          <div>
-            <dt className="a-cap a-muted">{tn('chat_ctx_steps', steps.length)}</dt>
-          </div>
-          {running && <div><dt className="a-cap a-muted">{t('chat_ctx_seconds', { n: String(secondsRunning(startedAt, Date.now())) })}</dt></div>}
-          {total !== null && <div><dt className="a-cap a-muted">{formatCredits(total)}</dt></div>}
-        </dl>
-      </section>
-    </div>
-  )
-}
-
-function SourceDetail({ source }: { source: ReplySource }) {
-  const note = useQuery({
-    queryKey: ['pane-note', source.ref],
-    queryFn: () => getNote(source.ref),
-    enabled: source.kind === 'note',
-    retry: false,
-  })
-  const text = note.data ? stripFrontmatter(note.data.content).trim().slice(0, PREVIEW_CHARS) : ''
-  return (
-    <section className="hq-ctx-detail" aria-label={source.title}>
-      <div className="hq-ctx-detail-head">
-        <b>{source.title}</b>
-        {source.kind === 'note' && (
-          <Link to="/notes/$" params={{ _splat: source.ref }} className="a-ib sm" aria-label={t('chat_pane_open_vault')}>
-            <Maximize2 className="a-ic sm" aria-hidden="true" />
-          </Link>
-        )}
-        {source.kind === 'web' && (
-          <a href={source.ref} target="_blank" rel="noopener noreferrer" className="a-btn secondary compact">
-            <ExternalLink className="a-ic xs" aria-hidden="true" />
-            {t('chat_ctx_open_page')}
-          </a>
-        )}
-      </div>
-      {source.kind === 'file' && <p className="a-cap a-muted">{source.ref}</p>}
-      {text && <MarkdownViewer content={text} bare />}
-    </section>
   )
 }

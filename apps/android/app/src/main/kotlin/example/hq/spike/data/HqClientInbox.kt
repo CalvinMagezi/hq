@@ -34,6 +34,7 @@ suspend fun HqClient.notifications(state: String?, limit: Int = 50): HqClient.In
                     signInDevice(meta), n.optBoolean("silenced", false),
                     if (n.has("owner_only")) n.optBoolean("owner_only") else null, n.optStringOrNull("source_group"), n.optStringOrNull("expired_reason"),
                     siteApprovals(n, meta), openLabel = extra?.optStringOrNull("open_label"),
+                    read = if (n.has("read")) n.optBoolean("read") else null,
                 )
             },
             o.optInt("unread_count", 0), o.optInt("pending_approvals_count", 0),
@@ -42,6 +43,15 @@ suspend fun HqClient.notifications(state: String?, limit: Int = 50): HqClient.In
             o.optInt("expired_count", 0),
         )
     }
+
+/** Marks every update read, which is what "Mark all as read" asks. */
+suspend fun HqClient.markAllRead() { postJson("/api/notifications/read-all") }
+
+/** Marks one update read: the owner opened it. */
+suspend fun HqClient.markRead(id: String) { postJson("/api/notifications/${java.net.URLEncoder.encode(id, "UTF-8")}/read") }
+
+/** Empties the Done list. */
+suspend fun HqClient.clearDone() { postJson("/api/notifications/clear-done") }
 
 /** Records the owner's answer: approve, allow_task, allow_repo, allow_starter, reject or dismiss. */
 suspend fun HqClient.answerNotification(id: String, action: String, starter: String? = null, minutes: Long? = null, until: Long? = null) {

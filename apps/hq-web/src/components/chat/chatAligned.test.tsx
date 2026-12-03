@@ -10,6 +10,16 @@ import { WorkPane } from './WorkPane'
 
 const read = (p: string) => readFileSync(join(import.meta.dir, p), 'utf8')
 
+/** Renders a view that holds a router link, which needs a router around it. */
+async function inRouter(view: ReturnType<typeof createElement>) {
+  const router = createRouter({
+    routeTree: createRootRoute({ component: () => view }),
+    history: createMemoryHistory({ initialEntries: ['/'] }),
+  })
+  await router.load()
+  return renderToStaticMarkup(createElement(RouterProvider, { router }))
+}
+
 // web-matches-phone B1: Chat on the shared panes (AlignedChat).
 describe('Chat on the panes', () => {
   test('the one chat is the detail pane and the work pane the side pane; search is a sheet, and there is no chats list', () => {
@@ -75,31 +85,32 @@ describe('A reply reads result first', () => {
     { toolCallId: 'b', toolName: 'vault_write_note', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Daily/Steps.md' } },
   ]
   const html = (live: boolean) =>
-    renderToStaticMarkup(
+    inRouter(
       createElement(
         QueryClientProvider,
         { client: new QueryClient() },
-        createElement(ChatBubble, { live, startedAt: 1, message: { id: 'm', role: 'assistant', content: 'I wrote the steps down from Stock rules.', timestamp: 0, toolSteps: steps } }),
+        createElement(ChatBubble, { live, startedAt: 1, onOpenUsed: () => {}, message: { id: 'm', role: 'assistant', content: 'I wrote the steps down from Stock rules.', timestamp: 0, toolSteps: steps } }),
       ),
     )
 
-  test('a saved reply shows its words, then the fold, the made card and the source chips', () => {
-    const out = html(false)
+  test('a saved reply shows its words, then the fold, the made card and a What HQ used link; sources live in that sheet', async () => {
+    const out = await html(false)
     const at = (s: string) => out.indexOf(s)
     // The words render through the markdown viewer, so its box marks where they are.
     expect(at('markdown-viewer')).toBeGreaterThan(-1)
     expect(at('What I did · 3 steps')).toBeGreaterThan(at('markdown-viewer'))
     expect(at('hq-made')).toBeGreaterThan(at('What I did'))
-    expect(at('hq-sources')).toBeGreaterThan(at('hq-made'))
+    expect(at('What HQ used')).toBeGreaterThan(at('hq-made'))
     expect(out).toContain('Note · saved to Vault › Daily')
-    expect(out).toContain('Stock rules')
+    // The chips under the reply are gone: what it read is one tap away, not always on show.
+    expect(out).not.toContain('hq-sources')
     expect(out).not.toContain('Unrelated Scope')
   })
-  test('a streaming reply shows one live line above its words and none of the saved extras', () => {
-    const out = html(true)
+  test('a streaming reply shows one live line above its words and none of the saved extras', async () => {
+    const out = await html(true)
     expect(out.match(/class="hq-live"/g)).toHaveLength(1)
     expect(out.indexOf('hq-live')).toBeLessThan(out.indexOf('markdown-viewer'))
-    for (const gone of ['What I did', 'hq-made', 'hq-sources']) expect(out).not.toContain(gone)
+    for (const gone of ['What I did', 'hq-made', 'What HQ used']) expect(out).not.toContain(gone)
   })
   test('the offer is not in the bubble: it has the one slot above the box', () => {
     expect(read('ChatBubble.tsx')).not.toContain('OfferLine')
@@ -123,22 +134,15 @@ describe('the composer', () => {
   })
 })
 
-describe('WorkPane Result and Helpers tabs', () => {
-  async function renderPane(tab: 'result' | 'helpers') {
+describe('WorkPane tabs', () => {
+  async function renderPane(tab: 'needs' | 'activity' | 'tasks' | 'helpers') {
     const view = createElement(
       QueryClientProvider,
       { client: new QueryClient() },
       createElement(WorkPane, {
-        pane: { open: true, tab, note: null, source: null },
+        pane: { open: true, tab },
         onTab: () => {},
         onClose: () => {},
-        steps: [],
-        running: false,
-        onSelectSource: () => {},
-        onAsk: () => {},
-        onTask: () => {},
-        madeNotes: [{ title: 'Report.html', path: 'Notebooks/Report.html' }],
-        madeFiles: [{ path: 'Exports/2026-11/Sheet.xlsx', name: 'Sheet.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', kind: 'sheet', size: 1024 }],
         chatHelpers: [
           { id: 'h1', name: 'explorer', goal: 'Check Q3 revenue', status: 'working', background: false },
           { id: 'h2', name: 'coder', goal: 'Draft HTML summary', status: 'done', background: true },
@@ -148,19 +152,15 @@ describe('WorkPane Result and Helpers tabs', () => {
         helpers: createElement('div', null, 'watched'),
       }),
     )
-    const router = createRouter({
-      routeTree: createRootRoute({ component: () => view }),
-      history: createMemoryHistory({ initialEntries: ['/'] }),
-    })
-    await router.load()
-    return renderToStaticMarkup(createElement(RouterProvider, { router }))
+    return inRouter(view)
   }
 
-  test('Result tab lists notes and files made in the chat instead of Nothing made yet', async () => {
-    const html = await renderPane('result')
-    expect(html).not.toContain('Nothing made yet')
-    expect(html).toContain('Report.html')
-    expect(html).toContain('Sheet.xlsx')
+  test('the pane has four tabs, Needs you first, and no Result or Context tab', async () => {
+    const html = await renderPane('helpers')
+    const tabs = [...html.matchAll(/role="tab"[^>]*>([^<]*)</g)].map((m) => m[1])
+    expect(tabs).toEqual(['Needs you', 'Activity', 'Tasks', 'Helpers'])
+    expect(html).not.toContain('Result')
+    expect(html).not.toContain('Context')
   })
 
   test('Helpers tab lists this chat’s sub-agent helpers with role, goal and status', async () => {

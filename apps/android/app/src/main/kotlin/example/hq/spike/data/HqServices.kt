@@ -148,7 +148,7 @@ class HqServices private constructor(private val app: Context) {
                 serverUnreachableSinceMs = ServerHq.unreachableSince(app),
                 socketDownSinceMs = socketDown.takeIf { it > 0 && now - it >= SOCKET_GRACE_MS },
                 offlineSinceMs = network.offlineSince.value,
-                aiFailingService = aiFailure?.failingService, aiFailingAtMs = aiFailure?.failedAtMs,
+                aiFailingService = aiFailure?.failingService, aiFailingAtMs = aiFailure?.failedAtMs, aiFailingKind = aiFailure?.kind,
             ),
         )
     }

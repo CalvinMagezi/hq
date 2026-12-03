@@ -197,6 +197,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val siteApprovals: Int? = null,
         /** Set only on a Later offer's item: the item can bring the offer back (action `open`), and this is the button's word. */
         val openLabel: String? = null,
+        /** Whether the owner has seen it. Null from an HQ that does not say, which counts every update as unread. */
+        val read: Boolean? = null,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */

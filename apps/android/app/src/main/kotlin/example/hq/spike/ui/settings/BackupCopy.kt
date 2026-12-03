@@ -108,7 +108,7 @@ object BackupCopy {
     private fun onPhone(uri: Uri) = NotesCopy.onThisPhone(uri.authority, runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull())
 
     /** The bytes the provider says are free where the document is, or null when it does not say. */
-    private fun freeBytes(app: Context, uri: Uri): Long? = try {
+    internal fun freeBytes(app: Context, uri: Uri): Long? = try {
         val docId = DocumentsContract.getDocumentId(uri)
         var best: Long? = null
         var bestLen = -1
