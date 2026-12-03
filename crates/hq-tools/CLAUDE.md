@@ -86,6 +86,8 @@ Notes for working under `crates/hq-tools/`, moved out of the root `CLAUDE.md` so
   A reply in the web or phone chat may carry one offer (`chat_messages.meta.offer`, chosen on the
   device by `offers::for_turn`, answered through `POST /api/offers/answer`,
   `crates/hq-web/src/offers_api.rs`, kept in `hq_db::offers`); the model never sees it. When no rule fires and the turn worked on a task, `hq_tools::capabilities::next_step` may offer one next step by comparing the task with invented examples (`assets/next_step_examples.jsonl`) through the on-device embedder; no language model takes part. The
+  "Now" suggestions while the chat is idle (`GET /api/suggestions/now`, `crates/hq-web/src/now_api.rs`, ranker `capabilities/now.rs`, feedback `hq_db::now_suggestions` in `offer_log`, reads `hq_db::tasks::now`; `docs/plans/offers-later.md`) are quiet by default: at most two, none at night or when nothing is pending, and every rule is a test.
+  The
   `due-reminders` daemon task reminds about tasks made in chat. A new catalog tool must be registered (`crates/hq-mcp/tests/capability_catalog.rs`).
   Plan: `docs/plans/simple-hq.md`. Off with `daemon.adoption_digest: false`.
 

@@ -12,6 +12,7 @@ mod mailbox;
 mod media;
 mod send;
 mod session;
+mod supervisor;
 
 pub use send::send_message;
-pub use session::run_telegram_relay;
+pub use supervisor::{TELEGRAM_RELAY_SOURCE, run_telegram_relay};

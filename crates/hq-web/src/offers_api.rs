@@ -260,9 +260,9 @@ pub(crate) struct TypeBody {
     r#type: String,
 }
 
-/// Whether `t` names a kind of offer or a capability HQ has.
+/// Whether `t` names a kind of offer, a "Now" suggestion or a capability HQ has.
 fn known_type(t: &str) -> bool {
-    hq_db::offers::is_mapped(t) || catalog().iter().any(|c| c.id == t)
+    hq_db::offers::is_mapped(t) || crate::now_api::is_kind(t) || catalog().iter().any(|c| c.id == t)
 }
 
 async fn remember(

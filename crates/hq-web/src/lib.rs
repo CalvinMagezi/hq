@@ -42,6 +42,7 @@ mod note_trash;
 mod note_undo;
 mod notifications_api;
 mod notifications_watch;
+mod now_api;
 mod oauth;
 mod offers_api;
 mod openrouter_usage_api;

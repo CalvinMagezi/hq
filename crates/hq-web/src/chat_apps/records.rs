@@ -101,11 +101,25 @@ struct StatusFile {
     detail: Option<String>,
     #[serde(default)]
     error_message: Option<String>,
+    /// How long the file may be believed. A relay with a heartbeat sets it, so one that died
+    /// without writing again stops reading as running.
+    #[serde(default)]
+    fresh_for_secs: Option<i64>,
 }
 
 /// The relay's status file as JSON. `current` is false when it was written before this
-/// process started, so a relay that no longer runs never reads as connected.
+/// process started or has outlived its own heartbeat, so a relay that no longer runs never
+/// reads as connected.
 pub(crate) fn relay_status(vault: &Path, platform: Platform, started_at: i64) -> Value {
+    relay_status_at(vault, platform, started_at, chrono::Utc::now().timestamp())
+}
+
+pub(crate) fn relay_status_at(
+    vault: &Path,
+    platform: Platform,
+    started_at: i64,
+    now: i64,
+) -> Value {
     let Some(file) = std::fs::read_to_string(status_path(vault, platform))
         .ok()
         .and_then(|raw| serde_json::from_str::<StatusFile>(&raw).ok())
@@ -120,6 +134,8 @@ pub(crate) fn relay_status(vault: &Path, platform: Platform, started_at: i64) ->
         "last_seen": file.last_seen,
         "detail": file.detail,
         "error": file.error_message,
-        "current": seen.is_some_and(|t| t >= started_at),
+        "current": seen.is_some_and(|t| {
+            t >= started_at && file.fresh_for_secs.is_none_or(|limit| now - t <= limit)
+        }),
     })
 }

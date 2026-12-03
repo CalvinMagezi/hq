@@ -175,6 +175,8 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .merge(suite_routes())
         .route("/api/adoption", get(adoption_api::adoption_handler))
         .route("/api/offers/replay", get(adoption_api::replay_handler))
+        .route("/api/suggestions/now", get(now_api::now_handler))
+        .route("/api/suggestions/now/answer", post(now_api::answer_handler))
         .route("/api/offers/answer", post(offers_api::answer_handler))
         .route("/api/offers/never", post(offers_api::never_handler))
         .route("/api/offers/fewer", post(offers_api::fewer_handler))

@@ -55,6 +55,9 @@ pub enum Event {
     /// is not `Finished`: the task is blocked and the error line (the note) says why.
     ErrorScreen,
     Stopped,
+    /// The helper itself reported (`report_blocked`) that it cannot go on without something from
+    /// the owner, so the task is blocked and says what it needs instead of sitting in progress.
+    ReportedBlocked,
     /// The supervisor dismissed a known harmless prompt; commented once per session.
     PromptDismissed,
 }
@@ -200,8 +203,9 @@ fn record_in(
                 false => None,
             };
             // A dialog at launch is a decision only the owner can make: the task says so.
-            let waiting = (to == t::STATUS_BLOCKED && matches!(event, Event::BlockedAtLaunch))
-                .then(|| WAITING_ON_OWNER.to_string());
+            let waiting = (to == t::STATUS_BLOCKED
+                && matches!(event, Event::BlockedAtLaunch | Event::ReportedBlocked))
+            .then(|| WAITING_ON_OWNER.to_string());
             advance(conn, &task, from, to, reason, waiting, &ctx)?
         }
         _ => None,
@@ -294,6 +298,8 @@ fn target(
         }
         // Nothing ran, whatever else is working on the task: the owner has to fix the login.
         Event::ErrorScreen => Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED)),
+        // The helper said so itself, so a long-horizon task and a running sibling do not hold it.
+        Event::ReportedBlocked => Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED)),
         Event::BlockedAtLaunch if !siblings_running => {
             Some((&[t::STATUS_IN_PROGRESS], t::STATUS_BLOCKED))
         }
@@ -345,7 +351,9 @@ fn open_lease(
 /// time on the task counts work and not the wait for the next instruction.
 fn close_lease(conn: &Connection, session: &HarnessSessionRow, event: Event) -> Result<()> {
     let reason = match event {
-        Event::Finished | Event::RunEnded | Event::ErrorScreen => t::END_RELEASED,
+        Event::Finished | Event::RunEnded | Event::ErrorScreen | Event::ReportedBlocked => {
+            t::END_RELEASED
+        }
         Event::Exited | Event::RunFailed | Event::Stopped | Event::BlockedAtLaunch => {
             t::END_SESSION_ENDED
         }
@@ -412,6 +420,12 @@ fn blocked_reason(
                 .map(|line| format!("{base}; the agent's error line: \"{line}\""))
                 .filter(|r| r.chars().count() <= t::MAX_BLOCK_TEXT_CHARS);
             quoted.unwrap_or(base)
+        }
+        Event::ReportedBlocked => {
+            let base = format!("{who} reported it is blocked");
+            note.map(|n| format!("{base}. {n}"))
+                .filter(|r| r.chars().count() <= t::MAX_BLOCK_TEXT_CHARS)
+                .unwrap_or(base)
         }
         _ => format!("{who} exited and no other session is working on the task"),
     };
@@ -487,6 +501,10 @@ fn comment(session: &HarnessSessionRow, event: Event, moved: Option<&Task>) -> O
         Event::ErrorScreen => format!(
             "{who} stopped at an authentication or API error screen; its screen is in `harness_session_logs`."
         ),
+        Event::ReportedBlocked if moved.is_some() => format!(
+            "{who} reported it cannot go on, so the task is blocked and waiting on the owner. What it needs is in the blocked reason; the session is still running and picks up when its access or answer arrives."
+        ),
+        Event::ReportedBlocked => format!("{who} reported it cannot go on."),
         Event::Stopped => format!("{who} was stopped."),
         Event::PromptDismissed => format!(
             "{who} showed a known harmless prompt (the feedback survey) and HQ dismissed it with a fixed key. This is noted once per session; later dismissals are in the session's event log."
@@ -1078,6 +1096,67 @@ mod tests {
             before,
             "a steer that moves nothing is not logged"
         );
+    }
+
+    #[test]
+    fn a_helper_that_reports_it_is_blocked_blocks_its_task_and_waits_on_the_owner() {
+        let (db, task) = setup();
+        let s = session(&db, "hs-rb", Some(&task));
+        apply(&db, &s, Event::Launched);
+        assert_eq!(status(&db, &task), t::STATUS_IN_PROGRESS);
+
+        let note = "It needs access to files. The helper's own words: \"cannot read ~/work/app\"";
+        let link = db
+            .with_conn(|c| record_with_note(c, &s, Event::ReportedBlocked, Some(note)))
+            .unwrap()
+            .unwrap();
+
+        assert!(link.moved);
+        assert_eq!(status(&db, &task), t::STATUS_BLOCKED);
+        let reason = blocked_reason_of(&db, &task).unwrap();
+        assert!(
+            reason.contains("hs-rb") && reason.contains("cannot read ~/work/app"),
+            "{reason}"
+        );
+        let waiting = db
+            .with_conn(|c| Ok(t::get_task(c, &task)?.unwrap().waiting_on))
+            .unwrap();
+        assert_eq!(waiting.as_deref(), Some(WAITING_ON_OWNER));
+        let last = comments(&db, &task).pop().unwrap();
+        assert!(
+            last.contains("blocked") && last.contains("cannot read"),
+            "{last}"
+        );
+        assert!(
+            leases(&db, &task).iter().all(|l| l.ended_at.is_some()),
+            "the lease ends with the report"
+        );
+
+        // Access arrives and the session is resumed: the task is back in progress.
+        apply(&db, &s, Event::Resumed);
+        assert_eq!(status(&db, &task), t::STATUS_IN_PROGRESS);
+    }
+
+    #[test]
+    fn a_report_of_being_blocked_moves_a_long_horizon_task_but_a_finished_turn_does_not() {
+        let (db, task) = setup();
+        mark_long_horizon(&db, &task);
+        let s = session(&db, "hs-lh", Some(&task));
+        apply(&db, &s, Event::Launched);
+        assert!(!apply(&db, &s, Event::Finished).unwrap().moved);
+        assert!(apply(&db, &s, Event::ReportedBlocked).unwrap().moved);
+        assert_eq!(status(&db, &task), t::STATUS_BLOCKED);
+    }
+
+    #[test]
+    fn a_report_of_being_blocked_does_not_move_a_task_that_is_not_in_progress() {
+        let (db, task) = setup();
+        let s = session(&db, "hs-rv", Some(&task));
+        apply(&db, &s, Event::Launched);
+        apply(&db, &s, Event::Finished);
+        assert_eq!(status(&db, &task), t::STATUS_READY_FOR_REVIEW);
+        assert!(!apply(&db, &s, Event::ReportedBlocked).unwrap().moved);
+        assert_eq!(status(&db, &task), t::STATUS_READY_FOR_REVIEW);
     }
 
     #[test]
