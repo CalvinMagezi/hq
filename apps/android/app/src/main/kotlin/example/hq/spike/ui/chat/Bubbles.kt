@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -33,9 +35,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.ToolStep
@@ -175,16 +180,44 @@ fun Spinner(size: Int, color: androidx.compose.ui.graphics.Color = Mts.BrandBlue
     CircularProgressIndicator(Modifier.size(size.dp), color = color, strokeWidth = 2.dp)
 }
 
-/** The reply being written: what HQ is doing, its steps so far, and the text as it arrives. */
+/**
+ * The reply being written. One live line says what HQ is doing now and is replaced by the next step, never stacked (the web does
+ * the same). The steps done so far wait behind a tap on that line; the answer's words arrive below it. The line is one row high
+ * whatever it says, so the answer does not jump as steps change.
+ */
 @Composable
 fun LiveReplyBubble(live: LiveReply, blocks: BlockActions) = ReplyFrame {
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Spinner(18)
-        Text(live.headline?.text() ?: stringResource(R.string.chat_working), style = HqType.BodySmBold, color = Mts.Ink)
+    var open by remember { mutableStateOf(false) }
+    val running = live.steps.lastOrNull { !it.done }?.line
+    val line = running?.let { LiveWords.present(it) ?: it }
+    val done = live.steps.count { it.done }
+    val idle = LiveWords.idle(live.text.isNotBlank(), done)
+    val headline = when {
+        line != null -> line.text()
+        idle == R.string.chat_live_next_step -> stringResource(idle, done)
+        else -> stringResource(idle)
     }
-    if (live.steps.isNotEmpty()) {
+    val hasSteps = live.steps.isNotEmpty()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 40.dp)
+            .then(if (hasSteps) Modifier.clickable(role = Role.Button) { open = !open }.semantics { stateDescription = if (open) "Expanded" else "Collapsed" } else Modifier),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Spinner(18)
+        Text(
+            headline, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        if (hasSteps) {
+            Text(androidx.compose.ui.res.pluralStringResource(R.plurals.chat_steps, live.steps.size, live.steps.size), style = HqType.ToolLine, color = Mts.InkMuted, maxLines = 1)
+            Icon(HqIcons.ChevronDown, null, Modifier.size(18.dp).rotate(if (open) 180f else 0f), tint = Mts.InkMuted)
+        }
+    }
+    if (open && hasSteps) {
+        // A long run scrolls inside its own box, so opening the list never pushes the answer off the screen.
         Column(
-            Modifier.padding(top = 8.dp).drawBehind { drawRect(Mts.Hairline, size = Size(2.dp.toPx(), size.height)) }.padding(start = 6.dp),
+            Modifier.padding(top = 4.dp).heightIn(max = 220.dp).verticalScroll(rememberScrollState())
+                .drawBehind { drawRect(Mts.Hairline, size = Size(2.dp.toPx(), size.height)) }.padding(start = 6.dp),
         ) { live.steps.forEach { Step(it.line.text(), it.done) } }
     }
     if (live.text.isNotBlank()) ReplyBody(live.text, blocks, Modifier.padding(top = 8.dp), streaming = true)
