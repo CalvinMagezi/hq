@@ -176,6 +176,7 @@ fn starting_a_helper_is_zone_a_and_the_edge_stays_asked() {
         "host_add",
         "skill_manage",
         "watch_create",
+        "task_lifecycle_set",
     ] {
         assert_eq!(zone_of(tool), Zone::C, "{tool}");
         assert!(needs_owner(tool, "hq", &json!({})), "{tool}");

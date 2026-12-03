@@ -50,6 +50,8 @@ const ZONE_C_TOOLS: &[&str] = &[
     "skill_manage",
     "slash_command_manage",
     "watch_create",
+    // Changes how HQ closes tasks. Reading it (`get`) is handled in `needs_owner` and asks nobody.
+    "task_lifecycle_set",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
