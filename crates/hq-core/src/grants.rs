@@ -660,6 +660,16 @@ mod tests {
     }
 
     #[test]
+    fn a_git_identity_file_the_gitconfig_includes_is_a_question_not_a_refusal() {
+        let d = run(
+            Capability::FsRead,
+            "/home/user/.gitconfig-work",
+            Some(mobile()),
+        );
+        assert!(!matches!(d, Decision::Refuse(_)), "{d:?}");
+    }
+
+    #[test]
     fn a_listed_cache_is_approved_with_exactly_that_path() {
         let d = run(
             Capability::FsWrite,

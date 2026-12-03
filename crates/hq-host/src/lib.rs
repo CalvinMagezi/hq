@@ -34,6 +34,8 @@ mod events;
 #[cfg(unix)]
 mod gate;
 #[cfg(unix)]
+mod git_includes;
+#[cfg(unix)]
 mod hooks;
 #[cfg(unix)]
 mod host;

@@ -925,6 +925,8 @@ fn strict_policy(
             .chain(default_claude.then(|| home.join(".claude.json")))
             .chain(spec.readable.iter().cloned())
             .chain(agent_readable)
+            // What the owner's own git configuration includes, so git works where it applies.
+            .chain(crate::git_includes::included_files(home))
             .chain(std::env::current_exe())
             // The relay starts inside the sandbox, so it must be readable there too. It is this
             // binary unless the host was given another one (a test, an embedding).
@@ -2042,6 +2044,35 @@ mod tests {
             helper.display(),
             home.allow
         );
+    }
+
+    #[test]
+    fn files_the_owners_gitconfig_includes_are_readable_and_nothing_else_beside_them() {
+        let f = fixture();
+        let claude = f.claude();
+        std::fs::write(
+            f.home.join(".gitconfig"),
+            "[includeIf \"gitdir:~/work/\"]\n\tpath = ~/.gitconfig-work\n",
+        )
+        .unwrap();
+        std::fs::write(f.home.join(".gitconfig-work"), "[user]\n").unwrap();
+        std::fs::write(f.home.join(".gitconfig-other"), "[user]\n").unwrap();
+        let s = policy(
+            &spec_with(Profile::Strict),
+            &f.target(&claude, true),
+            Some(18080),
+            None,
+        )
+        .unwrap();
+        let home = s
+            .read_restrictions
+            .iter()
+            .find(|r| r.root == f.home)
+            .expect("the home directory is read-restricted");
+        let named = f.home.join(".gitconfig-work").canonicalize().unwrap();
+        let unnamed = f.home.join(".gitconfig-other").canonicalize().unwrap();
+        assert!(home.allow.iter().any(|a| named.starts_with(a)));
+        assert!(!home.allow.iter().any(|a| unnamed.starts_with(a)));
     }
 
     #[test]

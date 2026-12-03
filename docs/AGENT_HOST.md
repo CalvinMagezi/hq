@@ -416,6 +416,9 @@ The agent:
 - cannot see other processes' environments;
 - can read under your home directory only what the policy lists (its own state,
   tool installs, shell and git configuration, caches, and `agent_host.sandbox.readable`),
+  plus the files your own `~/.gitconfig` and `~/.config/git/config` include (for example a
+  `~/.gitconfig-work` named by an `includeIf`), read-only, one level of nesting, never inside a
+  login folder, `~/.hq` or outside home, so git works in the repositories the condition matches,
   and cannot write `~/.claude.json`: the host records trust for the project
   itself, so the agent cannot plant an MCP server command there;
 - can connect only to its own egress proxy, the agent socket (`agent.sock`,
