@@ -5201,6 +5201,9 @@
     <string name="memory_learning_item">Save new notes</string>
     <string name="memory_learning_on">HQ saves a note after chats where you tell it something.</string>
     <string name="memory_learning_paused">Paused. HQ saves nothing new. What it already saved is still used.</string>
+    <string name="memory_consolidation_item">Summarise notes with a model</string>
+    <string name="memory_consolidation_on">Every couple of hours HQ sends up to 30 saved notes to your configured model, usually a cloud service, to write a short summary of what they add up to.</string>
+    <string name="memory_consolidation_off">Off. Your saved notes stay on this device. Nothing else needs the summaries.</string>
     <plurals name="chat_remembered">
         <item quantity="one">Remembered %1$s note</item>
         <item quantity="other">Remembered %1$s notes</item>

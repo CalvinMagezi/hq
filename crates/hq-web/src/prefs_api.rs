@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 
 use crate::WsState;
 use crate::error::ApiError;
-use hq_db::owner_prefs::{CHAT_AUTO_TITLE, HELPERS_ASK_LEVEL, MEMORY_LEARNING, OWNER_TIMEZONE};
+use hq_db::owner_prefs::{
+    CHAT_AUTO_TITLE, HELPERS_ASK_LEVEL, MEMORY_CONSOLIDATION, MEMORY_LEARNING, OWNER_TIMEZONE,
+};
 
 /// The effective value of every pref: what the owner chose, else what HQ does without a choice.
 pub(crate) fn effective(state: &WsState) -> Value {
@@ -23,11 +25,16 @@ pub(crate) fn effective(state: &WsState) -> Value {
                 .unwrap_or_else(|_| "nothing".to_string())
         });
     let zone = hq_db::owner_prefs::timezone(&state.db).map(|z| z.name());
+    let consolidation_default = state
+        .hq_config
+        .as_ref()
+        .is_some_and(|c| c.daemon.memory_consolidation);
     json!({
         CHAT_AUTO_TITLE: auto_title,
         HELPERS_ASK_LEVEL: ask,
         OWNER_TIMEZONE: zone,
         MEMORY_LEARNING: hq_db::owner_prefs::memory_learning_on(&state.db),
+        MEMORY_CONSOLIDATION: hq_db::owner_prefs::memory_consolidation_on(&state.db, consolidation_default),
     })
 }
 
@@ -80,6 +87,16 @@ mod tests {
             first[CHAT_AUTO_TITLE], true,
             "chat titles are on by default"
         );
+        assert_eq!(
+            first[MEMORY_CONSOLIDATION], false,
+            "saved notes are not sent to a model unless the owner says so"
+        );
+        let on = prefs_put_handler(
+            State(state.clone()),
+            Json(json!({ "key": MEMORY_CONSOLIDATION, "value": true })),
+        )
+        .await;
+        assert_eq!(body(on).await[MEMORY_CONSOLIDATION], true);
 
         let off = prefs_put_handler(
             State(state.clone()),

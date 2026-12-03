@@ -105,6 +105,8 @@ export function MemorySection() {
       }}
       learning={prefs?.['memory.learning']}
       onLearning={(on) => setPrefValue({ key: 'memory.learning', value: on })}
+      consolidation={prefs?.['memory.consolidation']}
+      onConsolidation={(on) => setPrefValue({ key: 'memory.consolidation', value: on })}
     />
   )
 }

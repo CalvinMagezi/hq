@@ -285,6 +285,14 @@ const LITE_DAEMON_TASKS: &[&str] = &[
     "reminders",
 ];
 
+/// Whether the memory-consolidation task may call a model. It sends saved notes out, so it runs
+/// only when the owner said so (Settings, or `daemon.memory_consolidation`), and never when
+/// `dream.enabled` is false. Read on every run, so a change in Settings needs no restart.
+fn memory_consolidation_allowed(config: &HqConfig, db: &Database) -> bool {
+    config.dream.enabled
+        && hq_db::owner_prefs::memory_consolidation_on(db, config.daemon.memory_consolidation)
+}
+
 /// The scheduled tasks `profile: mobile` never runs: only the one that watches the disk, the
 /// package caches and `node_modules` of a development machine. The session supervisor and the
 /// other host tasks stay, because a phone instance drives coding agents on remote hosts.
@@ -680,7 +688,7 @@ async fn dispatch_task(
         "verify-briefing" => tasks_periodic::run_verify_briefing(vault_path, db, config).await,
         "email-poll" => tasks_periodic::run_email_poll(vault_path, config).await,
         "memory-consolidation" => {
-            if config.dream.enabled {
+            if memory_consolidation_allowed(config, db) {
                 tasks_periodic::run_memory_consolidation(vault_path, db).await
             } else {
                 Ok(())
@@ -986,6 +994,38 @@ mod lite_tests {
         }
         // The keyword index is local and keeps following edits either way.
         assert!(saving.contains(&"embeddings"));
+    }
+
+    #[test]
+    fn saved_notes_reach_a_model_only_when_the_owner_allows_it() {
+        let db = Database::open_memory().unwrap();
+        let mut config = HqConfig::default();
+        assert!(
+            !memory_consolidation_allowed(&config, &db),
+            "a fresh install sends nothing"
+        );
+        config.daemon.memory_consolidation = true;
+        assert!(
+            memory_consolidation_allowed(&config, &db),
+            "the file can allow it"
+        );
+        config.dream.enabled = false;
+        assert!(
+            !memory_consolidation_allowed(&config, &db),
+            "dream.enabled false stops it"
+        );
+        config.dream.enabled = true;
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::MEMORY_CONSOLIDATION, "false").unwrap();
+        assert!(
+            !memory_consolidation_allowed(&config, &db),
+            "Settings beats the file"
+        );
+        config.daemon.memory_consolidation = false;
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::MEMORY_CONSOLIDATION, "true").unwrap();
+        assert!(
+            memory_consolidation_allowed(&config, &db),
+            "Settings can allow it"
+        );
     }
 
     #[test]

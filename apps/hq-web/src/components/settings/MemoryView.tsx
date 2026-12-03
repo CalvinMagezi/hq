@@ -39,6 +39,9 @@ export interface MemoryViewProps {
   /** Whether HQ saves new notes. Undefined until HQ answers, and the switch is then off the table. */
   learning?: boolean
   onLearning?: (on: boolean) => void
+  /** Whether HQ may send saved notes to a model to be summarised. Off unless the owner turned it on. */
+  consolidation?: boolean
+  onConsolidation?: (on: boolean) => void
   nowMs?: number
   /** For tests: start with a note's options open, its editor open, or its Forget question asked. */
   initial?: { openId?: number; editingId?: number; confirmId?: number }
@@ -78,6 +81,8 @@ export function MemoryView({
   onForget,
   learning,
   onLearning,
+  consolidation,
+  onConsolidation,
   nowMs = Date.now(),
   initial,
 }: MemoryViewProps) {
@@ -146,6 +151,25 @@ export function MemoryView({
               aria-labelledby="memory-learning-label"
               disabled={learning === undefined || !canChange}
               onClick={() => onLearning(learning !== true)}
+            />
+          </div>
+        </div>
+      )}
+      {onConsolidation && (
+        <div className="a-set" data-testid="memory-consolidation">
+          <div className="a-li">
+            <div className="a-li-main">
+              <b id="memory-consolidation-label">{t('memory_consolidation_item')}</b>
+              <span>{consolidation === true ? t('memory_consolidation_on') : t('memory_consolidation_off')}</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              className="a-sw"
+              aria-checked={consolidation === true}
+              aria-labelledby="memory-consolidation-label"
+              disabled={consolidation === undefined || !canChange}
+              onClick={() => onConsolidation(consolidation !== true)}
             />
           </div>
         </div>

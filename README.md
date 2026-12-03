@@ -228,7 +228,8 @@ API keys can also be set via environment variables: `OPENROUTER_API_KEY`, `ANTHR
 ### Running models locally
 
 Memory, consolidation and skill review call the LLM router under the aliases
-`dream`, `bulk` and `ingest`. To keep them on your machine, either set
+`dream`, `bulk` and `ingest`. Consolidation (summaries of your saved notes) is off until you turn it on
+(`daemon.memory_consolidation: true`, or Settings, What HQ remembers). To keep them on your machine, either set
 `instance.features.local_ollama: true` so the router adds its Ollama routes, or
 declare Ollama under `backends:`:
 

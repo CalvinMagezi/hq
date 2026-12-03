@@ -42,6 +42,13 @@ pub struct DaemonConfig {
     #[serde(default)]
     pub memory_extraction: MemoryExtraction,
 
+    /// Whether HQ periodically sends the owner's saved notes (up to 30 at a time) to a model so it
+    /// can write a short summary of what they add up to. Off by default: saved notes are the most
+    /// personal thing HQ holds, and nothing else needs this to work. The owner's choice in
+    /// Settings (`memory.consolidation`) wins over this key. `dream.enabled: false` still stops it.
+    #[serde(default)]
+    pub memory_consolidation: bool,
+
     /// How what HQ remembers reaches a chat. See [`MemoryRecall`]. Reads nothing outside this
     /// device and calls no model.
     #[serde(default)]
@@ -161,6 +168,7 @@ impl Default for DaemonConfig {
             embedding_interval_secs: default_embed_interval(),
             embedding_provider: EmbeddingProvider::default(),
             memory_extraction: MemoryExtraction::default(),
+            memory_consolidation: false,
             memory_recall: MemoryRecall::default(),
             collection_tip: true,
             link_capture: true,

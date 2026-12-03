@@ -27,9 +27,14 @@ pub const OWNER_TIMEZONE: &str = "owner.timezone";
 /// nothing new is learned, and what is already saved is still used and still listed.
 pub const MEMORY_LEARNING: &str = "memory.learning";
 
+/// Whether HQ may send saved notes to a model to be summarised in the background (`true` or
+/// `false`). Without an answer the config key `daemon.memory_consolidation` decides, and that is off.
+pub const MEMORY_CONSOLIDATION: &str = "memory.consolidation";
+
 /// Every key that may be stored.
-pub const KNOWN: [&str; 6] = [
+pub const KNOWN: [&str; 7] = [
     MEMORY_LEARNING,
+    MEMORY_CONSOLIDATION,
     CHAT_AUTO_TITLE,
     HELPERS_ASK_LEVEL,
     FOCUS_MAX_LANES,
@@ -40,7 +45,9 @@ pub const KNOWN: [&str; 6] = [
 /// Whether `value` is one this key accepts.
 pub fn valid(key: &str, value: &str) -> bool {
     match key {
-        CHAT_AUTO_TITLE | MEMORY_LEARNING | VAULT_AUTO_FIX => matches!(value, "true" | "false"),
+        CHAT_AUTO_TITLE | MEMORY_LEARNING | MEMORY_CONSOLIDATION | VAULT_AUTO_FIX => {
+            matches!(value, "true" | "false")
+        }
         HELPERS_ASK_LEVEL => matches!(value, "nothing" | "loses_work" | "everything"),
         FOCUS_MAX_LANES => matches!(value, "1" | "2" | "3" | "4" | "5"),
         OWNER_TIMEZONE => value.parse::<chrono_tz::Tz>().is_ok(),
@@ -114,9 +121,33 @@ pub fn memory_learning_on(db: &Database) -> bool {
     !matches!(get(db, MEMORY_LEARNING), Ok(Some(v)) if v == "false")
 }
 
+/// Whether saved notes may be sent to a model to be summarised. The owner's answer wins; with
+/// none, `config_default` (the `daemon.memory_consolidation` key, off unless the file says so).
+pub fn memory_consolidation_on(db: &Database, config_default: bool) -> bool {
+    match get(db, MEMORY_CONSOLIDATION) {
+        Ok(Some(v)) => v == "true",
+        _ => config_default,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn consolidation_follows_the_config_until_the_owner_answers() {
+        let db = Database::open_memory().unwrap();
+        assert!(!memory_consolidation_on(&db, false));
+        assert!(memory_consolidation_on(&db, true));
+        set(&db, MEMORY_CONSOLIDATION, "true").unwrap();
+        assert!(memory_consolidation_on(&db, false));
+        set(&db, MEMORY_CONSOLIDATION, "false").unwrap();
+        assert!(
+            !memory_consolidation_on(&db, true),
+            "an answer beats the file"
+        );
+        assert!(set(&db, MEMORY_CONSOLIDATION, "maybe").is_err());
+    }
 
     #[test]
     fn learning_is_on_until_the_owner_pauses_it() {
