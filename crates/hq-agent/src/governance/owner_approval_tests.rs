@@ -505,3 +505,48 @@ fn reminders_never_wait_for_the_owner() {
         );
     }
 }
+
+#[tokio::test]
+async fn a_tainted_chat_asking_for_an_unsandboxed_helper_says_so_first_and_names_the_level() {
+    let (db, approval) = approval();
+    let tainted = AskedBecause {
+        why: hq_db::owner_approvals::Why::Policy,
+        tainted: true,
+    };
+    let body_of = |id: String| -> String {
+        db.with_conn(|c| {
+            Ok(
+                c.query_row("SELECT body FROM value_items WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap()
+    };
+    let args =
+        json!({"harness": "claude-code", "sandbox": "none", "sandbox_reason": "needs the vault"});
+    assert!(
+        approval
+            .check_asked("harness_session_spawn", &args, tainted)
+            .await
+            .is_some()
+    );
+    let body = body_of(request_id(&db, "harness_session_spawn"));
+    assert!(
+        body.contains(hq_tools::harness_session::unsandboxed::TAINT_NOTE),
+        "{body}"
+    );
+    assert!(
+        body.contains("NO SANDBOX AT ALL") && body.contains("vault database"),
+        "{body}"
+    );
+    let clean = json!({"harness": "claude-code", "sandbox": "off", "sandbox_reason": "az"});
+    assert!(
+        approval
+            .check("harness_session_spawn", &clean)
+            .await
+            .is_some()
+    );
+    let body = body_of(request_id(&db, "harness_session_spawn"));
+    assert!(!body.contains("read text from outside HQ"), "{body}");
+}

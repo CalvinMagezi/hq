@@ -192,6 +192,23 @@ pub(super) fn extend_plan(
     plan
 }
 
+/// The plan an owner-approved unsandboxed start gets: the open profile with the credential stores
+/// visible. It is not the host's `mode: none`: HQ's own files (the host's tokens, `~/.hq`, the
+/// vault's database and config) and other processes' environments stay walled off. A host the
+/// owner set to no sandbox at all stays that way.
+pub(super) fn unsandboxed_plan(cfg: &AgentHostConfig) -> Value {
+    let mut open = cfg.clone();
+    open.sandbox.profile = SandboxProfile::Open;
+    open.sandbox.hide_credentials = false;
+    plan(&open)
+}
+
+/// The plan an owner-approved start with no sandbox at all gets. Everything is readable, HQ's own
+/// tokens and the vault database included; the card says so.
+pub(super) fn full_plan() -> Value {
+    json!({ "mode": "none" })
+}
+
 /// The plan a launch under `strict_paths` gets: the same allowlist, always the strict profile.
 pub(super) fn strict_plan(cfg: &AgentHostConfig) -> Value {
     let mut strict = cfg.clone();
@@ -329,6 +346,21 @@ mod tests {
         assert!(!is_strict_path(&paths, "/work/own/app"));
         assert!(!is_strict_path(&paths, "/secretive"));
         assert!(!is_strict_path(&[], "/anything"));
+    }
+
+    #[test]
+    fn the_wide_unsandboxed_plan_is_open_with_logins_visible_and_the_full_one_is_no_sandbox() {
+        let mut c = cfg();
+        c.sandbox.profile = SandboxProfile::Strict;
+        c.sandbox.hide_credentials = true;
+        let wide = unsandboxed_plan(&c);
+        assert_eq!(wide["mode"], "process");
+        assert_eq!(wide["profile"], "open");
+        assert_eq!(wide["hide_credentials"], false);
+        // A host the owner left without a sandbox stays that way.
+        c.sandbox.mode = SandboxMode::None;
+        assert_eq!(unsandboxed_plan(&c), json!({ "mode": "none" }));
+        assert_eq!(full_plan(), json!({ "mode": "none" }));
     }
 
     #[test]

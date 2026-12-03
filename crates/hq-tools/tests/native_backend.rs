@@ -62,6 +62,7 @@ fn cat(name: &str, kind: &str) -> LaunchRequest {
         acp_argv: None,
         acp_model: None,
         strict: false,
+        unsandboxed: None,
         grants: Default::default(),
     }
 }

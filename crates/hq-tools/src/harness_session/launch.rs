@@ -319,10 +319,12 @@ pub(super) async fn launch_session(
 ) -> Result<Value> {
     let (db, harness, owned) = (db.clone(), harness.clone(), OwnedLaunch::new(&l));
     let in_flight = InFlight::claim(&db, owned.host.name(), &owned.session_id)?;
-    tokio::spawn(super::narrow::carry(async move {
-        let _in_flight = in_flight;
-        run_launch(&db, &harness, owned.borrow()).await
-    }))
+    tokio::spawn(super::unsandboxed::carry(super::narrow::carry(
+        async move {
+            let _in_flight = in_flight;
+            run_launch(&db, &harness, owned.borrow()).await
+        },
+    )))
     .await
     .map_err(|e| anyhow::anyhow!("the launch task did not finish: {e}"))?
 }
@@ -449,6 +451,36 @@ fn launch_is_narrowed(db: &Arc<Database>, l: &Launch<'_>) -> bool {
         })
 }
 
+/// Whether a resumed session is still approved to run unsandboxed. An approval that ran out, or
+/// that the owner switched off in config, is ended here, so the next start is sandboxed. A store
+/// that cannot be read means sandboxed.
+pub(super) fn still_unsandboxed(
+    db: &Arc<Database>,
+    session_id: &str,
+) -> Option<crate::agent_host::Lift> {
+    let cfg = agent_host_config().unsandboxed;
+    let now = chrono::Utc::now().timestamp();
+    match super::unsandboxed::in_force(db, session_id, now) {
+        Ok(Some(a))
+            if cfg.enabled && (a.level != crate::agent_host::Lift::Full || cfg.full_enabled) =>
+        {
+            Some(a.level)
+        }
+        Ok(_) => {
+            let disabled = !cfg.enabled || !cfg.full_enabled;
+            let why = if disabled { "disabled" } else { "expired" };
+            if let Err(e) = super::unsandboxed::end(db, session_id, why) {
+                tracing::warn!(session = %session_id, error = %e, "could not end an unsandboxed approval");
+            }
+            None
+        }
+        Err(e) => {
+            tracing::warn!(session = %session_id, error = %e, "could not read an unsandboxed approval");
+            None
+        }
+    }
+}
+
 /// Whether this launch runs under the strict sandbox: it is narrowed now, or the session (on a
 /// resume) or the session that started it already was. The answer is stored before anything is
 /// launched, so it still holds when HQ restarts the session from somewhere that read no outside
@@ -551,6 +583,18 @@ async fn launch_with(
         })
         .await?
     };
+    // One spent approval starts one new helper unsandboxed; a resume keeps what the session was
+    // approved for until that ends. Neither is ever read from a parent.
+    let fresh = if l.resuming {
+        None
+    } else {
+        super::unsandboxed::take()
+    };
+    let unsandboxed = match &fresh {
+        Some(grant) => Some(grant.level),
+        None if l.resuming => still_unsandboxed(db, l.session_id),
+        None => None,
+    };
     let request = LaunchRequest {
         name: l.session_id.to_string(),
         kind: harness.spec.kind.to_string(),
@@ -584,6 +628,7 @@ async fn launch_with(
         acp_argv,
         acp_model: harness.model.clone(),
         strict,
+        unsandboxed,
         grants,
     };
     let began = std::time::Instant::now();
@@ -596,6 +641,23 @@ async fn launch_with(
         let (host, ws) = (l.host.clone(), launched.workspace_id.clone());
         let note = blocking(move || preflight::close_note(&host, &ws)).await?;
         return Err(e.context(note));
+    }
+    // The audit record of an unsandboxed start is written before anything else is done with the
+    // session: a helper running without its sandbox and without a record is never left behind.
+    if let Some(grant) = &fresh {
+        let at = super::unsandboxed::Where {
+            harness: &harness.name,
+            host: l.host.name(),
+            cwd: l.cwd,
+            task: l.mission_id,
+        };
+        if let Err(e) = super::unsandboxed::record_approved(db, l.session_id, grant, &at) {
+            let (host, ws) = (l.host.clone(), launched.workspace_id.clone());
+            let note = blocking(move || preflight::close_note(&host, &ws)).await?;
+            return Err(e.context(format!(
+                "the unsandboxed start could not be recorded, so it was stopped. {note}"
+            )));
+        }
     }
     let event = if l.resuming {
         mission::Event::Resumed

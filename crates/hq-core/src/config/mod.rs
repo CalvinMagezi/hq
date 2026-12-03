@@ -31,6 +31,7 @@ mod skills;
 mod stack;
 mod suite;
 mod tasks;
+mod unsandboxed;
 mod usage_ledger;
 mod vault_watch;
 mod web_push;
@@ -94,6 +95,7 @@ pub use tasks::{
     MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, TasksConfig,
     VerificationConfig, VerificationMode,
 };
+pub use unsandboxed::UnsandboxedConfig;
 pub use usage_ledger::UsageLedgerConfig;
 pub use vault_watch::{VaultWatchConfig, VaultWatchMode};
 pub use web_push::{PUSH_SERVICE_HOSTS, WebPushConfig};

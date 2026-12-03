@@ -47,6 +47,7 @@ off everywhere.
 - moving an office file's original to the trash: `office_file` with `action: confirm` (the HQ Suite; the original stays recoverable for 30 days, and `status`, `shrink`, `abandon` and `undo` never ask)
 - exports to a path: `convert_from_markdown`, `vault_export` and `vault_export_pdf` when given `output`
 - the owner's other accounts: `google_workspace` and the tools of remote MCP servers (`remote_mcp:`), except the ones a server marks read-only (see below)
+- starting a helper with its sandbox lifted (`harness_session_spawn` with `sandbox: off` or `none`). Like the calendar changes it asks in every mode but bypass and in a clean chat, and with no approval store it does not run; the card carries the level, folder, task, policy and reason, and says first when the chat had read outside text. The tool also refuses it without a marker the governance layer sets only after spending an approval of exactly that call. `docs/AGENT_SESSIONS.md`, "Starting a helper unsandboxed"
 - the owner's phone calendar: `calendar_update_event` and `calendar_delete_event`. Unlike the rest of
   this list they ask in every permission mode but bypass, and a clean chat is no exception
   (`always_ask_reason` in `tainted_calls.rs`, wording from `hq_tools::calendar::describe_modification`).

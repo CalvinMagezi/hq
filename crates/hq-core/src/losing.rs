@@ -82,6 +82,23 @@ pub fn consequence(tool: &str, args: &Value, site: Option<&str>) -> Option<Strin
     if let Some((_, sentence)) = TOOL_SENTENCES.iter().find(|(name, _)| *name == tool) {
         return Some((*sentence).to_string());
     }
+    if tool == "harness_session_spawn"
+        && let Some(level) = args.get("sandbox").and_then(Value::as_str)
+    {
+        match level.trim().to_ascii_lowercase().as_str() {
+            "off" => {
+                return Some(
+                    "HQ will start a coding helper with its sandbox off. It can read and change any file your user can, use the logins it finds, and reach any network host. HQ's own files stay walled off.".into(),
+                );
+            }
+            "none" => {
+                return Some(
+                    "HQ will start a coding helper with no sandbox at all. On top of any file, login and network host, it can read HQ's own tokens, ~/.hq and the vault database.".into(),
+                );
+            }
+            _ => {}
+        }
+    }
     if SHELL_TOOLS.contains(&tool) {
         let verb = args
             .get("command")

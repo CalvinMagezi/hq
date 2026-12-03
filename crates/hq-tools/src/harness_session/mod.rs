@@ -55,6 +55,7 @@ pub mod stats;
 pub mod subscribe;
 pub mod team;
 pub mod tools;
+pub mod unsandboxed;
 
 use crate::agent_host::{
     self, AgentHostError, AgentInfo, AgentStatus, Host, HostBackend, LaunchRequest, Launched,

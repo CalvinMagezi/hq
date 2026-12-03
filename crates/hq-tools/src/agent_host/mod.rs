@@ -415,6 +415,16 @@ impl AgentInfo {
     }
 }
 
+/// How far an owner-approved start lifts a helper's sandbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lift {
+    /// The open profile with the saved logins visible (`sandbox: "off"`). HQ's own tokens,
+    /// `~/.hq`, the vault database and the config stay walled off.
+    Wide,
+    /// No sandbox at all (`sandbox: "none"`): HQ's own files are readable too.
+    Full,
+}
+
 #[derive(Debug, Clone)]
 pub struct LaunchRequest {
     /// host agent name: `[a-z][a-z0-9_-]{0,31}`, unique among live agents.
@@ -449,6 +459,10 @@ pub struct LaunchRequest {
     /// Run under the strict sandbox whatever the host's default profile is. Set for a session
     /// started after the chat read outside text.
     pub strict: bool,
+    /// Run with the sandbox the owner approved for this one session, whatever the default or
+    /// `strict` says. Set only from an unexpired approval recorded on the session
+    /// (`harness_session::unsandboxed`).
+    pub unsandboxed: Option<Lift>,
     /// What this session's active sandbox grants add to the plan (`hq_db::sandbox_grants`),
     /// read again at every launch so a resumed session keeps them.
     pub grants: hq_core::grants::SandboxDelta,
@@ -541,6 +555,7 @@ fn build(cfg: &AgentHostConfig, name: &str) -> anyhow::Result<Host> {
             .with_command_timeout(Duration::from_secs(cfg.command_timeout_secs))
             .with_sandbox(sandbox::plan(cfg))
             .with_strict_paths(cfg.sandbox.strict_paths.clone(), sandbox::strict_plan(cfg))
+            .with_lift_plans(sandbox::unsandboxed_plan(cfg), sandbox::full_plan())
             .with_idle_ttl(sandbox::idle_ttl_secs(cfg));
         return Ok(Arc::new(host));
     }
@@ -574,6 +589,7 @@ fn remote_native(
         .with_command_timeout(Duration::from_secs(cfg.command_timeout_secs))
         .with_sandbox(sandbox::plan(cfg))
         .with_strict_paths(cfg.sandbox.strict_paths.clone(), sandbox::strict_plan(cfg))
+        .with_lift_plans(sandbox::unsandboxed_plan(cfg), sandbox::full_plan())
         .with_idle_ttl(sandbox::idle_ttl_secs(cfg)))
 }
 
