@@ -1089,6 +1089,14 @@ day, and the session restarts to pick it up. Anything the login can do, the help
 the service's hosts still need their own `egress` requests (each asked and approved on its own). A login
 reaches no other session, task or repository.
 
+`az` cannot run from a read-only folder (it writes `az.json` and its token cache on every start and
+crashes with a permission error), so for `~/.azure` under the strict profile the host does not mount the
+real folder. It copies it (without `logs`, `commands` and `telemetry`, at most 64 MB, no links) into
+`.hq-cloud/azure` in the helper's own worktree, mode 0700, with a `.gitignore` of `*` so git never sees it,
+and starts the helper with `AZURE_CONFIG_DIR` pointing at the copy. The copy is removed when the session
+ends. `az account set` or a token refresh inside the helper changes only the copy, never your terminal's
+default subscription or your saved tokens. The other login folders are still revealed read-only as before.
+
 The older, wider way still works: the owner reveals one folder to one kind of agent in config, and adds the
 hosts the CLI talks to, and every helper of that kind then has them (the sandbox is the same for the whole
 host, so do this only for work you would run yourself):

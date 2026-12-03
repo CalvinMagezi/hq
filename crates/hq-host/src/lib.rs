@@ -18,7 +18,11 @@ mod acp_pane;
 #[cfg(unix)]
 mod awake;
 #[cfg(unix)]
+mod claude_trust;
+#[cfg(unix)]
 mod client;
+#[cfg(unix)]
+mod cloud_login;
 #[cfg(unix)]
 mod detect;
 #[cfg(unix)]
