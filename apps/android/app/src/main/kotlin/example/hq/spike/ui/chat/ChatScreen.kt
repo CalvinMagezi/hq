@@ -83,6 +83,7 @@ fun ChatScreen(
 ) {
     val problemBar = ProblemBar.forState(status)
     val chips = FollowUpChips.forState(state, hasNeeds, problemBar != null)
+    val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, chips.isNotEmpty(), state.localOffer)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (problemBar == null) example.hq.spike.ui.connection.ChatBanner(status, onStartHq, onAiKeys)
@@ -93,15 +94,15 @@ fun ChatScreen(
             }
             DrivingStrip(state.sessions, actions.onOpenSessions)
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (state.messages.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions)
+                if (state.messages.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
                 SlashPalette(state.draft, actions.onSlash, Modifier.align(Alignment.BottomCenter))
             }
-            when (ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, chips.isNotEmpty(), state.localOffer)) {
+            // Follow-up pills are not drawn here: they sit in the conversation, after the last message, so they never take room from a reply.
+            when (slot) {
                 SlotItem.Approval -> needs()
                 SlotItem.Offer -> OfferSlot(state, actions)
                 SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
-                SlotItem.Chips -> FollowUpChipsSlot(chips, state.messages.lastOrNull()?.id.orEmpty(), actions.onFollowUp)
-                SlotItem.None -> {}
+                SlotItem.Chips, SlotItem.None -> {}
             }
             problemBar?.let { ProblemBarView(it, onSignIn) }
             Composer(state, actions, onVoice)
@@ -181,7 +182,7 @@ private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Conversation(state: ChatUiState, actions: ChatActions) {
+private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<Int> = emptyList()) {
     // The list runs from the bottom, so the newest item is first and the failed card sits under a half-written reply.
     val (waiting, shown) = state.messages.partition { it.queued }
     val newestFirst = shown.asReversed()
@@ -210,6 +211,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
     }
     LaunchedEffect(state.scrollToBottom) { if (state.scrollToBottom > 0) list.animateScrollToItem(0) }
     LaunchedEffect(state.live) { if (state.live != null && list.firstVisibleItemIndex <= LATEST_AFTER) list.scrollToItem(0) }
+    // A row added at the bottom would wait just off screen while the list holds its place: bring it in, but only for a reader who is at the bottom.
+    LaunchedEffect(chips.isNotEmpty()) { if (chips.isNotEmpty() && list.firstVisibleItemIndex <= LATEST_AFTER) list.scrollToItem(0) }
     LaunchedEffect(list, state.hasOlder, state.threadId) {
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index to list.layoutInfo.totalItemsCount }
             .collect { (last, total) -> if (last != null && last >= total - OLDER_AHEAD) actions.onLoadOlder() }
@@ -219,6 +222,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
             Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
+            // Follow-up pills come last in the flow, just under the newest reply, and scroll away with it.
+            if (chips.isNotEmpty()) item(key = "chips") { FollowUpChipsSlot(chips, state.messages.lastOrNull()?.id.orEmpty(), actions.onFollowUp) }
             // Messages waiting on the phone sit below a reply that is still being written: they go after it.
             items(waitingFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks) }
             if (state.failed && state.live == null) item(key = "failed") { FailedCard(actions.onRetry) }

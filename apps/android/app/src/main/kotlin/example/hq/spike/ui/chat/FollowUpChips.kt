@@ -30,7 +30,7 @@ import example.hq.spike.ui.theme.Mts
 enum class ReplyToolKind { NoteSaved, TaskMade, SearchOrRead, None }
 
 /**
- * Client-side follow-up chips shown after a reply finishes streaming.
+ * Client-side follow-up chips shown after a reply finishes streaming, in the conversation under the last message.
  * Proposal: client-side static table until HQ sends a follow-up hint on the reply.
  */
 object FollowUpChips {
@@ -123,7 +123,7 @@ fun FollowUpChipsSlot(@StringRes chipIds: List<Int>, replyKey: String, onPick: (
     if (chipIds.isEmpty()) return
     AttentionGate(AttentionKind.Pills, replyKey) {
         FlowRow(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
