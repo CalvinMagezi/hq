@@ -217,7 +217,7 @@ mod tests {
         let out = tool
             .execute(json!({
                 "kind": "files",
-                "reason": "Operation not permitted reading /Users/o/Documents/app",
+                "reason": "Operation not permitted reading /srv/work/app",
                 super::super::origin::CALLER_SESSION_ARG: "hs-rb",
             }))
             .await
