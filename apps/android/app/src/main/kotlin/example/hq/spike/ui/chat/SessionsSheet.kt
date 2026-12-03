@@ -88,8 +88,9 @@ fun SessionsSheet(sessions: SessionsUi, actions: ChatActions) {
     }
 }
 
+/** One watched agent: its name and state, a Stop watching word, and the Drive switch. The sheet and the Helpers pane both list them. */
 @Composable
-private fun SessionRow(s: WatchedSession, busy: Boolean, actions: ChatActions) {
+internal fun SessionRow(s: WatchedSession, busy: Boolean, actions: ChatActions) {
     val name = SessionsReducer.name(s, stringResource(R.string.sessions_unnamed))
     val status = stringResource(statusWords(s))
     val line = listOfNotNull(s.harness.takeIf { it.isNotBlank() && it != name }, s.taskDisplayId, status).joinToString(" · ")

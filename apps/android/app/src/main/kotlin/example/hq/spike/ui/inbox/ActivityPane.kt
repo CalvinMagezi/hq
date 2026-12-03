@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -52,19 +55,32 @@ import example.hq.spike.ui.theme.Mts
 
 private val Small = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
-/** The two panes of the Needs-you layer: Needs you, and Activity, which holds Updates and Done behind a switch. The count on Activity is what is unread. */
+/**
+ * The panes of the Needs-you layer: Needs you, and Activity, which holds Updates and Done behind a switch. The count on Activity is
+ * what is unread. With [work] the Tasks and Helpers panes follow, four tabs that take the room their words need.
+ */
 @Composable
-internal fun PaneTabs(ui: InboxUi, onTab: (InboxTab) -> Unit) {
-    val onActivity = ui.tab != InboxTab.Needs
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }) {
-        listOf(
-            Triple(InboxTab.Needs, R.string.inbox_tab_needs, ui.shownNeeds.size),
-            Triple(InboxTab.Updates, R.string.chat_pane_activity, ui.unreadUpdates.size),
-        ).forEach { (tab, label, count) ->
-            val on = if (tab == InboxTab.Needs) !onActivity else onActivity
+internal fun PaneTabs(ui: InboxUi, onTab: (InboxTab) -> Unit, work: Boolean = false) {
+    val tabs = buildList {
+        add(Triple(InboxTab.Needs, R.string.inbox_tab_needs, ui.shownNeeds.size))
+        add(Triple(InboxTab.Updates, R.string.chat_pane_activity, ui.unreadUpdates.size))
+        if (work) {
+            add(Triple(InboxTab.Tasks, R.string.chat_pane_tasks, 0))
+            add(Triple(InboxTab.Helpers, R.string.chat_pane_helpers, 0))
+        }
+    }
+    val four = tabs.size > 2
+    val inset = if (four) 4.dp else 16.dp
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) },
+        horizontalArrangement = if (four) Arrangement.SpaceEvenly else Arrangement.Start,
+    ) {
+        tabs.forEach { (tab, label, count) ->
+            val on = if (tab == InboxTab.Updates) ui.tab.inActivity else ui.tab == tab
             Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).selectable(selected = on, role = Role.Tab, onClick = { if (!on) onTab(tab) })
-                    .drawBehind { if (on) drawRoundRect(Mts.BrandGreen, Offset(16.dp.toPx(), size.height - 3.dp.toPx()), Size(size.width - 32.dp.toPx(), 3.dp.toPx()), CornerRadius(3.dp.toPx())) },
+                Modifier.then(if (four) Modifier else Modifier.weight(1f)).heightIn(min = 48.dp).selectable(selected = on, role = Role.Tab, onClick = { if (!on) onTab(tab) })
+                    .drawBehind { if (on) drawRoundRect(Mts.BrandGreen, Offset(inset.toPx(), size.height - 3.dp.toPx()), Size(size.width - 2 * inset.toPx(), 3.dp.toPx()), CornerRadius(3.dp.toPx())) }
+                    .padding(horizontal = if (four) 8.dp else 0.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -103,6 +119,27 @@ internal fun ActivitySwitch(ui: InboxUi, onTab: (InboxTab) -> Unit) {
                     if (count > 0) Count(count, on)
                 }
             }
+        }
+    }
+}
+
+/** All, Tasks, Helpers and HQ above the Updates list, each with how many updates it holds; the one that is on is filled with ink, never green. */
+@Composable
+internal fun UpdateChips(updates: List<InboxCard>, on: UpdateFilter, onPick: (UpdateFilter) -> Unit) {
+    val w = rememberWords()
+    val counts = UpdateKinds.counts(updates)
+    val group = stringResource(R.string.tasks_show)
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp).semantics { contentDescription = group }.testTag("update-chips"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        UpdateFilter.entries.forEach { f ->
+            val picked = f == on
+            Box(
+                Modifier.heightIn(min = 48.dp).clip(CircleShape).then(if (picked) Modifier.background(Mts.Ink) else Modifier.border(1.dp, Mts.Line, CircleShape))
+                    .selectable(selected = picked, role = Role.Tab, onClick = { if (!picked) onPick(f) }).padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(f.label(w, counts[f] ?: 0), style = HqType.BodySmBold, color = if (picked) Mts.Surface000 else Mts.Ink, maxLines = 1) }
         }
     }
 }

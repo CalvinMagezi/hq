@@ -39,6 +39,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,17 +93,29 @@ private fun CardIcon.vector(): ImageVector = when (this) {
     CardIcon.Warning -> HqIcons.Warning
 }
 
-/** The Inbox place: what needs the owner, what HQ reports, and what was decided. */
+/**
+ * The Inbox place: what needs the owner, what HQ reports, and what was decided. With [tasksPane] and [helpersPane] the sheet also
+ * has a Tasks tab and a Helpers tab; without them it has the two it always had.
+ */
 @Composable
-fun InboxScreen(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit, onSeeAllowed: () -> Unit = {}) {
+fun InboxScreen(
+    ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit, onSeeAllowed: () -> Unit = {},
+    tasksPane: (@Composable () -> Unit)? = null, helpersPane: (@Composable () -> Unit)? = null,
+) {
+    // A chip is a way of looking, not a place: it starts at All again each time the sheet opens.
+    var filter by rememberSaveable { mutableStateOf(UpdateFilter.All) }
+    val work = tasksPane != null && helpersPane != null
     Column(Modifier.fillMaxSize()) {
-        PaneTabs(ui, actions.onTab)
-        if (ui.tab != InboxTab.Needs) ActivitySwitch(ui, actions.onTab)
+        PaneTabs(ui, actions.onTab, work)
+        if (ui.tab.inActivity) ActivitySwitch(ui, actions.onTab)
+        if (ui.tab == InboxTab.Updates) UpdateChips(ui.shownUpdates, filter) { filter = it }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (ui.tab) {
-                InboxTab.Needs -> NeedsFeed(ui, actions, onTakeLook)
-                InboxTab.Updates -> UpdatesFeed(ui, actions)
-                InboxTab.Done -> DoneFeed(ui, actions, onSeeAllowed)
+            when {
+                ui.tab == InboxTab.Updates -> UpdatesFeed(ui, actions, filter)
+                ui.tab == InboxTab.Done -> DoneFeed(ui, actions, onSeeAllowed)
+                ui.tab == InboxTab.Tasks && work -> tasksPane?.invoke()
+                ui.tab == InboxTab.Helpers && work -> helpersPane?.invoke()
+                else -> NeedsFeed(ui, actions, onTakeLook)
             }
             ui.line?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }
@@ -565,10 +579,11 @@ internal fun DoneList(entries: List<DoneEntry>, actions: InboxActions, restoring
 }
 
 @Composable
-private fun UpdatesFeed(ui: InboxUi, actions: InboxActions) {
-    val rows = ui.shownUpdates
+private fun UpdatesFeed(ui: InboxUi, actions: InboxActions, filter: UpdateFilter = UpdateFilter.All) {
+    val rows = UpdateKinds.shown(ui.shownUpdates, filter)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (rows.isNotEmpty()) item {
+        // Mark all and Clear all act on every update, whichever chip is on, so they show while there is any update at all.
+        if (ui.shownUpdates.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
                 if (ui.unreadUpdates.isNotEmpty()) Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onReadAll).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.inbox_read_all), style = HqType.BodySmBold, color = Mts.BrandBlue) }
                 Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onClearAll).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.inbox_clear_all_updates), style = HqType.BodySmBold, color = Mts.BrandBlue) }

@@ -49,7 +49,8 @@ private val Small = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
 /** What a note page needs to take a question and show its answer; the shell fills it from the chat. */
 class NoteAskHooks(
-    val card: NoteAskCard? = null,
+    /** The latest question asked from each note, with its answer; a note page shows its own. */
+    val cards: List<NoteAskCard> = emptyList(),
     /** The note's path and title, then the words. */
     val onAsk: (String, String, String) -> Unit = { _, _, _ -> },
     val onOpenChat: () -> Unit = {},
@@ -108,6 +109,7 @@ private fun AskCard(card: NoteAskCard, onOpenChat: () -> Unit) {
                 Spinner(16)
                 Text(stringResource(R.string.note_ask_waiting), style = HqType.BodySm, color = Mts.InkMuted)
             }
+            AskReply.NotSent -> Text(stringResource(R.string.note_ask_failed), style = HqType.BodySm, color = Mts.InkMuted)
             is AskReply.Answered -> Text(NoteAsks.quote(r.text), style = HqType.BodySm, color = Mts.Ink, maxLines = 5, overflow = TextOverflow.Ellipsis)
         }
         Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onOpenChat), contentAlignment = Alignment.CenterStart) {
