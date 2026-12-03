@@ -22,6 +22,9 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
     private val _line = MutableStateFlow<UsageLine?>(null)
     /** The line the Chat head shows under "HQ"; null until the server has said anything about usage. */
     val line: StateFlow<UsageLine?> = _line
+    private val _snapshot = MutableStateFlow<UsageSnapshot?>(null)
+    /** What the usage routes last answered, for the usage sheet and the More menu; null until one has. */
+    val snapshot: StateFlow<UsageSnapshot?> = _snapshot
     private val _model = MutableStateFlow<String?>(null)
     val model: StateFlow<String?> = _model
     private var frozen = false
@@ -36,10 +39,11 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun freeze(fixed: BalanceChip?, line: UsageLine? = null) {
+    fun freeze(fixed: BalanceChip?, line: UsageLine? = null, snapshot: UsageSnapshot? = null) {
         frozen = true
         _chip.value = fixed
         _line.value = line
+        _snapshot.value = snapshot
     }
 
     suspend fun refresh() {
@@ -59,6 +63,7 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
             val snapshot = UsageSnapshot(settings, rest[0], rest[1], rest[2])
             _chip.value = UsageWords.chip(words, snapshot)
             _line.value = UsageWords.line(words, snapshot)
+            _snapshot.value = snapshot
         }
     }
 

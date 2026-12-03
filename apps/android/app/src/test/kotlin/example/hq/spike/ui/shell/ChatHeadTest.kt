@@ -122,7 +122,7 @@ class ChatHeadTest {
         rule.onNodeWithText("page Chat").assertIsDisplayed()
     }
 
-    @Test fun aTapOnTheUsageLineOpensTheUsagePageItNames() {
+    @Test fun aTapOnTheUsageLineTellsTheShellWhichPageItSpeaksFor() {
         var opened: ChipTarget? = null
         rule.setContent { HqTheme { HqShell(usage = openRouter, onUsage = { opened = it }) { Text("page") } } }
         rule.onNodeWithContentDescription("HQ. OpenRouter \$12.40 left. Open usage").performClick()

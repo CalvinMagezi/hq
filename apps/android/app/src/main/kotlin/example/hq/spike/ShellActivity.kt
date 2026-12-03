@@ -104,8 +104,12 @@ import example.hq.spike.ui.firstrun.Step
 import example.hq.spike.ui.startup.FirstLaunch
 import example.hq.spike.ui.startup.StartRules
 import example.hq.spike.ui.usage.ChipTarget
+import example.hq.spike.ui.usage.UsageSheet
+import example.hq.spike.ui.usage.UsageSheetWords
 import example.hq.spike.ui.usage.UsageViewModel
 import example.hq.spike.ui.usage.balanceFixture
+import example.hq.spike.ui.usage.rememberUsageDetail
+import example.hq.spike.ui.usage.snapshotFixture
 import example.hq.spike.ui.shell.NotBuilt
 import example.hq.spike.ui.shell.Place
 import example.hq.spike.ui.theme.HqTheme
@@ -172,6 +176,8 @@ class ShellActivity : ComponentActivity() {
     private var upgraderOpen by mutableStateOf(false)
     private var postReplyNotifOpen by mutableStateOf(false)
     private var connectionOpen by mutableStateOf(false)
+    /** The usage sheet a tap on the usage line in the Chat head opens. */
+    private var usageOpen by mutableStateOf(false)
 
     /** The app lock covers everything until the PIN is typed (data/AppLock.kt). */
     private var locked by mutableStateOf(false)
@@ -501,7 +507,7 @@ class ShellActivity : ComponentActivity() {
         tasksFixture?.let(tasks::freeze)
         helpersFixture?.let(helpers::freeze)
         settingsFixture?.let(settings::freeze)
-        debugExtra(intent, "balance")?.let { usage.freeze(balanceFixture(it), example.hq.spike.ui.usage.lineFixture(it)) }
+        debugExtra(intent, "balance")?.let { usage.freeze(balanceFixture(it), example.hq.spike.ui.usage.lineFixture(it), snapshotFixture(it)) }
         if (notesFixture != null) notes.freeze(notesFixture) else fixture?.let(chat::freeze)
         setContent {
             val status by services.status.collectAsStateWithLifecycle()
@@ -515,9 +521,17 @@ class ShellActivity : ComponentActivity() {
             val balance by usage.chip.collectAsStateWithLifecycle()
             val activeModel by usage.model.collectAsStateWithLifecycle()
             val usageLine by usage.line.collectAsStateWithLifecycle()
+            val usageSnapshot by usage.snapshot.collectAsStateWithLifecycle()
+            val usageDetail = rememberUsageDetail(usageSnapshot)
+            val usageWords = example.hq.spike.ui.shell.rememberWords()
+            // Spending and the AI service are two pages of Settings; the usage line, the sheet and the More menu all lead to them.
+            val openSpending = { usageOpen = false; settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Spending) }
+            val openAiService = { usageOpen = false; settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }
             // A pick made in Settings reaches the model beside "Connected" at once, not at the next minute's poll.
             LaunchedEffect(settingsState.snap.settings) { if (settingsState.snap.settings != null) usage.refresh() }
             val shown: Connection = if (fixture == null) status else Connection.Connected
+            // The sheet shows what the server last said; once HQ is not reachable the usage line is gone, and so is the sheet.
+            LaunchedEffect(shown is Connection.Connected) { if (shown !is Connection.Connected) usageOpen = false }
             searchSources = { example.hq.spike.ui.search.SearchSources(tasksState.tasks, chatState.chats, helpersState.cards, shown is Connection.ServerUnreachable || shown is Connection.ServerSignedOut, (notesState.recent + notesState.pinned).flatMap { it.tags }.distinct()) }
             val startupFixture = when (fixtureName) { "x-starting" -> Startup.Starting; else -> null }
             val firstDone = remember(status) { FirstLaunch.isDone(this@ShellActivity) }
@@ -611,7 +625,10 @@ class ShellActivity : ComponentActivity() {
                         )
                     },
                     startAt = start, needs = if (badge > 0) badge else inboxState.badge,
-                    usage = usageLine, onUsage = { target -> settings.actions.onOpen(); settings.actions.onPage(if (target == ChipTarget.Spending) SettingsPage.Spending else SettingsPage.Keys) },
+                    usage = usageLine,
+                    // A tap on the usage line opens the sheet; with nothing read yet there is no sheet, so it goes to the page the line names.
+                    onUsage = { target -> if (usageDetail != null) usageOpen = true else if (target == ChipTarget.Spending) openSpending() else openAiService() },
+                    onSpending = { openSpending() }, spendingHint = UsageSheetWords.menuHint(usageWords, usageDetail),
                     notesDot = notesState.dot, status = shown,
                     onSearch = { openSearch(example.hq.spike.ui.search.SearchStart()) }, onOpenSearch = ::openSearch, onSettings = settings.actions.onOpen, updateDot = settingsState.updateDot,
                     subline = { place ->
@@ -627,7 +644,7 @@ class ShellActivity : ComponentActivity() {
                     },
                     request = requested, onRequestHandled = { requested = null },
                     aboveBar = { place -> if (place != Place.Tasks) tasksState.line?.let { Snack(it, tasks.actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) } },
-                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (connectionOpen) ConnectionHost(shown, freeBytes); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place
