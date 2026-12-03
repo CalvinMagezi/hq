@@ -61,7 +61,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
 
 #[tauri::command]
 fn startup_warning(startup: State<'_, Startup>) -> Option<String> {
-    startup.warning.clone()
+    startup.warning.lock().ok().and_then(|w| w.clone())
 }
 
 #[tauri::command]

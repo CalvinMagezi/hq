@@ -173,6 +173,22 @@ refused.
 The app-written keys hold what it learned: the usual start time (the median of the last five starts) and whether the rename was handled. Port, relay, name and `hq_path` changes apply the next time the app opens. The host's own output goes to
 `~/.hq/desktop/host.log` (owner-only). The app reads the same `~/.hq/config.yaml` as `hq`.
 
+## Links that open the app
+
+The installed app answers the `hq://` scheme, so another program on the Mac can open it, for
+example `open hq://chat`.
+
+| Link | Opens |
+|------|-------|
+| `hq://chat` | The chat |
+| `hq://inbox` | The inbox |
+| `hq://inbox/<id>` | One inbox item |
+
+Any web page or program can send a link, so nothing else is accepted: no query, no other page and
+no action. An unknown link only brings the app forward. A link never starts the host or switches
+pairing on. If the page cannot open (for example the phone is the hub and cannot be reached), the
+Hub window shows why. macOS registers the scheme for a built `AgentHQ.app`, not for `tauri dev`.
+
 ## Finding `hq`
 
 The app runs HQ's own `hq` program and looks for it when it opens, in this order:

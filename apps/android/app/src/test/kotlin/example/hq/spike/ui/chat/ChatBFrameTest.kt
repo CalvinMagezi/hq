@@ -52,7 +52,8 @@ class ChatBFrameTest {
 
     @Test fun everyFollowUpChipCatalogueStringIsAtMostFortyCharsWithoutEmDash() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
-        ReplyToolKind.entries.forEach { kind ->
+        // A reply with no tool gets no chips at all, so only the kinds that have a table are checked.
+        ReplyToolKind.entries.filter { it != ReplyToolKind.None }.forEach { kind ->
             val ids = FollowUpChips.TABLE[kind].orEmpty()
             assertTrue("Expected 1..3 chips for $kind", ids.size in 1..FollowUpChips.MAX)
             ids.forEach { resId ->

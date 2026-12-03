@@ -97,6 +97,14 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
     allowed.then(|| path.to_string())
 }
 
+/// The page an `hq://` link opens, or none. A link comes from any program or web page, so only the
+/// chat and the inbox are accepted, with no query and no action; the scheme is the Android app's.
+pub fn link_path(link: &str) -> Option<String> {
+    let path = format!("/{}", link.strip_prefix("hq://")?);
+    let linkable = matches!(path.as_str(), "/chat" | "/inbox") || path.starts_with("/inbox/");
+    linkable.then(|| main_path_allowed(&path)).flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +184,37 @@ mod tests {
         assert_eq!(CONTROL_TITLE, "HQ Hub");
         assert_eq!(main_title(false), "HQ");
         assert_eq!(main_title(true), "HQ · HQ on your phone");
+    }
+
+    #[test]
+    fn a_link_opens_only_the_chat_and_the_inbox() {
+        for (link, path) in [
+            ("hq://chat", "/chat"),
+            ("hq://inbox", "/inbox"),
+            ("hq://inbox/appr_1-X", "/inbox/appr_1-X"),
+        ] {
+            assert_eq!(link_path(link).as_deref(), Some(path), "{link}");
+        }
+        for bad in [
+            "hq://",
+            "hq://notes",
+            "hq://helpers/a",
+            "hq://settings/devices",
+            "hq://chat/",
+            "hq://chat?q=x",
+            "hq://chat#token=t",
+            "hq://inbox/",
+            "hq://inbox/..",
+            "hq://inbox/a/approve",
+            "hq://inbox/a?x=1",
+            "hq:chat",
+            "hq:///chat",
+            "hq://user@chat",
+            "https://chat",
+            "/chat",
+        ] {
+            assert_eq!(link_path(bad), None, "{bad}");
+        }
     }
 
     #[test]

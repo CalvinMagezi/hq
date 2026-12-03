@@ -11,6 +11,14 @@ class ChatSlotTest {
     private val offer = Offer("dated_todo", "Want me to add this to your tasks?", "Add it.", send = true)
     private fun reply(offer: Offer?) = UiMessage("r1", Speaker.Reply, "Done.", offer = offer)
 
+    @Test fun whatIsPendingTakesTheSlotOnlyWhenNothingElseWantsIt() {
+        assertEquals(SlotItem.Now, ChatSlot.pick(hasApproval = false, offered = null, result = null, hasNow = true))
+        assertEquals(SlotItem.Chips, ChatSlot.pick(hasApproval = false, offered = null, result = null, hasChips = true, hasNow = true))
+        assertEquals(SlotItem.Offer, ChatSlot.pick(hasApproval = false, offered = offer, result = null, hasNow = true))
+        assertEquals(SlotItem.Approval, ChatSlot.pick(hasApproval = true, offered = null, result = null, hasNow = true))
+        assertEquals(SlotItem.None, ChatSlot.pick(hasApproval = false, offered = null, result = null, hasNow = false))
+    }
+
     @Test fun anApprovalWinsOverAnOfferAndNeverBothShow() {
         assertEquals(SlotItem.Approval, ChatSlot.pick(hasApproval = true, offered = offer, result = null, hasChips = true))
         assertEquals(SlotItem.Approval, ChatSlot.pick(hasApproval = true, offered = null, result = OfferResult.Later, hasChips = true))

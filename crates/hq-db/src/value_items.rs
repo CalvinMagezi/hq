@@ -444,6 +444,21 @@ pub fn count_waiting_with_prefix(db: &Database, prefix: &str) -> Result<i64> {
     })
 }
 
+/// The creation time and id of the oldest request still waiting under `prefix`.
+pub fn oldest_waiting_with_prefix(db: &Database, prefix: &str) -> Result<Option<(String, String)>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT created_at, id FROM value_items
+             WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
+               AND (expires_at IS NULL OR expires_at > ?2)
+             ORDER BY created_at LIMIT 1",
+            params![format!("{}%", escape_like(prefix)), ts(&Utc::now())],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+    })
+}
+
 /// Spends the newest signed approval for `dedup_key`: true for the one caller that may act on
 /// it, false when there is none or it was already spent.
 pub fn consume_approval(db: &Database, dedup_key: &str) -> Result<bool> {

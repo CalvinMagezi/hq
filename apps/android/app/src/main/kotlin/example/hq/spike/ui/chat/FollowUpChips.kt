@@ -38,6 +38,7 @@ object FollowUpChips {
     const val LABEL_MAX = 40
 
     // Proposal: static table per tool kind until HQ returns server-side follow-up hints.
+    // A reply that used no tool gets none: a plain answer is not followed by canned questions.
     val TABLE: Map<ReplyToolKind, List<Int>> = mapOf(
         ReplyToolKind.NoteSaved to listOf(
             R.string.chat_chip_note_1,
@@ -53,11 +54,6 @@ object FollowUpChips {
             R.string.chat_chip_search_1,
             R.string.chat_chip_search_2,
             R.string.chat_chip_search_3,
-        ),
-        ReplyToolKind.None to listOf(
-            R.string.chat_chip_neutral_1,
-            R.string.chat_chip_neutral_2,
-            R.string.chat_chip_neutral_3,
         ),
     )
 
