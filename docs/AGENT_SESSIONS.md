@@ -2,7 +2,7 @@
 audience: build
 order: 10
 summary: "How HQ starts, watches and drives coding agent sessions."
-updated: 2026-11-19
+updated: 2026-12-03
 ---
 
 # Agent sessions
@@ -20,6 +20,34 @@ A **host** is a machine running `hq host`. `native` (also written `local`) is th
 HQ runs on. Any other host is a machine you paired (see [JOIN_A_MACHINE.md](JOIN_A_MACHINE.md))
 and is reached over ssh, which is how HQ on a VPS can run and watch agents on a laptop
 whenever the laptop is on and reachable over Tailscale.
+
+### Choosing the agent (`agent_host.routing`)
+
+`harness` is optional on `harness_session_spawn`. Left out, or `auto`, HQ picks the agent in plain
+code, without a model: it walks the owner's list for the session's `purpose` and takes the first
+agent that is known, allowed for that purpose (a general-purpose agent never takes `code`),
+installed where it would run (checked on a local host; a remote host is trusted), under its
+`agent_host.spawn_limits.max_live_per_harness` cap and below its quota block line (`docs/LANE_QUOTAS.md`).
+When the first choice already runs `spread_after` sessions the next usable agent is preferred, so
+a fan-out uses the fleet and not one lane. A reviewer that `observe`s sessions avoids those
+sessions' agents when another is usable. The reply's `chosen` says which agent and why, and what
+was passed over. The agents after it are its fallbacks if it cannot sign in or is rate limited.
+Naming a `harness` skips all of this, so "use codex for this" is a per-task override.
+
+```yaml
+agent_host:
+  routing:
+    code: [claude-code, codex, cursor]     # empty list: the built-in order
+    research: [pi, antigravity, opencode]
+    review: [codex, claude-code]
+    general: [pi]                          # monitor and general
+    spread_after: 3                        # 0 never spreads
+```
+
+The built-in orders are a starting guess (code starts with Claude Code, reading work with the
+lighter lanes), not a ranking of what any vendor is good at: set your own. An agent session
+delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
+`agent_host.teams.harnesses`; with none listed that is its own agent.
 
 ### Choosing the model
 

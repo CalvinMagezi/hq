@@ -517,6 +517,18 @@ async fn launch_with(
     let profile = harness.profile.as_ref();
     let acp_argv = acp_argv_for(harness, &l)?;
     let (prompt, withheld) = launch_prompt(db, &l)?;
+    let note = lead_brief::for_start(
+        &agent_host_config(),
+        l.purpose,
+        l.mission_id.is_some(),
+        l.parent.is_some(),
+        mcp.is_some(),
+        !l.resuming && l.one_shot.is_none(),
+    );
+    let prompt = match (prompt, note) {
+        (Some(p), Some(n)) if !p.trim().is_empty() => Some(format!("{p}\n\n{n}")),
+        (p, _) => p,
+    };
     let strict = launch_is_strict(db, &l)?;
     let prompt = prompt.as_deref().filter(|p| !p.trim().is_empty());
     // A resume is not handed the prompt at start: its prompt is a follow-up, typed in as one.

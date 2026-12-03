@@ -60,6 +60,24 @@ pub fn add_relay_message(
     Ok(message)
 }
 
+/// The newest message `from_session` sent to `to_session`, if any: a worker's last report to
+/// the session that started it.
+pub fn last_message_between(
+    conn: &Connection,
+    from_session: &str,
+    to_session: &str,
+) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT body FROM task_comments \
+             WHERE kind = ?1 AND sender_session_id = ?2 AND to_session_id = ?3 \
+             ORDER BY id DESC LIMIT 1",
+            params![KIND_MESSAGE, from_session, to_session],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
 /// A message held back until it is due, and how many such messages its sender may have waiting.
 #[derive(Debug, Clone, Copy)]
 pub struct Delay {

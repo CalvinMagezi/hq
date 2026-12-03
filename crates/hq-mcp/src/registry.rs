@@ -55,6 +55,7 @@ pub fn create_default_registry(
         None,
     ));
     tools.extend(subagent_runs::create_subagent_run_tools(db.clone(), None));
+    tools.push(Box::new(hq_tools::presence::PresenceTool::new(db.clone())));
     tools.extend(tasks::create_task_tools(
         vault_path.clone(),
         vault_client.clone(),
@@ -376,6 +377,7 @@ mod tests {
             ("spark", crate::gateway::SPARK_READONLY_ALLOWLIST),
             ("handoff", crate::gateway::HANDOFF_ALLOWLIST),
             ("tasks", crate::gateway::TASKS_ALLOWLIST),
+            ("presence", crate::gateway::PRESENCE_ALLOWLIST),
         ] {
             for name in list {
                 assert!(

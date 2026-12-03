@@ -509,3 +509,22 @@ fn the_sweep_leaves_a_task_an_agent_holds_and_honours_a_space_scope() {
         "held is leased and elsewhere is in another space"
     );
 }
+
+#[test]
+fn editing_an_old_completed_task_does_not_count_it_as_completed_again() {
+    let (db, initiative) = setup();
+    make(&db, "old", &initiative, None).unwrap();
+    complete(&db, "old", 5);
+    db.with_conn(|c| {
+        c.execute("UPDATE tasks SET updated_at = datetime('now')", [])?;
+        Ok(())
+    })
+    .unwrap();
+    let since = (chrono::Utc::now() - chrono::Duration::days(1))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let count = || db.with_conn(|c| count_completed_since(c, &since)).unwrap();
+    assert_eq!(count(), 0);
+    complete(&db, "old", 0);
+    assert_eq!(count(), 1);
+}

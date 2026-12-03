@@ -56,6 +56,8 @@ pub(crate) enum ApiIdentity {
     /// The handoff-scoped key: Spark's reads plus task writes and session
     /// spawn/send. Callers must apply `HANDOFF_ALLOWLIST`.
     Handoff,
+    /// The presence-scoped key: `PRESENCE_ALLOWLIST` and nothing else.
+    Presence,
 }
 
 /// Resolve the caller's identity against explicit key values rather than
