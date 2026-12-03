@@ -109,6 +109,10 @@ impl Writer {
             }
             Block::Table(t) => self.table(t),
             Block::Svg(svg) => format!("<div class=\"chart\">{svg}</div>\n"),
+            Block::Chart(c) => match c.svg() {
+                Some(svg) => format!("<div class=\"chart\">{svg}</div>\n"),
+                None => self.blocks(&c.as_blocks()),
+            },
             Block::Rule => "<hr>\n".to_owned(),
         }
     }

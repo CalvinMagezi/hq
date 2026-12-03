@@ -499,7 +499,7 @@ mod tests {
             assert!(bytes.starts_with(magic), "{format} bytes");
             let fidelity = out["fidelity"].as_str().unwrap();
             assert!(
-                fidelity.contains("not drawn") && fidelity.contains("comments"),
+                fidelity.contains("harts are drawn") && fidelity.contains("comments"),
                 "{fidelity}"
             );
         }

@@ -319,6 +319,8 @@ fn blocks_to_items(blocks: &[Block], out: &mut Vec<Item>, pictures: &mut Vec<(St
                 }
                 out.push(Item::Table(rows));
             }
+            // A slide cannot draw a chart yet, so it carries the numbers as a table.
+            Block::Chart(c) => blocks_to_items(&c.as_blocks(), out, pictures),
             Block::Rule | Block::Svg(_) => {}
         }
     }
