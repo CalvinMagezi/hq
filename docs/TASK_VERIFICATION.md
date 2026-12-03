@@ -201,9 +201,20 @@ Leave `reviewer_monthly_ceiling_usd` unset and verification calls no model at al
 gates still run: a red required check, a PR closed without merging, a missing note or a failing
 probe fails the task and sends it back (or escalates after `max_attempts`), and a task with no
 artifacts or no criteria waits for its worker. What the gates never do is pass a task on their own:
-with no reviewer, every pass is yours. This is deliberate. Passing needs a semantic check that the
+with no reviewer, every pass is yours unless you turn on the local pass below. This is deliberate. Passing needs a semantic check that the
 work matches the criteria, and nothing deterministic gives that. A phone running HQ (`profile:
 mobile`, data saver on) also skips the `verify-dispatch` task entirely.
+
+### Local pass: completing merged code without a reviewer
+
+`tasks.verification.local_pass: true` (off by default) lets a tier 1 task pass with no reviewer budget when
+machine evidence alone is in order: every linked pull request is merged, the required checks passed on the head
+commit and the diff scan raised no flag. No model runs and no task text leaves the machine. It proves the change
+landed with green CI, not that it does what the task asked, so the verdict says "No reviewer read the work against
+the task", a task without an Acceptance section is not sent back for it, and the audit sample still reaches you.
+It never covers tier 0 or tier 2, an open or draft pull request, a missing or unreadable diff, or a change that
+skips a test or weakens CI. With a reviewer budget set, the reviewer decides as before. To use it, set
+`mode: enforce`, `enforce_tiers: [1]` and `local_pass: true`.
 
 ## Can you trust it
 

@@ -432,7 +432,9 @@ pub fn gate(ev: &Evidence, cfg: &VerificationConfig) -> Gate {
         }
         return Gate::Settled(Resolution::inconclusive(why, WaitingFor::Worker));
     }
-    if ev.tier >= 1 && ev.contract.is_assessed_only() {
+    // A local pass judges no criteria, so a task that states none is not sent back for it.
+    let local_pass = cfg.local_pass && !cfg.reviewer_enabled();
+    if ev.tier >= 1 && ev.contract.is_assessed_only() && !local_pass {
         return Gate::Settled(Resolution::inconclusive(
             "this task states no acceptance criteria, so there is nothing to check its change against. Add an Acceptance section to the description.",
             WaitingFor::Worker,
@@ -493,6 +495,9 @@ pub fn gate(ev: &Evidence, cfg: &VerificationConfig) -> Gate {
             ));
         }
     }
+    if local_pass && let Some(pass) = local_machine_pass(ev, level) {
+        return Gate::Settled(pass);
+    }
     if !cfg.reviewer_enabled() {
         return Gate::Settled(Resolution::defer(
             "no reviewer is configured: set tasks.verification.reviewer_monthly_ceiling_usd to allow model review",
@@ -501,6 +506,50 @@ pub fn gate(ev: &Evidence, cfg: &VerificationConfig) -> Gate {
         ));
     }
     Gate::NeedsReview { level }
+}
+
+/// The pass `tasks.verification.local_pass` allows without a reviewer: a tier 1 change whose pull
+/// request is merged, whose required checks were green on the head commit and whose diff raised
+/// no flag. It cites the observations that show this and claims nothing more.
+fn local_machine_pass(ev: &Evidence, level: &str) -> Option<Resolution> {
+    if ev.tier != 1 || level != "machine_peer" || !ev.flags.is_empty() {
+        return None;
+    }
+    if ev.prs.is_empty() || !ev.prs.iter().all(|p| p.facts.merged) {
+        return None;
+    }
+    let cited: Vec<&str> = ev
+        .log
+        .items()
+        .iter()
+        .filter(|o| {
+            o.ok == Some(true)
+                && !o.unavailable
+                && matches!(
+                    o.kind.as_str(),
+                    "pr_state" | "check_runs" | "required_checks"
+                )
+        })
+        .map(|o| o.id.as_str())
+        .collect();
+    if cited.is_empty() {
+        return None;
+    }
+    let n = ev.prs.len();
+    Some(Resolution::Pass {
+        level: "machine_peer",
+        independence: "different_session",
+        criteria: json!([{
+            "text": "The change is merged and its required checks passed on the head commit",
+            "result": "pass",
+            "observation_ids": cited,
+            "note": "machine evidence only: nobody read the work against the task",
+        }]),
+        summary: format!(
+            "Local pass: {n} pull request{} merged with required checks green and no diff flags. No reviewer read the work against the task.",
+            if n == 1 { "" } else { "s" }
+        ),
+    })
 }
 
 /// The criteria a reviewer is asked to judge.
