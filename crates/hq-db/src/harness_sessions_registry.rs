@@ -281,6 +281,16 @@ pub fn list(
     Ok(rows)
 }
 
+/// How many sessions are in each status, counted by the database. A caller that reads the newest
+/// N rows and counts them gets a wrong total as soon as there are more than N sessions.
+pub fn count_by_status(conn: &Connection) -> Result<std::collections::BTreeMap<String, i64>> {
+    let mut stmt = conn.prepare("SELECT status, COUNT(*) FROM harness_sessions GROUP BY status")?;
+    let counts = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(counts)
+}
+
 /// Every session launched for one mission (an HQ task id), newest first.
 pub fn list_for_mission(conn: &Connection, mission_id: &str) -> Result<Vec<HarnessSessionRow>> {
     let mut stmt = conn.prepare(&format!(

@@ -6,8 +6,12 @@ use super::*;
 use crate::registry::HqTool;
 use async_trait::async_trait;
 
-/// Most sessions read from the registry for one report.
+/// Most of the newest sessions read for one report, used to find the teams the running ones
+/// belong to. It no longer bounds the counts, which the database makes.
 const SCAN_LIMIT: usize = 500;
+/// Most running sessions read for one report. Running sessions are always read in full, not only
+/// when they are among the newest, because a long-running old one is the one nobody remembers.
+const RUNNING_LIMIT: usize = 2000;
 /// Blocked sessions named in a reply, oldest wait first; the count covers all of them.
 pub const MAX_BLOCKED_ROWS: usize = 10;
 /// Driven sessions named in a reply.
@@ -39,12 +43,14 @@ impl HqTool for HarnessFleetStatusTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || {
-            let rows = db.with_conn(|c| registry::list(c, None, SCAN_LIMIT))?;
-            // A claude.ai connection sees only the sessions it may drive.
+            let (rows, counts) = db.with_conn(gather)?;
+            // A claude.ai connection sees only the sessions it may drive, and counts only those.
+            let connector = connector_label(&args).is_some();
             let rows: Vec<HarnessSessionRow> = rows
                 .into_iter()
                 .filter(|r| connector_may_drive(&db, &args, &r.id).is_ok())
                 .collect();
+            let counts = (!connector).then_some(counts);
             let running: Vec<HarnessSessionRow> = rows
                 .iter()
                 .filter(|r| r.status == registry::STATUS_RUNNING)
@@ -52,25 +58,46 @@ impl HqTool for HarnessFleetStatusTool {
                 .collect();
             let polled = poll_hosts(&running);
             let cap = agent_host_config().driven_session_cap();
-            fleet_status(&db, &rows, &polled, cap)
+            fleet_status(&db, &rows, counts, &polled, cap)
         })
         .await?
     }
 }
 
-/// The report for `rows` (newest first, as the registry lists them) against what the hosts said.
+/// Every running session, plus the newest others for the team lookup, and the database's count per
+/// status. A session that is still working is never left out because 500 newer ones were started.
+fn gather(
+    c: &rusqlite::Connection,
+) -> Result<(
+    Vec<HarnessSessionRow>,
+    std::collections::BTreeMap<String, i64>,
+)> {
+    let mut rows = registry::list(c, Some(registry::STATUS_RUNNING), RUNNING_LIMIT)?;
+    let seen: std::collections::HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+    rows.extend(
+        registry::list(c, None, SCAN_LIMIT)?
+            .into_iter()
+            .filter(|r| !seen.contains(&r.id)),
+    );
+    Ok((rows, registry::count_by_status(c)?))
+}
+
+/// The report for `rows` against what the hosts said. `rows` holds every running session and the
+/// newest others. `counts` are the database's own count per status, which is the whole fleet;
+/// `None` (a claude.ai connection, which sees only its own sessions) counts the rows instead.
 pub fn fleet_status(
     db: &Arc<Database>,
     rows: &[HarnessSessionRow],
+    counts: Option<std::collections::BTreeMap<String, i64>>,
     polled: &HostPoll,
     cap: i64,
 ) -> Result<Value> {
-    let mut by_status: std::collections::BTreeMap<&str, i64> = Default::default();
+    let mut row_counts: std::collections::BTreeMap<String, i64> = Default::default();
     let mut by_agent: std::collections::BTreeMap<String, i64> = Default::default();
     let mut blocked = Vec::new();
     let mut driven = Vec::new();
     for row in rows {
-        *by_status.entry(row.status.as_str()).or_default() += 1;
+        *row_counts.entry(row.status.clone()).or_default() += 1;
         if row.status != registry::STATUS_RUNNING {
             continue;
         }
@@ -141,10 +168,17 @@ pub fn fleet_status(
             })
         })
         .collect();
-    let total = rows.len();
+    let scan_truncated = row_counts
+        .get(registry::STATUS_RUNNING)
+        .copied()
+        .unwrap_or(0)
+        >= RUNNING_LIMIT as i64
+        || (counts.is_none() && rows.len() >= SCAN_LIMIT);
+    let by_status = counts.unwrap_or(row_counts);
+    let total = by_status.values().sum::<i64>().max(0) as usize;
     Ok(json!({
         "total_sessions": total,
-        "scan_truncated": total >= SCAN_LIMIT,
+        "scan_truncated": scan_truncated,
         "list_shows": SESSION_LIST_LIMIT,
         "list_hides": total.saturating_sub(SESSION_LIST_LIMIT),
         "by_status": by_status,
@@ -239,9 +273,15 @@ mod tests {
         }
     }
 
-    fn rows(db: &Arc<Database>) -> Vec<HarnessSessionRow> {
-        db.with_conn(|c| registry::list(c, None, SCAN_LIMIT))
-            .unwrap()
+    /// What `execute` hands to `fleet_status` for an owner call.
+    fn gathered(
+        db: &Arc<Database>,
+    ) -> (
+        Vec<HarnessSessionRow>,
+        Option<std::collections::BTreeMap<String, i64>>,
+    ) {
+        let (rows, counts) = db.with_conn(gather).unwrap();
+        (rows, Some(counts))
     }
 
     #[test]
@@ -271,7 +311,8 @@ mod tests {
             ]),
         )]);
 
-        let report = fleet_status(&db, &rows(&db), &polled, 8).unwrap();
+        let (rows, counts) = gathered(&db);
+        let report = fleet_status(&db, &rows, counts, &polled, 8).unwrap();
 
         assert_eq!(report["total_sessions"], 4);
         assert_eq!(report["by_status"]["running"], 3);
@@ -313,7 +354,8 @@ mod tests {
         .unwrap();
         let polled = HostPoll::from([("local".to_string(), Ok(agents))]);
 
-        let report = fleet_status(&db, &rows(&db), &polled, 8).unwrap();
+        let (rows, counts) = gathered(&db);
+        let report = fleet_status(&db, &rows, counts, &polled, 8).unwrap();
 
         assert_eq!(report["total_sessions"], n);
         assert_eq!(report["list_hides"], n - SESSION_LIST_LIMIT);
@@ -321,6 +363,77 @@ mod tests {
         assert_eq!(report["blocked"]["shown"], MAX_BLOCKED_ROWS);
         assert_eq!(report["driven"]["count"], n);
         assert_eq!(report["driven"]["shown"], MAX_DRIVEN_ROWS);
+    }
+
+    #[test]
+    fn counts_every_session_not_just_the_newest_few_hundred() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        for i in 0..600 {
+            seed(&db, &format!("hs-{i:03}"), None);
+        }
+        db.with_conn(|c| {
+            c.execute("UPDATE harness_sessions SET status = 'stopped'", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+        let (rows, counts) = gathered(&db);
+        let report = fleet_status(&db, &rows, counts, &HostPoll::new(), 8).unwrap();
+
+        assert_eq!(report["total_sessions"], 600);
+        assert_eq!(report["by_status"]["stopped"], 600);
+        assert_eq!(report["scan_truncated"], false);
+    }
+
+    #[test]
+    fn a_running_session_older_than_the_newest_five_hundred_is_still_reported() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed(&db, "hs-old-runner", None);
+        for i in 0..520 {
+            seed(&db, &format!("hs-new-{i:03}"), None);
+        }
+        db.with_conn(|c| {
+            c.execute("UPDATE harness_sessions SET status = 'stopped'", [])?;
+            c.execute(
+                "UPDATE harness_sessions SET status = 'running', created_at = '2020-01-01 00:00:00' WHERE id = 'hs-old-runner'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let polled = HostPoll::from([(
+            "local".to_string(),
+            Ok(vec![agent(
+                "hs-old-runner",
+                AgentStatus::Blocked,
+                Some("command"),
+            )]),
+        )]);
+
+        let (rows, counts) = gathered(&db);
+        let report = fleet_status(&db, &rows, counts, &polled, 8).unwrap();
+
+        assert_eq!(report["by_status"]["running"], 1);
+        assert_eq!(report["blocked"]["count"], 1);
+        assert_eq!(
+            report["blocked"]["sessions"][0]["session_id"],
+            "hs-old-runner"
+        );
+    }
+
+    #[test]
+    fn a_claude_connection_counts_only_the_sessions_it_may_see() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed(&db, "hs-a", None);
+        seed(&db, "hs-b", None);
+        let rows = db
+            .with_conn(|c| registry::list(c, None, SCAN_LIMIT))
+            .unwrap();
+        let only_a: Vec<_> = rows.into_iter().filter(|r| r.id == "hs-a").collect();
+
+        let report = fleet_status(&db, &only_a, None, &HostPoll::new(), 8).unwrap();
+
+        assert_eq!(report["total_sessions"], 1);
     }
 
     #[test]
