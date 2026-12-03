@@ -341,3 +341,15 @@ fn a_scatter_chart_whose_x_is_not_a_number_is_left_out() {
     let (_, report) = write_xlsx_with_charts(&[stock_sheet()], &[words]).unwrap();
     assert_eq!(report.charts, 0);
 }
+
+#[test]
+fn today_is_written_as_a_formula_with_no_saved_value() {
+    let sheet = SheetSpec {
+        name: "Cal".into(),
+        header: vec!["due".into(), "days".into()],
+        types: vec![ColType::Text, ColType::Int],
+        rows: vec![vec!["2099-01-01".into(), "=A2-TODAY()".into()]],
+    };
+    let (_, report) = write_xlsx(&[sheet]).unwrap();
+    assert_eq!(report.formulas_as_text, 0, "TODAY is an Excel function");
+}

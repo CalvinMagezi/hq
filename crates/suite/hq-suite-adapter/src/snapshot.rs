@@ -3,8 +3,8 @@
 //! draw a `tile` or a `plot` as a code block.
 //!
 //! - a `tile` becomes a labelled number (`**Stock value:** UGX 213,000`);
-//! - a `plot` or a `chart` becomes a table of the values it would draw (there is no drawn chart
-//!   in the exporter yet, `docs/techdebt/dashboard-snapshot-charts.md`);
+//! - a `plot` or a `chart` becomes a fenced `chart` block, which the exporter draws as a picture
+//!   (bar, line, pie, donut) or, for any chart it cannot draw, writes as a table of the values;
 //! - a `sheet` becomes a table of its calculated values;
 //! - a `comment` is left out, so a shared file carries no review notes.
 //!
@@ -56,54 +56,21 @@ fn table(header: &[String], rows: &[Vec<String>]) -> String {
     out.trim_end().to_string()
 }
 
-fn number(v: &serde_json::Value) -> String {
-    match v.as_f64() {
-        Some(n) if n.fract() == 0.0 && n.abs() < 1e15 => format!("{}", n as i64),
-        Some(n) => format!("{n:.2}"),
-        None => v.to_string(),
-    }
+/// A chart in the format of `docs/CHART_BLOCKS.md` as a fenced `chart` block on one line, and
+/// whether the exporter will draw it (otherwise it writes the table). `None` when the data is not
+/// a chart at all.
+fn chart_fence(chart: &serde_json::Value) -> Option<(String, bool)> {
+    let one_line = serde_json::to_string(chart).ok()?;
+    let parsed = hq_export::chart::Chart::parse(&one_line)?;
+    Some((format!("```chart\n{one_line}\n```"), parsed.drawable()))
 }
 
-/// A chart in the format of `docs/CHART_BLOCKS.md` as a bold title and a table of its values.
-fn chart_table(chart: &serde_json::Value) -> Option<String> {
-    let labels = chart.get("labels")?.as_array()?;
-    let series = chart.get("series")?.as_array()?;
-    let x = chart
-        .get("xLabel")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("Label");
-    let mut header = vec![x.to_string()];
-    header.extend(series.iter().map(|s| {
-        s.get("name")
-            .and_then(|n| n.as_str())
-            .unwrap_or("Value")
-            .to_string()
-    }));
-    let rows: Vec<Vec<String>> = labels
-        .iter()
-        .enumerate()
-        .map(|(i, l)| {
-            let mut row = vec![l.as_str().map_or_else(|| l.to_string(), str::to_string)];
-            row.extend(series.iter().map(|s| {
-                s.get("values")
-                    .and_then(|v| v.get(i))
-                    .map(number)
-                    .unwrap_or_default()
-            }));
-            row
-        })
-        .collect();
-    let mut out = String::new();
-    if let Some(t) = chart
-        .get("title")
-        .and_then(|t| t.as_str())
-        .filter(|t| !t.is_empty())
-    {
-        out.push_str(&format!("**{}**\n\n", t.replace('*', "")));
+fn count(drawn: &mut usize, tabled: &mut usize, is_drawn: bool) {
+    if is_drawn {
+        *drawn += 1;
+    } else {
+        *tabled += 1;
     }
-    out.push_str(&table(&header, &rows));
-    Some(out)
 }
 
 /// A note that could not be drawn says why, in one sentence, instead of failing the share.
@@ -154,7 +121,8 @@ pub fn prepare(vault: &Path, note: &str) -> Result<Prepared> {
     let file = SuitePaths::new(vault).resolve(note)?;
     let text = std::fs::read_to_string(&file).with_context(|| format!("{note} cannot be read"))?;
     let doc = Document::parse(&text);
-    let (mut tiles, mut plots, mut sheets, mut charts, mut comments) = (0, 0, 0, 0, 0);
+    let (mut tiles, mut plots, mut sheets, mut comments) = (0, 0, 0, 0);
+    let (mut drawn, mut tabled) = (0usize, 0usize);
     let (mut missing, mut capped) = (0usize, false);
     let mut out = String::from(doc.frontmatter());
     let mut wrote = false;
@@ -191,9 +159,12 @@ pub fn prepare(vault: &Path, note: &str) -> Result<Prepared> {
                 Some(
                     match crate::sheets::plot(vault, note, i).and_then(|j| {
                         let v: serde_json::Value = serde_json::from_str(&j)?;
-                        chart_table(&v).context("the chart has no data")
+                        chart_fence(&v).context("the chart has no data")
                     }) {
-                        Ok(t) => t,
+                        Ok((t, is_drawn)) => {
+                            count(&mut drawn, &mut tabled, is_drawn);
+                            t
+                        }
                         Err(e) => {
                             missing += 1;
                             unavailable("A chart", &e)
@@ -202,7 +173,6 @@ pub fn prepare(vault: &Path, note: &str) -> Result<Prepared> {
                 )
             }
             NodeKind::Typed(BlockType::Chart) => {
-                charts += 1;
                 let body = doc
                     .typed(idx)
                     .and_then(Result::ok)
@@ -211,9 +181,12 @@ pub fn prepare(vault: &Path, note: &str) -> Result<Prepared> {
                 Some(
                     match serde_json::from_str::<serde_json::Value>(&body)
                         .ok()
-                        .and_then(|v| chart_table(&v))
+                        .and_then(|v| chart_fence(&v))
                     {
-                        Some(t) => t,
+                        Some((t, is_drawn)) => {
+                            count(&mut drawn, &mut tabled, is_drawn);
+                            t
+                        }
                         None => {
                             missing += 1;
                             "*A chart could not be shown: its data is not readable.*".to_string()
@@ -253,8 +226,13 @@ pub fn prepare(vault: &Path, note: &str) -> Result<Prepared> {
     if tiles > 0 {
         kept.push("numbers are shown with their labels".to_string());
     }
-    if plots + charts > 0 {
-        kept.push("charts are shown as tables of their values, not drawn".to_string());
+    if drawn > 0 {
+        kept.push("charts are drawn".to_string());
+    }
+    if tabled > 0 {
+        kept.push(format!(
+            "{tabled} chart(s) too large or of a kind that is not drawn (area, stacked, scatter) are shown as tables of their values"
+        ));
     }
     if sheets > 0 {
         kept.push("sheets are shown as tables of calculated values".to_string());
@@ -315,9 +293,8 @@ mod tests {
             "{}",
             p.text
         );
-        assert!(p.text.contains("**Value by item**"), "{}", p.text);
-        assert!(p.text.contains("| item | total |"), "{}", p.text);
-        assert!(p.text.contains("| Sugar | 168000 |"), "{}", p.text);
+        assert!(p.text.contains("```chart\n{"), "{}", p.text);
+        assert!(p.text.contains("\"title\":\"Value by item\""), "{}", p.text);
         assert!(
             p.text.contains("| Sugar | 40 | UGX 4,200 | UGX 168,000 |"),
             "{}",
@@ -325,12 +302,14 @@ mod tests {
         );
         assert!(!p.text.contains("Private review note"));
         assert!(
-            !p.text.contains("```"),
+            !p.text.contains("```plot")
+                && !p.text.contains("```tile")
+                && !p.text.contains("```sheet"),
             "no typed block is left as code: {}",
             p.text
         );
         assert!(p.text.contains("A number could not be shown"), "{}", p.text);
-        assert!(p.fidelity.contains("not drawn") && p.fidelity.contains("comments"));
+        assert!(p.fidelity.contains("harts are drawn") && p.fidelity.contains("comments"));
         assert!(p.fidelity.contains("1 item(s) could not be calculated"));
     }
 
@@ -346,14 +325,68 @@ mod tests {
         assert!(!p.fidelity.contains("comments"));
     }
 
+    /// Pixels of the exporter's first chart colour, which only a drawn bar, line or slice has.
+    fn chart_pixels(png: &[u8]) -> usize {
+        image::load_from_memory(png)
+            .unwrap()
+            .to_rgb8()
+            .pixels()
+            .filter(|p| {
+                let [r, g, b] = p.0;
+                r.abs_diff(0x1f) < 6 && g.abs_diff(0x77) < 6 && b.abs_diff(0xb4) < 6
+            })
+            .count()
+    }
+
+    fn png_of(vault: &Path, note: &str, text: &str) -> Vec<u8> {
+        let abs = hq_convert::note_pdf::resolve_note(vault, note).unwrap();
+        hq_export::export_note_text(vault, &abs, text, hq_export::Format::Png, None, &[])
+            .unwrap()
+            .output
+            .bytes
+    }
+
     #[test]
-    fn a_chart_block_with_inline_data_becomes_a_table() {
+    fn a_dashboard_snapshot_png_draws_its_plot_instead_of_listing_it() {
+        let d = vault();
+        let p = prepare(d.path(), "Notebooks/shop.md").unwrap();
+        let png = png_of(d.path(), "Notebooks/shop.md", &p.text);
+        assert!(
+            chart_pixels(&png) > 5_000,
+            "the bar chart is a filled picture, not a table"
+        );
+        assert!(p.fidelity.contains("harts are drawn"), "{}", p.fidelity);
+        assert!(!p.fidelity.contains("not drawn"), "{}", p.fidelity);
+    }
+
+    #[test]
+    fn a_chart_block_with_inline_data_is_drawn_and_one_that_cannot_be_drawn_is_a_table() {
         let d = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(d.path().join("Notebooks")).unwrap();
-        let note = "# T\n\n```chart\n{\"type\":\"line\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Sales\",\"values\":[12,18.5]}]}\n```\n";
-        std::fs::write(d.path().join("Notebooks/c.md"), note).unwrap();
+        let line = "{\"type\":\"line\",\"labels\":[\"Mon\",\"Tue\"],\"series\":[{\"name\":\"Sales\",\"values\":[12,18.5]}]}";
+        let scatter = "{\"type\":\"scatter\",\"labels\":[\"1\",\"2\"],\"xValues\":[1,2],\"series\":[{\"name\":\"Y\",\"values\":[3,4]}]}";
+        let note = format!(
+            "# T\n\n```chart\n{line}\n```\n\n```chart\n{scatter}\n```\n\n```chart\n{{broken\n```\n"
+        );
+        std::fs::write(d.path().join("Notebooks/c.md"), &note).unwrap();
         let p = prepare(d.path(), "Notebooks/c.md").unwrap();
-        assert!(p.text.contains("| Label | Sales |"), "{}", p.text);
-        assert!(p.text.contains("| Tue | 18.50 |"), "{}", p.text);
+        assert!(p.text.contains("```chart\n{\"labels\""), "{}", p.text);
+        assert!(p.text.contains("A chart could not be shown"), "{}", p.text);
+        assert!(p.fidelity.contains("harts are drawn"), "{}", p.fidelity);
+        assert!(
+            p.fidelity
+                .contains("1 chart(s) too large or of a kind that is not drawn"),
+            "{}",
+            p.fidelity
+        );
+        // The scatter is a table in the file: with it alone there is no drawn colour at all.
+        let only_scatter = format!("# T\n\n```chart\n{scatter}\n```\n");
+        std::fs::write(d.path().join("Notebooks/s.md"), &only_scatter).unwrap();
+        let s = prepare(d.path(), "Notebooks/s.md").unwrap();
+        assert_eq!(
+            chart_pixels(&png_of(d.path(), "Notebooks/s.md", &s.text)),
+            0
+        );
+        assert!(chart_pixels(&png_of(d.path(), "Notebooks/c.md", &p.text)) > 1_000);
     }
 }

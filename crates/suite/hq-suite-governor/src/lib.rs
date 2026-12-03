@@ -19,6 +19,8 @@
 //! evicted; [`storage_report`] counts them and lists duplicates and surplus dashboard snapshots,
 //! and changes nothing.
 
+pub mod prune;
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;

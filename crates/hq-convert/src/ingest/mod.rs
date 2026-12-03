@@ -40,7 +40,9 @@ use sha2::{Digest, Sha256};
 pub use ir::CommentCodec;
 pub use package::Limits;
 pub use report::{ConversionReport, LossKind, Losses, Outcome, Stats, Warning};
-pub use sheet_formulas::{FormulaCaps, FormulaCell, FormulaReadError, FormulaSheet, read_formulas};
+pub use sheet_formulas::{
+    FormulaCaps, FormulaCell, FormulaReadError, FormulaSheet, ValueKind, read_formulas,
+};
 pub use sniff::{By, Kind, Sniffed, sniff};
 
 use crate::types::ConvertError;

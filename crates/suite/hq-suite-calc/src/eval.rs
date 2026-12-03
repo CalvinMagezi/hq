@@ -11,6 +11,8 @@ mod dates;
 mod more;
 #[path = "fnlib/numfmt.rs"]
 mod numfmt;
+#[path = "fnlib/regexfns.rs"]
+mod regexfns;
 #[path = "fnlib/rounding.rs"]
 mod rounding;
 
@@ -20,6 +22,12 @@ pub(crate) trait Cells {
     /// The last row (zero-based) that holds anything anywhere in the workbook. A whole-column
     /// range is cut back to it, so `$B:$B` never copies a million empty cells.
     fn max_row(&mut self) -> u32;
+    /// Today as days since 1970-01-01 (with a fraction for the time), when the caller gave the
+    /// engine a clock. The engine never reads one itself, so without it `TODAY()` and `NOW()`
+    /// stay "cannot calculate".
+    fn clock(&self) -> Option<f64> {
+        None
+    }
 }
 
 /// Largest range a formula may read, so `A1:ZZZ999999` cannot ask for the world.
@@ -112,6 +120,11 @@ pub const FUNCTIONS: &[&str] = &[
     "WEEKDAY",
     "EOMONTH",
     "DATEDIF",
+    "CHOOSE",
+    "SUMPRODUCT",
+    "REGEXMATCH",
+    "REGEXEXTRACT",
+    "REGEXREPLACE",
 ];
 
 /// Functions that are left out on purpose, with the reason. Each one gives `#NAME?` ("cannot
@@ -119,11 +132,11 @@ pub const FUNCTIONS: &[&str] = &[
 pub const NOT_PLANNED: &[(&str, &str)] = &[
     (
         "TODAY",
-        "depends on the clock, so a saved answer cannot be repeated",
+        "depends on the clock: worked out only where the caller gives the engine today's date, so a saved answer is never compared",
     ),
     (
         "NOW",
-        "depends on the clock, so a saved answer cannot be repeated",
+        "depends on the clock: worked out only where the caller gives the engine the time, so a saved answer is never compared",
     ),
     ("RAND", "random, so a saved answer cannot be repeated"),
     (
@@ -132,11 +145,6 @@ pub const NOT_PLANNED: &[(&str, &str)] = &[
     ),
     ("OFFSET", "volatile: what it reads depends on a calculation"),
     ("INDIRECT", "volatile: what it reads depends on a text"),
-    (
-        "SUMPRODUCT",
-        "works on whole arrays; the engine has no array values yet",
-    ),
-    ("CHOOSE", "not built yet"),
     (
         "UNIQUE",
         "returns an array that spills over cells; a cell here holds one value",
@@ -189,6 +197,16 @@ fn run(e: &Expr, ctx: &mut dyn Cells) -> R {
         Expr::Compare(op, a, b) => {
             let (a, b) = (run(a, ctx)?, run(b, ctx)?);
             Ok(Value::Bool(compare(*op, &a, &b)))
+        }
+        Expr::Call(name, args) if name == "TODAY" || name == "NOW" => {
+            arity(args, 0, 0)?;
+            let days = ctx.clock().ok_or(CalcError::Name)?;
+            let serial = spreadsheet_serial(days.floor() as i64) as f64 + (days - days.floor());
+            Ok(Value::Num(if name == "TODAY" {
+                serial.floor()
+            } else {
+                serial
+            }))
         }
         Expr::Call(name, args) => call(name, args, ctx),
         // A name nothing bound: a defined name in the workbook, which this engine does not know.

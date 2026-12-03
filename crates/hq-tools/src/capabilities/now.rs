@@ -14,7 +14,7 @@
 
 use std::collections::HashSet;
 
-use chrono::NaiveDate;
+use chrono::{Datelike, NaiveDate};
 use hq_db::now_suggestions::Blocked;
 use serde::Serialize;
 
@@ -34,8 +34,9 @@ pub const LABEL_MAX: usize = 40;
 pub const KIND_DUE: &str = "now_due";
 pub const KIND_WAITING: &str = "now_waiting";
 pub const KIND_MATTER: &str = "now_matter";
+pub const KIND_BACKUP: &str = "now_backup";
 /// Every kind a suggestion can have, for the routes that take one.
-pub const KINDS: [&str; 3] = [KIND_DUE, KIND_WAITING, KIND_MATTER];
+pub const KINDS: [&str; 4] = [KIND_DUE, KIND_WAITING, KIND_MATTER, KIND_BACKUP];
 
 /// How a report or Settings names a kind of suggestion, in the person's words.
 pub fn kind_says(kind: &str) -> Option<&'static str> {
@@ -43,6 +44,7 @@ pub fn kind_says(kind: &str) -> Option<&'static str> {
         KIND_DUE => Some("Tell you what is due or overdue"),
         KIND_WAITING => Some("Tell you what waits on you"),
         KIND_MATTER => Some("Bring back what an older chat left open"),
+        KIND_BACKUP => Some("Tell you when there is no recent backup"),
         _ => None,
     }
 }
@@ -72,6 +74,16 @@ pub struct Matter {
     pub as_of: String,
 }
 
+/// There is no backup, or the newest is stale (`hq_backup::health`). Plain words, decided by the
+/// caller, so this module needs nothing from the backup crate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupGap {
+    /// What the pill says, at most [`LABEL_MAX`] characters.
+    pub label: String,
+    /// The full sentence, for a long press.
+    pub said: String,
+}
+
 /// What is going on right now, in the owner's own clock.
 #[derive(Debug, Clone)]
 pub struct Signals {
@@ -80,6 +92,8 @@ pub struct Signals {
     pub due: Vec<Due>,
     pub waiting: Vec<Waiting>,
     pub matters: Vec<Matter>,
+    /// Set only while there is no recent backup.
+    pub backup: Option<BackupGap>,
 }
 
 /// One suggestion, as the apps draw it.
@@ -211,6 +225,24 @@ fn waiting_suggestion(s: &Signals) -> Option<Suggestion> {
     })
 }
 
+/// One a week at most: the key names the ISO week, so a dismissal or a few days of being ignored
+/// (`hq_db::now_suggestions`) keep it away until the next week, and it is not a task or a chat's
+/// matter, so it comes after what is due and what waits.
+fn backup_suggestion(s: &Signals) -> Option<Suggestion> {
+    let gap = s.backup.as_ref()?;
+    let week = s.today.iso_week();
+    Some(Suggestion {
+        key: format!("backup:{}-W{:02}", week.year(), week.week()),
+        kind: KIND_BACKUP,
+        label: cap(&gap.label, LABEL_MAX),
+        prompt: "I have no recent backup of HQ. Walk me through setting one up: where it should \
+                 go, where the key is kept, and what you need from me. Do not turn anything on \
+                 until I say."
+            .to_string(),
+        why: gap.said.clone(),
+    })
+}
+
 fn age_days(as_of: &str, today: NaiveDate) -> Option<i64> {
     NaiveDate::parse_from_str(as_of, "%Y-%m-%d")
         .ok()
@@ -259,9 +291,13 @@ pub fn rank(s: &Signals, blocked: &Blocked, muted: &HashSet<String>) -> Vec<Sugg
     let mut out: Vec<Suggestion> = Vec::new();
     let mut taken: Vec<String> = s.due.iter().map(|d| d.title.clone()).collect();
     taken.extend(s.waiting.iter().map(|w| w.title.clone()));
-    for found in [due_suggestion(s), waiting_suggestion(s)]
-        .into_iter()
-        .flatten()
+    for found in [
+        due_suggestion(s),
+        waiting_suggestion(s),
+        backup_suggestion(s),
+    ]
+    .into_iter()
+    .flatten()
     {
         if allowed(&found) {
             out.push(found);
@@ -289,6 +325,7 @@ mod tests {
             due: vec![],
             waiting: vec![],
             matters: vec![],
+            backup: None,
         }
     }
 
@@ -312,6 +349,56 @@ mod tests {
     #[test]
     fn nothing_pending_says_nothing() {
         assert!(rank_plain(&signals()).is_empty());
+    }
+
+    fn gap() -> BackupGap {
+        BackupGap {
+            label: "Last backup 5 days ago".into(),
+            said: "The last backup was 5 days ago.".into(),
+        }
+    }
+
+    #[test]
+    fn no_recent_backup_comes_up_once_with_the_week_in_its_key() {
+        let mut s = signals();
+        s.backup = Some(gap());
+        let out = rank_plain(&s);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].kind, KIND_BACKUP);
+        assert_eq!(out[0].key, "backup:2026-W49");
+        assert_eq!(out[0].label, "Last backup 5 days ago");
+        assert!(out[0].prompt.contains("Do not turn anything on"));
+        // The next week is a new suggestion; the same week keeps one key.
+        s.today = day("2026-12-10");
+        assert_eq!(rank_plain(&s)[0].key, "backup:2026-W50");
+    }
+
+    #[test]
+    fn a_backup_gap_gives_way_to_due_tasks_and_waiting_ones_and_can_be_dismissed() {
+        let mut s = signals();
+        s.backup = Some(gap());
+        s.due.push(due("t1", "Pay rent", "2026-12-03"));
+        s.waiting.push(Waiting {
+            id: "w1".into(),
+            title: "Approve the plan".into(),
+        });
+        let kinds: Vec<_> = rank_plain(&s).iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [KIND_DUE, KIND_WAITING], "two is the most");
+        s.due.clear();
+        s.waiting.clear();
+        let mut blocked = Blocked::default();
+        blocked.keys.insert("backup:2026-W49".into());
+        assert!(rank(&s, &blocked, &HashSet::new()).is_empty());
+        let muted = HashSet::from([KIND_BACKUP.to_string()]);
+        assert!(rank(&s, &Blocked::default(), &muted).is_empty());
+    }
+
+    #[test]
+    fn a_backup_gap_is_not_said_at_night() {
+        let mut s = signals();
+        s.backup = Some(gap());
+        s.hour = 23;
+        assert!(rank_plain(&s).is_empty());
     }
 
     #[test]

@@ -60,6 +60,7 @@ fn block(b: &Block) -> String {
         }
         Block::Table(t) => table(t),
         Block::Svg(svg) => svg.clone(),
+        Block::Chart(c) => blocks_to_markdown(&c.as_blocks()).trim_end().to_owned(),
         Block::Rule => "---".to_owned(),
     }
 }

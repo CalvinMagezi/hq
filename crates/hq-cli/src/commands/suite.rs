@@ -104,6 +104,23 @@ pub enum SuiteCommand {
     },
     /// How often the formula engine gives the answer a workbook has saved (counts only, shareable)
     CalcCheck { file: PathBuf },
+    /// Bring a workbook (.xlsx, such as a Google Sheets download) in as one native sheet note
+    ///
+    /// Runs on this machine only: no network, no model. Each visible tab becomes a sheet of one
+    /// note, cell positions are kept, and a formula this build can calculate stays a formula. One it
+    /// cannot (ARRAYFORMULA, FILTER, SORT, GOOGLEFINANCE and so on) is saved as the value the file
+    /// held, and the report says how many and why. The note goes in `_data/imports` unless you
+    /// name a folder: `_data` is private (agents cannot read it, the search index skips it). The
+    /// original file is never touched or deleted.
+    ImportWorkbook {
+        file: PathBuf,
+        /// The note's title (default: the file's name)
+        #[arg(long)]
+        title: Option<String>,
+        /// A vault folder for the note (default: _data/imports)
+        #[arg(long)]
+        folder: Option<String>,
+    },
     /// Check that a Word file survives the suite: read it, render it, read the render, compare
     Check { file: PathBuf },
     /// What the suite holds, in words, and what `Exports/` and uploads hold beside it; with --tidy
@@ -119,6 +136,21 @@ pub enum SuiteCommand {
         /// Run the governor's pass now
         #[arg(long)]
         tidy: bool,
+    },
+    /// Move old dashboard snapshots and exact duplicate uploads to the trash (a dry run unless --apply)
+    ///
+    /// Looks at the dashboards listed in `suite.dashboard_refresh.notes`: the newest snapshots of
+    /// each stay, and nothing younger than 7 days is touched. Of files in `_media/<date>/` and
+    /// `_media/web/<date>/` with identical bytes, one stays; the others go only when no note and
+    /// no chat message mentions them. Files move to `_trash/<day>/` (kept 30 days) and each move
+    /// is logged in `_data/suite/prune-log.jsonl`. Without `--apply` nothing is changed.
+    Prune {
+        /// Do it; without this the command only reports
+        #[arg(long)]
+        apply: bool,
+        /// Newest snapshots kept per dashboard and format
+        #[arg(long, default_value_t = 7)]
+        keep: usize,
     },
 }
 
@@ -210,6 +242,16 @@ pub async fn run(config: &HqConfig, command: SuiteCommand) -> Result<()> {
             print!("{}", hq_suite_adapter::calc::report_text(&r));
             Ok(())
         }
+        SuiteCommand::ImportWorkbook {
+            file,
+            title,
+            folder,
+        } => {
+            let opts = hq_suite_adapter::import::ImportOptions { title, folder };
+            let r = hq_suite_adapter::import::import_workbook(vault, &file, &opts)?;
+            print!("{}", hq_suite_adapter::import::report_text(&r));
+            Ok(())
+        }
         SuiteCommand::Check { file } => {
             let r = hq_suite_adapter::docs::check(&file).await?;
             print!("{}", hq_suite_adapter::docs::check_text(&r));
@@ -237,6 +279,7 @@ pub async fn run(config: &HqConfig, command: SuiteCommand) -> Result<()> {
             println!("{}", governor::storage_overview_text(vault, c.budget_mb));
             Ok(())
         }
+        SuiteCommand::Prune { apply, keep } => prune(config, apply, keep),
         SuiteCommand::Measure {
             folder,
             encoders,
@@ -258,6 +301,37 @@ pub async fn run(config: &HqConfig, command: SuiteCommand) -> Result<()> {
             .await
         }
     }
+}
+
+/// `hq suite prune`: the chat history is asked through the database, which the suite crates do not
+/// know about.
+#[cfg(feature = "suite")]
+fn prune(config: &HqConfig, apply: bool, keep: usize) -> Result<()> {
+    use hq_suite_adapter::prune;
+    struct Chat(Option<hq_db::Database>);
+    impl prune::Mentions for Chat {
+        fn mentions(&self, needle: &str) -> Option<bool> {
+            self.0
+                .as_ref()?
+                .with_conn(|c| hq_db::chat::any_message_mentions(c, needle))
+                .ok()
+        }
+    }
+    let (stems, shared) = prune::split_ambiguous(
+        config
+            .suite
+            .dashboard_refresh
+            .notes
+            .iter()
+            .map(|n| hq_tool_api::files::dashboard_snapshot_stem(n))
+            .collect(),
+    );
+    let settings = prune::settings(stems, Some(keep));
+    // No database means the chat history cannot be read, which keeps every file it might name.
+    let chat = Chat(hq_db::Database::open(&config.db_path()).ok());
+    let plan = prune::run(&config.vault_path, &settings, &chat, apply)?;
+    println!("{}", prune::text(&plan, &settings, apply, &shared));
+    Ok(())
 }
 
 #[cfg(not(feature = "suite"))]

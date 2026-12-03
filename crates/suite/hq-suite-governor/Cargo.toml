@@ -13,6 +13,7 @@ hq-suite-md = { workspace = true }
 hq-suite-shrink = { workspace = true }
 hq-suite-store = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

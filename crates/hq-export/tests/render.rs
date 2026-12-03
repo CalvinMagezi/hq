@@ -171,3 +171,84 @@ fn a_broken_image_file_degrades_instead_of_failing_the_export() {
     // whole note over one bad attachment.
     render::pdf(&d, &o).expect("a bad image must not sink the export");
 }
+
+const CHARTS: &str = r#"# Shop
+
+```chart
+{"type":"bar","title":"Value by item","xLabel":"Item","yLabel":"UGX","labels":["Sugar","Salt","Rice","Beans"],"series":[{"name":"Total","values":[168000,45000,90500,120000]}]}
+```
+
+```chart
+{"type":"line","title":"Weekly signups","labels":["W1","W2","W3","W4"],"series":[{"name":"Web","values":[12,18,15,22]},{"name":"Mobile","values":[5,9,14,13]}]}
+```
+
+```chart
+{"type":"pie","title":"Share of stock","labels":["Sugar","Salt","Rice"],"series":[{"name":"Value","values":[168000,45000,90500]}]}
+```
+
+```chart
+{"type":"donut","title":"Share of stock","labels":["Sugar","Salt","Rice"],"series":[{"name":"Value","values":[168000,45000,90500]}]}
+```
+"#;
+
+/// Pixels of the first palette colour (`#1f77b4`), which only a drawn bar, line or slice has.
+fn palette_pixels(png: &[u8]) -> usize {
+    let img = image::load_from_memory(png).unwrap().to_rgb8();
+    img.pixels()
+        .filter(|p| {
+            let [r, g, b] = p.0;
+            r.abs_diff(0x1f) < 6 && g.abs_diff(0x77) < 6 && b.abs_diff(0xb4) < 6
+        })
+        .count()
+}
+
+#[test]
+fn charts_are_drawn_in_png_and_pdf_not_written_as_tables() {
+    let doc = Document::from_markdown("Charts", CHARTS);
+    let png = render::png(&doc, &RenderOptions::default()).unwrap();
+    let drawn = palette_pixels(&png);
+    assert!(drawn > 20_000, "bars and slices are filled areas: {drawn}");
+
+    // The same note with the charts as plain tables has none of that colour.
+    let table_doc = Document::from_markdown(
+        "Charts",
+        "| Item | Total |\n|---|---|\n| Sugar | 168000 |\n| Salt | 45000 |\n",
+    );
+    let table_png = render::png(&table_doc, &RenderOptions::default()).unwrap();
+    assert!(palette_pixels(&table_png) < 100);
+
+    let pdf = render::pdf(&doc, &RenderOptions::default()).unwrap();
+    assert!(pdf.starts_with(b"%PDF"));
+}
+
+#[test]
+fn a_chart_type_that_is_not_drawn_prints_its_table() {
+    let doc = Document::from_markdown(
+        "Scatter",
+        "```chart\n{\"type\":\"scatter\",\"title\":\"Spread\",\"labels\":[\"1\",\"2\"],\"series\":[{\"name\":\"Y\",\"values\":[3,4]}]}\n```\n",
+    );
+    let svg = render::svg(&doc, &RenderOptions::default()).unwrap();
+    // A table's cells are laid out as text, so the SVG is made of glyphs and rules, not the
+    // chart picture's fills.
+    assert!(!svg.contains("#1f77b4"));
+    let png = render::png(&doc, &RenderOptions::default()).unwrap();
+    assert_eq!(palette_pixels(&png), 0);
+}
+
+#[test]
+fn other_writers_show_the_chart_as_a_table() {
+    use hq_export::{ExportOptions, Format, export};
+    let doc = Document::from_markdown("Charts", CHARTS);
+    let opts = ExportOptions::default();
+    let md = export(&doc, Format::Md, &opts).unwrap();
+    let md = String::from_utf8(md.bytes).unwrap();
+    assert!(md.contains("**Value by item**"), "{md}");
+    assert!(md.contains("| Sugar | 168000 |"), "{md}");
+    assert!(!md.contains("```chart"), "{md}");
+    let html = export(&doc, Format::Html, &opts).unwrap();
+    assert!(String::from_utf8(html.bytes).unwrap().contains("<svg"));
+    for fmt in [Format::Docx, Format::Xlsx, Format::Csv, Format::Jira] {
+        let out = export(&doc, fmt, &opts);
+        assert!(out.is_ok(), "{fmt:?}: {:?}", out.err());
+    }
+}

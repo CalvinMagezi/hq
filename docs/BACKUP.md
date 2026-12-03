@@ -134,6 +134,24 @@ files named exactly like backups, never the one it just wrote, and never lists a
 than a day ahead (a clock that was wrong, or a file put there by someone else). An unfinished
 `.partial` file left by a run that died is removed after a day.
 
+### Being told when there is no backup
+
+HQ says so when the vault has no backup or the newest one is more than two days old, in three
+places, all from the backup folder and the last recorded run alone (no model, no network, nothing
+is changed):
+
+- `hq doctor` has a Backup section: `warn` for a gap, `ok` with the newest backup's age otherwise.
+  A gap is a warning, not a failure.
+- A weekly inbox item ("No backup is set up", "Last backup 5 days ago"), shown on your own devices
+  only and never pushed. Off with `daemon.backup_digest: false`. It stays quiet while a recent
+  backup exists.
+- One pill a week in the "what needs you now" strip above the chat, after due tasks and things
+  waiting on you. Dismiss it and it stays away for that week.
+
+"No backup" means `backup.dir` is not set, or it is set, `backup.enabled` is off and the folder
+holds no backup. A folder with a recent backup made by hand counts as fine. Switching backups on
+still needs a key file and a place for the files, which stay your choice; HQ will not do it for you.
+
 A backup that stays on the machine it protects is not much of a backup. Copy `dir` somewhere else:
 another computer, a cloud drive, a USB stick. The files are encrypted, so where they go is your
 choice. HQ does not upload them.
@@ -172,6 +190,33 @@ Nobody can recover lost words. `crates/hq-cli/tests/fixtures/config/phone-backup
 the app writes; a Rust test makes a backup from it, copies the file the way the app does, and
 restores it with the words alone. What has not been tried is in
 `docs/techdebt/phone-backup-not-run-on-a-phone.md`.
+
+## Keeping the copies on a computer
+
+The phone makes the backup, and a backup that stays on the phone is lost with it. A computer paired
+with the phone (`hq bridge join`) can pull each new copy:
+
+```bash
+hq backup pull --into ~/.hq/backups/phone-vault --key-file ~/hq-backup.key
+```
+
+- It asks the hub for its newest backup, downloads it to a `.partial` file (a cut transfer carries
+  on from where it stopped), and only when the whole file is there and, with a key named or
+  `backup.key_file` set, it opens and checks, does it get the name of a backup. A copy that does not
+  open is deleted and the run is recorded as failed. With no key it keeps the file and says it was
+  not checked.
+- The copy keeps the time the hub wrote it, so `hq doctor` and `hq backup status` report the real
+  age of the newest backup, not the time of the pull.
+- It keeps the newest `--keep` (7) copies and deletes only files named like backups, after the new
+  one is in place. It writes `backup-status.json` in the folder, in the same form a scheduled
+  backup does. Set `backup.dir` to that folder (leave `backup.enabled` off: that switch is for
+  making backups of this machine's own vault) and the status and doctor lines read it.
+- The hub serves the file at `/backup/latest` and `/backup/file/<name>` only to the web token or,
+  through the paired-devices door, a paired device's own key. It is the sealed file, never the key.
+- The key stays with you. Put the same key file, or the seven words in a private file
+  (`--phrase-file`), on the computer and nowhere else the backups are. To run it every hour, call
+  that command from a launchd job or cron entry: it exits quickly with "Already have" when nothing
+  is new.
 
 ## What is in a backup
 
