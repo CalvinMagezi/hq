@@ -767,9 +767,9 @@ mod tests {
             Path::new("/home/user/.azure"),
             Path::new("")
         ));
-        assert!(names_a_credential_dir("/Users/x/.azure"));
-        assert!(names_a_credential_dir("/Users/x/.config/gh"));
-        assert!(!names_a_credential_dir("/Users/x/.ssh"));
+        assert!(names_a_credential_dir("/srv/work/.azure"));
+        assert!(names_a_credential_dir("/srv/work/.config/gh"));
+        assert!(!names_a_credential_dir("/srv/work/.ssh"));
         assert!(!names_a_credential_dir(".azure"));
         // A reveal counts as a change, so an empty-looking delta cannot hide one.
         let d = SandboxDelta {
