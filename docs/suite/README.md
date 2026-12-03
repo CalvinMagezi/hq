@@ -66,6 +66,24 @@ the record, reads that, and requires the two records to be equal on headings, pa
 tables, links and the pictures they hold. It does not prove what the first read never saw, so the
 preview's list of what a shrink leaves out stays the guard for that.
 
+## What opens, and in what
+
+The `Suite files open` workflow (`.github/workflows/suite-files-open.yml`) runs on a pull request that
+touches `crates/suite/**` or `crates/hq-export/**`. It writes one Word file, one Excel workbook with a
+native chart of every kind (bar, line, pie, donut, area, stacked bar, scatter) and one PowerPoint deck
+with the suite's own writers, forces LibreOffice's Word, Excel or PowerPoint importer on each, and
+converts it to PDF. It fails on a file the importer rejects, a non-zero exit, no PDF, an empty one, or
+a page missing the text that was put in (including each chart's title). The test is
+`crates/suite/hq-suite-adapter/tests/office_files_open.rs`; it is `#[ignore]` because it needs
+`soffice` and `pdftotext`, and runs by hand with
+`cargo test -p hq-suite-adapter --test office_files_open -- --ignored`.
+
+What this proves: LibreOffice can read what the suite writes, so the package is well formed and each
+part is one a reader accepts. What it does not prove: that Microsoft Word, Excel or PowerPoint opens
+the same files without a repair prompt. LibreOffice is forgiving where Microsoft's apps are strict.
+The only way to close that is to open one file of each kind in the real apps by hand, which has not
+been done (`SLIDES.md` records Keynote for decks).
+
 ## Scheduled dashboard snapshots
 
 A daemon task, `suite-dashboard-refresh`, can write a PDF and a PNG snapshot of dashboard notes on a schedule. It is off by default:
