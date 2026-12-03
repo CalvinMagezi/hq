@@ -166,7 +166,7 @@ Still not built, and the reason a Google workbook does not port as it stands: ar
 `apps/hq-web/src/lib/sheetCalc.ts` is a separate TypeScript calculator and has only five functions (`SUM`, `COUNT`, `MIN`, `MAX`, `AVERAGE`). It does not follow this engine. Where it is used:
 
 - **The sheet grid** asks hq for every cell the browser cannot work out (`useServerValues` in `SheetView.tsx`, over `GET /api/suite/sheet`), so a grid cell follows this engine; the browser's own answer is only what shows first.
-- **Dashboard tiles and plots, `where` and `group`** (`dashQuery.ts`, `DashboardView.tsx`) and **the inline sheets in chat** (`ReplyExtras.tsx`) use the browser calculator alone. A cell it cannot work out counts as empty in a filter or a tile, so a tile can show a smaller total than the exported file of the same note. `docs/techdebt/suite-web-plot-types.md` has the fix and when to remove the note.
+- **Dashboard tiles and plots** (`DashboardView.tsx`) ask hq for every figure, their `where`, `group` and dropdown choices included (`GET /api/suite/tile` and `/plot`), so they follow this engine. **The inline sheets in chat** (`ReplyExtras.tsx`) ask hq for the cells the browser cannot work out, as the grid does. `dashQuery.ts` is used only when hq cannot be reached, and that figure is marked "Approximate". The `trend=yes` arrow and sparkline are still read in the browser (`docs/techdebt/dashboard-trend-browser-only.md`).
 
 ## Charts in the `.xlsx`
 
