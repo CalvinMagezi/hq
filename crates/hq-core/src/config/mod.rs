@@ -22,6 +22,7 @@ pub mod model_switch;
 mod profile;
 pub mod protected;
 mod quota;
+pub mod recovery;
 mod relay;
 mod reminders;
 mod self_update;

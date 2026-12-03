@@ -115,6 +115,11 @@ async fn async_main() -> Result<()> {
 
     // `--config` was exported as HQ_CONFIG_PATH in main(), so this and every
     // other loader in the process read the same file.
+    // Only the long-running servers repair the file: a one-off command run as root must not
+    // write beside a config it does not own.
+    if matches!(cli.command, Some(Commands::Start { .. } | Commands::Web(_))) {
+        restore_broken_config();
+    }
     let mut config = HqConfig::load()?;
     if let Some(vault) = cli.vault {
         config.vault_path = vault.into();
@@ -136,6 +141,19 @@ async fn async_main() -> Result<()> {
         return run_chat(&config, None, false, None).await;
     };
     dispatch(command, &config).await
+}
+
+fn restore_broken_config() {
+    match hq_core::config::recovery::recover_config(&HqConfig::config_file_path()) {
+        Ok(Some(done)) => tracing::error!(
+            error = %done.error,
+            restored_from = %done.restored_from.display(),
+            broken_copy = %done.broken_copy.display(),
+            "config.yaml could not be loaded; restored an earlier copy. Recent settings changes may be lost"
+        ),
+        Ok(None) => {}
+        Err(e) => tracing::warn!("could not check or restore config.yaml: {e}"),
+    }
 }
 
 /// The value of `--config PATH` / `--config=PATH` in `args`, last one wins.
