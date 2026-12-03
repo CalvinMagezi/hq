@@ -3904,6 +3904,7 @@ dependencies = [
 name = "hq-suite-calc"
 version = "0.9.1"
 dependencies = [
+ "regex",
  "thiserror 2.0.18",
 ]
 

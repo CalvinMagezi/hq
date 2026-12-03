@@ -48,7 +48,7 @@ never rebuilds them. A stale entry fails too: the lists only shrink or change wi
 | `hq-suite-slides` | Slides: a slides note as cards (title, bullets, numbered, paragraphs, code, tables, a two-column layout) and a native `.pptx` writer with no template and no tool | `hq-export` (its markdown reader), `zip`, `thiserror` |
 | `hq-suite-xlsx` | Sheets: a native `.xlsx` writer for `sheet` blocks: typed cells and number formats, real formulas with cached values from `hq-suite-calc`, formulas outside the engine's function list written as text | `hq-suite-calc`, `hq-suite-md`, `zip`, `thiserror`; exchange options (hidden id column, hidden marker sheet, locked and unlocked columns, advisory protection, literal text) |
 | `hq-suite-exchange` | Spreadsheet exchange, no I/O: the publish spec, the hidden `_hq` marker and layout hash, the snapshot read back from published bytes, `recognise`. Publish and read back (`read_back`, by row id, no apply); nothing calls it yet. The snapshot records the workbook's sha256 and its canonical path. Reads through `hq-convert`'s capped formula reader, which scans every part first (`ingest/sheet_guard.rs`) | `hq-convert`, `hq-suite-md`, `hq-suite-xlsx`, `serde`, `sha2`, `hex`, `thiserror` |
-| `hq-suite-calc` | Sheets: a spreadsheet formula engine (parse, evaluate, cycles, errors). Pure computation | `thiserror` |
+| `hq-suite-calc` | Sheets: a spreadsheet formula engine (parse, evaluate, cycles, errors). Pure computation; the clock for `TODAY()` is passed in, never read | `thiserror`, `regex` |
 | `hq-suite-adapter` | The only crate that knows HQ: config, tools, CLI glue, daemon task, device actions, REST | everything |
 
 The plan names more crates (governor, sinks, render, calc, one per tool).

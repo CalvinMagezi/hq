@@ -416,6 +416,16 @@ impl Parser<'_> {
         let Some(Tok::Ident(to)) = self.next() else {
             return Err(ParseError("a range needs a cell after the colon".into()));
         };
+        // `A2:A`, Google's open-ended range: from A2 down to the last row in use, like `A2:A1048576`.
+        if cell_ref(&to).is_none()
+            && let Some(col) = column_only(&to)
+        {
+            let end = place(CellRef {
+                col,
+                row: MAX_ROWS - 1,
+            })?;
+            return Ok(Expr::Range(from, end));
+        }
         let to = cell_ref(&to).ok_or_else(|| ParseError(format!("`{to}` is not a cell")))?;
         Ok(Expr::Range(from, place(to)?))
     }

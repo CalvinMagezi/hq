@@ -5,7 +5,7 @@ precedence (`-2^2` is 4, `50%` is 0.5), errors that travel through a calculation
 as `#CIRC!` instead of looping, and a work stack so a chain of thousands of dependent formulas
 cannot overflow. Functions: `SUM PRODUCT AVERAGE MIN MAX COUNT COUNTA IF IFS IFERROR SWITCH AND OR
 NOT ABS INT SQRT ROUND ROUNDUP ROUNDDOWN MOD LEN CONCATENATE CONCAT ISNUMBER ISTEXT ISBLANK ISERROR
-LEFT RIGHT UPPER LOWER TRIM ROW INDEX VLOOKUP PMT EDATE COUNTIF SUMIF SEARCH FIND SUBSTITUTE N XLOOKUP TEXT POWER QUOTIENT CHAR ROWS TEXTJOIN LET`, and since the second batch (see "Second batch of functions" below) `TRUE FALSE IFNA COUNTIFS SUMIFS AVERAGEIF AVERAGEIFS MAXIFS MINIFS MEDIAN LARGE SMALL RANK RANK.EQ MATCH LOOKUP HLOOKUP VALUE REPT PROPER MID EXACT TRUNC SIGN CEILING FLOOR DATE YEAR MONTH DAY WEEKDAY EOMONTH DATEDIF`, plus references between sheets (`=Stock!B2`, `='Price list'!A1:A9`). Anything else is `#NAME?`; it is never guessed.
+LEFT RIGHT UPPER LOWER TRIM ROW INDEX VLOOKUP PMT EDATE COUNTIF SUMIF SEARCH FIND SUBSTITUTE N XLOOKUP TEXT POWER QUOTIENT CHAR ROWS TEXTJOIN LET`, and since the second batch (see "Second batch of functions" below) `TRUE FALSE IFNA COUNTIFS SUMIFS AVERAGEIF AVERAGEIFS MAXIFS MINIFS MEDIAN LARGE SMALL RANK RANK.EQ MATCH LOOKUP HLOOKUP VALUE REPT PROPER MID EXACT TRUNC SIGN CEILING FLOOR DATE YEAR MONTH DAY WEEKDAY EOMONTH DATEDIF`, `CHOOSE SUMPRODUCT REGEXMATCH REGEXEXTRACT REGEXREPLACE` (see "Functions a ledger workbook needs" below), plus references between sheets (`=Stock!B2`, `='Price list'!A1:A9`). `TODAY` and `NOW` work only where the caller gives the engine a clock (a note on screen does). Anything else is `#NAME?`; it is never guessed.
 
 ## How good it is: measured, not assumed
 
@@ -133,8 +133,7 @@ The rule is unchanged: an unsupported thing is `#NAME?` ("cannot calculate"), ne
 |----------|-----|
 | `TODAY`, `NOW`, `RAND`, `RANDBETWEEN` | The answer depends on the clock or chance, so a saved value cannot be repeated. |
 | `OFFSET`, `INDIRECT` | Volatile: what they read depends on a calculation or a text. |
-| `SUMPRODUCT` | Works on whole arrays, and the engine has no array values. |
-| `CHOOSE` | Not built yet. |
+| `SUMPRODUCT` over an expression (`SUMPRODUCT((A:A>5)*B:B)`) | Needs array values, which the engine has not. Plain ranges (`SUMPRODUCT(A2:A9,B2:B9)`) work. |
 | `UNIQUE`, `SORT`, `FILTER` | They return an array that spills over several cells; a cell here holds one value, so there is no safe result to show. |
 | Table references (`Table1[Column]`) | The workbook model has no tables (the loader reads cells, not table definitions), so nothing can resolve the name. They fail to parse and stay "cannot calculate". |
 
@@ -145,6 +144,18 @@ Smaller refusals inside functions that exist:
 - `DATEDIF` with `"MD"` or `"YD"` (Excel's own answers are inconsistent around month ends and leap days).
 - A date given as text other than `2024-03-15` (`15/03/2024`, `March 5`), and `VALUE` of a text with a currency sign, a time, odd thousands commas or another date style: Excel's reading depends on the locale.
 - `TEXT` with a time (`hh:mm`), colours (`[Red]`), currency tags (`[$USD]`), fractions, scientific, a scaling comma (`0,`), fill characters, an unquoted letter, or a small negative that shows as zero (`-0.001` as `0.00`, which Excel shows with a sign).
+
+## Functions a ledger workbook needs
+
+Added when a personal-finance workbook from Google Sheets was read for what it uses (formula shapes only, no figures).
+
+- **The clock.** `hq-suite-calc` reads no clock. `Sheet::set_clock` / `Workbook::set_clock` take today as days since 1970-01-01 (the fraction is the time of day), and only then do `TODAY()` and `NOW()` calculate. The adapter gives every note on screen the local date. The `.xlsx` writer keeps both as real formulas with no saved value, so Excel and Google Sheets calculate them on open.
+- **`CHOOSE(i, a, b, ...)`.** `i` is cut to a whole number; outside 1 to the number of choices is `#VALUE!`. Only the chosen argument is worked out.
+- **`SUMPRODUCT(r1, r2, ...)`.** Equal-sized plain ranges only, text and blanks count as zero. An argument that is an expression over a range (`(A2:A9>5)*B2:B9`) is "cannot calculate".
+- **`A2:A`.** Google's open-ended range, the same as `A2:A1048576`: it stops at the last row in use. The same refusals as whole-column ranges apply to counting blanks.
+- **`REGEXMATCH`, `REGEXEXTRACT`, `REGEXREPLACE`.** Google's meaning: the pattern may match anywhere, the dialect is RE2's (the `regex` crate, which cannot backtrack, with a 512 character pattern cap and a compiled-size cap), `REGEXEXTRACT` returns the one group or the whole match and `#N/A` when nothing matches, and `REGEXREPLACE` writes groups as `$1`. A pattern that does not compile is `#VALUE!`. A pattern with two or more groups would return several cells in Sheets, so it is "cannot calculate".
+
+Still not built, and the reason a Google workbook does not port as it stands: array results (`ARRAYFORMULA`, `FILTER`, `SORT`, `UNIQUE`, `SORTN`, `VSTACK`, `HSTACK`), `MAP` and `LAMBDA`, `GOOGLEFINANCE`, `SPARKLINE` and array arithmetic inside `SUMPRODUCT`. A cell that uses one is "cannot calculate".
 
 ### Left for the web mirror
 
