@@ -1,8 +1,13 @@
-# A reminder rings only while the server that holds it is running
+# The phone's reminder alarm knows only reminders it read in the last five minutes, and was never tried on a phone
 
-**Reason skipped:** Android has no exact-alarm path in this app (no `AlarmManager`, no `WorkManager`), and a phone-side copy of every reminder is its own sync problem. The first version rings from the daemon and reaches the phone through the inbox poll.
-**Date:** 2026-11-26
-**Where:** `crates/hq-cli/src/commands/start/daemon/tasks_periodic/reminders.rs`, `crates/hq-tools/src/reminders/fire.rs`, `apps/android/app/src/main/java/example/hq/spike/Alerts.java`
-**Remove when:** the phone keeps a local copy of the next few reminders and rings them when it cannot reach HQ.
+**Reason skipped:** the phone alarm (#797) covers the common case, a reminder the phone already knew of when HQ was down or its checking thread was asleep. The rest needs a push from HQ, or a longer list on the phone, which is a sync design of its own.
+**Date:** 2026-12-03
+**Where:** `apps/android/app/src/main/kotlin/example/hq/spike/ReminderWake.kt`, `apps/android/app/src/main/java/example/hq/spike/Alerts.java`, `crates/hq-cli/src/commands/start/daemon/tasks_periodic/reminders.rs`
+**Remove when:** a reminder has been seen to ring on a phone with the screen off, and a reminder set from another place reaches the phone before it is due without waiting for a five minute read.
 
-If HQ is down at the due time, the reminder rings once it is back, labelled "Was due ...", and a repeat skips what it missed. A reminder can be up to about 30 seconds late (the daemon tick) plus up to about 20 seconds more before the phone shows it (the inbox poll). `hq reminders doctor` says when reminders are overdue.
+Since #797 the phone keeps one exact alarm for the next reminder it knows of, read from its own HQ and from the server HQ, and shows the reminder from its own copy when neither HQ answers. What is still open:
+
+- The phone reads the list at most every five minutes (and at once after a change on the phone). A reminder set from the web, Telegram or a chat in the last five minutes is not in the phone's copy, and rings through the ordinary check only.
+- Only the next reminder has an alarm. The phone's own notice has no Done or Snooze, because nothing was reachable to receive them; HQ's own ping still follows once it is back.
+- Doze and the Samsung and Transsion battery limits were not tried on a phone when #797 merged, so an exact alarm that the maker's settings hold back is unproven either way. Without the exact-alarm permission the alarm is the inexact one and can be late.
+- A reminder that HQ rings from the daemon (up to about 30 seconds late) still reaches a phone that has no copy of it only after the next inbox check (about 20 seconds more). `hq reminders doctor` says when reminders are overdue.
