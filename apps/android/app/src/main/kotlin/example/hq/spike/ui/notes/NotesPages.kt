@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import example.hq.spike.ui.chat.ExportActions
 import example.hq.spike.ui.chat.ExportOverlay
+import example.hq.spike.ui.chat.NoteAsks
 import example.hq.spike.ui.chat.NoteMenuActions
 import example.hq.spike.ui.chat.NoteMenuSheet
 import example.hq.spike.ui.chat.NoteSheet
@@ -259,7 +260,7 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
             SelectionContainer(Modifier.weight(1f)) { NoteBody(note.path, blocks, handlers, note.truncated, actions) }
         }
         // The question goes to the chat thread in use with this note attached; the answer comes back as a card above the field.
-        NoteAskDock(ask.card?.takeIf { it.path == note.path }, onAsk = { q -> ask.onAsk(note.path, note.title, q) }, onOpenChat = ask.onOpenChat)
+        NoteAskDock(NoteAsks.cardFor(ask.cards, note.path), onAsk = { q -> ask.onAsk(note.path, note.title, q) }, onOpenChat = ask.onOpenChat)
     }
     }
 }

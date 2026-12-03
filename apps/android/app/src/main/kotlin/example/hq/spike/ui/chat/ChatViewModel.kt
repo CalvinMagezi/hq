@@ -124,6 +124,8 @@ class ChatActions(
     val onPinChat: (String) -> Unit = {},
     val onOpenSessions: () -> Unit = {},
     val onCloseSessions: () -> Unit = {},
+    /** Reads the watched agents once, without opening the sheet: the Helpers pane in Needs you asks for it when it shows. */
+    val onRefreshSessions: () -> Unit = {},
     /** Turns Drive on or off for a watched session, by its id. */
     val onSessionDrive: (String, Boolean) -> Unit = { _, _ -> },
     val onStopWatching: (String) -> Unit = {},
@@ -146,8 +148,6 @@ class ChatActions(
     val onOpenLink: (String) -> Unit = {},
     /** A question typed on a note's page: the note's path and title, then the words. It goes to the thread in use. */
     val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
-    /** The note page no longer shows the answer to what it asked. */
-    val onClearNoteAsk: () -> Unit = {},
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -206,14 +206,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onExport = { _state.value.note?.let { n -> _state.update { it.copy(noteMenu = false) }; exporter.choose(n.path, n.title, n.body) } }, onExportFormat = exporter::start, onExportClose = exporter::close, onExportAgain = exporter::again,
         onLoadOlder = ::loadOlder, onLoadNewer = ::loadNewer, onToLatest = { viewModelScope.launch { toLatest() } }, onOffer = ::answerOffer, onScheduleOffer = ::scheduleOffer, onFewer = { id -> tellHq(id, "fewer", R.string.chat_pill_fewer_done) }, onNever = { id -> tellHq(id, "never", R.string.chat_pill_never_done) },
         onPinChat = ::pinChat,
-        onOpenSessions = ::openSessions, onCloseSessions = ::closeSessions, onSessionDrive = ::setSessionDrive, onStopWatching = ::stopWatching,
+        onOpenSessions = ::openSessions, onCloseSessions = ::closeSessions, onRefreshSessions = ::refreshSessionsOnce, onSessionDrive = ::setSessionDrive, onStopWatching = ::stopWatching,
         onSlash = { name -> setDraft(if (name == "/topic") "/topic " else name) },
         onLocalOfferAnswer = ::answerLocalOffer,
         onReply = ::replyTo, onCancelReply = { _state.update { it.copy(replyingTo = null) } },
         onToggleOffRecord = { _state.update { it.copy(offRecord = !it.offRecord) } }, onStar = ::star,
         onSaveToVault = ::saveToVault, onMakeTask = ::makeTask, onUsed = { id -> _state.update { it.copy(pressed = null, used = id) } },
         onCloseUsed = { _state.update { it.copy(used = null) } }, onOpenShelf = { _state.update { it.copy(notice = null) }; onOpenShelf() }, onOpenLink = ::openLink,
-        onAskNote = ::askAboutNote, onClearNoteAsk = { _state.update { it.copy(noteAsk = null) } },
+        onAskNote = ::askAboutNote,
     )
 
     init {
@@ -955,10 +955,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(page = Page.Table(table, caption)) }
     }
 
-    /** A question typed on a note's page: sent to the thread in use with that note attached, leaving the composer's own draft alone. */
+    /**
+     * A question typed on a note's page: sent to the thread in use with that note attached, leaving the composer's own draft alone.
+     * The message names the note on its first line, so the note's page finds it and its answer in the thread later on.
+     */
     private fun askAboutNote(path: String, title: String, question: String) {
-        _state.update { it.copy(noteAsk = NoteAsk(path, question)) }
-        submit(question, replaceFrom = null, files = emptyList(), contexts = listOf(ContextRef(ContextRef.Kind.Note, path, title)))
+        submit(NoteAsks.askText(path, question), replaceFrom = null, files = emptyList(), contexts = listOf(ContextRef(ContextRef.Kind.Note, path, title)))
     }
 
     /** Puts these notes in the main chat's box as attachments, as "Ask HQ about these notes" does from search. */
@@ -976,6 +978,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _state.update { if (it.threadId != threadId) it else it.copy(sessions = SessionsReducer.loaded(it.sessions, fresh)) }
+    }
+
+    private fun refreshSessionsOnce() {
+        val id = _state.value.threadId ?: return
+        viewModelScope.launch { refreshSessions(id) }
     }
 
     private fun notifySessions(text: Int) = _state.update { it.copy(notice = Notice(getApplication<Application>().getString(text))) }

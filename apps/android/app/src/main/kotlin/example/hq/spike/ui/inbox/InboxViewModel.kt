@@ -34,7 +34,13 @@ import example.hq.spike.data.SandboxGrantProfile
 import example.hq.spike.data.sandboxGrantStarters
 import example.hq.spike.data.sandboxGrants
 
-enum class InboxTab { Needs, Updates, Done }
+/** The panes of the sheet: Needs you; Activity, whose two views are Updates and Done; and the Tasks and Helpers panes. */
+enum class InboxTab {
+    Needs, Updates, Done, Tasks, Helpers;
+
+    /** Updates and Done are the same tab, Activity, seen two ways. */
+    val inActivity: Boolean get() = this == Updates || this == Done
+}
 
 /** Where an answer stands on its card: being sent, or failed with a reason shown above the buttons. */
 sealed interface Answer {

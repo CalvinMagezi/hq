@@ -653,7 +653,7 @@ class ShellActivity : ComponentActivity() {
                         Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(needsOfChat(inboxState.shownNeeds, chatState.threadId), inboxState, inbox.actions) }, hasNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId).isNotEmpty(), onVoice = ::speakToHq,
                             away = { example.hq.spike.ui.inbox.AwayCard(inboxState, inbox.actions, onSeeAll = { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Updates); requested = Place.Inbox }) })
                         Place.Notes -> NotesPlace(notesState)
-                        Place.Inbox -> InboxPlace(inboxState)
+                        Place.Inbox -> InboxPlace(inboxState, chatState, tasksState)
                         Place.Tasks -> TasksPlace(tasksState)
                         Place.Helpers -> HelpersScreen(helpersState, helpers.actions)
                         else -> NotBuilt(place)
@@ -764,13 +764,20 @@ class ShellActivity : ComponentActivity() {
     }
 
     @androidx.compose.runtime.Composable
-    private fun InboxPlace(inboxState: InboxUi) {
+    private fun InboxPlace(inboxState: InboxUi, chatState: ChatUiState, tasksState: TasksUi) {
         val go = LocalGoTo.current
-        InboxScreen(inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) }, onSeeAllowed = {
-            // The Access page sits under Safety; opening it from here puts Safety under it so Back goes up one step.
-            settings.actions.onOpen()
-            example.hq.spike.ui.settings.SettingsRoutes.stack("access")?.forEach(settings.actions.onPage)
-        })
+        // The Tasks and Helpers panes open a task or take drive switches in place; the doors lead to the whole screens, which stay as they were.
+        val doors = example.hq.spike.ui.inbox.WorkDoors(onTasks = { go(Place.Tasks) }, onHelpers = { go(Place.Helpers) })
+        InboxScreen(
+            inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) },
+            onSeeAllowed = {
+                // The Access page sits under Safety; opening it from here puts Safety under it so Back goes up one step.
+                settings.actions.onOpen()
+                example.hq.spike.ui.settings.SettingsRoutes.stack("access")?.forEach(settings.actions.onPage)
+            },
+            tasksPane = { example.hq.spike.ui.inbox.TasksPane(tasksState, tasks.actions.onOpen, doors) },
+            helpersPane = { example.hq.spike.ui.inbox.HelpersPane(chatState.sessions, chat.actions, doors) },
+        )
     }
 
     /** "Check it" on a task waiting for review opens that task over the Inbox; any other card sends the owner to Helpers. */
@@ -787,10 +794,9 @@ class ShellActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun ShellOverlays(chatState: ChatUiState, notesState: NotesUi, inboxState: InboxUi, tasksState: TasksUi, helpersState: HelpersUi) {
         val go = LocalGoTo.current
-        val noteAsk = androidx.compose.runtime.remember(chatState.messages, chatState.noteAsk) { example.hq.spike.ui.chat.NoteAsks.card(chatState.messages, chatState.noteAsk) }
-        val ask = example.hq.spike.ui.notes.NoteAskHooks(noteAsk, onAsk = chat.actions.onAskNote, onOpenChat = { chat.actions.onClearNoteAsk(); notes.closeAll(); go(Place.Chat) })
-        // The card belongs to the note it was asked on: once the notes close, it goes.
-        LaunchedEffect(notesState.stack.isEmpty()) { if (notesState.stack.isEmpty()) chat.actions.onClearNoteAsk() }
+        // A question asked from a note is a message in the thread that names the note, so its card is read from there each time.
+        val noteAsks = androidx.compose.runtime.remember(chatState.messages) { example.hq.spike.ui.chat.NoteAsks.cards(chatState.messages) }
+        val ask = example.hq.spike.ui.notes.NoteAskHooks(noteAsks, onAsk = chat.actions.onAskNote, onOpenChat = { notes.closeAll(); go(Place.Chat) })
         NotesOverlays(notesState, notes.actions, ask) { items ->
             notes.closeAll()
             chat.startChatWith(items.map { (path, title) -> ContextRef(ContextRef.Kind.Note, path, title) })
