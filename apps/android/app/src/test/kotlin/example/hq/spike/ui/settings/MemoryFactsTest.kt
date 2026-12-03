@@ -67,4 +67,13 @@ class MemoryFactsTest {
         assertFalse(MemoryFacts.canSave("x".repeat(MemoryFacts.MAX_NOTE_CHARS + 1), "old"))
         assertTrue(MemoryFacts.canSave("x".repeat(MemoryFacts.MAX_NOTE_CHARS), "old"))
     }
+
+    @Test fun aSwitchIsShownOnlyWhenHqAnswersForIt() {
+        val prefs = JSONObject("""{"memory.learning":false,"memory.consolidation":true}""")
+        assertEquals(false, MemoryFacts.pref(prefs, "memory.learning", true))
+        assertEquals(true, MemoryFacts.pref(prefs, "memory.consolidation", false))
+        // An HQ from before the switch, or one that could not be asked, hides the row instead of guessing.
+        assertEquals(null, MemoryFacts.pref(JSONObject("""{"memory.learning":true}"""), "memory.consolidation", false))
+        assertEquals(null, MemoryFacts.pref(null, "memory.learning", true))
+    }
 }

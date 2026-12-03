@@ -1,0 +1,1 @@
+**The phone can turn note summaries on and off.** What HQ remembers on Android now has a "Summarise notes with a model" switch under "Save new notes", with the same plain words as the web page about what gets sent. It starts off, and turning it off again keeps the summaries already written.

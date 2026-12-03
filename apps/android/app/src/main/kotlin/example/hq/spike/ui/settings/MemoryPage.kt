@@ -81,6 +81,10 @@ internal object MemoryFacts {
         return d.isNotEmpty() && d.length <= MAX_NOTE_CHARS && d != original.trim()
     }
 
+    /** One switch's state from `/api/prefs`; null when HQ is older than the switch or could not be asked, so the row stays hidden. */
+    fun pref(prefs: JSONObject?, key: String, default: Boolean): Boolean? =
+        if (prefs != null && prefs.has(key)) prefs.optBoolean(key, default) else null
+
     fun parse(o: JSONObject): MemoryList {
         val arr = o.optJSONArray("items")
         val notes = if (arr == null) emptyList() else (0 until arr.length()).map { i ->
@@ -142,6 +146,7 @@ internal fun MemoryPage() {
     val scope = rememberCoroutineScope()
     var read by remember { mutableStateOf<MemRead>(MemRead.Loading) }
     var learning by remember { mutableStateOf<Boolean?>(null) }
+    var consolidation by remember { mutableStateOf<Boolean?>(null) }
     var openId by rememberSaveable { mutableStateOf(-1L) }
     var confirmId by rememberSaveable { mutableStateOf(-1L) }
     var busy by remember { mutableStateOf(false) }
@@ -158,11 +163,13 @@ internal fun MemoryPage() {
             MemRead.Failed
         }
         // Older HQ builds have no such pref; the switch then stays off the table.
-        learning = try {
-            client.json("/api/prefs").let { if (it.has("memory.learning")) it.optBoolean("memory.learning", true) else null }
+        val prefs = try {
+            client.json("/api/prefs")
         } catch (e: HqUnavailable) {
             null
         }
+        learning = MemoryFacts.pref(prefs, "memory.learning", true)
+        consolidation = MemoryFacts.pref(prefs, "memory.consolidation", false)
     }
     // Typing asks again once the keys stop; a new letter cancels the wait for the last one.
     LaunchedEffect(query) {
@@ -207,9 +214,19 @@ internal fun MemoryPage() {
                     else -> null
                 }
                 if (mode != null) Text(stringResource(mode), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp))
-                learning?.let { on ->
+                if (learning != null || consolidation != null) {
                     Group {
-                        LearningRow(on, !busy) { next -> change { client.putJson("/api/prefs", JSONObject().put("key", "memory.learning").put("value", next)) } }
+                        learning?.let { on ->
+                            SwitchRow(R.string.memory_learning_item, if (on) R.string.memory_learning_on else R.string.memory_learning_paused, on, !busy) { next ->
+                                change { client.putJson("/api/prefs", JSONObject().put("key", "memory.learning").put("value", next)) }
+                            }
+                        }
+                        if (learning != null && consolidation != null) Divider()
+                        consolidation?.let { on ->
+                            SwitchRow(R.string.memory_consolidation_item, if (on) R.string.memory_consolidation_on else R.string.memory_consolidation_off, on, !busy) { next ->
+                                change { client.putJson("/api/prefs", JSONObject().put("key", "memory.consolidation").put("value", next)) }
+                            }
+                        }
                     }
                 }
                 if (failed) Text(stringResource(R.string.memory_action_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
@@ -269,15 +286,15 @@ internal fun MemoryPage() {
 }
 
 @Composable
-private fun LearningRow(on: Boolean, enabled: Boolean, onToggle: (Boolean) -> Unit) {
+private fun SwitchRow(title: Int, detail: Int, on: Boolean, enabled: Boolean, onToggle: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.memory_learning_item), style = HqType.BodyBold, color = Mts.Ink)
-            Text(stringResource(if (on) R.string.memory_learning_on else R.string.memory_learning_paused), style = HqType.BodySm, color = Mts.InkMuted)
+            Text(stringResource(title), style = HqType.BodyBold, color = Mts.Ink)
+            Text(stringResource(detail), style = HqType.BodySm, color = Mts.InkMuted)
         }
         Switch(
             checked = on,
