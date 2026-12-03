@@ -74,6 +74,7 @@ mod session_mcp;
 mod state;
 #[cfg(unix)]
 mod token;
+mod trust;
 #[cfg(unix)]
 mod workspace;
 #[cfg(unix)]

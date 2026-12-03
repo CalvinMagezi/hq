@@ -1349,6 +1349,10 @@ pub(crate) fn confine(
     {
         eprintln!("hq host: could not record trust for {}: {e}", cwd.display());
     }
+    // Codex and Copilot, in a worktree HQ made for a helper, are trusted the same way.
+    if let Some(home) = home() {
+        crate::trust::record(agent, &home, env, cwd);
+    }
     // A bubblewrap sandbox has no network, so it reaches the proxy through a unix
     // socket in the host directory that a relay inside turns back into loopback.
     // The open profile keeps the machine's own network and has neither.
