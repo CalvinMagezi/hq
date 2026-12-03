@@ -4,6 +4,7 @@
 frame loads), which is more than the change that made fenced HTML render.
 **Date:** 2026-12-03
 **Where:** `apps/hq-web/src/components/HtmlDashboardView.tsx`, `crates/hq-web/src/security_headers.rs`
+**Decision (2026-12-03):** dashboards stay static HTML and CSS for now; charts come from the drawn-chart export. The script frame is not being built.
 **Remove when:** a dashboard frame loads from a document that carries its own policy, or the
 decision is made that dashboards are static HTML and CSS only (then delete this file and keep the
 `office_create` wording).
