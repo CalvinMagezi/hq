@@ -55,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -118,8 +119,12 @@ fun HqShell(
     needs: Int = 0,
     /** The usage line the Chat head shows while HQ is connected; null until the server has said, then the head keeps the model name. */
     usage: UsageLine? = null,
-    /** A tap on the usage line opens the page its [UsageLine.target] names. */
+    /** A tap on the usage line opens the usage sheet; [UsageLine.target] says which page the line speaks for. */
     onUsage: (ChipTarget) -> Unit = {},
+    /** Opens Spending from the More menu under 360 dp; null leaves the row out. It also stays out while HQ is not connected. */
+    onSpending: (() -> Unit)? = null,
+    /** What the More menu says beside Spending, such as "$12.40 left"; null when HQ has none to say. */
+    spendingHint: String? = null,
     status: Connection = Connection.Connected,
     /** The line under the bar while HQ is not Connected (the offline strip); null when there is none. */
     strip: @Composable (Place) -> Unit = {},
@@ -147,6 +152,9 @@ fun HqShell(
     // The Needs-you layer sits over the Chat, so the head and the bar treat Chat as the place beneath it.
     val head = ChatHead.headPlace(current)
     val narrow = ChatHead.narrow(LocalConfiguration.current.screenWidthDp)
+    // Under 360 dp Search, Spending and Settings fold into one More menu; it closes by itself when the phone turns wide.
+    var moreOpen by rememberSaveable { mutableStateOf(false) }
+    val moreShown = moreOpen && narrow
     val shownUsage = usage?.takeIf { head == Place.Chat && status is Connection.Connected }
     val words = ConnectionWords.of(status)
     val statusText = stringResource(words.res, *words.args.toTypedArray())
@@ -161,6 +169,7 @@ fun HqShell(
                     status = shownUsage?.text ?: subline(head)?.let { "$it \u00b7 $statusText" } ?: statusText,
                     statusColor = shownUsage?.let { ChatHead.text(it.tone) } ?: statusColor,
                     onSearch = onSearch, onSettings = onSettings, showSearch = head in SEARCH_PLACES, updateDot = updateDot,
+                    onMore = if (narrow) ({ moreOpen = true }) else null, moreOpen = moreShown,
                     actions = { topActions(head) }, stopped = status is Connection.Stopped,
                     onStatus = shownUsage?.let { line -> { onUsage(line.target) } } ?: onStatus,
                     dotColor = shownUsage?.let { ChatHead.dot(it.tone) },
@@ -174,6 +183,12 @@ fun HqShell(
                 if (!WindowInsets.isImeVisible) BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
             }
             if (current == Place.Inbox) NeedsLayer(onClose = { current = Place.Chat }) { content(Place.Inbox) }
+            if (moreShown) {
+                MoreMenuLayer(
+                    showSearch = head in SEARCH_PLACES, onSearch = onSearch, onSpending = onSpending?.takeIf { status is Connection.Connected }, spendingHint = spendingHint,
+                    onSettings = onSettings, updateDot = updateDot, onClose = { moreOpen = false },
+                )
+            }
             overlay()
             // Above the overlays, so an Undo from a page that covers the bar still shows; lifted over the bar while it is there.
             val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
@@ -205,6 +220,10 @@ fun TopBar(
     stackStatus: Boolean = false,
     /** What stands between the status and the search button: the Needs-you pill in the Chat head. */
     pill: @Composable () -> Unit = {},
+    /** Under 360 dp: opens the More menu, which holds Search, Spending and Settings, and one button stands in for them. Null keeps the buttons. */
+    onMore: (() -> Unit)? = null,
+    /** True while the More menu is open, for TalkBack. */
+    moreOpen: Boolean = false,
 ) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = TopBarHeight).background(Mts.Surface000).padding(start = 16.dp, end = 4.dp),
@@ -227,14 +246,26 @@ fun TopBar(
             },
         )
         pill()
-        // Search is on Notes and Chat only (owner decision: the other places have their own find or filter); the gear is everywhere.
-        if (showSearch) IconButton(onSearch, Modifier.size(TouchTarget)) { Icon(HqIcons.Search, "Search", Modifier.size(24.dp), tint = Mts.Ink) }
-        actions()
-        val gearWords = stringResource(if (updateDot) R.string.upd_gear_dot else R.string.settings_title)
-        IconButton(onSettings, Modifier.size(TouchTarget)) {
-            Box(contentAlignment = Alignment.TopEnd) {
-                Icon(HqIcons.Gear, gearWords, Modifier.size(24.dp), tint = Mts.Ink)
-                if (updateDot) Box(Modifier.size(8.dp).background(Mts.BrandBlue, CircleShape).testTag("update-dot"))
+        if (onMore != null) {
+            // Under 360 dp one button holds Search, Spending and Settings; the place's own buttons stay beside it.
+            actions()
+            val moreWords = stringResource(R.string.more_menu)
+            IconButton(onMore, Modifier.size(TouchTarget).semantics { selected = moreOpen }.testTag("more-button")) {
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Icon(HqIcons.MoreVertical, moreWords, Modifier.size(24.dp), tint = Mts.Ink)
+                    if (updateDot) Box(Modifier.size(8.dp).background(Mts.BrandBlue, CircleShape).testTag("update-dot"))
+                }
+            }
+        } else {
+            // Search is on Notes and Chat only (owner decision: the other places have their own find or filter); the gear is everywhere.
+            if (showSearch) IconButton(onSearch, Modifier.size(TouchTarget)) { Icon(HqIcons.Search, "Search", Modifier.size(24.dp), tint = Mts.Ink) }
+            actions()
+            val gearWords = stringResource(if (updateDot) R.string.upd_gear_dot else R.string.settings_title)
+            IconButton(onSettings, Modifier.size(TouchTarget)) {
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Icon(HqIcons.Gear, gearWords, Modifier.size(24.dp), tint = Mts.Ink)
+                    if (updateDot) Box(Modifier.size(8.dp).background(Mts.BrandBlue, CircleShape).testTag("update-dot"))
+                }
             }
         }
     }

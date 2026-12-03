@@ -214,7 +214,7 @@ object UsageWords {
 
     // ---------------------------------------------------------------- the usage line in the Chat head
 
-    private const val LOCAL_PROVIDER = "This phone"
+    internal const val LOCAL_PROVIDER = "This phone"
 
     /**
      * The one line under "HQ" in the Chat head: whose AI service answers first and what is left on it, or what is wrong with it.
@@ -225,16 +225,25 @@ object UsageWords {
     fun line(w: Words, s: UsageSnapshot): UsageLine? {
         val chain = chain(s.settings, s.providers)
         val first = chain.firstOrNull()
-        val phone = s.settings.obj("model")?.optBoolean("local_only") == true || first?.provider == LOCAL_PROVIDER
-        if (phone) return UsageLine(w.s(R.string.usage_line_local), LineTone.Good, ChipTarget.AiService)
+        if (onPhone(s, first)) return UsageLine(w.s(R.string.usage_line_local), LineTone.Good, ChipTarget.AiService)
         budgetLine(w, s.budgets, first?.provider)?.let { return it }
         return services(s, chain).firstNotNullOfOrNull { serviceLine(w, it, s.copilot) }
     }
 
-    private data class Service(val provider: String, val row: JSONObject?)
+    internal data class Service(val provider: String, val row: JSONObject?)
+
+    /** True when the model runs on the phone itself: HQ says it is local only, or the service it tries first is the phone. */
+    internal fun onPhone(s: UsageSnapshot, first: ChainRow? = chain(s.settings, s.providers).firstOrNull()): Boolean =
+        s.settings.obj("model")?.optBoolean("local_only") == true || first?.provider == LOCAL_PROVIDER
+
+    /** The service the usage line speaks about: the first one that has a line to show, else the first one HQ tries. Null when none is known. */
+    internal fun shownService(w: Words, s: UsageSnapshot): Service? {
+        val all = services(s, chain(s.settings, s.providers))
+        return all.firstOrNull { serviceLine(w, it, s.copilot) != null } ?: all.firstOrNull()
+    }
 
     /** The services in the order HQ tries them; with no order set, the Copilot plan first and then every service the server lists. */
-    private fun services(s: UsageSnapshot, chain: List<ChainRow>): List<Service> {
+    internal fun services(s: UsageSnapshot, chain: List<ChainRow>): List<Service> {
         if (chain.isEmpty()) {
             val listed = s.providers.arr("backends").items().map { Service(SettingsWords.serviceName(it.optString("backend")), it) }
             return (if (s.copilot?.optBoolean("active") == true) listOf(Service(COPILOT, null)) else emptyList()) + listed
