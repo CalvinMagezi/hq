@@ -564,6 +564,7 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("verify-briefing", Duration::from_secs(3600)),
         // Archives old completed tasks when `tasks.auto_archive_after_days` is set; display only.
         DaemonTask::with_default_timeout("task-auto-archive", Duration::from_secs(86400)),
+        DaemonTask::with_default_timeout("task-stale-pass", Duration::from_secs(86400)),
     ]
 }
 
@@ -736,6 +737,7 @@ async fn dispatch_task(
         "link-capture" => tasks_periodic::run_link_capture(vault_path, db, config).await,
         "collection-tip" => tasks_periodic::run_collection_tip(db, config).await,
         "task-auto-archive" => tasks_periodic::run_task_auto_archive(db, config).await,
+        "task-stale-pass" => tasks_periodic::run_task_stale_pass(db, config).await,
 
         unknown => {
             warn!(task = unknown, "daemon: unknown task");
