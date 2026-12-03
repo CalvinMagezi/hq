@@ -201,3 +201,9 @@ describe('the GitHub row says where the connection stands', () => {
     expect(settingsGroups({ lite: true, hub: false }).flatMap((g) => g.rows).some((r) => r.id === 'github')).toBe(false)
   })
 })
+
+test('the sites HQ reads without asking live on the Access page, not on Safety', () => {
+  const routes = readFileSync(join(import.meta.dir, '..', 'routes', 'settings.tsx'), 'utf8')
+  expect(routes).toMatch(/sites=\{<TrustedSites \/>\}/)
+  expect(routes).not.toMatch(/tab === 'safety' && <TrustedSites/)
+})

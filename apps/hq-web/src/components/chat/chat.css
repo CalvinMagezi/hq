@@ -197,12 +197,6 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 .hq-stub:hover{background:var(--surface-200)}
 .hq-stub-state{flex:none;font:700 12px/16px var(--font-sans);color:var(--ink-muted)}
 .hq-stub-title{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hq-approval-call{margin-top:8px}
-.hq-approval-call summary{cursor:pointer;color:var(--ink-muted);font:600 13px/20px var(--font-sans)}
-.hq-seg{display:flex;gap:2px;margin:8px 16px;padding:2px;border-radius:var(--radius-pill);background:var(--surface-200)}
-.hq-seg-opt{flex:1 1 0;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:var(--radius-pill);font:700 14px/20px var(--font-sans);color:var(--ink-muted)}
-.hq-seg-opt[aria-selected="true"]{background:var(--surface-000);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
-.hq-inbox-embedded{display:flex;flex-direction:column;min-height:0}
 .hq-pane-tasks{display:flex;flex-direction:column}
 .hq-msg-sheet{display:flex;flex-direction:column;margin:0 -16px}
 .hq-msg-sheet .a-row{min-height:52px}

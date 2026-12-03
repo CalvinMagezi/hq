@@ -145,4 +145,27 @@ describe('AccessView (Settings > Access)', () => {
     expect(out).toContain('role="alert"')
     expect(out).toContain('Could not revoke grant.')
   })
+  test('three tiles show allowed, asked and refused from the summary, then the intro and the sites slot', () => {
+    const out = html(
+      createElement(AccessView, {
+        grants: [],
+        profiles: [],
+        summary,
+        canChange: true,
+        revokingId: null,
+        onRevoke: () => {},
+        sites: createElement('section', { 'data-testid': 'sites-slot' }, 'Sites HQ reads without asking'),
+      }),
+    )
+    const tiles = [...out.matchAll(/<dt[^>]*>([^<]*)<\/dt><dd[^>]*>(\d+)<\/dd>/g)].map((m) => [m[1], m[2]])
+    expect(tiles).toEqual([
+      ['Allowed for you', '12'],
+      ['Asked you', '3'],
+      ['Refused', '1'],
+    ])
+    expect(out).toContain(t('grants_tile_days'))
+    expect(out.indexOf(t('grants_allowed_intro'))).toBeGreaterThan(out.indexOf('Refused'))
+    expect(out.indexOf('sites-slot')).toBeGreaterThan(out.indexOf(t('grants_allowed_intro')))
+    expect(out.indexOf('sites-slot')).toBeLessThan(out.indexOf(t('grants_settings_rules')))
+  })
 })

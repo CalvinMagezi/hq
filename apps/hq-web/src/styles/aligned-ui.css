@@ -530,3 +530,16 @@ textarea.a-input{min-height:96px;resize:vertical}
 .st-find-none{padding:16px;display:flex;flex-direction:column;gap:8px}
 .st-find input:focus-visible{outline:none}
 .hq-pile{margin:8px 12px;display:flex;flex-direction:column;gap:8px}
+
+/* The new look: the Updates and Done switch, the Access tiles, the exact request under a fold. */
+.hq-approval-call{margin-top:8px}
+.hq-approval-call summary{cursor:pointer;color:var(--ink-muted);font:600 13px/20px var(--font-sans)}
+.hq-seg{display:flex;gap:2px;margin:8px 16px;padding:2px;border-radius:var(--radius-pill);background:var(--surface-200)}
+.hq-seg-opt{flex:1 1 0;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:var(--radius-pill);font:700 14px/20px var(--font-sans);color:var(--ink-muted)}
+.hq-seg-opt[aria-selected="true"]{background:var(--surface-000);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.hq-inbox-embedded{display:flex;flex-direction:column;min-height:0}
+.hq-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0}
+.hq-tile{display:flex;flex-direction:column;gap:2px;padding:12px;border-radius:var(--radius-md);background:var(--surface-100)}
+.hq-tile dt{overflow-wrap:anywhere}
+.hq-tile dd{margin:0;font-variant-numeric:tabular-nums}
+@container app (max-width:359px){.hq-tiles{grid-template-columns:1fr}}
