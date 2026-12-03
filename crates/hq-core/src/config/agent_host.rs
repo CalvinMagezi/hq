@@ -91,6 +91,13 @@ pub struct AgentHostConfig {
     #[serde(default = "default_driver_checkin_minutes")]
     pub driver_checkin_minutes: u64,
 
+    /// Minutes a running helper's screen may stay exactly as it is, while the host reads it as
+    /// neither blocked nor finished, before HQ treats it as stuck and tells whoever answers for
+    /// it (the chat that watches it, else your inbox). A prompt HQ does not recognise, a hung
+    /// command and a helper waiting for a key all look like this. 0 turns it off. At most 1440.
+    #[serde(default = "default_stall_minutes")]
+    pub stall_minutes: u64,
+
     /// Minutes a helper that a chat drives may wait at a prompt before you are told. HQ gets
     /// that long to answer the prompt itself, and asks you in your inbox when the answer is
     /// yours to give. 0 tells you about every prompt at once. At most 120.
@@ -746,6 +753,10 @@ fn default_driver_grace_minutes() -> u64 {
     5
 }
 
+fn default_stall_minutes() -> u64 {
+    10
+}
+
 fn default_driver_checkin_minutes() -> u64 {
     30
 }
@@ -857,6 +868,12 @@ impl AgentHostConfig {
         std::time::Duration::from_secs(self.driver_grace_minutes.min(120) * 60)
     }
 
+    /// How long a helper's screen may stand still before it counts as stuck, or `None` when off.
+    pub fn stall_after(&self) -> Option<std::time::Duration> {
+        (self.stall_minutes > 0)
+            .then(|| std::time::Duration::from_secs(self.stall_minutes.min(1440) * 60))
+    }
+
     /// How long a host may stay silent before the alert, or `None` when the alert is off.
     pub fn unreachable_alert_after(&self) -> Option<std::time::Duration> {
         (self.unreachable_alert_minutes > 0).then(|| {
@@ -880,6 +897,7 @@ impl Default for AgentHostConfig {
             harness_profiles: BTreeMap::new(),
             driver_checkin_minutes: default_driver_checkin_minutes(),
             driver_grace_minutes: default_driver_grace_minutes(),
+            stall_minutes: default_stall_minutes(),
             drive_new_watches: default_drive_new_watches(),
             drive_after_untrusted_reads: default_drive_after_untrusted_reads(),
             driver_nudge_budget: default_driver_nudge_budget(),

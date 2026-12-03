@@ -1243,6 +1243,7 @@ async fn a_sweep_records_a_silent_host_as_an_outage() {
         host_budget: HOST_SWEEP_BUDGET,
         unreachable_after: Some(Duration::ZERO),
         driver_grace: Duration::ZERO,
+        stall_after: None,
         fleet: FleetQuiet::off(),
     };
     supervise(&db, None, resolve, sweep).await.unwrap();
@@ -1551,6 +1552,7 @@ async fn sweep_with_grace(db: &Database, host: &ScriptedHost) {
         host_budget: TEST_HOST_BUDGET,
         unreachable_after: None,
         driver_grace: GRACE,
+        stall_after: None,
         fleet: FleetQuiet::off(),
     };
     supervise(db, None, resolve, sweep).await.unwrap();
@@ -1735,6 +1737,7 @@ async fn sweep_fleet(db: &Database, host: &ScriptedHost, fleet: FleetQuiet) {
         host_budget: TEST_HOST_BUDGET,
         unreachable_after: None,
         driver_grace: GRACE,
+        stall_after: None,
         fleet,
     };
     supervise(db, None, resolve, sweep).await.unwrap();
@@ -2027,4 +2030,141 @@ async fn another_producers_item_with_the_blocks_key_does_not_hide_the_block() {
         })
         .unwrap();
     assert_eq!(from_supervisor, 1);
+}
+
+/// A sweep that counts a screen as stuck the moment two sweeps see it unchanged.
+async fn sweep_stalling(db: &Database, host: &ScriptedHost) {
+    let host = host.clone();
+    let resolve: HostResolver = Arc::new(move |_| Ok(Arc::new(host.clone()) as Host));
+    let sweep = Sweep {
+        host_budget: TEST_HOST_BUDGET,
+        unreachable_after: None,
+        driver_grace: GRACE,
+        stall_after: Some(Duration::ZERO),
+        fleet: FleetQuiet::off(),
+    };
+    supervise(db, None, resolve, sweep).await.unwrap();
+}
+
+fn stalls(db: &Database, id: &str) -> usize {
+    let id = id.to_string();
+    db.with_conn(move |c| registry::list_events(c, &id, 100))
+        .unwrap()
+        .iter()
+        .filter(|e| e.kind == "stalled")
+        .count()
+}
+
+#[tokio::test]
+async fn a_helper_whose_screen_stands_still_is_told_once_to_the_owner_when_no_chat_watches_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed(&db, "hs-stall-1");
+    let host = fake_host(
+        dir.path(),
+        &[("hs-stall-1", "working", 4)],
+        "Waiting for input. Press Enter to continue",
+    );
+    sweep_stalling(&db, &host).await;
+    assert_eq!(
+        stalls(&db, "hs-stall-1"),
+        0,
+        "the first look only starts the clock"
+    );
+    sweep_stalling(&db, &host).await;
+    sweep_stalling(&db, &host).await;
+    assert_eq!(stalls(&db, "hs-stall-1"), 1, "told once per episode");
+    let key = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT dedup_key, kind, body FROM value_items WHERE dedup_key LIKE 'session-stalled-hs-stall-1-%'",
+                [],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(key.1, hq_core::types::ValueKind::ActionNeeded.as_str());
+    assert!(key.2.contains("Press Enter"), "{}", key.2);
+}
+
+#[tokio::test]
+async fn a_stalled_helper_a_chat_watches_wakes_that_chat_and_files_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed(&db, "hs-stall-2");
+    db.with_conn(|c| registry::set_owner(c, "hs-stall-2", Some("th-1")))
+        .unwrap();
+    let host = fake_host(
+        dir.path(),
+        &[("hs-stall-2", "unknown", 2)],
+        "a prompt nobody knows",
+    );
+    sweep_stalling(&db, &host).await;
+    sweep_stalling(&db, &host).await;
+    let wake = db
+        .with_conn(|c| Ok(registry::get(c, "hs-stall-2")?.unwrap().pm_wake))
+        .unwrap();
+    assert_eq!(wake.as_deref(), Some(registry::WAKE_STALLED));
+    let filed: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM value_items WHERE dedup_key LIKE 'session-stalled-%'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(filed, 0);
+}
+
+#[tokio::test]
+async fn a_blocked_a_finished_or_a_parked_helper_is_never_called_stuck() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    for (id, status) in [("hs-stall-3", "blocked"), ("hs-stall-4", "done")] {
+        seed(&db, id);
+        let host = fake_host(dir.path(), &[(id, status, 1)], "same screen");
+        for _ in 0..3 {
+            sweep_stalling(&db, &host).await;
+        }
+        assert_eq!(stalls(&db, id), 0, "{status}");
+    }
+    // Idle after a finished turn waits for its next instruction: not a stall.
+    seed(&db, "hs-stall-5");
+    record_event(&db, "hs-stall-5", "finished", serde_json::json!({}));
+    let host = fake_host(dir.path(), &[("hs-stall-5", "idle", 1)], "ready");
+    for _ in 0..3 {
+        sweep_stalling(&db, &host).await;
+    }
+    assert_eq!(stalls(&db, "hs-stall-5"), 0);
+}
+
+#[tokio::test]
+async fn an_idle_helper_that_never_finished_a_turn_is_stuck_and_a_moving_screen_ends_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed(&db, "hs-stall-6");
+    let host = fake_host(dir.path(), &[("hs-stall-6", "idle", 1)], "ready");
+    for _ in 0..3 {
+        sweep_stalling(&db, &host).await;
+    }
+    assert_eq!(stalls(&db, "hs-stall-6"), 1);
+    let open = |db: &Database| -> i64 {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM value_items WHERE dedup_key LIKE 'session-stalled-hs-stall-6-%' AND state IN ('pending','routed','delivered')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
+    };
+    assert_eq!(open(&db), 1);
+    let moved = fake_host(dir.path(), &[("hs-stall-6", "idle", 1)], "something new");
+    sweep_stalling(&db, &moved).await;
+    assert_eq!(
+        open(&db),
+        0,
+        "the item leaves the inbox when the screen moves"
+    );
 }
