@@ -128,6 +128,16 @@ fn reads_and_notes_never_need_the_owner() {
         &json!({"action": "get"})
     ));
     assert!(needs_owner(
+        "task_lifecycle_set",
+        "config",
+        &json!({"action": "set"})
+    ));
+    assert!(!needs_owner(
+        "task_lifecycle_set",
+        "config",
+        &json!({"action": "get"})
+    ));
+    assert!(needs_owner(
         "mail_call",
         hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY,
         &json!({})
