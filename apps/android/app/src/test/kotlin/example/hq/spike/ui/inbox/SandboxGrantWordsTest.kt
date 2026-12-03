@@ -15,6 +15,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SandboxGrantWordsTest {
+    @Test
+    fun savedLoginFoldersAreRecognisedAndOtherReadsAreNot() {
+        for (path in listOf("~/.azure", "/home/user/.kube", "/home/user/.aws/", "/srv/work/.config/gcloud", "~/.config/gh")) {
+            assertTrue(path, SandboxGrantWords.isLoginFolder("fs_read", path))
+        }
+        assertTrue(!SandboxGrantWords.isLoginFolder("fs_write", "~/.azure"))
+        assertTrue(!SandboxGrantWords.isLoginFolder("fs_read", "~/.ssh"))
+        assertTrue(!SandboxGrantWords.isLoginFolder("fs_read", "/srv/work/app"))
+        assertTrue(!SandboxGrantWords.isLoginFolder("fs_read", "~/.azure-notes"))
+    }
+
+    @Test
+    fun aSavedLoginCardStillParsesIntoItsFolderAndWords() {
+        val parsed = SandboxGrantWords.parse(
+            item(
+                "A helper wants to read /home/user/.azure",
+                "Helper session hs-1 asked to read /home/user/.azure. HQ could not approve it by itself: " +
+                    "this is a saved login, which only you can reveal. Approving lets this one session use it. " +
+                    "The helper's own words, not HQ's: \"az login failed\". Dismiss to refuse.",
+            ),
+        )
+        assertEquals("fs_read", parsed.capability)
+        assertEquals("/home/user/.azure", parsed.resource)
+        assertEquals("az login failed", parsed.helperReason)
+        assertTrue(SandboxGrantWords.isLoginFolder(parsed.capability, parsed.resource))
+    }
+
     private fun item(title: String, description: String) = InboxItem(
         id = "val_sg_1",
         kind = "action_needed",

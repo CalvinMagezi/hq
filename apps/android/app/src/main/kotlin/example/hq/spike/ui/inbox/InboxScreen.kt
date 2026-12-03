@@ -346,7 +346,8 @@ private fun SandboxGrantActionsColumn(
 ) {
     val grant = card.sandboxGrant
     val enabled = !sending && !offline
-    val starterName = grant?.suggestedStarter?.takeIf { it.isNotBlank() && grant.repo.isNotBlank() }
+    val loginFolder = grant != null && SandboxGrantWords.isLoginFolder(grant.capability, grant.resource)
+    val starterName = grant?.suggestedStarter?.takeIf { !loginFolder && it.isNotBlank() && grant.repo.isNotBlank() }
     val starterProfile = starterName?.let { name -> starters.firstOrNull { it.name == name } }
     val resources = androidx.compose.ui.platform.LocalContext.current.resources
 
@@ -357,7 +358,7 @@ private fun SandboxGrantActionsColumn(
         maxLines = Int.MAX_VALUE,
     ) { actions.onSandboxGrantAnswer(card, SandboxGrantAnswer.AllowOnce) }
 
-    if (!grant?.taskId.isNullOrBlank()) {
+    if (!loginFolder && !grant?.taskId.isNullOrBlank()) {
         example.hq.spike.ui.helpers.OutlineButton(
             label = stringResource(R.string.grants_allow_task),
             modifier = Modifier.fillMaxWidth(),
@@ -366,7 +367,7 @@ private fun SandboxGrantActionsColumn(
         ) { actions.onSandboxGrantAnswer(card, SandboxGrantAnswer.AllowTask) }
     }
 
-    if (!grant?.repo.isNullOrBlank()) {
+    if (!loginFolder && !grant?.repo.isNullOrBlank()) {
         example.hq.spike.ui.helpers.OutlineButton(
             label = stringResource(R.string.grants_allow_repo),
             modifier = Modifier.fillMaxWidth(),

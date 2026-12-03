@@ -1,0 +1,1 @@
+**The phone's access card no longer offers choices HQ will refuse for a saved login.** When a helper asks to read a cloud login folder such as `~/.azure`, the card shows only the one-session approval, with no task, repository or starter button, matching the web card.
