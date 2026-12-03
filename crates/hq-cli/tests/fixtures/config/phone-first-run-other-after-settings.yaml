@@ -1,0 +1,10 @@
+ws_port: 5678
+# AI service added by the first-run setup
+backends:
+  primary: custom
+  backends:
+    - name: custom
+      kind: openai-compatible
+      endpoint: "https://example.com/v1"
+      model: "my-model"
+      credential_env: CUSTOM_API_KEY
