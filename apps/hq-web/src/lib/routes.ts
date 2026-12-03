@@ -66,7 +66,7 @@ export const PLACES: Place[] = [
   { id: 'inbox', path: '/inbox', phone: 'hq://inbox' },
 ]
 
-/** The rail and bar order: Notes, Chat, Inbox. */
+/** The rail and bar order: Notes, Chat, Inbox. Where Chat exists the Inbox is not a place of its own (see `placesFor`). */
 export const BAR_PLACES: Place['id'][] = ['notes', 'chat', 'inbox']
 
 /** The Settings pages that have an address (a name beyond these opens the Settings home). */
@@ -211,4 +211,24 @@ export function phoneLink(pathname: string): string | null {
   if (!place) return null
   const rest = pathname.split('/').slice(2).join('/')
   return rest ? `${place.phone}/${rest}` : place.phone
+}
+
+/**
+ * A Vault note is open (a file, or a note by id), as opposed to the Vault home, a folder, the Trash or the health page.
+ * Inside one the slim bar steps aside and the note's own back button takes over: "Chat" when the note was opened from a chat.
+ */
+export function inNote(pathname: string): boolean {
+  if (pathname.startsWith('/notes/n/')) return true
+  const rest = pathname.startsWith('/notes/') ? pathname.slice('/notes/'.length) : ''
+  if (rest === '' || rest === 'trash' || rest === 'health') return false
+  const last = rest.split('/').filter(Boolean).at(-1) ?? ''
+  return /\.[A-Za-z0-9]+$/.test(last)
+}
+
+/** The page the Vault was entered from. The root layout keeps it current, so a Vault page that mounts reads where the person came from. */
+export const routeTrail = { current: '' }
+
+/** Whether the person reached the Vault from a chat and the note they are on is the first page of that visit. */
+export function backToChatFrom(entered: { from: string; note: string }, pathname: string): boolean {
+  return (entered.from === '/chat' || entered.from.startsWith('/chat/')) && entered.note === pathname && inNote(pathname)
 }

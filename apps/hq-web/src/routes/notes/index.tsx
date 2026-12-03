@@ -8,6 +8,7 @@ import { Panes, PaneHead } from '~/components/ui/Panes'
 import { HomeSections } from '~/components/vault/HomeSections'
 import { BriefingCard } from '~/components/tasks/verification/BriefingCard'
 import { VaultHealthCard } from '~/components/vault/VaultHealthCard'
+import { StarredRow } from '~/components/vault/StarredRow'
 import { topFolders } from '~/components/vault/noteRows'
 import { t } from '~/strings'
 import '~/components/vault/notes.css'
@@ -108,6 +109,7 @@ function VaultHome() {
             }
             intro={
                 <>
+                    <StarredRow />
                     <BriefingCard variant="home" />
                     <VaultHealthCard />
                 </>

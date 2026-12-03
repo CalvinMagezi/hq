@@ -120,6 +120,9 @@ object ToolWords {
         return StepLine(R.string.step_used, name.replace('_', ' ').trim().ifEmpty { name })
     }
 
+    /** The tool a step really called and its arguments, with the gateway's wrapper taken off. */
+    internal fun call(step: ToolStep): Pair<String, JSONObject?> = unwrap(step.name, parse(step.args))
+
     /** Every step as a line, with a run of the same line said once ("Checked your tasks" three times reads once). */
     fun lines(steps: List<ToolStep>): List<StepLine> =
         steps.map(::line).fold(mutableListOf<StepLine>()) { out, l -> out.apply { if (lastOrNull() != l) add(l) } }

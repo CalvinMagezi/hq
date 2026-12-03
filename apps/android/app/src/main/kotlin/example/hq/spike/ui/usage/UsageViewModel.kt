@@ -19,6 +19,9 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
     private val client = HqServices.get(app).client
     private val _chip = MutableStateFlow<BalanceChip?>(null)
     val chip: StateFlow<BalanceChip?> = _chip
+    private val _line = MutableStateFlow<UsageLine?>(null)
+    /** The line the Chat head shows under "HQ"; null until the server has said anything about usage. */
+    val line: StateFlow<UsageLine?> = _line
     private val _model = MutableStateFlow<String?>(null)
     val model: StateFlow<String?> = _model
     private var frozen = false
@@ -33,9 +36,10 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun freeze(fixed: BalanceChip?) {
+    fun freeze(fixed: BalanceChip?, line: UsageLine? = null) {
         frozen = true
         _chip.value = fixed
+        _line.value = line
     }
 
     suspend fun refresh() {
@@ -51,7 +55,10 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
             UsageWords.activeModel(settings)?.let { _model.value = it }
             val rest = others.awaitAll()
             if (frozen || (fresh == null && rest.all { it == null })) return@coroutineScope
-            _chip.value = UsageWords.chip(example.hq.spike.ui.shell.Words.of(getApplication()), UsageSnapshot(settings, rest[0], rest[1], rest[2]))
+            val words = example.hq.spike.ui.shell.Words.of(getApplication())
+            val snapshot = UsageSnapshot(settings, rest[0], rest[1], rest[2])
+            _chip.value = UsageWords.chip(words, snapshot)
+            _line.value = UsageWords.line(words, snapshot)
         }
     }
 

@@ -60,6 +60,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
+import example.hq.spike.ui.usage.UsageLine
+import example.hq.spike.ui.usage.ChipTarget
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.testTag
 import example.hq.spike.data.Connection
@@ -69,7 +74,8 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
 /**
- * Every place the shell can show. Three are on the bar, left to right: Vault, Chat, Inbox. Tasks and Helpers are where HQ
+ * Every place the shell can show. Two are on the bar, left to right: Vault and Chat. Inbox ("Needs you") is a layer over the
+ * Chat that the Needs-you pill in the Chat head opens, and `hq://inbox` still lands on it. Tasks and Helpers are where HQ
  * and its agents work: they keep their pages and open from an Inbox item, a chat card, search, a link or Settings, never
  * from the bar.
  */
@@ -78,7 +84,7 @@ enum class Place(val label: String, val icon: ImageVector?, val onBar: Boolean =
     Tasks("Tasks", HqIcons.Tasks, onBar = false),
     Chat("Chat", null),
     Helpers("Helpers", HqIcons.Helpers, onBar = false),
-    Inbox("Inbox", HqIcons.Inbox),
+    Inbox("Inbox", HqIcons.Inbox, onBar = false),
     ;
 
     companion object {
@@ -87,12 +93,12 @@ enum class Place(val label: String, val icon: ImageVector?, val onBar: Boolean =
     }
 }
 
-private val BarContentHeight = 80.dp
-private val BarMinBottom = 16.dp
+/** The slim bar: one 56 dp row under a 1 dp line, with the navigation inset below it. */
+private val SlimBarHeight = 56.dp
+private val SlimBarLine = 1.dp
 private val TopBarHeight = 64.dp
 private val TouchTarget = 48.dp
-private val RaisedButton = 56.dp
-private val RaisedLift = 10.dp
+private val ChatMark = 28.dp
 
 /**
  * The same two bars on every main screen. Each place keeps where the user was; Back from any other
@@ -108,7 +114,12 @@ val LocalGoTo = staticCompositionLocalOf<(Place) -> Unit> { {} }
 @Composable
 fun HqShell(
     startAt: Place = Place.Chat,
-    inboxBadge: Int = 0,
+    /** How many requests wait on the person: the pill in the Chat head, and the count on the Chat tab while in the Vault. */
+    needs: Int = 0,
+    /** The usage line the Chat head shows while HQ is connected; null until the server has said, then the head keeps the model name. */
+    usage: UsageLine? = null,
+    /** A tap on the usage line opens the page its [UsageLine.target] names. */
+    onUsage: (ChipTarget) -> Unit = {},
     status: Connection = Connection.Connected,
     /** The line under the bar while HQ is not Connected (the offline strip); null when there is none. */
     strip: @Composable (Place) -> Unit = {},
@@ -133,23 +144,40 @@ fun HqShell(
     var current by rememberSaveable { mutableStateOf(startAt) }
     LaunchedEffect(request) { if (request != null) { current = request; onRequestHandled() } }
     BackHandler(enabled = current != Place.Chat) { current = Place.Chat }
+    // The Needs-you layer sits over the Chat, so the head and the bar treat Chat as the place beneath it.
+    val head = ChatHead.headPlace(current)
+    val narrow = ChatHead.narrow(LocalConfiguration.current.screenWidthDp)
+    val shownUsage = usage?.takeIf { head == Place.Chat && status is Connection.Connected }
     val words = ConnectionWords.of(status)
     val statusText = stringResource(words.res, *words.args.toTypedArray())
     val statusColor = when (words.tone) { ConnectionTone.Quiet -> Mts.InkMuted; ConnectionTone.Working -> Mts.BrandBlue; ConnectionTone.Warn -> Mts.Amber }
     val bus = remember { ReselectBus() }
-    CompositionLocalProvider(LocalGoTo provides { current = it }, LocalReselect provides bus.taps, LocalOpenSearch provides onOpenSearch, LocalAttention provides attention) {
+    val wordsOf = rememberWords()
+    CompositionLocalProvider(LocalGoTo provides { current = it }, LocalReselect provides bus.taps, LocalOpenSearch provides onOpenSearch, LocalAttention provides attention, LocalNeedsLayerOpen provides (current == Place.Inbox)) {
         Box(Modifier.fillMaxSize().background(Mts.Surface000)) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                TopBar(title = current.label, status = subline(current)?.let { "$it \u00b7 $statusText" } ?: statusText, statusColor = statusColor, onSearch = onSearch, onSettings = onSettings, showSearch = current in SEARCH_PLACES, updateDot = updateDot, actions = { topActions(current) }, stopped = status is Connection.Stopped, onStatus = onStatus)
+                TopBar(
+                    title = if (head == Place.Chat) stringResource(R.string.chat_head_title) else head.label,
+                    status = shownUsage?.text ?: subline(head)?.let { "$it \u00b7 $statusText" } ?: statusText,
+                    statusColor = shownUsage?.let { ChatHead.text(it.tone) } ?: statusColor,
+                    onSearch = onSearch, onSettings = onSettings, showSearch = head in SEARCH_PLACES, updateDot = updateDot,
+                    actions = { topActions(head) }, stopped = status is Connection.Stopped,
+                    onStatus = shownUsage?.let { line -> { onUsage(line.target) } } ?: onStatus,
+                    dotColor = shownUsage?.let { ChatHead.dot(it.tone) },
+                    openWords = shownUsage?.let { ChatHead.usageWords(wordsOf, it) },
+                    stackStatus = head == Place.Chat,
+                    pill = { if (head == Place.Chat) NeedsPill(needs, narrow, onClick = { current = if (current == Place.Inbox) Place.Chat else Place.Inbox }, Modifier.padding(end = 4.dp)) },
+                )
                 strip(current)
                 BannerSlot(attention)
-                Box(Modifier.weight(1f).fillMaxWidth().imePadding()) { content(current); aboveBar(current) }
-                if (!WindowInsets.isImeVisible) BottomBar(current, inboxBadge, notesDot) { if (it == current) bus.tap(it) else current = it }
+                Box(Modifier.weight(1f).fillMaxWidth().imePadding()) { content(head); aboveBar(head) }
+                if (!WindowInsets.isImeVisible) BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
             }
+            if (current == Place.Inbox) NeedsLayer(onClose = { current = Place.Chat }) { content(Place.Inbox) }
             overlay()
             // Above the overlays, so an Undo from a page that covers the bar still shows; lifted over the bar while it is there.
             val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
-            val lift = if (WindowInsets.isImeVisible) 0.dp else BarContentHeight + maxOf(BarMinBottom, navInset)
+            val lift = if (WindowInsets.isImeVisible) 0.dp else SlimBarHeight + SlimBarLine + navInset
             SnackbarSlot(attention, aboveBar = lift, belowBar = 0.dp, Modifier.align(Alignment.BottomCenter).imePadding())
         }
     }
@@ -166,23 +194,39 @@ fun NotBuilt(place: Place) {
 }
 
 @Composable
-fun TopBar(title: String, status: String, statusColor: Color, onSearch: () -> Unit, onSettings: () -> Unit, showSearch: Boolean = true, updateDot: Boolean = false, actions: @Composable () -> Unit = {}, stopped: Boolean = false, onStatus: () -> Unit = {}) {
+fun TopBar(
+    title: String, status: String, statusColor: Color, onSearch: () -> Unit, onSettings: () -> Unit, showSearch: Boolean = true, updateDot: Boolean = false,
+    actions: @Composable () -> Unit = {}, stopped: Boolean = false, onStatus: () -> Unit = {},
+    /** The dot before the status when it is not the status colour (the usage line's green, amber or red). */
+    dotColor: Color? = null,
+    /** What TalkBack says for the title and status together, when the status is the usage line. */
+    openWords: String? = null,
+    /** Put the status under the title at any width, as the Chat head does. */
+    stackStatus: Boolean = false,
+    /** What stands between the status and the search button: the Needs-you pill in the Chat head. */
+    pill: @Composable () -> Unit = {},
+) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = TopBarHeight).background(Mts.Surface000).padding(start = 16.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val open = Modifier.weight(1f).heightIn(min = TouchTarget).clickable(role = Role.Button, onClickLabel = stringResource(R.string.conn_open_label), onClick = onStatus)
+        val open = Modifier.weight(1f).heightIn(min = TouchTarget)
+            .clickable(role = Role.Button, onClickLabel = if (openWords == null) stringResource(R.string.conn_open_label) else null, onClick = onStatus)
+            .then(if (openWords == null) Modifier else Modifier.clearAndSetSemantics { contentDescription = openWords })
         TitleAndStatus(
-            open,
+            open, stacked = stackStatus,
             title = { Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             status = {
                 // The word says what HQ is doing, so it is read out when it changes; the dot alone would say nothing.
                 Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (stopped) Icon(HqIcons.Stop, null, Modifier.size(12.dp), tint = statusColor) else Box(Modifier.size(8.dp).background(statusColor, CircleShape))
-                    Text(status, style = HqType.Caption, color = if (stopped) statusColor else Mts.InkMuted)
+                    if (stopped) Icon(HqIcons.Stop, null, Modifier.size(12.dp), tint = statusColor) else Box(Modifier.size(8.dp).background(dotColor ?: statusColor, CircleShape))
+                    // The usage line is one line and may end in an ellipsis; a connection status is never cut, it wraps instead.
+                    val oneLine = stackStatus || dotColor != null
+                    Text(status, style = HqType.Caption, color = if (stopped || dotColor != null) statusColor else Mts.InkMuted, maxLines = if (oneLine) 1 else Int.MAX_VALUE, overflow = if (oneLine) TextOverflow.Ellipsis else TextOverflow.Clip)
                 }
             },
         )
+        pill()
         // Search is on Notes and Chat only (owner decision: the other places have their own find or filter); the gear is everywhere.
         if (showSearch) IconButton(onSearch, Modifier.size(TouchTarget)) { Icon(HqIcons.Search, "Search", Modifier.size(24.dp), tint = Mts.Ink) }
         actions()
@@ -199,69 +243,63 @@ fun TopBar(title: String, status: String, statusColor: Color, onSearch: () -> Un
 /** Search is on the places that hold things to look through: Notes and Chat. The gear is on every place. */
 private val SEARCH_PLACES = setOf(Place.Notes, Place.Chat)
 
+/**
+ * The slim bar: Vault and Chat, one 56 dp row under a line. The selected place has a green bar on top of it. [chatCount] is the
+ * number of requests that need the person; the shell passes it only while they are in the Vault, where the pill is not on screen.
+ */
 @Composable
-fun BottomBar(current: Place, inboxBadge: Int, notesDot: Boolean = false, onSelect: (Place) -> Unit) {
+fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, onSelect: (Place) -> Unit) {
     val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
-    Row(
-        Modifier.fillMaxWidth().background(Mts.Surface100)
-            .height(BarContentHeight + maxOf(BarMinBottom, navInset)).padding(bottom = maxOf(BarMinBottom, navInset)),
-    ) {
-        for (place in Place.bar) {
-            val selected = place == current
-            Column(
-                Modifier.weight(1f).fillMaxHeight().selectable(selected, role = Role.Tab, onClick = { onSelect(place) }),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = if (place == Place.Chat) Arrangement.Top else Arrangement.Center,
-            ) {
-                if (place == Place.Chat) RaisedChat(selected) else PlaceIcon(place, selected, if (place == Place.Inbox) inboxBadge else 0, place == Place.Notes && notesDot)
-                Box(Modifier.height(4.dp))
-                Text(place.label, style = HqType.NavLabel, color = if (selected) Mts.Ink else Mts.InkMuted, maxLines = 1)
+    val w = rememberWords()
+    Column(Modifier.fillMaxWidth().background(Mts.Surface100).testTag("slim-bar")) {
+        Box(Modifier.fillMaxWidth().height(SlimBarLine).background(Mts.Hairline))
+        Row(Modifier.fillMaxWidth().height(SlimBarHeight)) {
+            for (place in Place.bar) {
+                val selected = place == current
+                val count = if (place == Place.Chat) chatCount else 0
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .selectable(selected, role = Role.Tab, onClick = { onSelect(place) })
+                        .semantics { if (count > 0) contentDescription = ChatHead.tabWords(w, place.label, count) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // The green bar over the selected place, 32 dp in from each side, hanging from the line.
+                    if (selected) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 32.dp).height(3.dp).background(Mts.BrandGreen, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp)))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (place == Place.Chat) ChatMark(selected, count) else PlaceIcon(place, selected, place == Place.Notes && notesDot)
+                        Text(place.label, style = HqType.BodyBold.copy(fontSize = 15.sp, lineHeight = 20.sp), color = if (selected) Mts.Ink else Mts.InkMuted, maxLines = 1)
+                    }
+                }
             }
         }
+        Box(Modifier.fillMaxWidth().height(navInset))
     }
 }
 
 @Composable
-private fun PlaceIcon(place: Place, selected: Boolean, badge: Int, dot: Boolean = false) {
+private fun PlaceIcon(place: Place, selected: Boolean, dot: Boolean = false) {
     val notesDotWords = stringResource(R.string.notes_dot_new)
-    Box(Modifier.size(width = 64.dp, height = 32.dp)) {
-        Box(
-            Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(if (selected) Mts.Surface200 else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(place.icon!!, null, Modifier.size(24.dp), tint = if (selected) Mts.BrandGreen else Mts.InkMuted)
+    Box {
+        Icon(place.icon!!, null, Modifier.size(24.dp), tint = if (selected) Mts.BrandGreen else Mts.InkMuted)
+        if (dot) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(8.dp).background(Mts.BrandGreen, CircleShape).testTag("notes-dot").semantics { contentDescription = notesDotWords })
+    }
+}
+
+/** The HQ mark from the design at 28 dp, with a green ring in Chat and the count of requests that need the person on its corner. */
+@Composable
+private fun ChatMark(selected: Boolean, count: Int) {
+    Box {
+        Box(Modifier.size(ChatMark).clip(CircleShape).background(Mts.LauncherGround).border(2.dp, if (selected) Mts.BrandGreen else Mts.Hairline, CircleShape)) {
+            Image(painterResource(R.drawable.hq_mark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
-        if (dot && badge == 0) Box(Modifier.align(Alignment.TopEnd).offset(x = (-14).dp, y = 2.dp).size(8.dp).background(Mts.BrandGreen, CircleShape).testTag("notes-dot").semantics { contentDescription = notesDotWords })
-        if (badge > 0) {
-            // The design puts the badge 4 dp above the pill and 10 dp in from its right edge.
+        if (count > 0) {
             Text(
-                Counts.navBadge(badge), style = HqType.Badge, color = Mts.OnGreen, textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = (-4).dp)
-                    .widthIn(min = 16.dp).heightIn(min = 16.dp).background(Mts.BrandGreen, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 4.dp),
+                Counts.navBadge(count), style = HqType.Badge, color = Mts.OnGreen, textAlign = TextAlign.Center,
+                modifier = Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-8).dp).testTag("chat-count")
+                    .widthIn(min = 16.dp).heightIn(min = 16.dp).background(Mts.BrandGreen, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp),
             )
         }
     }
-}
-
-/** The HQ mark from the design, 56 dp, lifted 10 dp above the bar; a green ring in Chat. */
-@Composable
-private fun RaisedChat(selected: Boolean) {
-    Box(
-        Modifier.negativeTop(RaisedLift).size(RaisedButton)
-            .drawBehind { drawCircle(Mts.Surface100, radius = size.minDimension / 2 + 3.dp.toPx()) }
-            .clip(CircleShape).background(Mts.LauncherGround)
-            .border(2.dp, if (selected) Mts.BrandGreen else Mts.Hairline, CircleShape),
-    ) {
-        Image(painterResource(R.drawable.hq_mark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-    }
-}
-
-/** Pulls a child up by [amount] without growing the space it takes, like a negative CSS margin-top. */
-private fun Modifier.negativeTop(amount: Dp) = layout { measurable, constraints ->
-    val p = measurable.measure(constraints)
-    val up = amount.roundToPx()
-    layout(p.width, p.height - up) { p.place(0, -up) }
 }
 
 private val TitleMinWidth = 72.dp
@@ -273,14 +311,14 @@ private val TitleStatusGap = 12.dp
  * wraps if it must), at any text size, so the word that matters (Offline, Starting, Stopped) is never the one cut.
  */
 @Composable
-private fun TitleAndStatus(modifier: Modifier, title: @Composable () -> Unit, status: @Composable () -> Unit) {
+private fun TitleAndStatus(modifier: Modifier, title: @Composable () -> Unit, status: @Composable () -> Unit, stacked: Boolean = false) {
     androidx.compose.ui.layout.Layout({ Box { title() }; Box { status() } }, modifier) { measurables, constraints ->
         val (titleM, statusM) = measurables
         val gap = TitleStatusGap.roundToPx()
         val max = constraints.maxWidth
         val statusNatural = statusM.maxIntrinsicWidth(Int.MAX_VALUE)
         val titleMin = minOf(titleM.maxIntrinsicWidth(Int.MAX_VALUE), TitleMinWidth.roundToPx())
-        if (statusNatural + gap + titleMin <= max) {
+        if (!stacked && statusNatural + gap + titleMin <= max) {
             val s = statusM.measure(androidx.compose.ui.unit.Constraints(maxWidth = statusNatural))
             val t = titleM.measure(androidx.compose.ui.unit.Constraints(maxWidth = max - gap - s.width))
             val h = maxOf(t.height, s.height, constraints.minHeight)

@@ -17,6 +17,12 @@ enum class ChipTone { Normal, Warning, Exceeded }
 /** What the top bar shows about spend or balance: [label] on the chip, [title] for its description. */
 data class BalanceChip(val label: String, val title: String, val target: ChipTarget, val tone: ChipTone = ChipTone.Normal)
 
+/** How the usage line reads: a service that works, one close to a limit or with something to fix, or one past its limit. */
+enum class LineTone { Good, Warn, Danger }
+
+/** The usage line in the Chat head: [text] is the whole line, [target] is the page a tap on it opens. */
+data class UsageLine(val text: String, val tone: LineTone, val target: ChipTarget)
+
 /** What the server said about the AI service in use, spend and balance; a null is a route that did not answer. */
 data class UsageSnapshot(
     val settings: JSONObject? = null,
@@ -204,6 +210,79 @@ object UsageWords {
         val rate = c.obj("burn").arr("windows").items().firstOrNull { it.optInt("window_hours") == SIX_HOURS }?.num("per_hour")
         val title = "$COPILOT credits: ${compact(left)}${total?.let { " of ${compact(it)}" }.orEmpty()} left" + (rate?.let { ", ${compact(it)}/h over ${SIX_HOURS}h" } ?: "")
         return BalanceChip("Copilot ${compact(left)} left", title, ChipTarget.AiService)
+    }
+
+    // ---------------------------------------------------------------- the usage line in the Chat head
+
+    private const val LOCAL_PROVIDER = "This phone"
+
+    /**
+     * The one line under "HQ" in the Chat head: whose AI service answers first and what is left on it, or what is wrong with it.
+     * Worded for every state the server reports for a service (ok, subscription, no_key, refused, error, ledger_only, local), after
+     * a budget that is close to or over its limit, which is what is about to block a call. Null while nothing is known yet, so
+     * the head keeps the model name it showed before.
+     */
+    fun line(w: Words, s: UsageSnapshot): UsageLine? {
+        val chain = chain(s.settings, s.providers)
+        val first = chain.firstOrNull()
+        val phone = s.settings.obj("model")?.optBoolean("local_only") == true || first?.provider == LOCAL_PROVIDER
+        if (phone) return UsageLine(w.s(R.string.usage_line_local), LineTone.Good, ChipTarget.AiService)
+        budgetLine(w, s.budgets, first?.provider)?.let { return it }
+        return services(s, chain).firstNotNullOfOrNull { serviceLine(w, it, s.copilot) }
+    }
+
+    private data class Service(val provider: String, val row: JSONObject?)
+
+    /** The services in the order HQ tries them; with no order set, the Copilot plan first and then every service the server lists. */
+    private fun services(s: UsageSnapshot, chain: List<ChainRow>): List<Service> {
+        if (chain.isEmpty()) {
+            val listed = s.providers.arr("backends").items().map { Service(SettingsWords.serviceName(it.optString("backend")), it) }
+            return (if (s.copilot?.optBoolean("active") == true) listOf(Service(COPILOT, null)) else emptyList()) + listed
+        }
+        val inChain = chain.distinctBy { it.provider }.map { Service(it.provider, providerRow(s.providers, it.backend)) }
+        // The plan is shown whenever it is metered, even when the order does not list it, as the web app does.
+        return if (chain.any { it.provider == COPILOT } || s.copilot?.optBoolean("active") != true) inChain else inChain + Service(COPILOT, null)
+    }
+
+    private fun serviceLine(w: Words, svc: Service, copilot: JSONObject?): UsageLine? {
+        if (svc.provider == COPILOT) copilotLine(w, copilot)?.let { return it }
+        val row = svc.row
+        val who = short(svc.provider)
+        val number = leftText(row.obj("provider"))?.let { w.s(R.string.usage_line_left, who, it) }
+            ?: todayAmount(row)?.let { w.s(R.string.usage_line_today, who, usd(it)) }
+        fun words(status: String) = w.s(R.string.usage_line_status, who, statusWords(w, status))
+        val status = row.text("status").orEmpty()
+        return when (status) {
+            "local" -> UsageLine(w.s(R.string.usage_line_local), LineTone.Good, ChipTarget.AiService)
+            // The key is missing or the service cannot be read: that is what the owner needs to know, whatever HQ spent today.
+            "no_key", "error" -> UsageLine(words(status), LineTone.Warn, ChipTarget.AiService)
+            "refused" -> number?.let { UsageLine(it, LineTone.Good, ChipTarget.AiService) } ?: UsageLine(words(status), LineTone.Warn, ChipTarget.AiService)
+            // A service that reports no balance still works; "does not report a balance" is for the usage page, so the head says "Working".
+            "ok", "subscription", "ledger_only" -> UsageLine(number ?: words(if (status == "ledger_only") "ok" else status), LineTone.Good, ChipTarget.AiService)
+            else -> number?.let { UsageLine(it, LineTone.Good, ChipTarget.AiService) }
+        }
+    }
+
+    /** Requests left on the GitHub Copilot plan; "limit reached" once none are left and the plan does not bill the overage. */
+    private fun copilotLine(w: Words, c: JSONObject?): UsageLine? {
+        if (copilotChip(c) == null) return null
+        val q = c.obj("quota")
+        val left = q.num("remaining") ?: return null
+        if (left <= 0.0 && q?.optBoolean("overage_permitted") != true) return UsageLine(w.s(R.string.usage_line_limit, short(COPILOT)), LineTone.Danger, ChipTarget.AiService)
+        return UsageLine(w.s(R.string.usage_line_left, short(COPILOT), compact(left)), LineTone.Good, ChipTarget.AiService)
+    }
+
+    /** Over a limit reads "limit reached"; close to one reads what is left of it for the period, as the board's amber line. */
+    private fun budgetLine(w: Words, b: JSONObject?, primary: String?): UsageLine? {
+        val worst = b.arr("budgets").items().filter { it.optString("state") != "ok" }.maxByOrNull { it.optDouble("pct", 0.0) } ?: return null
+        val scope = worst.optString("scope")
+        val who = if (scope.isBlank() || scope == "global") primary?.let(::short) ?: w.s(R.string.usage_line_who_hq) else SettingsWords.serviceName(scope.substringAfter(':').substringAfterLast('/'))
+        if (worst.optString("state") == "exceeded") return UsageLine(w.s(R.string.usage_line_limit, who), LineTone.Danger, ChipTarget.Spending)
+        val limit = worst.num("limit_usd")
+        val spent = worst.num("spent_usd")
+        val res = when (worst.optString("period")) { "day" -> R.string.usage_line_left_day; "week" -> R.string.usage_line_left_week; "month" -> R.string.usage_line_left_month; else -> null }
+        if (limit == null || spent == null || res == null) return budgetChip(w, b)?.let { UsageLine(it.label, LineTone.Warn, ChipTarget.Spending) }
+        return UsageLine(w.s(res, who, usd(maxOf(0.0, limit - spent))), LineTone.Warn, ChipTarget.Spending)
     }
 
     /** Money in the currency the provider reports it in: dollars read as "$4.20", any other currency keeps its code. */

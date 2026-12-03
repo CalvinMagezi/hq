@@ -243,6 +243,8 @@ class ShellActivity : ComponentActivity() {
         inbox.actions.onServerOpen = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }
         settings.actions.onCodeFromPhone = { helpers.actions.onGithubOpen() }
         settings.actions.onWork = { key -> requested = if (key == example.hq.spike.ui.settings.WORK_TASKS_ROW) Place.Tasks else Place.Helpers }
+        // "Open" on the star line: the Shelf is the Starred messages page in the Vault.
+        chat.onOpenShelf = { requested = Place.Notes; notes.actions.onOpenStarred() }
         chat.onLocalOfferAccepted = { kind ->
             when (kind) {
                 example.hq.spike.ui.chat.LocalOfferKind.Calendar -> askCalendarPermissions.launch(arrayOf(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR))
@@ -499,7 +501,7 @@ class ShellActivity : ComponentActivity() {
         tasksFixture?.let(tasks::freeze)
         helpersFixture?.let(helpers::freeze)
         settingsFixture?.let(settings::freeze)
-        debugExtra(intent, "balance")?.let { usage.freeze(balanceFixture(it)) }
+        debugExtra(intent, "balance")?.let { usage.freeze(balanceFixture(it), example.hq.spike.ui.usage.lineFixture(it)) }
         if (notesFixture != null) notes.freeze(notesFixture) else fixture?.let(chat::freeze)
         setContent {
             val status by services.status.collectAsStateWithLifecycle()
@@ -512,6 +514,7 @@ class ShellActivity : ComponentActivity() {
             val searchState by search.state.collectAsStateWithLifecycle()
             val balance by usage.chip.collectAsStateWithLifecycle()
             val activeModel by usage.model.collectAsStateWithLifecycle()
+            val usageLine by usage.line.collectAsStateWithLifecycle()
             // A pick made in Settings reaches the model beside "Connected" at once, not at the next minute's poll.
             LaunchedEffect(settingsState.snap.settings) { if (settingsState.snap.settings != null) usage.refresh() }
             val shown: Connection = if (fixture == null) status else Connection.Connected
@@ -607,7 +610,9 @@ class ShellActivity : ComponentActivity() {
                             onNotNow = settings.actions.onUpdateNotNow,
                         )
                     },
-                    startAt = start, inboxBadge = if (badge > 0) badge else inboxState.badge, notesDot = notesState.dot, status = shown,
+                    startAt = start, needs = if (badge > 0) badge else inboxState.badge,
+                    usage = usageLine, onUsage = { target -> settings.actions.onOpen(); settings.actions.onPage(if (target == ChipTarget.Spending) SettingsPage.Spending else SettingsPage.Keys) },
+                    notesDot = notesState.dot, status = shown,
                     onSearch = { openSearch(example.hq.spike.ui.search.SearchStart()) }, onOpenSearch = ::openSearch, onSettings = settings.actions.onOpen, updateDot = settingsState.updateDot,
                     subline = { place ->
                         when {
@@ -624,10 +629,12 @@ class ShellActivity : ComponentActivity() {
                     aboveBar = { place -> if (place != Place.Tasks) tasksState.line?.let { Snack(it, tasks.actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) } },
                     overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (connectionOpen) ConnectionHost(shown, freeBytes); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
-                    currentPlace = place
-                    LaunchedEffect(place) { example.hq.spike.update.AppVisibility.inChat = place == Place.Chat }
+                    // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
+                    if (place != Place.Inbox) currentPlace = place
+                    if (place != Place.Inbox) LaunchedEffect(place) { example.hq.spike.update.AppVisibility.inChat = place == Place.Chat }
                     when (place) {
-                        Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(needsOfChat(inboxState.shownNeeds, chatState.threadId), inboxState, inbox.actions) }, hasNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId).isNotEmpty(), onVoice = ::speakToHq)
+                        Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(needsOfChat(inboxState.shownNeeds, chatState.threadId), inboxState, inbox.actions) }, hasNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId).isNotEmpty(), onVoice = ::speakToHq,
+                            away = { example.hq.spike.ui.inbox.AwayCard(inboxState, inbox.actions, onSeeAll = { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Updates); requested = Place.Inbox }) })
                         Place.Notes -> NotesPlace(notesState)
                         Place.Inbox -> InboxPlace(inboxState)
                         Place.Tasks -> TasksPlace(tasksState)
@@ -742,7 +749,11 @@ class ShellActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun InboxPlace(inboxState: InboxUi) {
         val go = LocalGoTo.current
-        InboxScreen(inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) })
+        InboxScreen(inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) }, onSeeAllowed = {
+            // The Access page sits under Safety; opening it from here puts Safety under it so Back goes up one step.
+            settings.actions.onOpen()
+            example.hq.spike.ui.settings.SettingsRoutes.stack("access")?.forEach(settings.actions.onPage)
+        })
     }
 
     /** "Check it" on a task waiting for review opens that task over the Inbox; any other card sends the owner to Helpers. */
@@ -759,7 +770,11 @@ class ShellActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun ShellOverlays(chatState: ChatUiState, notesState: NotesUi, inboxState: InboxUi, tasksState: TasksUi, helpersState: HelpersUi) {
         val go = LocalGoTo.current
-        NotesOverlays(notesState, notes.actions) { items ->
+        val noteAsk = androidx.compose.runtime.remember(chatState.messages, chatState.noteAsk) { example.hq.spike.ui.chat.NoteAsks.card(chatState.messages, chatState.noteAsk) }
+        val ask = example.hq.spike.ui.notes.NoteAskHooks(noteAsk, onAsk = chat.actions.onAskNote, onOpenChat = { chat.actions.onClearNoteAsk(); notes.closeAll(); go(Place.Chat) })
+        // The card belongs to the note it was asked on: once the notes close, it goes.
+        LaunchedEffect(notesState.stack.isEmpty()) { if (notesState.stack.isEmpty()) chat.actions.onClearNoteAsk() }
+        NotesOverlays(notesState, notes.actions, ask) { items ->
             notes.closeAll()
             chat.startChatWith(items.map { (path, title) -> ContextRef(ContextRef.Kind.Note, path, title) })
             go(Place.Chat)
@@ -773,7 +788,7 @@ class ShellActivity : ComponentActivity() {
                 go(Place.Chat)
             }
         }
-        ChatOverlays(chatState, chat.actions) { path -> notes.openNote(path) }
+        ChatOverlays(chatState, chat.actions) { path -> notes.openFromChat(path) }
         inboxState.details?.let { InboxDetails(it, inboxState.answering[it.id], inboxState.offline, inbox.actions, starters = inboxState.sandboxStarters) { card -> inbox.actions.onDetails(null); openFromInbox(card, go) } }
         SignOutAsk(inboxState, inbox.actions)
         inboxState.allowed?.let { a -> AllowedPage(a, inbox.actions) { thread -> inbox.actions.onAllowedDone(); chat.actions.onOpenChat(thread); go(Place.Chat) } }
