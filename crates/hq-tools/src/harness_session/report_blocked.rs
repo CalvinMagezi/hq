@@ -77,21 +77,26 @@ pub(super) fn block_note(kind: &str, reason: &str) -> Result<String> {
 /// delegated it gets a message, and a helper nobody answers for reaches the owner's inbox. One
 /// open item per session. Best effort: the task already says it, so a failure here is logged.
 fn tell_whoever_answers(db: &Database, row: &registry::HarnessSessionRow, note: &str) {
+    // The lead hears it whether or not a chat also answers for the worker: it may be able to
+    // unblock its own worker, and it must not be surprised by an answer it never saw.
+    let reported = row
+        .parent_session_id
+        .is_some()
+        .then(|| super::parent_reporter::report_to_parent(db, row, "reported it is blocked", note))
+        .flatten();
     match db.with_conn(|c| registry::set_wake(c, &row.id, registry::WAKE_REPORTED_BLOCKED)) {
         Ok(true) => return,
         Ok(false) => {}
         Err(e) => tracing::warn!(session = %row.id, error = %e, "report_blocked: wake failed"),
     }
-    if row.parent_session_id.is_some() {
-        match super::parent_reporter::report_to_parent(db, row, "reported it is blocked", note) {
-            Some(Ok(_)) => return,
-            Some(Err(e)) => {
-                tracing::warn!(session = %row.id, error = %e, "report_blocked: could not tell the parent");
-                return;
-            }
-            // No reporter installed: fall through to the owner's inbox so it is not lost.
-            None => {}
+    match reported {
+        Some(Ok(_)) => return,
+        Some(Err(e)) => {
+            tracing::warn!(session = %row.id, error = %e, "report_blocked: could not tell the parent");
+            return;
         }
+        // No parent, or no reporter installed: fall through to the owner's inbox so it is not lost.
+        None => {}
     }
     let who = if row.label.is_empty() {
         row.id.as_str()

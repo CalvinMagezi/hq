@@ -257,6 +257,10 @@ pub fn starter_profile(name: &str) -> Option<GrantProfile> {
                 "login.microsoftonline.com",
                 "management.azure.com",
                 "graph.microsoft.com",
+                // `az monitor log-analytics query` and log queries from a script: the workspace
+                // is named in the request, so the host is the same for every project.
+                "api.loganalytics.io",
+                "api.loganalytics.azure.com",
             ]),
         }),
         // Provider and version lookups. `github.com` (module sources) and Terraform Cloud are broad
@@ -1049,6 +1053,7 @@ mod tests {
         for (host, starter) in [
             ("management.azure.com:443", "azure-dev"),
             ("login.microsoftonline.com:443", "azure-dev"),
+            ("api.loganalytics.io:443", "azure-dev"),
             ("registry.terraform.io:443", "terraform"),
             ("releases.hashicorp.com:443", "terraform"),
         ] {

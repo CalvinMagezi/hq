@@ -4,7 +4,7 @@
 
 use crate::egress::Egress;
 use crate::error::HostError;
-use crate::linked_git::{linked_git_dirs, linked_protected, linked_writable};
+use crate::linked_git::{linked_git_dirs, linked_protected, linked_readable, linked_writable};
 use crate::proxy_env::{JAVA_OPTIONS_ENV, java_proxy_options, rules};
 use crate::server;
 use hq_sandbox::{
@@ -527,7 +527,7 @@ fn claude_config(env: &[(String, String)]) -> Option<ClaudeConfig> {
     })
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|h| h.is_absolute())
@@ -928,6 +928,7 @@ fn strict_policy(
             .chain(spec.readable.iter().cloned())
             .chain(agent_readable)
             .chain(crate::git_includes::included_files(home))
+            .chain(linked.iter().flat_map(|(_, c)| linked_readable(c)))
             .chain(std::env::current_exe())
             // The relay starts inside the sandbox, so it must be readable there too. It is this
             // binary unless the host was given another one (a test, an embedding).
@@ -2003,6 +2004,53 @@ mod tests {
         let unnamed = f.home.join(".gitconfig-other").canonicalize().unwrap();
         assert!(home.allow.iter().any(|a| named.starts_with(a)));
         assert!(!home.allow.iter().any(|a| unnamed.starts_with(a)));
+    }
+
+    #[test]
+    fn a_linked_worktree_reads_its_repositorys_git_directory_but_writes_only_what_git_needs() {
+        let f = fixture();
+        let claude = f.claude();
+        // The repository lives under HOME, which the strict wall reads only by allow list.
+        let common = f.home.join("code/app/.git");
+        let admin = common.join("worktrees/helper");
+        std::fs::create_dir_all(&admin).unwrap();
+        for sub in ["objects", "refs", "logs", "hooks"] {
+            std::fs::create_dir_all(common.join(sub)).unwrap();
+        }
+        std::fs::write(common.join("config"), "[remote \"origin\"]\n").unwrap();
+        std::fs::write(admin.join("commondir"), "../..\n").unwrap();
+        let _ = std::fs::remove_dir_all(f.project.join(".git"));
+        std::fs::write(
+            f.project.join(".git"),
+            format!("gitdir: {}\n", admin.display()),
+        )
+        .unwrap();
+        let s = policy(
+            &spec_with(Profile::Strict),
+            &f.target(&claude, true),
+            Some(18080),
+            None,
+        )
+        .unwrap();
+        let common = common.canonicalize().unwrap();
+        let home = s
+            .read_restrictions
+            .iter()
+            .find(|r| r.root == f.home)
+            .expect("the home directory is read-restricted");
+        assert!(
+            home.allow
+                .iter()
+                .any(|a| common.join("config").starts_with(a)),
+            "git must be able to read the repository's config: {:?}",
+            home.allow
+        );
+        assert!(
+            !s.writable.iter().any(|w| common.starts_with(w)),
+            "the shared directory itself stays closed to writes: {:?}",
+            s.writable
+        );
+        assert!(s.writable.contains(&common.join("refs")));
     }
 
     #[test]

@@ -38,9 +38,9 @@ pub(crate) fn record(agent: Option<&str>, home: &Path, env: &[(String, String)],
     let Some((_, common)) = crate::linked_git::linked_git_dirs(cwd) else {
         return;
     };
-    // The trust a Codex dialog saves is for the repository the worktree belongs to, so both the
-    // worktree and the folder holding the shared `.git` are recorded.
-    let root = common.parent().map(Path::to_path_buf);
+    // The trust a Codex dialog saves is for the repository the worktree belongs to ("Trusting
+    // will apply to the repository root"), so the worktree and that root are both recorded.
+    let root = repository_root(&common);
     let folders: Vec<&Path> = std::iter::once(cwd).chain(root.as_deref()).collect();
     let result = match agent {
         Some("codex") => codex(&codex_home(env, home), &folders),
@@ -50,6 +50,32 @@ pub(crate) fn record(agent: Option<&str>, home: &Path, env: &[(String, String)],
     if let Err(e) = result {
         eprintln!("hq host: could not record trust for {}: {e}", cwd.display());
     }
+}
+
+/// The checkout a linked worktree belongs to: where the shared git directory says its working
+/// tree is (`core.worktree`, which a submodule's git directory under `.git/modules` sets), else
+/// the folder above a plain `<root>/.git`. A git directory kept elsewhere with neither is not
+/// guessed at, so nothing but the worktree itself is trusted.
+fn repository_root(common: &Path) -> Option<PathBuf> {
+    let set = std::process::Command::new("git")
+        .arg("config")
+        .arg("--file")
+        .arg(common.join("config"))
+        .arg("core.worktree")
+        .env_remove("GIT_DIR")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|v| !v.is_empty())
+        .and_then(|v| common.join(v).canonicalize().ok());
+    set.or_else(|| {
+        (common.file_name().is_some_and(|n| n == ".git"))
+            .then(|| common.parent().map(Path::to_path_buf))
+            .flatten()
+    })
+    .filter(|p| p.join(".git").exists())
 }
 
 fn dir_from(env: &[(String, String)], name: &str, default: PathBuf) -> PathBuf {
@@ -295,6 +321,61 @@ mod tests {
             record(agent, &r.home, &[], &r.worktree);
         }
         assert!(!codex_config(&r).exists());
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        assert!(ok, "git {args:?}");
+    }
+
+    #[test]
+    fn a_submodule_trusts_its_checkout_and_not_the_folder_inside_the_parents_git_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let (lib, sup, wt, home) = (
+            base.join("lib"),
+            base.join("super"),
+            base.join("wt/helper"),
+            base.join("home"),
+        );
+        for d in [&lib, &sup, &home.join(".codex")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        git(&lib, &["init", "-q"]);
+        git(&lib, &["commit", "-q", "--allow-empty", "-m", "first"]);
+        git(&sup, &["init", "-q"]);
+        git(
+            &sup,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                lib.to_str().unwrap(),
+                "app",
+            ],
+        );
+        let checkout = sup.join("app");
+        git(
+            &checkout,
+            &["worktree", "add", "-q", "-b", "h", wt.to_str().unwrap()],
+        );
+        record(Some("codex"), &home, &[], &wt);
+        let text = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+        let t: toml::Table = toml::from_str(&text).unwrap();
+        let projects = t["projects"].as_table().unwrap();
+        assert!(projects.contains_key(checkout.to_str().unwrap()), "{text}");
+        assert!(projects.contains_key(wt.to_str().unwrap()), "{text}");
+        assert_eq!(projects.len(), 2, "nothing else is trusted: {text}");
     }
 
     #[test]

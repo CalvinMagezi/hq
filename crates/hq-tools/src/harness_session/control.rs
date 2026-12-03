@@ -358,9 +358,7 @@ pub fn link_with(
         let new_task = hq_db::tasks::get_task(c, &link.task_id)?;
         if moved {
             let goal = task_goal(c, &link.task_id);
-            let done = new_task
-                .as_ref()
-                .and_then(|t| super::handoff::acceptance_of(&t.description));
+            let done = super::origin::task_done(c, &link.task_id);
             registry::set_goal(
                 c,
                 session_id,
@@ -371,7 +369,17 @@ pub fn link_with(
         } else if let Some(row) = row.filter(|r| r.goal.is_none())
             && let Some(goal) = row.mission_id.as_deref().and_then(|m| task_goal(c, m))
         {
-            registry::set_goal(c, session_id, Some(&goal), None, registry::ACTOR_HQ)?;
+            let done = row
+                .done_criteria
+                .clone()
+                .or_else(|| super::origin::task_done(c, &link.task_id));
+            registry::set_goal(
+                c,
+                session_id,
+                Some(&goal),
+                done.as_deref(),
+                registry::ACTOR_HQ,
+            )?;
         }
         if let Some(w) = watch {
             start_watch(c, session_id, w)?;
@@ -911,14 +919,19 @@ pub fn send(
     chat: Option<&WatchingChat>,
     who: answer::Answerer,
 ) -> Result<Value> {
-    if chat.is_some_and(|c| c.driver_turn) {
+    let by_driver = chat.is_some_and(|c| c.driver_turn);
+    if by_driver {
         super::brief::refuse_repeated_brief(db, session_id, text)?;
+        super::brief::refuse_repeated_instruction(db, session_id, text)?;
     }
     let result = metered(db, session_id, chat, SendKind::Text, || {
         send_text(db, session_id, text)
     });
     if result.is_ok() {
         super::turn_origin::note_prompt(session_id, who);
+        if by_driver {
+            super::brief::note_instruction(db, session_id, text);
+        }
     }
     screen_changed(session_id);
     result

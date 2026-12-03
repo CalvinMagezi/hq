@@ -10,7 +10,7 @@ use axum::{
 };
 use hq_db::harness_sessions_registry as registry;
 use hq_tools::agent_host::{self, AgentHostError, Host};
-use hq_tools::harness_session::{self as harness, GoalText, SpawnRequest};
+use hq_tools::harness_session::{self as harness, GoalText, NewWatch, SpawnRequest};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -95,7 +95,9 @@ fn host_row(h: &Host) -> Value {
     match (h.version(), workspace) {
         (Ok(version), Ok(workspace)) => {
             let lockdown = h.lockdown_status().unwrap_or(Value::Null);
-            json!({ "host": h.name(), "reachable": true, "host_version": version, "workspace": workspace, "lockdown": lockdown, "agents": installed_agents(h) })
+            let mut row = json!({ "host": h.name(), "reachable": true, "host_version": version, "workspace": workspace, "lockdown": lockdown, "agents": installed_agents(h) });
+            hq_tools::agent_host::tools::add_stale(&mut row, h.binary_stale());
+            row
         }
         (Ok(version), Err(e)) => {
             let lockdown = h.lockdown_status().unwrap_or(Value::Null);
@@ -208,6 +210,8 @@ pub(crate) struct SpawnBody {
     note: Option<String>,
     /// A GitHub repository (`owner/name`) to work in, named in its first message.
     repo: Option<String>,
+    /// `false` starts it without HQ driving it. Left out, it follows `agent_host.drive_new_watches`.
+    drive: Option<bool>,
 }
 
 /// Reads a note to hand to a helper, refusing anything but an ordinary path in the vault.
@@ -427,6 +431,16 @@ async fn spawn(state: &Arc<WsState>, body: SpawnBody) -> Result<Value, ApiError>
     .await
     .map_err(join_error)??;
 
+    // A helper the owner starts here is watched by the main chat, so HQ drives it and tells the
+    // owner what it did or what it needs, the same as a helper the chat started itself.
+    let main_chat = state
+        .db
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .map_err(ApiError::internal)?;
+    let opted_out = body.drive == Some(false);
+    let drive_new = hq_core::config::HqConfig::load()
+        .map(|c| c.agent_host.drive_new_watches)
+        .unwrap_or(true);
     let db = Arc::new(state.db.clone());
     let report = harness::spawn_with(
         &db,
@@ -437,7 +451,11 @@ async fn spawn(state: &Arc<WsState>, body: SpawnBody) -> Result<Value, ApiError>
             cwd: &cwd,
             label: &label,
             mission_id: task.as_deref(),
-            watch: None,
+            watch: Some(NewWatch {
+                thread: &main_chat,
+                drive: drive_new && !opted_out,
+                opted_out,
+            }),
             parent: None,
             goal: GoalText {
                 goal: None,
@@ -698,6 +716,7 @@ mod tests {
                 task_id: Some("NOPE-999".into()),
                 note: None,
                 repo: None,
+                drive: None,
             }),
         )
         .await;
@@ -769,6 +788,7 @@ mod tests {
             task_id: None,
             note: None,
             repo: None,
+            drive: None,
         };
         for bad in [
             body("  ", None, None),

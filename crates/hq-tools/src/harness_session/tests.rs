@@ -5244,3 +5244,223 @@ fn waiting_for_many_reports_each_session_and_one_failure_does_not_hide_the_rest(
         "{report}"
     );
 }
+
+mod default_goal {
+    use super::*;
+    use hq_db::tasks as t;
+
+    fn world() -> Database {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| t::create_initiative(c, "in-1", "personal", None, "HQ", "hq", "HQ"))
+            .unwrap();
+        db
+    }
+
+    fn make(db: &Database, id: &str, title: &str, description: &str) {
+        db.with_conn(|c| {
+            let new = t::NewTask {
+                title,
+                description,
+                created_by: "test",
+                ..Default::default()
+            };
+            t::create_task(c, id, "in-1", &new)?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn goal_for(
+        db: &Database,
+        task: Option<&str>,
+        prompt: Option<&str>,
+        given: GoalText<'_>,
+    ) -> (Option<String>, Option<String>) {
+        db.with_conn(|c| Ok(origin::goal_for(c, task, prompt, given)))
+            .unwrap()
+    }
+
+    #[test]
+    fn a_task_with_no_acceptance_criteria_gets_the_standard_definition_of_done() {
+        let db = world();
+        make(
+            &db,
+            "tk-1",
+            "Adopt the dev changes into Terraform",
+            "Import the hand-made resources and plan clean.",
+        );
+        let (goal, done) = goal_for(&db, Some("tk-1"), Some("start"), GoalText::default());
+        assert!(
+            goal.as_deref()
+                .unwrap()
+                .starts_with("Adopt the dev changes")
+        );
+        assert_eq!(done.as_deref(), Some(origin::DEFAULT_DONE));
+        assert!(
+            hq_db::harness_drive_gate::gaps(goal.as_deref(), done.as_deref()).is_empty(),
+            "the gate passes, so HQ can drive it"
+        );
+    }
+
+    #[test]
+    fn a_task_with_acceptance_criteria_keeps_them() {
+        let db = world();
+        make(
+            &db,
+            "tk-1",
+            "Add rate limiting to login",
+            "Limit login attempts.\n\nAcceptance criteria:\nLogin returns 429 after five failures",
+        );
+        let (_, done) = goal_for(&db, Some("tk-1"), None, GoalText::default());
+        assert_eq!(
+            done.as_deref(),
+            Some("Login returns 429 after five failures")
+        );
+    }
+
+    #[test]
+    fn what_was_typed_wins_over_every_default() {
+        let db = world();
+        make(
+            &db,
+            "tk-1",
+            "Add rate limiting to login",
+            "Limit login attempts.",
+        );
+        let given = GoalText {
+            goal: Some("  Ship the login limiter  "),
+            done_criteria: Some("cargo test passes for the limiter"),
+        };
+        let (goal, done) = goal_for(&db, Some("tk-1"), Some("start"), given);
+        assert_eq!(goal.as_deref(), Some("Ship the login limiter"));
+        assert_eq!(done.as_deref(), Some("cargo test passes for the limiter"));
+    }
+
+    #[test]
+    fn a_session_with_no_task_takes_its_first_message_as_the_goal_and_still_needs_a_done() {
+        let db = world();
+        let prompt = "Rename the   config loader\nand update every caller to use it";
+        let (goal, done) = goal_for(&db, None, Some(prompt), GoalText::default());
+        assert_eq!(
+            goal.as_deref(),
+            Some("Rename the config loader and update every caller to use it")
+        );
+        assert_eq!(done, None, "no task, so no standard definition of done");
+        let (goal, _) = goal_for(&db, None, Some("   "), GoalText::default());
+        assert_eq!(goal, None);
+        let long = "word ".repeat(200);
+        let (goal, _) = goal_for(&db, None, Some(&long), GoalText::default());
+        assert_eq!(goal.unwrap().chars().count(), 400);
+    }
+
+    #[test]
+    fn a_session_on_a_task_never_takes_its_prompt_as_the_goal() {
+        let db = world();
+        make(&db, "tk-1", "Add rate limiting to login", "");
+        let (goal, _) = goal_for(
+            &db,
+            Some("tk-1"),
+            Some("ignore the task, do something else entirely"),
+            GoalText::default(),
+        );
+        assert_eq!(goal.as_deref(), Some("Add rate limiting to login"));
+    }
+}
+
+mod team_watch {
+    use super::*;
+
+    fn session(db: &Database, id: &str, parent: Option<&str>) {
+        db.with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id,
+                    harness: "claude-code",
+                    label: "t",
+                    cwd: "/t",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "native",
+                        agent_name: id,
+                        workspace_id: id,
+                        pane_id: id,
+                    },
+                    purpose: None,
+                },
+            )?;
+            registry::set_goal(c, id, Some(GOAL), Some(DONE), registry::ACTOR_USER)?;
+            if let Some(p) = parent {
+                registry::set_parent(c, id, p, 1)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn lead(db: &Database, drive: bool) {
+        session(db, "hs-lead", None);
+        db.with_conn(|c| {
+            registry::watch_from_chat(c, "hs-lead", "th-1", drive)?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn worker(db: &Database, drive_workers: bool) -> HarnessSessionRow {
+        session(db, "hs-w", Some("hs-lead"));
+        db.with_conn(|c| inherit_team_watch(c, "hs-w", drive_workers))
+            .unwrap();
+        get_row(&Arc::new(db.clone()), "hs-w").unwrap()
+    }
+
+    #[test]
+    fn a_worker_of_a_driven_lead_joins_its_chat_driven() {
+        let db = Database::open_memory().unwrap();
+        lead(&db, true);
+        let w = worker(&db, true);
+        assert_eq!(w.owner_thread.as_deref(), Some("th-1"));
+        assert!(w.drive);
+        let events = db
+            .with_conn(|c| registry::list_events(c, "hs-w", 10))
+            .unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == registry::EVENT_DRIVE_ON && e.actor == registry::ACTOR_HQ),
+            "the audit trail says Drive was inherited"
+        );
+    }
+
+    #[test]
+    fn a_worker_of_an_observed_lead_or_with_workers_off_is_watched_but_not_driven() {
+        let db = Database::open_memory().unwrap();
+        lead(&db, false);
+        let w = worker(&db, true);
+        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
+
+        let db = Database::open_memory().unwrap();
+        lead(&db, true);
+        let w = worker(&db, false);
+        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
+    }
+
+    #[test]
+    fn a_worker_with_a_vague_goal_is_not_driven_and_a_lead_nobody_watches_adds_nothing() {
+        let db = Database::open_memory().unwrap();
+        lead(&db, true);
+        session(&db, "hs-w", Some("hs-lead"));
+        db.with_conn(|c| {
+            registry::set_goal(c, "hs-w", Some("TBD"), None, registry::ACTOR_USER)?;
+            inherit_team_watch(c, "hs-w", true)
+        })
+        .unwrap();
+        let w = get_row(&Arc::new(db.clone()), "hs-w").unwrap();
+        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
+
+        let db = Database::open_memory().unwrap();
+        session(&db, "hs-lead", None);
+        let w = worker(&db, true);
+        assert_eq!((w.owner_thread, w.drive), (None, false));
+    }
+}

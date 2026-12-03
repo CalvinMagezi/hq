@@ -336,6 +336,48 @@ pub fn start_watch_capped(
     Ok(found)
 }
 
+/// A worker a driven lead brought in joins its root's chat and takes the root's Drive switch, so
+/// HQ answers the worker's dialogs, blocks and stalls while its lead answers its finished turns.
+/// Only the chat and the switch are inherited: never a launch option, a sandbox approval or a
+/// grant. Nothing is posted in the chat (the audit event says it), so a team of five is not five
+/// notices. A root nobody watches leaves the worker as it is.
+pub fn inherit_team_watch(
+    c: &rusqlite::Connection,
+    worker: &str,
+    drive_workers: bool,
+) -> Result<()> {
+    let Some(row) = registry::get(c, worker)? else {
+        return Ok(());
+    };
+    let root = registry::tree_root(c, worker)?;
+    if root == worker {
+        return Ok(());
+    }
+    let Some(thread) = registry::get(c, &root)?.and_then(|r| r.owner_thread.map(|t| (t, r.drive)))
+    else {
+        return Ok(());
+    };
+    let (thread, root_driven) = thread;
+    if row.owner_thread.is_some() {
+        return Ok(());
+    }
+    let drive = root_driven && drive_workers;
+    registry::watch_from_chat(c, worker, &thread, drive)?;
+    if drive {
+        registry::enforce_gate(c, worker)?;
+        if registry::get(c, worker)?.is_some_and(|r| r.drive) {
+            registry::record_event(
+                c,
+                worker,
+                registry::EVENT_DRIVE_ON,
+                registry::ACTOR_HQ,
+                Some("inherited from the team's root"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Fixed text, so nothing a session or a page said can reach the owner's chat through it.
 pub const AUTO_DRIVE_NOTICE: &str = "HQ started driving a session for this chat. It follows the goal and asks you before anything outside the task, destructive, credentials, production deploys or spending. Switch it off in the Watching panel.";
 
@@ -385,6 +427,53 @@ pub(super) fn announce_drive_on(
 pub struct GoalText<'a> {
     pub goal: Option<&'a str>,
     pub done_criteria: Option<&'a str>,
+}
+
+/// The definition of done a task-linked session gets when nobody wrote one: observable
+/// without judging the work's quality, so the gate passes and HQ can steer. The driver still
+/// never completes a task; the owner (or HQ's own task checks) does.
+pub const DEFAULT_DONE: &str = "The work the task describes is finished, the repository's own checks for it pass, and the helper's last message says what changed and what it did not verify.";
+
+/// The longest launch prompt text kept as the goal of a session that has no task.
+const PROMPT_GOAL_CHARS: usize = 400;
+
+/// What a task-linked session counts as done: the task's `Acceptance criteria:` block when it
+/// has one, otherwise `DEFAULT_DONE`.
+pub(super) fn task_done(c: &rusqlite::Connection, task_id: &str) -> Option<String> {
+    let task = hq_db::tasks::get_task(c, task_id).ok().flatten()?;
+    Some(super::handoff::acceptance_of(&task.description).unwrap_or_else(|| DEFAULT_DONE.into()))
+}
+
+/// The owner's or the model's own first message as the goal of a session with no task and no
+/// stated goal, cut to a sentence or two. The gate still rejects one that says too little.
+pub(super) fn prompt_goal(prompt: Option<&str>) -> Option<String> {
+    let flat = prompt?.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.is_empty() {
+        return None;
+    }
+    Some(flat.chars().take(PROMPT_GOAL_CHARS).collect())
+}
+
+/// The goal and definition of done a new session gets: what was typed, else the task's (title and
+/// description, acceptance criteria or `DEFAULT_DONE`), else for a session with no task the
+/// first message as the goal. A session with a task and no stated goal never takes its prompt.
+pub(super) fn goal_for(
+    c: &rusqlite::Connection,
+    task_id: Option<&str>,
+    prompt: Option<&str>,
+    given: GoalText<'_>,
+) -> (Option<String>, Option<String>) {
+    let own = |t: Option<&str>| {
+        t.map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+    };
+    let goal = own(given.goal).or_else(|| match task_id {
+        Some(id) => task_goal(c, id),
+        None => prompt_goal(prompt),
+    });
+    let done = own(given.done_criteria).or_else(|| task_id.and_then(|id| task_done(c, id)));
+    (goal, done)
 }
 
 /// A task's title and description as a session goal, so a tracked session has

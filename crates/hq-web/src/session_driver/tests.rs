@@ -204,7 +204,8 @@ async fn a_watched_session_wake_posts_one_update_into_its_chat() {
         .unwrap();
     assert_eq!(messages.len(), 1, "one update, the wake is claimed once");
     assert!(
-        messages[0].content.contains("needs an answer"),
+        messages[0].content.contains("Needs you")
+            && messages[0].content.contains("waiting at a prompt"),
         "{}",
         messages[0].content
     );
@@ -237,7 +238,7 @@ async fn a_driven_session_whose_goal_stopped_passing_the_gate_is_observed_not_dr
 
     let last = messages(&state, &thread).pop().unwrap();
     assert!(
-        last.content.contains("needs an answer"),
+        last.content.contains("Needs you") && last.content.contains("Nothing was sent"),
         "an update, not a driver turn: {}",
         last.content
     );
@@ -477,7 +478,7 @@ async fn a_finished_turn_that_follows_no_instruction_is_not_driven_a_second_time
 
     let last = messages(&state, &thread).pop().unwrap();
     assert!(
-        last.content.contains("not a reply to an instruction"),
+        last.content.contains("not a reply to HQ"),
         "{}",
         last.content
     );
@@ -808,4 +809,118 @@ async fn an_idle_driven_session_gives_its_slot_back_and_says_so() {
             .content
             .contains("Drive released")
     );
+}
+
+#[test]
+fn an_update_never_tells_the_owner_to_read_the_session_or_turn_drive_on() {
+    for reason in [
+        "finished",
+        "blocked",
+        "exited",
+        registry::WAKE_REPORTED_BLOCKED,
+        registry::WAKE_STALLED,
+        "something-new",
+    ] {
+        let text = update_text(&row(false), None, reason);
+        assert!(
+            !text.contains("Ask me") && !text.contains("turn on Drive"),
+            "{reason}: {text}"
+        );
+        assert!(text.contains("Nothing was sent"), "{reason}: {text}");
+    }
+}
+
+#[test]
+fn a_need_starts_with_needs_you_and_news_does_not() {
+    for reason in [
+        "blocked",
+        registry::WAKE_REPORTED_BLOCKED,
+        registry::WAKE_STALLED,
+    ] {
+        let text = update_text(&row(false), None, reason);
+        assert!(text.starts_with("**Needs you:"), "{reason}: {text}");
+    }
+    for reason in ["finished", "exited"] {
+        let text = update_text(&row(false), None, reason);
+        assert!(!text.contains("Needs you"), "{reason}: {text}");
+    }
+}
+
+#[test]
+fn an_update_for_a_session_that_is_off_says_why() {
+    let mut off = row(false);
+    off.drive_off_reason =
+        Some("The nudge budget is used: HQ sent this session 8 of 8 instructions.".into());
+    let text = update_text(&off, None, "finished");
+    assert!(
+        text.contains("Drive is off for this session (The nudge budget is used"),
+        "{text}"
+    );
+    let driven = update_text(&row(true), None, "finished");
+    assert!(
+        !driven.contains("Drive is off"),
+        "a driven session's caller says why HQ did not act: {driven}"
+    );
+}
+
+#[test]
+fn the_driver_reply_is_an_outcome_or_a_specific_need() {
+    let prompt = driver_prompt(&row(true), None, "finished", 8);
+    assert!(prompt.contains("Sent to <session>"), "{prompt}");
+    assert!(
+        prompt.contains("Needs you: <the one specific question>"),
+        "{prompt}"
+    );
+    assert!(
+        prompt.contains("Never tell the user to read the session"),
+        "{prompt}"
+    );
+}
+
+#[tokio::test]
+async fn a_second_finished_turn_of_an_undriven_session_is_not_announced_again() {
+    let state = test_state();
+    let thread = watched_with_wake(&state);
+    let wake = |reason: &str| {
+        state
+            .db
+            .with_conn(|c| registry::set_wake(c, "hs-w", reason))
+            .unwrap();
+    };
+
+    wake("finished");
+    drive_due(&state).await;
+    assert_eq!(messages(&state, &thread).len(), 1);
+
+    wake("finished");
+    drive_due(&state).await;
+    assert_eq!(
+        messages(&state, &thread).len(),
+        1,
+        "nothing else was said about the session in between"
+    );
+
+    wake("blocked");
+    drive_due(&state).await;
+    assert_eq!(messages(&state, &thread).len(), 2, "a block is always said");
+
+    wake("finished");
+    drive_due(&state).await;
+    assert_eq!(
+        messages(&state, &thread).len(),
+        3,
+        "a finished turn after something else was said is news again"
+    );
+}
+
+#[test]
+fn a_workers_driver_prompt_names_its_lead_and_leaves_the_work_to_it() {
+    let mut worker = row(true);
+    worker.parent_session_id = Some("hs-lead".into());
+    let prompt = driver_prompt(&worker, None, "blocked", 8);
+    assert!(prompt.contains("worker in a team"), "{prompt}");
+    assert!(prompt.contains("`hs-lead`"), "{prompt}");
+    assert!(prompt.contains("do not message the lead"), "{prompt}");
+    let alone = driver_prompt(&row(true), None, "blocked", 8);
+    assert!(!alone.contains("worker in a team"), "{alone}");
 }

@@ -639,6 +639,11 @@ impl HostBackend for NativeBackend {
         Ok(v.get("lockdown").cloned().unwrap_or(Value::Null))
     }
 
+    fn binary_stale(&self) -> Option<bool> {
+        let status = self.call("host.status", json!({})).ok()?;
+        status.get("binary_stale").and_then(Value::as_bool)
+    }
+
     fn lockdown_status(&self) -> Result<Value, AgentHostError> {
         let status = self.call("host.status", json!({}))?;
         Ok(status.get("lockdown").cloned().unwrap_or(Value::Null))
