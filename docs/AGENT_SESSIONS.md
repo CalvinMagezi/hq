@@ -324,7 +324,15 @@ agent_host:
   and denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
   `git restore`, `rm -r`, `env` and `printenv`; `reviewer` extends it and may also
   `git checkout --detach` and `git push`, never with `--force`, `-f`, `--force-with-lease`,
-  `--mirror` or `--delete`. An entry of the same name in your config replaces a built-in.
+  `--mirror` or `--delete`. `cloud-plan` extends `builder` for infrastructure work: it also allows
+  `terraform` fmt, validate, init, plan, version, providers and `state list`; `az` account, group and
+  resource reads; `gh pr`, `run` and `issue` reads; and `kubectl` reads of pods, deployments, services,
+  nodes, namespaces and events, plus `logs`. It denies `terraform apply`, `destroy`, `import`, state
+  changes and `output -raw`/`-json`, `az login`, token and key-vault secret dumps, `gh pr merge`,
+  `gh workflow run`, `gh auth token`, `kubectl apply`/`delete` and `kubectl get secret`. A writing verb it
+  does not list (`az group create`, `gh api`, a repository script such as `auto-import.sh`) goes to the
+  owner as a dialog, as before; `terraform show` and `terraform output` print state values and are not
+  listed. Ask for it with `policy: cloud-plan`. An entry of the same name in your config replaces a built-in.
   A session started by another session may run only under a policy no wider than its
   starter's. The policy is resolved and stored with the session at launch (a `policy` event),
   so editing the config later changes new sessions, not running ones; a resume keeps it.
@@ -1002,8 +1010,9 @@ example `env`) is not a sandbox grant: the helper reports it, and brokered comma
 Standing access, so the owner never edits config or binds profiles: the inbox card for a request
 answers `approve` (this session), `allow_task` (every session on the task), `allow_repo` (every session
 in the repository, the folder a worktree was made from) or `allow_starter` with `starter` set to
-`mobile-dev`, `node-build` or `rust-build` (the toolchain caches and registries HQ ships, for the
-repository). They go through `POST /api/notifications/{id}/action` with `{action, starter?}`. Each leaves
+`azure-dev`, `mobile-dev`, `node-build`, `rust-build` or `terraform` (the toolchain caches and registries
+HQ ships, for the repository; `azure-dev` is the sign-in and management hosts of Azure, `terraform` the
+provider registry and release hosts). They go through `POST /api/notifications/{id}/action` with `{action, starter?}`. Each leaves
 rules in `sandbox_grants` (`task:<id>` or `repo:<root>` scope; resources with `~` mean the session
 computer's home), and a later request one of them covers is approved without asking, after the same
 checks (credentials and HQ's files are never opened, whatever a rule says). `GET /api/sandbox-grants`

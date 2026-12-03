@@ -207,7 +207,13 @@ impl GrantProfile {
 /// Names of the starter profiles HQ ships: common toolchains' caches and registries, offered inside
 /// the first access request so nobody writes a profile by hand. Paths use `~` for the home of the
 /// computer the session runs on. Nothing here is on until the owner allows it for a repository.
-pub const STARTER_PROFILES: &[&str] = &["mobile-dev", "node-build", "rust-build"];
+pub const STARTER_PROFILES: &[&str] = &[
+    "azure-dev",
+    "mobile-dev",
+    "node-build",
+    "rust-build",
+    "terraform",
+];
 
 /// The contents of a starter profile, or `None` for an unknown name.
 ///
@@ -237,6 +243,33 @@ pub fn starter_profile(name: &str) -> Option<GrantProfile> {
                 "services.gradle.org",
                 "downloads.gradle.org",
                 "plugins.gradle.org",
+            ]),
+        }),
+        // The hosts `az` and the Azure providers need to sign in with a saved login and manage
+        // resources. A storage account that holds Terraform state is named per project, so it is
+        // asked for once; the login folder itself is a separate owner card every session.
+        "azure-dev" => Some(GrantProfile {
+            writable: Vec::new(),
+            readable: Vec::new(),
+            loopback_ports: Vec::new(),
+            loopback_ephemeral: false,
+            egress: list(&[
+                "login.microsoftonline.com",
+                "management.azure.com",
+                "graph.microsoft.com",
+            ]),
+        }),
+        // Provider and version lookups. `github.com` (module sources) and Terraform Cloud are broad
+        // or account-specific, so a helper asks for them one at a time.
+        "terraform" => Some(GrantProfile {
+            writable: Vec::new(),
+            readable: Vec::new(),
+            loopback_ports: Vec::new(),
+            loopback_ephemeral: false,
+            egress: list(&[
+                "registry.terraform.io",
+                "releases.hashicorp.com",
+                "checkpoint-api.hashicorp.com",
             ]),
         }),
         "node-build" => Some(GrantProfile {
@@ -1013,6 +1046,31 @@ mod tests {
             );
         }
         assert_eq!(starter_for(&r(Capability::Loopback, "5037"), home), None);
+        for (host, starter) in [
+            ("management.azure.com:443", "azure-dev"),
+            ("login.microsoftonline.com:443", "azure-dev"),
+            ("registry.terraform.io:443", "terraform"),
+            ("releases.hashicorp.com:443", "terraform"),
+        ] {
+            assert_eq!(
+                starter_for(&r(Capability::Egress, host), home),
+                Some(starter),
+                "{host}"
+            );
+        }
+        // A storage account for state, a vault and a Terraform Cloud organisation are named per
+        // project and never in a starter.
+        for host in [
+            "tfstate.blob.core.windows.net:443",
+            "vault.vault.azure.net:443",
+            "app.terraform.io:443",
+        ] {
+            assert_eq!(
+                starter_for(&r(Capability::Egress, host), home),
+                None,
+                "{host}"
+            );
+        }
         assert_eq!(
             starter_for(&r(Capability::Egress, "github.com:443"), home),
             None

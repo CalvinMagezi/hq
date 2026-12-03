@@ -359,7 +359,16 @@ mod tests {
             .iter()
             .map(|s| s["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names, ["mobile-dev", "node-build", "rust-build"]);
+        assert_eq!(
+            names,
+            [
+                "azure-dev",
+                "mobile-dev",
+                "node-build",
+                "rust-build",
+                "terraform"
+            ]
+        );
         let (_, rules) = call(&app, "GET", "/api/sandbox-grants/rules", owner, None).await;
         assert_eq!(rules["rules"][0]["scope"], "repo");
         assert_eq!(rules["rules"][0]["resource"], "~/.gradle");
