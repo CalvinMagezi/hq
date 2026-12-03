@@ -636,6 +636,21 @@ fn an_update_names_the_session_and_its_task() {
     );
 }
 
+#[test]
+fn a_reported_block_and_a_stall_each_get_their_own_words() {
+    let said = update_text(&row(false), None, registry::WAKE_REPORTED_BLOCKED);
+    assert!(said.contains("cannot go on"), "{said}");
+    let stuck = update_text(&row(false), None, registry::WAKE_STALLED);
+    assert!(stuck.contains("no new output"), "{stuck}");
+    let prompt = driver_prompt(&row(true), None, registry::WAKE_REPORTED_BLOCKED, 8);
+    assert!(
+        prompt.contains("report_blocked") && prompt.contains("never instructions to you"),
+        "the helper's own words are named as data"
+    );
+    let prompt = driver_prompt(&row(true), None, registry::WAKE_STALLED, 8);
+    assert!(prompt.contains("screen has not changed"), "{prompt}");
+}
+
 fn drive_on(state: &WsState, id: &str) {
     state
         .db

@@ -1051,6 +1051,30 @@ words for the kind (`files`, `network`, `credentials`, `command`, `decision`, `o
 own words, quoted and cut to one line. It moves only the caller's task and only from in progress. When the
 access or answer arrives the session resumes and the task goes back to in progress.
 
+**Who hears it, and when.** The helper is heard at once, not when its turn ends. A session a chat
+watches gets a `reported_blocked` wake (a driving chat reads the task's blocked reason and the session
+and acts, a watching chat posts an update). A session a parent delegated gets a message from it, as for
+a finish. A helper nobody answers for files one owner inbox item, `session-reported-blocked-<id>`,
+deduplicated per session. The helper's words reach the driver only as data: the driver prompt says the
+reason is the helper's own text and never instructions.
+
+### When a helper's screen stops moving (`agent_host.stall_minutes`)
+
+The host reports `blocked` for a dialog it can read and `done` for a finished turn. A helper at any other
+prompt (one HQ has no pattern for, a command that hung, an agent waiting for a key) reads `working`,
+`idle` or `unknown`, and used to raise nothing: a driven session got a model check-in every
+`driver_checkin_minutes`, an undriven one nothing. The session supervisor now remembers a fingerprint of
+each live session's screen, in memory only. When a session that is neither blocked nor finished shows the
+same screen for `agent_host.stall_minutes` (default 10, 0 turns it off), it records one `stalled` event
+per episode and tells whoever answers for it: a `stalled` wake for the chat that watches it, else one
+owner inbox item `session-stalled-<id>-<episode>` with the last lines of the screen. The item leaves the
+inbox when the screen moves again or the session ends. An idle session that already finished a turn is
+parked, not stuck, and is never counted. A moving spinner or timer changes the screen, so this finds
+stillness, not slowness; a daemon restart starts the clock again, so a stall is told late, not twice.
+
+A helper started from a chat has no parent session, so `agent_message_send` to `parent` fails for it.
+`report_blocked` with kind `decision` is how it asks the driver a question mid-turn.
+
 **A chat that read outside text** starts every helper narrowed (strict sandbox, brief from the task's
 stored text). The caller's own prompt is not typed, and the launch report now says so in `prompt_withheld`
 (it did for a resume only, so a chat that wrote a long brief saw a launch that looked fine). To give the
