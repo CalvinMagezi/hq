@@ -80,6 +80,8 @@ fun ChatScreen(
     hasNeeds: Boolean = false,
     /** The composer's mic: opens the voice sheet, or the page that sets it up. */
     onVoice: () -> Unit = {},
+    /** The "While you were away" card above the conversation, when updates came in unread. */
+    away: @Composable () -> Unit = {},
 ) {
     val problemBar = ProblemBar.forState(status)
     val chips = FollowUpChips.forState(state, hasNeeds, problemBar != null)
@@ -93,6 +95,7 @@ fun ChatScreen(
                 if (state.sessions.count > 0) SessionsButton(state.sessions, actions.onOpenSessions)
             }
             DrivingStrip(state.sessions, actions.onOpenSessions)
+            away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.messages.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
                 SlashPalette(state.draft, actions.onSlash, Modifier.align(Alignment.BottomCenter))

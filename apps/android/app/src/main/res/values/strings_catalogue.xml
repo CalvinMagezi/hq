@@ -1005,6 +1005,30 @@
     <string name="more_menu">Search, Spending and Settings</string>
     <string name="more_spending">Spending · %1$s</string>
     <string name="more_search">Search</string>
+    <string name="activity_clear_failed">Could not clear them, try again</string>
+    <string name="usage_line_left">%1$s %2$s left</string>
+    <string name="usage_line_today">%1$s %2$s today</string>
+    <string name="usage_line_left_day">%1$s %2$s left today</string>
+    <string name="usage_line_left_week">%1$s %2$s left this week</string>
+    <string name="usage_line_left_month">%1$s %2$s left this month</string>
+    <string name="usage_line_limit">%1$s limit reached</string>
+    <string name="usage_line_status">%1$s · %2$s</string>
+    <string name="usage_line_local">This phone · no cost</string>
+    <string name="usage_line_who_hq">HQ</string>
+    <string name="usage_head_open">HQ. %1$s. Open usage</string>
+    <string name="chat_head_title">HQ</string>
+    <string name="nav_chat_needs">Chat, %1$s</string>
+    <string name="approval_quote_to">To %1$s</string>
+    <string name="approval_quote_message">“%1$s”</string>
+    <plurals name="activity_away_count">
+        <item quantity="one">%1$s update</item>
+        <item quantity="other">%1$s updates</item>
+    </plurals>
+    <plurals name="activity_away_line">
+        <item quantity="one">%1$s update since %2$s</item>
+        <item quantity="other">%1$s updates since %2$s</item>
+    </plurals>
+    <string name="activity_away_read">Read</string>
     <string name="helper_state_needs">Needs your OK</string>
     <string name="helper_state_working">Working on it</string>
     <string name="helper_state_ready">Ready</string>

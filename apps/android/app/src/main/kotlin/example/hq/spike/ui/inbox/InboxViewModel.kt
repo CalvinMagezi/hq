@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import example.hq.spike.data.notifications
 import example.hq.spike.data.answerNotification
+import example.hq.spike.data.clearDone
+import example.hq.spike.data.markAllRead
+import example.hq.spike.data.markRead
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.helperScreen
@@ -75,7 +78,11 @@ data class InboxUi(
     val restoring: Set<String> = emptySet(),
     /** Shipped starter sets loaded from HQ so sandbox access cards show what a starter includes. */
     val sandboxStarters: List<SandboxGrantProfile> = emptyList(),
+    /** The sites HQ reads without asking, shown in Done with a Remove for each. */
+    val sites: List<String> = emptyList(),
 ) {
+    /** The updates not yet read: what Activity counts. */
+    val unreadUpdates: List<InboxCard> get() = ActivityWords.unread(shownUpdates)
     val shownNeeds: List<InboxCard> get() = needs.filter { it.id !in cleared }
     val shownUpdates: List<InboxCard> get() = updates.filter { it.id !in cleared }
     /** What the bar counts: the requests whose topic the owner has not silenced. */
@@ -115,6 +122,16 @@ class InboxActions(
     val onReminderDone: (InboxCard) -> Unit = {},
     /** A reminder's Snooze: it rings again at this time, in epoch seconds. */
     val onReminderSnooze: (InboxCard, Long) -> Unit = { _, _ -> },
+    /** Marks every update read ("Mark all as read"). */
+    val onReadAll: () -> Unit = {},
+    /** Marks one update read: the person opened it. */
+    val onRead: (InboxCard) -> Unit = {},
+    /** Removes a site from the ones HQ reads without asking; HQ asks again next time. */
+    val onForgetSite: (String) -> Unit = {},
+    /** Empties the Done list. */
+    val onClearDone: () -> Unit = {},
+    /** Puts back every request HQ stopped waiting on. */
+    val onRestoreAll: () -> Unit = {},
 )
 
 class InboxViewModel(app: Application) : AndroidViewModel(app) {
@@ -126,7 +143,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     private val bringing = BringBackGuard()
 
     val actions = InboxActions(
-        onTab = { t -> _state.update { it.copy(tab = t) } }, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, wholeSite = true) }, onNotNow = { answer(it, allow = false) },
+        onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, wholeSite = true) }, onNotNow = { answer(it, allow = false) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },
@@ -135,6 +152,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
         onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
+        onReadAll = ::readAll, onRead = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
 
     init {
@@ -191,6 +209,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             _state.value.sandboxStarters
         }
+        if (_state.value.tab == InboxTab.Done) loadSites()
         _state.update { it.copy(loaded = true, offline = false, needs = lists.needs, updates = lists.updates, done = lists.done, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
     }
 
@@ -392,6 +411,77 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun selectTab(tab: InboxTab) {
+        _state.update { it.copy(tab = tab) }
+        if (tab == InboxTab.Done) viewModelScope.launch { loadSites() }
+    }
+
+    /** The sites the owner allowed in three chats or more; read only while Done is open, since nothing else shows them here. */
+    private suspend fun loadSites() {
+        if (frozen) return
+        val sites = try {
+            client.json("/api/fetch-sites").optJSONArray("sites")?.let { a -> (0 until a.length()).map(a::getString) }
+        } catch (e: HqUnavailable) { null } ?: return
+        _state.update { it.copy(sites = sites) }
+    }
+
+    private fun forgetSite(site: String) {
+        viewModelScope.launch {
+            val gone = try { client.deleteAt("/api/fetch-sites/${java.net.URLEncoder.encode(site, "UTF-8")}"); true } catch (e: HqUnavailable) { false }
+            if (gone) _state.update { it.copy(sites = it.sites - site) }
+        }
+    }
+
+    /** Marks the updates read on the screen at once and tells HQ; the next read of HQ's own flag settles it if HQ could not be told. */
+    private fun readAll() {
+        _state.update { it.copy(updates = it.updates.map { u -> u.copy(read = true) }) }
+        viewModelScope.launch {
+            try { client.markAllRead() } catch (e: HqUnavailable) { /* the next poll shows what HQ holds */ }
+            refresh()
+        }
+    }
+
+    private fun markRead(card: InboxCard) {
+        if (card.read != false) return
+        _state.update { it.copy(updates = it.updates.map { u -> if (u.id == card.id) u.copy(read = true) else u }) }
+        viewModelScope.launch {
+            try { card.ids.forEach { client.markRead(it) } } catch (e: HqUnavailable) { /* the next poll shows what HQ holds */ }
+        }
+    }
+
+    private fun clearDone() {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val cleared = try { client.clearDone(); true } catch (e: HqUnavailable) { false }
+            _state.update { it.copy(done = if (cleared) emptyList() else it.done, line = InboxLine(app.getString(if (cleared) R.string.inbox_done_cleared else R.string.activity_clear_failed))) }
+            refresh()
+        }
+    }
+
+    /** Restores every request HQ stopped waiting on, one after another; the line says how many came back, or that it is too late. */
+    private fun restoreAllGone() {
+        val app = getApplication<Application>()
+        val ids = ActivityWords.gone(_state.value.done).map { it.id }.filter { it !in _state.value.restoring }
+        if (ids.isEmpty()) return
+        _state.update { it.copy(restoring = it.restoring + ids) }
+        viewModelScope.launch {
+            var restored = 0
+            var late = false
+            for (id in ids) when (Undo.restore(ClientRestore(client), UndoKind.Notification, id)) {
+                UndoResult.Done -> restored++
+                UndoResult.TooLate -> late = true
+                else -> Unit
+            }
+            val line = when {
+                restored > 0 -> app.resources.getQuantityString(R.plurals.inbox_gone_restored, restored, restored)
+                late -> app.getString(R.string.fail_undo_too_late)
+                else -> null
+            }
+            _state.update { it.copy(restoring = it.restoring - ids.toSet(), line = line?.let { text -> InboxLine(text) }) }
+            refresh()
+        }
+    }
+
     /** Puts back a request HQ stopped waiting on. A refusal (HQ's 409) says it is too late, in the same words as Undo. */
     private fun restoreDone(entry: DoneEntry) {
         if (entry.id in _state.value.restoring) return
@@ -443,7 +533,7 @@ fun foldUpdates(updates: List<InboxCard>): List<InboxCard> {
             val other = example.hq.spike.data.Instants.parse(o.createdAt)
             o.title == u.title && o.body == u.body && at != null && other != null && kotlin.math.abs(java.time.Duration.between(at, other).seconds) <= SAME_EVENT_SECS
         }
-        if (i < 0) kept += u else kept[i] = kept[i].copy(alsoIds = kept[i].alsoIds + u.ids)
+        if (i < 0) kept += u else kept[i] = kept[i].copy(alsoIds = kept[i].alsoIds + u.ids, read = if (kept[i].read == false || u.read == false) false else kept[i].read ?: u.read)
     }
     return kept
 }

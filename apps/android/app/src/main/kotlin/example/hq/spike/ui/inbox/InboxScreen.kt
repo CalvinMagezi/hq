@@ -49,6 +49,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.stringResource
@@ -78,6 +79,7 @@ import kotlinx.coroutines.delay
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 private const val LINE_MS = 4_000L
 private const val BODY_LINES = 4
+private const val QUOTE_LINES = 4
 private const val UPDATE_BODY_LINES = 1
 
 private fun CardIcon.vector(): ImageVector = when (this) {
@@ -93,7 +95,8 @@ private fun CardIcon.vector(): ImageVector = when (this) {
 @Composable
 fun InboxScreen(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Tabs(ui, actions.onTab)
+        PaneTabs(ui, actions.onTab)
+        if (ui.tab != InboxTab.Needs) ActivitySwitch(ui, actions.onTab)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (ui.tab) {
                 InboxTab.Needs -> NeedsFeed(ui, actions, onTakeLook)
@@ -104,33 +107,6 @@ fun InboxScreen(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> U
         }
     }
 }
-
-@Composable
-private fun Tabs(ui: InboxUi, onTab: (InboxTab) -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }) {
-        listOf(
-            Triple(InboxTab.Needs, "Needs you", ui.shownNeeds.size), Triple(InboxTab.Updates, "Updates", ui.shownUpdates.size), Triple(InboxTab.Done, "Done", 0),
-        ).forEach { (tab, label, count) ->
-            val on = ui.tab == tab
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).selectable(selected = on, role = Role.Tab, onClick = { onTab(tab) })
-                    .drawBehind { if (on) drawRoundRect(Mts.BrandGreen, Offset(16.dp.toPx(), size.height - 3.dp.toPx()), Size(size.width - 32.dp.toPx(), 3.dp.toPx()), CornerRadius(3.dp.toPx())) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, style = HqType.BodySmBold, color = if (on) Mts.Ink else Mts.InkMuted, maxLines = 1)
-                    if (count > 0) {
-                        Box(Modifier.heightIn(min = 20.dp).widthIn20().background(if (on) Mts.BrandGreen else Mts.Surface200, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
-                            Text("$count", style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, lineHeight = 20.sp), color = if (on) Mts.OnGreen else Mts.Ink)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun Modifier.widthIn20() = this.then(Modifier.defaultMinSize(minWidth = 20.dp))
 
 @Composable
 private fun NeedsFeed(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit) {
@@ -254,11 +230,40 @@ fun SignOutAsk(ui: InboxUi, actions: InboxActions) {
  * Inbox, so the owner answers where they asked. Answering here answers the Inbox item.
  */
 @Composable
-fun ChatNeeds(cards: List<InboxCard>, ui: InboxUi, actions: InboxActions) {
+fun ChatNeeds(cards: List<InboxCard>, ui: InboxUi, actions: InboxActions, layerOpen: Boolean = example.hq.spike.ui.shell.LocalNeedsLayerOpen.current) {
     if (cards.isEmpty()) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
-        for (card in cards) NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters)
+        // While Needs you is open it holds the live buttons, so the thread keeps a stub: one answer to a request on the screen, never two.
+        if (!layerOpen) Text(stringResource(R.string.chat_needs_ok_title), style = SmallText, color = Mts.InkMuted)
+        for (card in cards) {
+            if (layerOpen) WaitingStub(card) else NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook = { actions.onDetails(it) }, starters = ui.sandboxStarters)
+        }
+    }
+}
+
+/** A request that is waiting in the Needs you layer: its title under "Waiting in Needs you", with no button to press. */
+@Composable
+private fun WaitingStub(card: InboxCard) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).border(1.dp, Mts.Hairline, shape).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).background(Mts.Amber, CircleShape))
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.chat_stub_waiting), style = SmallText, color = Mts.InkMuted, maxLines = 1)
+            Text(card.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** What an approval would send: who it goes to and the first two lines of the message, in place of the tool call. */
+@Composable
+internal fun MessageQuoteBox(quote: MessageQuote, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier.fillMaxWidth().clip(shape).background(Mts.Surface000).border(1.dp, Mts.Hairline, shape).padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        quote.to?.let { Text(stringResource(R.string.approval_quote_to, it), style = SmallText, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Text(stringResource(R.string.approval_quote_message, quote.shown), style = HqType.BodySm, color = Mts.Ink, maxLines = QUOTE_LINES, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -285,6 +290,8 @@ private fun NeedCard(card: InboxCard, answer: Answer?, offline: Boolean, actions
         card.quote?.let { QuoteLine(it, card.createdAt) }
         if (card.kind == CardKind.SandboxGrant && card.sandboxGrant != null) {
             SandboxGrantBody(card.sandboxGrant)
+        } else if (card.sends != null) {
+            MessageQuoteBox(card.sends)
         } else {
             Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.body, style = HqType.BodySm.copy(fontSize = 15.sp, lineHeight = 22.sp), color = Mts.Ink, maxLines = BODY_LINES, overflow = TextOverflow.Ellipsis)
         }
@@ -523,7 +530,7 @@ private fun Avatar(icon: ImageVector) {
 /** Nothing waits on the owner: a check, when it was last looked, and what was decided today. */
 @Composable
 private fun CaughtUp(ui: InboxUi, actions: InboxActions) {
-    val today = ui.done.filter { InboxWords.sameDay(it.createdAt) }
+    val today = ActivityWords.decided(ui.done).filter { InboxWords.sameDay(it.createdAt) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
         ui.banner?.let { b -> item(key = "notif-banner") { Box(Modifier.padding(top = 12.dp)) { NotifBanner(b, actions) } } }
         item {
@@ -541,7 +548,7 @@ private fun CaughtUp(ui: InboxUi, actions: InboxActions) {
 }
 
 @Composable
-private fun DoneList(entries: List<DoneEntry>, actions: InboxActions, restoring: Set<String> = emptySet()) {
+internal fun DoneList(entries: List<DoneEntry>, actions: InboxActions, restoring: Set<String> = emptySet()) {
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100)) {
         entries.forEachIndexed { i, e ->
@@ -557,22 +564,12 @@ private fun DoneList(entries: List<DoneEntry>, actions: InboxActions, restoring:
 }
 
 @Composable
-private fun DoneFeed(ui: InboxUi, actions: InboxActions) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-        if (ui.done.isEmpty()) item { Text(stringResource(R.string.inbox_nothing_decided_yet), style = HqType.BodySm, color = Mts.InkMuted) }
-        else ui.done.groupBy { InboxWords.dayLabel(it.createdAt) }.forEach { (day, entries) ->
-            item(key = "d-$day") { Text(day.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(top = 8.dp, bottom = 8.dp)) }
-            item(key = "l-$day") { DoneList(entries, actions, ui.restoring) }
-        }
-    }
-}
-
-@Composable
 private fun UpdatesFeed(ui: InboxUi, actions: InboxActions) {
     val rows = ui.shownUpdates
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         if (rows.isNotEmpty()) item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+                if (ui.unreadUpdates.isNotEmpty()) Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onReadAll).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.inbox_read_all), style = HqType.BodySmBold, color = Mts.BrandBlue) }
                 Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onClearAll).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.inbox_clear_all_updates), style = HqType.BodySmBold, color = Mts.BrandBlue) }
             }
         }
@@ -607,13 +604,17 @@ private fun UpdateRow(card: InboxCard, actions: InboxActions) {
         // One row per event: the title and one line of what happened, opened in place for the rest (a digest opens to its helpers).
         val expandedWord = stringResource(if (open) R.string.inbox_update_expanded else R.string.inbox_update_collapsed)
         val more = UpdateRows.expandable(card.body, clipped)
+        LaunchedEffect(open) { if (open) actions.onRead(card) }
         Row(
             Modifier.fillMaxWidth().background(Mts.Surface000).drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
                 .then(if (more) Modifier.semantics { stateDescription = expandedWord }.clickable(role = Role.Button, onClickLabel = stringResource(if (open) R.string.inbox_digest_hide else R.string.inbox_digest_show)) { open = !open } else Modifier)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top,
         ) {
-            Avatar(card.icon.vector())
+            Box {
+                Avatar(card.icon.vector())
+                if (card.read == false) Box(Modifier.align(Alignment.TopEnd).size(10.dp).background(Mts.BrandGreen, CircleShape).border(2.dp, Mts.Surface000, CircleShape).testTag("unread-dot"))
+            }
             Column(Modifier.weight(1f)) {
                 Text(card.title, style = HqType.BodyBold, color = Mts.Ink)
                 if (card.body.isNotBlank()) Text(card.body, style = HqType.BodySm, color = Mts.InkMuted, maxLines = if (open) Int.MAX_VALUE else UPDATE_BODY_LINES, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!open && it.hasVisualOverflow) clipped = true })
