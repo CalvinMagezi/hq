@@ -25,6 +25,7 @@ mod quota;
 pub mod recovery;
 mod relay;
 mod reminders;
+pub mod safe_write;
 mod self_update;
 mod skills;
 mod stack;
@@ -862,7 +863,7 @@ impl HqConfig {
             crate::fs_private::create_private_dir_all(parent)?;
         }
         let yaml = serde_yaml::to_string(&updated)?;
-        crate::fs_private::write_private(config_path, yaml)?;
+        safe_write::write_config_text(config_path, &yaml)?;
         Ok(updated)
     }
 
@@ -1011,10 +1012,7 @@ impl HqConfig {
             content.push('\n');
         }
 
-        if let Some(parent) = config_path.parent() {
-            crate::fs_private::create_private_dir_all(parent)?;
-        }
-        crate::fs_private::write_private(&config_path, content)?;
+        safe_write::write_config_text(&config_path, &content)?;
         Ok(())
     }
 
