@@ -37,7 +37,9 @@ object BackupSetupRunner {
         val pending = File(app.filesDir, BackupSetup.NEW_KEY_FILE)
         pending.delete()
         val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
-        val pb = ProcessBuilder(BackupSetup.command(lib.path, pending.path)).redirectError(ProcessBuilder.Redirect.DISCARD)
+        // The words are only ever on the output pipe. What the child logs goes to a file that is deleted at once.
+        val log = File(app.cacheDir, "backup-phrase.log")
+        val pb = ProcessBuilder(BackupSetup.command(lib.path, pending.path)).redirectError(log)
         pb.environment().apply {
             clear()
             putAll(RestoreLogic.env(home.path, app.cacheDir.path, File(home, "config.yaml").path, System.getenv("ANDROID_ROOT"), System.getenv("ANDROID_DATA")))
@@ -57,6 +59,8 @@ object BackupSetupRunner {
         } catch (_: IOException) {
             pending.delete()
             null
+        } finally {
+            log.delete()
         }
     }
 
