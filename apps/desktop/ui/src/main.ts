@@ -1119,6 +1119,7 @@ const POLL_MS = 3000
 window.setInterval(() => void refresh(), POLL_MS)
 void listen('state-changed', () => void refresh())
 void listen<string[]>('claude-entries-moved', (e) => toast(t('hub_claude_moved', { names: e.payload.join(', ') })))
+void listen<string>('link-failed', (e) => toast(e.payload))
 void invoke<string | null>('startup_warning').then((w) => {
   if (w) $('host-error').textContent = w
 })

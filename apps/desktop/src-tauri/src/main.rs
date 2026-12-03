@@ -10,8 +10,8 @@ mod native;
 
 use hq_core::config::HqConfig;
 use hq_desktop::{Desktop, DesktopInit};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{
     Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
     webview::{DownloadEvent, NewWindowResponse},
@@ -27,9 +27,9 @@ pub const MAIN: &str = "hq";
 const CONTROL_SIZE: (f64, f64) = (940.0, 700.0);
 const CONTROL_MIN: (f64, f64) = (640.0, 480.0);
 
-/// What the control window reads once at start: a problem found while opening the app.
+/// What the control window reads when it loads: a problem found while opening the app or a link.
 pub struct Startup {
-    pub warning: Option<String>,
+    pub warning: Mutex<Option<String>>,
 }
 
 /// Tells the person why the app cannot open. A double-clicked app has no terminal to print to.
@@ -64,7 +64,9 @@ fn open_desktop() -> (Arc<Desktop>, Startup) {
         Err(e) => fatal(&format!("{e:#}")),
     };
     // A missing hq is not a warning: the This computer tab shows a card for choosing one.
-    let startup = Startup { warning };
+    let startup = Startup {
+        warning: Mutex::new(warning),
+    };
     (Arc::new(desktop), startup)
 }
 
@@ -86,13 +88,7 @@ fn main() {
         .menu(menu::build)
         .on_menu_event(menu::handle)
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, CONTROL, WebviewUrl::App("index.html".into()))
-                .title(hq_desktop::window::CONTROL_TITLE)
-                .inner_size(CONTROL_SIZE.0, CONTROL_SIZE.1)
-                .min_inner_size(CONTROL_MIN.0, CONTROL_MIN.1)
-                .on_navigation(|url| hq_desktop::window::app_page_allowed(url.as_str()))
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .build()?;
+            build_control(app.handle())?;
             let handle = app.handle().clone();
             let mut changed = for_setup.pairing.subscribe();
             tauri::async_runtime::spawn(async move {
@@ -127,6 +123,13 @@ fn main() {
         .expect("could not build the app");
 
     app.run(move |app, event| match event {
+        // macOS hands an `hq://` link to the one running app, or starts it first.
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for url in urls {
+                tauri::async_runtime::spawn(open_link(app.clone(), desktop.clone(), url));
+            }
+        }
         RunEvent::ExitRequested { api, .. } => {
             // Close what the app opened, including a host it started, before the process ends.
             // Until that is done every quit request is held, so a second one cannot skip it.
@@ -146,6 +149,51 @@ fn main() {
         }
         _ => {}
     });
+}
+
+fn build_control(app: &tauri::AppHandle) -> tauri::Result<()> {
+    WebviewWindowBuilder::new(app, CONTROL, WebviewUrl::App("index.html".into()))
+        .title(hq_desktop::window::CONTROL_TITLE)
+        .inner_size(CONTROL_SIZE.0, CONTROL_SIZE.1)
+        .min_inner_size(CONTROL_MIN.0, CONTROL_MIN.1)
+        .on_navigation(|url| hq_desktop::window::app_page_allowed(url.as_str()))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
+    Ok(())
+}
+
+fn bring_forward(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.unminimize()?;
+    window.set_focus()
+}
+
+/// Opens the page a link names. Anything else only brings the app forward, and no link starts the
+/// host or switches pairing on. When the page cannot open, the Hub window says why.
+async fn open_link(app: tauri::AppHandle, desktop: Arc<Desktop>, url: tauri::Url) {
+    let Some(path) = hq_desktop::window::link_path(url.as_str()) else {
+        let window = app
+            .get_webview_window(MAIN)
+            .or_else(|| app.get_webview_window(CONTROL));
+        if let Some(Err(e)) = window.as_ref().map(bring_forward) {
+            eprintln!("link: could not bring the app forward: {e}");
+        }
+        return;
+    };
+    let Err(reason) = show_main(&app, &desktop, &path).await else {
+        return;
+    };
+    eprintln!("link: could not open it: {reason}");
+    if let Ok(mut warning) = app.state::<Startup>().warning.lock() {
+        *warning = Some(reason.clone());
+    }
+    let shown = match app.get_webview_window(CONTROL) {
+        Some(window) => bring_forward(&window),
+        None => build_control(&app),
+    };
+    if let Err(e) = shown {
+        eprintln!("link: could not show the Hub window: {e}");
+    }
+    let _ = app.emit_to(CONTROL, "link-failed", reason);
 }
 
 /// Closes everything the app opened; `Desktop::shutdown` is bounded.
@@ -227,7 +275,7 @@ pub async fn show_main(
                 .map_err(|_| "the proxy address is not a URL".to_string())?;
             window.navigate(parsed).map_err(|e| e.to_string())?;
         }
-        return window.set_focus().map_err(|e| e.to_string());
+        return bring_forward(&window).map_err(|e| e.to_string());
     }
     let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
     let parsed: tauri::Url = url
