@@ -116,6 +116,21 @@ pub enum SuiteCommand {
         #[arg(long)]
         tidy: bool,
     },
+    /// Move old dashboard snapshots and exact duplicate uploads to the trash (a dry run unless --apply)
+    ///
+    /// Looks at the dashboards listed in `suite.dashboard_refresh.notes`: the newest snapshots of
+    /// each stay, and nothing younger than 7 days is touched. Of files in `_media/<date>/` and
+    /// `_media/web/<date>/` with identical bytes, one stays; the others go only when no note and
+    /// no chat message mentions them. Files move to `_trash/<day>/` (kept 30 days) and each move
+    /// is logged in `_data/suite/prune-log.jsonl`. Without `--apply` nothing is changed.
+    Prune {
+        /// Do it; without this the command only reports
+        #[arg(long)]
+        apply: bool,
+        /// Newest snapshots kept per dashboard and format
+        #[arg(long, default_value_t = 7)]
+        keep: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -233,6 +248,7 @@ pub async fn run(config: &HqConfig, command: SuiteCommand) -> Result<()> {
             println!("{}", governor::storage_text(vault, c.budget_mb));
             Ok(())
         }
+        SuiteCommand::Prune { apply, keep } => prune(config, apply, keep),
         SuiteCommand::Measure {
             folder,
             encoders,
@@ -254,6 +270,37 @@ pub async fn run(config: &HqConfig, command: SuiteCommand) -> Result<()> {
             .await
         }
     }
+}
+
+/// `hq suite prune`: the chat history is asked through the database, which the suite crates do not
+/// know about.
+#[cfg(feature = "suite")]
+fn prune(config: &HqConfig, apply: bool, keep: usize) -> Result<()> {
+    use hq_suite_adapter::prune;
+    struct Chat(Option<hq_db::Database>);
+    impl prune::Mentions for Chat {
+        fn mentions(&self, needle: &str) -> Option<bool> {
+            self.0
+                .as_ref()?
+                .with_conn(|c| hq_db::chat::any_message_mentions(c, needle))
+                .ok()
+        }
+    }
+    let (stems, shared) = prune::split_ambiguous(
+        config
+            .suite
+            .dashboard_refresh
+            .notes
+            .iter()
+            .map(|n| hq_tool_api::files::dashboard_snapshot_stem(n))
+            .collect(),
+    );
+    let settings = prune::settings(stems, Some(keep));
+    // No database means the chat history cannot be read, which keeps every file it might name.
+    let chat = Chat(hq_db::Database::open(&config.db_path()).ok());
+    let plan = prune::run(&config.vault_path, &settings, &chat, apply)?;
+    println!("{}", prune::text(&plan, &settings, apply, &shared));
+    Ok(())
 }
 
 #[cfg(not(feature = "suite"))]
