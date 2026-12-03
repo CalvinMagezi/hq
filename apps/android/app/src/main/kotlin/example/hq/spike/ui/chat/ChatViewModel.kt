@@ -62,6 +62,9 @@ class ChatActions(
     /** Removes a message still waiting on the phone to be sent. */
     val onRemoveQueued: (String) -> Unit = {},
     val onFollowUp: (String) -> Unit = {},
+    /** A tap on what HQ says is pending sends its request; the cross and the tick tell HQ and hide it. */
+    val onNowPick: (NowSuggestion) -> Unit = {},
+    val onNowAnswer: (NowSuggestion, String) -> Unit = { _, _ -> },
     val onStop: () -> Unit = {},
     val onRetry: () -> Unit = {},
     /** The way back to the main chat from an earlier one. */
@@ -185,7 +188,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onStop = ::stop, onRetry = ::retry,
+        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChats = ::openChats, onCloseChats = { _state.update { it.copy(chatsOpen = false) } }, onNewChat = { newChat() },
         onOpenChat = ::openThread, onSearchChats = { q -> _state.update { it.copy(chatSearch = q) } },
         onArchive = ::archive, onUndo = ::noticeAction, onDismissNotice = { commitArchive(); _state.update { it.copy(notice = null) } },
@@ -263,6 +266,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // The live copy has tool arguments cut at 4000 characters and no ids; the saved one is whole.
                     event.threadId?.let { loadMessages(it) }
                     refreshChats()
+                    refreshNow()
                     maybeOfferMessaging(threadMatches = true, stopped = event.stopped)
                 }
                 maybeNotifyReply(event)
@@ -409,6 +413,30 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun followUp(text: String) {
         submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList())
+    }
+
+    /** A tap on a "now" pill: HQ is told, the pill goes, and its request is sent as the person's own message. */
+    private fun pickNow(s: NowSuggestion) {
+        answerNow(s, NowSuggestions.TAPPED)
+        followUp(s.prompt)
+    }
+
+    /** The pill leaves the screen at once. HQ is told so it stays away; if it cannot be told, the pill is simply gone for now. */
+    private fun answerNow(s: NowSuggestion, answer: String) {
+        _state.update { it.copy(now = NowSuggestions.without(it.now, s.key)) }
+        viewModelScope.launch {
+            try {
+                client.postJson("/api/suggestions/now/answer", org.json.JSONObject().put("key", s.key).put("kind", s.kind).put("answer", answer))
+            } catch (e: Exception) {
+                android.util.Log.w("ChatViewModel", "could not tell HQ about a now suggestion", e)
+            }
+        }
+    }
+
+    /** What is pending right now, from HQ. Keeps the last answer when HQ is not reachable, and shows none from an HQ without the route. */
+    private suspend fun refreshNow() {
+        val picked = try { client.nowSuggestions() } catch (e: HqUnavailable) { return }
+        _state.update { it.copy(now = picked) }
     }
 
     /** Marks a sent message as Not sent so the user can tap Try again with the same client id. */
@@ -671,7 +699,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         sessionsPoll?.cancel()
         _state.update {
-            ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, chatsOpen = keepSheet && it.chatsOpen, suggestions = it.suggestions, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
+            ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, chatsOpen = keepSheet && it.chatsOpen, suggestions = it.suggestions, now = it.now, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
         }
         mergeQueued()
     }
@@ -1013,6 +1041,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun openLatest() {
         refreshSuggestions()
+        refreshNow()
         refreshChats()
         val s = _state.value
         val untouched = s.threadId == null && s.messages.isEmpty() && s.draft.isBlank() && !s.chatsOpen

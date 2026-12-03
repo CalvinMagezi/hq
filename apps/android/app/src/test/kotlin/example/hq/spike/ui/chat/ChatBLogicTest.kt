@@ -24,6 +24,11 @@ class ChatBLogicTest {
         assertEquals(FollowUpChips.TABLE[ReplyToolKind.NoteSaved], FollowUpChips.forTools(listOf(step("vault_write_note"))))
     }
 
+    @Test fun aPlainReplyGetsNoCannedChips() {
+        assertTrue(FollowUpChips.forTools(emptyList()).isEmpty())
+        assertTrue(FollowUpChips.TABLE[ReplyToolKind.None].isNullOrEmpty())
+    }
+
     @Test fun followUpChipsRequireTurnEndInThisSessionAndConnected() {
         val oldChat = ChatUiState(
             threadId = "t1",
@@ -41,18 +46,22 @@ class ChatBLogicTest {
             emptySet(),
         )
         assertEquals("r1", afterEnd.finishedReplyId)
-        assertEquals(FollowUpChips.TABLE[ReplyToolKind.None], FollowUpChips.forState(afterEnd, hasApproval = false, hasProblemBar = false))
+        // A plain answer that used no tool gets no canned questions.
+        assertTrue(FollowUpChips.forState(afterEnd, hasApproval = false, hasProblemBar = false).isEmpty())
+        // A reply that saved a note does.
+        val saved = afterEnd.copy(messages = afterEnd.messages.map { if (it.id == "r1") it.copy(tools = listOf(step("vault_write_note"))) else it })
+        assertEquals(FollowUpChips.TABLE[ReplyToolKind.NoteSaved], FollowUpChips.forState(saved, hasApproval = false, hasProblemBar = false))
 
         // Offline must hide chips.
-        assertTrue(FollowUpChips.forState(afterEnd.copy(connected = false), hasApproval = false, hasProblemBar = false).isEmpty())
+        assertTrue(FollowUpChips.forState(saved.copy(connected = false), hasApproval = false, hasProblemBar = false).isEmpty())
     }
 
     @Test fun followUpChipsVanishOnTypingAndStayGoneWhenCleared() {
         val base = ChatUiState(
-            messages = listOf(UiMessage("u1", Speaker.User, "hi"), reply("r1")),
+            messages = listOf(UiMessage("u1", Speaker.User, "hi"), reply("r1", tools = listOf(step("vault_write_note")))),
             finishedReplyId = "r1",
         )
-        assertEquals(FollowUpChips.TABLE[ReplyToolKind.None], FollowUpChips.forState(base, hasApproval = false, hasProblemBar = false))
+        assertEquals(FollowUpChips.TABLE[ReplyToolKind.NoteSaved], FollowUpChips.forState(base, hasApproval = false, hasProblemBar = false))
 
         val typed = FollowUpChips.onDraftChanged(base, "h")
         assertEquals("r1", typed.dismissedFollowUpId)

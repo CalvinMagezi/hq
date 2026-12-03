@@ -85,7 +85,8 @@ fun ChatScreen(
 ) {
     val problemBar = ProblemBar.forState(status)
     val chips = FollowUpChips.forState(state, hasNeeds, problemBar != null)
-    val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, chips.isNotEmpty(), state.localOffer)
+    val now = NowSuggestions.forState(state, hasNeeds, problemBar != null)
+    val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, chips.isNotEmpty(), state.localOffer, now.isNotEmpty())
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (problemBar == null) example.hq.spike.ui.connection.ChatBanner(status, onStartHq, onAiKeys)
@@ -105,6 +106,7 @@ fun ChatScreen(
                 SlotItem.Approval -> needs()
                 SlotItem.Offer -> OfferSlot(state, actions)
                 SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
+                SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
                 SlotItem.Chips, SlotItem.None -> {}
             }
             problemBar?.let { ProblemBarView(it, onSignIn) }

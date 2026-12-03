@@ -4943,9 +4943,6 @@
     <string name="chat_chip_search_1">Summarise the key points</string>
     <string name="chat_chip_search_2">Save this as a note</string>
     <string name="chat_chip_search_3">What should I do next\?</string>
-    <string name="chat_chip_neutral_1">Tell me more about that</string>
-    <string name="chat_chip_neutral_2">Make this shorter</string>
-    <string name="chat_chip_neutral_3">Turn into next steps</string>
     <string name="chat_ask_calendar">HQ needs calendar access to check or add events on your phone.</string>
     <string name="chat_ask_calendar_allow">Allow</string>
     <string name="chat_ask_calendar_blocked">Calendar access is off, turn it on in app settings.</string>

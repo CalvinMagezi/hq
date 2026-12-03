@@ -147,6 +147,8 @@ data class ChatUiState(
     val laterSupported: Boolean = true,
     /** Replies whose offer the person answered; a reload never shows one of them again. */
     val answeredOffers: Set<String> = emptySet(),
+    /** What HQ says is pending while the chat is idle (`GET /api/suggestions/now`); empty until it answers. */
+    val now: List<NowSuggestion> = emptyList(),
     /** The last pill HQ chose was removed: show none (not the fixed three) until the next refresh. */
     val pillsCleared: Boolean = false,
     /** False once HQ has no fewer or never route, so a pill's long-press menu is not offered. */

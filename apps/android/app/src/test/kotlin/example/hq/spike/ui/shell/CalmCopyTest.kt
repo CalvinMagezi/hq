@@ -61,9 +61,6 @@ class CalmCopyTest {
         "chat_chip_search_1",
         "chat_chip_search_2",
         "chat_chip_search_3",
-        "chat_chip_neutral_1",
-        "chat_chip_neutral_2",
-        "chat_chip_neutral_3",
     )
 
     private fun mainKotlinDir(): File {
