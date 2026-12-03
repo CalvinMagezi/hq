@@ -2199,7 +2199,9 @@ async fn routing_counts(
     ready: impl Fn(&hq_db::tool_routing::RoutingSummary) -> bool,
 ) -> hq_db::tool_routing::RoutingSummary {
     let mut last = hq_db::tool_routing::RoutingSummary::default();
-    for _ in 0..100 {
+    // The counts are written off the turn's path. Two seconds was not enough on a busy CI runner
+    // (a red run on an unrelated change), so wait up to fifteen; a passing run still returns at once.
+    for _ in 0..750 {
         last = db
             .with_conn(|c| hq_db::tool_routing::summary_since(c, 0))
             .unwrap();
