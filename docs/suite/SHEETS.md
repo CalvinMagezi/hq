@@ -9,6 +9,8 @@ LEFT RIGHT UPPER LOWER TRIM ROW INDEX VLOOKUP PMT EDATE COUNTIF SUMIF SEARCH FIN
 
 ## How good it is: measured, not assumed
 
+**Read the figures in this file as a log, not as today's number.** Every percentage below was measured on 57 of the owner's own workbooks, which are not in the repository, so nothing in CI reproduces them. The last measurement is the 88.3% under "More functions". The second batch of functions and the whole-column ranges came after it and have **not been measured**: the match rate today is unknown until `hq suite calc-check` is run again on the owner's machine. Do not quote any of these as current.
+
 ```bash
 hq suite calc-check workbook.xlsx
 ```
@@ -71,8 +73,6 @@ Re-measured on the same 57 workbooks (86,082 formulas): 62,556 give Excel's save
 
 The same 57 workbooks after this and two more fixes (text dates such as `2023-06-01` read as dates in arithmetic, and a difference within rounding noise of zero is 0 as in Excel): **75,248 of 86,082 formulas match Excel (87.4%), 43 differ (0.05%), 10,791 cannot be calculated yet (12.5%)**. A result within 1e-6 of the saved one, or within 1e-9 of its size, counts as the same number, because chains of money arithmetic differ from Excel by rounding noise.
 
-Left to build, by how often the owner's workbooks use them: `LET`, `TEXT`, `COUNTIF`, `FILTER`, `XLOOKUP`, `SEARCH`, `SUBSTITUTE`, `N`, and some syntax the parser does not read yet.
-
 ## More functions
 
 `COUNTIF` and `SUMIF` (with `>5`, `<=3`, `<>x` and `*`/`?` wildcards), `SEARCH`, `FIND`, `SUBSTITUTE`, `N`, `XLOOKUP` (exact match), `POWER`, `QUOTIENT`, `CHAR`, `ROWS` and `TEXTJOIN` were added from the owner's usage counts. `TEXT` reproduces number formats (`#,##0`, `0.00`, `0.0%`); a date or free-form format is left "cannot calculate" rather than guessed. Measured on the same 57 workbooks: **76,006 of 86,082 formulas match Excel (88.3%), 54 differ (0.06%), 10,022 cannot be calculated yet (11.6%)**. Still missing by count: `LET` (1,595), `FILTER`, `TODAY` and `NOW` (not repeatable, so not planned), `SUMPRODUCT`, `CHOOSE`.
@@ -83,7 +83,7 @@ Left to build, by how often the owner's workbooks use them: `LET`, `TEXT`, `COUN
 
 Press and hold a cell in a note's sheet to edit what is typed in it (a number, text or a formula). hq changes only that cell's line of the table and writes the note back otherwise byte for byte, then sends the sheet recalculated, so a total follows the new quantity. The edit is refused, and nothing is written, if the cell no longer holds what the phone showed (someone else changed it), if the text contains a `|` or a line break, or if the cell is outside the sheet. `POST /api/suite/sheet/cell` takes `{path, index, row, col, expected, text}`.
 
-Not built: adding or deleting rows and columns, column types, and an undo for an edit (the note's own history is the undo).
+This endpoint changes one cell and nothing else. Adding and deleting rows and columns, declaring a column type and adding a sheet go through `office_edit` and `POST /api/suite/edit` (see "Editing more than a cell" below); the web grid calls them. Not built: an undo for an edit (the note's own history is the undo).
 
 ## Charts from a sheet: `plot`
 
@@ -148,7 +148,10 @@ Smaller refusals inside functions that exist:
 
 ### Left for the web mirror
 
-`apps/hq-web/src/lib/sheetCalc.ts` is a separate TypeScript calculator for the grid and has only five functions. It does not follow this engine, so a cell it shows can differ from the one hq calculates until it either learns these functions or asks hq for the values.
+`apps/hq-web/src/lib/sheetCalc.ts` is a separate TypeScript calculator and has only five functions (`SUM`, `COUNT`, `MIN`, `MAX`, `AVERAGE`). It does not follow this engine. Where it is used:
+
+- **The sheet grid** asks hq for every cell the browser cannot work out (`useServerValues` in `SheetView.tsx`, over `GET /api/suite/sheet`), so a grid cell follows this engine; the browser's own answer is only what shows first.
+- **Dashboard tiles and plots, `where` and `group`** (`dashQuery.ts`, `DashboardView.tsx`) and **the inline sheets in chat** (`ReplyExtras.tsx`) use the browser calculator alone. A cell it cannot work out counts as empty in a filter or a tile, so a tile can show a smaller total than the exported file of the same note. `docs/techdebt/suite-web-plot-types.md` has the fix and when to remove the note.
 
 ## Charts in the `.xlsx`
 

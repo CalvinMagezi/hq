@@ -143,7 +143,7 @@ A chart drawn from a range. The body is empty.
 | `x`, `y` | Required. Column names from the header row (the label and the value). |
 | `title` | Optional. |
 | `where` | Optional. Row filter, as on a tile. |
-| `group` | Optional. Column to split into one series per value (bar and line only, up to six). |
+| `group` | Optional. Column to split into one series per value (bar, line, area and stacked; not pie, donut or scatter; up to six). |
 | `size` | Optional view hint: `small`, `wide` or `full`, see "Dashboard layout". |
 
 #### Dashboard layout
