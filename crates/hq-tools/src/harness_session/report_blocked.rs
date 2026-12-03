@@ -83,10 +83,15 @@ fn tell_whoever_answers(db: &Database, row: &registry::HarnessSessionRow, note: 
         Err(e) => tracing::warn!(session = %row.id, error = %e, "report_blocked: wake failed"),
     }
     if row.parent_session_id.is_some() {
-        if let Err(e) = crate::a2a::report_to_parent(db, row, "reported it is blocked", note) {
-            tracing::warn!(session = %row.id, error = %e, "report_blocked: could not tell the parent");
+        match super::parent_reporter::report_to_parent(db, row, "reported it is blocked", note) {
+            Some(Ok(_)) => return,
+            Some(Err(e)) => {
+                tracing::warn!(session = %row.id, error = %e, "report_blocked: could not tell the parent");
+                return;
+            }
+            // No reporter installed: fall through to the owner's inbox so it is not lost.
+            None => {}
         }
-        return;
     }
     let who = if row.label.is_empty() {
         row.id.as_str()

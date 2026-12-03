@@ -47,6 +47,7 @@ pub fn install_delegation() {
     crate::harness_session::install_delegator(|db, from, args| {
         Box::pin(async move { delegate_from_spawn(db, from, &args).await })
     });
+    crate::harness_session::install_parent_reporter(report_to_parent);
 }
 
 pub fn create_a2a_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
