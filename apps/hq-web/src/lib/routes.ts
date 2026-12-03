@@ -66,7 +66,7 @@ export const PLACES: Place[] = [
   { id: 'inbox', path: '/inbox', phone: 'hq://inbox' },
 ]
 
-/** The rail and bar order: Notes, Chat, Inbox. */
+/** The rail and bar order: Notes, Chat, Inbox. Where Chat exists the Inbox is not a place of its own (see `placesFor`). */
 export const BAR_PLACES: Place['id'][] = ['notes', 'chat', 'inbox']
 
 /** The Settings pages that have an address (a name beyond these opens the Settings home). */

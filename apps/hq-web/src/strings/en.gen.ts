@@ -3049,4 +3049,6 @@ export const en = {
   reminders_snooze_aria: "Snooze {title}",
   reminders_done_aria: "Mark {title} done",
   reminders_stop_aria: "Stop reminding me: {title}",
+  clock_aria: "Time in {city}",
+  chat_needs_pill: {"one":"{n} needs you","other":"{n} need you"},
 } as const

@@ -38,7 +38,7 @@
   --radius-row:16px;       /* derived: list row selection, phone n-row */
   --radius-xl:28px;        /* derived: sheet top and dialog, phone n-sheet, n-dlg */
   --target:48px;           /* phone TouchTarget; nothing interactive under 44 */
-  --rail-w:88px; --top-h:64px; --nav-h:96px; --list-w:360px; --side-w:320px;
+  --rail-w:88px; --top-h:64px; --nav-h:56px; --list-w:360px; --side-w:320px;
 }
 /* Light theme: MTS light values, ready for the owner decision. Not drawn by default. */
 [data-theme="light"]{
@@ -112,6 +112,11 @@
 .a-bal.wait>span{border-style:dashed;color:var(--ink-muted)}
 .a-bal:hover>span{background:var(--surface-200)}
 
+/* the clock: nothing on a phone, the time from 768 px, the time, day and city from 1024 px */
+.a-clock{display:none;flex-direction:column;align-items:flex-end;justify-content:center;padding:0 8px;flex:none;color:var(--ink)}
+.a-clock b{font:700 16px/20px var(--font-sans)}
+.a-clock-day{display:none;font:400 12px/16px var(--font-sans);color:var(--ink-muted);white-space:nowrap}
+
 /* Rail: the places in bar order, then the gear. Chat is the HQ mark. */
 .a-rail{flex-direction:column;align-items:center;gap:4px;width:var(--rail-w);padding:12px 0 16px;background:var(--surface-100);border-right:1px solid var(--hairline)}
 .a-rail-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:80px;min-height:64px;border-radius:var(--radius-row);color:var(--ink-muted);font:700 12px/16px var(--font-sans)}
@@ -126,16 +131,18 @@
 .a-rail-gap{flex:1 1 0}
 .a-badge{position:absolute;top:-4px;right:6px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--brand-green);color:var(--on-green);font:700 11px/16px var(--font-sans);text-align:center;font-style:normal}
 
-/* BottomBar (phone): three places, Chat raised in the middle, Inbox badge */
-.a-nav{display:flex;height:var(--nav-h);padding-bottom:16px;background:var(--surface-100)}
-.a-nav-item{position:relative;flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;color:var(--ink-muted);font:700 12px/16px var(--font-sans)}
-.a-nav-item .a-pill{width:64px}
-.a-nav-item .a-badge{right:10px}
+/* BottomBar (phone): two places side by side, 56 px tall, the active one marked by a bar on its top edge */
+.a-nav{display:flex;height:calc(var(--nav-h) + env(safe-area-inset-bottom,0px));padding-bottom:env(safe-area-inset-bottom,0px);background:var(--surface-100);border-top:1px solid var(--hairline)}
+.a-nav-item{position:relative;flex:1 1 0;min-width:0;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:10px;color:var(--ink-muted);font:700 15px/20px var(--font-sans)}
+.a-nav-item .a-pill{width:auto;height:auto;border-radius:0}
+.a-nav-item .a-badge{top:-8px;right:-14px}
+/* Chat's count sits on the corner of its mark, outside the mark's clipped circle */
+.a-hqb-wrap{position:relative;display:flex;flex:none}
+.a-hqb-wrap .a-badge{top:-4px;right:-6px}
 .a-nav-item.is-on,.a-nav-item[aria-current="page"]{color:var(--ink)}
-.a-nav-item.is-on .a-pill,.a-nav-item[aria-current="page"] .a-pill{background:var(--surface-200)}
+.a-nav-item.is-on::before,.a-nav-item[aria-current="page"]::before{content:"";position:absolute;top:-1px;left:32px;right:32px;height:3px;border-radius:0 0 3px 3px;background:var(--brand-green)}
 .a-nav-item.is-on .a-pill .a-ic,.a-nav-item[aria-current="page"] .a-pill .a-ic{color:var(--brand-green)}
-.a-nav-chat{justify-content:flex-start}
-.a-nav-chat .a-hqb{width:56px;height:56px;margin-top:-10px}
+.a-nav-chat .a-hqb{width:28px;height:28px;border-width:2px;box-shadow:none}
 .a-top-gear{display:inline-flex}
 
 @container app (min-width:768px){
@@ -143,12 +150,14 @@
   .a-rail{display:flex}
   .a-nav,.a-top-gear{display:none}
   .a-top{padding:0 12px 0 24px;gap:4px;border-bottom:1px solid var(--hairline)}
+  .a-clock{display:flex}
 }
 @container app (min-width:1024px){
   .a-find{width:min(360px,32cqi);justify-content:flex-start;padding:0 12px 0 16px;border:1px solid var(--line);margin-right:8px;color:var(--ink-muted)}
   .a-find span{display:block;flex:1 1 0;text-align:left;font:400 14px/20px var(--font-sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .a-find .a-kbd{display:inline-flex}
   .a-find .a-ic{color:var(--ink)}
+  .a-clock-day{display:block}
 }
 
 /* ---------- inside a place: list, detail, details panel ---------- */

@@ -115,9 +115,9 @@ describe('the card slot (check 4)', () => {
 })
 
 describe('the shell (check 5)', () => {
-  test('the header has no clock and the rail has no Usage', () => {
-    expect(existsSync(join(src, 'components/HeaderClock.tsx'))).toBe(false)
-    expect(read('routes/__root.tsx')).not.toContain('HeaderClock')
+  test('the header shows the clock again, on the owner\'s ask, and the rail has no Usage', () => {
+    expect(existsSync(join(src, 'components/HeaderClock.tsx'))).toBe(true)
+    expect(read('routes/__root.tsx')).toContain('<HeaderClock />')
     expect(read('components/AppRail.tsx')).not.toMatch(/Usage|\/usage/)
   })
 

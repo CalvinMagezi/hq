@@ -24,6 +24,7 @@ import { AppLockGate } from '~/components/AppLockGate'
 import { openSignIn, SignedOutView, SignInPrompt } from '~/components/SignInPrompt'
 import { isCover, needsSignInPage, ownsSignedOut } from '~/lib/covers'
 import { BalanceChip, HeaderTitle, placeFact, placeTitle } from '~/components/StatusLine'
+import { HeaderClock } from '~/components/HeaderClock'
 import { SavedStrip } from '~/components/SavedStrip'
 import { ConnectionSheet } from '~/components/ConnectionSheet'
 import { useConnection, type ConnectionState } from '~/lib/connection'
@@ -414,6 +415,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
               ) : (
                 <>
                   <FindButton lite={lite} />
+                  <HeaderClock />
                   {!lite && <CopilotChip state={connection.state} chip={chip} />}
                   <Link to="/settings" className="a-ib a-top-gear" aria-label={t('place_settings')}>
                     <Settings className="a-ic" aria-hidden="true" />
