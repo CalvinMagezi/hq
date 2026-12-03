@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
 import { HqHttpError } from '~/lib/hqAuth'
-import { approvalsForThread, splitSaid } from '~/lib/chatApprovals'
+import { approvalsForThread, liveAndStubs, splitSaid } from '~/lib/chatApprovals'
 import { executeNotificationAction, fetchNotificationsClient, type NotificationItem } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
@@ -68,8 +68,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   const pending = items.filter((i) => i.state === 'pending')
   // One live Allow once per screen: while the pane shows Needs you the thread keeps only stubs, and otherwise only the oldest request is live.
   const pane = usePane(threadId)
-  const live = paneShowsRequests(pane) ? [] : pending.slice(0, 1)
-  const waitingStubs = pending.filter((i) => !live.includes(i))
+  const { live, stubs: waitingStubs } = liveAndStubs(pending, paneShowsRequests(pane))
   const hasSandboxGrant = pending.some(isSandboxGrantNotification)
   const grants = useQuery({
     queryKey: SANDBOX_GRANTS_QUERY_KEY,
