@@ -74,8 +74,9 @@ fn an_idle_hq_reports_no_turn_and_no_helpers() {
     let reply = tool(&db()).reply(&json!({}), Utc::now()).unwrap();
     assert_eq!(
         reply["turn"],
-        json!({"active": false, "since": null, "activity": null})
+        json!({"active": false, "since": null, "activity": null, "recent": []})
     );
+    assert_eq!(reply["approval"], Value::Null);
     assert_eq!(reply["helpers"], json!([]));
     assert_eq!(reply["done_today"], 0);
 }
@@ -206,4 +207,37 @@ fn a_session_the_supervisor_lost_sight_of_is_not_shown_as_working() {
         tool(&db).reply(&json!({}), later).unwrap()["helpers"],
         json!([])
     );
+}
+
+#[test]
+fn the_oldest_waiting_approval_is_named_by_id_only() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = db();
+    let ask = |key: &str, hours_ago: i64| {
+        let mut item =
+            ValueItem::new("t", ValueKind::Proposal, "secret title", "body").with_dedup_key(key);
+        item.created_at = Utc::now() - chrono::Duration::hours(hours_ago);
+        hq_db::value_items::insert(&db, &item).unwrap();
+        item.id
+    };
+    ask("merge-approval:new", 1);
+    let old = ask("publish-grant:old", 2);
+    ask("note:older-but-not-an-approval", 3);
+    let reply = tool(&db).reply(&json!({}), Utc::now()).unwrap();
+    assert_eq!(reply["approval"], json!({ "inbox_id": old }));
+    assert_eq!(reply["turn"]["activity"], "waiting_approval");
+    assert!(!reply.to_string().contains("secret"));
+}
+
+#[test]
+fn a_session_gives_its_label_and_folder_name_only_when_titles_are_asked_for() {
+    let db = db();
+    add_session(&db, "mine", sessions::ORIGIN_ASK, None, "working");
+    let tool = tool(&db);
+    let bare = tool.reply(&json!({}), Utc::now()).unwrap();
+    assert!(bare["helpers"][0].get("label").is_none());
+    assert!(bare["helpers"][0].get("cwd").is_none());
+    let full = tool.reply(&json!({"title": true}), Utc::now()).unwrap();
+    assert_eq!(full["helpers"][0]["label"], "worker");
+    assert_eq!(full["helpers"][0]["cwd"], "tmp");
 }
