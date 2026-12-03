@@ -98,7 +98,7 @@ pub(crate) enum Commands {
     /// Manage long-lived agent sessions: coding agents (claude-code, cursor, opencode, antigravity, pi...)
     /// and general-purpose agents (hermes, openclaw), which never take code work
     Sessions {
-        /// Subcommand: list (default), spawn <harness>, status <id>, logs <id>, send <id>, stop <id>, resume <id>, stats [<root id>] [--task <id>], watch (one JSON line per event) or channel (a Claude Code channel server)
+        /// Subcommand: list (default), spawn <harness>, status <id>, logs <id>, send <id>, stop <id>, resume <id>, revoke-unsandboxed <id|all> (takes back a start with the sandbox off: stops the session, which resumes sandboxed), stats [<root id>] [--task <id>], watch (one JSON line per event) or channel (a Claude Code channel server)
         #[arg(default_value = "list")]
         sub: String,
         /// Harness name (spawn), session id (status/logs/send/stop/resume) or team root (stats)

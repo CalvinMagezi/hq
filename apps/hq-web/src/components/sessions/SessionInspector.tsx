@@ -4,7 +4,7 @@ import { relTime } from '~/lib/time'
 import type { HarnessSession } from '~/lib/sessionsApi'
 import { agentName, computerName, folderName } from '~/lib/workbench'
 import { SessionTaskLink } from './SessionRow'
-import { ActionError, FollowInChat, RenameTitle, StopButton, useAction } from './SessionActions'
+import { ActionError, FollowInChat, RenameTitle, RevokeUnsandboxedButton, StopButton, useAction } from './SessionActions'
 
 const ago = (when: string | null) => (when ? relTime(parseSqliteUtc(when)) : '')
 
@@ -44,6 +44,7 @@ export function SessionInspector({ session: s, onChanged }: { session: HarnessSe
       <div className="flex flex-col items-stretch gap-2 p-4">
         <RenameTitle session={s} action={action} />
         <FollowInChat session={s} action={action} />
+        {running && s.unsandboxed && <RevokeUnsandboxedButton session={s} action={action} />}
         {running && <StopButton session={s} action={action} />}
         <ActionError error={action.error} />
       </div>

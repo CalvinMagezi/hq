@@ -487,6 +487,34 @@ pub(crate) async fn stop_handler(
     }
 }
 
+/// `POST /api/harness-sessions/{id}/revoke-unsandboxed`: takes back the approval for a start with
+/// the sandbox off. A sandbox cannot be applied to a running process, so the session is stopped; it
+/// stays resumable and resumes sandboxed.
+pub(crate) async fn revoke_unsandboxed_handler(
+    State(state): State<Arc<WsState>>,
+    AxumPath(id): AxumPath<String>,
+) -> Response {
+    let db = Arc::new(state.db.clone());
+    let result = tokio::task::spawn_blocking(move || {
+        harness::unsandboxed::revoke(&db, &id, "revoked").map(|ended| (id, ended))
+    })
+    .await;
+    match result {
+        Ok(Ok((_, Some(ended)))) => Json(serde_json::json!({
+            "session_id": ended.session,
+            "revoked": true,
+            "stopped": ended.stopped,
+        }))
+        .into_response(),
+        Ok(Ok((id, None))) => {
+            ApiError::NotFound(format!("session '{id}' has no approval to take back"))
+                .into_response()
+        }
+        Ok(Err(e)) => crate::sessions_api::session_error(e).into_response(),
+        Err(e) => ApiError::internal(e).into_response(),
+    }
+}
+
 /// A session that ran inside a computer's HQ folder is only resumed while that folder, resolved again
 /// on the computer, is still inside it. An agent that swapped the folder for a link elsewhere cannot
 /// widen what the next run may write. Sessions started outside the HQ folder (from chat or an MCP

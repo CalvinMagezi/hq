@@ -24,7 +24,7 @@ use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
 use serde_json::{Value, json};
 use std::future::Future;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const SPAWN_TOOL: &str = "harness_session_spawn";
 /// The spawn argument. `"off"` and `"none"` ask for this; `"on"` and no value are the normal
@@ -56,7 +56,7 @@ pub fn requested(args: &Value) -> bool {
     level(args).is_some()
 }
 
-fn word(level: Lift) -> &'static str {
+pub fn word(level: Lift) -> &'static str {
     match level {
         Lift::Wide => "off",
         Lift::Full => "none",
@@ -330,6 +330,15 @@ pub fn in_force(db: &Database, session: &str, now: i64) -> Result<Option<Active>
         .filter(|a| now < a.expires_at))
 }
 
+/// What a session list or detail shows while an approval is in force: `{level, since,
+/// expires_at}` (`level` is `off` or `none`), or `None`.
+pub fn badge(c: &rusqlite::Connection, session: &str, now: i64) -> Result<Option<Value>> {
+    Ok(read(c, session)?
+        .map(|(a, _)| a)
+        .filter(|a| now < a.expires_at)
+        .map(|a| json!({ "level": word(a.level), "since": a.since, "expires_at": a.expires_at })))
+}
+
 /// Ends the approval on `session` (`why`: `expired`, `revoked`, `exited`, `disabled`). True when
 /// there was one to end; ending twice records once.
 pub fn end(db: &Database, session: &str, why: &str) -> Result<bool> {
@@ -346,6 +355,121 @@ pub fn end(db: &Database, session: &str, why: &str) -> Result<bool> {
         )?;
         Ok(true)
     })
+}
+
+/// An approval whose time is up, or that the config no longer allows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Due {
+    pub session: String,
+    pub level: Lift,
+    /// `expired` or `disabled`.
+    pub why: &'static str,
+}
+
+/// Sessions with an approval that has not been ended, whatever its time.
+pub fn open_sessions(db: &Database) -> Result<Vec<String>> {
+    db.with_conn(|c| registry::ids_with_open_pair(c, EVENT_APPROVED, EVENT_ENDED))
+}
+
+/// The approvals that must end now: past their time, or switched off in the config (`enabled`,
+/// and `full_enabled` for the second level).
+pub fn due(db: &Database, cfg: &AgentHostConfig, now: i64) -> Result<Vec<Due>> {
+    let mut out = Vec::new();
+    for session in open_sessions(db)? {
+        let Some((active, _)) = db.with_conn(|c| read(c, &session))? else {
+            continue;
+        };
+        let allowed =
+            cfg.unsandboxed.enabled && (active.level == Lift::Wide || cfg.unsandboxed.full_enabled);
+        let why = if !allowed {
+            "disabled"
+        } else if now >= active.expires_at {
+            "expired"
+        } else {
+            continue;
+        };
+        out.push(Due {
+            session,
+            level: active.level,
+            why,
+        });
+    }
+    Ok(out)
+}
+
+/// One approval taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ended {
+    pub session: String,
+    pub level: Lift,
+    pub why: String,
+    /// The session was still running, so it was stopped.
+    pub stopped: bool,
+}
+
+/// Takes `session`'s approval back: a sandbox cannot be applied to a process already running, so
+/// the session is stopped (it stays resumable, and a resume is sandboxed), then the end is
+/// recorded. A stop that fails leaves the approval in place, so the next sweep tries again and
+/// nothing runs unsandboxed without a record. `None` when there was no approval to take back.
+pub fn revoke(db: &Arc<Database>, session: &str, why: &str) -> Result<Option<Ended>> {
+    let Some((active, _)) = db.with_conn(|c| read(c, session))? else {
+        return Ok(None);
+    };
+    let running = db
+        .with_conn(|c| registry::get(c, session))?
+        .is_some_and(|row| row.status == registry::STATUS_RUNNING);
+    if running {
+        super::control::stop(db, session)?;
+    }
+    end(db, session, why)?;
+    Ok(Some(Ended {
+        session: session.to_string(),
+        level: active.level,
+        why: why.to_string(),
+        stopped: running,
+    }))
+}
+
+/// What [`revoke_all`] did: the approvals taken back, and `(session, reason)` for each that could
+/// not be.
+#[derive(Debug, Default)]
+pub struct RevokedAll {
+    pub ended: Vec<Ended>,
+    pub failed: Vec<(String, String)>,
+}
+
+/// Every approval taken back (`hq sessions revoke-unsandboxed --all`), and the ones that could not
+/// be, with the reason.
+pub fn revoke_all(db: &Arc<Database>, why: &str) -> Result<RevokedAll> {
+    let (mut ended, mut failed) = (Vec::new(), Vec::new());
+    for session in open_sessions(db)? {
+        match revoke(db, &session, why) {
+            Ok(Some(e)) => ended.push(e),
+            Ok(None) => {}
+            Err(e) => failed.push((session, e.to_string())),
+        }
+    }
+    Ok(RevokedAll { ended, failed })
+}
+
+/// The supervisor's sweep: ends what [`due`] names and returns what it ended, for the notice.
+pub fn sweep(db: &Arc<Database>, cfg: &AgentHostConfig, now: i64) -> Vec<Ended> {
+    let due = match due(db, cfg, now) {
+        Ok(d) => d,
+        Err(e) => {
+            tracing::warn!(error = %e, "unsandboxed sweep: could not read the approvals");
+            return Vec::new();
+        }
+    };
+    due.into_iter()
+        .filter_map(|d| match revoke(db, &d.session, d.why) {
+            Ok(ended) => ended,
+            Err(e) => {
+                tracing::warn!(session = %d.session, error = %e, "unsandboxed sweep: could not stop the session, will retry");
+                None
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -627,5 +751,94 @@ mod tests {
         assert_eq!(d["harness"], "claude-code");
         assert_eq!(d["task"], "FR-1");
         assert_eq!(d["reason"], "az");
+    }
+    fn stopped(db: &Database, id: &str) {
+        db.with_conn(|c| registry::set_status(c, id, registry::STATUS_STOPPED))
+            .unwrap();
+    }
+
+    #[test]
+    fn the_sweep_names_what_ran_out_or_was_switched_off_and_leaves_the_rest() {
+        let db = Database::open_memory().unwrap();
+        for id in ["hs-live", "hs-late", "hs-full", "hs-done"] {
+            session(&db, id);
+        }
+        let now = chrono::Utc::now().timestamp();
+        let mut late = grant();
+        late.lifetime_secs = -5;
+        let mut full = grant();
+        full.level = Lift::Full;
+        record_approved(&db, "hs-live", &grant(), &at()).unwrap();
+        record_approved(&db, "hs-late", &late, &at()).unwrap();
+        record_approved(&db, "hs-full", &full, &at()).unwrap();
+        record_approved(&db, "hs-done", &grant(), &at()).unwrap();
+        end(&db, "hs-done", "revoked").unwrap();
+
+        let mut cfg = AgentHostConfig::default();
+        let names = |due: Vec<Due>| -> Vec<(String, &'static str)> {
+            let mut v: Vec<_> = due.into_iter().map(|d| (d.session, d.why)).collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            names(due(&db, &cfg, now).unwrap()),
+            [("hs-late".to_string(), "expired")]
+        );
+        cfg.unsandboxed.full_enabled = false;
+        assert_eq!(
+            names(due(&db, &cfg, now).unwrap()),
+            [
+                ("hs-full".to_string(), "disabled"),
+                ("hs-late".to_string(), "expired"),
+            ]
+        );
+        cfg.unsandboxed.enabled = false;
+        assert_eq!(
+            due(&db, &cfg, now).unwrap().len(),
+            3,
+            "an ended one is never named again"
+        );
+    }
+
+    #[test]
+    fn a_revoke_of_a_session_no_longer_running_ends_the_approval_once() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        session(&db, "hs-a");
+        record_approved(&db, "hs-a", &grant(), &at()).unwrap();
+        stopped(&db, "hs-a");
+        let ended = revoke(&db, "hs-a", "revoked").unwrap().unwrap();
+        assert_eq!((ended.level, ended.stopped), (Lift::Wide, false));
+        assert_eq!(revoke(&db, "hs-a", "revoked").unwrap(), None);
+        assert_eq!(in_force(&db, "hs-a", 0).unwrap(), None);
+        assert_eq!(open_sessions(&db).unwrap(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_badge_shows_only_while_the_approval_is_in_force() {
+        let db = Database::open_memory().unwrap();
+        session(&db, "hs-a");
+        let now = chrono::Utc::now().timestamp();
+        let badge = |at| db.with_conn(|c| badge(c, "hs-a", at)).unwrap();
+        assert_eq!(badge(now), None);
+        record_approved(&db, "hs-a", &grant(), &at()).unwrap();
+        let b = badge(now).unwrap();
+        assert_eq!(b["level"], "off");
+        assert!(b["expires_at"].as_i64().unwrap() > now);
+        assert_eq!(badge(now + 4000), None, "past its time");
+        end(&db, "hs-a", "revoked").unwrap();
+        assert_eq!(badge(now), None);
+    }
+
+    #[test]
+    fn revoke_all_ends_every_open_approval() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        for id in ["hs-a", "hs-b"] {
+            session(&db, id);
+            record_approved(&db, id, &grant(), &at()).unwrap();
+            stopped(&db, id);
+        }
+        let done = revoke_all(&db, "revoked").unwrap();
+        assert_eq!((done.ended.len(), done.failed.len()), (2, 0));
+        assert!(open_sessions(&db).unwrap().is_empty());
     }
 }

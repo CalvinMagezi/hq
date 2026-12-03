@@ -212,6 +212,29 @@ pub async fn run(
             let id = arg1.ok_or_else(|| anyhow::anyhow!("usage: hq sessions stop <session-id>"))?;
             print_json(&hq_tools::harness_session::stop(&db, &id)?);
         }
+        "revoke-unsandboxed" => {
+            let usage = "usage: hq sessions revoke-unsandboxed <session-id | all>";
+            let target = arg1.ok_or_else(|| anyhow::anyhow!(usage))?;
+            // Stopping the session is how the approval is taken back: a sandbox cannot be applied
+            // to a process that is already running. It stays resumable, and resumes sandboxed.
+            let report = if target == "all" {
+                let done = hq_tools::harness_session::unsandboxed::revoke_all(&db, "revoked")?;
+                serde_json::json!({
+                    "revoked": done.ended.iter().map(|e| &e.session).collect::<Vec<_>>(),
+                    "failed": done.failed.iter()
+                        .map(|(id, why)| serde_json::json!({ "session_id": id, "error": why }))
+                        .collect::<Vec<_>>(),
+                })
+            } else {
+                let ended =
+                    hq_tools::harness_session::unsandboxed::revoke(&db, &target, "revoked")?
+                        .ok_or_else(|| {
+                            anyhow::anyhow!("session '{target}' has no approval to take back")
+                        })?;
+                serde_json::json!({ "revoked": [ended.session], "stopped": ended.stopped })
+            };
+            print_json(&report);
+        }
         "resume" => {
             let id = arg1.ok_or_else(|| {
                 anyhow::anyhow!("usage: hq sessions resume <session-id> [--prompt ...]")
@@ -221,7 +244,7 @@ pub async fn run(
         }
         other => {
             anyhow::bail!(
-                "unknown subcommand '{other}'. Use: list, spawn, status, logs, send, stop, resume"
+                "unknown subcommand '{other}'. Use: list, spawn, status, logs, send, stop, resume, revoke-unsandboxed"
             );
         }
     }

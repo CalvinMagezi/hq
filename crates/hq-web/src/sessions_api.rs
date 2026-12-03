@@ -183,6 +183,14 @@ fn live_session_json(
     {
         base.extend(extra);
     }
+    // While the owner's approval for a start with the sandbox off is in force, the badge's data.
+    if let Some(badge) = hq_tools::harness_session::unsandboxed::badge(
+        conn,
+        &row.id,
+        chrono::Utc::now().timestamp(),
+    )? {
+        v["unsandboxed"] = badge;
+    }
     Ok(v)
 }
 
@@ -964,6 +972,44 @@ mod tests {
         )
         .await;
         assert_eq!(adopted["session"]["drive"], true);
+    }
+
+    #[test]
+    fn a_session_shows_the_badge_data_only_while_its_approval_is_in_force() {
+        use hq_tools::harness_session::unsandboxed::{self, Grant, Where};
+        let state = test_state();
+        seed(&state, "hs-open", None);
+        seed(&state, "hs-plain", None);
+        let grant = Grant {
+            level: hq_tools::agent_host::Lift::Wide,
+            approval: "d".into(),
+            reason: "r".into(),
+            asked_by: None,
+            lifetime_secs: 3600,
+        };
+        let at = Where {
+            harness: "claude-code",
+            host: "laptop",
+            cwd: "/repo",
+            task: None,
+        };
+        unsandboxed::record_approved(&state.db, "hs-open", &grant, &at).unwrap();
+        let cfg = hq_core::config::AgentHostConfig::default();
+        let json = |id: &str| {
+            state
+                .db
+                .with_conn(|c| {
+                    let row = registry::get(c, id)?.unwrap();
+                    live_session_json(c, &row, None, &cfg)
+                })
+                .unwrap()
+        };
+        let badge = &json("hs-open")["unsandboxed"];
+        assert_eq!(badge["level"], "off");
+        assert!(badge["expires_at"].as_i64().unwrap() > badge["since"].as_i64().unwrap());
+        assert!(json("hs-plain").get("unsandboxed").is_none());
+        unsandboxed::end(&state.db, "hs-open", "revoked").unwrap();
+        assert!(json("hs-open").get("unsandboxed").is_none());
     }
 
     async fn body(response: impl IntoResponse) -> Value {

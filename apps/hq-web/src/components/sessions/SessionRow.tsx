@@ -1,8 +1,8 @@
 import { Link } from '@tanstack/react-router'
-import { ArchiveRestore, Hand, Loader2, WifiOff } from 'lucide-react'
+import { ArchiveRestore, Hand, Loader2, ShieldOff, WifiOff } from 'lucide-react'
 import { STATUS_LABELS, parseSqliteUtc } from '~/lib/tasksApi'
 import { relTime } from '~/lib/time'
-import type { AgentStatus, HarnessSession } from '~/lib/sessionsApi'
+import { unsandboxedMinutesLeft, type AgentStatus, type HarnessSession, type WatchedSession } from '~/lib/sessionsApi'
 import { t } from '~/strings'
 import { computerName, sessionTitle } from '~/lib/workbench'
 import { cardFacts } from '~/lib/helperView'
@@ -67,12 +67,28 @@ export function HelperPill({ session }: { session: StateInput }) {
   )
 }
 
+/** Red while the owner's approval to run the helper with its sandbox off is in force, with the time left. */
+export function UnsandboxedBadge({ session: s }: { session: Pick<WatchedSession, 'unsandboxed'> }) {
+  const u = s.unsandboxed
+  if (!u) return null
+  const mins = unsandboxedMinutesLeft(u)
+  const left = mins >= 60 ? t('helpers_left_hours', { h: Math.floor(mins / 60), m: mins % 60 }) : t('helpers_left_min', { m: mins })
+  const none = u.level === 'none'
+  return (
+    <span className="a-state danger" data-unsandboxed={u.level} title={t(none ? 'helpers_unsandboxed_none_why' : 'helpers_unsandboxed_why')}>
+      <ShieldOff className="a-ic" aria-hidden="true" />
+      {t(none ? 'helpers_unsandboxed_none' : 'helpers_unsandboxed', { left })}
+    </span>
+  )
+}
+
 /** Friendly state pill, computer and last-seen time, shared by the list row and the detail header. */
 export function SessionBadges({ session: s }: { session: HarnessSession }) {
   const seen = ago(s.last_seen_at)
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 a-cap a-muted">
       <HelperPill session={s} />
+      <UnsandboxedBadge session={s} />
       <span>{computerName(s.host)}</span>
       {seen && <span>{t('helpers_seen', { when: seen })}</span>}
     </div>

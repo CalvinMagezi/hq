@@ -9,6 +9,8 @@ export type AgentStatus = 'idle' | 'working' | 'blocked' | 'done'
 /** A coding-agent session a chat is watching. Timestamps are SQLite UTC strings. */
 export interface WatchedSession {
   id: string
+  /** Present while the owner's approval to run this helper with its sandbox off is in force. `level` is `off` (saved logins visible, HQ walled) or `none` (nothing walled). Times are unix seconds. */
+  unsandboxed?: { level: 'off' | 'none'; since: number; expires_at: number }
   harness: string
   label: string
   host: string
@@ -78,6 +80,11 @@ export interface HarnessSession extends WatchedSession {
   pending?: PendingDialog
   /** The number an answer to `pending` must name; a new dialog gets a new one. */
   pending_seq?: number
+}
+
+/** Whole minutes left of an approval at `nowMs`, at least 1 while it is in force. */
+export function unsandboxedMinutesLeft(u: NonNullable<WatchedSession['unsandboxed']>, nowMs: number = Date.now()): number {
+  return Math.max(1, Math.ceil((u.expires_at * 1000 - nowMs) / 60000))
 }
 
 /** What a dialog asks about. */
@@ -334,6 +341,10 @@ export const globalSessionsApi = {
     hqJson(`${sessionPath(id)}/adopt`, 'POST', threadId ? { thread_id: threadId } : {}),
 
   stop: (id: string): Promise<LaunchReport> => hqJson(`${sessionPath(id)}/stop`, 'POST'),
+
+  /** Takes back the approval for a start with the sandbox off. The helper is stopped; a resume is sandboxed. */
+  revokeUnsandboxed: (id: string): Promise<{ session_id: string; revoked: boolean; stopped: boolean }> =>
+    hqJson(`${sessionPath(id)}/revoke-unsandboxed`, 'POST'),
 
   resume: (id: string, prompt?: string): Promise<LaunchReport> =>
     hqJson(`${sessionPath(id)}/resume`, 'POST', prompt ? { prompt } : {}),

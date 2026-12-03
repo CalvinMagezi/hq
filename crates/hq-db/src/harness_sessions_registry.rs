@@ -582,6 +582,22 @@ pub fn list_events(conn: &Connection, id: &str, limit: usize) -> Result<Vec<Sess
     Ok(rows)
 }
 
+/// Ids of the sessions whose newest record among `open` and `close` is an `open` one: the state
+/// that is a pair of events (granted, ended), read for every session at once.
+pub fn ids_with_open_pair(conn: &Connection, open: &str, close: &str) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT e.session_id FROM harness_session_events e
+         WHERE e.kind = ?1 AND e.id = (
+             SELECT MAX(l.id) FROM harness_session_events l
+             WHERE l.session_id = e.session_id AND l.kind IN (?1, ?2))",
+    )?;
+    let ids = stmt
+        .query_map(rusqlite::params![open, close], |r| r.get::<_, String>(0))?
+        .filter_map(|r| r.ok())
+        .collect();
+    Ok(ids)
+}
+
 /// The newest audit record of a session whose kind is one of `kinds`, with its unix time. For
 /// state that is a pair of events (granted, ended): the later one says where it stands.
 pub fn latest_event_of(

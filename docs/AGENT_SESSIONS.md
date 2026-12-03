@@ -1194,7 +1194,7 @@ still write anywhere you can. A prod deploy, a delete, spending and printing a s
 policy and your own ask. A change a helper makes to a login it can see (`az account set`) is a change to
 yours.
 
-Not yet built: the sessions list badge, the revoke button and the supervisor stop at expiry.
+**Seeing it and taking it back.** While an approval is in force the sessions list, the detail and a chat's helper panel carry `unsandboxed: {level, since, expires_at}` and show a red badge with the time left (`UNSANDBOXED`, or `NO SANDBOX AT ALL` for the second level). The helper's inspector has a button, `POST /api/harness-sessions/{id}/revoke-unsandboxed` and `hq sessions revoke-unsandboxed <id|all>` do the same: because a sandbox cannot be applied to a running process, taking it back stops the session, which stays resumable and resumes sandboxed. The session supervisor does it for approvals that ran out or whose switch (`enabled`, `full_enabled`) was turned off, records `unsandboxed_ended` with the reason and leaves an inbox note. A stop that fails keeps the approval, so the next sweep tries again. The phone badge is Android work and is not built yet.
 
 ## Publishing a helper's work (`harness_session_publish`)
 
