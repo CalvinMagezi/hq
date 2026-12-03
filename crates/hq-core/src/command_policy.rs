@@ -20,6 +20,10 @@ use std::path::{Component, Path, PathBuf};
 pub const BUILDER: &str = "builder";
 /// The built-in policy for a session whose purpose is `review`.
 pub const REVIEWER: &str = "reviewer";
+/// The built-in policy for infrastructure work: the builder's, plus the read and plan verbs of
+/// `terraform`, `az`, `gh` and `kubectl`. Writing verbs are never listed, so each goes to the owner
+/// as a dialog; the few that must not even be asked (secret dumps, a login, an apply) are denied.
+pub const CLOUD_PLAN: &str = "cloud-plan";
 /// The name that asks for no policy: every dialog goes to the owner, as before policies.
 pub const NONE: &str = "none";
 
@@ -199,7 +203,88 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
         deny_remove: list(&["git push"]),
         ..Default::default()
     };
-    BTreeMap::from([(BUILDER.into(), builder), (REVIEWER.into(), reviewer)])
+    // Plan-only infrastructure work. Unlisted verbs escalate, so a create or an update still reaches
+    // the owner; what is denied is what a helper has no business asking for at all. The patterns
+    // name leading words only, so `kubectl get` is narrowed to the kinds that hold no secrets, and
+    // `terraform show` and `terraform output` (which print state values) are not listed.
+    let cloud_plan = PolicyConfig {
+        extends: Some(BUILDER.into()),
+        allow: list(&[
+            "terraform fmt",
+            "terraform validate",
+            "terraform init",
+            "terraform plan",
+            "terraform version",
+            "terraform providers",
+            "terraform state list",
+            "az version",
+            "az account show",
+            "az account list",
+            "az group list",
+            "az group show",
+            "az resource list",
+            "az resource show",
+            "gh pr view",
+            "gh pr diff",
+            "gh pr checks",
+            "gh pr list",
+            "gh run list",
+            "gh run view",
+            "gh issue view",
+            "gh issue list",
+            "kubectl version",
+            "kubectl get pods",
+            "kubectl get deployments",
+            "kubectl get services",
+            "kubectl get nodes",
+            "kubectl get namespaces",
+            "kubectl get events",
+            "kubectl describe pod",
+            "kubectl describe deployment",
+            "kubectl describe node",
+            "kubectl logs",
+        ]),
+        deny: list(&[
+            "terraform apply",
+            "terraform destroy",
+            "terraform import",
+            "terraform taint",
+            "terraform untaint",
+            "terraform force-unlock",
+            "terraform state rm",
+            "terraform state mv",
+            "terraform state push",
+            "terraform state replace-provider",
+            "terraform workspace delete",
+            "terraform output -raw",
+            "terraform output -json",
+            "az login",
+            "az logout",
+            "az account get-access-token",
+            "az keyvault secret show",
+            "az keyvault secret download",
+            "az keyvault key download",
+            "az storage account keys list",
+            "az ad sp create-for-rbac",
+            "az group delete",
+            "gh auth token",
+            "gh pr merge",
+            "gh workflow run",
+            "gh secret",
+            "kubectl delete",
+            "kubectl apply",
+            "kubectl get secret",
+            "kubectl get secrets",
+            "kubectl describe secret",
+            "kubectl describe secrets",
+        ]),
+        ..Default::default()
+    };
+    BTreeMap::from([
+        (BUILDER.into(), builder),
+        (REVIEWER.into(), reviewer),
+        (CLOUD_PLAN.into(), cloud_plan),
+    ])
 }
 
 /// Resolves policy `name` against the built-ins and the owner's `configured` ones (which
@@ -1037,6 +1122,56 @@ mod tests {
     }
 
     #[test]
+    fn cloud_plan_reads_and_plans_but_never_applies_or_dumps_a_secret() {
+        let p = policy(CLOUD_PLAN);
+        for ok in [
+            "terraform fmt -check",
+            "terraform init -backend=false",
+            "terraform plan -lock=false -out=tf.plan",
+            "terraform validate && terraform plan",
+            "az account show",
+            "az group list --query '[].name'",
+            "gh pr view 12",
+            "gh pr checks 12",
+            "kubectl get pods -n app",
+            "cargo test",
+        ] {
+            assert_eq!(decide(&p, ok), "allow", "{ok}");
+        }
+        for (cmd, rule) in [
+            ("terraform apply -auto-approve", "terraform apply"),
+            ("terraform plan && terraform apply", "terraform apply"),
+            ("terraform state rm azurerm_x.y", "terraform state rm"),
+            ("terraform output -raw password", "terraform output -raw"),
+            (
+                "az keyvault secret show --name db",
+                "az keyvault secret show",
+            ),
+            ("az account get-access-token", "az account get-access-token"),
+            ("az login", "az login"),
+            ("gh pr merge 3", "gh pr merge"),
+            ("gh auth token", "gh auth token"),
+            ("kubectl get secrets -n app", "kubectl get secrets"),
+            ("kubectl delete pod x", "kubectl delete"),
+            ("git push", "git push"),
+        ] {
+            assert_eq!(p.decide(cmd), Decision::Deny { rule: rule.into() }, "{cmd}");
+        }
+        // A writing verb that is not listed goes to the owner, as does a script that applies.
+        for unknown in [
+            "az group create --name x --location westeurope",
+            "az deployment group create -g x",
+            "gh api -X POST repos/o/r/issues",
+            "terraform show",
+            "terraform output",
+            "kubectl get -o yaml secret x",
+            "./Scripts/auto-import.sh",
+        ] {
+            assert_eq!(decide(&p, unknown), "escalate", "{unknown}");
+        }
+    }
+
+    #[test]
     fn a_line_that_starts_with_a_flag_is_escalated_not_a_crash() {
         let b = policy(BUILDER);
         assert_eq!(decide(&b, "-rf /"), "escalate");
@@ -1142,7 +1277,7 @@ mod tests {
         assert!(
             resolve("nope", &configured)
                 .unwrap_err()
-                .contains("builder, loop, reviewer, strict")
+                .contains("builder, cloud-plan, loop, reviewer, strict")
         );
         assert_eq!(resolve(NONE, &configured).unwrap(), None);
         let bad = BTreeMap::from([(
