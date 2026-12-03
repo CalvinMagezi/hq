@@ -1,0 +1,7 @@
+backup:
+  enabled: true
+  dir: "/data/user/0/example.app/files/backups"
+  key_file: "/data/user/0/example.app/files/hqhome/backup.key"
+  every_hours: 24
+  keep: 2
+  include_config: false

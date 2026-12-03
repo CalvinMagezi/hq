@@ -21,7 +21,7 @@ pub mod status;
 
 pub use archive::{
     BackupOptions, BackupReport, DB_RELATIVE, Entry, MANIFEST_FORMAT, Manifest, RestoreOptions,
-    RestoreReport, create, restore, verify, verify_limited,
+    RestoreReport, create, free_bytes, restore, verify, verify_limited,
 };
 pub use error::{BackupError, Result};
 pub use key::{Argon2Cost, Secret, read_private_file};

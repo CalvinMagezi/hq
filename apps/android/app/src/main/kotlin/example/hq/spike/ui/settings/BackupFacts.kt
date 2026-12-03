@@ -2,6 +2,7 @@ package example.hq.spike.ui.settings
 
 import example.hq.spike.R
 import example.hq.spike.data.HqClient
+import example.hq.spike.safe.MirrorOutcome
 import example.hq.spike.ui.shell.Words
 import java.time.Duration
 import java.time.Instant
@@ -40,6 +41,8 @@ data class BackupFacts(
     val saveCopyOn: Boolean = true,
     /** The person pressed "Got it" on the not-set-up card with Save a copy off. */
     val gotItDismissed: Boolean = false,
+    /** The folder daily copies go to, and whether the last try worked. */
+    val mirror: MirrorFacts = MirrorFacts(),
 )
 
 enum class BackupState { Server, CouldNotCheck, Off, Failed, Waiting, Overdue, Recent }
@@ -47,7 +50,7 @@ enum class BackupState { Server, CouldNotCheck, Off, Failed, Waiting, Overdue, R
 object BackupWords {
     enum class Tone { Good, Warn }
 
-    enum class Action { SaveCopy, OpenBackground, GotIt, CopyDetails }
+    enum class Action { SaveCopy, OpenBackground, GotIt, CopyDetails, TurnOn, ChooseFolder, ChangeFolder }
 
     /** [sentences] make up the body; the Home slot shows the first two. [small] and [lock] are the quiet lines under it. */
     data class Card(
@@ -56,6 +59,8 @@ object BackupWords {
         val sentences: List<String>,
         val small: String? = null,
         val said: String? = null,
+        /** Where copies go and how the last one fared; shown only while backups are on. */
+        val folder: String? = null,
         val lock: String? = null,
         val actions: List<Action> = emptyList(),
     ) {
@@ -147,7 +152,32 @@ object BackupWords {
         return Slot(w.s(R.string.bk_slot_title), card(w, f, now).sentences.take(SLOT_SENTENCES).joinToString(" "))
     }
 
-    fun card(w: Words, f: BackupFacts, now: Instant): Card {
+    fun card(w: Words, f: BackupFacts, now: Instant): Card = withFolder(w, f, now, baseCard(w, f, now))
+
+    /** The card's folder line and its buttons: Turn on backups when they are off, and Choose a folder when the copies have nowhere good to go. */
+    private fun withFolder(w: Words, f: BackupFacts, now: Instant, c: Card): Card {
+        when (state(f, now)) {
+            BackupState.Server, BackupState.CouldNotCheck -> return c
+            BackupState.Off -> return c.copy(actions = c.actions + Action.TurnOn)
+            else -> Unit
+        }
+        val m = f.mirror
+        val name = m.folder.orEmpty()
+        val line = when {
+            m.folder == null -> w.s(R.string.bk_folder_none)
+            m.problem == MirrorOutcome.PlaceGone -> w.s(R.string.bk_folder_gone, name)
+            m.problem == MirrorOutcome.PlaceFull -> w.s(R.string.bk_folder_full, name)
+            m.problem != null -> w.s(R.string.bk_folder_not_whole, name)
+            m.onPhone -> w.s(R.string.bk_folder_on_phone, name)
+            f.copyOffPhoneMs == null -> w.s(R.string.bk_folder_ok_none, name)
+            else -> w.s(R.string.bk_folder_ok, name, age(w, f.copyOffPhoneMs, now))
+        }
+        val needsOne = m.folder == null || m.problem != null || m.onPhone
+        val actions = if (needsOne) listOf(Action.ChooseFolder) + c.actions else c.actions + Action.ChangeFolder
+        return c.copy(folder = line, actions = actions)
+    }
+
+    private fun baseCard(w: Words, f: BackupFacts, now: Instant): Card {
         val c = f.config
         val state = state(f, now)
         val tone = if (warns(f, now)) Tone.Warn else Tone.Good
@@ -188,6 +218,8 @@ object BackupWords {
             "newest_hours=${f.newestMs?.let { Duration.between(Instant.ofEpochMilli(it), now).toHours() }}",
             "status_ok=${f.status?.ok}",
             "paused=${f.paused}",
+            "has_folder=${f.mirror.folder != null}",
+            "folder_problem=${f.mirror.problem}",
         ).joinToString("\n")
     }
 

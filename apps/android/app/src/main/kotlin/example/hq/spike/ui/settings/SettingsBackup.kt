@@ -136,6 +136,8 @@ internal fun BackupCard(ui: SettingsUi, actions: SettingsActions) {
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/zip")) { uri -> if (uri != null) actions.onSaveCopy(uri) }
     val save = { picker.launch(example.hq.spike.safe.NotesCopy.fileName(java.time.LocalDateTime.now())) }
     var details by remember { mutableStateOf<String?>(null) }
+    var turningOn by remember { mutableStateOf(false) }
+    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) actions.onChooseFolder(uri) }
     val shape = RoundedCornerShape(12.dp)
     fun time(ms: Long) = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(ms))
     when (val c = ui.copy) {
@@ -171,6 +173,7 @@ internal fun BackupCard(ui: SettingsUi, actions: SettingsActions) {
                 Text(card.body, style = HqType.BodySm, color = Mts.Ink)
                 card.said?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
                 card.small?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
+                card.folder?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
                 card.lock?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
                 card.actions.forEach { a ->
                     when (a) {
@@ -178,10 +181,14 @@ internal fun BackupCard(ui: SettingsUi, actions: SettingsActions) {
                         BackupWords.Action.OpenBackground -> CardButton(w.s(R.string.bk_open_background), false) { actions.onPage(SettingsPage.Background) }
                         BackupWords.Action.GotIt -> CardButton(w.s(R.string.bk_got_it), false, actions.onGotIt)
                         BackupWords.Action.CopyDetails -> CardButton(w.s(R.string.bk_copy_details), false) { details = BackupWords.details(ui.backup, Instant.now()) }
+                        BackupWords.Action.TurnOn -> CardButton(w.s(R.string.bk_turn_on), true) { turningOn = true }
+                        BackupWords.Action.ChooseFolder -> CardButton(w.s(R.string.bk_folder_choose), true) { folderPicker.launch(null) }
+                        BackupWords.Action.ChangeFolder -> CardButton(w.s(R.string.bk_folder_change), false) { folderPicker.launch(null) }
                     }
                 }
             }
         }
     }
     details?.let { CopyDetailsSheet(it) { details = null } }
+    if (turningOn) TurnOnBackupSheet(onClose = { turningOn = false }, onTurnedOn = { turningOn = false; actions.onBackupChanged() })
 }

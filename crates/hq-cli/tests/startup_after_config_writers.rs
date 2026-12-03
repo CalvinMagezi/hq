@@ -127,7 +127,9 @@ fn picked_backend(name: &str) -> BackendEntry {
     }
 }
 
-const PHONE_FIXTURES: [&str; 3] = [
+const PHONE_FIXTURES: [&str; 5] = [
+    "phone-backup-on.yaml",
+    "phone-first-run-other-then-backup.yaml",
     "phone-first-run-other.yaml",
     "phone-first-run-other-no-model.yaml",
     "phone-first-run-other-after-settings.yaml",
@@ -177,7 +179,10 @@ type Seed = fn(&Home);
 fn the_model_picker_leaves_a_config_hq_starts_on_after_every_pick() {
     // The picker edits the file as text, so it meets two shapes: one the web setup wrote
     // (serde_yaml style) and the phone's first run wrote (hand-made block style).
-    let seeds: [(&str, Seed); 3] = [
+    let seeds: [(&str, Seed); 4] = [
+        ("phone backups on after the first run", |home: &Home| {
+            home.put(&fixture("phone-first-run-other-then-backup.yaml"))
+        }),
         ("web setup", web_setup_with_backends),
         ("phone first run", |home: &Home| {
             home.put(&fixture("phone-first-run-other.yaml"))

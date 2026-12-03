@@ -233,6 +233,9 @@ class SettingsActions(
     val onSaveCopyCancel: () -> Unit = {},
     val onSaveCopyClear: () -> Unit = {},
     val onGotIt: () -> Unit = {},
+    /** The folder the owner picked for daily copies, and backups having just been turned on. */
+    val onChooseFolder: (android.net.Uri) -> Unit = {},
+    val onBackupChanged: () -> Unit = {},
     val onUpdatePageOpened: () -> Unit = {},
     val onUpdateNotNow: () -> Unit = {},
     val onAskAnyNetwork: (Boolean) -> Unit = {},
@@ -313,6 +316,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onSaveCopyCancel = BackupCopy::cancel,
         onSaveCopyClear = BackupCopy::clear,
         onGotIt = { java.io.File(ctx().filesDir, GOT_IT).writeText("1"); _state.update { it.withFacts() } },
+        onChooseFolder = { uri ->
+            viewModelScope.launch(Dispatchers.IO) {
+                val kept = BackupMirror.choose(ctx(), uri)
+                if (kept) BackupMirror.run(ctx())
+                _state.update { it.copy(line = if (kept) it.line else ctx().getString(R.string.bk_folder_failed)).withFacts() }
+            }
+        },
+        onBackupChanged = { _state.update { it.withFacts() } },
         onUpdatePageOpened = { viewModelScope.launch(Dispatchers.IO) { Updater.pageOpened(ctx()); _state.update { it.withDownloadFacts() } } },
         onUpdateNotNow = { viewModelScope.launch(Dispatchers.IO) { Updater.notNow(ctx()) } },
         onAskAnyNetwork = { on -> example.hq.spike.download.Downloads.setAskAnyNetwork(ctx(), on); _state.update { it.copy(askAnyNetwork = on) } },
@@ -386,6 +397,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     /** Opens Settings on its home page. What is on it comes from [refreshNow], which the page runs while it is showing. */
     private fun open() {
         _state.update { it.copy(open = true, stack = emptyList(), section = null, searchQuery = "", line = null, askMode = null, askRestart = false, phone = if (frozen) it.phone else phoneRows(), mode = if (frozen) it.mode else modeOf(), now = Instant.now()).withFacts().withDownloadFacts() }
+        // A phone whose hub was stopped for a while catches up with the folder copy when Settings opens.
+        if (!frozen) viewModelScope.launch(Dispatchers.IO) { if (BackupMirror.run(ctx()) != null) _state.update { it.withFacts() } }
     }
 
     private fun openPage(page: SettingsPage, section: String?) {
@@ -619,7 +632,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             config, status, newest?.lastModified(), newest?.name, readable, !inside && enabled, firstSeen, offPhone,
             server = onServer, serverName = if (onServer) ServerHq.address(ctx())?.substringAfter("://")?.substringBefore('/') else null,
             serverReport = serverBackup.takeIf { onServer }, paused = mode != "active", saveCopyOn = Updater.saveCopyAllowed(ctx()),
-            gotItDismissed = java.io.File(files, GOT_IT).exists(),
+            gotItDismissed = java.io.File(files, GOT_IT).exists(), mirror = BackupMirror.facts(files),
         )
     }
 
