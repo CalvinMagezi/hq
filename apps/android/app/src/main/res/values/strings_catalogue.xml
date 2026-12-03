@@ -3028,6 +3028,10 @@
     <string name="chat_bar_reconnecting">Reconnecting. Your draft is kept. It can be sent once HQ is back.</string>
     <string name="chat_bar_offline">You\'re offline. Messages wait here and send when you\'re back online.</string>
     <string name="chat_bar_ai_down">The AI service isn\'t answering. HQ is fine. Try again soon.</string>
+    <string name="chat_bar_ai_key">The AI service turned down your key. HQ is fine. Check the key.</string>
+    <string name="chat_bar_ai_credit">The AI service says the account is out of credit or over its limit. HQ is fine. Top it up, then try again.</string>
+    <string name="chat_bar_ai_limited">The AI service is limiting requests right now. HQ is fine. This usually clears within a few minutes.</string>
+    <string name="chat_bar_ai_model">The AI service doesn\'t have the chosen model. HQ is fine. Pick another model.</string>
     <string name="chat_bar_server">Your server HQ can\'t be reached. Your draft is kept.</string>
     <string name="chat_bar_signed_out">This phone is signed out of your server HQ. Your draft is kept.</string>
     <string name="chat_bar_ai_action">AI service and keys</string>
