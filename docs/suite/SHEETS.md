@@ -145,6 +145,10 @@ Smaller refusals inside functions that exist:
 - A date given as text other than `2024-03-15` (`15/03/2024`, `March 5`), and `VALUE` of a text with a currency sign, a time, odd thousands commas or another date style: Excel's reading depends on the locale.
 - `TEXT` with a time (`hh:mm`), colours (`[Red]`), currency tags (`[$USD]`), fractions, scientific, a scaling comma (`0,`), fill characters, an unquoted letter, or a small negative that shows as zero (`-0.001` as `0.00`, which Excel shows with a sign).
 
+## Importing a workbook
+
+`hq suite import-workbook file.xlsx` (`hq-suite-adapter::import`) reads an `.xlsx` through the capped formula reader (`hq-convert` `ingest/sheet_formulas.rs`, so macros, external links and oversized files are refused first) and writes one sheet note with a `sheet` block per visible tab. A formula the engine can calculate stays; one it cannot (an unknown function, syntax it cannot read, a shared formula, a formula in the header row) becomes the saved value; a kept formula whose answer differs from the saved one is listed by address. Dates become serial numbers in a `date` column, which the grid shows as ISO dates. See `docs/finance/MIGRATING_FROM_GOOGLE_SHEETS.md`.
+
 ## Functions a ledger workbook needs
 
 Added when a personal-finance workbook from Google Sheets was read for what it uses (formula shapes only, no figures).
