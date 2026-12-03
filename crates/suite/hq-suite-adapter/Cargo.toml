@@ -18,7 +18,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 hq-vault = { workspace = true }
 hq-suite-store = { workspace = true }
 hq-suite-shrink = { workspace = true }
-calamine = { version = "0.38", features = ["chrono"] }
+calamine = { version = "0.39", features = ["chrono"] }
 hq-suite-calc = { workspace = true }
 hq-suite-docs = { workspace = true }
 hq-suite-exchange = { workspace = true }

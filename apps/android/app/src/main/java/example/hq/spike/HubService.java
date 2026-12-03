@@ -285,6 +285,7 @@ public class HubService extends Service {
             new Thread(() -> example.hq.spike.voice.VoiceHandoff.restore(getApplicationContext()), "voice-handoff").start();
             new Thread(() -> Updater.INSTANCE.watch(getApplicationContext(), () -> gen == generation.get()), "update-check").start();
             new Thread(() -> example.hq.spike.measure.TrafficWatch.watch(getApplicationContext(), () -> gen == generation.get()), "data-count").start();
+            new Thread(() -> example.hq.spike.ui.settings.BackupMirror.INSTANCE.watch(getApplicationContext(), () -> gen == generation.get()), "backup-copy").start();
         }
         registerLockReceiver();
         // Does nothing until the owner has turned paired devices on (the pairing screen).

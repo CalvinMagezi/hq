@@ -1,0 +1,16 @@
+# AI service added by the first-run setup
+backends:
+  primary: custom
+  backends:
+    - name: custom
+      kind: openai-compatible
+      endpoint: "https://example.com/v1"
+      model: "my-model"
+      credential_env: CUSTOM_API_KEY
+backup:
+  enabled: true
+  dir: "/data/user/0/example.app/files/backups"
+  key_file: "/data/user/0/example.app/files/hqhome/backup.key"
+  every_hours: 24
+  keep: 2
+  include_config: false
