@@ -143,6 +143,7 @@
 .su-dash{display:flex;flex-direction:column;gap:16px;min-width:0}
 .su-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;align-items:end}
 .su-filter-note{grid-column:1 / -1;margin:0}
+.su-approx{font-style:italic}
 /* The tiles and plots in the order the note has them. Two columns on a phone, four from a medium pane, six from a wide one;
    a block takes one (small), two (wide) or all (full). Container queries on the app, as the slides do, not the window. */
 .su-board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;min-width:0}

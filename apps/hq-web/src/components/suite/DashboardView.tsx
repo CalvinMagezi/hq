@@ -5,6 +5,7 @@ import type { HqmdNote, TypedBlock } from '~/lib/hqmd'
 import { formatValue, parseRange, tileValue, type Sheet } from '~/lib/sheetCalc'
 import { filterColumns, plotData, tileNumbers, type ViewFilter } from '~/lib/dashQuery'
 import { SIZES, moveBlock, setSize, sizeOf, type Size } from '~/lib/dashLayout'
+import { plotIsThis, tileIsThis, useServed, type ServedPlot, type ServedTile, type ShapeAsk } from '~/lib/dashServer'
 import { PlotChart, Sparkline } from './PlotView'
 import { usePointerDrag } from '../tasks/usePointerDrag'
 import type { Editor } from './Editor'
@@ -46,6 +47,12 @@ export function DashboardView({ note, sheets, editor, tools }: { note: HqmdNote;
   const filters: ViewFilter[] = Object.entries(chosen)
     .filter(([, v]) => v !== '')
     .map(([column, value]) => ({ column, value }))
+  // HQ is asked for every figure (one engine for the page, the chat and the exported file). It is asked only while its
+  // copy of the note is what is on screen; otherwise the browser's own, approximate reading stands in.
+  const rev = editor?.hash() ?? ''
+  const askable = !!editor?.path && !editor.waiting && !editor.saving
+  const ask = (b: TypedBlock, n: number): ShapeAsk | null =>
+    askable && editor?.path ? { path: editor.path, kind: b.type === 'tile' ? 'tile' : 'plot', index: items.slice(0, n).filter((x) => x.type === b.type).length, filters } : null
   const canArrange = !!editor?.on && items.length > 0
   const arranging = arrange && canArrange
 
@@ -152,7 +159,7 @@ export function DashboardView({ note, sheets, editor, tools }: { note: HqmdNote;
               }}
               className={`su-slot su-size-${size}${state}`}
             >
-              {b.type === 'tile' ? <Tile block={b} sheets={sheets} filters={filters} /> : <Plot block={b} sheets={sheets} filters={filters} />}
+              {b.type === 'tile' ? <Tile block={b} sheets={sheets} filters={filters} ask={ask(b, n)} rev={rev} /> : <Plot block={b} sheets={sheets} filters={filters} ask={ask(b, n)} rev={rev} />}
               {arranging && (
                 <div className="su-slot-bar" role="group" aria-label={t('suite_layout_for', { label })}>
                   <button type="button" ref={keep(`${n}:up`)} className="a-ib sm" disabled={n === 0} aria-label={t('suite_layout_earlier', { label })} onClick={() => move(n, n - 1, 'up')}>
@@ -196,25 +203,44 @@ export function DashboardView({ note, sheets, editor, tools }: { note: HqmdNote;
   )
 }
 
-function Tile({ block, sheets, filters }: { block: TypedBlock; sheets: Sheet[]; filters: ViewFilter[] }) {
+const fingerprint = (block: TypedBlock, rev: string) => `${rev}|${JSON.stringify(block.attrs)}`
+
+function Approximate() {
+  return (
+    <span className="a-cap a-muted su-approx" title={t('suite_dash_approximate_why')}>
+      {t('suite_dash_approximate')}
+    </span>
+  )
+}
+
+function Tile({ block, sheets, filters, ask, rev }: { block: TypedBlock; sheets: Sheet[]; filters: ViewFilter[]; ask: ShapeAsk | null; rev: string }) {
   const from = block.attrs.from ?? ''
+  const served = useServed<ServedTile>(ask, fingerprint(block, rev))
+  const theirs = served.state === 'ok' && tileIsThis(served.data, block.attrs) ? served.data : null
   const reading = tileNumbers(sheets, from, block.attrs.where, filters)
-  const value = reading.ok ? tileValue(block.attrs.fn ?? '', reading.numbers) : null
+  const mine = reading.ok ? tileValue(block.attrs.fn ?? '', reading.numbers) : null
   const label = block.attrs.label ?? block.attrs.fn ?? ''
   const type = block.attrs.format ?? 'num'
-  // A tile that cannot be worked out says why, in words, and never shows a zero.
-  const why = reading.ok ? (value === null ? 'fn' : null) : reading.why
+  // HQ's figure when it has one; the browser's, marked approximate, only when HQ could not be asked. A tile that cannot be
+  // worked out says why, in words, and never shows a zero.
+  const asking = served.state === 'loading'
+  const approximate = !theirs && !asking && served.state !== 'refused'
+  const text = theirs ? theirs.text : approximate && mine !== null ? formatValue(mine, type) : null
+  const why = served.state === 'refused' ? served.message : approximate ? (reading.ok ? (mine === null ? t(WHY.fn) : null) : t(WHY[reading.why])) : null
   // Only when the tile asks (`trend=yes`): a single column of three or more numbers has a direction, so
   // draw it and say how the last step went. A total or an average has no "row before", so it never shows one unasked.
+  // It is read in the browser, so it is drawn only when the browser read every cell HQ did.
   const range = parseRange(from)
-  const trend = block.attrs.trend === 'yes' && reading.ok && !block.attrs.where && range && range.c1 === range.c2 && reading.numbers.length >= 3 ? reading.numbers : null
+  const whole = !theirs || (reading.ok && reading.numbers.length === theirs.cells)
+  const trend = block.attrs.trend === 'yes' && whole && text !== null && reading.ok && !block.attrs.where && range && range.c1 === range.c2 && reading.numbers.length >= 3 ? reading.numbers : null
   const delta = trend ? trend[trend.length - 1] - trend[trend.length - 2] : null
   const sign = delta === null || delta === 0 ? '■' : Math.sign(delta) === 1 ? '▲' : '▼'
   return (
-    <div className="su-tile" role="group" aria-label={value === null ? label : t('suite_tile_label', { label, value: formatValue(value, type) })}>
+    <div className="su-tile" role="group" aria-label={text === null ? label : t('suite_tile_label', { label, value: text })} aria-busy={asking}>
       <span className="a-cap a-muted">{label}</span>
-      {value !== null ? <b className="su-big">{formatValue(value, type)}</b> : <span className="a-body-sm a-muted">{t(WHY[why ?? 'fn'])}</span>}
-      {value !== null && trend && delta !== null && (
+      {text !== null ? <b className="su-big">{text}</b> : <span className="a-body-sm a-muted">{asking ? t('suite_dash_working') : why}</span>}
+      {text !== null && approximate && <Approximate />}
+      {text !== null && trend && delta !== null && (
         <span className="su-delta a-cap">
           <span aria-hidden="true">{sign}</span> {delta > 0 ? '+' : ''}
           {formatValue(delta, type)} <span className="a-muted">{t('suite_tile_delta')}</span>
@@ -225,15 +251,29 @@ function Tile({ block, sheets, filters }: { block: TypedBlock; sheets: Sheet[]; 
   )
 }
 
-function Plot({ block, sheets, filters }: { block: TypedBlock; sheets: Sheet[]; filters: ViewFilter[] }) {
+function Plot({ block, sheets, filters, ask, rev }: { block: TypedBlock; sheets: Sheet[]; filters: ViewFilter[]; ask: ShapeAsk | null; rev: string }) {
   const kind = block.attrs.type ?? 'bar'
   const title = block.attrs.title ?? ''
   const a = block.attrs
-  const data = plotData(sheets, { from: a.from ?? '', x: a.x ?? '', y: a.y ?? '', where: a.where, group: kind === 'pie' || kind === 'donut' ? undefined : a.group, kind }, filters)
+  const served = useServed<ServedPlot>(ask, fingerprint(block, rev))
+  const theirs = served.state === 'ok' && plotIsThis(served.data, a) ? served.data : null
+  const asking = served.state === 'loading'
+  const approximate = !theirs && !asking && served.state !== 'refused'
+  const mine = approximate ? plotData(sheets, { from: a.from ?? '', x: a.x ?? '', y: a.y ?? '', where: a.where, group: kind === 'pie' || kind === 'donut' ? undefined : a.group, kind }, filters) : null
+  const note = served.state === 'refused' ? served.message : asking ? t('suite_dash_working') : mine && !mine.ok ? t(WHY[mine.why]) : null
   return (
-    <figure className="su-plot">
+    <figure className="su-plot" aria-busy={asking}>
       {title && <figcaption className="a-body-b">{title}</figcaption>}
-      {data.ok ? <PlotChart kind={kind} title={title} labels={data.labels} series={data.series} format={a.format ?? 'num'} /> : <p className="a-body-sm a-muted">{t(WHY[data.why])}</p>}
+      {theirs ? (
+        <PlotChart kind={kind} title={title} labels={theirs.labels} series={theirs.series} format={a.format ?? 'num'} />
+      ) : mine?.ok ? (
+        <>
+          <PlotChart kind={kind} title={title} labels={mine.labels} series={mine.series} format={a.format ?? 'num'} />
+          <Approximate />
+        </>
+      ) : (
+        <p className="a-body-sm a-muted">{note}</p>
+      )}
     </figure>
   )
 }

@@ -8,6 +8,8 @@ export interface Editor {
   hash: () => string | undefined
   /** An edit is waiting for HQ to be reachable: calls that go to HQ directly are held back. */
   waiting: boolean
+  /** An edit is being saved: HQ's copy of the note is about to change. */
+  saving?: boolean
   /** Load the note again (after HQ changed it). */
   reload: () => void
 }

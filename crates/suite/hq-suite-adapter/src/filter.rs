@@ -93,6 +93,21 @@ pub fn parse_where(text: &str) -> Result<Vec<Condition>> {
 }
 
 impl Condition {
+    /// "Column shows this value": what a dropdown on a dashboard asks for. A value that reads as a
+    /// number is compared as one, as in a `where`; anything else is compared as text without regard
+    /// to case.
+    pub fn shows(column: &str, value: &str) -> Condition {
+        let rhs = match value.trim().parse::<f64>() {
+            Ok(n) if n.is_finite() => Rhs::Num(n),
+            _ => Rhs::Text(value.to_string()),
+        };
+        Condition {
+            column: column.trim().to_lowercase(),
+            op: Op::Eq,
+            rhs,
+        }
+    }
+
     /// Whether a cell passes. A comparison only holds between values of the same kind; `!=` also
     /// holds between different kinds, as in a spreadsheet.
     pub fn passes(&self, cell: &Value) -> bool {
@@ -145,6 +160,20 @@ mod tests {
         assert!(c[2].passes(&t("seven")), "a different kind is not equal");
         assert!(!c[2].passes(&n(7.0)));
         assert!(!c[0].passes(&Value::Empty));
+    }
+
+    #[test]
+    fn a_dropdown_choice_compares_as_a_number_when_it_reads_as_one() {
+        let word = Condition::shows(" Item ", "Sugar");
+        assert_eq!(word.column, "item");
+        assert!(word.passes(&t("sugar")) && !word.passes(&t("salt")) && !word.passes(&n(1.0)));
+        let num = Condition::shows("year", "2024");
+        assert!(num.passes(&n(2024.0)) && !num.passes(&t("2024")));
+        let not_a_number = Condition::shows("code", "NaN");
+        assert!(
+            not_a_number.passes(&t("nan")),
+            "NaN is a word here, not a number"
+        );
     }
 
     #[test]

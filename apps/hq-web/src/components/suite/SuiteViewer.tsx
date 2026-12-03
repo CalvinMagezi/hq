@@ -29,7 +29,7 @@ interface ViewerProps {
 export function SuiteViewer({ text: source, path, hash, onSaved }: ViewerProps) {
   const saving = useSuiteEdit({ path, content: source, hash, onSaved })
   const text = saving.text
-  const editor: Editor = { on: saving.canEdit, apply: saving.apply, path, hash: saving.baseHash, waiting: saving.state === 'queued', reload: () => onSaved?.() }
+  const editor: Editor = { on: saving.canEdit, apply: saving.apply, path, hash: saving.baseHash, waiting: saving.state === 'queued', saving: saving.state === 'saving', reload: () => onSaved?.() }
   const note = useMemo(() => readHqmd(text), [text])
   const sheets = useMemo(() => sheetsOf(note), [note])
   // Where the person is in the note, so a comment starts on the card or sheet they are looking at.
