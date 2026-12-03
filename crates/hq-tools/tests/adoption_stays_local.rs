@@ -27,6 +27,18 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../src/capabilities/offers.rs"),
     ),
     (
+        "hq-tools/src/capabilities/now.rs",
+        include_str!("../src/capabilities/now.rs"),
+    ),
+    (
+        "hq-db/src/now_suggestions.rs",
+        include_str!("../../hq-db/src/now_suggestions.rs"),
+    ),
+    (
+        "hq-web/src/now_api.rs",
+        include_str!("../../hq-web/src/now_api.rs"),
+    ),
+    (
         "hq-tools/src/capabilities/next_step.rs",
         include_str!("../src/capabilities/next_step.rs"),
     ),

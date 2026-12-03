@@ -618,6 +618,9 @@ pub fn for_turn(conn: &Connection, input: &TurnInput) -> Result<Option<TurnOffer
 
 /// How a report names a kind of offer: its capability in the catalog's words.
 pub fn offer_says(kind: &str) -> String {
+    if let Some(words) = super::now::kind_says(kind) {
+        return words.to_string();
+    }
     Some(kind)
         .filter(|k| super::catalog().iter().any(|c| c.id == *k))
         .or_else(|| Detector::parse(kind).map(Detector::capability))

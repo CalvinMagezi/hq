@@ -1,0 +1,515 @@
+//! "Now": what HQ could say to the owner while the chat is idle, built from what is actually
+//! pending: tasks due or overdue, things waiting on the owner, and what an older chat left open.
+//! Pure and on the device: no model, no network. It is a ranker over a snapshot
+//! ([`Signals`]) and what the person did with earlier suggestions
+//! ([`hq_db::now_suggestions::Blocked`]), so every rule here is a plain test.
+//!
+//! Quiet is the default. At most [`MAX`] suggestions, none when nothing is pending, none at
+//! night, and anything the person tapped, dismissed or ignored stays away for a while
+//! (`hq_db::now_suggestions`). A suggestion never changes anything by itself: a tap sends the
+//! request in `prompt` as the owner's own message, and everything that follows is the normal chat.
+//!
+//! Adoption data (`docs/security/ADOPTION_DATA.md`): the rows behind the feedback hold keys and
+//! kinds only, and none of this reaches a model except the request the owner chooses to send.
+
+use std::collections::HashSet;
+
+use chrono::NaiveDate;
+use hq_db::now_suggestions::Blocked;
+use serde::Serialize;
+
+/// Most suggestions at once.
+pub const MAX: usize = 2;
+/// First and last local hour (the last exclusive) in which anything is suggested.
+const AWAKE: std::ops::Range<u32> = 6..22;
+/// From this hour, what is due tomorrow comes up too, so the evening is for getting ready.
+const EVENING_HOUR: u32 = 17;
+/// A matter younger than this is probably still being handled in the chat it came from.
+const MATTER_MIN_AGE_DAYS: i64 = 1;
+/// A matter older than this is more likely stale than open.
+const MATTER_MAX_AGE_DAYS: i64 = 30;
+/// A pill is read at a glance.
+pub const LABEL_MAX: usize = 40;
+
+pub const KIND_DUE: &str = "now_due";
+pub const KIND_WAITING: &str = "now_waiting";
+pub const KIND_MATTER: &str = "now_matter";
+/// Every kind a suggestion can have, for the routes that take one.
+pub const KINDS: [&str; 3] = [KIND_DUE, KIND_WAITING, KIND_MATTER];
+
+/// How a report or Settings names a kind of suggestion, in the person's words.
+pub fn kind_says(kind: &str) -> Option<&'static str> {
+    match kind {
+        KIND_DUE => Some("Tell you what is due or overdue"),
+        KIND_WAITING => Some("Tell you what waits on you"),
+        KIND_MATTER => Some("Bring back what an older chat left open"),
+        _ => None,
+    }
+}
+
+/// A task due soon, as the ranker sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Due {
+    pub id: String,
+    pub title: String,
+    pub due: NaiveDate,
+}
+
+/// A task waiting on the owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub id: String,
+    pub title: String,
+}
+
+/// Something the owner asked for in an older chat that was neither done nor dropped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Matter {
+    pub text: String,
+    /// The `m:` ref of the message that asked, which keeps the suggestion's identity stable.
+    pub message_ref: Option<String>,
+    /// The day the summary that listed it ends, `YYYY-MM-DD`.
+    pub as_of: String,
+}
+
+/// What is going on right now, in the owner's own clock.
+#[derive(Debug, Clone)]
+pub struct Signals {
+    pub hour: u32,
+    pub today: NaiveDate,
+    pub due: Vec<Due>,
+    pub waiting: Vec<Waiting>,
+    pub matters: Vec<Matter>,
+}
+
+/// One suggestion, as the apps draw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Suggestion {
+    /// Identity for feedback: the same thing keeps the same key from day to day.
+    pub key: String,
+    pub kind: &'static str,
+    /// What the pill says, at most [`LABEL_MAX`] characters.
+    pub label: String,
+    /// The request a tap sends, in the owner's voice.
+    pub prompt: String,
+    /// Why it is here, in a few words, for a long press.
+    pub why: String,
+}
+
+/// `text` cut to `max` characters at a word end where one is near, with an ellipsis.
+pub fn cap(text: &str, max: usize) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= max {
+        return text;
+    }
+    let room: String = text.chars().take(max - 1).collect();
+    let cut = room
+        .rfind(' ')
+        .filter(|at| *at >= max / 2)
+        .map_or(room.as_str(), |at| &room[..at]);
+    format!("{}…", cut.trim_end_matches([' ', ',', '.', ';', ':', '-']))
+}
+
+fn words(s: &str) -> HashSet<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.chars().count() > 2)
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether two lines are about the same thing: at least half of the shorter one's words are in
+/// the other, with at least two words to go on.
+fn same_thing(a: &str, b: &str) -> bool {
+    let (wa, wb) = (words(a), words(b));
+    let (small, large) = if wa.len() <= wb.len() {
+        (&wa, &wb)
+    } else {
+        (&wb, &wa)
+    };
+    small.len() >= 2 && small.intersection(large).count() * 2 >= small.len()
+}
+
+fn when_words(due: NaiveDate, today: NaiveDate) -> String {
+    match (due - today).num_days() {
+        0 => "due today".to_string(),
+        1 => "due tomorrow".to_string(),
+        n if n < 0 => format!("overdue since {}", due.format("%a %-d %b")),
+        _ => format!("due {}", due.format("%a %-d %b")),
+    }
+}
+
+fn due_suggestion(s: &Signals) -> Option<Suggestion> {
+    // Tomorrow's tasks come up only in the evening; today's and overdue ones always do.
+    let cutoff = if s.hour >= EVENING_HOUR {
+        s.today.succ_opt().unwrap_or(s.today)
+    } else {
+        s.today
+    };
+    let mut open: Vec<&Due> = s.due.iter().filter(|d| d.due <= cutoff).collect();
+    open.sort_by(|a, b| a.due.cmp(&b.due).then_with(|| a.id.cmp(&b.id)));
+    let top = *open.first()?;
+    let overdue = top.due < s.today;
+    if open.len() == 1 {
+        let lead = if overdue {
+            "Overdue"
+        } else if top.due == s.today {
+            "Due today"
+        } else {
+            "Tomorrow"
+        };
+        return Some(Suggestion {
+            key: format!("due:{}", top.id),
+            kind: KIND_DUE,
+            label: cap(&format!("{lead}: {}", top.title), LABEL_MAX),
+            prompt: format!(
+                "\"{}\" is {}. Help me finish it, and tell me what is in the way.",
+                top.title,
+                when_words(top.due, s.today)
+            ),
+            why: format!("A task of yours is {}", when_words(top.due, s.today)),
+        });
+    }
+    let n = open.len();
+    let label = if overdue {
+        format!("{n} tasks due or overdue")
+    } else if s.hour >= EVENING_HOUR && open.iter().any(|d| d.due > s.today) {
+        format!("{n} tasks due by tomorrow")
+    } else {
+        format!("{n} tasks due today")
+    };
+    Some(Suggestion {
+        key: format!("due:{}", top.id),
+        kind: KIND_DUE,
+        label,
+        prompt: "What is due or overdue for me? Put them in the order I should do them and say what to start with."
+            .to_string(),
+        why: format!("{n} of your tasks are due soon"),
+    })
+}
+
+fn waiting_suggestion(s: &Signals) -> Option<Suggestion> {
+    let top = s.waiting.first()?;
+    if s.waiting.len() == 1 {
+        return Some(Suggestion {
+            key: format!("waiting:{}", top.id),
+            kind: KIND_WAITING,
+            label: cap(&format!("Waiting on you: {}", top.title), LABEL_MAX),
+            prompt: format!(
+                "\"{}\" is waiting on me. Show me what it needs from me.",
+                top.title
+            ),
+            why: "A task is waiting for your decision".to_string(),
+        });
+    }
+    let n = s.waiting.len();
+    Some(Suggestion {
+        key: format!("waiting:{}", top.id),
+        kind: KIND_WAITING,
+        label: format!("{n} things wait on you"),
+        prompt: "What is waiting on me? Go through it with me, one at a time.".to_string(),
+        why: format!("{n} tasks are waiting for your decision"),
+    })
+}
+
+fn age_days(as_of: &str, today: NaiveDate) -> Option<i64> {
+    NaiveDate::parse_from_str(as_of, "%Y-%m-%d")
+        .ok()
+        .map(|d| (today - d).num_days())
+}
+
+fn matter_suggestion(
+    s: &Signals,
+    taken: &[String],
+    allowed: &dyn Fn(&Suggestion) -> bool,
+) -> Option<Suggestion> {
+    s.matters.iter().find_map(|m| {
+        let age = age_days(&m.as_of, s.today)?;
+        if !(MATTER_MIN_AGE_DAYS..=MATTER_MAX_AGE_DAYS).contains(&age) {
+            return None;
+        }
+        // Already said by a task suggestion: do not say it twice.
+        if taken.iter().any(|t| same_thing(t, &m.text)) {
+            return None;
+        }
+        let suggestion = Suggestion {
+            key: hq_db::now_suggestions::matter_key(m.message_ref.as_deref(), &m.text),
+            kind: KIND_MATTER,
+            label: cap(&format!("Pick up: {}", m.text), LABEL_MAX),
+            prompt: format!(
+                "Let's pick this up again: {}. Where did we leave it?",
+                m.text
+            ),
+            why: format!("Left open in a chat, as of {}", m.as_of),
+        };
+        // One that was dismissed or finished gives way to the next open matter.
+        allowed(&suggestion).then_some(suggestion)
+    })
+}
+
+/// The suggestions for right now, best first, at most [`MAX`]: due tasks, then what waits on the
+/// owner, then one open matter. A person's past answers (`blocked`) and the types they hid
+/// (`muted`) are honoured; nothing is returned at night or when nothing is pending.
+pub fn rank(s: &Signals, blocked: &Blocked, muted: &HashSet<String>) -> Vec<Suggestion> {
+    if !AWAKE.contains(&s.hour) {
+        return Vec::new();
+    }
+    let allowed = |x: &Suggestion| {
+        !blocked.keys.contains(&x.key) && !blocked.kinds.contains(x.kind) && !muted.contains(x.kind)
+    };
+    let mut out: Vec<Suggestion> = Vec::new();
+    let mut taken: Vec<String> = s.due.iter().map(|d| d.title.clone()).collect();
+    taken.extend(s.waiting.iter().map(|w| w.title.clone()));
+    for found in [due_suggestion(s), waiting_suggestion(s)]
+        .into_iter()
+        .flatten()
+    {
+        if allowed(&found) {
+            out.push(found);
+        }
+    }
+    if let Some(m) = matter_suggestion(s, &taken, &allowed) {
+        out.push(m);
+    }
+    out.truncate(MAX);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(s: &str) -> NaiveDate {
+        NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    }
+
+    fn signals() -> Signals {
+        Signals {
+            hour: 9,
+            today: day("2026-12-03"),
+            due: vec![],
+            waiting: vec![],
+            matters: vec![],
+        }
+    }
+
+    fn due(id: &str, title: &str, d: &str) -> Due {
+        Due {
+            id: id.into(),
+            title: title.into(),
+            due: day(d),
+        }
+    }
+
+    fn none() -> (Blocked, HashSet<String>) {
+        (Blocked::default(), HashSet::new())
+    }
+
+    fn rank_plain(s: &Signals) -> Vec<Suggestion> {
+        let (b, m) = none();
+        rank(s, &b, &m)
+    }
+
+    #[test]
+    fn nothing_pending_says_nothing() {
+        assert!(rank_plain(&signals()).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_said_at_night() {
+        let mut s = signals();
+        s.due.push(due("t1", "Pay rent", "2026-12-03"));
+        for hour in [0, 3, 5, 22, 23] {
+            s.hour = hour;
+            assert!(rank_plain(&s).is_empty(), "hour {hour}");
+        }
+        s.hour = 6;
+        assert_eq!(rank_plain(&s).len(), 1);
+    }
+
+    #[test]
+    fn one_due_task_names_itself_and_asks_for_help_with_it() {
+        let mut s = signals();
+        s.due.push(due("t1", "Pay rent", "2026-12-03"));
+        let got = rank_plain(&s);
+        assert_eq!(got[0].label, "Due today: Pay rent");
+        assert_eq!(got[0].key, "due:t1");
+        assert!(got[0].prompt.contains("\"Pay rent\" is due today"));
+        s.due[0].due = day("2026-12-01");
+        let got = rank_plain(&s);
+        assert_eq!(got[0].label, "Overdue: Pay rent");
+        assert!(got[0].prompt.contains("overdue since Tue 1 Dec"));
+    }
+
+    #[test]
+    fn several_due_tasks_become_one_count_keyed_by_the_most_urgent() {
+        let mut s = signals();
+        s.due.push(due("t2", "Call the plumber", "2026-12-03"));
+        s.due.push(due("t1", "Pay rent", "2026-12-01"));
+        let got = rank_plain(&s);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].label, "2 tasks due or overdue");
+        assert_eq!(got[0].key, "due:t1");
+    }
+
+    #[test]
+    fn tomorrows_tasks_wait_for_the_evening() {
+        let mut s = signals();
+        s.due.push(due("t1", "Send the invoice", "2026-12-04"));
+        assert!(rank_plain(&s).is_empty());
+        s.hour = 18;
+        assert_eq!(rank_plain(&s)[0].label, "Tomorrow: Send the invoice");
+    }
+
+    #[test]
+    fn long_titles_are_cut_to_a_pill() {
+        let mut s = signals();
+        s.due.push(due(
+            "t1",
+            "Renew the business permit with the municipal council office",
+            "2026-12-03",
+        ));
+        let label = &rank_plain(&s)[0].label;
+        assert!(label.chars().count() <= LABEL_MAX, "{label}");
+        assert!(label.ends_with('…'));
+        assert!(label.starts_with("Due today: Renew the business"));
+    }
+
+    #[test]
+    fn what_waits_on_the_owner_follows_the_due_tasks_and_two_is_the_most() {
+        let mut s = signals();
+        s.due.push(due("t1", "Pay rent", "2026-12-03"));
+        s.waiting.push(Waiting {
+            id: "w1".into(),
+            title: "Approve the budget".into(),
+        });
+        s.waiting.push(Waiting {
+            id: "w2".into(),
+            title: "Review the copy".into(),
+        });
+        s.matters.push(Matter {
+            text: "call Sarah about the van".into(),
+            message_ref: Some("m:aaaa1111".into()),
+            as_of: "2026-11-20".into(),
+        });
+        let got = rank_plain(&s);
+        assert_eq!(got.len(), MAX);
+        assert_eq!(got[0].kind, KIND_DUE);
+        assert_eq!(got[1].kind, KIND_WAITING);
+        assert_eq!(got[1].label, "2 things wait on you");
+    }
+
+    #[test]
+    fn an_open_matter_comes_up_only_when_it_is_neither_fresh_nor_stale() {
+        let mut s = signals();
+        let matter = |as_of: &str| Matter {
+            text: "call Sarah about the van".into(),
+            message_ref: Some("m:aaaa1111".into()),
+            as_of: as_of.into(),
+        };
+        for (as_of, shown) in [
+            ("2026-12-03", false),
+            ("2026-12-02", true),
+            ("2026-11-03", true),
+            ("2026-11-02", false),
+            ("not a day", false),
+        ] {
+            s.matters = vec![matter(as_of)];
+            assert_eq!(rank_plain(&s).len() == 1, shown, "{as_of}");
+        }
+        s.matters = vec![matter("2026-11-20")];
+        let got = rank_plain(&s);
+        assert_eq!(got[0].label, "Pick up: call Sarah about the van");
+        assert_eq!(got[0].key, "matter:m:aaaa1111");
+    }
+
+    #[test]
+    fn a_closed_matter_gives_way_to_the_next_one() {
+        let mut s = signals();
+        s.matters = vec![
+            Matter {
+                text: "call Sarah about the van".into(),
+                message_ref: Some("m:aaaa1111".into()),
+                as_of: "2026-11-20".into(),
+            },
+            Matter {
+                text: "renew the permit".into(),
+                message_ref: Some("m:bbbb2222".into()),
+                as_of: "2026-11-18".into(),
+            },
+        ];
+        let mut blocked = Blocked::default();
+        blocked.keys.insert("matter:m:aaaa1111".into());
+        let got = rank(&s, &blocked, &HashSet::new());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].label, "Pick up: renew the permit");
+    }
+
+    #[test]
+    fn a_matter_that_a_task_already_covers_is_not_said_twice() {
+        let mut s = signals();
+        s.due
+            .push(due("t1", "Call Sarah about the van", "2026-12-03"));
+        s.matters.push(Matter {
+            text: "call Sarah about the van".into(),
+            message_ref: None,
+            as_of: "2026-11-20".into(),
+        });
+        let got = rank_plain(&s);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, KIND_DUE);
+    }
+
+    #[test]
+    fn answered_ignored_and_hidden_things_stay_away() {
+        let mut s = signals();
+        s.due.push(due("t1", "Pay rent", "2026-12-03"));
+        s.waiting.push(Waiting {
+            id: "w1".into(),
+            title: "Approve the budget".into(),
+        });
+        let mut blocked = Blocked::default();
+        blocked.keys.insert("due:t1".into());
+        let got = rank(&s, &blocked, &HashSet::new());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, KIND_WAITING);
+        let mut blocked = Blocked::default();
+        blocked.kinds.insert(KIND_WAITING.into());
+        let muted: HashSet<String> = [KIND_DUE.to_string()].into();
+        assert!(rank(&s, &blocked, &muted).is_empty());
+    }
+
+    #[test]
+    fn every_label_fits_and_no_text_has_an_em_dash() {
+        let mut s = signals();
+        s.hour = 18;
+        s.due.push(due("t1", &"x ".repeat(80), "2026-11-01"));
+        s.waiting.push(Waiting {
+            id: "w".into(),
+            title: "y ".repeat(80),
+        });
+        s.matters.push(Matter {
+            text: "z ".repeat(80),
+            message_ref: None,
+            as_of: "2026-11-20".into(),
+        });
+        for x in rank_plain(&s) {
+            assert!(x.label.chars().count() <= LABEL_MAX, "{}", x.label);
+            assert!(!format!("{}{}{}", x.label, x.prompt, x.why).contains('\u{2014}'));
+        }
+    }
+
+    #[test]
+    fn every_kind_has_words_for_settings() {
+        for kind in KINDS {
+            assert!(kind_says(kind).is_some(), "{kind}");
+        }
+        assert_eq!(kind_says("dated_todo"), None);
+    }
+
+    #[test]
+    fn cap_cuts_at_a_word_and_leaves_short_text_alone() {
+        assert_eq!(cap("short", 40), "short");
+        assert_eq!(cap("  spaced \n out  ", 40), "spaced out");
+        assert_eq!(cap("alpha beta gamma delta", 14), "alpha beta…");
+    }
+}
