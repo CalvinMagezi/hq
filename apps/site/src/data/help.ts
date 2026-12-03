@@ -16,6 +16,7 @@ export const helpGroups: HelpGroup[] = [
     items: [
       { symptom: 'My browser says the file may be harmful', fix: 'Every app that does not come from a store gets this message. Tap Keep.' },
       { symptom: 'Play Protect says App scan recommended', fix: 'Tap Scan app, wait a few seconds for This app looks safe, then tap Install. It shows because HQ is not on the Play Store yet. The file is signed. More details also offers Install without scanning, which asks for your PIN or fingerprint.', link: { href: '/guides/install-android/', text: 'The install guide' } },
+      { symptom: 'The app says HQ has stopped and Start HQ does not help', fix: 'Your Vault is safe. On that screen tap Save a copy of my Vault first, then Copy details. Do not uninstall the app or clear its data: either one deletes your Vault from the phone.', link: { href: '/docs/hq-wont-start/', text: 'When HQ will not start' } },
       { symptom: 'HQ stops answering when my phone sleeps', fix: 'Android can pause apps that run in the background. Leave the phone on a charger if you want HQ to reply while you sleep, and follow the app\'s Keep running screen, which lists what to change.', link: { href: '/docs/hq-mobile/', text: 'The phone guide' } },
     ],
   },

@@ -2,10 +2,24 @@
 
 > Open-source, mobile-first AI agent harness. HQ lives on an Android phone (the vault, tasks, chat, inbox and supervisor); laptops, desktops and servers join it with a QR code and reach it directly over an encrypted peer-to-peer link (iroh), with no Tailscale, WireGuard or VPN. Coding agents such as Claude Code and Codex run on those machines and the phone supervises them. HQ can also run on its own on a laptop or a VPS. One Rust binary, a markdown vault you can open.
 
+## Setting HQ up for a person (agents: start here)
+
+Read the [agent setup guide](https://github.com/CalvinMagezi/hq/raw/main/AGENTS-SETUP.md) (plain markdown) and follow the path for the person's device. Ask which devices they have first. Do not ask them to paste keys into the chat.
+
+- Android phone (the home base): they download the signed APK at https://github.com/CalvinMagezi/hq/releases/latest/download/agent-hq-android.apk and open it; you cannot install it for them. Steps: https://agent-hq.online/guides/install-android/
+- Mac or Linux computer that should run coding agents for the phone: `curl -fsSL https://agent-hq.online/install.sh | bash -s -- --pair`, then they scan the QR code and type six digits. On a Mac run `brew install minisign` first.
+- Mac or Linux computer running HQ alone: `curl -fsSL https://agent-hq.online/install.sh | bash`, then `hq install`, `hq env`, `hq doctor`, `hq start all`, and open http://localhost:5678
+- Windows: `irm https://agent-hq.online/install.ps1 | iex` in PowerShell (Full HQ in WSL2, or HQ Lite)
+- Linux server: https://github.com/CalvinMagezi/hq/blob/main/docs/HETZNER.md (one form on Hetzner), https://github.com/CalvinMagezi/hq/blob/main/deploy/README.md (any Ubuntu server) or Docker
+- iPhone: there is no iPhone app; the web app of an HQ running elsewhere opens in its browser
+- HQ will not start on a phone: https://github.com/CalvinMagezi/hq/blob/main/docs/HQ_WONT_START.md
+
+## Docs
+
 - [Install guide](https://agent-hq.online/install/): curl script (Linux x86_64 and ARM, macOS on Apple Silicon and Intel), Homebrew, npx, Docker and server setup
 - [Architecture](https://agent-hq.online/architecture/): how the daemon, vault, relays and MCP gateway fit together
 - [Windows](https://github.com/CalvinMagezi/hq/blob/main/docs/WINDOWS.md): Full HQ runs inside WSL2 (Ubuntu) with coding agents; HQ Lite is a native, no-admin edition for work computers (web app, tasks, Vault, MCP). Install: `irm https://agent-hq.online/install.ps1 | iex`
-- [Add a machine that runs coding agents](https://github.com/CalvinMagezi/hq/blob/main/docs/JOIN_A_MACHINE.md): `hq host join`, `hq host add`, `hq host check`, for macOS, Linux and WSL2
+- [Add a machine that runs coding agents](https://github.com/CalvinMagezi/hq/blob/main/docs/JOIN_A_MACHINE.md): one line (`install.sh --pair`) and a QR code; the older Tailscale route with `hq host join`, `hq host add`, `hq host check` is at the end of the page. macOS, Linux and WSL2
 - [HQ on an Android phone](https://github.com/CalvinMagezi/hq/blob/main/docs/HQ_MOBILE.md): the home base. Download the signed APK from https://github.com/CalvinMagezi/hq/releases/latest/download/agent-hq-android.apk (Android 8+, arm64); updates install from the app; keep the phone on a charger, since a sleeping, unplugged phone is not yet shown to answer in time
 - [HQ Hub, the macOS app](https://github.com/CalvinMagezi/hq/blob/main/docs/DESKTOP.md): starts HQ on the laptop, pairs devices, lists the coding helpers that need you and can lend the Mac's local model to the phone (off by default). Its HQ window shows the web app, or the phone's HQ when the phone is the hub. Build it yourself; it is unsigned and macOS only
 - [Claude through your laptop](https://github.com/CalvinMagezi/hq/blob/main/docs/plans/native-bridge-sprint.md): Claude Code (`http://127.0.0.1:<port>/mcp` over the paired link), Claude Desktop (`hq mcp-serve --remote <name>`) and Claude Code Remote Control reach HQ while the laptop is on.
@@ -17,4 +31,4 @@
 - [Compare](https://agent-hq.online/compare/): Agent HQ next to OpenClaw and Hermes Agent
 - [Security](https://agent-hq.online/security/): sandbox, signed releases, reporting a vulnerability
 - [Source code](https://github.com/CalvinMagezi/hq): repository, issues and changelog
-- [Agent setup guide](https://github.com/CalvinMagezi/hq/blob/main/AGENTS-SETUP.md): a file you can hand to your own AI agent so it installs HQ for you
+- [Docs index](https://agent-hq.online/docs/): every guide in the repository, in order of who you are

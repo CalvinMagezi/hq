@@ -96,7 +96,7 @@ const updateSteps = [
           </p>
         </div>
         <div class="pm-panel glass-heavy shine">
-          <div class="pm" role="img" aria-label="One hq binary of about 58 MB takes six roles: terminal chat, the daemon, the Discord and Telegram relays, the web server and the MCP server.">
+          <div class="pm" role="img" aria-label="One hq binary of about 150 MB on disk takes six roles: terminal chat, the daemon, the Discord and Telegram relays, the web server and the MCP server.">
             <svg class="pm-lines" viewBox="0 0 520 440" aria-hidden="true" focusable="false">
               <path d="M260 220 L260 46"></path>
               <path d="M260 220 L440 122"></path>
@@ -106,7 +106,7 @@ const updateSteps = [
               <path d="M260 220 L80 122"></path>
             </svg>
             {[1, 2, 3, 4, 5, 6].map((n) => <span class={`ray ry${n}`}></span>)}
-            <span class="hub glass-heavy"><span class="hub-name">hq</span><span class="label">about 58 MB</span></span>
+            <span class="hub glass-heavy"><span class="hub-name">hq</span><span class="label">about 150 MB</span></span>
             <span class="role pill glass-light r1">Terminal <code>hq chat</code></span>
             <span class="role pill glass-light r2">Daemon</span>
             <span class="role pill glass-light r3">Discord relay</span>
@@ -138,7 +138,7 @@ const updateSteps = [
           <h2 id="process-h" class="h2-sm">Process model and the single binary</h2>
           <p>
             The <code>hq</code> binary is built from the <code>hq-cli</code> crate. A release build is about
-            58 MB with LTO and symbol stripping. The same file runs the terminal chat, the daemon, the
+            150 MB on disk (the signed download is about 50 to 60 MB). The same file runs the terminal chat, the daemon, the
             Discord and Telegram relays, the web server and the MCP server. You pick the role with a
             subcommand.
           </p>
@@ -232,8 +232,9 @@ const updateSteps = [
           <h3>Memory</h3>
           <p>
             The <code>hq-memory</code> crate has an ingester, a consolidator, a querier, a forgetter and an
-            entity graph. The daemon runs consolidation, embedding, note tagging and forgetting on its memory
-            tier, so memory is something the vault does for itself over time, not a log that grows forever.
+            entity graph. The daemon runs embedding, note tagging and forgetting on its memory tier. Consolidation,
+            which sends saved notes to a model to write summaries, is off until the owner turns it on, so memory
+            is something the vault tidies for itself over time, not a log that grows forever.
           </p>
           <h3>Context frames</h3>
           <p>
@@ -281,8 +282,8 @@ const updateSteps = [
           </p>
           <p>
             The fast tier handles approvals, harness-session supervision, the heartbeat, value-bus delivery
-            and the email poll. The memory tier handles consolidation, embeddings, note tagging and
-            forgetting. The maintenance tier handles vault health, thread rotation, clean-up, a disk watchdog
+            and the email poll. The memory tier handles embeddings, note tagging and forgetting, and
+            consolidation when the owner has turned it on. The maintenance tier handles vault health, thread rotation, clean-up, a disk watchdog
             and SQLite vacuum. Beside the scheduler, an agent worker triages inbound events and email, and a
             machine profile records which CLIs the host has.
           </p>
