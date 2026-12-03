@@ -424,7 +424,10 @@ jobs:
   sign:
     name: Sign and publish
     needs: [test, version, package]
-    if: github.ref == 'refs/heads/main'
+    # `package` is allowed to pass with a Mac leg that never got a runner, but a job with no status
+    # check of its own is skipped when any job above it, not only the ones it names, is red. So this
+    # asks for the three results it needs and nothing else.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.test.result == 'success' && needs.version.result == 'success' && needs.package.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release
@@ -665,7 +668,8 @@ jobs:
   android-publish:
     name: Sign and publish Android APK
     needs: [version, sign, android-apk]
-    if: github.ref == 'refs/heads/main'
+    # Same as `sign`: the Mac leg that was left out of the release is red above it.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.android-apk.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
