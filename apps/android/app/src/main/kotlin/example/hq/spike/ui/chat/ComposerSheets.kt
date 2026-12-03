@@ -167,7 +167,7 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
     val copy = rememberCopier()
     val isReply = message.speaker == Speaker.Reply
     val time = ChatTime.clock(message.createdAt)
-    val header = (if (isReply) "Reply" else "You") + if (time.isNotEmpty()) " · $time" else ""
+    val header = stringResource(R.string.chat_msg_sheet_title) + if (time.isNotEmpty()) " · $time" else ""
     val canRegenerate = isReply && !state.running && state.messages.lastOrNull()?.id == message.id
     val canEdit = !isReply && !message.sending && !state.running
     // Reply and star need the server's id, which a message still on its way does not have yet.
@@ -182,12 +182,16 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
             Column(Modifier.fillMaxWidth().clip(SheetShape).background(Mts.Surface100).navigationBarsPadding().padding(bottom = 24.dp)) {
                 Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(width = 32.dp, height = 4.dp).align(Alignment.CenterHorizontally).background(Mts.Line, RoundedCornerShape(2.dp)))
                 Text(header.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp))
+                // The board's six rows first, in its order; the rest of what a message can do follows.
+                if (saved) ActionRow(HqIcons.Reply, stringResource(R.string.chat_reply), null, { actions.onReply(message.id) })
+                if (saved) ActionRow(HqIcons.Star, stringResource(if (message.starred) R.string.chat_unstar else R.string.chat_star), null, { actions.onStar(message.id) }, tint = if (message.starred) Mts.Amber else Mts.Ink)
                 ActionRow(HqIcons.Copy, "Copy text", null, { copy(message.text); actions.onCloseSheet(); actions.onNotice("Copied") })
+                if (saved) ActionRow(HqIcons.Notes, stringResource(R.string.chat_save_vault), null, { actions.onSaveToVault(message.id) })
+                if (saved) ActionRow(HqIcons.Tasks, stringResource(R.string.chat_make_task), null, { actions.onMakeTask(message.id) })
+                if (saved && isReply) ActionRow(HqIcons.Spark, stringResource(R.string.chat_what_used), null, { actions.onUsed(message.id) })
                 ActionRow(HqIcons.TextCursor, "Select text", null, { actions.onSelectText(message.text) })
                 if (canRegenerate) ActionRow(HqIcons.RotateCw, "Regenerate reply", "Runs the last question again. This reply is replaced.", { actions.onRegenerate(message.id) })
                 if (canEdit) ActionRow(HqIcons.Edit, "Edit and resend", "Puts the question back in the box. Sending it replaces what came after.", { actions.onEditResend(message.id) })
-                if (saved) ActionRow(HqIcons.Reply, stringResource(R.string.chat_reply), null, { actions.onReply(message.id) })
-                if (saved) ActionRow(HqIcons.Star, stringResource(if (message.starred) R.string.chat_unstar else R.string.chat_star), null, { actions.onStar(message.id) }, tint = if (message.starred) Mts.Amber else Mts.Ink)
             }
         }
     }

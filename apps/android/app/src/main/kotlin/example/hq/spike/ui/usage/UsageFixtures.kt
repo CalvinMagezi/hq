@@ -9,3 +9,14 @@ fun balanceFixture(name: String?): BalanceChip? = when (name) {
     "exceeded" -> BalanceChip("all 120%", "Budget all: \$6.00 of \$5.00 daily", ChipTarget.Spending, ChipTone.Exceeded)
     else -> null
 }
+
+/** The Chat head's usage line for the same names, plus `local`: the six states of the design board need no server to check. */
+fun lineFixture(name: String?): UsageLine? = when (name) {
+    "copilot" -> UsageLine("Copilot 912 left", LineTone.Good, ChipTarget.AiService)
+    "openrouter" -> UsageLine("OpenRouter \$12.40 left", LineTone.Good, ChipTarget.AiService)
+    "today" -> UsageLine("DeepSeek \$0.42 today", LineTone.Good, ChipTarget.AiService)
+    "budget" -> UsageLine("OpenRouter \$0.75 left today", LineTone.Warn, ChipTarget.Spending)
+    "exceeded" -> UsageLine("OpenRouter limit reached", LineTone.Danger, ChipTarget.Spending)
+    "local" -> UsageLine("This phone \u00b7 no cost", LineTone.Good, ChipTarget.AiService)
+    else -> null
+}

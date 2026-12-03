@@ -116,7 +116,7 @@ class SettingsSearchTest {
         assertEquals(ScrollTarget.KeysStored, SettingsScroll.target(SettingsPage.Keys, "storedkeys"))
         assertEquals(ScrollTarget.BackgroundKeepRunning, SettingsScroll.target(SettingsPage.Background, "keeprunning"))
         assertEquals(ScrollTarget.SafetyAllowedAddresses, SettingsScroll.target(SettingsPage.Safety, "origins"))
-        assertEquals(ScrollTarget.SafetyTrustedSites, SettingsScroll.target(SettingsPage.Safety, "trusted_sites"))
+        assertEquals(ScrollTarget.AccessTrustedSites, SettingsScroll.target(SettingsPage.Access, "trusted_sites"))
         assertEquals(ScrollTarget.ComputersTools, SettingsScroll.target(SettingsPage.Computers, "connectedtools"))
 
         assertEquals(ScrollTarget.Top, SettingsScroll.target(SettingsPage.Keys, null))
@@ -127,8 +127,7 @@ class SettingsSearchTest {
 
     @Test fun openingAnySafetySectionForcesSafetyTab() {
         for (tab in SettingsWords.SafetyTab.entries) {
-            assertEquals(SettingsWords.SafetyTab.Safety, SettingsWords.safetyTabFor(SettingsPage.Safety, "trusted_sites", tab))
-            assertEquals(SettingsWords.SafetyTab.Safety, SettingsWords.safetyTabFor(SettingsPage.Safety, "origins", tab))
+                        assertEquals(SettingsWords.SafetyTab.Safety, SettingsWords.safetyTabFor(SettingsPage.Safety, "origins", tab))
         }
         assertEquals(SettingsWords.SafetyTab.Time, SettingsWords.safetyTabFor(SettingsPage.Safety, null, SettingsWords.SafetyTab.Time))
         assertEquals(SettingsWords.SafetyTab.Helpers, SettingsWords.safetyTabFor(SettingsPage.Keys, "speech", SettingsWords.SafetyTab.Helpers))
