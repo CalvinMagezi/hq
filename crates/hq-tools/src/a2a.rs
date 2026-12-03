@@ -131,6 +131,11 @@ pub fn report_to_parent(
     let Some(task) = child.mission_id.clone() else {
         return Ok(None);
     };
+    // A parent that answers each report with a new instruction would otherwise wake its child
+    // for ever; past the cap the owner hears once and the chain stops here.
+    if relay_capped(db, child, event)? {
+        return Ok(None);
+    }
     let body = match (last_reply(output), tail_of(output)) {
         (Some(reply), _) => format!(
             "Delegated session {} {event}. Its final reply:\n{}",
@@ -154,18 +159,28 @@ pub fn report_to_parent(
 }
 
 /// How many relays deep a chain of sessions waking each other may go: A finishing wakes B,
-/// B finishing wakes C, and so on. Past this, observers are not told and the owner is.
+/// B finishing wakes C, and so on. Past this, neither its parent nor its observers are told, and
+/// the owner is.
 pub const MAX_RELAY_DEPTH: i64 = 3;
 
-/// Whether `observed`'s turn is deep enough in a relay chain that its observers stay quiet.
-/// The owner hears once per chain, when it first reaches the cap.
+/// Whether `observed`'s turn is deep enough in a relay chain that its parent and observers stay
+/// quiet. The owner hears once per chain, when it first reaches the cap.
 fn relay_capped(db: &Database, observed: &HarnessSessionRow, kind: &str) -> Result<bool> {
     let id = observed.id.clone();
     let depth = db.with_conn(move |c| registry::relay_depth(c, &id))?;
     if depth < MAX_RELAY_DEPTH {
         return Ok(false);
     }
-    if depth == MAX_RELAY_DEPTH {
+    // The parent and the observers are both asked about one turn; the first to ask records it.
+    let already = db.with_conn({
+        let id = observed.id.clone();
+        move |c| {
+            Ok(registry::list_events(c, &id, 1)?
+                .last()
+                .is_some_and(|e| e.kind == "relay_capped"))
+        }
+    })?;
+    if depth == MAX_RELAY_DEPTH && !already {
         let (id, detail) = (
             observed.id.clone(),
             json!({ "kind": kind, "depth": depth }).to_string(),
@@ -178,7 +193,7 @@ fn relay_capped(db: &Database, observed: &HarnessSessionRow, kind: &str) -> Resu
             hq_core::types::ValueKind::Fyi,
             "Sessions kept waking each other",
             format!(
-                "Session {} {kind} after {depth} sessions in a row woke each other, so the sessions watching it were not told. Send it or them an instruction to start again.",
+                "Session {} {kind} after {depth} sessions in a row woke each other, so the sessions that follow it were not told. Send it or them an instruction to start again.",
                 observed.id
             ),
         );

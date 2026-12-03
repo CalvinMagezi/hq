@@ -615,6 +615,78 @@ fn a_finished_child_reports_to_its_parent_with_its_output() {
 }
 
 #[test]
+fn a_chain_of_reports_to_parents_stops_at_the_relay_cap_and_the_owner_hears_once() {
+    let w = world();
+    child_of(&w.db, "hs-a", "hs-kid", "tk-2", 1);
+    let kid = || {
+        w.db.with_conn(|c| registry::get(c, "hs-kid"))
+            .unwrap()
+            .unwrap()
+    };
+    // The kid was itself woken by a relay MAX_RELAY_DEPTH - 1 deep, so its report is the cap-th.
+    w.db.with_conn(|c| {
+        let m = t::add_relay_message(c, "tk-2", "hs-x", "hs-kid", "wake", MAX_RELAY_DEPTH - 1)?;
+        registry::set_relay_depth(c, "hs-kid", Some(m.id))
+    })
+    .unwrap();
+    assert!(
+        report_to_parent(&w.db, &kid(), "finished", "one")
+            .unwrap()
+            .is_some(),
+        "under the cap the parent is told"
+    );
+    // Delivering that report to the parent makes the parent's own report one deeper.
+    deliver_next(&w.db, "hs-a", |_| Ok(())).unwrap().unwrap();
+    assert_eq!(
+        w.db.with_conn(|c| registry::relay_depth(c, "hs-a"))
+            .unwrap(),
+        MAX_RELAY_DEPTH
+    );
+
+    // A kid already at the cap is not reported on, and nothing is queued.
+    w.db.with_conn(|c| {
+        let m = t::add_relay_message(c, "tk-2", "hs-x", "hs-kid", "wake", MAX_RELAY_DEPTH)?;
+        registry::set_relay_depth(c, "hs-kid", Some(m.id))
+    })
+    .unwrap();
+    assert!(
+        report_to_parent(&w.db, &kid(), "finished", "two")
+            .unwrap()
+            .is_none(),
+        "at the cap the parent is not told"
+    );
+    // The supervisor then asks the observers about the same turn: still quiet, still one notice.
+    assert!(
+        report_to_observers(&w.db, &kid(), "finished", "finished a turn", "")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        deliver_next(&w.db, "hs-a", |_| Ok(())).unwrap().is_none(),
+        "no second report was queued"
+    );
+    let notices: i64 =
+        w.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM value_items WHERE title = 'Sessions kept waking each other'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(notices, 1, "the owner hears once");
+
+    // Fresh input starts a new chain, and the parent is told again.
+    w.db.with_conn(|c| registry::set_relay_depth(c, "hs-kid", None))
+        .unwrap();
+    assert!(
+        report_to_parent(&w.db, &kid(), "finished", "three")
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[test]
 fn a_report_quotes_only_the_tail_of_a_long_output() {
     let w = world();
     child_of(&w.db, "hs-a", "hs-kid", "tk-2", 1);
