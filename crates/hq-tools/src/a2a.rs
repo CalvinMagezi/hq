@@ -21,6 +21,8 @@ use hq_core::config::TeamsConfig;
 
 use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_limits};
 
+mod tree;
+
 /// Longest message body, in characters.
 pub const MAX_MESSAGE_CHARS: usize = 8000;
 /// Most messages one session may send inside the window.
@@ -160,9 +162,35 @@ pub fn report_to_parent(
     let from = child.id.clone();
     let message = db.with_conn(move |c| {
         let depth = registry::relay_depth(c, &from)? + 1;
+        let body = match own_team_line(c, &from)? {
+            Some(line) => format!("{body}\n{line}"),
+            None => body,
+        };
         t::add_relay_message(c, &task, &from, &parent, &body, depth)
     })?;
     Ok(Some(message.id))
+}
+
+/// One line for a worker that led workers of its own, so its parent sees the size of what
+/// was done below it without asking for the roster: how many sessions, by status.
+fn own_team_line(c: &rusqlite::Connection, lead: &str) -> Result<Option<String>> {
+    let below: Vec<HarnessSessionRow> = registry::tree_members(c, lead)?
+        .into_iter()
+        .filter(|m| m.id != lead)
+        .collect();
+    if below.is_empty() {
+        return Ok(None);
+    }
+    let mut by_status: std::collections::BTreeMap<&str, usize> = Default::default();
+    for m in &below {
+        *by_status.entry(m.status.as_str()).or_default() += 1;
+    }
+    let counts: Vec<String> = by_status.iter().map(|(s, n)| format!("{n} {s}")).collect();
+    Ok(Some(format!(
+        "Its own team below it: {} sessions ({}). team_roster shows the tree.",
+        below.len(),
+        counts.join(", ")
+    )))
 }
 
 /// How many relays deep a chain of sessions waking each other may go: A finishing wakes B,
@@ -538,7 +566,7 @@ impl HqTool for AgentDelegateTool {
             "properties": {
                 "title": { "type": "string", "description": "What the sub-task is, one line" },
                 "description": { "type": "string", "description": "Everything the worker needs, since it sees nothing else: the objective, what done looks like, the files it owns, inputs as paths or links, and where to put its result" },
-                "harness": { "type": "string", "description": "Optional agent for the worker: your own kind by default, or one the owner listed in agent_host.teams.harnesses" },
+                "harness": { "type": "string", "description": "Optional agent for the worker: your own kind by default, or one the owner listed in agent_host.teams.harnesses. \"auto\" lets HQ pick among those by purpose, availability and load (the reply's `chosen` says why)." },
                 "model": { "type": "string", "description": "Optional model for the worker, passed with its CLI's --model flag" },
                 "purpose": { "type": "string", "enum": ["code", "review", "research", "monitor", "general"], "description": "What the worker is for. Default: code for a coding agent. A reviewer or monitor never moves its task's status." },
                 "worktree": { "description": "Give the worker a git worktree of your folder's repository: true for a branch named for its sub-task (hq/<task id>), or {\"branch\": \"<name>\"} or {\"detached\": \"<commit>\"} (a reviewer). Without one it works in your folder, and a second coding worker there is refused unless their owns paths do not overlap." },
@@ -579,7 +607,7 @@ impl HqTool for TeamRosterTool {
         "team_roster"
     }
     fn description(&self) -> &str {
-        "Every session in a team (the sessions reachable through delegation from one root): who leads, who started whom, which agent and model each runs, its purpose, depth, task and status. A launched session sees its own team; any other caller names a session in the team it wants."
+        "Every session in a team (the sessions reachable through delegation from one root): who leads, who started whom, which agent and model each runs, its purpose, depth, task and status. `tree` draws it as indented lines with each member's last report to its parent, and `rollup` counts sessions, agents and tasks by status: read those first. A launched session sees its own team; any other caller names a session in the team it wants."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -633,6 +661,7 @@ pub fn roster(c: &rusqlite::Connection, session: &str) -> Result<Value> {
         (a.spawn_depth, &a.created_at, &a.id).cmp(&(b.spawn_depth, &b.created_at, &b.id))
     });
     let mut members = Vec::new();
+    let mut nodes = Vec::new();
     for m in shown {
         let task = match m.mission_id.as_deref() {
             Some(id) => t::get_task(c, id)?.map(
@@ -640,6 +669,25 @@ pub fn roster(c: &rusqlite::Connection, session: &str) -> Result<Value> {
             ),
             None => None,
         };
+        let said = match m.parent_session_id.as_deref() {
+            Some(parent) => t::last_message_between(c, &m.id, parent)?,
+            None => None,
+        };
+        nodes.push(tree::Node {
+            id: m.id.clone(),
+            parent: m.parent_session_id.clone(),
+            harness: m.harness.clone(),
+            purpose: m.purpose.clone(),
+            status: m.status.clone(),
+            agent_status: m.last_agent_status.clone(),
+            task: task.as_ref().map(|v| {
+                (
+                    v["id"].as_str().unwrap_or_default().to_string(),
+                    v["status"].as_str().unwrap_or_default().to_string(),
+                )
+            }),
+            said: said.as_deref().map(tree::said_of),
+        });
         members.push(json!({
             "session_id": m.id,
             "you": m.id == session,
@@ -655,9 +703,14 @@ pub fn roster(c: &rusqlite::Connection, session: &str) -> Result<Value> {
         }));
     }
     let left_out = total - members.len();
-    Ok(
-        json!({ "root": root, "running": running, "members": members, "ended_not_listed": left_out }),
-    )
+    Ok(json!({
+        "root": root,
+        "running": running,
+        "tree": tree::lines(&nodes),
+        "rollup": tree::rollup(&nodes),
+        "members": members,
+        "ended_not_listed": left_out,
+    }))
 }
 
 /// What a delegator asks for: the work, and which agent, model and role should do it.
@@ -744,7 +797,17 @@ pub async fn run_delegation(
     let _one_at_a_time = DELEGATION_LOCK.lock().await;
     let teams = crate::harness_session::agent_host_config().teams;
     let slot = authorize_delegate(&db, &caller, &teams)?;
-    let harness = pick_harness(&request.harness, &slot.parent.harness, &teams.harnesses)?;
+    let (harness, chosen) = if crate::harness_session::choose::is_auto(&request.harness)
+        && !request.harness.trim().is_empty()
+    {
+        let (harness, chosen) = choose_worker_agent(&db, &slot, &teams, &request)?;
+        (harness, Some(chosen))
+    } else {
+        (
+            pick_harness(&request.harness, &slot.parent.harness, &teams.harnesses)?,
+            None,
+        )
+    };
     // Before the sub-task exists, so a refused agent or model leaves nothing behind.
     crate::harness_session::resolve(&harness)?.with_model(request.model.as_deref())?;
     let (title, description) = (&request.title, &request.description);
@@ -793,13 +856,41 @@ pub async fn run_delegation(
         ),
     );
     db.with_conn(move |c| t::add_comment(c, &task, &caller, &note, None))?;
-    Ok(json!({
+    let mut report = json!({
         "task_id": sub.display_id,
         "session_id": child,
         "harness": harness,
         "depth": slot.depth,
         "note": "the worker was told who delegated; its result comes back to you as a message when it finishes",
-    }))
+    });
+    if let Some(chosen) = chosen {
+        report["chosen"] = chosen.to_json();
+    }
+    Ok(report)
+}
+
+/// `harness: "auto"` on a delegation: HQ picks among the delegator's own agent and the ones the
+/// owner opened to teams, by the routing order for the worker's purpose. With none opened it is
+/// the delegator's own agent, as when `harness` is left out.
+fn choose_worker_agent(
+    db: &Arc<Database>,
+    slot: &DelegateSlot,
+    teams: &TeamsConfig,
+    request: &Delegation,
+) -> Result<(String, crate::harness_session::choose::Choice)> {
+    let mut allowed = vec![slot.parent.harness.clone()];
+    allowed.extend(teams.harnesses.iter().cloned());
+    let cfg = hq_core::config::HqConfig::load()?;
+    let host = crate::agent_host::host(Some(slot.parent.host.as_str()))?;
+    let choice = crate::harness_session::choose::resolve_auto(
+        db,
+        &cfg,
+        &*host,
+        request.purpose,
+        &[],
+        Some(&allowed),
+    )?;
+    Ok((choice.harness.clone(), choice))
 }
 
 /// Longest title taken from a spawn's label, goal or prompt.

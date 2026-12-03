@@ -1,0 +1,383 @@
+//! Picking the agent for a start that names none.
+//!
+//! A chat or a session that leaves `harness` out (or passes `auto`) gets the first agent of the
+//! owner's list for the work's purpose (`agent_host.routing`) that can take it right now: known,
+//! allowed for the purpose, installed where it would run, not at its quota block line, not at its
+//! live cap. When the first choice already runs `spread_after` sessions, the next one is
+//! preferred, so a fan-out uses the fleet and not one lane. A reviewer avoids the agents whose
+//! work it reviews when another is usable. Naming a harness skips all of this.
+//!
+//! The pick is plain code over the config, the registry and the stored quota readings. No model
+//! chooses, and nothing here leaves the machine.
+
+use std::sync::Arc;
+
+use anyhow::{Result, bail};
+use hq_core::config::HqConfig;
+use hq_db::Database;
+use hq_db::harness_sessions_registry as registry;
+use serde_json::{Value, json};
+
+use super::{Harness, Purpose, quota_gate::Plan};
+use crate::agent_host::HostBackend;
+
+/// What `harness` holds when the caller wants HQ to choose.
+pub const AUTO: &str = "auto";
+
+/// Whether a `harness` argument asks HQ to choose.
+pub fn is_auto(harness: &str) -> bool {
+    let h = harness.trim();
+    h.is_empty() || h.eq_ignore_ascii_case(AUTO)
+}
+
+/// One agent considered for a start, and whether it can take it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lane {
+    pub name: String,
+    /// Sessions of this agent running now.
+    pub running: usize,
+    /// `Some(why)` when the agent cannot take this start.
+    pub unusable: Option<String>,
+}
+
+/// The agent chosen, why, what was passed over, and the usable agents after it (tried in turn if
+/// the chosen one cannot sign in or is rate limited).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub harness: String,
+    pub reason: String,
+    pub skipped: Vec<(String, String)>,
+    pub then: Vec<String>,
+}
+
+impl Choice {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "harness": self.harness,
+            "by": "routing",
+            "reason": self.reason,
+            "skipped": self.skipped.iter().map(|(n, w)| json!({ "harness": n, "why": w })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// The choice over `lanes` (already in the owner's order). `avoid` names agents a reviewer would
+/// rather not share a lane with. `None` when no lane is usable.
+pub fn pick(lanes: &[Lane], spread_after: usize, avoid: &[String]) -> Option<Choice> {
+    let skipped: Vec<(String, String)> = lanes
+        .iter()
+        .filter_map(|l| l.unusable.clone().map(|why| (l.name.clone(), why)))
+        .collect();
+    let mut usable: Vec<&Lane> = lanes.iter().filter(|l| l.unusable.is_none()).collect();
+    let mut reason = String::from("first usable agent in your routing list");
+    // Stable: agents keep their order inside each group.
+    let (apart, shared): (Vec<&Lane>, Vec<&Lane>) =
+        usable.iter().partition(|l| !avoid.contains(&l.name));
+    if !avoid.is_empty() && !apart.is_empty() && !shared.is_empty() {
+        usable = apart.into_iter().chain(shared).collect();
+        reason = "first usable agent that did not write the work it reviews".to_string();
+    }
+    let first = usable.first()?;
+    let chosen = if spread_after > 0 && first.running >= spread_after {
+        // Everything under the line wins, else whichever is least loaded (the earlier on a tie).
+        let under = usable.iter().find(|l| l.running < spread_after);
+        let pick = under.copied().unwrap_or_else(|| {
+            usable
+                .iter()
+                .copied()
+                .min_by_key(|l| l.running)
+                .unwrap_or(first)
+        });
+        if pick.name != first.name {
+            reason = format!(
+                "{} already runs {} sessions, so the load goes to the next agent",
+                first.name, first.running
+            );
+        }
+        pick
+    } else {
+        first
+    };
+    let then = usable
+        .iter()
+        .filter(|l| l.name != chosen.name)
+        .map(|l| l.name.clone())
+        .collect();
+    Some(Choice {
+        harness: chosen.name.clone(),
+        reason,
+        skipped,
+        then,
+    })
+}
+
+/// Running sessions per agent name.
+fn running_by_agent(db: &Database) -> std::collections::HashMap<String, usize> {
+    let rows = db
+        .with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 500))
+        .unwrap_or_default();
+    let mut counts = std::collections::HashMap::new();
+    for row in rows {
+        *counts
+            .entry(super::spec::canonical_name(&row.harness).to_string())
+            .or_insert(0) += 1;
+    }
+    counts
+}
+
+/// Whether `harness` can start on `host` now, and if not, why in a few words.
+fn why_not(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    harness: &Harness,
+    purpose: Purpose,
+    running: usize,
+) -> Option<String> {
+    if !harness.spec.category.accepts(purpose) {
+        return Some(format!(
+            "a general-purpose agent never takes {} work",
+            purpose.as_str()
+        ));
+    }
+    if super::preflight::require_binary(host, harness).is_err() {
+        return Some("not installed on this host".to_string());
+    }
+    if let Some(cap) = cfg.agent_host.spawn_limits.live_for_harness(&harness.name)
+        && running >= cap
+    {
+        return Some(format!("at its live cap of {cap}"));
+    }
+    let plan = Plan::new(db, cfg, host.name(), &harness.name, chrono::Utc::now());
+    if plan.is_blocked(&harness.name) {
+        return Some("at its quota block line".to_string());
+    }
+    None
+}
+
+/// What a start for `purpose` on `host` may choose from. `allowed` narrows the list (a
+/// delegation may only use its own agent and the ones the owner opened to teams).
+pub fn lanes_for(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    purpose: Purpose,
+    allowed: Option<&[String]>,
+) -> Vec<Lane> {
+    let order = cfg.agent_host.routing.order_for(purpose.as_str());
+    let counts = running_by_agent(db);
+    let canon = |n: &str| super::spec::canonical_name(n).to_string();
+    let mut order: Vec<String> = order
+        .into_iter()
+        .filter(|n| allowed.is_none_or(|a| a.iter().any(|x| canon(x) == canon(n))))
+        .collect();
+    // An allowed agent the owner's order does not mention (a profile name) still counts, last.
+    for name in allowed.unwrap_or_default() {
+        if !order.iter().any(|n| canon(n) == canon(name)) {
+            order.push(name.clone());
+        }
+    }
+    order
+        .into_iter()
+        .map(|name| {
+            let running = counts.get(&canon(&name)).copied().unwrap_or(0);
+            let unusable = match super::spec::resolve_in(&cfg.agent_host, &name) {
+                Err(_) => Some("not a known agent".to_string()),
+                Ok(h) => why_not(db, cfg, host, &h, purpose, running),
+            };
+            Lane {
+                name,
+                running,
+                unusable,
+            }
+        })
+        .collect()
+}
+
+/// The agent for a start that names none, or an error saying what each candidate lacked.
+pub fn resolve_auto(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host: &dyn HostBackend,
+    purpose: Option<Purpose>,
+    avoid: &[String],
+    allowed: Option<&[String]>,
+) -> Result<Choice> {
+    let purpose = purpose.unwrap_or(Purpose::Code);
+    let lanes = lanes_for(db, cfg, host, purpose, allowed);
+    match pick(&lanes, cfg.agent_host.routing.spread(), avoid) {
+        Some(choice) => Ok(choice),
+        None => {
+            let why: Vec<String> = lanes
+                .iter()
+                .map(|l| {
+                    format!(
+                        "{} ({})",
+                        l.name,
+                        l.unusable.as_deref().unwrap_or("unusable")
+                    )
+                })
+                .collect();
+            if why.is_empty() {
+                bail!(
+                    "no agent is allowed for {}; name one with harness, or list some in agent_host.routing",
+                    purpose.as_str()
+                );
+            }
+            bail!(
+                "no agent can take {} work right now: {}. Name one with harness, or fix the first.",
+                purpose.as_str(),
+                why.join(", ")
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lane(name: &str, running: usize, unusable: Option<&str>) -> Lane {
+        Lane {
+            name: name.into(),
+            running,
+            unusable: unusable.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn the_first_usable_agent_in_the_owners_order_wins() {
+        let lanes = [
+            lane("claude-code", 0, Some("quota: week at 97%")),
+            lane("codex", 1, None),
+            lane("cursor", 0, None),
+        ];
+        let c = pick(&lanes, 3, &[]).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert_eq!(c.then, ["cursor"]);
+        assert_eq!(
+            c.skipped,
+            [("claude-code".into(), "quota: week at 97%".into())]
+        );
+    }
+
+    #[test]
+    fn a_busy_first_choice_hands_the_next_start_to_the_next_agent() {
+        let lanes = [lane("claude-code", 3, None), lane("codex", 0, None)];
+        let c = pick(&lanes, 3, &[]).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(c.reason.contains("already runs 3"), "{}", c.reason);
+        assert_eq!(c.then, ["claude-code"]);
+        // Zero turns spreading off.
+        assert_eq!(pick(&lanes, 0, &[]).unwrap().harness, "claude-code");
+    }
+
+    #[test]
+    fn when_every_agent_is_busy_the_least_loaded_one_takes_it() {
+        let lanes = [lane("a", 5, None), lane("b", 4, None), lane("c", 4, None)];
+        assert_eq!(pick(&lanes, 3, &[]).unwrap().harness, "b");
+    }
+
+    #[test]
+    fn a_reviewer_avoids_the_writers_unless_nothing_else_is_usable() {
+        let lanes = [lane("claude-code", 0, None), lane("codex", 0, None)];
+        let writers = ["claude-code".to_string()];
+        let c = pick(&lanes, 3, &writers).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(c.reason.contains("did not write"));
+        let only = [
+            lane("claude-code", 0, None),
+            lane("codex", 0, Some("not installed")),
+        ];
+        assert_eq!(pick(&only, 3, &writers).unwrap().harness, "claude-code");
+    }
+
+    #[test]
+    fn nothing_usable_is_none_and_auto_is_spelled_two_ways() {
+        assert!(pick(&[lane("a", 0, Some("x"))], 3, &[]).is_none());
+        assert!(is_auto("") && is_auto(" Auto ") && !is_auto("codex"));
+    }
+}
+
+#[cfg(test)]
+mod db_tests {
+    use super::*;
+    use crate::agent_host::scripted::ScriptedHost;
+
+    fn seed(db: &Database, id: &str, harness: &str) {
+        db.with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id,
+                    harness,
+                    label: id,
+                    cwd: "/w",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "local",
+                        agent_name: id,
+                        workspace_id: "w1",
+                        pane_id: "w1:p1",
+                    },
+                    purpose: None,
+                },
+            )
+        })
+        .unwrap();
+    }
+
+    fn host() -> ScriptedHost {
+        ScriptedHost::new(std::path::PathBuf::from("/nonexistent")).without_binary_preflight()
+    }
+
+    #[test]
+    fn three_running_claude_sessions_send_the_next_start_to_codex() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        for i in 0..3 {
+            seed(&db, &format!("hs-c{i}"), "claude-code");
+        }
+        let cfg = HqConfig::default();
+        let c = resolve_auto(&db, &cfg, &host(), None, &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert!(c.then.contains(&"claude-code".to_string()));
+    }
+
+    #[test]
+    fn the_owners_cap_and_a_narrowed_list_both_hold() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed(&db, "hs-c0", "claude-code");
+        let mut cfg = HqConfig::default();
+        cfg.agent_host
+            .spawn_limits
+            .max_live_per_harness
+            .insert("claude-code".into(), 1);
+        let c = resolve_auto(&db, &cfg, &host(), Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(
+            c.skipped
+                .iter()
+                .any(|(n, why)| n == "claude-code" && why.contains("live cap"))
+        );
+        // A delegation may only use its own agent and the ones opened to teams.
+        let allowed = ["claude-code".to_string(), "pi".to_string()];
+        let only = resolve_auto(&db, &cfg, &host(), None, &[], Some(&allowed)).unwrap();
+        assert_eq!(only.harness, "pi");
+        let none: [String; 0] = [];
+        assert!(resolve_auto(&db, &cfg, &host(), None, &[], Some(&none)).is_err());
+    }
+
+    #[test]
+    fn a_general_purpose_agent_is_never_chosen_for_code_and_a_reviewer_avoids_the_writer() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let mut cfg = HqConfig::default();
+        cfg.agent_host.routing.code = vec!["hermes".into(), "codex".into()];
+        let c = resolve_auto(&db, &cfg, &host(), Some(Purpose::Code), &[], None).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(c.skipped[0].1.contains("general-purpose"));
+        cfg.agent_host.routing.review = vec!["codex".into(), "claude-code".into()];
+        let writers = ["codex".to_string()];
+        let r = resolve_auto(&db, &cfg, &host(), Some(Purpose::Review), &writers, None).unwrap();
+        assert_eq!(r.harness, "claude-code");
+    }
+}
