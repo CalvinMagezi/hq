@@ -27,6 +27,7 @@ import { MessageList, isSaved } from './MessageList'
 import { OutboxGroup } from './OutboxGroup'
 import { useChatOutbox } from './useChatOutbox'
 import { useDraft } from './draftStore'
+import { NowStrip } from './NowStrip'
 import { useFileDrop } from './useFileDrop'
 import { useThreadSessions } from './useThreadSessions'
 import { SessionsPanel, DrivingStrip } from './SessionsPanel'
@@ -558,6 +559,10 @@ export function ChatView({ active, threadId }: Props) {
   ) : (
     slotSteps
   )
+  // Nothing else wants the slot and the person is not typing or waiting on a reply: what is pending, if anything.
+  const slotNow = (
+    <NowStrip idle={!liveTurn && connected && input.trim().length === 0 && !stepsOn} onPick={pickNextStep} />
+  )
   const detail = (
     <div className="hq-chat-detail" {...drop.handlers}>
       {drop.dragging && (
@@ -659,7 +664,7 @@ export function ChatView({ active, threadId }: Props) {
         sessionIds={watched.sessions.map((s) => s.id)}
         waiting={waitingForOwner}
         onKeepGoing={() => void handleSend(t('chat_keep_going'))}
-        otherwise={slotOffer}
+        otherwise={slotOffer ?? slotNow}
       />
 
       <OutboxGroup
