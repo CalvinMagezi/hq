@@ -65,8 +65,7 @@ jobs:
 
       - name: Install Rust toolchain
         run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target "$HQ_TARGET"
-          rustup default "$RUST_TOOLCHAIN"
+          bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN" --target "$HQ_TARGET"
 
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
