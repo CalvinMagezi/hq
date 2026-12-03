@@ -2,8 +2,8 @@ package example.hq.spike.ui.chat
 
 import example.hq.spike.data.Offer
 
-/** What the one slot above the composer holds, in priority order: approval, offer, a client-side ask, follow-up chips. */
-enum class SlotItem { None, Approval, Offer, LocalOffer, Chips }
+/** What the one slot above the composer holds, in priority order: approval, offer, a client-side ask, follow-up chips, what HQ says is pending. */
+enum class SlotItem { None, Approval, Offer, LocalOffer, Chips, Now }
 
 /** The three answers to an offer; [wire] is what `POST /api/offers/answer` takes. */
 enum class OfferAnswer(val wire: String) { Yes("yes"), NotNow("not_now"), Later("later") }
@@ -16,11 +16,12 @@ enum class SendKey { Voice, Send, Stop, StopAndSend }
 
 object ChatSlot {
     /** Approval wins over a server offer, that over a client-side ask, that over follow-up chips. Never two. */
-    fun pick(hasApproval: Boolean, offered: Offer?, result: OfferResult?, hasChips: Boolean = false, localOffer: LocalOffer? = null): SlotItem = when {
+    fun pick(hasApproval: Boolean, offered: Offer?, result: OfferResult?, hasChips: Boolean = false, localOffer: LocalOffer? = null, hasNow: Boolean = false): SlotItem = when {
         hasApproval -> SlotItem.Approval
         offered != null || result != null -> SlotItem.Offer
         localOffer != null -> SlotItem.LocalOffer
         hasChips -> SlotItem.Chips
+        hasNow -> SlotItem.Now
         else -> SlotItem.None
     }
 

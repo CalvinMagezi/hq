@@ -324,6 +324,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     suspend fun capabilitySuggestions(): List<example.hq.spike.ui.chat.Suggestion> =
         send(authed("/api/capabilities").build()) { example.hq.spike.ui.chat.Suggestions.parse(it) }
 
+    /** What is pending while the chat is idle: tasks due, tasks waiting on the person, what an older chat left open. */
+    suspend fun nowSuggestions(): List<example.hq.spike.ui.chat.NowSuggestion> =
+        send(authed("/api/suggestions/now").build()) { example.hq.spike.ui.chat.NowSuggestions.parse(it) }
+
     suspend fun json(path: String): JSONObject = send(authed(path).build()) { JSONObject(it) }
 
     /** What a server HQ says about its backups at `/api/backup/status`. [lastOkMs] is epoch milliseconds, null when it never finished one. */
