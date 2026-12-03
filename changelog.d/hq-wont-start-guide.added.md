@@ -1,0 +1,1 @@
+**A guide for when HQ will not start.** It says what "HQ has stopped" can mean, to save a copy of your Vault first, how a settings file that no longer loads is restored, and how to install a new build over the app with `adb install -r` without losing your Vault.
