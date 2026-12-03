@@ -33,8 +33,20 @@ class ActivityPaneTest {
 
     private fun entry(id: String, expired: Boolean) = DoneEntry(id, "Entry $id", "2026-10-21T08:00:00Z", expired)
 
-    private fun show(ui: InboxUi, actions: InboxActions = InboxActions(), layerOpen: Boolean = true) {
-        rule.setContent { HqTheme { CompositionLocalProvider(LocalNeedsLayerOpen provides layerOpen) { InboxScreen(ui, actions, onTakeLook = {}) } } }
+    private fun show(ui: InboxUi, actions: InboxActions = InboxActions(), layerOpen: Boolean = true, onSeeAllowed: () -> Unit = {}) {
+        rule.setContent { HqTheme { CompositionLocalProvider(LocalNeedsLayerOpen provides layerOpen) { InboxScreen(ui, actions, onTakeLook = {}, onSeeAllowed = onSeeAllowed) } } }
+    }
+
+    @Test fun doneLinksToEverythingThePersonAllowed() {
+        var opened = 0
+        show(InboxUi(loaded = true, tab = InboxTab.Done, done = listOf(entry("a", false))), onSeeAllowed = { opened++ })
+        rule.onNodeWithText("See everything you allowed").performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test fun theUpdatesPaneHasNoAccessLink() {
+        show(InboxUi(loaded = true, tab = InboxTab.Updates))
+        assertEquals(0, rule.onAllNodesWithText("See everything you allowed").fetchSemanticsNodes().size)
     }
 
     // ---------------------------------------------------------------- the tabs and the switch

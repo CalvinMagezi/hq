@@ -112,7 +112,7 @@ internal fun ActivitySwitch(ui: InboxUi, onTab: (InboxTab) -> Unit) {
  * requests HQ stopped waiting on (folded, with Restore and Restore all), and one way to empty the list.
  */
 @Composable
-internal fun DoneFeed(ui: InboxUi, actions: InboxActions) {
+internal fun DoneFeed(ui: InboxUi, actions: InboxActions, onSeeAllowed: () -> Unit = {}) {
     val decided = ActivityWords.decided(ui.done)
     val gone = ActivityWords.gone(ui.done)
     var goneOpen by rememberSaveable { mutableStateOf(false) }
@@ -123,6 +123,11 @@ internal fun DoneFeed(ui: InboxUi, actions: InboxActions) {
             item(key = "l-$day") { DoneList(entries, actions, ui.restoring) }
         }
         if (ui.sites.isNotEmpty()) item(key = "sites") { TrustedSites(ui.sites, actions.onForgetSite) }
+        item(key = "allowed") {
+            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onSeeAllowed), contentAlignment = Alignment.CenterStart) {
+                Text(stringResource(R.string.access_see_all), style = HqType.BodySmBold, color = Mts.BrandBlue)
+            }
+        }
         if (gone.isNotEmpty()) item(key = "gone") { GoneFold(gone, goneOpen, { goneOpen = !goneOpen }, ui.restoring, actions) }
         if (ActivityWords.canClear(ui.done)) item(key = "clear") {
             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onClearDone), contentAlignment = Alignment.Center) {

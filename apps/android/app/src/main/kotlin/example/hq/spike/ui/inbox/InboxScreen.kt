@@ -93,7 +93,7 @@ private fun CardIcon.vector(): ImageVector = when (this) {
 
 /** The Inbox place: what needs the owner, what HQ reports, and what was decided. */
 @Composable
-fun InboxScreen(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit) {
+fun InboxScreen(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> Unit, onSeeAllowed: () -> Unit = {}) {
     Column(Modifier.fillMaxSize()) {
         PaneTabs(ui, actions.onTab)
         if (ui.tab != InboxTab.Needs) ActivitySwitch(ui, actions.onTab)
@@ -101,7 +101,7 @@ fun InboxScreen(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard) -> U
             when (ui.tab) {
                 InboxTab.Needs -> NeedsFeed(ui, actions, onTakeLook)
                 InboxTab.Updates -> UpdatesFeed(ui, actions)
-                InboxTab.Done -> DoneFeed(ui, actions)
+                InboxTab.Done -> DoneFeed(ui, actions, onSeeAllowed)
             }
             ui.line?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }

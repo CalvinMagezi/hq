@@ -1006,6 +1006,15 @@
     <string name="more_spending">Spending · %1$s</string>
     <string name="more_search">Search</string>
     <string name="activity_clear_failed">Could not clear them, try again</string>
+    <string name="grants_rule_line">Allowed once and for all · %1$s</string>
+    <string name="grants_rule_line_undated">Allowed once and for all</string>
+    <string name="grants_now_title">Allowed right now</string>
+    <plurals name="grants_history_count">
+        <item quantity="one">%1$s decision</item>
+        <item quantity="other">%1$s decisions</item>
+    </plurals>
+    <string name="access_row_text">What HQ and its helpers may do without asking you, and how to take it back.</string>
+    <string name="access_see_all">See everything you allowed</string>
     <string name="usage_line_left">%1$s %2$s left</string>
     <string name="usage_line_today">%1$s %2$s today</string>
     <string name="usage_line_left_day">%1$s %2$s left today</string>

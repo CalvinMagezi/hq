@@ -747,7 +747,11 @@ class ShellActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun InboxPlace(inboxState: InboxUi) {
         val go = LocalGoTo.current
-        InboxScreen(inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) })
+        InboxScreen(inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) }, onSeeAllowed = {
+            // The Access page sits under Safety; opening it from here puts Safety under it so Back goes up one step.
+            settings.actions.onOpen()
+            example.hq.spike.ui.settings.SettingsRoutes.stack("access")?.forEach(settings.actions.onPage)
+        })
     }
 
     /** "Check it" on a task waiting for review opens that task over the Inbox; any other card sends the owner to Helpers. */

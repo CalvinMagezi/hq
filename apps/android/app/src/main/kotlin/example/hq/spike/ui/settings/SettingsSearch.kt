@@ -40,7 +40,7 @@ object SettingsIndex {
         SectionSpec(SettingsPage.Background, "right_now", { it.s(R.string.assist_group_right_now) }),
         SectionSpec(SettingsPage.Background, "keeprunning", { it.s(R.string.settings_keep_running_section) }, listOf("keeprunning")),
         SectionSpec(SettingsPage.Safety, "origins", { it.s(R.string.settings_origins_count) }, listOf("origins")),
-        SectionSpec(SettingsPage.Safety, "trusted_sites", { it.s(R.string.sites_trusted_title) }),
+        SectionSpec(SettingsPage.Access, "trusted_sites", { it.s(R.string.sites_trusted_title) }),
         SectionSpec(SettingsPage.Computers, "computers", { it.s(R.string.settings_section_computers) }),
         SectionSpec(SettingsPage.Computers, "connectedtools", { it.s(R.string.settings_tools_connected) }),
     )
@@ -66,7 +66,7 @@ object SettingsIndex {
         }
 
         val sectionEntries = SECTIONS.mapNotNull { sec ->
-            val parent = pagesByName[sec.page] ?: return@mapNotNull null
+            val parent = (pagesByName[sec.page] ?: SettingsRoutes.PARENT[sec.page]?.let { pagesByName[it] }) ?: return@mapNotNull null
             val aliases = sectionAliases[sec.page to sec.sectionKey].orEmpty() + sec.extraAliases
             SettingsIndexEntry(
                 page = sec.page,
@@ -139,7 +139,7 @@ enum class ScrollTarget {
     BackgroundRightNow,
     BackgroundKeepRunning,
     SafetyAllowedAddresses,
-    SafetyTrustedSites,
+    AccessTrustedSites,
     ComputersList,
     ComputersTools,
 }
@@ -156,7 +156,7 @@ object SettingsScroll {
         (SettingsPage.Background to "right_now") to ScrollTarget.BackgroundRightNow,
         (SettingsPage.Background to "keeprunning") to ScrollTarget.BackgroundKeepRunning,
         (SettingsPage.Safety to "origins") to ScrollTarget.SafetyAllowedAddresses,
-        (SettingsPage.Safety to "trusted_sites") to ScrollTarget.SafetyTrustedSites,
+        (SettingsPage.Access to "trusted_sites") to ScrollTarget.AccessTrustedSites,
         (SettingsPage.Computers to "computers") to ScrollTarget.ComputersList,
         (SettingsPage.Computers to "connectedtools") to ScrollTarget.ComputersTools,
     )
