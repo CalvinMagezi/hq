@@ -1013,7 +1013,7 @@
         <item quantity="one">%1$s decision</item>
         <item quantity="other">%1$s decisions</item>
     </plurals>
-    <string name="access_row_text">What HQ and its helpers may do without asking you, and how to take it back.</string>
+    <string name="access_row_text">What HQ may do without asking you, and how to take it back.</string>
     <string name="access_see_all">See everything you allowed</string>
     <string name="usage_line_left">%1$s %2$s left</string>
     <string name="usage_line_today">%1$s %2$s today</string>

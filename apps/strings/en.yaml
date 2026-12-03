@@ -1039,7 +1039,7 @@ grants_now_title: "Allowed right now"
 grants_history_count:
   one: "{n} decision"
   other: "{n} decisions"
-access_row_text: "What HQ and its helpers may do without asking you, and how to take it back."
+access_row_text: "What HQ may do without asking you, and how to take it back."
 access_see_all: "See everything you allowed"
 usage_line_left: "{provider} {amount} left"
 usage_line_today: "{provider} {amount} today"

@@ -148,7 +148,7 @@ class AccessPageTest {
         var opened = 0
         rule.setContent { HqTheme { AccessRow { opened++ } } }
         rule.onNodeWithText("Access").assertIsDisplayed()
-        rule.onNodeWithText("What HQ and its helpers may do without asking you, and how to take it back.").assertIsDisplayed()
+        rule.onNodeWithText("What HQ may do without asking you, and how to take it back.").assertIsDisplayed()
         rule.onNodeWithText("Access").performClick()
         assertEquals(1, opened)
     }
