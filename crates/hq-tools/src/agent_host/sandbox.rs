@@ -90,7 +90,11 @@ pub(super) fn plan(cfg: &AgentHostConfig) -> Value {
 /// `plan` with a session's grants added: more writable and readable paths, loopback ports and
 /// proxy rules. A plan with no sandbox (`mode: none`) is returned as it was, and nothing is ever
 /// removed, so a grant can only widen what the owner's config already allows.
-pub(super) fn extend_plan(mut plan: Value, grants: &hq_core::grants::SandboxDelta) -> Value {
+pub(super) fn extend_plan(
+    mut plan: Value,
+    grants: &hq_core::grants::SandboxDelta,
+    kind: &str,
+) -> Value {
     if grants.is_empty() || plan.get("mode").and_then(Value::as_str) == Some("none") {
         return plan;
     }
@@ -115,6 +119,22 @@ pub(super) fn extend_plan(mut plan: Value, grants: &hq_core::grants::SandboxDelt
             for v in add {
                 if !list.contains(&v) {
                     list.push(v);
+                }
+            }
+        }
+    }
+    // A saved login the owner revealed to this session: read-only, to this agent's kind alone, in
+    // the one place the host reads for it. The host reveals only a folder it already hides, and
+    // never HQ's own directory.
+    if !grants.reveal.is_empty() {
+        let table = obj.entry("agent_readable").or_insert_with(|| json!({}));
+        if let Some(table) = table.as_object_mut() {
+            let mine = table.entry(kind.to_string()).or_insert_with(|| json!([]));
+            if let Some(list) = mine.as_array_mut() {
+                for v in paths(&grants.reveal) {
+                    if !list.contains(&v) {
+                        list.push(v);
+                    }
                 }
             }
         }
@@ -236,7 +256,7 @@ mod tests {
         };
         let base = strict_plan(&cfg());
         let before = base["writable"].as_array().unwrap().len();
-        let plan = extend_plan(base.clone(), &delta);
+        let plan = extend_plan(base.clone(), &delta, "claude");
         assert_eq!(plan["writable"].as_array().unwrap().len(), before + 1);
         assert!(
             plan["writable"]
@@ -257,38 +277,47 @@ mod tests {
                 .contains(&json!({"host": "pub.dev", "ports": [443]}))
         );
         assert_eq!(
-            extend_plan(plan.clone(), &delta)["writable"],
+            extend_plan(plan.clone(), &delta, "claude")["writable"],
             plan["writable"],
             "twice adds nothing"
         );
         assert_eq!(
-            extend_plan(plan.clone(), &delta)["allow"],
+            extend_plan(plan.clone(), &delta, "claude")["allow"],
             plan["allow"],
             "a host granted twice is listed once"
         );
-        assert_eq!(extend_plan(base.clone(), &SandboxDelta::default()), base);
+        assert_eq!(
+            extend_plan(base.clone(), &SandboxDelta::default(), "claude"),
+            base
+        );
         let eph = SandboxDelta {
             loopback_ephemeral: true,
             ..Default::default()
         };
-        let plan = extend_plan(base.clone(), &eph);
+        let plan = extend_plan(base.clone(), &eph, "claude");
         assert!(plan["allow"].as_array().unwrap().contains(
             &json!({"host": "127.0.0.1", "port_ranges": [[49152, 65535]], "private": true})
         ));
-        assert_eq!(extend_plan(plan.clone(), &eph)["allow"], plan["allow"]);
+        assert_eq!(
+            extend_plan(plan.clone(), &eph, "claude")["allow"],
+            plan["allow"]
+        );
         let closed = &plan["loopback_except"];
         assert!(
             closed.as_array().unwrap().contains(&json!(5678))
                 && closed.as_array().unwrap().contains(&json!(5037))
         );
-        assert_eq!(extend_plan(plan.clone(), &eph)["loopback_except"], *closed);
+        assert_eq!(
+            extend_plan(plan.clone(), &eph, "claude")["loopback_except"],
+            *closed
+        );
         assert!(
-            extend_plan(base.clone(), &SandboxDelta::default())
+            extend_plan(base.clone(), &SandboxDelta::default(), "claude")
                 .get("loopback_except")
                 .is_none()
         );
         let none = json!({ "mode": "none" });
-        assert_eq!(extend_plan(none.clone(), &delta), none);
+        assert_eq!(extend_plan(none.clone(), &delta, "claude"), none);
     }
 
     #[test]
@@ -466,5 +495,37 @@ mod tests {
         let mut c = cfg();
         c.sandbox.mode = SandboxMode::None;
         assert_eq!(plan(&c), json!({ "mode": "none" }));
+    }
+
+    #[test]
+    fn a_revealed_login_goes_to_this_agents_kind_read_only_and_nothing_else_changes() {
+        let mut c = cfg();
+        c.sandbox
+            .agent_readable
+            .insert("claude".into(), vec!["/home/u/.config/gh".into()]);
+        let base = plan(&c);
+        use hq_core::grants::SandboxDelta;
+        let delta = SandboxDelta {
+            reveal: vec!["/home/u/.azure".into()],
+            ..Default::default()
+        };
+        let got = extend_plan(base.clone(), &delta, "claude");
+        assert_eq!(
+            got["agent_readable"]["claude"],
+            json!(["/home/u/.config/gh", "/home/u/.azure"]),
+            "the owner's own entries are kept"
+        );
+        assert_eq!(
+            got["readable"], base["readable"],
+            "never added to the read list"
+        );
+        assert_eq!(got["writable"], base["writable"]);
+        let other = extend_plan(base.clone(), &delta, "codex");
+        assert_eq!(other["agent_readable"]["codex"], json!(["/home/u/.azure"]));
+        assert_eq!(
+            extend_plan(got.clone(), &delta, "claude"),
+            got,
+            "applying twice adds nothing"
+        );
     }
 }

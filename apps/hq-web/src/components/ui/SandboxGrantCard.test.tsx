@@ -150,4 +150,20 @@ describe('SandboxGrantCard', () => {
     expect(out).toContain('role="alert"')
     expect(out).toContain('this request is not on a task, so it cannot be allowed for one')
   })
+
+  test('a saved login offers only this session, never a task, repository or starter choice', () => {
+    for (const resource of ['~/.azure', '/home/user/.config/gcloud', '/home/user/.aws/']) {
+      const out = html(
+        createElement(SandboxGrantCard, {
+          grant: baseGrant({ capability: 'fs_read', resource }),
+          starters,
+          onAnswer: () => {},
+        }),
+      )
+      expect(out).toContain(t('grants_allow_once'))
+      expect(out).not.toContain(t('grants_allow_task'))
+      expect(out).not.toContain(t('grants_allow_repo'))
+      expect(out).not.toContain(t('grants_allow_starter_mobile_dev'))
+    }
+  })
 })

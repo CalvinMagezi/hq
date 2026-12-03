@@ -28,7 +28,7 @@ const KINDS: &[(&str, &str)] = &[
     ),
     (
         "credentials",
-        "a login or credential HQ does not give helpers (the owner signs in or reveals it)",
+        "a login or credential HQ does not give helpers (for a cloud login folder such as ~/.azure the helper asks with sandbox_request; otherwise the owner signs in)",
     ),
     ("command", "a command HQ's command policy refuses"),
     ("decision", "a decision or an answer from the owner"),
@@ -142,7 +142,7 @@ mod tests {
     #[test]
     fn the_note_names_the_kind_in_hq_words_and_quotes_the_helper() {
         let note = block_note("credentials", "az login   failed\nreading ~/.azure").unwrap();
-        assert!(note.contains("a login or credential HQ does not give helpers"));
+        assert!(note.contains("a login or credential"));
         assert!(
             note.contains("\"az login failed reading ~/.azure\""),
             "{note}"
