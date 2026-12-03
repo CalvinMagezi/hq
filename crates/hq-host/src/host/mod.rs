@@ -709,7 +709,16 @@ impl Host {
                     },
                 )?)
             }
-            None => None,
+            None => {
+                // No sandbox, so `confine` did not run: the helper's folder is still trusted.
+                crate::trust::record_for_home(
+                    spec.agent.as_deref(),
+                    sandbox::home().as_deref(),
+                    &spec.env,
+                    &spec.cwd,
+                );
+                None
+            }
         };
         let (exec, egress_port, staged) = match confined {
             Some(c) => {
@@ -815,7 +824,16 @@ impl Host {
                     },
                 )?)
             }
-            None => None,
+            None => {
+                // No sandbox, so `confine` did not run: the helper's folder is still trusted.
+                crate::trust::record_for_home(
+                    spec.agent.as_deref(),
+                    sandbox::home().as_deref(),
+                    &spec.env,
+                    &spec.cwd,
+                );
+                None
+            }
         };
         let (exec, egress_port, staged) = match confined {
             Some(c) => {

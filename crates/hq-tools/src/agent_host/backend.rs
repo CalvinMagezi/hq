@@ -52,6 +52,9 @@ pub struct CommandRun {
     pub env: Vec<(String, String)>,
 }
 
+/// The sentence that goes beside a host whose running code is older than what is installed.
+pub const STALE_HOST_NOTE: &str = "A newer hq is installed on this machine than the one this host is running, so fixes made since it started (folder trust, sandbox, dialogs) are not in effect. Restart the host service when no agent is mid-task (rerun scripts/install-hq.sh with HQ_RESTART_HOST=1); that stops the agents it runs, and they stay resumable.";
+
 /// What HQ needs from whatever hosts coding agents: the host protocol today, a
 /// built-in host later. Calls block, like the host protocol they wrap, so async
 /// callers use [`super::blocking`].
@@ -303,6 +306,12 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
             code: "unsupported".into(),
             message: format!("host '{}' has no lockdown", self.name()),
         })
+    }
+    /// Whether a newer `hq` is installed on the host's machine than the one the running host was
+    /// started from. A host keeps running the code it started with: pre-trust, sandbox and
+    /// dialog fixes reach it only when it is restarted. `None` when this host cannot say.
+    fn binary_stale(&self) -> Option<bool> {
+        None
     }
     /// The lockdown in force on this host, `null` when there is none.
     fn lockdown_status(&self) -> Result<serde_json::Value, AgentHostError> {
