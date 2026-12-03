@@ -14,6 +14,7 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     report_search_index(config);
     super::vault_health::doctor(config);
     report_agent_hosts(config);
+    issues += report_chat_relays(config);
     super::quota::doctor(config).await;
     report_web_search(config).await;
     report_import_tools();
@@ -494,6 +495,73 @@ fn agent_host_lines(
         KeepAwake::Off => {}
     }
     lines
+}
+
+/// The chat relays HQ is set to run, and whether each is answering. A relay that died leaves a
+/// status file that says "connected"; the heartbeat in it is what shows the relay is really there.
+/// Returns how many are not.
+fn report_chat_relays(config: &HqConfig) -> usize {
+    use hq_relay::relay_health::{assess, read_relay_status};
+    let now = chrono::Utc::now().timestamp();
+    let configured = [
+        (
+            "Telegram",
+            "telegram",
+            config.relay.telegram_enabled && config.relay.telegram_token.is_some(),
+        ),
+        (
+            "Discord",
+            "discord",
+            config.relay.discord_enabled && config.relay.discord_token.is_some(),
+        ),
+    ];
+    let mut lines = Vec::new();
+    for (name, platform, on) in configured {
+        if on {
+            let status = read_relay_status(&config.vault_path, platform);
+            lines.push(relay_line(name, &assess(status.as_ref(), now)));
+        }
+    }
+    if lines.is_empty() {
+        return 0;
+    }
+    println!("\nChat relays");
+    let mut problems = 0;
+    for Line(label, text) in lines {
+        if label != "ok" {
+            problems += 1;
+        }
+        println!("  {label}  {text}");
+    }
+    problems
+}
+
+fn relay_line(name: &str, health: &hq_relay::relay_health::Health) -> Line {
+    use hq_relay::relay_health::Health;
+    let age = |secs: i64| match secs {
+        0..=89 => format!("{secs}s ago"),
+        90..=5399 => format!("{} min ago", secs / 60),
+        _ => format!("{} h ago", secs / 3600),
+    };
+    match health {
+        Health::NeverStarted => Line(
+            "warn",
+            format!("{name} is on in the config but has never reported in: HQ is not running it"),
+        ),
+        Health::Up { seen_secs_ago } => Line(
+            "ok",
+            format!("{name} connected, last confirmed {}", age(*seen_secs_ago)),
+        ),
+        Health::Silent { seen_secs_ago } => Line(
+            "warn",
+            format!(
+                "{name} last confirmed {} and has said nothing since: the relay is probably not \
+                 running, and messages to the bot go unanswered",
+                age(*seen_secs_ago)
+            ),
+        ),
+        Health::Down(reason) => Line("warn", format!("{name} is down: {reason}")),
+    }
 }
 
 /// The daemon refreshes its report every tick, a few seconds apart; this much silence means it is
@@ -1064,6 +1132,31 @@ mod tests {
             &[],
         );
         assert!(exits.is_err());
+    }
+
+    #[test]
+    fn a_relay_is_ok_only_when_it_is_really_there() {
+        use hq_relay::relay_health::Health;
+        let line = |h| relay_line("Telegram", &h);
+        assert_eq!(line(Health::Up { seen_secs_ago: 30 }).0, "ok");
+        for bad in [
+            Health::NeverStarted,
+            Health::Silent {
+                seen_secs_ago: 7_200,
+            },
+            Health::Down("Telegram rejected the bot token".into()),
+        ] {
+            assert_eq!(line(bad).0, "warn");
+        }
+        let silent = line(Health::Silent {
+            seen_secs_ago: 7_200,
+        });
+        assert!(silent.1.contains("2 h ago"));
+        assert!(
+            line(Health::Down("token rejected".into()))
+                .1
+                .contains("token rejected")
+        );
     }
 
     #[test]

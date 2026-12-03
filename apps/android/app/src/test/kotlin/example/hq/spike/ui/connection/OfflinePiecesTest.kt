@@ -41,6 +41,13 @@ class OfflinePiecesTest {
         assertEquals(R.string.chat_bar_stopped, ChatBanner.words(Connection.Stopped(0, null)))
         assertEquals(R.string.chat_bar_reconnecting, ChatBanner.words(Connection.Reconnecting(0)))
         assertEquals(R.string.chat_bar_ai_down, ChatBanner.words(Connection.AiNotAnswering(null, 0)))
+        assertEquals(R.string.chat_bar_ai_key, ChatBanner.words(Connection.AiNotAnswering("p", 0, "auth")))
+        assertEquals(R.string.chat_bar_ai_credit, ChatBanner.words(Connection.AiNotAnswering("p", 0, "quota")))
+        assertEquals(R.string.chat_bar_ai_limited, ChatBanner.words(Connection.AiNotAnswering("p", 0, "rate_limit")))
+        assertEquals(R.string.chat_bar_ai_limited, ChatBanner.words(Connection.AiNotAnswering("p", 0, "overloaded")))
+        assertEquals(R.string.chat_bar_ai_model, ChatBanner.words(Connection.AiNotAnswering("p", 0, "not_found")))
+        assertEquals(R.string.chat_bar_ai_down, ChatBanner.words(Connection.AiNotAnswering("p", 0, "timeout")))
+        assertEquals(R.string.chat_bar_ai_down, ChatBanner.words(Connection.AiNotAnswering("p", 0, "something_new")))
         assertEquals(R.string.chat_bar_signed_out, ChatBanner.words(Connection.ServerSignedOut))
         assertEquals("You're offline. Messages wait here and send when you're back online.", w.s(ChatBanner.words(Connection.Offline(0))!!))
     }
@@ -51,6 +58,7 @@ class OfflinePiecesTest {
         assertFalse(down.answering)
         assertEquals("b", down.failingService)
         assertEquals(200_000L, down.failedAtMs)
+        assertEquals("auth", down.kind)
         assertTrue(AiStatus.parse("not json").answering)
     }
 }

@@ -8,9 +8,12 @@ import { deliverablesFirst, type ReplyFile } from '~/lib/replyFiles'
 import { CREDITS_TOOLTIP, formatCredits, totalCredits, type StepCredit } from '~/lib/stepCredits'
 import { ToolCallBlock } from './ToolCallBlock'
 import { LiveLine } from './LiveLine'
-import { FileCard, MadeCard, SourceChips } from './ReplyExtras'
+import { FileCard, MadeCard } from './ReplyExtras'
+import { MessageSheet } from './MessageSheet'
+import { mergeHandlers, useLongPress } from './useLongPress'
+import { hasWhatUsed } from '~/lib/whatUsed'
 import { RememberedChip } from './RememberedChip'
-import { madeNotes, relevantSources, type MadeNote, type ReplySource } from '~/lib/replySources'
+import { madeNotes, type MadeNote } from '~/lib/replySources'
 import { ThinkingPanel } from './ThinkingPanel'
 import { MessageAttachments } from './AttachmentChips'
 import { t, type StringKey } from '~/strings'
@@ -71,7 +74,8 @@ interface Props {
   /** Live only: the live line offers it after ten seconds. */
   onStop?: () => void
   /** A source chip was pressed. */
-  onOpenSource?: (source: ReplySource) => void
+  /** Opens what this reply used: the notes it read, its sources, its steps and cost. */
+  onOpenUsed?: () => void
   /** A made note's Open was pressed. */
   onOpenMade?: (note: MadeNote) => void
   /** Helpers still working in real state. */
@@ -88,14 +92,16 @@ interface Props {
  * One chat message. A streaming reply renders through this same layout
  * (thinking, tools, then text), so nothing moves when it becomes a saved message.
  */
-export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onStop, onOpenSource, onOpenMade, runningHelpers, quoted, onReply, onStar }: Props) {
+export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar }: Props) {
   const [copied, setCopied] = useState(false)
-  const swipe = useSwipeToReply(live ? undefined : onReply)
+  const [sheet, setSheet] = useState(false)
+  // A touch screen has no hover: a held message opens its sheet, and swiping it to the right still replies.
+  const swipe = mergeHandlers(useSwipeToReply(live ? undefined : onReply), useLongPress(live ? undefined : () => setSheet(true)))
   const isUser = message.role === 'user'
+  const usedOpen = !isUser && !live && hasWhatUsed(message.toolSteps) ? onOpenUsed : undefined
   const steps = message.toolSteps ?? []
   const replyCredits = isUser ? null : totalCredits(message.stepCredits)
   // What the reply read and made is only known once it is saved; while it streams, the live line speaks.
-  const sources = !isUser && !live ? relevantSources(steps, message.content) : []
   const made = !isUser && !live ? madeNotes(steps) : []
 
   const handleCopy = () => {
@@ -136,7 +142,6 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       {made.map((n) => (
         <MadeCard key={n.path} note={n} onOpen={(note) => onOpenMade?.(note)} />
       ))}
-      {sources.length > 0 && <SourceChips sources={sources} onOpen={(s) => onOpenSource?.(s)} />}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
 
       {!live && (
@@ -148,6 +153,11 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
               <span className="hq-meta-gap" title={CREDITS_TOOLTIP}>
                 {formatCredits(replyCredits)}
               </span>
+            )}
+            {usedOpen && (
+              <button type="button" className="a-link hq-meta-gap" onClick={usedOpen}>
+                {t('chat_what_used')}
+              </button>
             )}
           </span>
           <span className="hq-msg-actions">
@@ -195,6 +205,19 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
             )}
           </span>
         </div>
+      )}
+      {sheet && (
+        <MessageSheet
+          starred={!!message.starred}
+          onClose={() => setSheet(false)}
+          onReply={onReply}
+          onStar={onStar}
+          onCopy={handleCopy}
+          copied={copied}
+          onSave={message.content ? onSave : undefined}
+          onMakeTask={message.content ? onMakeTask : undefined}
+          onUsed={usedOpen}
+        />
       )}
     </div>
   )

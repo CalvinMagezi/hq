@@ -10,7 +10,7 @@ import { LiveTurnView } from './LiveTurnView'
 import { StreamErrorBoundary } from './StreamErrorBoundary'
 import { useStickToBottom } from './useStickToBottom'
 import { isMcpLocked } from './mcpLock'
-import type { MadeNote, ReplySource } from '~/lib/replySources'
+import type { MadeNote } from '~/lib/replySources'
 
 // Start fetching the previous page a little before the very top is reached.
 const LOAD_OLDER_MARGIN = '400px 0px 0px 0px'
@@ -42,7 +42,8 @@ interface Props {
   /** Stops the running reply; the live line offers it after ten seconds. */
   onStop?: () => void
   /** Shows a source a reply read in the pane. */
-  onOpenSource?: (source: ReplySource) => void
+  /** Opens what a reply used. */
+  onOpenUsed?: (message: ThreadMessage) => void
   /** Shows a note a reply made in the pane. */
   onOpenMade?: (note: MadeNote) => void
   /** Puts this message above the composer as the one the next message answers. */
@@ -59,7 +60,7 @@ export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined
 }
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
-export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenSource, onOpenMade, onReply, onStar }: Props) {
+export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar }: Props) {
   const liveTurn = useLiveTurn(threadId)
   const { connected } = useWS()
   const unansweredKey = connected ? 'fail_finish_reply_no_reply' : 'fail_finish_reply_unreachable'
@@ -123,7 +124,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
               quoted={quotedFor(messages, m.replyTo)}
               onReply={onReply && isSaved(m) && !m.driver ? () => onReply(m) : undefined}
               onStar={onStar && isSaved(m) && !m.offRecord ? () => onStar(m) : undefined}
-              onOpenSource={onOpenSource}
+              onOpenUsed={onOpenUsed && m.role === 'assistant' ? () => onOpenUsed(m) : undefined}
               onOpenMade={onOpenMade}
               onEdit={m.role === 'user' && !liveTurn && isSaved(m) && !isMcpLocked(messages, i) ? () => onEdit(m) : undefined}
               onRegenerate={canRegenerate && m === last ? onRegenerate : undefined}

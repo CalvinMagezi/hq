@@ -24,6 +24,9 @@ interface Props {
 export function UpdateRow({ notification: n, selected, onClear, busy }: Props) {
   const Icon = KIND_ICON[updateKind(n)]
   const from = serverHqLine(n)
+  // A decided request reads as what was decided: Allowed or Declined, never a bare title.
+  const decided = n.kind === 'action_needed' && n.state !== 'pending'
+  const title = decided ? t(n.state === 'approved' ? 'inbox_done_allowed' : 'inbox_done_declined', { title: n.title }) : n.title
   // Only a waiting update is ever new; an older HQ says nothing about read, so nothing is marked.
   const unread = n.read === false && n.state === 'pending'
   return (
@@ -40,7 +43,7 @@ export function UpdateRow({ notification: n, selected, onClear, busy }: Props) {
       >
         <b>
           {unread && <span className="a-sr">{t('inbox_new_update')}: </span>}
-          {n.title}
+          {title}
         </b>
         <span>{from ? `${from}. ${n.description}` : n.description}</span>
       </Link>

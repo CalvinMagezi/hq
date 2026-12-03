@@ -97,6 +97,8 @@ data class NotesUi(
     val matters: Int? = null,
     val starred: StarredView = StarredView(),
     val stack: List<NotesRoute> = emptyList(),
+    /** The page under the stack was opened from the chat: its bar says Chat and Back returns to the thread. */
+    val fromChat: Boolean = false,
     val folder: FolderView? = null,
     val reader: ReaderPhase = ReaderPhase.Loading,
     val write: WriteState? = null,
@@ -129,6 +131,9 @@ data class NotesUi(
 ) {
 
     val top: NotesRoute? get() = stack.lastOrNull()
+
+    /** The bar names the chat only on the first note page, the one the chat opened; a link followed from it goes back one page at a time. */
+    val chatBack: Boolean get() = fromChat && stack.size == 1 && top is NotesRoute.Reader
 
     /** The quiet dot on Vault in the bar. Never a number. */
     val dot: Boolean get() = hasNew && !dotCleared

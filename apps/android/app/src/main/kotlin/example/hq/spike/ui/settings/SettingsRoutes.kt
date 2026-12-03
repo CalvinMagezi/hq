@@ -30,6 +30,7 @@ object SettingsRoutes {
     val PARENT: Map<SettingsPage, SettingsPage> = mapOf(
         SettingsPage.KeepRunning to SettingsPage.Background,
         SettingsPage.Origins to SettingsPage.Safety,
+        SettingsPage.Access to SettingsPage.Safety,
         SettingsPage.Noticed to SettingsPage.Technical,
         SettingsPage.SetupApp to SettingsPage.Messaging,
         SettingsPage.PairApp to SettingsPage.Messaging,

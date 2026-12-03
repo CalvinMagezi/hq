@@ -115,9 +115,9 @@ describe('the card slot (check 4)', () => {
 })
 
 describe('the shell (check 5)', () => {
-  test('the header has no clock and the rail has no Usage', () => {
-    expect(existsSync(join(src, 'components/HeaderClock.tsx'))).toBe(false)
-    expect(read('routes/__root.tsx')).not.toContain('HeaderClock')
+  test('the header shows the clock again, on the owner\'s ask, and the rail has no Usage', () => {
+    expect(existsSync(join(src, 'components/HeaderClock.tsx'))).toBe(true)
+    expect(read('routes/__root.tsx')).toContain('<HeaderClock />')
     expect(read('components/AppRail.tsx')).not.toMatch(/Usage|\/usage/)
   })
 
@@ -200,4 +200,10 @@ describe('the GitHub row says where the connection stands', () => {
     expect(row?.path).toBe('/settings/github')
     expect(settingsGroups({ lite: true, hub: false }).flatMap((g) => g.rows).some((r) => r.id === 'github')).toBe(false)
   })
+})
+
+test('the sites HQ reads without asking live on the Access page, not on Safety', () => {
+  const routes = readFileSync(join(import.meta.dir, '..', 'routes', 'settings.tsx'), 'utf8')
+  expect(routes).toMatch(/sites=\{<TrustedSites \/>\}/)
+  expect(routes).not.toMatch(/tab === 'safety' && <TrustedSites/)
 })

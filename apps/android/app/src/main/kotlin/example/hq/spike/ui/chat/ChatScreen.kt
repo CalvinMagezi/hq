@@ -80,6 +80,8 @@ fun ChatScreen(
     hasNeeds: Boolean = false,
     /** The composer's mic: opens the voice sheet, or the page that sets it up. */
     onVoice: () -> Unit = {},
+    /** The "While you were away" card above the conversation, when updates came in unread. */
+    away: @Composable () -> Unit = {},
 ) {
     val problemBar = ProblemBar.forState(status)
     val chips = FollowUpChips.forState(state, hasNeeds, problemBar != null)
@@ -93,6 +95,7 @@ fun ChatScreen(
                 if (state.sessions.count > 0) SessionsButton(state.sessions, actions.onOpenSessions)
             }
             DrivingStrip(state.sessions, actions.onOpenSessions)
+            away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.messages.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
                 SlashPalette(state.draft, actions.onSlash, Modifier.align(Alignment.BottomCenter))
@@ -159,8 +162,13 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (Strin
         if (state.addOpen) AddSheet(actions, pickers)
         state.picker?.let { PickerSheet(it, actions) }
         state.pressed?.let { id -> state.messages.firstOrNull { it.id == id }?.let { MessageActionsSheet(state, it, blocks, actions) } }
+        state.used?.let { id ->
+            state.messages.firstOrNull { it.id == id }?.let { m ->
+                UsedSheet(ReplyUsages.of(m.tools), onOpenNote = { path -> actions.onCloseUsed(); actions.onOpenNote(path) }, onOpenPage = actions.onOpenLink, onClose = actions.onCloseUsed)
+            }
+        }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
-        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null
+        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null
         androidx.compose.runtime.CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides coversBar) {
             state.notice?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }
@@ -257,7 +265,7 @@ private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, 
                 refused = m.refused,
             )
         } else {
-            ReplyBubble(m, blocks)
+            ReplyBubble(m, blocks, onUsed = if (saved) actions.onUsed else null)
         }
     }
 }
@@ -337,6 +345,9 @@ private fun SuggestionChip(icon: ImageVector, label: String, capability: String?
 /** One line at the bottom: what just happened, and sometimes a word to undo it. The shell closes it. */
 @Composable
 private fun Snack(notice: Notice, actions: ChatActions, modifier: Modifier) {
-    AttentionOrInline(if (notice.action != null) AttentionKind.UndoSnackbar else AttentionKind.Snackbar, rememberAttentionKey(), modifier.navigationBarsPadding(), actions.onDismissNotice, restartOn = notice, timeoutMs = notice.timeoutMs) { m -> SnackbarRow(notice.text, notice.action, actions.onUndo, m) }
+    AttentionOrInline(if (notice.action != null) AttentionKind.UndoSnackbar else AttentionKind.Snackbar, rememberAttentionKey(), modifier.navigationBarsPadding(), actions.onDismissNotice, restartOn = notice, timeoutMs = notice.timeoutMs) { m ->
+        if (notice.shelf != null && notice.action != null) StarSnackRow(notice.text, notice.shelf, notice.action, actions.onOpenShelf, actions.onUndo, m)
+        else SnackbarRow(notice.text, notice.action, actions.onUndo, m)
+    }
 }
 

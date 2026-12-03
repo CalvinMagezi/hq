@@ -643,6 +643,19 @@ pub(crate) fn write_relay_status(
     detail: Option<&str>,
     error_message: Option<&str>,
 ) {
+    write_relay_status_fresh(vault_path, platform, status, detail, error_message, None);
+}
+
+/// [`write_relay_status`] for a relay that keeps a heartbeat: `fresh_for_secs` says how long
+/// the file may be believed, so readers stop trusting it when the heartbeat stops.
+pub(crate) fn write_relay_status_fresh(
+    vault_path: &std::path::Path,
+    platform: &str,
+    status: &str,
+    detail: Option<&str>,
+    error_message: Option<&str>,
+    fresh_for_secs: Option<u64>,
+) {
     if !valid_platform(platform) {
         tracing::warn!(
             "write_relay_status: rejected unknown platform {:?}",
@@ -658,6 +671,7 @@ pub(crate) fn write_relay_status(
         "last_seen": chrono::Utc::now().to_rfc3339(),
         "detail": detail,
         "error_message": error_message,
+        "fresh_for_secs": fresh_for_secs,
     });
     if let Ok(json) = serde_json::to_string_pretty(&payload) {
         let _ = std::fs::write(&path, json);

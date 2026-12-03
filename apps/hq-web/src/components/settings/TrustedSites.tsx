@@ -40,7 +40,7 @@ export function TrustedSites() {
   const domains = data?.domains ?? []
   return (
     <>
-      <section className="a-card mx-4 mb-3">
+      <section className="a-card">
         <b className="a-body-b">{t('sites_domains_title')}</b>
         <p className="a-body-sm">{t('sites_domains_body')}</p>
         <form
@@ -63,7 +63,7 @@ export function TrustedSites() {
         <ul>{domains.map(row)}</ul>
       </section>
       {earned.length > 0 && (
-        <section className="a-card mx-4 mb-3">
+        <section className="a-card">
           <b className="a-body-b">{t('sites_trusted_title')}</b>
           <p className="a-body-sm">{t('sites_trusted_body')}</p>
           <ul>{earned.map(row)}</ul>

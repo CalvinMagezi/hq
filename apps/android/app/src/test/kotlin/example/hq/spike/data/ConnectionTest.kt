@@ -29,6 +29,15 @@ class ConnectionTest {
         assertEquals(Connection.Connected, ConnectionRules.decide(inputs()))
     }
 
+    @Test fun the_ai_state_carries_the_recorded_failure_kind_through() {
+        val i = inputs(ai = now - 1)
+        assertEquals(null, (ConnectionRules.decide(i) as Connection.AiNotAnswering).kind)
+        val named = ConnectionRules.decide(i.copy(aiFailingKind = "auth")) as Connection.AiNotAnswering
+        assertEquals("auth", named.kind)
+        assertEquals(AiCause.Key, AiCause.of(named.kind))
+        assertEquals(AiCause.Unknown, AiCause.of(null))
+    }
+
     @Test fun stopped_is_judged_by_progress_never_a_fixed_timer() {
         assertTrue(ConnectionRules.decide(inputs(step = 1, moved = now - 59_000)) is Connection.Starting)
         assertTrue(ConnectionRules.decide(inputs(step = 1, moved = now - 60_000)) is Connection.Stopped)

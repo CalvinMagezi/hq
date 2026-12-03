@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Link, Outlet, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
+import { backToChatFrom, routeTrail } from '~/lib/routes'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -264,12 +265,14 @@ export interface LocationBarProps {
   canForward?: boolean
   onBack?: () => void
   onForward?: () => void
+  /** The note was opened from a chat: its back button says Chat and returns there. */
+  onChat?: () => void
 }
 
 const noop = () => {}
 
 /** Where you are in the Vault, with Back, Forward and Up, and the button that opens the folder tree. */
-export function LocationBar({ path, isFile, extra, root, treeOpen, treeMode, onToggleTree, canBack = false, canForward = false, onBack = noop, onForward = noop }: LocationBarProps) {
+export function LocationBar({ path, isFile, extra, root, treeOpen, treeMode, onToggleTree, canBack = false, canForward = false, onBack = noop, onForward = noop, onChat }: LocationBarProps) {
   const trail = trailOf(path, isFile)
   const parts = extra ? [...trail, { name: extra, path: '' }] : trail
   const up = extra ? '' : upTarget(path)
@@ -295,6 +298,12 @@ export function LocationBar({ path, isFile, extra, root, treeOpen, treeMode, onT
   const toggleLabel = treeOpen && !sheet ? t('vault_tree_hide') : t('vault_tree_show')
   return (
     <div className="vn-bar">
+      {onChat && (
+        <button type="button" className="a-btn quiet compact vn-chat" aria-label={t('vault_back_to_chat')} onClick={onChat}>
+          <ArrowLeft className="a-ic sm" aria-hidden="true" />
+          {t('place_chat')}
+        </button>
+      )}
       <HistoryButtons canBack={canBack} canForward={canForward} onBack={onBack} onForward={onForward} />
       <UpLink up={up} />
       <nav className="vn-crumbs" aria-label={t('vault_nav_label')}>
@@ -679,6 +688,9 @@ export function VaultShell({ children }: { children?: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   const navigate = useNavigate()
   const history = useVaultHistory()
+  const router = useRouter()
+  // The page the Vault was entered from, read once as the Vault opens.
+  const [entered] = useState(() => ({ from: routeTrail.current, note: pathname }))
   const { path, special } = vaultLocation(pathname)
   const treeQuery = useQuery(noteTreeQuery(NOTEBOOKS))
   const root = treeQuery.data?.tree
@@ -776,6 +788,7 @@ export function VaultShell({ children }: { children?: ReactNode }) {
         canForward={history.canForward}
         onBack={history.back}
         onForward={history.forward}
+        onChat={backToChatFrom(entered, pathname) ? () => router.history.back() : undefined}
       />
       <div className="vn-body">
         {treeMode === 'panel' && treeOpen && tree('panel')}

@@ -8,10 +8,6 @@ interface WorkPaneStore {
   toggle: (threadId: string) => void
   close: (threadId: string) => void
   showTab: (threadId: string, tab: PaneTab) => void
-  /** Opens the Result tab on a note, or returns to the chat's results list when null. */
-  showNote: (threadId: string, path: string | null) => void
-  /** Opens the Context tab on a source. */
-  showSource: (threadId: string, ref: string | null) => void
 }
 
 export const useWorkPane = create<WorkPaneStore>((set, get) => {
@@ -23,8 +19,6 @@ export const useWorkPane = create<WorkPaneStore>((set, get) => {
     toggle: (threadId) => patch(threadId, { open: !(get().byThread[threadId]?.open ?? false) }),
     close: (threadId) => patch(threadId, { open: false }),
     showTab: (threadId, tab) => patch(threadId, { open: true, tab }),
-    showNote: (threadId, path) => patch(threadId, { open: true, tab: 'result', note: path }),
-    showSource: (threadId, ref) => patch(threadId, { open: true, tab: 'context', source: ref }),
   }
 })
 

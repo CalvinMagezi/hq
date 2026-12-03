@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { t } from '~/strings'
+import { approvalMessage } from '~/lib/approvalMessage'
 
 const QUOTE_LIMIT = 600
 
@@ -42,21 +43,44 @@ export interface ApprovalCardProps {
   more?: ReactNode
 }
 
-/** One approval: the exact tool call first, HQ's words after, Decline left of Allow. */
+/** One approval: the message HQ will send (or the exact tool call), HQ's words after, Decline left of Allow. */
 export function ApprovalCard(p: ApprovalCardProps) {
   const raw = p.command ?? quoteArgs(p.args)
   const cut = raw.length > QUOTE_LIMIT
   const shown = cut ? raw.slice(0, QUOTE_LIMIT) : raw
   const allow = allowLabel(p.loses, p.verb)
+  // The card quotes the message when the request is about sending words; the tool call itself sits under "Show the exact request".
+  const message = p.command ? null : approvalMessage(p.args)
+  const call = (
+    <blockquote className="a-quote" data-testid="approval-quote">
+      {p.tool && <code data-testid="approval-tool">{p.tool}</code>}
+      {shown && <pre className="whitespace-pre-wrap break-words">{shown}</pre>}
+      {!p.tool && !shown && <span>{t('approval_not_read')}</span>}
+      {cut && <small>{t('approval_more')}</small>}
+    </blockquote>
+  )
   return (
     <section className="a-card" aria-label={t('approval_head', { who: t('approval_who_hq') })}>
-      <p className="text-xs font-semibold">{p.quoteTitle}</p>
-      <blockquote className="a-quote" data-testid="approval-quote">
-        {p.tool && <code data-testid="approval-tool">{p.tool}</code>}
-        {shown && <pre className="whitespace-pre-wrap break-words">{shown}</pre>}
-        {!p.tool && !shown && <span>{t('approval_not_read')}</span>}
-        {cut && <small>{t('approval_more')}</small>}
-      </blockquote>
+      {message ? (
+        <>
+          <p className="text-xs font-semibold">{t('approval_quote_send')}</p>
+          <blockquote className="a-quote" data-testid="approval-message">
+            {message.lines.map((line, i) => (
+              <p key={i}>{line}</p>
+            ))}
+            {message.more && <small>{t('approval_more')}</small>}
+          </blockquote>
+          <details className="hq-approval-call">
+            <summary>{t('approval_show_call')}</summary>
+            {call}
+          </details>
+        </>
+      ) : (
+        <>
+          <p className="text-xs font-semibold">{p.quoteTitle}</p>
+          {call}
+        </>
+      )}
       {p.inWords && (
         <>
           <p className="text-xs font-semibold">{t('approval_in_words')}</p>

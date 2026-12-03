@@ -72,6 +72,10 @@ data class InboxCard(
     val alsoIds: List<String> = emptyList(),
     /** Parsed details of a sandbox-grants access request, shown on its Inbox card and details page. */
     val sandboxGrant: ParsedSandboxGrant? = null,
+    /** For an approval to send something: the message itself, whose first two lines the card quotes in place of the tool call. */
+    val sends: MessageQuote? = null,
+    /** For an update: whether the owner has seen it. Null when HQ does not say. */
+    val read: Boolean? = null,
 ) {
     val ids: List<String> get() = listOf(id) + alsoIds
 
@@ -106,7 +110,7 @@ object InboxWords {
         c.copy(
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
-            openLabel = bringBackLabel(item),
+            openLabel = bringBackLabel(item), read = item.read,
         )
     }
 
@@ -160,7 +164,7 @@ object InboxWords {
                 val (quote, rest) = splitQuote(item.description)
                 val full = Plain.strip(rest.trim())
                 val body = if (full.length > APPROVAL_BODY) full.take(APPROVAL_BODY).trimEnd() + "…" else full
-                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, full.length <= APPROVAL_BODY, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, quote = quote, threadId = item.approval?.threadId)
+                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, full.length <= APPROVAL_BODY, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args))
             }
             else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
         }

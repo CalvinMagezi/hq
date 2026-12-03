@@ -65,3 +65,8 @@ export function splitLater(items: NotificationItem[], later: LaterMap, now: numb
   const waiting = items.filter((n) => (later[n.id] ?? 0) > now)
   return { waiting, rest: items.filter((n) => !((later[n.id] ?? 0) > now)) }
 }
+
+/** The unread updates: the server's unread count covers every waiting item, and the requests are not updates. */
+export function unreadUpdates(unread: number, pendingRequests: number): number {
+  return Math.max(0, unread - pendingRequests)
+}

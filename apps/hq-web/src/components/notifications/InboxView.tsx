@@ -74,6 +74,11 @@ export interface InboxViewProps {
   loadingAction: string | null
   onOpenLink: (link: string) => void
   now?: number
+  /**
+   * The list alone, for the pane beside the chat: no title, doors, tabs or search, and no detail pane. 'needs' is the
+   * requests waiting; 'activity' is Updates and Done under one switch. The page leaves it unset.
+   */
+  embedded?: 'needs' | 'activity'
 }
 
 function Empty({ children }: { children: string }) {
@@ -131,8 +136,27 @@ function UpdateDays({ items, now, selectedId, onClear, busy }: { items: Notifica
   )
 }
 
+/** The Updates | Done switch of Activity. Updates carries the count of what is unread, Done nothing. */
+function ActivitySwitch({ tab, unread, onTab }: { tab: InboxTab; unread: number; onTab: (tab: InboxTab) => void }) {
+  const options: { id: InboxTab; label: StringKey }[] = [
+    { id: 'all', label: 'inbox_tab_updates' },
+    { id: 'resolved', label: 'inbox_tab_done' },
+  ]
+  return (
+    <div className="hq-seg" role="tablist" aria-label={t('activity_switch_label')}>
+      {options.map(({ id, label }) => (
+        <button key={id} type="button" role="tab" aria-selected={tab === id} className="hq-seg-opt" onClick={() => onTab(id)}>
+          {t(label)}
+          {id === 'all' && unread > 0 && <em className="a-count">{unread}</em>}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /** The Inbox on the design's panes: tabs, search and the list on the left, the open item on the right. */
 export function InboxView(p: InboxViewProps) {
+  const embedded = p.embedded
   const now = p.now ?? Date.now()
   const counts = countByKind(p.tab === 'all' ? p.items : [])
   const shown = p.tab === 'all' && p.filter !== 'all' ? p.items.filter((n) => updateKind(n) === p.filter) : p.items
@@ -143,36 +167,41 @@ export function InboxView(p: InboxViewProps) {
 
   const list = (
     <>
-      <PaneHead title={t('inbox_title')}>
-        <button type="button" className="a-ib" disabled={p.refreshing} aria-label={t('inbox_refresh_feed')} onClick={p.onRefresh}>
-          <RefreshCw className={`a-ic${p.refreshing ? ' a-spin' : ''}`} aria-hidden="true" />
-        </button>
-      </PaneHead>
-      <nav className="hq-inbox-doors" aria-label={t('inbox_doors_label')}>
-        <Link to="/tasks" className="a-btn quiet compact">
-          {t('inbox_door_tasks')}
-        </Link>
-        <Link to="/helpers" className="a-btn quiet compact">
-          {t('inbox_door_helpers')}
-        </Link>
-      </nav>
-      <div className="a-tabs" role="tablist" aria-label={t('inbox_title')}>
-        {TABS.map(({ id, label }) => (
-          <button key={id} type="button" role="tab" className="a-tab" aria-selected={p.tab === id} onClick={() => p.onTab(id)}>
-            {t(label)}
-            {id === 'pending' && tabCount(id) > 0 && <em className="need">{tabCount(id)}</em>}
-            {/* Only Needs you carries a number; Updates has a quiet dot when something is unread, Done nothing. */}
-            {id === 'all' && tabCount(id) > 0 && <span className="a-dot hq-tab-dot" role="img" aria-label={t('inbox_updates_unread')} />}
-          </button>
-        ))}
-      </div>
-      <div className="hq-inbox-tools">
-        <label className="a-search">
-          <Search className="a-ic sm" aria-hidden="true" />
-          <span className="a-sr">{t('inbox_search')}</span>
-          <input type="search" value={p.query} onChange={(e) => p.onQuery(e.target.value)} placeholder={t('inbox_search')} />
-        </label>
-      </div>
+      {!embedded && (
+        <>
+          <PaneHead title={t('inbox_title')}>
+            <button type="button" className="a-ib" disabled={p.refreshing} aria-label={t('inbox_refresh_feed')} onClick={p.onRefresh}>
+              <RefreshCw className={`a-ic${p.refreshing ? ' a-spin' : ''}`} aria-hidden="true" />
+            </button>
+          </PaneHead>
+          <nav className="hq-inbox-doors" aria-label={t('inbox_doors_label')}>
+            <Link to="/tasks" className="a-btn quiet compact">
+              {t('inbox_door_tasks')}
+            </Link>
+            <Link to="/helpers" className="a-btn quiet compact">
+              {t('inbox_door_helpers')}
+            </Link>
+          </nav>
+          <div className="a-tabs" role="tablist" aria-label={t('inbox_title')}>
+            {TABS.map(({ id, label }) => (
+              <button key={id} type="button" role="tab" className="a-tab" aria-selected={p.tab === id} onClick={() => p.onTab(id)}>
+                {t(label)}
+                {id === 'pending' && tabCount(id) > 0 && <em className="need">{tabCount(id)}</em>}
+                {/* Only Needs you carries a number; Updates has a quiet dot when something is unread, Done nothing. */}
+                {id === 'all' && tabCount(id) > 0 && <span className="a-dot hq-tab-dot" role="img" aria-label={t('inbox_updates_unread')} />}
+              </button>
+            ))}
+          </div>
+          <div className="hq-inbox-tools">
+            <label className="a-search">
+              <Search className="a-ic sm" aria-hidden="true" />
+              <span className="a-sr">{t('inbox_search')}</span>
+              <input type="search" value={p.query} onChange={(e) => p.onQuery(e.target.value)} placeholder={t('inbox_search')} />
+            </label>
+          </div>
+        </>
+      )}
+      {embedded === 'activity' && <ActivitySwitch tab={p.tab} unread={p.updatesCount} onTab={p.onTab} />}
       <div className="hq-inbox-scroll">
         {p.tab === 'all' && (
           <>
@@ -297,6 +326,11 @@ export function InboxView(p: InboxViewProps) {
       </div>
     </>
   )
+
+  // Beside the chat there is no detail pane: a row opens its page, and the list is the whole of it.
+  if (embedded) {
+    return <div className={`hq-inbox-embedded hq-inbox-${embedded}`}>{list}</div>
+  }
 
   return (
     <Panes

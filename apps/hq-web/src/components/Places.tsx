@@ -1,5 +1,5 @@
-import { t } from '~/strings'
-import { Link } from '@tanstack/react-router'
+import { t, tn } from '~/strings'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { Bell, BookOpen, CheckSquare, Settings, Terminal } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
 import { inboxBadge } from '~/lib/inboxBadge'
@@ -33,6 +33,9 @@ export function inboxAria(count: number): string {
   return count === 1 ? t('nav_inbox_needs_one') : t('nav_inbox_needs_many', { n: count })
 }
 
+/** Whether the address is inside the Vault: the only place where Chat carries the count of what needs the person. */
+export const inVault = (pathname: string) => pathname === '/notes' || pathname.startsWith('/notes/')
+
 /** The places on the bar, as the rail (`a-rail-item`) or the phone's bottom bar (`a-nav-item`) draws them. Chat is raised on the HQ mark. */
 export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
   const helpers = useHQStore((s) => s.needsYouCount)
@@ -40,13 +43,16 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
   const count = inboxNeedsYou(pending, helpers)
   const badge = inboxBadge(count)
   const places = placesFor(useEdition())
+  const pathname = useRouterState({ select: (r) => r.location.pathname })
   const item = kind === 'rail' ? 'a-rail-item' : 'a-nav-item'
   return (
     <>
       {places.map((place) => {
         const label = t(LABELS[place.id])
         const chat = place.id === 'chat'
-        const withBadge = place.id === 'inbox' && badge
+        // Inbox keeps its badge where it is a place (Lite). Chat shows the count only while the person is in the Vault,
+        // since in the chat the pill in its head says it.
+        const withBadge = (place.id === 'inbox' || (place.id === 'chat' && inVault(pathname))) && badge
         const Icon = place.id === 'chat' ? null : ICONS[place.id]
         return (
           // Not exact: the place stays lit on every address under it (/notes/Projects/Plan.md lights Notes).
@@ -55,12 +61,15 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
             to={place.path}
             search={{}}
             className={chat ? `${item} ${kind === 'rail' ? 'a-rail-chat' : 'a-nav-chat'}` : item}
-            aria-label={withBadge ? `${label}, ${inboxAria(count)}` : undefined}
+            aria-label={withBadge ? `${label}, ${place.id === 'chat' ? tn('chat_needs_pill', count) : inboxAria(count)}` : undefined}
             activeOptions={{ exact: false, includeSearch: false }}
           >
             {chat ? (
-              <span className="a-hqb">
-                <span className="a-mark" />
+              <span className="a-hqb-wrap">
+                <span className="a-hqb">
+                  <span className="a-mark" />
+                </span>
+                {withBadge && badge && <span className="a-badge">{badge.label}</span>}
               </span>
             ) : (
               <span className="a-pill">

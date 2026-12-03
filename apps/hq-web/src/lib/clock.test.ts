@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { availableTimeZones, isValidTimeZone, readClock, zoneCity } from './clock'
+import { availableTimeZones, clockLine, isValidTimeZone, readClock, zoneCity } from './clock'
 
 test('isValidTimeZone accepts IANA names and rejects junk', () => {
   expect(isValidTimeZone('Africa/Kampala')).toBe(true)
@@ -45,4 +45,14 @@ test('the old clock key moves to hq-display-tz on first read', async () => {
   expect(readClockZone()).toBe('Africa/Kampala')
   expect(store.get('hq-display-tz')).toBe('Africa/Kampala')
   expect(store.has('hq.clock.timeZone')).toBe(false)
+})
+
+test('clockLine says the time, the day and the city of the zone it is given', () => {
+  expect(clockLine(new Date('2026-12-03T09:06:00Z'), 'Africa/Kampala')).toEqual({ time: '12:06', day: 'Thu 3 Dec', city: 'Kampala' })
+})
+
+test('clockLine moves the day with the zone, not with the browser', () => {
+  const late = new Date('2026-12-03T22:30:00Z')
+  expect(clockLine(late, 'Africa/Kampala').day).toBe('Fri 4 Dec')
+  expect(clockLine(late, 'America/New_York')).toEqual({ time: '17:30', day: 'Thu 3 Dec', city: 'New York' })
 })
