@@ -121,6 +121,36 @@ fn covered_by_rule(
     Ok(None)
 }
 
+/// A repository-wide "remember this login" the owner made that is still in force, as its rule id
+/// and when it ends. Only a rule for exactly this folder in this session's repository counts: not a
+/// task rule, not another repository's, and never an access rule (`fs_read` on the folder).
+fn remembered_login(
+    db: &Database,
+    paths: &dyn PathView,
+    asker: &Asker,
+    req: &GrantRequest,
+    now: i64,
+) -> Result<Option<(String, i64)>> {
+    let scopes: Vec<String> =
+        rule_scopes(db, asker.session, asker.task, &asker.cwd.to_string_lossy())
+            .into_iter()
+            .filter(|s| s.starts_with(store::REPO_SCOPE))
+            .collect();
+    let home = paths.home();
+    for rule in store::rules_for(db, &scopes, now)? {
+        if rule.capability != super::sandbox_access::LOGIN_RULE {
+            continue;
+        }
+        let resource = paths.canonical(&expand_resource(Capability::FsRead, &rule.resource, &home));
+        if resource == req.resource
+            && let Some(until) = rule.expires_at
+        {
+            return Ok(Some((rule.id, until)));
+        }
+    }
+    Ok(None)
+}
+
 /// The profile this session works under: the owner's binding for the session or its task.
 pub(super) fn profile_name(db: &Database, session: &str) -> Option<String> {
     let task = db
@@ -497,13 +527,25 @@ pub(super) fn decide(
         // The rule that approved it, so revoking the rule revokes this grant too.
         approved_note = store::rule_note(&rule_id);
     }
+    // A login the owner chose to remember for this repository (for a work day) is revealed to this
+    // session without a card. It is still one exact folder, read-only, for this session only.
+    let mut expires_at = Some(now + GRANT_TTL_SECS);
+    if credential && let Some((rule_id, until)) = remembered_login(db, paths, asker, &req, now)? {
+        decision = Decision::Approve(SandboxDelta {
+            reveal: vec![PathBuf::from(&req.resource)],
+            ..Default::default()
+        });
+        approved_note = store::rule_note(&rule_id);
+        expires_at = Some(until.min(now + GRANT_TTL_SECS));
+    }
+    let credential = credential && !matches!(decision, Decision::Approve(_));
     let (state, by, note, delta, expires) = match decision {
         Decision::Approve(d) => (
             store::ACTIVE,
             store::BY_POLICY,
             approved_note,
             d,
-            Some(now + GRANT_TTL_SECS),
+            expires_at,
         ),
         Decision::Ask(why) => (
             store::PENDING,
@@ -1041,6 +1083,111 @@ mod tests {
             .unwrap();
         }
         let out = ask(&f, Capability::FsRead, &f.at(".azure"));
+        assert!(matches!(out, Outcome::Pending { .. }), "{out:?}");
+    }
+
+    fn repo_scope(f: &Fixture) -> String {
+        format!(
+            "repo:{}",
+            repo_root(&f.db, SESSION, &f.cwd.to_string_lossy())
+        )
+    }
+
+    #[test]
+    fn a_login_the_owner_remembered_for_the_repository_is_revealed_without_a_card_until_it_lapses()
+    {
+        let f = fixture(true);
+        let until = 100 + super::super::sandbox_access::LOGIN_TTL_SECS;
+        store::add_rule(
+            &f.db,
+            &repo_scope(&f),
+            super::super::sandbox_access::LOGIN_RULE,
+            &f.at(".azure"),
+            "login remembered for this repository",
+            50,
+            Some(until),
+        )
+        .unwrap();
+        let out = ask(&f, Capability::FsRead, &f.at(".azure"));
+        let Outcome::Approved { id } = out else {
+            panic!("approved without asking: {out:?}");
+        };
+        assert_eq!(credential_card_count(&f), 0, "no card");
+        let g = store::get(&f.db, &id).unwrap().unwrap();
+        assert_eq!(g.decided_by, store::BY_POLICY);
+        assert!(g.expires_at.unwrap() <= until, "never outlives the rule");
+        // It still reaches only this session, only as a reveal of that one folder.
+        let cfg = AgentHostConfig::default();
+        let paths = TestPaths(f.home.clone());
+        let mine = launch_delta(&f.db, &cfg, SESSION, Some(&paths), 200);
+        assert_eq!(mine.reveal, vec![PathBuf::from(f.at(".azure"))]);
+        assert!(mine.readable.is_empty() && mine.writable.is_empty());
+        assert!(
+            launch_delta(&f.db, &cfg, "hs-2", Some(&paths), 200)
+                .reveal
+                .is_empty()
+        );
+        // Revoking the rule revokes what it approved.
+        let rule = store::all_rules(&f.db, 200).unwrap().remove(0);
+        assert!(store::revoke(&f.db, &rule.id, 300).unwrap());
+        assert!(
+            launch_delta(&f.db, &cfg, SESSION, Some(&paths), 301)
+                .reveal
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_remembered_login_covers_that_folder_only_in_that_repository_and_not_after_it_lapses() {
+        let f = fixture(true);
+        let rule = super::super::sandbox_access::LOGIN_RULE;
+        // A task rule, another repository's rule and a rule for another folder do not count.
+        store::add_rule(
+            &f.db,
+            "task:t1",
+            rule,
+            &f.at(".azure"),
+            "x",
+            50,
+            Some(90_000),
+        )
+        .unwrap();
+        store::add_rule(
+            &f.db,
+            "repo:/elsewhere",
+            rule,
+            &f.at(".azure"),
+            "x",
+            50,
+            Some(90_000),
+        )
+        .unwrap();
+        store::add_rule(
+            &f.db,
+            &repo_scope(&f),
+            rule,
+            &f.at(".kube"),
+            "x",
+            50,
+            Some(90_000),
+        )
+        .unwrap();
+        let out = ask(&f, Capability::FsRead, &f.at(".azure"));
+        assert!(matches!(out, Outcome::Pending { .. }), "{out:?}");
+        assert_eq!(credential_card_count(&f), 1);
+        // A rule for this repository and folder that has run out does not count either.
+        let g = fixture(true);
+        store::add_rule(
+            &g.db,
+            &repo_scope(&g),
+            rule,
+            &g.at(".azure"),
+            "x",
+            10,
+            Some(99),
+        )
+        .unwrap();
+        let out = ask(&g, Capability::FsRead, &g.at(".azure"));
         assert!(matches!(out, Outcome::Pending { .. }), "{out:?}");
     }
 
