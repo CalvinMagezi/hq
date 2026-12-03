@@ -21,6 +21,19 @@ const FILE_MODE: u32 = 0o600;
 
 /// Records trust for `cwd` for the agent kind `agent`, when it applies. Errors are reported on
 /// stderr and never stop the launch.
+/// [`record`] when HOME is known: Codex and Copilot, in a worktree HQ made for a helper, are
+/// trusted the same way Claude Code is.
+pub(crate) fn record_for_home(
+    agent: Option<&str>,
+    home: Option<&Path>,
+    env: &[(String, String)],
+    cwd: &Path,
+) {
+    if let Some(home) = home {
+        record(agent, home, env, cwd);
+    }
+}
+
 pub(crate) fn record(agent: Option<&str>, home: &Path, env: &[(String, String)], cwd: &Path) {
     let Some((_, common)) = crate::linked_git::linked_git_dirs(cwd) else {
         return;
