@@ -104,6 +104,23 @@ pub enum SuiteCommand {
     },
     /// How often the formula engine gives the answer a workbook has saved (counts only, shareable)
     CalcCheck { file: PathBuf },
+    /// Bring a workbook (.xlsx, such as a Google Sheets download) in as one native sheet note
+    ///
+    /// Runs on this machine only: no network, no model. Each visible tab becomes a sheet of one
+    /// note, cell positions are kept, and a formula this build can calculate stays a formula. One it
+    /// cannot (ARRAYFORMULA, FILTER, SORT, GOOGLEFINANCE and so on) is saved as the value the file
+    /// held, and the report says how many and why. The note goes in `_data/imports` unless you
+    /// name a folder: `_data` is private (agents cannot read it, the search index skips it). The
+    /// original file is never touched or deleted.
+    ImportWorkbook {
+        file: PathBuf,
+        /// The note's title (default: the file's name)
+        #[arg(long)]
+        title: Option<String>,
+        /// A vault folder for the note (default: _data/imports)
+        #[arg(long)]
+        folder: Option<String>,
+    },
     /// Check that a Word file survives the suite: read it, render it, read the render, compare
     Check { file: PathBuf },
     /// What the suite holds, in words; with --tidy also removes what nothing needs
@@ -219,6 +236,16 @@ pub async fn run(config: &HqConfig, command: SuiteCommand) -> Result<()> {
         SuiteCommand::CalcCheck { file } => {
             let r = hq_suite_adapter::calc::check(&file)?;
             print!("{}", hq_suite_adapter::calc::report_text(&r));
+            Ok(())
+        }
+        SuiteCommand::ImportWorkbook {
+            file,
+            title,
+            folder,
+        } => {
+            let opts = hq_suite_adapter::import::ImportOptions { title, folder };
+            let r = hq_suite_adapter::import::import_workbook(vault, &file, &opts)?;
+            print!("{}", hq_suite_adapter::import::report_text(&r));
             Ok(())
         }
         SuiteCommand::Check { file } => {

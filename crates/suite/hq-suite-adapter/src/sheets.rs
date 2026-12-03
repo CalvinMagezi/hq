@@ -91,10 +91,27 @@ fn grouped(n: f64) -> String {
     if neg { format!("-{out}") } else { out }
 }
 
+/// A spreadsheet serial (days since 1899-12-30) as `YYYY-MM-DD`, with the time when it has one.
+/// `None` for a number that is not a plausible date (before 1900-03-01 or after the year 9999).
+fn serial_date(n: f64) -> Option<String> {
+    if !n.is_finite() || !(61.0..2_958_466.0).contains(&n) {
+        return None;
+    }
+    let epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)?.and_hms_opt(0, 0, 0)?;
+    let when = epoch + chrono::Duration::seconds((n * 86_400.0).round() as i64);
+    Some(if n.fract() == 0.0 {
+        when.format("%Y-%m-%d").to_string()
+    } else {
+        when.format("%Y-%m-%d %H:%M").to_string()
+    })
+}
+
 fn show(value: &Value, kind: &str) -> String {
     match (value, kind) {
         (Value::Num(n), "ugx") => format!("UGX {}", grouped(*n)),
         (Value::Num(n), "int") => grouped(*n),
+        // A date a workbook import kept as its spreadsheet serial reads as a date again.
+        (Value::Num(n), "date") => serial_date(*n).unwrap_or_else(|| value.to_string()),
         (v, _) => v.to_string(),
     }
 }
