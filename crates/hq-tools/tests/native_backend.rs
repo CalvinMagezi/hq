@@ -379,3 +379,99 @@ fn a_launch_with_hq_access_gets_a_private_mcp_config_and_flag() {
     b.launch(&other).unwrap();
     assert!(!host.dir.path().join("run/mcp/hs-nomcp.json").exists());
 }
+
+/// A launch of `kind` with HQ access, run through a wrapper that prints its own flags and the
+/// variables the session connection travels in.
+fn launched_with_access(host: &Running, name: &str, kind: &str) -> String {
+    use hq_tools::agent_host::McpAccess;
+    let b = host.backend();
+    let mut req = cat(name, kind);
+    req.command = Some(
+        "f() { echo \"flags: $*\"; echo \"token=[$HQ_SESSION_TOKEN]\"; echo \"cfg=[$OPENCODE_CONFIG_CONTENT]\"; cat; }; f"
+            .into(),
+    );
+    req.mcp = Some(McpAccess {
+        url: "https://hq.example/mcp".into(),
+        token: "hqs_secret123".into(),
+    });
+    b.launch(&req).unwrap();
+    read_until(&b, name, "cfg=[")
+}
+
+#[test]
+fn copilot_gets_its_connection_as_a_private_file_it_is_pointed_at() {
+    let host = Running::start();
+    let text = launched_with_access(&host, "hs-cop", "copilot");
+    let file = host.dir.path().join("run/mcp/hs-cop.json");
+    assert!(
+        text.contains("--additional-mcp-config") && text.contains(&format!("@{}", file.display())),
+        "{text}"
+    );
+    assert!(
+        !text.contains("--settings"),
+        "only Claude Code has hooks: {text}"
+    );
+    assert!(
+        !text.contains("hqs_secret123"),
+        "the secret is in the file only: {text}"
+    );
+    let cfg = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        cfg.contains("Bearer hqs_secret123") && cfg.contains("\"tools\""),
+        "{cfg}"
+    );
+}
+
+#[test]
+fn codex_gets_flags_naming_a_variable_and_the_secret_in_that_variable() {
+    let host = Running::start();
+    let text = launched_with_access(&host, "hs-cdx", "codex");
+    assert!(
+        text.contains("mcp_servers.hq-session.url=\"https://hq.example/mcp\"")
+            && text.contains("mcp_servers.hq-session.bearer_token_env_var=\"HQ_SESSION_TOKEN\""),
+        "{text}"
+    );
+    assert!(text.contains("token=[hqs_secret123]"), "{text}");
+    let flags_line = text.lines().find(|l| l.starts_with("flags:")).unwrap();
+    assert!(
+        !flags_line.contains("hqs_secret123"),
+        "the secret is never on the command line: {flags_line}"
+    );
+}
+
+#[test]
+fn opencode_gets_an_inline_config_and_the_secret_in_the_environment() {
+    let host = Running::start();
+    let text = launched_with_access(&host, "hs-opc", "opencode");
+    assert!(text.contains("token=[hqs_secret123]"), "{text}");
+    assert!(
+        text.contains("\"type\":\"remote\"") && text.contains("{env:HQ_SESSION_TOKEN}"),
+        "{text}"
+    );
+    let flags_line = text.lines().find(|l| l.starts_with("flags:")).unwrap();
+    assert_eq!(
+        flags_line.trim(),
+        "flags:",
+        "opencode takes no flags: {flags_line}"
+    );
+}
+
+#[test]
+fn the_kinds_with_no_per_run_mechanism_are_given_nothing() {
+    let host = Running::start();
+    for (name, kind) in [("hs-cur", "cursor"), ("hs-agy", "agy"), ("hs-pi", "pi")] {
+        let text = launched_with_access(&host, name, kind);
+        assert!(
+            text.contains("token=[]") && text.contains("cfg=[]"),
+            "{kind}: {text}"
+        );
+        assert!(
+            !host
+                .dir
+                .path()
+                .join(format!("run/mcp/{name}.json"))
+                .exists(),
+            "{kind}"
+        );
+    }
+}

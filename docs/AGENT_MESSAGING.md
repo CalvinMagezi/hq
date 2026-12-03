@@ -2,7 +2,7 @@
 audience: build
 order: 30
 summary: "How agents hand text to each other through vault mailboxes."
-updated: 2026-11-19
+updated: 2026-12-03
 ---
 
 # Agent messaging
@@ -33,6 +33,27 @@ the call unless:
 
 `to_session` also takes `parent` (the session that started the sender) and
 `root` (the team's lead).
+
+## Which harnesses can use it
+
+Every terminal harness HQ launches gets its own session secret (`hq_db::session_tokens`) and is
+connected to HQ's `/mcp` as the server `hq-session`, for that one run. HQ looks the secret up to
+learn which session is calling, so a session can only act as itself, and the secret stops working
+when the session ends. Nothing is written to the person's own harness configuration: each CLI is
+handed the connection through its own per-run mechanism (`crates/hq-host/src/session_mcp.rs`).
+
+| Harness | How it is connected | Checked |
+|---------|--------------------|---------|
+| Claude Code | `--mcp-config <file>` | live |
+| Codex | `-c mcp_servers.hq-session.*` flags; the secret in `HQ_SESSION_TOKEN`, named by `bearer_token_env_var` | `codex 0.173.0` sent the bearer to a live endpoint; the key and its approval value are accepted |
+| opencode | `OPENCODE_CONFIG_CONTENT` inline config (`{env:HQ_SESSION_TOKEN}` in the header) | `opencode 1.19.6` connected and sent the bearer to a live endpoint |
+| GitHub Copilot CLI | `--additional-mcp-config @<file>` | flag and `@file` form read from `copilot --help` (1.0.119); not connected, it needs a signed-in account |
+| Cursor, Antigravity (`agy`) | no per-run way to add a server: their config is a global file or a file in the project, and writing either would change something that is not the session's | none; over ACP they get it (a profile with `transport: acp` and `hq_mcp: true`) |
+| pi | its MCP servers come from `~/.pi/agent/mcp.json` or the project's `.pi/mcp.json` only, and `--agent-dir` moves its sign-in too | none; see techdebt |
+
+The file holding a secret is `<run dir>/mcp/<session>.json` (0600), readable only by that agent's
+sandbox. The secret is never on a command line. A restart of the host reads the file again, so the
+agent keeps its connection; the file is removed with the agent.
 
 ## Seeing the team
 

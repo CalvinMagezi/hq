@@ -8,6 +8,10 @@
 // crates call, and the rest is a plain "not available" at their call sites.
 mod names;
 pub use names::check_folder_name;
+pub use session_mcp::{
+    OPENCODE_CONFIG_ENV, SESSION_MCP_SERVER, SESSION_TOKEN_ENV, SessionMcp, codex_flags,
+    opencode_config, session_mcp, supports_session_mcp,
+};
 
 #[cfg(unix)]
 mod acp_pane;
@@ -65,6 +69,7 @@ mod report;
 mod sandbox;
 #[cfg(unix)]
 mod server;
+mod session_mcp;
 #[cfg(unix)]
 mod state;
 #[cfg(unix)]
@@ -102,8 +107,8 @@ pub use gate::{
 };
 #[cfg(unix)]
 pub use hooks::{
-    claude_mcp_config, claude_settings, report_params, write_claude_mcp_config,
-    write_claude_settings,
+    claude_mcp_config, claude_settings, report_params, session_mcp_env, session_mcp_flags,
+    write_claude_mcp_config, write_claude_settings, write_mcp_config,
 };
 #[cfg(unix)]
 pub use host::{
