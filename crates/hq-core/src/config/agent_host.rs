@@ -109,6 +109,13 @@ pub struct AgentHostConfig {
     #[serde(default = "default_drive_new_watches")]
     pub drive_new_watches: bool,
 
+    /// Whether the workers a driven lead brings in (`agent_delegate`, a spawn from inside a
+    /// session) are driven too: they join the root's chat, take its Drive switch and wake HQ only
+    /// when they block, stall or exit while their lead answers their finished turns. Off leaves
+    /// them to their lead alone, and a worker's dialog then waits for you.
+    #[serde(default = "default_drive_team_workers")]
+    pub drive_team_workers: bool,
+
     /// Whether the owner's own chat turn may start or turn on Drive after it read text an
     /// outsider could have written (pane text, vault notes, the web), and send to a session it
     /// drives without asking each time. An accepted prompt-injection risk, by the owner's
@@ -765,6 +772,10 @@ fn default_drive_new_watches() -> bool {
     true
 }
 
+fn default_drive_team_workers() -> bool {
+    true
+}
+
 fn default_drive_after_untrusted_reads() -> bool {
     true
 }
@@ -899,6 +910,7 @@ impl Default for AgentHostConfig {
             driver_grace_minutes: default_driver_grace_minutes(),
             stall_minutes: default_stall_minutes(),
             drive_new_watches: default_drive_new_watches(),
+            drive_team_workers: default_drive_team_workers(),
             drive_after_untrusted_reads: default_drive_after_untrusted_reads(),
             driver_nudge_budget: default_driver_nudge_budget(),
             driver_no_progress_limit: default_driver_no_progress_limit(),

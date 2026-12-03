@@ -1005,3 +1005,96 @@ fn an_idle_driven_session_releases_its_slot_after_the_configured_time() {
     })
     .unwrap();
 }
+
+const TEAM_GOAL: &str = "Add rate limiting to the login endpoint";
+const TEAM_DONE: &str = "Login returns 429 after 5 failed attempts and cargo test passes";
+
+/// A lead `hs-lead` with workers `hs-w1` and, under it, `hs-w2`, all in chat `th-1`, all driven.
+fn driven_team(c: &Connection) {
+    for id in ["hs-lead", "hs-w1", "hs-w2"] {
+        insert_session(c, id);
+        set_goal(c, id, Some(TEAM_GOAL), Some(TEAM_DONE), ACTOR_USER).unwrap();
+    }
+    set_parent(c, "hs-w1", "hs-lead", 1).unwrap();
+    set_parent(c, "hs-w2", "hs-w1", 2).unwrap();
+    for id in ["hs-lead", "hs-w1", "hs-w2"] {
+        watch_from_chat(c, id, "th-1", true).unwrap();
+    }
+}
+
+fn driven(c: &Connection, id: &str) -> bool {
+    get(c, id).unwrap().unwrap().drive
+}
+
+#[test]
+fn switching_a_lead_off_stops_its_workers_and_switching_it_on_restores_only_those() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        driven_team(c);
+        assert!(["hs-lead", "hs-w1", "hs-w2"].iter().all(|id| driven(c, id)));
+        // A worker its own guard stopped must stay stopped when the lead comes back.
+        stop_drive(c, "hs-w2", ACTOR_GUARD, "The nudge budget is used")?;
+
+        set_drive(c, "hs-lead", false)?;
+        assert!(!driven(c, "hs-w1"));
+        assert_eq!(
+            get(c, "hs-w1")?.unwrap().drive_off_reason.as_deref(),
+            Some(TEAM_OFF_REASON)
+        );
+
+        set_drive(c, "hs-lead", true)?;
+        assert!(
+            driven(c, "hs-w1"),
+            "stopped by the lead's switch, so it returns"
+        );
+        assert!(
+            !driven(c, "hs-w2"),
+            "stopped by its own guard, so it stays off"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_guard_stopping_a_lead_stops_the_workers_below_it_all_the_way_down() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        driven_team(c);
+        stop_drive(c, "hs-lead", ACTOR_GUARD, "The nudge budget is used")?;
+        assert!(!driven(c, "hs-w1") && !driven(c, "hs-w2"));
+        // A worker stopping itself leaves its lead alone.
+        driven_team_reset(c);
+        stop_drive(c, "hs-w1", ACTOR_GUARD, "The nudge budget is used")?;
+        assert!(driven(c, "hs-lead"));
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn driven_team_reset(c: &Connection) {
+    for id in ["hs-lead", "hs-w1", "hs-w2"] {
+        set_drive(c, id, true).unwrap();
+    }
+}
+
+#[test]
+fn a_worker_in_another_chat_is_not_carried_along_and_workers_hold_no_slot() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        driven_team(c);
+        watch_from_chat(c, "hs-w2", "th-2", true)?;
+        set_drive(c, "hs-w2", true)?;
+        set_drive(c, "hs-lead", false)?;
+        assert!(driven(c, "hs-w2"), "w2 is not in the lead's chat");
+        assert_eq!(count_driven_running(c)?, 0, "w1 is off and w2 is a worker");
+        set_drive(c, "hs-lead", true)?;
+        assert_eq!(
+            count_driven_running(c)?,
+            1,
+            "only the lead holds a slot, whatever its team does"
+        );
+        Ok(())
+    })
+    .unwrap();
+}

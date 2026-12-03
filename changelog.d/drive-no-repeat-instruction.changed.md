@@ -1,0 +1,1 @@
+**HQ no longer repeats itself to a stuck helper.** When the driver is about to type the same instruction it already sent a session, and the helper's last turn showed nothing new, the send is refused and HQ tells you what it needs instead. Only a fingerprint of the words is kept, never the text.

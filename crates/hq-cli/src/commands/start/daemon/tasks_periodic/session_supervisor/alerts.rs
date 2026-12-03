@@ -175,10 +175,20 @@ pub(super) fn alert_finished(
         None => ("finished".to_string(), "finished a turn".to_string()),
     };
     // A delegated session tells whoever delegated it, whatever else happens here.
-    if let Err(e) = hq_tools::a2a::report_to_parent(db, row, &finished, &excerpt) {
-        tracing::warn!(session = %row.id, error = %e, "session-supervisor: could not report to the parent");
-    }
+    let told_lead = match hq_tools::a2a::report_to_parent(db, row, &finished, &excerpt) {
+        Ok(told) => told.is_some(),
+        Err(e) => {
+            tracing::warn!(session = %row.id, error = %e, "session-supervisor: could not report to the parent");
+            false
+        }
+    };
     report_to_observers(db, row, "finished", &finished_turn, &excerpt);
+    // A worker's finished turn belongs to its lead, which is running and has the report: waking
+    // the chat as well would steer the same worker twice, and an inbox item would ask the owner
+    // about something the lead is already handling. With no lead running it falls to the chat.
+    if told_lead && lead_is_running(db, row) {
+        return;
+    }
     if hand_to_chat(db, row, WAKE_FINISHED) {
         return;
     }
@@ -209,6 +219,14 @@ pub(super) fn alert_finished(
     .with_dedup_key(format!("session-finished-{}", row.id));
     let _ = hq_db::value_items::emit(db, &item);
     tracing::info!(session = %row.id, host = %row.host, "session-supervisor: agent finished, alert sent");
+}
+
+/// Whether the session that delegated `row` is still running, so its lead can answer for it.
+fn lead_is_running(db: &Database, row: &registry::HarnessSessionRow) -> bool {
+    row.parent_session_id
+        .as_deref()
+        .and_then(|lead| db.with_conn(|c| registry::get(c, lead)).ok().flatten())
+        .is_some_and(|lead| lead.status == registry::STATUS_RUNNING)
 }
 
 /// The agent sits at an authentication or API error screen the host reported as `done`. The task
@@ -477,6 +495,17 @@ fn raise_blocked(
     let (escalated, loses) = (note.is_some(), loses_work(agent));
     let owner_only = rule.owner_only(escalated, loses);
     let link = record_on_task(db, row, Event::Blocked);
+    // The lead hears that its worker is stuck at a dialog, even though the chat answers it.
+    if row.parent_session_id.is_some()
+        && let Err(e) = hq_tools::a2a::report_to_parent(
+            db,
+            row,
+            "is blocked at a dialog",
+            &tail_excerpt(screen, MAX_TAIL_BYTES),
+        )
+    {
+        tracing::warn!(session = %row.id, error = %e, "session-supervisor: could not tell the lead about the block");
+    }
     // A monitor hears about the block too; it can tell whoever can answer it.
     report_to_observers(
         db,

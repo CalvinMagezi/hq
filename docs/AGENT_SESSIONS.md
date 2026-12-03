@@ -774,6 +774,7 @@ row (`drive_off_reason`, in the sessions payload and shown under the Drive switc
 | Instructions (text prompts and resume prompts) the driver sends one session, counted since the user last switched Drive on. Claimed in one conditional write before the send, so parallel calls cannot overshoot, and handed back if the send fails. `harness_session_send` and `harness_session_resume` in a driver turn refuse past it, and `host_send` is removed from driver turns so it cannot go around it | 8 (1 to 100) | `agent_host.driver_nudge_budget` |
 | Key presses (permission dialogs, menus) the driver sends one session, on the same terms but a separate, larger allowance so a task with many dialogs is not cut off | 40 (1 to 500) | `agent_host.driver_key_allowance` |
 | Finished turns in a row that show no new tool activity on the screen the supervisor stored (`Bash(...)`, `Update(...)`, `Ran ...` lines). A tool line the last turn did not show, or one shown more times, counts as work, so re-running a test is not a stall. A finished turn that follows something other than a driver instruction (you typing in the chat) is not judged. A harness that prints none is never judged stalled; the budget covers it | 3 (2 to 20) | `agent_host.driver_no_progress_limit` |
+| The driver's next instruction is the one it already sent this session (same words, ignoring case and punctuation) and the last finished turn showed no new tool activity. The send is refused with a message telling the driver to say `Needs you:` instead; nothing is counted. Only a fingerprint is kept, never the text | on | none |
 | The linked task is complete, or is not in progress at a check-in while the agent is not working (a working agent means someone is typing in the pane). A finished turn itself moves the task to ready for review, so that is not a stop | none | none |
 | The session exited or was stopped (Drive goes off in the registry write, and the exit is reported as an update) | none | none |
 | Running sessions HQ drives at once. A default-on watch past it starts observing and says so, and `harness_session_mode` from HQ cannot go past it (the user can); a session the user already switched on is never switched off by it. Eight by default: each driven session costs a full agent turn on the chat model per wake (at most 48 a day, and the instruction budget above ends a session's Drive after 8 instructions), so eight sessions cap near 64 steering turns between your top-ups | 8 (1 to 500) | `agent_host.max_driven_sessions` |
@@ -839,6 +840,30 @@ session keeps running untouched and later events arrive as ordinary updates.
 `agent_host.drive_new_watches` stays `true`: a handoff or spawn whose goal and definition of done pass
 the gate starts driven, bounded by the limits above. Set it to `false` for every new watch to
 start observing.
+
+### A driven lead and its workers
+
+A worker a driven lead brings in (`agent_delegate`, or a spawn from inside a session) joins its
+root's chat and takes the root's Drive switch (`origin::inherit_team_watch`, with an audit event
+`drive_on` by `hq` saying it was inherited; no chat notice, so a team of five is not five notices).
+Only the chat and the switch carry over, never a launch option, a sandbox approval or a grant.
+`agent_host.drive_team_workers: false` leaves workers to their lead alone.
+
+Who answers what, so a worker is never steered twice:
+
+| Event on a worker | Who hears it |
+|---|---|
+| Finished a turn | Its lead, by the existing message. The chat is not woken and nothing goes to the inbox while the lead is running. With no lead running it falls to the chat |
+| Blocked at a dialog, or `report_blocked` | The lead is told, and the chat is woken: a lead agent cannot read a dialog the way HQ can. HQ answers only inside the ask-before rules |
+| Stalled or exited | The chat, as for any driven session |
+
+One switch governs the team: switching a lead's Drive off (the panel, a guard or the task ending)
+stops every driven worker below it with the reason "Its lead is not driven", and switching it back
+on restores only the workers that reason stopped, while their goal still passes the gate. A worker
+a guard stopped on its own stays off. A worker holds no slot under `agent_host.max_driven_sessions`
+and gets no check-ins; each keeps its own instruction budget, key allowance and no-progress streak.
+The relay hop cap still applies to every message in the chain. The driver prompt for a worker
+names its lead and tells HQ to leave the work to it.
 
 ### Sessions HQ spawned start sessions only as their team
 

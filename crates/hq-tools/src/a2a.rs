@@ -849,6 +849,15 @@ pub async fn run_delegation(
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("the new session reported no id"))?
         .to_string();
+    // The worker joins its root's chat and Drive switch. A failure here must not undo a worker
+    // that is already running: it then simply has no driver, as before.
+    let drive_workers = teams_drive_workers();
+    let worker = child.clone();
+    if let Err(e) =
+        db.with_conn(move |c| crate::harness_session::inherit_team_watch(c, &worker, drive_workers))
+    {
+        tracing::warn!(session = %child, error = %e, "a2a: the worker could not join its root's chat");
+    }
     let (task, note) = (
         slot.task_id.clone(),
         format!(
@@ -868,6 +877,13 @@ pub async fn run_delegation(
         report["chosen"] = chosen.to_json();
     }
     Ok(report)
+}
+
+/// `agent_host.drive_team_workers`, read fresh so a config edit applies to the next worker.
+fn teams_drive_workers() -> bool {
+    hq_core::config::HqConfig::load()
+        .map(|c| c.agent_host.drive_team_workers)
+        .unwrap_or(true)
 }
 
 /// `harness: "auto"` on a delegation: HQ picks among the delegator's own agent and the ones the

@@ -919,14 +919,19 @@ pub fn send(
     chat: Option<&WatchingChat>,
     who: answer::Answerer,
 ) -> Result<Value> {
-    if chat.is_some_and(|c| c.driver_turn) {
+    let by_driver = chat.is_some_and(|c| c.driver_turn);
+    if by_driver {
         super::brief::refuse_repeated_brief(db, session_id, text)?;
+        super::brief::refuse_repeated_instruction(db, session_id, text)?;
     }
     let result = metered(db, session_id, chat, SendKind::Text, || {
         send_text(db, session_id, text)
     });
     if result.is_ok() {
         super::turn_origin::note_prompt(session_id, who);
+        if by_driver {
+            super::brief::note_instruction(db, session_id, text);
+        }
     }
     screen_changed(session_id);
     result
