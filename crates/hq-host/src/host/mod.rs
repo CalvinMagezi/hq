@@ -711,12 +711,12 @@ impl Host {
             }
             None => None,
         };
-        let (exec, egress_port) = match confined {
+        let (exec, egress_port, staged) = match confined {
             Some(c) => {
                 env.extend(c.env);
-                (Some(c.argv), c.egress_port)
+                (Some(c.argv), c.egress_port, c.staged)
             }
-            None => (None, None),
+            None => (None, None, None),
         };
         let pane = Pane::spawn(
             LaunchArgs {
@@ -724,7 +724,7 @@ impl Host {
                 exec,
                 sandbox: spec.sandbox,
                 resume,
-                on_exit: Some(self.exit_hook(&spec.name, egress_port)),
+                on_exit: Some(self.exit_hook(&spec.name, egress_port, staged.clone())),
                 agent: spec.agent,
                 idle_ttl: spec.idle_ttl,
                 cwd: spec.cwd,
@@ -739,6 +739,9 @@ impl Host {
             Err(e) => {
                 if let Some(port) = egress_port {
                     self.egress.close_port(&spec.name, port);
+                }
+                if let Some(dir) = &staged {
+                    crate::cloud_login::unstage(dir);
                 }
                 return Err(e);
             }
@@ -814,12 +817,12 @@ impl Host {
             }
             None => None,
         };
-        let (exec, egress_port) = match confined {
+        let (exec, egress_port, staged) = match confined {
             Some(c) => {
                 env.extend(c.env);
-                (c.argv, c.egress_port)
+                (c.argv, c.egress_port, c.staged)
             }
-            None => (spec.argv.clone(), None),
+            None => (spec.argv.clone(), None, None),
         };
         let launched = AcpPane::launch(AcpLaunch {
             name: spec.name.clone(),
@@ -835,13 +838,16 @@ impl Host {
             model: spec.model,
             env_keys: spec.env.iter().map(|(k, _)| k.clone()).collect(),
             events: self.events.clone(),
-            on_exit: self.exit_hook(&spec.name, egress_port),
+            on_exit: self.exit_hook(&spec.name, egress_port, staged.clone()),
         });
         let pane = match launched {
             Ok(p) => Arc::new(p),
             Err(e) => {
                 if let Some(port) = egress_port {
                     self.egress.close_port(&spec.name, port);
+                }
+                if let Some(dir) = &staged {
+                    crate::cloud_login::unstage(dir);
                 }
                 return Err(e);
             }
@@ -981,7 +987,7 @@ impl Host {
         );
     }
 
-    fn exit_hook(&self, name: &str, egress_port: Option<u16>) -> ExitHook {
+    fn exit_hook(&self, name: &str, egress_port: Option<u16>, staged: Option<PathBuf>) -> ExitHook {
         // The registry is captured only to rewrite the state file. A host with
         // none must not be kept alive by its own panes, or dropping it would
         // leave the processes running.
@@ -998,6 +1004,9 @@ impl Host {
         Arc::new(move || {
             if let Some(port) = egress_port {
                 egress.close_port(&name, port);
+            }
+            if let Some(dir) = &staged {
+                crate::cloud_login::unstage(dir);
             }
             if let Some((state, panes, acp, awaiting)) = &saver {
                 save_state(panes, acp, awaiting, Some(state));

@@ -490,6 +490,8 @@ pub(crate) struct Confined {
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
     pub egress_port: Option<u16>,
+    /// A private copy of a revealed cloud login, removed when the session ends.
+    pub staged: Option<PathBuf>,
 }
 
 /// Where one Claude Code account keeps its state: the default `~/.claude` (with
@@ -1342,10 +1344,15 @@ pub(crate) fn confine(
             }
         }
     }
+    // A revealed Azure login is staged as a private writable copy, not mounted (see `cloud_login`).
+    let staged = match home() {
+        Some(h) if strict => crate::cloud_login::take_azure(&mut own_spec.agent_readable, &h, cwd),
+        _ => None,
+    };
     let spec = &own_spec;
     if agent == Some("claude")
         && let Some(claude) = &claude
-        && let Err(e) = trust_claude_project(&claude.json_dir, cwd)
+        && let Err(e) = crate::claude_trust::record(&claude.json_dir, cwd)
     {
         eprintln!("hq host: could not record trust for {}: {e}", cwd.display());
     }
@@ -1381,6 +1388,9 @@ pub(crate) fn confine(
     let close_listener = || {
         if let Some(port) = port {
             egress.close_port(name, port);
+        }
+        if let Some(s) = &staged {
+            crate::cloud_login::unstage(&s.root);
         }
     };
     let home_path = match home() {
@@ -1441,6 +1451,7 @@ pub(crate) fn confine(
         ));
     }
     env.push(("DISABLE_AUTOUPDATER".into(), "1".into()));
+    env.extend(staged.iter().map(|s| s.env.clone()));
     if port.is_some() {
         // Node's fetch ignores HTTPS_PROXY unless told to read it; without this cursor and pi go direct, are denied, and report "fetch failed".
         env.push((NODE_PROXY_SWITCH.into(), "1".into()));
@@ -1449,94 +1460,13 @@ pub(crate) fn confine(
         argv,
         env,
         egress_port: port,
+        staged: staged.map(|s| s.root),
     })
-}
-
-/// Records that the operator trusts `cwd` in `<home>/.claude.json`, which the
-/// sandboxed agent cannot write, so Claude Code does not stop at its trust
-/// dialog on every launch. Starting an agent there is the operator's choice.
-pub(crate) fn trust_claude_project(home: &Path, cwd: &Path) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    const FILE_MODE: u32 = 0o600;
-    let path = home.join(".claude.json");
-    let mut doc: serde_json::Value = match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(e) => return Err(e),
-    };
-    let key = cwd.to_string_lossy().into_owned();
-    let projects = doc
-        .as_object_mut()
-        .ok_or_else(|| std::io::Error::other(".claude.json is not an object"))?
-        .entry("projects")
-        .or_insert_with(|| serde_json::json!({}));
-    let entry = projects
-        .as_object_mut()
-        .ok_or_else(|| std::io::Error::other("projects is not an object"))?
-        .entry(key)
-        .or_insert_with(|| serde_json::json!({}));
-    let Some(entry) = entry.as_object_mut() else {
-        return Err(std::io::Error::other("a project entry is not an object"));
-    };
-    if entry.get("hasTrustDialogAccepted") == Some(&serde_json::Value::Bool(true)) {
-        return Ok(());
-    }
-    entry.insert("hasTrustDialogAccepted".into(), true.into());
-    let tmp = home.join(format!(".claude.json.hq-{}", std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(FILE_MODE)
-        .open(&tmp)?;
-    file.write_all(serde_json::to_string_pretty(&doc)?.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&tmp, &path)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn trust_is_recorded_without_disturbing_the_rest() {
-        let home = tempfile::tempdir().unwrap();
-        let file = home.path().join(".claude.json");
-        std::fs::write(
-            &file,
-            r#"{"mcpServers":{"a":{"command":"x"}},"projects":{"/p":{"allowedTools":["t"]}}}"#,
-        )
-        .unwrap();
-        trust_claude_project(home.path(), Path::new("/p")).unwrap();
-        trust_claude_project(home.path(), Path::new("/q")).unwrap();
-        let doc: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
-        assert_eq!(doc["mcpServers"]["a"]["command"], "x");
-        assert_eq!(doc["projects"]["/p"]["allowedTools"][0], "t");
-        assert_eq!(doc["projects"]["/p"]["hasTrustDialogAccepted"], true);
-        assert_eq!(doc["projects"]["/q"]["hasTrustDialogAccepted"], true);
-    }
-
-    #[test]
-    fn a_missing_file_is_created_private_and_a_broken_one_is_left_alone() {
-        use std::os::unix::fs::PermissionsExt;
-        let home = tempfile::tempdir().unwrap();
-        trust_claude_project(home.path(), Path::new("/p")).unwrap();
-        let mode = std::fs::metadata(home.path().join(".claude.json"))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-        let broken = tempfile::tempdir().unwrap();
-        std::fs::write(broken.path().join(".claude.json"), "{not json").unwrap();
-        assert!(trust_claude_project(broken.path(), Path::new("/p")).is_err());
-        assert_eq!(
-            std::fs::read_to_string(broken.path().join(".claude.json")).unwrap(),
-            "{not json"
-        );
-    }
 
     const SECRET: &str = "TOP-SECRET-VALUE";
 
