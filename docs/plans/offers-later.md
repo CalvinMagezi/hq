@@ -90,6 +90,7 @@ days between offers.
 | `now_due` | the owner's open tasks due or overdue (made in HQ's chat or assigned to `owner`; tomorrow's from 17:00) | one task by name, or a count |
 | `now_waiting` | blocked or in-review tasks that wait on the owner | one task by name, or a count |
 | `now_matter` | the open matters note's entries, 1 to 30 days old, not already covered by a task above | "Pick up: ..." |
+| `now_backup` | no backup set up, none written yet, or the newest more than 2 days old (`hq_backup::health`); one key a week (`backup:<ISO week>`), after tasks and before matters | "No backup is set up", "Last backup 5 days ago" |
 
 Nothing is suggested before 06:00 or from 22:00 in the owner's zone, or when nothing is pending.
 `POST /api/suggestions/now/answer { key, kind, answer }` takes `tapped`, `dismissed`, or (open matters only) `done`. The rows

@@ -8,6 +8,7 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     issues += report_backend(config).await;
     issues += report_install();
     issues += report_skill_issues(config);
+    report_backup(config);
     report_bash_sandbox(config);
     report_agent_sandbox(config);
     report_machine_profile(config);
@@ -351,6 +352,31 @@ async fn report_web_search(config: &HqConfig) {
              `web_search_native: true`, point `searxng_url` at a SearxNG instance, or set \
              `brave_api_key` (or HQ_BRAVE_API_KEY)."
         );
+    }
+}
+
+/// Whether there is a recent backup. A gap is a warning, not a failure: the machine works, but
+/// losing it would lose the vault with nothing to restore from.
+fn report_backup(config: &HqConfig) {
+    println!("\nBackup");
+    for line in backup_lines(&hq_backup::health::assess(
+        config.backup.enabled,
+        config.backup.dir.as_deref(),
+        std::time::SystemTime::now(),
+    )) {
+        println!("{line}");
+    }
+}
+
+fn backup_lines(health: &hq_backup::health::Health) -> Vec<String> {
+    use hq_backup::health::Health;
+    match (health.problem(), health) {
+        (Some(problem), _) => vec![format!("  warn  {problem}")],
+        (None, Health::Fresh { age }) => {
+            let hours = age.as_secs() / 3600;
+            vec![format!("  ok  newest backup is {hours} h old")]
+        }
+        (None, _) => Vec::new(),
     }
 }
 
@@ -1194,6 +1220,27 @@ mod tests {
         assert_eq!(labels(&lines), vec!["ok", "warn"]);
         assert!(lines[0].1.contains("copilot"));
         assert!(lines[1].1.contains("x.toml"));
+    }
+
+    #[test]
+    fn a_missing_or_old_backup_is_a_warning_and_a_fresh_one_is_ok() {
+        use hq_backup::health::Health;
+        use std::time::Duration;
+        let none = backup_lines(&Health::NotSetUp);
+        assert_eq!(none.len(), 1);
+        assert!(
+            none[0].starts_with("  warn  No backup is set up"),
+            "{none:?}"
+        );
+        let stale = backup_lines(&Health::Stale {
+            age: Duration::from_secs(5 * 86400),
+            failed: false,
+        });
+        assert_eq!(stale, ["  warn  The last backup was 5 days ago."]);
+        let fresh = backup_lines(&Health::Fresh {
+            age: Duration::from_secs(3 * 3600),
+        });
+        assert_eq!(fresh, ["  ok  newest backup is 3 h old"]);
     }
 
     #[test]
