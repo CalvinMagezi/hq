@@ -48,7 +48,7 @@ import { lastKnownEdition, setEdition, useEdition } from '~/lib/edition'
 import { fetchHello } from '~/lib/hello'
 import { listenForMenuReload, listenForStaleShell, noteHelloVersion, noteWaitingWorker } from '~/lib/version'
 import { noteHqTimeZone } from '~/lib/time'
-import { legacyRedirect, liteRedirect } from '~/lib/routes'
+import { inNote, legacyRedirect, liteRedirect, routeTrail } from '~/lib/routes'
 import { toastNotice } from '~/lib/toast'
 import { isSharedComputer, watchIdle } from '~/lib/sharedComputer'
 import { listenForWipe } from '~/lib/wipe'
@@ -247,6 +247,10 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   usePrintInLight()
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
   const pathname = useRouterState({ select: (r) => r.location.pathname })
+  // Where the person was, kept for the Vault: a page that mounts reads it during render, before this effect moves it on.
+  useEffect(() => {
+    routeTrail.current = pathname
+  }, [pathname])
   const [sheetOpen, setSheetOpen] = useState(false)
   const connection = useConnection()
   const chip = useChip()
@@ -434,7 +438,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
             {signInNeeded ? <SignedOutView pathname={pathname} embedded={embedded} /> : <Outlet />}
           </div>
         </main>
-        {!embedded && !signedOut && <BottomNav />}
+        {!embedded && !signedOut && !inNote(pathname) && <BottomNav />}
       </div>
     </div>
   )

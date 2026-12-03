@@ -5342,6 +5342,16 @@
     <string name="grants_allowed_intro">What HQ and its helpers may do without asking you. Take any of it back and HQ asks again.</string>
     <string name="vault_back_to_chat">Back to chat</string>
     <string name="note_reply_open_chat">Open in chat</string>
+    <string name="note_ask_label">Ask HQ about this note</string>
+    <string name="note_ask_placeholder">Ask HQ about this note</string>
+    <string name="note_ask_send">Ask</string>
+    <string name="note_ask_failed">HQ could not be reached, so the question was not sent.</string>
+    <string name="note_reply_title">HQ\'s reply</string>
+    <string name="note_reply_asked">You asked: %1$s</string>
+    <string name="note_reply_working">HQ is answering</string>
+    <string name="note_reply_needs">HQ needs your OK to finish. It is waiting in Needs you.</string>
+    <string name="note_reply_more">The rest is in the chat.</string>
+    <string name="note_reply_close">Close the reply</string>
     <string name="activity_away_more">and %1$s more</string>
     <string name="activity_away_see_all">See all in Activity</string>
     <string name="activity_switch_label">Updates or Done</string>
