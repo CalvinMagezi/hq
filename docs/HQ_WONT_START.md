@@ -76,4 +76,4 @@ download a newer one.
 ## If it still will not start
 
 Send the copied details and say whether you saved your Vault. The steps for repairing the settings file by
-hand, which need the release signing key, are in `docs/runbooks/disaster-recovery.md` in the repository.
+hand, which need the release signing key, are in the [disaster recovery runbook](runbooks/disaster-recovery.md).
