@@ -925,7 +925,6 @@ fn strict_policy(
             .chain(default_claude.then(|| home.join(".claude.json")))
             .chain(spec.readable.iter().cloned())
             .chain(agent_readable)
-            // What the owner's own git configuration includes, so git works where it applies.
             .chain(crate::git_includes::included_files(home))
             .chain(std::env::current_exe())
             // The relay starts inside the sandbox, so it must be readable there too. It is this
