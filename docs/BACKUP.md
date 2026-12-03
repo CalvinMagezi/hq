@@ -173,6 +173,33 @@ the app writes; a Rust test makes a backup from it, copies the file the way the 
 restores it with the words alone. What has not been tried is in
 `docs/techdebt/phone-backup-not-run-on-a-phone.md`.
 
+## Keeping the copies on a computer
+
+The phone makes the backup, and a backup that stays on the phone is lost with it. A computer paired
+with the phone (`hq bridge join`) can pull each new copy:
+
+```bash
+hq backup pull --into ~/.hq/backups/phone-vault --key-file ~/hq-backup.key
+```
+
+- It asks the hub for its newest backup, downloads it to a `.partial` file (a cut transfer carries
+  on from where it stopped), and only when the whole file is there and, with a key named or
+  `backup.key_file` set, it opens and checks, does it get the name of a backup. A copy that does not
+  open is deleted and the run is recorded as failed. With no key it keeps the file and says it was
+  not checked.
+- The copy keeps the time the hub wrote it, so `hq doctor` and `hq backup status` report the real
+  age of the newest backup, not the time of the pull.
+- It keeps the newest `--keep` (7) copies and deletes only files named like backups, after the new
+  one is in place. It writes `backup-status.json` in the folder, in the same form a scheduled
+  backup does. Set `backup.dir` to that folder (leave `backup.enabled` off: that switch is for
+  making backups of this machine's own vault) and the status and doctor lines read it.
+- The hub serves the file at `/backup/latest` and `/backup/file/<name>` only to the web token or,
+  through the paired-devices door, a paired device's own key. It is the sealed file, never the key.
+- The key stays with you. Put the same key file, or the seven words in a private file
+  (`--phrase-file`), on the computer and nowhere else the backups are. To run it every hour, call
+  that command from a launchd job or cron entry: it exits quickly with "Already have" when nothing
+  is new.
+
 ## What is in a backup
 
 - The vault's files, except logs, HQ's own lock files (`.daemon-lock`, `bot.lock` and the like,
