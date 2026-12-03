@@ -348,7 +348,7 @@ fn mcp_access(
         let _ = db.with_conn(move |c| hq_db::session_tokens::revoke(c, &id));
         return None;
     };
-    let wants = harness.spec.kind == "claude" || harness.gives_hq_mcp();
+    let wants = wants_session_mcp(harness);
     if !host.accepts_mcp() || !wants {
         return None;
     }
@@ -360,6 +360,16 @@ fn mcp_access(
             None
         }
     }
+}
+
+/// Whether this harness is handed HQ's session tools: Claude Code always, and the other terminal
+/// agents the host can connect from outside (`hq_host::session_mcp`: Copilot, Codex, opencode), so
+/// every harness HQ runs in a terminal can message its team. An ACP agent gets them only when its
+/// profile asks (`hq_mcp: true`), since the server then travels in its session request.
+fn wants_session_mcp(harness: &Harness) -> bool {
+    let wired_terminal = harness.transport() == spec::Transport::Pty
+        && hq_host::supports_session_mcp(harness.spec.kind);
+    harness.spec.kind == "claude" || wired_terminal || harness.gives_hq_mcp()
 }
 
 /// The ACP server command when the harness runs over ACP. What a terminal start does that an ACP
@@ -1168,6 +1178,52 @@ mod launch_status_tests {
             None,
             "a launch that failed leaves it stopped"
         );
+    }
+
+    fn resolved(cfg: &hq_core::config::AgentHostConfig, name: &str) -> Harness {
+        super::super::spec::resolve_in(cfg, name).unwrap()
+    }
+
+    #[test]
+    fn every_terminal_harness_the_host_can_connect_is_handed_session_tools() {
+        let cfg = hq_core::config::AgentHostConfig::default();
+        for name in ["claude-code", "github-copilot", "codex", "opencode"] {
+            assert!(wants_session_mcp(&resolved(&cfg, name)), "{name}");
+        }
+        // No per-run way to add a server from outside: they get it over ACP or not at all.
+        for name in [
+            "cursor",
+            "antigravity",
+            "pi",
+            "kimi",
+            "qwen",
+            "hermes",
+            "openclaw",
+        ] {
+            assert!(!wants_session_mcp(&resolved(&cfg, name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_acp_profile_is_handed_session_tools_only_when_it_asks() {
+        use hq_core::config::HarnessProfileConfig;
+        let mut cfg = hq_core::config::AgentHostConfig::default();
+        for (name, base, ask) in [("a", "opencode", false), ("b", "cursor", true)] {
+            cfg.harness_profiles.insert(
+                name.into(),
+                HarnessProfileConfig {
+                    base: base.into(),
+                    transport: Some("acp".into()),
+                    hq_mcp: ask.then_some(true),
+                    ..Default::default()
+                },
+            );
+        }
+        assert!(
+            !wants_session_mcp(&resolved(&cfg, "a")),
+            "opencode over ACP never got a pty connection, and does not without asking"
+        );
+        assert!(wants_session_mcp(&resolved(&cfg, "b")));
     }
 
     #[test]

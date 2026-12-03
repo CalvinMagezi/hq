@@ -88,9 +88,7 @@ pub fn write_claude_settings_with(
 }
 
 const MCP_DIR: &str = "mcp";
-/// The name the agent sees for HQ's MCP server. Distinct from a user's own
-/// `agent-hq` entry, so both can be configured at once.
-const MCP_SERVER_NAME: &str = "hq-session";
+const MCP_SERVER_NAME: &str = crate::session_mcp::SESSION_MCP_SERVER;
 
 /// Claude Code MCP config that connects to HQ at `url` as one launched
 /// session, with the session's own token as its credential.
@@ -102,6 +100,17 @@ pub fn claude_mcp_config(url: &str, token: &str) -> Value {
     } } })
 }
 
+/// The MCP config file for `agent`. Claude and Copilot read it themselves; the file also keeps
+/// the endpoint and secret of the kinds the host delivers by flags and environment, so a restart
+/// can deliver them again. Copilot's server entry also lists the tools it may use.
+fn mcp_config_for(agent: &str, url: &str, token: &str) -> Value {
+    let mut cfg = claude_mcp_config(url, token);
+    if agent == "copilot" {
+        cfg["mcpServers"][MCP_SERVER_NAME]["tools"] = json!(["*"]);
+    }
+    cfg
+}
+
 /// Writes `<dir>/mcp/<name>.json` (0600, in a 0700 directory) and returns its
 /// path, ready for `claude --mcp-config`. The file holds the session's token.
 pub fn write_claude_mcp_config(
@@ -110,11 +119,22 @@ pub fn write_claude_mcp_config(
     url: &str,
     token: &str,
 ) -> std::io::Result<PathBuf> {
+    write_mcp_config(dir, name, "claude", url, token)
+}
+
+/// `write_claude_mcp_config` for any kind the host can connect (`session_mcp`).
+pub fn write_mcp_config(
+    dir: &Path,
+    name: &str,
+    agent: &str,
+    url: &str,
+    token: &str,
+) -> std::io::Result<PathBuf> {
     check_name(name)?;
     let folder = dir.join(MCP_DIR);
     token::ensure_dir(&folder)?;
     let path = folder.join(format!("{name}.json"));
-    write_private(&path, &claude_mcp_config(url, token))?;
+    write_private(&path, &mcp_config_for(agent, url, token))?;
     Ok(path)
 }
 
@@ -122,6 +142,58 @@ pub fn write_claude_mcp_config(
 pub fn claude_mcp_config_path(dir: &Path, name: &str) -> Option<PathBuf> {
     let path = dir.join(MCP_DIR).join(format!("{name}.json"));
     path.is_file().then_some(path)
+}
+
+/// The address and secret in the MCP file of `name`, if it holds them.
+fn session_endpoint(dir: &Path, name: &str) -> Option<(String, String)> {
+    let path = claude_mcp_config_path(dir, name)?;
+    let cfg: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
+    let server = cfg.get("mcpServers")?.get(MCP_SERVER_NAME)?;
+    let url = server.get("url")?.as_str()?.to_string();
+    let auth = server.get("headers")?.get("Authorization")?.as_str()?;
+    let token = auth.strip_prefix("Bearer ")?.to_string();
+    Some((url, token))
+}
+
+/// The launch flags that connect `agent` to HQ as session `name`, when a connection was written
+/// for it: the same flags go on a first start and on every restart.
+pub fn session_mcp_flags(dir: &Path, name: &str, agent: &str) -> Vec<String> {
+    use crate::session_mcp::{SessionMcp, codex_flags, session_mcp};
+    let Some(how) = session_mcp(agent) else {
+        return Vec::new();
+    };
+    let Some(path) = claude_mcp_config_path(dir, name) else {
+        return Vec::new();
+    };
+    let path = path.to_string_lossy().into_owned();
+    match how {
+        SessionMcp::ClaudeFile => vec!["--mcp-config".to_string(), path],
+        SessionMcp::CopilotFile => vec!["--additional-mcp-config".to_string(), format!("@{path}")],
+        SessionMcp::CodexFlags => session_endpoint(dir, name)
+            .map(|(url, _)| codex_flags(&url))
+            .unwrap_or_default(),
+        SessionMcp::OpenCodeEnv => Vec::new(),
+    }
+}
+
+/// The variables that connect `agent` to HQ as session `name`, for the kinds that read their
+/// secret from the environment. Read from the file at every start, so a restarted agent has the
+/// secret again without HQ sending it.
+pub fn session_mcp_env(dir: &Path, name: &str, agent: &str) -> Vec<(String, String)> {
+    use crate::session_mcp::{
+        OPENCODE_CONFIG_ENV, SESSION_TOKEN_ENV, SessionMcp, opencode_config, session_mcp,
+    };
+    let Some(how @ (SessionMcp::CodexFlags | SessionMcp::OpenCodeEnv)) = session_mcp(agent) else {
+        return Vec::new();
+    };
+    let Some((url, token)) = session_endpoint(dir, name) else {
+        return Vec::new();
+    };
+    let mut env = vec![(SESSION_TOKEN_ENV.to_string(), token)];
+    if how == SessionMcp::OpenCodeEnv {
+        env.push((OPENCODE_CONFIG_ENV.to_string(), opencode_config(&url)));
+    }
+    env
 }
 
 /// File names come from agent names, so they must be plain agent names.

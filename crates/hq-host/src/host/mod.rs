@@ -679,7 +679,14 @@ impl Host {
             None => None,
         };
         let token = token::random_hex().map_err(|e| HostError::Io(e.to_string()))?;
-        let mut env = pane_env(&spec.env);
+        // The session's secret for an agent that reads it from its environment. It comes from the
+        // file written at launch, so a restart has it again; what the starter sets wins.
+        let mut extra = match (lock(&self.run_dir).as_ref(), spec.agent.as_deref()) {
+            (Some(dir), Some(agent)) => crate::hooks::session_mcp_env(dir, &spec.name, agent),
+            _ => Vec::new(),
+        };
+        extra.extend(spec.env.iter().cloned());
+        let mut env = pane_env(&extra);
         env.push((PANE_TOKEN_ENV.to_string(), token.clone()));
         if let Some(dir) = lock(&self.run_dir).as_ref() {
             env.push((RUN_DIR_ENV.to_string(), dir.to_string_lossy().into_owned()));
@@ -855,10 +862,11 @@ impl Host {
     }
 
     /// The flags that point a Claude Code agent at a hook file for `name`,
-    /// writing the file first. The caller puts them in the agent's command
-    /// line, wherever that command ends up. Empty for other kinds, when the
-    /// host does not know its socket directory, or when the file cannot be
-    /// written (the screen still decides the state then).
+    /// writing the file first, and the flags that connect any agent kind in
+    /// `session_mcp` to HQ once `write_mcp_config` ran. The caller puts them in
+    /// the agent's command line, wherever that command ends up. Empty for other
+    /// kinds, when the host does not know its socket directory, or when the file
+    /// cannot be written (the screen still decides the state then).
     pub fn hook_flags(&self, name: &str, agent: &str) -> Vec<String> {
         self.hook_flags_with(name, agent, None)
     }
@@ -873,17 +881,15 @@ impl Host {
         policy: Option<&serde_json::Value>,
     ) -> Vec<String> {
         let dir = lock(&self.run_dir).clone();
-        let (true, Some(dir)) = (agent == "claude" && valid_name(name), dir) else {
+        let (true, Some(dir)) = (valid_name(name), dir) else {
             return Vec::new();
         };
-        let mut flags = Vec::new();
-        // An MCP config written for this agent goes along, so a restart or a
-        // changed resume command keeps the agent connected to HQ.
-        if let Some(mcp) = crate::hooks::claude_mcp_config_path(&dir, name) {
-            flags.extend([
-                "--mcp-config".to_string(),
-                mcp.to_string_lossy().into_owned(),
-            ]);
+        // The connection written for this agent goes along, so a restart or a changed resume
+        // command keeps the agent connected to HQ. Every kind that can be connected gets this;
+        // only Claude Code has hooks.
+        let mut flags = crate::hooks::session_mcp_flags(&dir, name, agent);
+        if agent != "claude" {
+            return flags;
         }
         let exe = std::env::current_exe()
             .map_or_else(|_| "hq".to_string(), |p| p.to_string_lossy().into_owned());
@@ -936,10 +942,11 @@ impl Host {
         crate::hooks::sweep_agent_files(&dir, &known);
     }
 
-    /// Writes the MCP config that connects a Claude Code agent to HQ as the
-    /// launched session `name`, holding that session's token. `hook_flags`
-    /// returns the flag that points at it. Does nothing for other kinds or a
-    /// host that does not know its socket directory.
+    /// Writes the MCP config that connects an agent to HQ as the launched
+    /// session `name`, holding that session's token. `hook_flags` returns the
+    /// flags that use it, and a start adds the environment the kinds that read
+    /// the token from it need. Does nothing for a kind `session_mcp` does not
+    /// know or a host that does not know its socket directory.
     pub fn write_mcp_config(
         &self,
         name: &str,
@@ -948,13 +955,16 @@ impl Host {
         token: &str,
     ) -> Result<(), HostError> {
         let dir = lock(&self.run_dir).clone();
-        let (true, Some(dir)) = (agent == "claude" && valid_name(name), dir) else {
+        let (true, Some(dir)) = (
+            crate::session_mcp::supports_session_mcp(agent) && valid_name(name),
+            dir,
+        ) else {
             return Ok(());
         };
         if url.len() > MAX_MCP_URL_BYTES || token.len() > MAX_MCP_TOKEN_BYTES {
             return Err(HostError::TooLarge("the MCP address or token"));
         }
-        crate::hooks::write_claude_mcp_config(&dir, name, url, token)
+        crate::hooks::write_mcp_config(&dir, name, agent, url, token)
             .map(|_| ())
             .map_err(|e| HostError::Io(e.to_string()))
     }

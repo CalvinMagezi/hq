@@ -349,7 +349,7 @@ impl NativeBackend {
     fn with_hooks(&self, req: &LaunchRequest) -> LaunchRequest {
         let mut req = req.clone();
         if let Some(mcp) = &req.mcp
-            && req.kind == CLAUDE_KIND
+            && hq_host::supports_session_mcp(&req.kind)
             && let Err(e) = self.call(
                 "agent.mcp_config",
                 json!({ "name": req.name, "agent": req.kind, "url": mcp.url, "token": mcp.token }),
@@ -365,7 +365,7 @@ impl NativeBackend {
         req
     }
 
-    /// Empty for other kinds, or when the host cannot write the file.
+    /// Empty for kinds the host cannot connect or hook, or when it cannot write the file.
     fn hook_flags(&self, name: &str, kind: &str) -> Vec<String> {
         self.hook_flags_with(name, kind, None)
     }
@@ -373,7 +373,7 @@ impl NativeBackend {
     /// `hook_flags`, handing the host the command policy to enforce when there is one. Without
     /// it the host keeps the policy it was given at launch, so a restart stays under it.
     fn hook_flags_with(&self, name: &str, kind: &str, policy: Option<&Value>) -> Vec<String> {
-        if kind != CLAUDE_KIND {
+        if !hq_host::supports_session_mcp(kind) {
             return Vec::new();
         }
         let mut params = json!({ "name": name, "agent": kind });
@@ -431,8 +431,6 @@ impl NativeBackend {
         }
     }
 }
-
-const CLAUDE_KIND: &str = "claude";
 
 /// A host built before ACP support rejects the `transport` field of `agent.spawn` with a bare
 /// serde message; say what is actually wrong.
