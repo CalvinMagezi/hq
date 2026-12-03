@@ -181,6 +181,37 @@ fn a_status_file_from_before_this_process_is_not_current() {
 }
 
 #[test]
+fn a_status_that_outlived_its_heartbeat_is_not_current() {
+    let v = vault();
+    let dir = v.path().join("_system/relay-status");
+    std::fs::create_dir_all(&dir).unwrap();
+    let started = 1_000;
+    let now = 10_000;
+    let write = |seen: i64, fresh: serde_json::Value| {
+        let seen = chrono::DateTime::from_timestamp(seen, 0)
+            .unwrap()
+            .to_rfc3339();
+        let body = json!({"status": "connected", "last_seen": seen, "detail": null, "error_message": null, "fresh_for_secs": fresh});
+        std::fs::write(dir.join("telegram.json"), body.to_string()).unwrap();
+    };
+    write(now - 60, json!(300));
+    let beating = records::relay_status_at(v.path(), Platform::Telegram, started, now);
+    assert_eq!(beating["current"], true);
+    write(now - 3600, json!(300));
+    let silent = records::relay_status_at(v.path(), Platform::Telegram, started, now);
+    assert_eq!(
+        silent["current"], false,
+        "the heartbeat stopped an hour ago"
+    );
+    write(now - 3600, json!(null));
+    let unchecked = records::relay_status_at(v.path(), Platform::Telegram, started, now);
+    assert_eq!(
+        unchecked["current"], true,
+        "a relay with no heartbeat is read as written"
+    );
+}
+
+#[test]
 fn pairing_issues_a_code_and_refuses_to_silently_replace_an_owner() {
     let v = vault();
     let relay = RelayConfig::default();

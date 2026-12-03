@@ -31,8 +31,9 @@ use super::commands::{
 use super::dispatch::{TG_MESSAGE_CHARS, TG_PROGRESS_CHARS, dispatch_hq, tg_sender};
 use super::mailbox::run_mailbox_poller;
 use super::media::{MediaResult, handle_media, merge_album};
+use super::supervisor::{Standing, TaskGuard, heartbeat, probe};
 use crate::chat_commands::CommandReply;
-use crate::relay_common::{ChannelState, split_message, write_relay_status};
+use crate::relay_common::{ChannelState, split_message, write_relay_status_fresh};
 
 use crate::relay_common::load_system_prompt_with_env;
 
@@ -86,11 +87,15 @@ struct TgRelay {
     thread_sync: crate::thread_sync::ThreadSync,
 }
 
-pub async fn run_telegram_relay(
+/// One pass of the Telegram relay: proves the token, then runs the bot until its dispatcher
+/// ends or the heartbeat finds the token refused. Always returns the reason it ended; the
+/// supervisor in `supervisor.rs` decides what happens next.
+pub(super) async fn run_once(
     token: &str,
     vault: Arc<VaultClient>,
     db: Arc<Database>,
     thread_events: Option<tokio::sync::broadcast::Sender<String>>,
+    standing: Arc<Standing>,
 ) -> Result<()> {
     info!("telegram: starting bot...");
     let system_prompt = Arc::new(load_system_prompt_with_env(&vault));
@@ -101,6 +106,10 @@ pub async fn run_telegram_relay(
 
     let vault_path = vault.vault_path().to_path_buf();
     let bot = Bot::new(token);
+    // Nothing below says "connected" until Telegram has answered with this token.
+    if let Err(failure) = probe(&bot, token).await {
+        anyhow::bail!("{}", failure.reason);
+    }
     // Best-effort: stale autocomplete must not block startup.
     if let Err(e) = register_hq_commands(&bot).await {
         tracing::warn!(error = %e, "telegram: setMyCommands failed (autocomplete may be stale)");
@@ -114,19 +123,23 @@ pub async fn run_telegram_relay(
     }
     let threads: Threads = Arc::new(TokioMutex::new(restored));
 
+    // Aborted when this pass ends, so a restart does not stack a second poller on the first.
+    let mut tasks = TaskGuard::default();
     let _ = std::fs::create_dir_all(vault_path.join("_mailboxes/relay"));
-    tokio::spawn(run_mailbox_poller(Arc::new(vault_path.clone())));
+    tasks.add(tokio::spawn(run_mailbox_poller(Arc::new(
+        vault_path.clone(),
+    ))));
 
-    write_relay_status(
-        &vault_path,
-        "telegram",
-        "connected",
-        Some("bot online"),
-        None,
-    );
-    info!("telegram: relay status written — bot is online");
+    standing.up();
+    info!("telegram: bot is online");
+    let mut refused = tokio::spawn(heartbeat(bot.clone(), token.to_string(), standing.clone()));
 
-    spawn_watch_scheduler(&bot, db.clone(), threads.clone(), system_prompt.clone());
+    tasks.extend(spawn_watch_scheduler(
+        &bot,
+        db.clone(),
+        threads.clone(),
+        system_prompt.clone(),
+    ));
 
     let relay = Arc::new(TgRelay {
         threads,
@@ -159,24 +172,30 @@ pub async fn run_telegram_relay(
     // enforced by hand via `ChannelState.turn_in_flight` (see `TgRelay::handle`)
     // so /cancel and a plain resteer message reach the handler immediately
     // instead of waiting for the in-flight turn's task to return on its own.
-    Dispatcher::builder(bot, handler)
+    let mut dispatcher = Dispatcher::builder(bot, handler)
         .distribution_function(|_| None::<()>)
-        .build()
-        .dispatch()
-        .await;
-
-    Ok(())
+        .build();
+    let dispatch = dispatcher.dispatch();
+    let outcome = tokio::select! {
+        _ = dispatch => Err(anyhow::anyhow!("the Telegram dispatcher stopped")),
+        reason = &mut refused => Err(anyhow::anyhow!(
+            "{}",
+            reason.unwrap_or_else(|_| "the Telegram heartbeat stopped".to_string())
+        )),
+    };
+    refused.abort();
+    outcome
 }
 
 /// Re-dispatches due recurring watch turns through the shared native-hq path, so
 /// each firing detaches and delivers like a normal turn. Due watches fire on the
-/// first poll after startup.
+/// first poll after startup. Returns the tasks it started, so the caller can stop them.
 fn spawn_watch_scheduler(
     bot: &Bot,
     db: Arc<Database>,
     threads: Threads,
     system_prompt: Arc<String>,
-) {
+) -> Vec<tokio::task::JoinHandle<()>> {
     let sender_bot = bot.clone();
     let surface = crate::watch_scheduler::WatchSurface {
         platform: "telegram",
@@ -193,12 +212,12 @@ fn spawn_watch_scheduler(
             super::access::is_owner_chat(&config.vault_path, &config.relay, chat)
         }),
     };
-    tokio::spawn(crate::subagent_followup::run_subagent_followups(
+    let followups = tokio::spawn(crate::subagent_followup::run_subagent_followups(
         surface.clone(),
         db.clone(),
     ));
     let (dispatch, notify) = crate::watch_scheduler::watch_callbacks(surface);
-    tokio::spawn(crate::watch_scheduler::run_watch_scheduler(
+    let scheduler = tokio::spawn(crate::watch_scheduler::run_watch_scheduler(
         db,
         "telegram",
         std::time::Duration::from_secs(crate::watch_scheduler::DEFAULT_POLL_SECS),
@@ -206,6 +225,7 @@ fn spawn_watch_scheduler(
         notify,
     ));
     info!("telegram: watch scheduler spawned");
+    vec![followups, scheduler]
 }
 
 impl TgRelay {
@@ -371,12 +391,13 @@ impl TgRelay {
         );
         if caller.role == TelegramRole::Owner {
             let detail = format!("chat: {chat_key}");
-            write_relay_status(
+            write_relay_status_fresh(
                 &self.vault_path,
                 "telegram",
                 "connected",
                 Some(&detail),
                 None,
+                Some(crate::relay_health::CONNECTED_FRESH_SECS),
             );
         }
         if caller.role == TelegramRole::Guest && guest_thread_is_new(&self.vault_path, chat_key) {
