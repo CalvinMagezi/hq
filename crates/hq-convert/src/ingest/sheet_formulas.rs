@@ -52,12 +52,25 @@ pub struct FormulaSheet {
     pub cells: Vec<FormulaCell>,
 }
 
+/// What kind of value a cell stores, so a caller can tell the text `123` from the number 123.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueKind {
+    Empty,
+    Number,
+    Text,
+    Bool,
+    /// A date or date and time; `value` is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SS`.
+    Date,
+    Error,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct FormulaCell {
     pub row: u32,
     pub col: u32,
     /// The stored value as text; a formula's cached result.
     pub value: String,
+    pub kind: ValueKind,
     /// The formula without its leading `=`. A cell that continues a shared formula holds an empty
     /// string: it is a formula, and its text is the anchor cell's, not expanded.
     pub formula: Option<String>,
@@ -121,6 +134,18 @@ fn number_text(n: f64) -> String {
         format!("{}", n as i64)
     } else {
         format!("{n}")
+    }
+}
+
+fn value_kind(v: &DataRef<'_>) -> ValueKind {
+    match v {
+        DataRef::Empty => ValueKind::Empty,
+        DataRef::Int(_) | DataRef::Float(_) => ValueKind::Number,
+        DataRef::String(_) | DataRef::SharedString(_) => ValueKind::Text,
+        DataRef::Bool(_) => ValueKind::Bool,
+        DataRef::DateTime(_) | DataRef::DateTimeIso(_) => ValueKind::Date,
+        DataRef::DurationIso(_) => ValueKind::Text,
+        DataRef::Error(_) => ValueKind::Error,
     }
 }
 
@@ -250,6 +275,7 @@ fn read_sheets(bytes: &[u8], caps: &FormulaCaps) -> Result<Vec<FormulaSheet>, Fo
                 row: c.pos.0,
                 col: c.pos.1,
                 value: value_text(&c.value),
+                kind: value_kind(&c.value),
                 formula,
                 shared,
             });

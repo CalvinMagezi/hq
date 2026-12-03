@@ -128,6 +128,16 @@ fn reads_and_notes_never_need_the_owner() {
         &json!({"action": "get"})
     ));
     assert!(needs_owner(
+        "task_lifecycle_set",
+        "config",
+        &json!({"action": "set"})
+    ));
+    assert!(!needs_owner(
+        "task_lifecycle_set",
+        "config",
+        &json!({"action": "get"})
+    ));
+    assert!(needs_owner(
         "mail_call",
         hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY,
         &json!({})
@@ -166,6 +176,7 @@ fn starting_a_helper_is_zone_a_and_the_edge_stays_asked() {
         "host_add",
         "skill_manage",
         "watch_create",
+        "task_lifecycle_set",
     ] {
         assert_eq!(zone_of(tool), Zone::C, "{tool}");
         assert!(needs_owner(tool, "hq", &json!({})), "{tool}");

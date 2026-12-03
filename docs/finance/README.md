@@ -72,6 +72,11 @@ carries it. A person who never imported is never reminded.
   tools, not the Suite. Review any new tool that takes a raw path before it ships.
 - Deleting a ledger row does not remove it from earlier backups.
 
+## Coming from Google Sheets
+
+`hq suite import-workbook` brings an `.xlsx` download in as a native note on your machine, with no
+network and no model. See `docs/finance/MIGRATING_FROM_GOOGLE_SHEETS.md`.
+
 ## Not built yet
 
 - Capture on the phone (a share target or a file picker). Today you export from a computer.

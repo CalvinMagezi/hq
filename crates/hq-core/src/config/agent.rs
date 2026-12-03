@@ -71,6 +71,11 @@ pub struct DaemonConfig {
     #[serde(default = "default_true")]
     pub adoption_digest: bool,
 
+    /// A weekly inbox item when there is no backup or the newest one is more than two days old.
+    /// Looks at the backup folder only; says nothing while a recent backup exists.
+    #[serde(default = "default_true")]
+    pub backup_digest: bool,
+
     /// A weekly inbox reminder to review finance rows and import new messages, only for a person
     /// who has a ledger. Reads counts from the ledger; never a message, and never a model.
     #[serde(default = "default_true")]
@@ -174,6 +179,7 @@ impl Default for DaemonConfig {
             link_capture: true,
             tool_failure_digest: true,
             adoption_digest: true,
+            backup_digest: true,
             finance_nudge: true,
             helper_setup_offer: true,
             inbox_tidy: true,

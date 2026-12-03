@@ -8,6 +8,7 @@
 //! and a container.
 
 mod assets;
+pub mod chart;
 mod code;
 pub mod doc;
 mod docx;

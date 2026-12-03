@@ -14,6 +14,8 @@
 //!
 //! The clock and the budget come in as values; this crate never looks at either.
 
+pub mod prune;
+
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;

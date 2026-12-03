@@ -168,6 +168,54 @@ async fn a_long_thread_folds_and_the_view_keeps_every_fact() {
 }
 
 #[tokio::test]
+async fn a_notice_posted_for_the_owner_is_never_part_of_the_models_history_or_a_summary() {
+    let db = Database::open_memory().unwrap();
+    let (t, _) = thread_with(&db, 40);
+    db.with_conn(|c| {
+        hq_db::chat::add_notice(
+            c,
+            &t,
+            "Done: NOTICE-TEXT",
+            &serde_json::json!({"kind": "task_done", "subject": "tk-1"}),
+        )
+    })
+    .unwrap();
+
+    for cfg in [
+        cfg(6),
+        ContextFoldConfig {
+            enabled: false,
+            ..cfg(6)
+        },
+    ] {
+        let view = load_view(&db, &t, &cfg).unwrap();
+        assert!(
+            view.tail
+                .iter()
+                .all(|m| !m.message.content.contains("NOTICE-TEXT"))
+        );
+    }
+    let s = KeepFacts::new();
+    fold_thread(&db, &t, &cfg(6), &s).await.unwrap();
+    let view = load_view(&db, &t, &cfg(6)).unwrap();
+    let seen: String = block_messages(&view.blocks)
+        .iter()
+        .map(|m| m.content.clone())
+        .chain(view.tail.iter().map(|m| m.message.content.clone()))
+        .collect();
+    assert!(!seen.contains("NOTICE-TEXT"));
+    // The owner's own list of the chat still has it.
+    let shown = db
+        .with_conn(|c| hq_db::chat::get_messages_page(c, &t, 100, None))
+        .unwrap();
+    assert!(
+        shown
+            .iter()
+            .any(|m| m.message.content.contains("NOTICE-TEXT"))
+    );
+}
+
+#[tokio::test]
 async fn a_failed_summary_saves_nothing_and_loses_nothing() {
     let db = Database::open_memory().unwrap();
     let (t, _) = thread_with(&db, 40);

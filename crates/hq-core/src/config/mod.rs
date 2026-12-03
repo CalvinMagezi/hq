@@ -92,8 +92,8 @@ pub use suite::{
 };
 pub use tasks::{
     ALL_TIERS, AutonomyGate, DEFAULT_LEASE_TTL_SECS, DEFAULT_STALE_AFTER_HOURS, LeaseMode,
-    MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, TasksConfig,
-    VerificationConfig, VerificationMode,
+    MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, StalePassMode,
+    TasksConfig, VerificationConfig, VerificationMode,
 };
 pub use unsandboxed::UnsandboxedConfig;
 pub use usage_ledger::UsageLedgerConfig;

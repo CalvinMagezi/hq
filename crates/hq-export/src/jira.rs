@@ -47,6 +47,7 @@ fn block(b: &Block, marks: &str) -> String {
         }
         Block::Table(t) => table(t),
         Block::Svg(_) => String::new(),
+        Block::Chart(c) => blocks(&c.as_blocks(), marks).trim_end().to_owned(),
         Block::Rule => "----".to_owned(),
     }
 }

@@ -381,9 +381,9 @@ impl GovernedTool {
             why,
             tainted: self.taint.is_tainted(),
         };
-        let waiting = approval.check_asked(tool_name, args, because).await;
+        let denial = approval.check_asked(tool_name, args, because).await;
         // The owner approved exactly this call: tell the tool so, bound to its arguments.
-        if waiting.is_none()
+        if denial.is_none()
             && tool_name == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
             && hq_tools::harness_session::unsandboxed::requested(args)
             && let Some(map) = args.as_object_mut()
@@ -394,7 +394,17 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
-        waiting
+        // Only now does the settings tool get the secret that lets it write. No other path sets it.
+        if denial.is_none()
+            && tool_name == hq_tools::task_lifecycle_settings::TOOL
+            && let Some(map) = args.as_object_mut()
+        {
+            map.insert(
+                hq_tools::task_lifecycle_settings::APPROVED_ARG.into(),
+                hq_tools::task_lifecycle_settings::attestation().into(),
+            );
+        }
+        denial
     }
 
     /// The full governance waterfall (call limits, permission-mode
@@ -409,6 +419,7 @@ impl GovernedTool {
             map.remove(super::folder_scope::CONFINE_ARG);
             // Only an approval this layer just saw spent may set it (`owner_decision`).
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
+            map.remove(hq_tools::task_lifecycle_settings::APPROVED_ARG);
         }
 
         if matches!(self.permission_mode, PermissionMode::BypassPermissions) {

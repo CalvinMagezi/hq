@@ -1,0 +1,462 @@
+//! Reading an `.xlsx` workbook into one native sheet note, on this machine, with no network and no
+//! model: `hq suite import-workbook`.
+//!
+//! Each visible tab becomes one `sheet` block of the note (so a formula can still read another tab
+//! by name), the first row of the tab is the block's header row, and cell positions are kept, so
+//! `B7` is still `B7`. A formula the engine can calculate is kept as a formula. A formula it cannot
+//! (`ARRAYFORMULA`, `FILTER`, `SORT`, `MAP`, `GOOGLEFINANCE`, syntax it cannot read, a shared
+//! formula whose text cannot be trusted) is replaced by the value the file saved for it, and the
+//! report says how many and which functions were the cause. A kept formula whose answer differs
+//! from the saved one is listed, so nothing is silently wrong. The report holds sheet names, cell
+//! addresses and counts, never a value.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use hq_convert::ingest::{
+    FormulaCaps, FormulaCell, FormulaSheet, Limits, ValueKind, read_formulas,
+};
+use hq_suite_calc::{CalcError, FUNCTIONS, Value, Workbook, column_name};
+use hq_suite_md::{BlockType, Grid, TypedBlock};
+
+use crate::author::write_note;
+use crate::calc::functions_in;
+
+/// Where an imported workbook goes when the caller names no folder. `_data` is private: agent
+/// read tools refuse it and the search index never walks it.
+pub const DEFAULT_FOLDER: &str = "_data/imports";
+
+/// Longest formula kept as a formula. Longer ones are saved as their value.
+const MAX_FORMULA_CHARS: usize = 2000;
+/// Cells over which a mismatch list stops growing.
+const MAX_LISTED: usize = 12;
+/// A result this close to the saved one is the same number.
+const ABSOLUTE_TOLERANCE: f64 = 1e-6;
+const RELATIVE_TOLERANCE: f64 = 1e-9;
+
+#[derive(Debug, Clone, Default)]
+pub struct ImportOptions {
+    /// The note's title. Default: the file's name without `.xlsx`.
+    pub title: Option<String>,
+    /// A vault folder. Default: [`DEFAULT_FOLDER`].
+    pub folder: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct SheetReport {
+    pub name: String,
+    pub rows: usize,
+    pub cols: usize,
+    /// Formulas the note keeps and calculates.
+    pub kept: usize,
+    /// Formulas replaced by the value the file saved.
+    pub frozen: usize,
+    /// Kept formulas whose answer differs from the saved one (cell addresses, at most a few).
+    pub differs: Vec<String>,
+    pub differs_total: usize,
+    /// Text cells that read as a number (an account number, a phone number): the note's engine
+    /// reads them as numbers, and a leading zero shows as it is typed only in the cell's text.
+    pub text_as_number: usize,
+    /// Header cells given a ` (2)` so two columns do not share a name.
+    pub renamed_headers: usize,
+}
+
+#[derive(Debug, Default)]
+pub struct ImportReport {
+    pub path: String,
+    pub sheets: Vec<SheetReport>,
+    pub hidden_skipped: Vec<String>,
+    /// Kept formulas that use `TODAY` or `NOW`, which are not compared with the saved value.
+    pub volatile: usize,
+    /// Why formulas were frozen: a function name, or a short phrase.
+    pub frozen_by: BTreeMap<String, usize>,
+    pub bytes: usize,
+}
+
+struct Tab<'a> {
+    sheet: &'a FormulaSheet,
+    rows: usize,
+    cols: usize,
+    /// (row, col) -> index into `sheet.cells`.
+    at: BTreeMap<(u32, u32), usize>,
+}
+
+fn is_known_function(name: &str) -> bool {
+    matches!(name, "TODAY" | "NOW") || FUNCTIONS.contains(&name)
+}
+
+/// A date cell's `YYYY-MM-DD[THH:MM:SS]` text as a spreadsheet serial (days since 1899-12-30).
+fn serial_of(iso: &str) -> Option<f64> {
+    let epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)?.and_hms_opt(0, 0, 0)?;
+    let when = chrono::NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%S")
+        .ok()
+        .or_else(|| {
+            chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d")
+                .ok()?
+                .and_hms_opt(0, 0, 0)
+        })?;
+    Some((when - epoch).num_seconds() as f64 / 86_400.0)
+}
+
+fn number_text(n: f64) -> String {
+    hq_suite_calc::format_number(n)
+}
+
+/// What the note will say in a cell whose formula is not kept.
+fn saved_text(cell: &FormulaCell) -> String {
+    match cell.kind {
+        ValueKind::Date => serial_of(&cell.value).map_or_else(|| cell.value.clone(), number_text),
+        _ => cell.value.clone(),
+    }
+}
+
+/// Why a formula cannot be kept as a formula, or `None` if it can.
+fn why_frozen(
+    cell: &FormulaCell,
+    formula: &str,
+    row: u32,
+    wb: &Workbook,
+    sheet: usize,
+) -> Option<String> {
+    if cell.shared || formula.is_empty() {
+        return Some("a shared formula (its text cannot be trusted)".into());
+    }
+    if row == 0 {
+        return Some("a formula in a header row".into());
+    }
+    if formula.chars().count() > MAX_FORMULA_CHARS || formula.contains(['\n', '\r']) {
+        return Some("a formula too long or with a line break".into());
+    }
+    let unknown: Vec<String> = functions_in(formula)
+        .into_iter()
+        .map(|f| f.strip_prefix("XLFN.").map(str::to_string).unwrap_or(f))
+        .filter(|f| !is_known_function(f))
+        .collect();
+    if let Some(first) = unknown.into_iter().next() {
+        return Some(first);
+    }
+    if !wb.formula_parses(sheet, formula) {
+        return Some("syntax the engine cannot read".into());
+    }
+    None
+}
+
+fn same_as_saved(ours: &Value, cell: &FormulaCell) -> bool {
+    match (ours, cell.kind) {
+        (Value::Num(a), ValueKind::Number | ValueKind::Date) => {
+            let b = if cell.kind == ValueKind::Date {
+                serial_of(&cell.value)
+            } else {
+                cell.value.parse::<f64>().ok()
+            };
+            b.is_some_and(|b| {
+                let diff = (a - b).abs();
+                diff <= ABSOLUTE_TOLERANCE || diff <= RELATIVE_TOLERANCE * a.abs().max(b.abs())
+            })
+        }
+        (Value::Text(a), ValueKind::Text) => *a == cell.value,
+        (Value::Text(a), ValueKind::Empty) => a.is_empty(),
+        (Value::Empty, ValueKind::Empty) => true,
+        (Value::Empty, ValueKind::Text) => cell.value.is_empty(),
+        (Value::Bool(a), ValueKind::Bool) => *a == (cell.value == "TRUE"),
+        (Value::Err(_), ValueKind::Error) => true,
+        _ => false,
+    }
+}
+
+fn looks_like_number(text: &str) -> bool {
+    let t = text.trim();
+    t.parse::<f64>().is_ok_and(f64::is_finite)
+        || matches!(t.to_ascii_uppercase().as_str(), "TRUE" | "FALSE")
+}
+
+/// Imports the workbook at `file` as one note in `vault`. Never replaces a note.
+pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Result<ImportReport> {
+    let bytes =
+        std::fs::read(file).with_context(|| format!("{} cannot be read", file.display()))?;
+    let book = read_formulas(&bytes, &Limits::default(), &FormulaCaps::default())
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut report = ImportReport::default();
+    let mut tabs: Vec<Tab> = Vec::new();
+    for sheet in &book {
+        if !sheet.visible {
+            report.hidden_skipped.push(sheet.name.clone());
+            continue;
+        }
+        let mut at = BTreeMap::new();
+        let (mut rows, mut cols) = (0usize, 0usize);
+        for (i, c) in sheet.cells.iter().enumerate() {
+            at.insert((c.row, c.col), i);
+            rows = rows.max(c.row as usize + 1);
+            cols = cols.max(c.col as usize + 1);
+        }
+        if rows == 0 {
+            continue;
+        }
+        if rows * cols > hq_suite_md::sheet::MAX_INLINE_CELLS {
+            bail!(
+                "the tab `{}` spans {rows} rows by {cols} columns, more than a note keeps inline",
+                sheet.name
+            );
+        }
+        tabs.push(Tab {
+            sheet,
+            rows,
+            cols,
+            at,
+        });
+    }
+    if tabs.is_empty() {
+        bail!("that workbook has no visible tab with anything in it");
+    }
+
+    // The engine, loaded with exactly the text the note will hold.
+    let mut wb = Workbook::new();
+    for t in &tabs {
+        wb.add_sheet(&t.sheet.name);
+    }
+    // The cells (row, column) each tab keeps as formulas.
+    let mut kept_cells: Vec<BTreeSet<(u32, u32)>> = Vec::new();
+    let mut texts: Vec<Vec<Vec<String>>> = Vec::new();
+    for (si, t) in tabs.iter().enumerate() {
+        let mut grid = vec![vec![String::new(); t.cols]; t.rows];
+        let mut kept_here = BTreeSet::new();
+        let mut sr = SheetReport {
+            name: t.sheet.name.clone(),
+            rows: t.rows,
+            cols: t.cols,
+            ..SheetReport::default()
+        };
+        for (&(row, col), &i) in &t.at {
+            let cell = &t.sheet.cells[i];
+            let formula = cell.formula.as_deref();
+            let kept = match formula {
+                Some(f) => match why_frozen(cell, f, row, &wb, si) {
+                    None => Some(f.to_string()),
+                    Some(why) => {
+                        sr.frozen += 1;
+                        *report.frozen_by.entry(why).or_default() += 1;
+                        None
+                    }
+                },
+                None => None,
+            };
+            let text = match &kept {
+                Some(f) => format!("={f}"),
+                None => saved_text(cell),
+            };
+            if kept.is_some() {
+                sr.kept += 1;
+                kept_here.insert((row, col));
+            } else if cell.kind == ValueKind::Text && looks_like_number(&text) {
+                sr.text_as_number += 1;
+            }
+            grid[row as usize][col as usize] = text;
+        }
+        // A header row cannot repeat a name.
+        let mut seen = std::collections::HashSet::new();
+        for cell in &mut grid[0] {
+            if !cell.is_empty() && !seen.insert(cell.clone()) {
+                let base = cell.clone();
+                let mut n = 2;
+                while !seen.insert(format!("{base} ({n})")) {
+                    n += 1;
+                }
+                *cell = format!("{base} ({n})");
+                sr.renamed_headers += 1;
+            }
+        }
+        for (r, row) in grid.iter().enumerate() {
+            for (c, text) in row.iter().enumerate().filter(|(_, t)| !t.trim().is_empty()) {
+                wb.set(si, c as u32, r as u32, text);
+            }
+        }
+        report.sheets.push(sr);
+        kept_cells.push(kept_here);
+        texts.push(grid);
+    }
+    wb.set_clock(unix_days_now());
+
+    // A kept formula that still cannot be calculated (a defined name, a refusal inside a function)
+    // is saved as its value too, until none is left.
+    for _ in 0..3 {
+        let mut changed = false;
+        for (si, t) in tabs.iter().enumerate() {
+            let stuck: Vec<(u32, u32)> = kept_cells[si]
+                .iter()
+                .copied()
+                .filter(|&(row, col)| wb.get(si, col, row) == Value::Err(CalcError::Name))
+                .collect();
+            for (row, col) in stuck {
+                let text = saved_text(&t.sheet.cells[t.at[&(row, col)]]);
+                wb.set(si, col, row, &text);
+                texts[si][row as usize][col as usize] = text;
+                kept_cells[si].remove(&(row, col));
+                let sr = &mut report.sheets[si];
+                sr.kept -= 1;
+                sr.frozen += 1;
+                *report
+                    .frozen_by
+                    .entry("reads something that cannot be calculated".into())
+                    .or_default() += 1;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    // Compare what the engine now says with what the file saved.
+    for (si, t) in tabs.iter().enumerate() {
+        for &(row, col) in &kept_cells[si] {
+            let cell = &t.sheet.cells[t.at[&(row, col)]];
+            let upper = texts[si][row as usize][col as usize].to_ascii_uppercase();
+            if upper.contains("TODAY(") || upper.contains("NOW(") {
+                report.volatile += 1;
+                continue;
+            }
+            if !same_as_saved(&wb.get(si, col, row), cell) {
+                let sr = &mut report.sheets[si];
+                sr.differs_total += 1;
+                if sr.differs.len() < MAX_LISTED {
+                    sr.differs.push(format!("{}{}", column_name(col), row + 1));
+                }
+            }
+        }
+    }
+
+    // A column is a date column when most of its numbers are dates.
+    let blocks: Vec<String> = tabs
+        .iter()
+        .enumerate()
+        .map(|(si, t)| {
+            let types: Vec<&str> = (0..t.cols)
+                .map(|c| {
+                    let (mut dates, mut numbers) = (0usize, 0usize);
+                    for r in 1..t.rows {
+                        if let Some(&i) = t.at.get(&(r as u32, c as u32)) {
+                            match t.sheet.cells[i].kind {
+                                ValueKind::Date => dates += 1,
+                                ValueKind::Number => numbers += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                    if dates > 0 && dates >= numbers {
+                        "date"
+                    } else {
+                        "text"
+                    }
+                })
+                .collect();
+            let grid = Grid {
+                header: texts[si][0].clone(),
+                rows: texts[si][1..].to_vec(),
+            };
+            let types = types.join(",");
+            TypedBlock::new(
+                BlockType::Sheet,
+                &[("name", t.sheet.name.as_str()), ("types", types.as_str())],
+                &grid.render("\n"),
+            )
+            .render("\n")
+        })
+        .collect();
+
+    let title = opts
+        .title
+        .clone()
+        .filter(|t| !t.trim().is_empty())
+        .or_else(|| file.file_stem().map(|s| s.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "Imported workbook".into());
+    let body = format!("# {title}\n\n{}\n", blocks.join("\n\n"));
+    report.bytes = body.len();
+    report.path = write_note(
+        vault,
+        "sheet",
+        &title,
+        Some(opts.folder.as_deref().unwrap_or(DEFAULT_FOLDER)),
+        &body,
+    )?;
+    Ok(report)
+}
+
+/// Local date and time as days since 1970-01-01.
+fn unix_days_now() -> f64 {
+    let now = chrono::Local::now().naive_local();
+    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .unwrap_or_default();
+    (now - epoch).num_seconds() as f64 / 86_400.0
+}
+
+/// The report in plain words: counts, tab names and cell addresses, never a value.
+pub fn report_text(r: &ImportReport) -> String {
+    let mut out = String::new();
+    let kept: usize = r.sheets.iter().map(|s| s.kept).sum();
+    let frozen: usize = r.sheets.iter().map(|s| s.frozen).sum();
+    let _ = writeln!(
+        out,
+        "Imported {} tab{} as {} ({} KB).",
+        r.sheets.len(),
+        if r.sheets.len() == 1 { "" } else { "s" },
+        r.path,
+        r.bytes.div_ceil(1024)
+    );
+    let _ = writeln!(
+        out,
+        "{kept} formula{} kept and calculated here, {frozen} saved as the value the file held.",
+        if kept == 1 { "" } else { "s" }
+    );
+    if !r.frozen_by.is_empty() {
+        let mut by: Vec<_> = r.frozen_by.iter().collect();
+        by.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+        let list: Vec<String> = by.iter().map(|(k, n)| format!("{k} ({n})")).collect();
+        let _ = writeln!(out, "Saved as values because of: {}.", list.join(", "));
+    }
+    if r.volatile > 0 {
+        let _ = writeln!(
+            out,
+            "{} formula{} use TODAY or NOW and were not compared with the file.",
+            r.volatile,
+            if r.volatile == 1 { "" } else { "s" }
+        );
+    }
+    for s in &r.sheets {
+        let mut line = format!(
+            "  {}: {} rows x {} columns, {} kept, {} saved",
+            s.name, s.rows, s.cols, s.kept, s.frozen
+        );
+        if s.differs_total > 0 {
+            let _ = write!(
+                line,
+                "; {} differ from the file ({}{})",
+                s.differs_total,
+                s.differs.join(", "),
+                if s.differs_total > s.differs.len() {
+                    ", ..."
+                } else {
+                    ""
+                }
+            );
+        }
+        if s.text_as_number > 0 {
+            let _ = write!(line, "; {} text cells read as numbers", s.text_as_number);
+        }
+        if s.renamed_headers > 0 {
+            let _ = write!(line, "; {} header cells renamed", s.renamed_headers);
+        }
+        let _ = writeln!(out, "{line}");
+    }
+    if !r.hidden_skipped.is_empty() {
+        let _ = writeln!(
+            out,
+            "Hidden tabs left out: {}.",
+            r.hidden_skipped.join(", ")
+        );
+    }
+    out
+}

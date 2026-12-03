@@ -39,7 +39,7 @@ off everywhere.
 
 - files and commands on the machine: `bash`, `write_file`, `edit_file`, `rollback_file`, `file_edit_batch`
 - git and GitHub: `git_commit`, `git_pr`, `github_write`
-- HQ itself: `config_manage` (except `get`), `self_update_install`, `self_update_rollback`, `skill_manage`, `slash_command_manage`, `task_delete`
+- HQ itself: `config_manage` (except `get`), `task_lifecycle_set` (except `get`; it sets four task keys, and writes only once the approval layer hands the tool this process's secret, so a session with nobody to ask, or a caller that guesses the argument, changes nothing), `self_update_install`, `self_update_rollback`, `skill_manage`, `slash_command_manage`, `task_delete`
 - scheduling an unattended turn: `watch_create`. A watch firing runs later with the owner's tools
   and nobody to ask, so the model (or text it read) setting one up is asked about once, here
 - installing coding helpers and opening their sign-in on a computer (`helper_setup` with `setup`, `install` or `login`): one approval for the whole batch, asked in every mode but bypass; `docs/HELPER_SETUP.md`

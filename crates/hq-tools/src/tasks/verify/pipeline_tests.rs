@@ -294,6 +294,82 @@ async fn with_no_reviewer_ceiling_no_model_is_called_and_nothing_is_decided_by_g
     assert_eq!(get(&w.db).status, t::STATUS_READY_FOR_REVIEW);
 }
 
+fn world_without_reviewer(gh: FakeGitHub, description: &str) -> World {
+    let db = db_with_task(description);
+    link(&db, "pr", "example/repo#7", "produced");
+    submitted(&db);
+    let mut cfg = enforce();
+    cfg.reviewer_monthly_ceiling_usd = None;
+    cfg.local_pass = true;
+    World {
+        db,
+        gh: Arc::new(gh),
+        vault: tempfile::tempdir().unwrap(),
+        cfg,
+    }
+}
+
+#[tokio::test]
+async fn a_local_pass_completes_merged_green_code_without_calling_a_model() {
+    // No Acceptance section either: nothing is judged against criteria, and the verdict says so.
+    let w = world_without_reviewer(
+        merged_pr_github(CLEAN_DIFF),
+        "Reject applications to closed jobs.",
+    );
+    let reviewer = ScriptedReviewer::new(&["premium"], vec![]);
+    let done = w.verify(&reviewer).await;
+    assert!(completed(&done), "{done:?}");
+    assert_eq!(get(&w.db).status, t::STATUS_COMPLETE);
+    assert_eq!(reviewer.calls(), 0, "no model was called");
+    let v = &verdicts(&w.db)[0];
+    assert_eq!((v.verdict.as_str(), v.tier), ("pass", 1));
+    assert!(
+        v.reasons.contains("No reviewer read the work"),
+        "{}",
+        v.reasons
+    );
+    assert!(v.criteria[0]["observation_ids"].as_array().unwrap().len() >= 2);
+}
+
+#[tokio::test]
+async fn a_local_pass_never_covers_an_open_pr_or_a_flagged_change() {
+    // Not merged yet: an open, clean PR can pass a reviewer, but not the local pass.
+    let open = FakeGitHub::default()
+        .with(
+            "repos/example/repo/pulls/7",
+            json!({"state": "open", "merged": false, "head": {"sha": "abc123"}, "base": {"ref": "main"},
+                   "user": {"login": "dev"}, "changed_files": 1, "mergeable": true}),
+        )
+        .with(
+            "repos/example/repo/commits/abc123/check-runs?per_page=100",
+            json!({"check_runs": [{"name": "test", "status": "completed", "conclusion": "success"}]}),
+        )
+        .with(
+            "repos/example/repo/branches/main/protection/required_status_checks",
+            json!({"contexts": ["test"]}),
+        )
+        .with_diff("example/repo", 7, CLEAN_DIFF, false);
+    let w = world_without_reviewer(open, DESCRIPTION);
+    let done = w.verify(&ScriptedReviewer::new(&["premium"], vec![])).await;
+    assert!(
+        matches!(
+            &done,
+            Finished::Deferred {
+                waiting_for: WaitingFor::Budget,
+                ..
+            }
+        ),
+        "{done:?}"
+    );
+    assert_eq!(get(&w.db).status, t::STATUS_READY_FOR_REVIEW);
+
+    // A change that skips a test is tier 2 and flagged: only the owner passes that.
+    let w = world_without_reviewer(merged_pr_github(SKIP_DIFF), DESCRIPTION);
+    let done = w.verify(&ScriptedReviewer::new(&["premium"], vec![])).await;
+    assert!(!completed(&done), "{done:?}");
+    assert_eq!(get(&w.db).status, t::STATUS_READY_FOR_REVIEW);
+}
+
 #[tokio::test]
 async fn deterministic_failures_land_without_a_reviewer_configured() {
     let gh = FakeGitHub::default()

@@ -217,6 +217,8 @@ export function formatStandingRule(rule: Pick<SandboxGrant, 'scope' | 'session_i
         return t('grants_rule_repo_loopback', { repo, resource: rule.resource })
       case 'egress':
         return t('grants_rule_repo_egress', { repo, resource: rule.resource })
+      case 'login':
+        return t('grants_rule_repo_login', { repo, resource: rule.resource })
       default:
         return t('grants_rule_repo_other', { repo, resource: rule.resource })
     }

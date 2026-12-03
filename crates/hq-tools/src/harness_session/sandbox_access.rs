@@ -15,15 +15,29 @@ const KEY_PREFIX: &str = "sandbox-grant:";
 const SOURCE: &str = "sandbox-grants";
 /// How long a standing rule lasts unless the owner revokes it first.
 const RULE_TTL_SECS: i64 = 90 * 24 * 3600;
+/// How long a starter set (the per-repository dev workflow profile) lasts: shorter than a rule, so
+/// a toolchain nobody still uses stops being open.
+const STARTER_TTL_SECS: i64 = 30 * 24 * 3600;
+/// How long a repository remembers that a saved login was allowed: one work day.
+pub const LOGIN_TTL_SECS: i64 = 8 * 3600;
+/// The `capability` of the row that remembers a login for a repository. It is not a
+/// [`Capability`], so nothing that reads rules as access ever turns it into a path to open: only
+/// `sandbox_request`'s login branch looks for it, and then reveals one exact folder to one session.
+pub const LOGIN_RULE: &str = "login";
 
 /// The inbox answers that widen access beyond the one request.
 pub const ALLOW_TASK: &str = "allow_task";
 pub const ALLOW_REPO: &str = "allow_repo";
 pub const ALLOW_STARTER: &str = "allow_starter";
+/// Remember one saved login (exactly the folder asked for) for this repository for a work day.
+pub const ALLOW_LOGIN_REPO: &str = "allow_login_repo";
 
 /// Whether `action` is one of this module's answers.
 pub fn is_access_action(action: &str) -> bool {
-    matches!(action, ALLOW_TASK | ALLOW_REPO | ALLOW_STARTER)
+    matches!(
+        action,
+        ALLOW_TASK | ALLOW_REPO | ALLOW_STARTER | ALLOW_LOGIN_REPO
+    )
 }
 
 /// The access request an inbox item stands for, when it is one: its dedup key names the grant.
@@ -51,6 +65,10 @@ struct Plan {
     scope: String,
     items: Vec<(Capability, String)>,
     note: String,
+    /// How long the rules last.
+    ttl: i64,
+    /// The rule remembers a saved login ([`LOGIN_RULE`]) instead of granting access.
+    login: bool,
 }
 
 /// The rules an answer would add, or why it cannot: nothing is written. `starter` is the name the
@@ -64,8 +82,26 @@ fn plan(grant: &Grant, action: &str, starter: Option<&str>) -> Result<Plan> {
         bail!("that request is no longer open");
     }
     // A saved login is revealed to one session at a time, on that session's own card. Allowing
-    // it for a task or a repository would hand it to every later helper without asking.
-    if hq_core::grants::names_a_credential_dir(&grant.resource) {
+    // it for a task or a repository would hand it to every later helper without asking. The one
+    // exception is the owner's own "remember for this repository for 8 hours", which keeps asking
+    // after that and covers exactly this folder.
+    let login = hq_core::grants::names_a_credential_dir(&grant.resource);
+    if action == ALLOW_LOGIN_REPO {
+        if !login || grant.capability != "fs_read" {
+            bail!("only a saved login can be remembered this way");
+        }
+        if grant.repo.trim().is_empty() {
+            bail!("HQ does not know this request's repository");
+        }
+        return Ok(Plan {
+            scope: format!("{}{}", store::REPO_SCOPE, grant.repo),
+            items: vec![(Capability::FsRead, grant.resource.clone())],
+            note: "login remembered for this repository".into(),
+            ttl: LOGIN_TTL_SECS,
+            login: true,
+        });
+    }
+    if login {
         bail!("that is a saved login: it can only be allowed for this one session");
     }
     let scope = match action {
@@ -106,6 +142,8 @@ fn plan(grant: &Grant, action: &str, starter: Option<&str>) -> Result<Plan> {
             scope,
             items,
             note: format!("starter {name}"),
+            ttl: STARTER_TTL_SECS,
+            login: false,
         });
     }
     let cap: Capability = serde_json::from_value(serde_json::json!(grant.capability))
@@ -119,6 +157,8 @@ fn plan(grant: &Grant, action: &str, starter: Option<&str>) -> Result<Plan> {
         scope,
         items: vec![(cap, grant.resource.clone())],
         note: what.to_string(),
+        ttl: RULE_TTL_SECS,
+        login: false,
     })
 }
 
@@ -146,13 +186,23 @@ pub fn apply_answer(
     let Some(grant) = grant_of_item(db, item_id) else {
         bail!("that item is not a helper's access request");
     };
-    let Plan { scope, items, note } = plan(&grant, action, starter)?;
+    let Plan {
+        scope,
+        items,
+        note,
+        ttl,
+        login,
+    } = plan(&grant, action, starter)?;
     let mut added = 0;
     for (cap, resource) in items {
-        let capability = serde_json::to_value(cap)?
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
+        let capability = if login {
+            LOGIN_RULE.to_string()
+        } else {
+            serde_json::to_value(cap)?
+                .as_str()
+                .unwrap_or_default()
+                .to_string()
+        };
         // The rule carries no delta of its own: what it opens is worked out against the session
         // computer's home each time a session starts or asks.
         if store::add_rule(
@@ -162,7 +212,7 @@ pub fn apply_answer(
             &resource,
             &note,
             now,
-            Some(now + RULE_TTL_SECS),
+            Some(now + ttl),
         )?
         .is_some()
         {
@@ -266,6 +316,60 @@ mod tests {
         );
         let (_, other) = pending(&db, Some("t1"), "/repo", "fs_read", "/home/u/work");
         assert!(check_answer(&db, &other, ALLOW_TASK, None).is_ok());
+    }
+
+    #[test]
+    fn a_login_can_be_remembered_for_the_repository_for_a_work_day_and_nothing_else_can() {
+        let db = Database::open_memory().unwrap();
+        let (_, item) = pending(&db, Some("t1"), "/repo", "fs_read", "/home/u/.azure");
+        assert!(check_answer(&db, &item, ALLOW_LOGIN_REPO, None).is_ok());
+        assert_eq!(
+            apply_answer(&db, &item, ALLOW_LOGIN_REPO, None, 100).unwrap(),
+            1
+        );
+        // Asking twice adds nothing.
+        assert_eq!(
+            apply_answer(&db, &item, ALLOW_LOGIN_REPO, None, 101).unwrap(),
+            0
+        );
+        let rules = store::rules_for(&db, &["repo:/repo".into()], 200).unwrap();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].capability, LOGIN_RULE);
+        assert_eq!(rules[0].resource, "/home/u/.azure");
+        assert_eq!(rules[0].expires_at, Some(100 + LOGIN_TTL_SECS));
+        assert!(
+            store::rules_for(&db, &["repo:/repo".into()], 100 + LOGIN_TTL_SECS + 1)
+                .unwrap()
+                .is_empty(),
+            "gone after eight hours"
+        );
+        // Not for a task, and not for anything that is not a login.
+        let (_, plain) = pending(&db, Some("t1"), "/repo", "fs_read", "/home/u/work");
+        assert!(check_answer(&db, &plain, ALLOW_LOGIN_REPO, None).is_err());
+        let (_, write) = pending(&db, Some("t1"), "/repo", "fs_write", "/home/u/.azure");
+        assert!(check_answer(&db, &write, ALLOW_LOGIN_REPO, None).is_err());
+        let (_, norepo) = pending(&db, Some("t1"), "", "fs_read", "/home/u/.kube");
+        assert!(check_answer(&db, &norepo, ALLOW_LOGIN_REPO, None).is_err());
+    }
+
+    #[test]
+    fn a_starter_lasts_thirty_days() {
+        let db = Database::open_memory().unwrap();
+        let (_, item) = pending(
+            &db,
+            Some("t1"),
+            "/repo",
+            "egress",
+            "registry.terraform.io:443",
+        );
+        assert!(apply_answer(&db, &item, ALLOW_STARTER, Some("terraform"), 1000).unwrap() > 0);
+        let rules = store::rules_for(&db, &["repo:/repo".into()], 1001).unwrap();
+        assert!(!rules.is_empty());
+        assert!(
+            rules
+                .iter()
+                .all(|r| r.expires_at == Some(1000 + STARTER_TTL_SECS))
+        );
     }
 
     #[test]

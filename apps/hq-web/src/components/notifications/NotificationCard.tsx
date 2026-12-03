@@ -54,7 +54,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
     setRefused(false)
     try {
       await onAction(id, action, opts)
-      const isAllow = action === 'approve' || action === 'allow_task' || action === 'allow_repo' || action === 'allow_starter'
+      const isAllow = action === 'approve' || action === 'allow_task' || action === 'allow_repo' || action === 'allow_login_repo' || action === 'allow_starter'
       if (isAllow || action === 'reject' || (sandboxGrant && action === 'dismiss')) {
         setSent({ answer: t(isAllow ? 'inbox_answer_allowed' : 'inbox_answer_declined'), at: new Date() })
       }

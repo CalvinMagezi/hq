@@ -50,6 +50,8 @@ const ZONE_C_TOOLS: &[&str] = &[
     "skill_manage",
     "slash_command_manage",
     "watch_create",
+    // Changes how HQ closes tasks. Reading it (`get`) is handled in `needs_owner` and asks nobody.
+    "task_lifecycle_set",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
@@ -98,6 +100,13 @@ const KEY_PREFIX: &str = "owner-approval";
 pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == CONFIG_TOOL {
         return args.get("action").and_then(Value::as_str) != Some(CONFIG_READ_ACTION);
+    }
+    if tool == hq_tools::task_lifecycle_settings::TOOL {
+        return hq_tools::task_lifecycle_settings::changes_settings(
+            args.get("action")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        );
     }
     if tool == hq_tools::helper_setup::TOOL {
         return hq_tools::helper_setup::changes_computer(

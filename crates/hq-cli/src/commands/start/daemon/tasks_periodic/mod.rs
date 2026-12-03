@@ -5,6 +5,7 @@
 
 pub mod adoption_digest;
 pub mod backup;
+pub mod backup_digest;
 pub mod collection_tip;
 pub mod copilot_usage;
 pub mod daily_brief;
@@ -32,6 +33,7 @@ pub mod suite_dashboard_refresh;
 pub mod suite_governor;
 pub mod task_auto_archive;
 pub mod task_stale_digest;
+pub mod task_stale_pass;
 pub mod tool_failure_digest;
 pub mod turn_reconcile;
 pub mod usage_ledger;
@@ -41,6 +43,7 @@ pub mod verify_dispatch;
 
 pub use adoption_digest::run_adoption_digest;
 pub use backup::run_backup;
+pub use backup_digest::run_backup_digest;
 pub use collection_tip::run_collection_tip;
 pub use copilot_usage::run_copilot_usage;
 pub use daily_brief::run_daily_brief;
@@ -66,6 +69,7 @@ pub use suite_dashboard_refresh::run_suite_dashboard_refresh;
 pub use suite_governor::run_suite_governor;
 pub use task_auto_archive::run_task_auto_archive;
 pub use task_stale_digest::run_task_stale_digest;
+pub use task_stale_pass::run_task_stale_pass;
 pub use tool_failure_digest::run_tool_failure_digest;
 pub use turn_reconcile::run_turn_reconcile;
 pub use usage_ledger::run_usage_ledger;

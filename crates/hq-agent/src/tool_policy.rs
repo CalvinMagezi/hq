@@ -136,6 +136,7 @@ pub fn default_profile_for_agent(name: &str) -> Option<AgentProfile> {
             ],
             deny_tools: vec![
                 "skill_manage".into(),
+                hq_tools::task_lifecycle_settings::TOOL.into(),
                 "github_write".into(),
                 "hq_coder".into(),
                 "bash".into(),

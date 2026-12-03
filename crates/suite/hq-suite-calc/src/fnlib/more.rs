@@ -451,6 +451,61 @@ pub(super) fn call(name: &str, args: &[Expr], ctx: &mut dyn Cells) -> R {
             };
             Ok(Value::Num(steps * sig))
         }
+        "CHOOSE" => {
+            arity(args, 2, 255)?;
+            let i = num(&run(&args[0], ctx)?)?.trunc();
+            if i < 1.0 || i >= args.len() as f64 {
+                return Err(CalcError::Value);
+            }
+            // Only the chosen argument is worked out, as in Excel.
+            run(&args[i as usize], ctx)
+        }
+        "SUMPRODUCT" => {
+            arity(args, 1, 30)?;
+            // Only plain ranges: `SUMPRODUCT((A:A>5)*B:B)` needs array values, which the engine
+            // has not, so it stays "cannot calculate" instead of a guess.
+            if !args.iter().all(is_range) {
+                return Err(CalcError::Name);
+            }
+            let first = shape(&args[0]);
+            if args.iter().any(|a| shape(a) != first) {
+                return Err(CalcError::Value);
+            }
+            let mut columns = Vec::new();
+            for a in args {
+                columns.push(range_list(a, ctx)?);
+            }
+            let len = columns[0].len();
+            if columns.iter().any(|c| c.len() != len) {
+                return Err(CalcError::Value);
+            }
+            let mut total = 0.0;
+            for i in 0..len {
+                let mut product = 1.0;
+                for c in &columns {
+                    match &c[i] {
+                        Value::Num(n) => product *= n,
+                        Value::Err(e) => return Err(*e),
+                        // Text, truth values and blanks count as zero, as in Excel.
+                        _ => product = 0.0,
+                    }
+                }
+                total += product;
+            }
+            Ok(Value::Num(total))
+        }
+        "REGEXMATCH" | "REGEXEXTRACT" | "REGEXREPLACE" => {
+            let want = if name == "REGEXREPLACE" { 3 } else { 2 };
+            arity(args, want, want)?;
+            let text = text_of(&run(&args[0], ctx)?);
+            let pattern = text_of(&run(&args[1], ctx)?);
+            let replacement = if want == 3 {
+                Some(text_of(&run(&args[2], ctx)?))
+            } else {
+                None
+            };
+            super::regexfns::apply(name, &text, &pattern, replacement.as_deref())
+        }
         _ => dates::call(name, args, ctx),
     }
 }

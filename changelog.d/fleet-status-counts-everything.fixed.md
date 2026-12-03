@@ -1,0 +1,1 @@
+**The helper overview counts every helper.** `harness_fleet_status` read the newest 500 sessions and counted those, so with more than 500 stored the totals were wrong and an older helper that was still running, or waiting at a dialog, dropped out of the report. Counts now come from the database, and every running helper is always listed.

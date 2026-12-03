@@ -201,9 +201,25 @@ Leave `reviewer_monthly_ceiling_usd` unset and verification calls no model at al
 gates still run: a red required check, a PR closed without merging, a missing note or a failing
 probe fails the task and sends it back (or escalates after `max_attempts`), and a task with no
 artifacts or no criteria waits for its worker. What the gates never do is pass a task on their own:
-with no reviewer, every pass is yours. This is deliberate. Passing needs a semantic check that the
+with no reviewer, every pass is yours unless you turn on the local pass below. This is deliberate. Passing needs a semantic check that the
 work matches the criteria, and nothing deterministic gives that. A phone running HQ (`profile:
 mobile`, data saver on) also skips the `verify-dispatch` task entirely.
+
+### Local pass: completing merged code without a reviewer
+
+`tasks.verification.local_pass: true` (off by default) lets a tier 1 task pass with no reviewer budget when
+machine evidence alone is in order: every linked pull request is merged, the required checks passed on the head
+commit and the diff scan raised no flag. No model runs and no task text leaves the machine. It proves the change
+landed with green CI, not that it does what the task asked, so the verdict says "No reviewer read the work against
+the task", a task without an Acceptance section is not sent back for it, and the audit sample still reaches you.
+It never covers tier 0 or tier 2, an open or draft pull request, a missing or unreadable diff, or a change that
+skips a test or weakens CI. With a reviewer budget set, the reviewer decides as before. To use it, set
+`mode: enforce`, `enforce_tiers: [1]` and `local_pass: true`.
+
+You can ask HQ in chat to switch these on. `task_lifecycle_set` sets only `tasks.stale_pass`,
+`tasks.verification.mode`, `enforce_tiers` and `local_pass`, in your config file, and a change waits for you to approve
+exactly that call in your inbox. It is not available to a helper, a Drive or follow-up turn, an `hq_ask` turn, the
+connector or a guest. Reading the current values asks nobody. The daemon picks the change up without a restart.
 
 ## Can you trust it
 
@@ -290,3 +306,13 @@ agree with an audit of its own work. The daemon tasks are `verify-dispatch` (eve
   means the daemon is not running, and when they wait only because no reviewer budget is set.
 - Turning it on for a real instance is a decision to make in steps (see "Turning it on"), reading `hq verify status`
   between them. Nothing in HQ does that for you.
+
+## Being told it is done
+
+You do not review tasks. When HQ completes one that is not a sub-step, one line lands in the main chat saying
+what finished and how it was checked ("Merged, required checks green. No reviewer read the work against the task."
+when the local pass did it). Every completion, sub-tasks included, is also added to `Notebooks/HQ/Done/<day>.md`.
+The chat line is a notice (`meta.notice`): a fixed sentence around the title, shortened and stripped of markup. It
+is shown to you but left out of the chat's history for any model and out of every summary, because a title is text
+an agent wrote and must not read back as HQ's own words. It is posted once per task. Say in the chat that a task is
+wrong and HQ reopens it.

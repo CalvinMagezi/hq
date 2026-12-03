@@ -5005,6 +5005,7 @@
     <string name="grants_allow_once">Allow once for this helper</string>
     <string name="grants_allow_task">Allow for every helper on this task</string>
     <string name="grants_allow_repo">Allow for this repository</string>
+    <string name="grants_allow_login_repo">Remember this login for this repository for 8 hours</string>
     <string name="grants_allow_starter_mobile_dev">Allow mobile development tools for this repository</string>
     <string name="grants_allow_starter_node_build">Allow Node tools for this repository</string>
     <string name="grants_allow_starter_rust_build">Allow Rust tools for this repository</string>
@@ -5039,6 +5040,7 @@
     <string name="grants_rule_repo_loopback">Every helper in %1$s may connect to local port %2$s</string>
     <string name="grants_rule_repo_egress">Every helper in %1$s may reach %2$s</string>
     <string name="grants_rule_repo_other">Every helper in %1$s may use %2$s</string>
+    <string name="grants_rule_repo_login">Helpers in %1$s are given the saved login %2$s without asking, read-only, until this ends</string>
     <string name="grants_rule_task_fs_write">Every helper on task %1$s may write to %2$s</string>
     <string name="grants_rule_task_fs_read">Every helper on task %1$s may read %2$s</string>
     <string name="grants_rule_task_loopback">Every helper on task %1$s may connect to local port %2$s</string>

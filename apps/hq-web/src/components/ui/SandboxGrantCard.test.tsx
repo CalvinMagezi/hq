@@ -151,7 +151,7 @@ describe('SandboxGrantCard', () => {
     expect(out).toContain('this request is not on a task, so it cannot be allowed for one')
   })
 
-  test('a saved login offers only this session, never a task, repository or starter choice', () => {
+  test('a saved login offers this session, or remembering that one login for the repository, never a task or starter choice', () => {
     for (const resource of ['~/.azure', '/home/user/.config/gcloud', '/home/user/.aws/']) {
       const out = html(
         createElement(SandboxGrantCard, {
@@ -161,9 +161,29 @@ describe('SandboxGrantCard', () => {
         }),
       )
       expect(out).toContain(t('grants_allow_once'))
+      expect(out).toContain(t('grants_allow_login_repo'))
       expect(out).not.toContain(t('grants_allow_task'))
       expect(out).not.toContain(t('grants_allow_repo'))
       expect(out).not.toContain(t('grants_allow_starter_mobile_dev'))
     }
+  })
+
+  test('the remember choice is not offered for a login with no known repository, nor for other paths', () => {
+    const noRepo = html(
+      createElement(SandboxGrantCard, {
+        grant: baseGrant({ capability: 'fs_read', resource: '~/.azure', repo: '' }),
+        starters,
+        onAnswer: () => {},
+      }),
+    )
+    expect(noRepo).not.toContain(t('grants_allow_login_repo'))
+    const other = html(
+      createElement(SandboxGrantCard, {
+        grant: baseGrant({ capability: 'fs_read', resource: '/home/user/work' }),
+        starters,
+        onAnswer: () => {},
+      }),
+    )
+    expect(other).not.toContain(t('grants_allow_login_repo'))
   })
 })

@@ -17,6 +17,7 @@ mod from_note;
 mod json;
 pub mod next_step;
 use crate::task_placement as placement;
+mod completed;
 mod scoped;
 mod tools_bulk;
 mod tools_graph;
@@ -28,6 +29,7 @@ mod tools_shelf;
 mod tools_task;
 mod tools_time;
 pub mod verify;
+pub use completed::{TASK_COMPLETED_SOURCE, completion_item, notify_completed};
 
 use activity::TaskActivityTool;
 use from_note::TaskCreateFromNoteTool;
