@@ -27,28 +27,12 @@ fn human_mb(mb: u64) -> String {
     }
 }
 
-/// (used_pct, available_gb), preferring the macOS data volume over the
-/// system volume — that's where user data (and this repo) actually lives.
-/// No equivalent split exists on Linux, so that platform goes straight to `/`.
-async fn overall_disk_usage() -> Option<(u8, f64)> {
-    #[cfg(target_os = "macos")]
-    let out = match Command::new("df")
-        .args(["-k", "/System/Volumes/Data"])
-        .output()
-        .await
-    {
-        Ok(o) if o.status.success() => o,
-        _ => Command::new("df").args(["-k", "/"]).output().await.ok()?,
-    };
-    #[cfg(not(target_os = "macos"))]
-    let out = Command::new("df").args(["-k", "/"]).output().await.ok()?;
-
-    let text = String::from_utf8_lossy(&out.stdout);
-    let last = text.lines().last()?;
-    let fields: Vec<&str> = last.split_whitespace().collect();
-    let avail_kb: f64 = fields.get(3)?.parse().ok()?;
-    let used_pct: u8 = fields.get(4)?.trim_end_matches('%').parse().ok()?;
-    Some((used_pct, avail_kb / 1_048_576.0))
+/// (used_pct, available_gb) of the disk the vault lives on. Asked of the vault's own path, not
+/// `/`: on a phone host `/` is the read-only system image (always full) and on a Mac the data
+/// sits on its own volume, so the root answers a question nobody asked.
+fn vault_disk_usage(vault_path: &Path) -> Option<(u8, f64)> {
+    let disk = hq_core::disk::disk_space(vault_path)?;
+    Some((disk.used_pct, disk.free_gib()))
 }
 
 async fn dir_size_mb(path: &Path) -> Option<u64> {
@@ -132,12 +116,12 @@ pub async fn run_disk_watchdog(
 
     let mut report = Vec::new();
 
-    let disk = overall_disk_usage().await;
+    let disk = vault_disk_usage(vault_path);
     if let Some((used_pct, avail_gb)) = disk
         && used_pct >= cfg.disk_pct_threshold
     {
         report.push(format!(
-            "Disk {used_pct}% used (threshold {}%), only {avail_gb:.1}GB free",
+            "The disk holding the vault is {used_pct}% used (threshold {}%), only {avail_gb:.1}GB free",
             cfg.disk_pct_threshold
         ));
     }
