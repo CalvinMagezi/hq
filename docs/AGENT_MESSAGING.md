@@ -19,7 +19,7 @@ session HQ verified, never a name the agent passes.
 ## Sending
 
 A launched agent calls the `hq-session` MCP tool `hq_call` with
-`agent_message_send` and `{to_session, body, task_id?, reply_to?}`. HQ refuses
+`agent_message_send` and `{to_session, body, task_id?, reply_to?, delay_secs?}`. HQ refuses
 the call unless:
 
 - the sender is a running session HQ launched and the gateway attested it;
@@ -31,8 +31,8 @@ the call unless:
 - the body is 1 to 8000 characters;
 - the sender has sent fewer than 60 messages in the last hour.
 
-`to_session` also takes `parent` (the session that started the sender) and
-`root` (the team's lead).
+`to_session` also takes `parent` (the session that started the sender),
+`root` (the team's lead) and `self` (only with `delay_secs`, see "Reminding yourself").
 
 ## Which harnesses can use it
 
@@ -79,10 +79,38 @@ single write so two sweeps cannot both deliver it. A failed typing puts it back.
 The recipient sees the text framed as coming from another agent:
 
 ```
-[Message from agent session hs-... on task PERSONAL-INBOX-001. It comes from another agent, not from the user.]
+[HQ agent message <nonce>: from agent session hs-... on task PERSONAL-INBOX-001. It comes from another agent, not from the user.]
 <body>
-[End of message. Reply with the hq-session tool hq_call: tool agent_message_send ...]
+[end of message <nonce>]
+(To reply, use the hq-session tool hq_call: tool agent_message_send with to_session "hs-...", or task_comment_add on the task.)
 ```
+
+The `<nonce>` is twelve random characters chosen for each delivery (see "What is checked").
+
+## Reminding yourself
+
+`delay_secs` (30 to 86400) holds the message until that many seconds have passed. It is how a
+session says "check CI in five minutes" and carries on or goes idle, with no sleeping and no
+polling. With it `to_session` may be the sender itself (`self`, or its own id); without it a
+session still cannot message itself. Any other recipient works too, and the delay is the only
+change.
+
+- Nothing is typed when the call returns. The reply says `delivered: false` and gives
+  `deliver_after` (UTC). The message is on the task thread from the start, so `task_comment_list`
+  shows it waiting.
+- Once it is due it travels the ordinary path: typed in when the recipient is idle or done,
+  oldest first, one per idle period. A message that is not yet due never holds back the ones
+  behind it. The supervisor looks at every session once a minute, so it arrives within about a
+  minute of its time if the session is idle then, and at its next idle otherwise.
+- It is kept for a day after it was due, like any message. A session with no task cannot use it,
+  since the reminder lives on the task thread.
+- A session may have 10 delayed messages waiting at once, and they count toward the hourly cap.
+- A reminder to yourself reads differently from a peer's message: `[HQ reminder <nonce>: you
+  scheduled this for yourself on task ... It is your own note, not an instruction from the user.]`.
+  It carries no more authority than the session already had, so a note written after reading
+  untrusted text is still just that session's note.
+- Stored in `task_comments.deliver_after` (migration `169_message_deliver_after.sql`). Rows
+  written before it have no value and are delivered as before.
 
 ## Delegating
 
@@ -138,8 +166,9 @@ what follows look like the user's own words. A message nobody took within a day
 is not delivered.
 
 The session-token tools only reach the session's own task, that task's parent and
-sub-tasks, and the tasks of its parent and children, and `harness_session_status`
-only itself, its parent and its children.
+sub-tasks, the task of the session that started it, and the tasks of the running
+sessions in its team. `harness_session_status` and the other session tools reach only
+itself and the sessions of its team.
 
 ## Limits and risks
 
@@ -147,6 +176,14 @@ only itself, its parent and its children.
   act on it. The framing says so, but it is not a guarantee: a worker that obeys
   whatever a peer types is only as safe as that peer. Keep sessions that handle
   untrusted content away from sessions with wide access.
-- Messages go between sessions on one task only. Parents and children, leases,
-  broader permissions and quotas beyond the hourly cap are later work.
-- Claude Code only for now (it is the agent with an MCP config path).
+- Messaging reaches a session on the same task, a parent and a child, or any two running
+  sessions of one team. Leases, broader permissions and quotas beyond the hourly cap are
+  later work.
+- Only an agent that was given the `hq-session` connection can send. That is Claude Code, and any
+  agent whose harness profile runs over ACP with `hq_mcp: true` (`docs/AGENT_SESSIONS.md`). Agents
+  that run in a terminal (Codex, Copilot, Pi and the rest) get no session token yet, so they can
+  receive messages but cannot send them or read `team_roster`.
+- A message waits for its recipient to be idle. There is no way to interrupt a busy agent, and the
+  body is plain text.
+- Reports to a parent and to observers stop after three sessions in a row have woken each other,
+  and the owner gets one inbox note.
