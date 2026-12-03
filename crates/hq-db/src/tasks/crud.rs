@@ -270,6 +270,16 @@ pub fn list_tasks(conn: &Connection, filter: &TaskFilter) -> Result<Vec<Task>> {
 }
 
 /// How many tasks match the filter, ignoring its `limit` and `offset`.
+/// Tasks completed at or after `since` (see `normalize_since`). An edit after completion does
+/// not count a task again.
+pub fn count_completed_since(conn: &Connection, since: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM tasks WHERE status = ?1 AND datetime(completed_at) >= datetime(?2)",
+        params![STATUS_COMPLETE, normalize_since(since)?],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn count_tasks(conn: &Connection, filter: &TaskFilter) -> Result<i64> {
     let (from_where, vals) = filter_sql(filter);
     let param_refs: Vec<&dyn rusqlite::types::ToSql> = vals.iter().map(|b| b.as_ref()).collect();

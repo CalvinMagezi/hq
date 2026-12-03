@@ -458,6 +458,7 @@ impl HqTool for HarnessSessionSpawnTool {
             report["cwd_note"] = json!(note);
         }
         crate::harness_session::tag_origin(&self.db, &report, origin);
+        mark_native_spawn(&self.db, &report, &args);
         if !prompt.is_empty()
             && let Some(id) = report["session_id"].as_str()
         {
@@ -517,6 +518,7 @@ impl HarnessSessionSpawnTool {
         let report =
             super::super::delegator::delegate_from_spawn(self.db.clone(), from, args).await?;
         crate::harness_session::tag_origin(&self.db, &report, origin);
+        mark_native_spawn(&self.db, &report, args);
         let brief =
             crate::harness_session::connector_brief(args, &["prompt", "goal", "done_criteria"]);
         crate::harness_session::notify_connector_start(
@@ -620,5 +622,20 @@ mod folder_bound_tests {
             crate::harness_session::CwdBound::Handoff,
             &cfg
         ));
+    }
+}
+
+/// Notes that one of HQ's own sessions asked for this start. A relay or sub-agent spawn has no
+/// web chat, so its origin alone reads like an outside client's.
+fn mark_native_spawn(db: &Database, report: &Value, args: &Value) {
+    let native = args.get("_hq_native_session").is_some();
+    let Some(id) = report["session_id"].as_str().filter(|_| native) else {
+        return;
+    };
+    let kind = hq_db::harness_sessions_registry::EVENT_STARTED_BY_HQ;
+    if let Err(e) =
+        db.with_conn(|c| hq_db::harness_sessions_registry::record_event(c, id, kind, "hq", None))
+    {
+        tracing::warn!(session = id, error = %e, "could not record that HQ started a session");
     }
 }

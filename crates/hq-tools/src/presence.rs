@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
 use hq_core::presence::{Activity, Snapshot, Turns};
 use hq_db::Database;
-use hq_db::harness_sessions_registry::{self as sessions, HarnessSessionRow};
+use hq_db::harness_sessions_registry::{self as sessions, StartedByHq};
 use hq_db::subagent_runs::{self as runs, RunRow};
 use hq_db::tasks as t;
 use serde::Serialize;
@@ -24,7 +24,16 @@ const NEW_SESSION_SECS: i64 = 120;
 const MAX_HELPERS: usize = 40;
 const MAX_TITLE_CHARS: usize = 90;
 /// Dedup key prefixes of the requests only the owner can answer.
-const APPROVAL_PREFIXES: &[&str] = &["owner-approval:", "connector:"];
+const APPROVAL_PREFIXES: &[&str] = &[
+    "owner-approval:",
+    "connector:",
+    "merge-approval:",
+    "folder-grant:",
+    "sandbox-grant:",
+    "publish-grant:",
+];
+/// A running session the supervisor has not reached for this long says nothing about now.
+const SEEN_STALE_SECS: i64 = 300;
 const STORED_TIME: &str = "%Y-%m-%d %H:%M:%S";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Hash)]
@@ -98,37 +107,50 @@ fn from_run(run: RunRow, titles: bool) -> Helper {
     }
 }
 
-/// `None` for a session that is only waiting around: nothing to show.
-fn session_state(
-    row: &HarnessSessionRow,
-    finished: Option<&str>,
-    now: DateTime<Utc>,
-) -> Option<(State, Option<String>)> {
+fn exit_failed(detail: Option<&str>) -> bool {
+    detail
+        .and_then(|d| serde_json::from_str::<Value>(d).ok())
+        .and_then(|d| d["exit_code"].as_i64())
+        .is_some_and(|code| code != 0)
+}
+
+fn age_secs(text: &str, now: DateTime<Utc>) -> Option<i64> {
+    stored(text).map(|at| (now - at).num_seconds())
+}
+
+/// The state and end time, or `None` for a session with nothing to show.
+fn session_state(entry: &StartedByHq, now: DateTime<Utc>) -> Option<(State, Option<String>)> {
+    let row = &entry.row;
+    let ended = entry
+        .ended
+        .as_ref()
+        .filter(|(at, ..)| age_secs(at, now).is_some_and(|a| a <= ENDED_WINDOW_SECS));
     if row.status != sessions::STATUS_RUNNING {
-        let state = match row.status.as_str() {
-            sessions::STATUS_ORPHANED => State::Failed,
-            _ => State::Done,
-        };
-        return Some((state, Some(row.updated_at.clone())));
+        let (at, kind, detail) = ended?;
+        let failed = row.status == sessions::STATUS_ORPHANED
+            || (kind == "exited" && exit_failed(detail.as_deref()));
+        let state = if failed { State::Failed } else { State::Done };
+        return Some((state, Some(at.clone())));
     }
-    let new = stored(&row.created_at).is_some_and(|at| (now - at).num_seconds() < NEW_SESSION_SECS);
+    let new = age_secs(&row.created_at, now).is_some_and(|a| a < NEW_SESSION_SECS);
+    let stale = match row.last_seen_at.as_deref() {
+        Some(seen) => age_secs(seen, now).is_none_or(|a| a > SEEN_STALE_SECS),
+        None => !new,
+    };
     match row.last_agent_status.as_deref() {
+        _ if stale => None,
         Some("working") => Some((State::Working, None)),
         Some("blocked") => Some((State::Blocked, None)),
-        _ => match finished {
-            Some(at) => Some((State::Done, Some(at.to_string()))),
+        _ => match ended {
+            Some((at, ..)) => Some((State::Done, Some(at.clone()))),
             None => new.then_some((State::Queued, None)),
         },
     }
 }
 
-fn from_session(
-    row: HarnessSessionRow,
-    finished: Option<String>,
-    titles: bool,
-    now: DateTime<Utc>,
-) -> Option<Helper> {
-    let (state, ended) = session_state(&row, finished.as_deref(), now)?;
+fn from_session(entry: StartedByHq, titles: bool, now: DateTime<Utc>) -> Option<Helper> {
+    let (state, ended) = session_state(&entry, now)?;
+    let row = entry.row;
     let heading = row.goal.as_deref().unwrap_or(&row.label);
     Some(Helper {
         title: titles.then(|| title_of(heading)).flatten(),
@@ -157,7 +179,7 @@ fn helpers(db: &Database, titles: bool, now: DateTime<Utc>) -> Result<Vec<Helper
         .chain(
             session_rows
                 .into_iter()
-                .filter_map(|(row, finished)| from_session(row, finished, titles, now)),
+                .filter_map(|entry| from_session(entry, titles, now)),
         )
         .collect();
     // Live helpers first, so a cut drops the ended ones.
@@ -166,12 +188,7 @@ fn helpers(db: &Database, titles: bool, now: DateTime<Utc>) -> Result<Vec<Helper
 }
 
 fn done_since(db: &Database, since: &str) -> Result<i64> {
-    let filter = t::TaskFilter {
-        status: Some(t::STATUS_COMPLETE.to_string()),
-        updated_since: Some(t::normalize_since(since)?),
-        ..Default::default()
-    };
-    db.with_conn(|c| t::count_tasks(c, &filter))
+    db.with_conn(|c| t::count_completed_since(c, since))
 }
 
 fn approval_waiting(db: &Database) -> Result<bool> {

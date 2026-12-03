@@ -143,3 +143,56 @@ fn a_bad_since_is_refused() {
     let reply = tool(&db()).reply(&json!({"since": "yesterday"}), Utc::now());
     assert!(reply.is_err());
 }
+
+#[test]
+fn a_session_spawned_by_a_relay_turn_is_listed() {
+    let db = db();
+    add_session(&db, "relay", sessions::ORIGIN_MCP, None, "working");
+    db.with_conn(|c| sessions::record_event(c, "relay", sessions::EVENT_STARTED_BY_HQ, "hq", None))
+        .unwrap();
+    let reply = tool(&db).reply(&json!({}), Utc::now()).unwrap();
+    assert_eq!(ids(&reply), [("relay", "working")]);
+}
+
+#[test]
+fn a_crash_is_failed_and_a_later_edit_does_not_bring_it_back() {
+    let db = db();
+    add_session(&db, "boom", sessions::ORIGIN_ASK, None, "working");
+    db.with_conn(|c| {
+        sessions::set_status(c, "boom", sessions::STATUS_EXITED)?;
+        sessions::record_event(
+            c,
+            "boom",
+            "exited",
+            "supervisor",
+            Some(r#"{"exit_code":2}"#),
+        )
+    })
+    .unwrap();
+    let tool = tool(&db);
+    let reply = tool.reply(&json!({}), Utc::now()).unwrap();
+    assert_eq!(ids(&reply), [("boom", "failed")]);
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE harness_session_events SET created_at = datetime('now', '-1 day')",
+            [],
+        )?;
+        sessions::set_status(c, "boom", sessions::STATUS_EXITED)
+    })
+    .unwrap();
+    assert_eq!(
+        tool.reply(&json!({}), Utc::now()).unwrap()["helpers"],
+        json!([])
+    );
+}
+
+#[test]
+fn a_session_the_supervisor_lost_sight_of_is_not_shown_as_working() {
+    let db = db();
+    add_session(&db, "asleep", sessions::ORIGIN_ASK, None, "working");
+    let later = Utc::now() + chrono::Duration::seconds(SEEN_STALE_SECS + 5);
+    assert_eq!(
+        tool(&db).reply(&json!({}), later).unwrap()["helpers"],
+        json!([])
+    );
+}
