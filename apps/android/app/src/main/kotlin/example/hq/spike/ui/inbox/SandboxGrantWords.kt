@@ -86,6 +86,15 @@ object SandboxGrantWords {
         )
     }
 
+    private val LOGIN_FOLDER = Regex("""(^|/)\.(azure|kube|aws)/?$|(^|/)\.config/(gcloud|gh)/?$""")
+
+    /**
+     * A saved cloud login (`~/.azure` and the like). HQ lets the owner reveal it to one session only,
+     * and refuses the task, repository and starter answers for it, so the card must not offer them.
+     */
+    fun isLoginFolder(capability: String, resource: String): Boolean =
+        capability == "fs_read" && LOGIN_FOLDER.containsMatchIn(resource.trim())
+
     fun clipReason(reason: String): String {
         val trimmed = reason.trim()
         return if (trimmed.length > REASON_LIMIT) trimmed.take(REASON_LIMIT) + "..." else trimmed
