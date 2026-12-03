@@ -1,8 +1,8 @@
 ---
 audience: owner
 order: 25
-summary: "How to run a Release by hand, and what to check when a merge to main builds nothing."
-updated: 2026-12-02
+summary: "How to run a Release by hand, what to check when a merge to main builds nothing, and which changes wait for the owner to install them."
+updated: 2026-12-03
 ---
 
 # Running and unsticking a Release
@@ -79,3 +79,35 @@ run instead (`deploy/runner/RUNBOOK.md`, "Release model").
 
 A run that has been queued for under an hour behind another Release is waiting its turn. Only
 worry when nothing at all is running and main's head has no run.
+
+## Changes that reach the phone wait for you
+
+A phone cannot repair itself: if the app's `hq` exits on start, there is no terminal to fix the
+config with, and the app can only be reinstalled. So a change that can affect what the Android app
+runs is **not merged overnight, and not merged while you are away, until you have installed the
+build on your phone and seen it start.** Tests and CI do not replace that, because CI never runs
+the Android binary (see "What CI checks on startup" below).
+
+That covers anything under `apps/android/`, `crates/hq-cli/src/android_runtime.rs`, the code that
+writes or reads `config.yaml` (`crates/hq-core/src/config/`, the model picker, web setup, the
+first-run flow), the bridge, and dependency or feature changes that alter the phone binary. When
+an unattended thread has one of these ready and green, it leaves the pull request open and says so,
+and does not turn on auto-merge. Everything else keeps merging on green.
+
+## What CI checks on startup
+
+`hq --version` does not read the config, and once passed every check while a bad `config.yaml`
+made `hq` exit 1. Two checks now start the real binary on what HQ's own writers produce:
+
+- `crates/hq-cli/tests/startup_after_config_writers.rs` runs in the normal test job. It writes
+  configs with the web setup and the model picker (the real functions) and loads the phone's
+  first-run output from `crates/hq-cli/tests/fixtures/config/`, then runs `hq` with the phone's
+  environment and requires it to start and leave the file unchanged. A Kotlin test
+  (`ConfigYamlFixturesTest`) keeps those fixtures equal to what the phone writer really writes.
+- `scripts/ci/startup-smoke.sh` runs the **release** binary on the same fixtures, in the Release
+  workflow right after `--version`.
+
+Neither runs on Android itself: the Linux runner cannot run the cross-built bionic binary, and
+there is no emulator job. They cover the config and startup code, which is where a phone cannot
+recover. They do not cover the Android C library, the app's own process handling or the keystore,
+so the install-and-see-it-start step above stays.

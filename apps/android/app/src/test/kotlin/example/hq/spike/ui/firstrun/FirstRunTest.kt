@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class FirstRunLogicTest {
     @Test fun aCleanInstallStartsAtWelcome() {
@@ -113,6 +114,28 @@ class ConfigYamlTest {
         assertFalse(second.contains("one.example.com"))
         assertEquals(1, Regex("(?m)^backends:").findAll(second).count())
     }
+}
+
+/**
+ * The Rust test `startup_after_config_writers.rs` starts the real `hq` on these files, so they must stay what this writer
+ * really writes. When this fails, copy the writer's new output into the fixture and let that test judge it.
+ */
+class ConfigYamlFixturesTest {
+    private fun fixture(name: String): String {
+        // Gradle runs unit tests from the app module; the fixtures sit in the Rust crate that reads them.
+        val file = File("../../../crates/hq-cli/tests/fixtures/config/$name")
+        assertTrue("missing fixture ${file.absolutePath}", file.isFile)
+        return file.readText()
+    }
+
+    private fun written(existing: String, model: String): String =
+        (ConfigYaml.withBackend(existing, "https://example.com/v1/", model, "CUSTOM_API_KEY") as ConfigYaml.Result.Written).text
+
+    @Test fun anOtherServiceWithAModelInAnEmptyFile() = assertEquals(fixture("phone-first-run-other.yaml"), written("", "my-model"))
+
+    @Test fun anOtherServiceWithoutAModel() = assertEquals(fixture("phone-first-run-other-no-model.yaml"), written("", ""))
+
+    @Test fun anOtherServiceAfterOtherSettings() = assertEquals(fixture("phone-first-run-other-after-settings.yaml"), written("ws_port: 5678\n", "my-model"))
 }
 
 class RestoreLogicTest {

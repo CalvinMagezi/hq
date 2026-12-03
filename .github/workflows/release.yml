@@ -213,6 +213,18 @@ jobs:
           case "$out" in *"$VERSION"*) ;; *) echo "version missing from --version" >&2; exit 1 ;; esac
           case "$out" in *"${GIT_SHA:0:7}"*) ;; *) echo "git sha missing from --version" >&2; exit 1 ;; esac
 
+      - name: Check the binary starts on the config files HQ writes
+        # `--version` never reads the config. This runs the binary that ships on what the phone's
+        # first run writes, so a config that makes hq exit on start fails here, not on a phone.
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$TARGET" = "x86_64-apple-darwin" ]; then
+            bash scripts/ci/startup-smoke.sh "$PWD/target/release/hq" arch -x86_64
+          else
+            bash scripts/ci/startup-smoke.sh "$PWD/target/release/hq"
+          fi
+
       - name: Hash the binary
         id: hash
         env:
