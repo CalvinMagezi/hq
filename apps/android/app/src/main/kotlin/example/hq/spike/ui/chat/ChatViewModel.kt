@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import example.hq.spike.data.createNote
 import example.hq.spike.data.note
 import example.hq.spike.data.download
 import example.hq.spike.data.pinned
@@ -130,6 +131,16 @@ class ChatActions(
     val onToggleOffRecord: () -> Unit = {},
     /** Stars a message for the Shelf, or takes the star off, by its id. */
     val onStar: (String) -> Unit = {},
+    /** "This message" sheet: keep the message as a note in the Vault, or start a task from it. */
+    val onSaveToVault: (String) -> Unit = {},
+    val onMakeTask: (String) -> Unit = {},
+    /** Opens or closes the "What HQ used" sheet of a reply, by its id. */
+    val onUsed: (String) -> Unit = {},
+    val onCloseUsed: () -> Unit = {},
+    /** The Shelf: the starred messages, in the Vault. */
+    val onOpenShelf: () -> Unit = {},
+    /** A web page HQ read, opened in the browser. */
+    val onOpenLink: (String) -> Unit = {},
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -137,6 +148,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val client = services.client
     private val drafts = app.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
     private val pins = app.getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE)
+    private val starToasts = StarToastCount(app.getSharedPreferences(StarToastCount.PREFS, Context.MODE_PRIVATE))
     private var resultTimer: Job? = null
     private val _state = MutableStateFlow(ChatUiState())
     val state: StateFlow<ChatUiState> = _state
@@ -164,13 +176,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var archiving: Pair<String, Job>? = null
     private var frozen = false
     var onLocalOfferAccepted: (LocalOfferKind) -> Unit = {}
+    /** Set by the shell: where the Shelf opens. */
+    var onOpenShelf: () -> Unit = {}
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
         onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onStop = ::stop, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChats = ::openChats, onCloseChats = { _state.update { it.copy(chatsOpen = false) } }, onNewChat = { newChat() },
         onOpenChat = ::openThread, onSearchChats = { q -> _state.update { it.copy(chatSearch = q) } },
-        onArchive = ::archive, onUndo = ::undoArchive, onDismissNotice = { commitArchive(); _state.update { it.copy(notice = null) } },
+        onArchive = ::archive, onUndo = ::noticeAction, onDismissNotice = { commitArchive(); _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
         onOpenNote = ::openNote, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = ::askAbout,
         onOpenChart = { spec -> _state.update { it.copy(page = Page.Chart(spec)) } }, onOpenTable = ::openTable,
@@ -190,6 +204,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onLocalOfferAnswer = ::answerLocalOffer,
         onReply = ::replyTo, onCancelReply = { _state.update { it.copy(replyingTo = null) } },
         onToggleOffRecord = { _state.update { it.copy(offRecord = !it.offRecord) } }, onStar = ::star,
+        onSaveToVault = ::saveToVault, onMakeTask = ::makeTask, onUsed = { id -> _state.update { it.copy(pressed = null, used = id) } },
+        onCloseUsed = { _state.update { it.copy(used = null) } }, onOpenShelf = { _state.update { it.copy(notice = null) }; onOpenShelf() }, onOpenLink = ::openLink,
     )
 
     init {
@@ -473,10 +489,68 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 client.star(tid, id, want)
+                // For the first few stars on this phone, say where it went and how to find it again.
+                if (StarToast.shows(starToasts.shown(), want)) {
+                    starToasts.record()
+                    val app = getApplication<Application>()
+                    _state.update { it.copy(notice = Notice(app.getString(R.string.chat_star_saved), action = app.getString(R.string.undo), undoStar = id, shelf = app.getString(R.string.chat_star_open_shelf))) }
+                }
             } catch (e: HqUnavailable) {
                 mark(!want)
                 _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_star_failed))) }
             }
+        }
+    }
+
+    /** The word at the end of the line at the bottom: Undo for an archived chat or a star, Open for a note just saved. */
+    private fun noticeAction() {
+        val notice = _state.value.notice
+        when {
+            notice?.undoStar != null -> {
+                _state.update { it.copy(notice = null) }
+                // Only a message that is still starred is un-starred; one the person already took off is left alone.
+                if (_state.value.messages.firstOrNull { it.id == notice.undoStar }?.starred == true) star(notice.undoStar)
+            }
+            notice?.openNote != null -> {
+                _state.update { it.copy(notice = null) }
+                openNote(notice.openNote)
+            }
+            else -> undoArchive()
+        }
+    }
+
+    /** Keeps a message as a note in the Vault, named from its first heading or sentence; pressing it twice lands on the same note. */
+    private fun saveToVault(id: String) {
+        val m = _state.value.messages.firstOrNull { it.id == id } ?: return
+        _state.update { it.copy(pressed = null) }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val title = ReplyText.title(m.text).ifBlank { app.getString(R.string.chat_save_default_title) }
+                val path = client.createNote(ReplyText.SAVE_FOLDER, title, m.text, "chat-$id")
+                _state.update { it.copy(notice = Notice(app.getString(R.string.chat_saved_vault), action = app.getString(R.string.chat_saved_open), openNote = path)) }
+            } catch (e: HqUnavailable) {
+                _state.update { it.copy(notice = Notice(app.getString(R.string.chat_save_vault_failed))) }
+            }
+        }
+    }
+
+    /** Puts a request to make a task from the message in the field, for the person to read, change and send. */
+    private fun makeTask(id: String) {
+        val m = _state.value.messages.firstOrNull { it.id == id } ?: return
+        val app = getApplication<Application>()
+        val title = ReplyText.title(m.text).ifBlank { app.getString(R.string.chat_save_default_title) }
+        _state.update { it.copy(pressed = null) }
+        setDraft(app.getString(R.string.chat_make_task_draft, title))
+    }
+
+    /** Opens a web page a reply read in the browser. */
+    private fun openLink(url: String) {
+        val app = getApplication<Application>()
+        try {
+            app.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: ActivityNotFoundException) {
+            _state.update { it.copy(notice = Notice(app.getString(R.string.chat_used_no_browser))) }
         }
     }
 

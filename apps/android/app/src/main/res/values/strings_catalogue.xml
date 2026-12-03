@@ -1006,6 +1006,12 @@
     <string name="more_spending">Spending · %1$s</string>
     <string name="more_search">Search</string>
     <string name="activity_clear_failed">Could not clear them, try again</string>
+    <string name="chat_save_vault_failed">Could not save it, try again</string>
+    <string name="chat_used_none_notes">HQ did not read any notes for this reply.</string>
+    <string name="chat_used_none_pages">HQ did not open any web pages for this reply.</string>
+    <string name="chat_used_note">Note</string>
+    <string name="chat_used_page">Web page</string>
+    <string name="chat_used_no_browser">No app on this phone can open that page.</string>
     <string name="grants_rule_line">Allowed once and for all · %1$s</string>
     <string name="grants_rule_line_undated">Allowed once and for all</string>
     <string name="grants_now_title">Allowed right now</string>

@@ -243,6 +243,8 @@ class ShellActivity : ComponentActivity() {
         inbox.actions.onServerOpen = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }
         settings.actions.onCodeFromPhone = { helpers.actions.onGithubOpen() }
         settings.actions.onWork = { key -> requested = if (key == example.hq.spike.ui.settings.WORK_TASKS_ROW) Place.Tasks else Place.Helpers }
+        // "Open" on the star line: the Shelf is the Starred messages page in the Vault.
+        chat.onOpenShelf = { requested = Place.Notes; notes.actions.onOpenStarred() }
         chat.onLocalOfferAccepted = { kind ->
             when (kind) {
                 example.hq.spike.ui.chat.LocalOfferKind.Calendar -> askCalendarPermissions.launch(arrayOf(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR))

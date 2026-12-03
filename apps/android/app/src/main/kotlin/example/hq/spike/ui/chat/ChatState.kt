@@ -123,6 +123,8 @@ data class ChatUiState(
     val picker: Picker? = null,
     /** The message whose long-press sheet is open. */
     val pressed: String? = null,
+    /** The reply whose "What HQ used" sheet is open. */
+    val used: String? = null,
     /** A saved question being edited; the next send replaces it and what came after. */
     val editing: String? = null,
     /** The message the next send answers (swipe or Reply); shown as a bar above the field. */
@@ -254,7 +256,16 @@ sealed interface ExportState {
 }
 
 /** A line at the bottom of the screen, with an optional action word (Undo) and custom timeout. */
-data class Notice(val text: String, val action: String? = null, val timeoutMs: Long? = null)
+data class Notice(
+    val text: String,
+    val action: String? = null,
+    val timeoutMs: Long? = null,
+    /** For the star toast: the message whose star Undo takes off, and the word that opens the Shelf. */
+    val undoStar: String? = null,
+    val shelf: String? = null,
+    /** For a note just saved from a message: the path the action word opens. */
+    val openNote: String? = null,
+)
 
 /** Applies one server event to the open chat. Pure, so the rules can be tested without a phone. */
 object ChatReducer {

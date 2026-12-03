@@ -162,8 +162,13 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (Strin
         if (state.addOpen) AddSheet(actions, pickers)
         state.picker?.let { PickerSheet(it, actions) }
         state.pressed?.let { id -> state.messages.firstOrNull { it.id == id }?.let { MessageActionsSheet(state, it, blocks, actions) } }
+        state.used?.let { id ->
+            state.messages.firstOrNull { it.id == id }?.let { m ->
+                UsedSheet(ReplyUsages.of(m.tools), onOpenNote = { path -> actions.onCloseUsed(); actions.onOpenNote(path) }, onOpenPage = actions.onOpenLink, onClose = actions.onCloseUsed)
+            }
+        }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
-        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null
+        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null
         androidx.compose.runtime.CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides coversBar) {
             state.notice?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }
@@ -260,7 +265,7 @@ private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, 
                 refused = m.refused,
             )
         } else {
-            ReplyBubble(m, blocks)
+            ReplyBubble(m, blocks, onUsed = if (saved) actions.onUsed else null)
         }
     }
 }
@@ -340,6 +345,9 @@ private fun SuggestionChip(icon: ImageVector, label: String, capability: String?
 /** One line at the bottom: what just happened, and sometimes a word to undo it. The shell closes it. */
 @Composable
 private fun Snack(notice: Notice, actions: ChatActions, modifier: Modifier) {
-    AttentionOrInline(if (notice.action != null) AttentionKind.UndoSnackbar else AttentionKind.Snackbar, rememberAttentionKey(), modifier.navigationBarsPadding(), actions.onDismissNotice, restartOn = notice, timeoutMs = notice.timeoutMs) { m -> SnackbarRow(notice.text, notice.action, actions.onUndo, m) }
+    AttentionOrInline(if (notice.action != null) AttentionKind.UndoSnackbar else AttentionKind.Snackbar, rememberAttentionKey(), modifier.navigationBarsPadding(), actions.onDismissNotice, restartOn = notice, timeoutMs = notice.timeoutMs) { m ->
+        if (notice.shelf != null && notice.action != null) StarSnackRow(notice.text, notice.shelf, notice.action, actions.onOpenShelf, actions.onUndo, m)
+        else SnackbarRow(notice.text, notice.action, actions.onUndo, m)
+    }
 }
 
