@@ -19,15 +19,25 @@ export type SandboxGrantAnswer =
   | { action: 'dismiss' }
 
 export interface SandboxGrantActionsProps {
-  grant: Pick<ParsedSandboxGrant, 'taskId' | 'repo' | 'suggestedStarter'>
+  grant: Pick<ParsedSandboxGrant, 'taskId' | 'repo' | 'suggestedStarter'> &
+    Partial<Pick<ParsedSandboxGrant, 'capability' | 'resource'>>
   starters?: SandboxGrantProfile[]
   busy?: boolean
   onAnswer: (answer: SandboxGrantAnswer) => void
 }
 
+const LOGIN_FOLDERS = /(^|\/)\.(azure|kube|aws)\/?$|(^|\/)\.config\/(gcloud|gh)\/?$/
+
+function isLoginFolder(resource: string): boolean {
+  return LOGIN_FOLDERS.test(resource.trim())
+}
+
 /** Ordered owner choices for a sandbox access request: most common safe choice first, with starter contents shown beneath the starter option. */
 export function SandboxGrantActions({ grant, starters, busy, onAnswer }: SandboxGrantActionsProps) {
-  const starterName = grant.suggestedStarter && grant.repo ? grant.suggestedStarter : null
+  // A saved login (~/.azure and the like) is revealed to one session at a time: HQ refuses to
+  // apply it to a task, a repository or a starter, so those choices are not offered.
+  const loginFolder = grant.capability === 'fs_read' && isLoginFolder(grant.resource ?? '')
+  const starterName = !loginFolder && grant.suggestedStarter && grant.repo ? grant.suggestedStarter : null
   const starterProfile = starterName ? starters?.find((s) => s.name === starterName) ?? null : null
   const starterLines = starterProfile ? profileAllowLines(starterProfile) : []
 
@@ -42,7 +52,7 @@ export function SandboxGrantActions({ grant, starters, busy, onAnswer }: Sandbox
       >
         {busy ? t('approval_answering') : t('grants_allow_once')}
       </button>
-      {grant.taskId && (
+      {!loginFolder && grant.taskId && (
         <button
           type="button"
           className="a-btn secondary self-start"
@@ -52,7 +62,7 @@ export function SandboxGrantActions({ grant, starters, busy, onAnswer }: Sandbox
           {t('grants_allow_task')}
         </button>
       )}
-      {grant.repo && (
+      {!loginFolder && grant.repo && (
         <button
           type="button"
           className="a-btn secondary self-start"

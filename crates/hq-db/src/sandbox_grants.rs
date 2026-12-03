@@ -496,6 +496,7 @@ pub fn delta_for_scopes(db: &Database, scopes: &[String], now: i64) -> Result<Sa
         merged.loopback_ports.extend(d.loopback_ports);
         merged.loopback_ephemeral |= d.loopback_ephemeral;
         merged.allow.extend(d.allow);
+        merged.reveal.extend(d.reveal);
     }
     merged.writable.sort();
     merged.writable.dedup();
@@ -505,6 +506,8 @@ pub fn delta_for_scopes(db: &Database, scopes: &[String], now: i64) -> Result<Sa
     merged.loopback_ports.dedup();
     merged.allow.sort();
     merged.allow.dedup();
+    merged.reveal.sort();
+    merged.reveal.dedup();
     Ok(merged)
 }
 

@@ -186,6 +186,7 @@ impl NativeBackend {
         cwd: &str,
         force_strict: bool,
         grants: &hq_core::grants::SandboxDelta,
+        kind: &str,
     ) -> Option<Value> {
         let plan = match &self.strict {
             Some((paths, plan)) if force_strict || super::sandbox::is_strict_path(paths, cwd) => {
@@ -193,7 +194,7 @@ impl NativeBackend {
             }
             _ => self.sandbox.clone(),
         };
-        plan.map(|p| super::sandbox::extend_plan(p, grants))
+        plan.map(|p| super::sandbox::extend_plan(p, grants, kind))
     }
 
     pub fn with_launch_bound(mut self, bound: Duration) -> Self {
@@ -329,7 +330,7 @@ impl NativeBackend {
         let params = acp_spawn_params(
             req,
             argv,
-            &self.sandbox_for(&req.cwd, req.strict, &req.grants),
+            &self.sandbox_for(&req.cwd, req.strict, &req.grants, &req.kind),
             self.idle_ttl_secs,
         );
         let within = req.start_timeout + self.command_timeout;
@@ -685,7 +686,7 @@ impl HostBackend for NativeBackend {
         let params = json!({
             "name": req.name, "argv": argv_for(req), "cwd": req.cwd,
             "agent": req.kind, "resume_argv": resume, "env": env,
-            "sandbox": self.sandbox_for(&req.cwd, req.strict, &req.grants),
+            "sandbox": self.sandbox_for(&req.cwd, req.strict, &req.grants, &req.kind),
             "idle_ttl_secs": self.idle_ttl_secs,
         });
         let spawned = self.call("agent.spawn", params)?;

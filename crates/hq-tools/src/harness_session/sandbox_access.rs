@@ -63,6 +63,11 @@ fn plan(grant: &Grant, action: &str, starter: Option<&str>) -> Result<Plan> {
     if grant.state != store::PENDING && grant.state != store::ACTIVE {
         bail!("that request is no longer open");
     }
+    // A saved login is revealed to one session at a time, on that session's own card. Allowing
+    // it for a task or a repository would hand it to every later helper without asking.
+    if hq_core::grants::names_a_credential_dir(&grant.resource) {
+        bail!("that is a saved login: it can only be allowed for this one session");
+    }
     let scope = match action {
         ALLOW_TASK => match grant.task_id.as_deref() {
             Some(t) if !t.is_empty() => format!("{}{t}", store::TASK_SCOPE),
@@ -241,6 +246,26 @@ mod tests {
                 .iter()
                 .all(|r| r.resource == "/repo/cache" && r.capability == "fs_write")
         );
+    }
+
+    #[test]
+    fn a_login_folder_can_not_be_allowed_for_a_task_or_a_repository() {
+        let db = Database::open_memory().unwrap();
+        let (_, item) = pending(&db, Some("t1"), "/repo", "fs_read", "/home/u/.azure");
+        for action in [ALLOW_TASK, ALLOW_REPO] {
+            let err = check_answer(&db, &item, action, None)
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains("one session"), "{err}");
+            assert!(apply_answer(&db, &item, action, None, 5).is_err());
+        }
+        assert!(
+            store::rules_for(&db, &["task:t1".into(), "repo:/repo".into()], 10)
+                .unwrap()
+                .is_empty()
+        );
+        let (_, other) = pending(&db, Some("t1"), "/repo", "fs_read", "/home/u/work");
+        assert!(check_answer(&db, &other, ALLOW_TASK, None).is_ok());
     }
 
     #[test]

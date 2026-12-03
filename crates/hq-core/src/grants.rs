@@ -51,6 +51,12 @@ pub const DENIED_HOME_DIRS: &[&str] = &[
     ".openclaw",
     ".agents",
 ];
+/// Login folders of cloud and code-host command line tools that a helper may ask the owner to
+/// reveal, read-only, for one session. Only these exact folders: never a path inside one, never
+/// writable, never approved by a profile or a standing rule, and never the folders that hold HQ's
+/// own files, other agents' logins or ssh and signing keys, which stay refused.
+pub const ASKABLE_CREDENTIAL_DIRS: &[&str] =
+    &[".azure", ".kube", ".aws", ".config/gcloud", ".config/gh"];
 /// Another Claude account's directory (`~/.claude-<name>`).
 const OTHER_CLAUDE_PREFIX: &str = ".claude-";
 const DEFAULT_EGRESS_PORT: u16 = 443;
@@ -192,6 +198,8 @@ impl GrantProfile {
             loopback_ports: r.loopback_ports,
             loopback_ephemeral: r.loopback_ephemeral,
             allow: r.egress.iter().filter_map(|e| split_host(e)).collect(),
+            // A profile never reveals a login folder.
+            reveal: Vec::new(),
         }
     }
 }
@@ -333,6 +341,11 @@ pub struct SandboxDelta {
     /// `(host, port)` the egress proxy may reach.
     #[serde(default)]
     pub allow: Vec<(String, u16)>,
+    /// Login folders ([`ASKABLE_CREDENTIAL_DIRS`]) revealed read-only to this session's agent.
+    /// Only a request the owner answered for this session puts anything here: a profile or a
+    /// standing rule never does.
+    #[serde(default)]
+    pub reveal: Vec<PathBuf>,
 }
 
 impl SandboxDelta {
@@ -342,6 +355,7 @@ impl SandboxDelta {
             && self.loopback_ports.is_empty()
             && !self.loopback_ephemeral
             && self.allow.is_empty()
+            && self.reveal.is_empty()
     }
 }
 
@@ -351,6 +365,8 @@ pub enum AskReason {
     NoProfile,
     OutsideProfile,
     Unsupported,
+    /// A saved login. Only the owner can reveal it, for this session, read-only.
+    Credentials,
 }
 
 impl AskReason {
@@ -359,6 +375,9 @@ impl AskReason {
             Self::NoProfile => "this task has no access profile",
             Self::OutsideProfile => "the request is outside the task's access profile",
             Self::Unsupported => "this kind of access is not one HQ can apply by itself",
+            Self::Credentials => {
+                "this is a saved login, which only you can reveal, for this session and read-only"
+            }
         }
     }
 }
@@ -426,6 +445,38 @@ pub fn denied_path(path: &Path, home: &Path) -> Option<RefuseReason> {
         .first()
         .is_some_and(|f| f.starts_with(OTHER_CLAUDE_PREFIX));
     (named || other_claude).then_some(RefuseReason::Credentials)
+}
+
+/// Whether `path` is exactly one of the [`ASKABLE_CREDENTIAL_DIRS`] under `home`.
+pub fn askable_credential_dir(path: &Path, home: &Path) -> bool {
+    if !path.is_absolute() || path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
+    }
+    let (p, h) = (lowered(path), lowered(home));
+    let Some(rest) = p.strip_prefix(h.as_slice()) else {
+        return false;
+    };
+    ASKABLE_CREDENTIAL_DIRS.iter().any(|d| {
+        let d: Vec<String> = Path::new(d)
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        !h.is_empty() && rest == d.as_slice()
+    })
+}
+
+/// Whether `resource` ends in one of the [`ASKABLE_CREDENTIAL_DIRS`], wherever home is. A looser
+/// check than [`askable_credential_dir`] for the places that do not know the home directory: it
+/// can only make a refusal more likely, never an approval.
+pub fn names_a_credential_dir(resource: &str) -> bool {
+    let p = lowered(Path::new(resource));
+    ASKABLE_CREDENTIAL_DIRS.iter().any(|d| {
+        let d: Vec<String> = Path::new(d)
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
+            .collect();
+        p.len() > d.len() && p.ends_with(&d)
+    })
 }
 
 /// The request in its one canonical spelling, so asking twice in different words is asking once.
@@ -551,6 +602,14 @@ pub fn classify(req: &GrantRequest, ctx: &TaskContext) -> Decision {
     if req.resource.is_empty() || req.resource.contains('\0') {
         return Decision::Refuse(RefuseReason::Invalid);
     }
+    // A login folder is read-only and the owner's alone to reveal: a profile that lists it, a
+    // standing rule and the worktree rule do not change that. (Writing it, or a path inside it, is
+    // refused below like any credential.)
+    if req.capability == Capability::FsRead
+        && askable_credential_dir(Path::new(&req.resource), &ctx.home)
+    {
+        return Decision::Ask(AskReason::Credentials);
+    }
     // Refusals do not depend on a profile: a credential path is refused with or without one.
     if matches!(req.capability, Capability::FsWrite | Capability::FsRead)
         && let Some(why) = denied_path(Path::new(&req.resource), &ctx.home)
@@ -644,6 +703,93 @@ mod tests {
     }
 
     #[test]
+    fn a_login_folder_read_asks_the_owner_whatever_the_profile_or_worktree_says() {
+        let listed = GrantProfile {
+            readable: vec!["/home/user/.azure".into()],
+            writable: vec!["/home/user/.kube".into()],
+            ..mobile()
+        };
+        for dir in [".azure", ".kube", ".aws", ".config/gcloud", ".config/gh"] {
+            let path = format!("/home/user/{dir}");
+            for profile in [None, Some(mobile()), Some(listed.clone())] {
+                assert_eq!(
+                    run(Capability::FsRead, &path, profile),
+                    Decision::Ask(AskReason::Credentials),
+                    "{dir}"
+                );
+            }
+        }
+        // Case does not hide it on a case-insensitive disk.
+        assert_eq!(
+            run(Capability::FsRead, "/home/user/.AZURE", Some(mobile())),
+            Decision::Ask(AskReason::Credentials)
+        );
+    }
+
+    #[test]
+    fn only_the_login_folder_itself_can_be_asked_for_and_only_to_read() {
+        let p = Some(mobile());
+        for (cap, path) in [
+            (Capability::FsWrite, "/home/user/.azure"),
+            (
+                Capability::FsRead,
+                "/home/user/.azure/msal_token_cache.json",
+            ),
+            (Capability::FsRead, "/home/user/.config"),
+            (Capability::FsRead, "/home/user/.ssh"),
+            (Capability::FsRead, "/home/user/.gnupg"),
+            (Capability::FsRead, "/home/user/.hq"),
+            (Capability::FsRead, "/home/user/.claude"),
+            (Capability::FsRead, "/home/user/Library/Keychains"),
+        ] {
+            assert!(
+                matches!(run(cap, path, p.clone()), Decision::Refuse(_)),
+                "{path} {cap:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_login_folder_checks_name_exactly_what_they_mean() {
+        let home = Path::new("/home/user");
+        assert!(askable_credential_dir(Path::new("/home/user/.azure"), home));
+        assert!(!askable_credential_dir(
+            Path::new("/home/user/.azure/x"),
+            home
+        ));
+        assert!(!askable_credential_dir(Path::new("/home/user/.ssh"), home));
+        assert!(!askable_credential_dir(Path::new(".azure"), home));
+        assert!(!askable_credential_dir(
+            Path::new("/home/user/a/../.azure"),
+            home
+        ));
+        assert!(!askable_credential_dir(
+            Path::new("/home/user/.azure"),
+            Path::new("")
+        ));
+        assert!(names_a_credential_dir("/Users/x/.azure"));
+        assert!(names_a_credential_dir("/Users/x/.config/gh"));
+        assert!(!names_a_credential_dir("/Users/x/.ssh"));
+        assert!(!names_a_credential_dir(".azure"));
+        // A reveal counts as a change, so an empty-looking delta cannot hide one.
+        let d = SandboxDelta {
+            reveal: vec!["/home/user/.azure".into()],
+            ..Default::default()
+        };
+        assert!(!d.is_empty());
+    }
+
+    #[test]
+    fn a_profile_never_reveals_a_login_folder() {
+        let p = GrantProfile {
+            readable: vec!["~/.azure".into()],
+            ..Default::default()
+        };
+        assert!(p.delta(Path::new("/home/user")).reveal.is_empty());
+        assert!(p.delta(Path::new("/home/user")).readable.is_empty());
+    }
+
+    #[test]
     fn no_profile_asks_and_never_approves() {
         assert_eq!(
             run(Capability::FsWrite, "/home/user/wt/app/x", None),
@@ -665,7 +811,7 @@ mod tests {
             "/home/user/.config/gh/hosts.yml",
             "/home/user/.hq/config.yaml",
             "/home/user/.claude-work/x",
-            "/home/user/.aws",
+            "/home/user/.aws/credentials",
         ] {
             assert_eq!(
                 run(Capability::FsRead, path, Some(p.clone())),
@@ -791,7 +937,7 @@ mod tests {
         let p = Some(mobile());
         for path in [
             "/home/user/.SSH/id_ed25519",
-            "/HOME/USER/.Aws",
+            "/HOME/USER/.Aws/credentials",
             "/home/user/Library/Keychains/login.keychain-db",
             "/home/user/.config/gcloud/x",
             "/home/user/.gitconfig",

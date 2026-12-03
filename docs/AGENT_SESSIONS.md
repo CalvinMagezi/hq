@@ -973,8 +973,11 @@ attested; the helper's `reason` is shown to the owner as its own words and never
   while other requests wait approves the ones it covers and clears their cards. Calling again with the
   same arguments still returns the answer (an agent whose idle state the host cannot read needs to).
   A declined request is not asked twice; three declined or refused requests stop further ones.
-- **Refuse**, without asking anyone, for credentials, HQ's own files, other agents' state, the home
-  directory and its parents, `..`, relative paths and port 0.
+- **Ask the owner, every time,** for a read of exactly `~/.azure`, `~/.kube`, `~/.aws`,
+  `~/.config/gcloud` or `~/.config/gh` (see "Cloud logins" below). No profile and no standing rule covers it.
+- **Refuse**, without asking anyone, for other credentials (ssh and signing keys, anything inside a login
+  folder), HQ's own files, other agents' state, the home directory and its parents, `..`, relative paths
+  and port 0.
 
 The owner opts a task or session in with `hq grants profile [--task] <id> <profile>` (nothing a helper can
 write does it: a task tag or a note does not). Profiles are `agent_host.grants.profiles` and nothing is
@@ -1054,10 +1057,17 @@ stored text). The caller's own prompt is not typed, and the launch report now sa
 helper more, write it into the task description before starting it, or send it with
 `harness_session_send`, which shows the owner the exact text to approve.
 
-**Cloud logins** (`az`, `kubectl`, `aws`, `gh`) are not something a helper can ask for: the credential
-folders are refused by `sandbox_request`. The owner reveals one folder to one kind of agent in config, and
-adds the hosts the CLI talks to, and every helper of that kind then has them (the sandbox is the same
-for the whole host, so do this only for work you would run yourself):
+**Cloud logins** (`az`, `kubectl`, `aws`, `gcloud`, `gh`): a helper that needs one asks with
+`sandbox_request`, `fs_read` and exactly that folder (`~/.azure`). It always becomes an owner card, even
+when a profile or standing rule covers other reads, and the card offers only the one-session approval: no
+task, repository or starter choice. Approving reveals the folder read-only to that one session for up to a
+day, and the session restarts to pick it up. Anything the login can do, the helper can do while it runs, so
+the service's hosts still need their own `egress` requests (each asked and approved on its own). A login
+reaches no other session, task or repository.
+
+The older, wider way still works: the owner reveals one folder to one kind of agent in config, and adds the
+hosts the CLI talks to, and every helper of that kind then has them (the sandbox is the same for the whole
+host, so do this only for work you would run yourself):
 
 ```yaml
 agent_host:

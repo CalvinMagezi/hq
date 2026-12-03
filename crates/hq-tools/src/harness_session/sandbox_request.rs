@@ -15,8 +15,8 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_core::config::AgentHostConfig;
 use hq_core::grants::{
-    Capability, Decision, GrantRequest, GrantsConfig, PathView, SandboxDelta, TaskContext,
-    classify, denied_path, expand_resource, normalize, rule_covers,
+    AskReason, Capability, Decision, GrantRequest, GrantsConfig, PathView, SandboxDelta,
+    TaskContext, classify, denied_path, expand_resource, normalize, rule_covers,
 };
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::sandbox_grants::{self as store, NewGrant};
@@ -352,22 +352,28 @@ fn file_for_owner(
     asker: &Asker,
     req: &GrantRequest,
     reason: &str,
+    credential: bool,
 ) -> Result<()> {
-    let mut item = ValueItem::new(
-        SOURCE,
-        ValueKind::ActionNeeded,
-        format!("A helper wants to {}", describe(req)),
-        format!(
-            "Helper session {} asked to {}. HQ could not approve it by itself: it is outside the \
-             access this task was given. Approving applies to this session only and lasts up to a \
-             day; the session restarts to pick it up. The helper's own words, not HQ's: \"{}\". \
-             Dismiss to refuse.",
-            shown(asker.session),
-            describe(req),
-            shown(reason),
-        ),
-    )
-    .with_dedup_key(key_for(id));
+    let why = if credential {
+        "HQ could not approve it by itself: this is a saved login, which only you can reveal. \
+         Approving lets this one session use it, read-only, for up to a day, and anything the \
+         login can do, the helper can do while it runs. It reaches only the hosts you separately \
+         allow, and no other session, task or repository is covered."
+    } else {
+        "HQ could not approve it by itself: it is outside the access this task was given. \
+         Approving applies to this session only and lasts up to a day; the session restarts to \
+         pick it up."
+    };
+    let title = format!("A helper wants to {}", describe(req));
+    let body = format!(
+        "Helper session {} asked to {}. {why} The helper's own words, not HQ's: \"{}\". \
+         Dismiss to refuse.",
+        shown(asker.session),
+        describe(req),
+        shown(reason),
+    );
+    let mut item =
+        ValueItem::new(SOURCE, ValueKind::ActionNeeded, title, body).with_dedup_key(key_for(id));
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::seconds(REQUEST_TTL_SECS));
     value_items::insert(db, &item)?;
     Ok(())
@@ -432,6 +438,9 @@ pub(super) fn decide(
     settle_pending(db, asker.session, now)?;
     let mut req = normalize(req);
     if matches!(req.capability, Capability::FsRead | Capability::FsWrite) {
+        // `~/.azure` means the home of the computer the session runs on, which a helper that
+        // never printed its home cannot spell out.
+        req.resource = expand_resource(req.capability, &req.resource, &paths.home());
         req.resource = paths.canonical(&req.resource);
     }
     let capability = serde_json::to_value(req.capability)?
@@ -478,7 +487,10 @@ pub(super) fn decide(
     let mut approved_note = String::new();
     // A request outside the profile that the owner's standing access covers is approved without
     // asking; a refusal is never overridden.
+    // A saved login is never covered by a rule: each session asks the owner.
+    let credential = matches!(decision, Decision::Ask(AskReason::Credentials));
     if matches!(decision, Decision::Ask(_))
+        && !credential
         && let Some((d, rule_id)) = covered_by_rule(db, paths, asker, &req, now)?
     {
         decision = Decision::Approve(d);
@@ -497,7 +509,13 @@ pub(super) fn decide(
             store::PENDING,
             store::BY_SYSTEM,
             why.text().into(),
-            delta_for_owner_approval(&req),
+            match credential {
+                true => SandboxDelta {
+                    reveal: vec![PathBuf::from(&req.resource)],
+                    ..Default::default()
+                },
+                false => delta_for_owner_approval(&req),
+            },
             until,
         ),
         Decision::Refuse(why) => (
@@ -537,7 +555,7 @@ pub(super) fn decide(
     Ok(match state {
         store::ACTIVE => Outcome::Approved { id },
         store::PENDING => {
-            file_for_owner(db, &id, asker, &req, &reason)?;
+            file_for_owner(db, &id, asker, &req, &reason, credential)?;
             Outcome::Pending { id }
         }
         _ => Outcome::Refused(note),
@@ -605,6 +623,14 @@ pub(super) fn launch_delta(
     };
     delta.writable = safe(delta.writable);
     delta.readable = safe(delta.readable);
+    // Only this session's own owner-approved grants reach `reveal` (rules and profiles never set
+    // it), and only an exact login folder survives this check.
+    delta.reveal = delta
+        .reveal
+        .into_iter()
+        .map(|p| PathBuf::from(paths.canonical(&p.to_string_lossy())))
+        .filter(|p| hq_core::grants::askable_credential_dir(p, &home))
+        .collect();
     delta.loopback_ports.retain(|p| *p != 0);
     delta
 }
@@ -728,7 +754,7 @@ impl HqTool for SandboxRequestTool {
     }
 
     fn description(&self) -> &str {
-        "Ask HQ for access your sandbox denies, instead of working around it. Name exactly one resource: capability fs_write or fs_read with an absolute path, loopback with a local port, or egress with host or host:port. HQ approves what the owner's access profile for this task covers and restarts your session (same conversation) so it applies; anything else goes to the owner, and HQ restarts or tells you once they answer and you are idle; calling again with the same arguments also reads the answer. Credentials, HQ's own files and other agents' state are never granted. 'reason' is shown to the owner as your words and never decides anything."
+        "Ask HQ for access your sandbox denies, instead of working around it. Name exactly one resource: capability fs_write or fs_read with an absolute path (or ~/path), loopback with a local port, or egress with host or host:port. HQ approves what the owner's access profile for this task covers and restarts your session (same conversation) so it applies; anything else goes to the owner, and HQ restarts or tells you once they answer and you are idle; calling again with the same arguments also reads the answer. A saved login is the one exception to \"credentials are never granted\": fs_read of exactly ~/.azure, ~/.kube, ~/.aws, ~/.config/gcloud or ~/.config/gh always asks the owner, and applies read-only to this session alone; reaching the service also needs its hosts as egress requests. ssh and signing keys, HQ's own files and other agents' state are never granted. 'reason' is shown to the owner as your words and never decides anything."
     }
 
     fn parameters(&self) -> Value {
@@ -932,6 +958,157 @@ mod tests {
         );
     }
 
+    fn credential_card_count(f: &Fixture) -> i64 {
+        value_items::count_waiting_with_prefix(&f.db, KEY_PREFIX).unwrap()
+    }
+
+    #[test]
+    fn a_login_folder_waits_for_the_owner_even_under_a_profile_and_reveals_nothing_yet() {
+        let f = fixture(true);
+        let out = ask(&f, Capability::FsRead, &f.at(".azure"));
+        assert!(matches!(out, Outcome::Pending { .. }), "{out:?}");
+        assert_eq!(credential_card_count(&f), 1);
+        assert!(
+            store::delta_for_session(&f.db, SESSION, 200)
+                .unwrap()
+                .is_empty(),
+            "nothing is revealed until the owner answers"
+        );
+        let pending = store::pending_for_session(&f.db, SESSION, 100).unwrap();
+        let text: String =
+            f.db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT delta_json FROM sandbox_grants WHERE id = ?1",
+                    [&pending[0].id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        let d: SandboxDelta = serde_json::from_str(&text).unwrap();
+        assert_eq!(d.reveal, vec![PathBuf::from(f.at(".azure"))]);
+        assert!(
+            d.readable.is_empty(),
+            "revealed, not added to the read list"
+        );
+        let item: String =
+            f.db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT title || ' ' || body FROM value_items WHERE source_task = 'sandbox-grants'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(item.contains("saved login"), "{item}");
+        assert!(item.starts_with("A helper wants to read "), "{item}");
+    }
+
+    #[test]
+    fn a_tilde_path_means_the_session_computers_home() {
+        let f = fixture(false);
+        let out = ask(&f, Capability::FsRead, "~/.azure");
+        assert!(matches!(out, Outcome::Pending { .. }), "{out:?}");
+        assert!(matches!(
+            ask(&f, Capability::FsRead, "~/.ssh"),
+            Outcome::Refused(_)
+        ));
+        assert!(matches!(
+            ask(&f, Capability::FsRead, "~"),
+            Outcome::Refused(_)
+        ));
+    }
+
+    #[test]
+    fn a_standing_rule_never_answers_for_a_login_folder() {
+        let f = fixture(true);
+        for scope in [
+            "task:t1",
+            &format!(
+                "repo:{}",
+                repo_root(&f.db, SESSION, &f.cwd.to_string_lossy())
+            ),
+        ] {
+            store::add_rule(&f.db, scope, "fs_read", &f.at(".azure"), "rule", 1, None).unwrap();
+            store::add_rule(
+                &f.db,
+                scope,
+                "fs_write",
+                &f.home.to_string_lossy(),
+                "rule",
+                1,
+                None,
+            )
+            .unwrap();
+        }
+        let out = ask(&f, Capability::FsRead, &f.at(".azure"));
+        assert!(matches!(out, Outcome::Pending { .. }), "{out:?}");
+    }
+
+    #[test]
+    fn an_approved_login_folder_reaches_this_session_only_and_only_as_a_reveal() {
+        let f = fixture(true);
+        let Outcome::Pending { id } = ask(&f, Capability::FsRead, &f.at(".azure")) else {
+            panic!("pending")
+        };
+        assert!(store::decide(&f.db, &id, store::ACTIVE, 150, Some(500)).unwrap());
+        let cfg = AgentHostConfig::default();
+        let paths = TestPaths(f.home.clone());
+        let mine = launch_delta(&f.db, &cfg, SESSION, Some(&paths), 200);
+        assert_eq!(mine.reveal, vec![PathBuf::from(f.at(".azure"))]);
+        assert!(mine.readable.is_empty() && mine.writable.is_empty());
+        assert!(
+            launch_delta(&f.db, &cfg, "hs-2", Some(&paths), 200)
+                .reveal
+                .is_empty()
+        );
+        assert!(
+            launch_delta(&f.db, &cfg, SESSION, Some(&paths), 600)
+                .reveal
+                .is_empty(),
+            "it expires"
+        );
+    }
+
+    #[test]
+    fn a_stored_reveal_that_is_not_a_login_folder_is_dropped_at_launch() {
+        let f = fixture(true);
+        let d = SandboxDelta {
+            reveal: vec![
+                PathBuf::from(f.at(".ssh")),
+                PathBuf::from(f.at(".hq")),
+                PathBuf::from(f.at("Documents")),
+            ],
+            ..Default::default()
+        };
+        store::file(
+            &f.db,
+            &NewGrant {
+                session_id: SESSION,
+                task_id: None,
+                host: "local",
+                repo: "",
+                capability: "fs_read",
+                resource: "/planted",
+                delta: &d,
+                state: store::ACTIVE,
+                decided_by: store::BY_POLICY,
+                helper_reason: "",
+                decision_note: "",
+                expires_at: None,
+            },
+            2,
+        )
+        .unwrap();
+        let got = launch_delta(
+            &f.db,
+            &AgentHostConfig::default(),
+            SESSION,
+            Some(&TestPaths(f.home.clone())),
+            10,
+        );
+        assert!(got.reveal.is_empty(), "{:?}", got.reveal);
+    }
+
     #[test]
     fn a_declined_request_is_not_asked_again_and_three_setbacks_stop_the_session() {
         let f = fixture(true);
@@ -943,7 +1120,7 @@ mod tests {
             ask(&f, Capability::Egress, "a.example.org"),
             Outcome::Declined
         );
-        for p in [f.at(".ssh"), f.at(".aws")] {
+        for p in [f.at(".ssh"), f.at(".gnupg")] {
             assert!(matches!(
                 ask(&f, Capability::FsRead, &p),
                 Outcome::Refused(_)
