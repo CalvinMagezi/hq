@@ -628,6 +628,7 @@ mod folder_bound_tests {
 /// Notes that one of HQ's own sessions asked for this start. A relay or sub-agent spawn has no
 /// web chat, so its origin alone reads like an outside client's.
 fn mark_native_spawn(db: &Database, report: &Value, args: &Value) {
+    // The literal is `provenance::NATIVE_SESSION_ARG`, which this layer may not import.
     let native = args.get("_hq_native_session").is_some();
     let Some(id) = report["session_id"].as_str().filter(|_| native) else {
         return;
@@ -637,5 +638,46 @@ fn mark_native_spawn(db: &Database, report: &Value, args: &Value) {
         db.with_conn(|c| hq_db::harness_sessions_registry::record_event(c, id, kind, "hq", None))
     {
         tracing::warn!(session = id, error = %e, "could not record that HQ started a session");
+    }
+}
+
+#[cfg(test)]
+mod native_spawn_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_spawn_from_an_hq_session_is_marked() {
+        use hq_db::harness_sessions_registry as registry;
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            let new = registry::NewSession {
+                id: "hs-a",
+                harness: "claude-code",
+                label: "worker",
+                cwd: "/tmp",
+                mission_id: None,
+                placement: registry::Placement {
+                    host: "local",
+                    agent_name: "hs-a",
+                    workspace_id: "w",
+                    pane_id: "p",
+                },
+                purpose: None,
+            };
+            registry::insert(c, &new)
+        })
+        .unwrap();
+        let report = serde_json::json!({"session_id": "hs-a"});
+        let marked = || {
+            db.with_conn(|c| registry::list_events(c, "hs-a", 10))
+                .unwrap()
+                .iter()
+                .any(|e| e.kind == registry::EVENT_STARTED_BY_HQ)
+        };
+        mark_native_spawn(&db, &report, &serde_json::json!({}));
+        assert!(!marked());
+        let native = serde_json::json!({ "_hq_native_session": "s1" });
+        mark_native_spawn(&db, &report, &native);
+        assert!(marked());
     }
 }

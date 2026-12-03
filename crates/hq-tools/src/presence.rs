@@ -175,6 +175,8 @@ fn helpers(db: &Database, titles: bool, now: DateTime<Utc>) -> Result<Vec<Helper
     })?;
     let mut all: Vec<Helper> = run_rows
         .into_iter()
+        // A run far past its deadline lost its owner and would otherwise stay listed.
+        .filter(|r| r.liveness(now.timestamp()) != runs::Liveness::Hung)
         .map(|r| from_run(r, titles))
         .chain(
             session_rows

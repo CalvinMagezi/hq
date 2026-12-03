@@ -113,6 +113,17 @@ fn a_short_run_is_listed_as_done_and_leaves_after_the_window() {
 }
 
 #[test]
+fn a_run_far_past_its_deadline_is_left_out() {
+    let db = db();
+    add_run(&db, "lost");
+    let later = Utc::now() + chrono::Duration::days(2);
+    assert_eq!(
+        tool(&db).reply(&json!({}), later).unwrap()["helpers"],
+        json!([])
+    );
+}
+
+#[test]
 fn only_sessions_hq_started_and_their_descendants_are_listed() {
     let db = db();
     add_session(&db, "mine", sessions::ORIGIN_ASK, None, "working");
