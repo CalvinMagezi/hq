@@ -19,4 +19,12 @@ describe('HtmlDashboardView', () => {
     expect(html).toContain('Open full screen')
     expect(html).toContain('Save as file')
   })
+
+  test('the frame document carries the no-outside-network policy', () => {
+    const html = renderToStaticMarkup(
+      createElement(HtmlDashboardView, { html: '<!DOCTYPE html><html><body><img src="https://x.example.com/a.png"></body></html>' }),
+    )
+    expect(html).toContain('Content-Security-Policy')
+    expect(html).toContain('default-src &#x27;none&#x27;')
+  })
 })
