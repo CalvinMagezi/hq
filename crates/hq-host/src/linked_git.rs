@@ -26,6 +26,18 @@ pub(crate) fn linked_writable(gitdir: &Path, common: &Path) -> Vec<PathBuf> {
     ]
 }
 
+/// What git reads in the shared directory for any command in a linked worktree (`fetch`,
+/// `status`, `log`, `commit`): the repository's `config` (remotes, `core.*`), `HEAD`, `packed-refs`
+/// (which `git gc` can create later, so a list of names would miss it), `info/` and `shallow`. It
+/// is the whole directory, read-only; what may be written is still only [`linked_writable`] and
+/// the shared `config` and `hooks` stay closed to writes. Without a read, a worktree under the
+/// strict wall cannot open its own repository's config and every `git` command stops with
+/// "Operation not permitted". The directory already readable in a plain checkout, so a worktree
+/// reads no more than the main checkout's agent does.
+pub(crate) fn linked_readable(common: &Path) -> Vec<PathBuf> {
+    vec![common.to_path_buf()]
+}
+
 /// Files inside the writable worktree git directory that decide where git reads its
 /// configuration from, or what it runs. A planted `commondir` would point git, including the
 /// owner's, at a configuration the agent wrote.
@@ -60,6 +72,7 @@ mod tests {
             !writable.contains(&common),
             "the shared directory itself stays closed"
         );
+        assert_eq!(linked_readable(&common), vec![common.clone()]);
         let guarded = linked_protected(&wt, &gitdir);
         for name in ["commondir", "gitdir"] {
             assert!(guarded.contains(&gitdir.join(name)), "{name} read-only");
