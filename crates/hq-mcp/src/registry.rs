@@ -6,7 +6,7 @@ use hq_tool_api::registry::{HqTool, ToolRegistry};
 use hq_tools::{
     a2a, agent_comm, agents, ask, background_turns, brand, budget_status, convert, github,
     harness_session, notify, prose_lint, self_update, session_search, shortcuts, skill_manage_tool,
-    skills, slash_commands, subagent_runs, system_info, tasks,
+    skills, slash_commands, subagent_runs, system_info, task_lifecycle_settings, tasks,
 };
 use hq_tools_coding::coding;
 use hq_tools_web::{imagegen, remote_mcp, web};
@@ -75,6 +75,7 @@ pub fn create_default_registry(
         skills_dir,
         skills_write_approval,
     )));
+    tools.push(Box::new(task_lifecycle_settings::TaskLifecycleSetTool));
     tools.push(Box::new(slash_commands::SlashCommandManageTool::new(
         vault_path.clone(),
     )));

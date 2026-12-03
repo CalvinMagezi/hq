@@ -132,7 +132,11 @@ impl AskTurn {
         };
         scoped
             .into_iter()
-            .chain(["config_manage".to_string(), "hq_coder".to_string()])
+            .chain([
+                "config_manage".to_string(),
+                "hq_coder".to_string(),
+                hq_tools::task_lifecycle_settings::TOOL.to_string(),
+            ])
             .collect()
     }
 }
@@ -471,7 +475,11 @@ mod tests {
         ] {
             assert_eq!(
                 turn(scope, mode).denied_tool_prefixes(),
-                vec!["config_manage".to_string(), "hq_coder".to_string()]
+                vec![
+                    "config_manage".to_string(),
+                    "hq_coder".to_string(),
+                    hq_tools::task_lifecycle_settings::TOOL.to_string()
+                ]
             );
         }
     }

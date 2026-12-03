@@ -54,6 +54,7 @@ spill = 1
 subagent_runs = 1
 system_info = 1
 task_classifier = 1
+task_lifecycle_settings = 1
 usage_forecast = 1
 
 # 2 to 18: the tangle, foundation first
