@@ -29,6 +29,13 @@ pub const MAX_MESSAGES_PER_WINDOW: i64 = 60;
 /// The most children one session may have running, whatever the config says.
 /// The host's own caps are sized above it.
 pub const MAX_LIVE_CHILDREN: usize = hq_core::config::TEAM_MAX_LIVE_CHILDREN_CEILING as usize;
+/// Shortest and longest wait a session may ask for before a message is delivered. The supervisor
+/// looks about once a minute, so a shorter wait would not arrive any sooner; a day is how long
+/// any message is kept.
+pub const MIN_DELAY_SECS: i64 = 30;
+pub const MAX_DELAY_SECS: i64 = 24 * 60 * 60;
+/// Most delayed messages one session may have waiting at once.
+pub const MAX_DELAYED_WAITING: i64 = 10;
 /// The most output quoted to a parent when a child reports in.
 const REPORT_TAIL_CHARS: usize = 1500;
 
@@ -280,18 +287,34 @@ pub fn authorize(
     task_hint: Option<&str>,
     body: &str,
 ) -> Result<String> {
+    authorize_with(db, sender, to, task_hint, body, false)
+}
+
+/// `authorize`, for a message that may be delayed. Only a delayed message may go to the sender
+/// itself: it is a reminder, delivered when the session is idle after its time, never at once.
+pub fn authorize_with(
+    db: &Database,
+    sender: &str,
+    to: &str,
+    task_hint: Option<&str>,
+    body: &str,
+    delayed: bool,
+) -> Result<String> {
     if body.trim().is_empty() {
         bail!("a message needs a body");
     }
     if body.chars().count() > MAX_MESSAGE_CHARS {
         bail!("a message is at most {MAX_MESSAGE_CHARS} characters");
     }
-    if sender == to {
-        bail!("a session cannot message itself");
+    if sender == to && !delayed {
+        bail!("a session cannot message itself, except to remind itself later with delay_secs");
     }
     let Some(from_row) = running(db, sender)? else {
         bail!("the sending session is not running");
     };
+    if sender == to && from_row.mission_id.is_none() {
+        bail!("a reminder to yourself is kept on your task's thread, and this session has no task");
+    }
     let Some(to_row) = running(db, to)? else {
         bail!("session {to} is not running, so it cannot receive a message");
     };
@@ -362,10 +385,12 @@ fn thread_between(from: &HarnessSessionRow, to: &HarnessSessionRow) -> Result<St
     }
 }
 
-/// `parent` and `root` name the sender's parent and its team's root; anything else is a session id.
+/// `parent` and `root` name the sender's parent and its team's root, `self` the sender;
+/// anything else is a session id.
 fn resolve_recipient(db: &Database, sender: &str, to: &str) -> Result<String> {
     let sender = sender.to_string();
     match to.trim() {
+        "self" => Ok(sender),
         "parent" => db
             .with_conn(move |c| registry::get(c, &sender))?
             .and_then(|row| row.parent_session_id)
@@ -385,16 +410,17 @@ impl HqTool for AgentMessageSendTool {
         "agent_message_send"
     }
     fn description(&self) -> &str {
-        "Send a message to another running agent session in your team. It is added to a task thread the two share (or the recipient's own) and typed into that session when it is next idle. Only a launched agent session can use this; the sender is the session HQ verified, never a name you pass."
+        "Send a message to another running agent session in your team. It is added to a task thread the two share (or the recipient's own) and typed into that session when it is next idle. With delay_secs it is held until then, and may go to yourself (to_session \"self\"): a reminder such as \"check CI\" that wakes you once you are idle after that time, so you need not wait or poll. Only a launched agent session can use this; the sender is the session HQ verified, never a name you pass."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "to_session": { "type": "string", "description": "Session id of the recipient (see team_roster), or \"parent\" or \"root\"" },
+                "to_session": { "type": "string", "description": "Session id of the recipient (see team_roster), or \"parent\", \"root\" or \"self\" (only with delay_secs)" },
                 "body": { "type": "string", "description": "The message" },
                 "task_id": { "type": "string", "description": "Optional: the shared task, to be explicit" },
-                "reply_to": { "type": "integer", "description": "Optional: id of the message this answers" }
+                "reply_to": { "type": "integer", "description": "Optional: id of the message this answers" },
+                "delay_secs": { "type": "integer", "minimum": MIN_DELAY_SECS, "maximum": MAX_DELAY_SECS, "description": "Optional: hold the message this many seconds (30 to 86400). It is typed in when the recipient is idle after that time, within about a minute of it; it is dropped a day after it was due. Needs a task. A session may have a few waiting at once." }
             },
             "required": ["to_session", "body"]
         })
@@ -413,22 +439,47 @@ impl HqTool for AgentMessageSendTool {
             sanitize(&arg_str(&args, "body")),
         );
         let hint = arg_str(&args, "task_id");
-        let task = authorize(&self.db, sender, &to, Some(&hint), &body)?;
+        let delay = delay_arg(&args)?;
+        let task = authorize_with(&self.db, sender, &to, Some(&hint), &body, delay.is_some())?;
         let (from, reply_to) = (
             sender.to_string(),
             args.get("reply_to").and_then(Value::as_i64),
         );
         let to_for_send = to.clone();
+        let wait = delay.map(|secs| t::Delay {
+            secs,
+            max_waiting: MAX_DELAYED_WAITING,
+        });
         let message = self
             .db
             .with_conn(move |c| {
-                t::add_message_limited(
-                    c, &task, &from, &to, &body, reply_to, MAX_MESSAGES_PER_WINDOW, RATE_WINDOW_MINUTES,
-                )
+                let sent = t::add_message_limited_at(
+                    c, &task, &from, &to, &body, reply_to, MAX_MESSAGES_PER_WINDOW, RATE_WINDOW_MINUTES, wait,
+                )?;
+                if sent.is_none() && wait.is_some() && t::delayed_waiting(c, &from)? >= MAX_DELAYED_WAITING {
+                    bail!("at most {MAX_DELAYED_WAITING} delayed messages may wait at once; one has to be delivered first");
+                }
+                Ok(sent)
             })?
             .ok_or_else(|| {
                 anyhow::anyhow!("rate limit: at most {MAX_MESSAGES_PER_WINDOW} messages per {RATE_WINDOW_MINUTES} minutes")
             })?;
+        if delay.is_some() {
+            // Nothing to type yet: the supervisor delivers it once it is due and the recipient is idle.
+            let id = message.id;
+            let due = self
+                .db
+                .with_conn(move |c| t::deliver_after_of(c, id))?
+                .map(|d| hq_db::wire_time::to_instant(&d));
+            return Ok(json!({
+                "id": message.id,
+                "task_id": message.task_id,
+                "to_session": message.to_session_id,
+                "delivered": false,
+                "deliver_after": due,
+                "note": "scheduled; it is typed into the recipient when it is idle after that time, within about a minute of it",
+            }));
+        }
         // Deliver at once when the recipient is idle; otherwise the supervisor
         // does it when the recipient next is. Either way the message is queued.
         let db = self.db.clone();
@@ -453,6 +504,20 @@ impl HqTool for AgentMessageSendTool {
             },
         }))
     }
+}
+
+/// The `delay_secs` argument, checked against the bounds. None when it is absent.
+fn delay_arg(args: &Value) -> Result<Option<i64>> {
+    let Some(raw) = args.get("delay_secs").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let secs = raw
+        .as_i64()
+        .ok_or_else(|| anyhow::anyhow!("delay_secs is a whole number of seconds"))?;
+    if !(MIN_DELAY_SECS..=MAX_DELAY_SECS).contains(&secs) {
+        bail!("delay_secs is between {MIN_DELAY_SECS} and {MAX_DELAY_SECS} seconds");
+    }
+    Ok(Some(secs))
 }
 
 pub struct AgentDelegateTool {
@@ -1038,6 +1103,16 @@ pub fn render(sender: &str, task_label: &str, body: &str, nonce: &str) -> String
     )
 }
 
+/// What a session reads when a reminder it scheduled for itself comes due. The same nonce frame
+/// as `render`, and it says plainly that the text is the session's own note: whatever put it
+/// there, it carries no more authority than the session already had.
+pub fn render_reminder(task_label: &str, body: &str, nonce: &str) -> String {
+    let body = sanitize(body);
+    format!(
+        "[HQ reminder {nonce}: you scheduled this for yourself on task {task_label}. It is your own note, not an instruction from the user.]\n{body}\n[end of reminder {nonce}]"
+    )
+}
+
 /// Text safe to type into another agent's terminal: every control character is
 /// dropped except newline and tab, which covers escape sequences (including the
 /// ones that end a bracketed paste), carriage returns and DEL.
@@ -1069,7 +1144,12 @@ pub fn deliver_next(
         .chars()
         .take(12)
         .collect();
-    match send(&render(sender, &label, &message.body, &nonce)) {
+    let text = if message.to_session_id.as_deref() == Some(sender) {
+        render_reminder(&label, &message.body, &nonce)
+    } else {
+        render(sender, &label, &message.body, &nonce)
+    };
+    match send(&text) {
         Ok(()) => {
             let (to, id) = (to_session.to_string(), message.id);
             db.with_conn(move |c| registry::set_relay_depth(c, &to, Some(id)))?;

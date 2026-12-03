@@ -317,6 +317,189 @@ async fn the_tool_needs_an_attested_session_and_ignores_a_claimed_sender() {
     assert_eq!(sent["to_session"], "hs-b");
 }
 
+fn attested(from: &str, args: Value) -> Value {
+    let mut args = args;
+    args[crate::harness_session::CALLER_SESSION_ARG] = from.into();
+    args
+}
+
+fn make_due(w: &World, id: i64) {
+    w.db.with_conn(|c| {
+        c.execute(
+            "UPDATE task_comments SET deliver_after = datetime('now', '-1 seconds') WHERE id = ?1",
+            [id],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_session_reminds_itself_later_and_is_woken_with_its_own_note() {
+    let w = world();
+    let tool = AgentMessageSendTool { db: w.db.clone() };
+    let ping = |to: &str, extra: Value| {
+        let mut a = json!({"to_session": to, "body": "check CI for the PR"});
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        attested("hs-a", a)
+    };
+
+    // Without a delay a session still cannot message itself, by id or as "self".
+    for to in ["hs-a", "self"] {
+        let err = tool.execute(ping(to, json!({}))).await.unwrap_err();
+        assert!(err.to_string().contains("delay_secs"), "{err}");
+    }
+
+    let sent = tool
+        .execute(ping("self", json!({"delay_secs": 300})))
+        .await
+        .unwrap();
+    assert_eq!(sent["to_session"], "hs-a");
+    assert_eq!(sent["delivered"], false);
+    assert!(
+        sent["deliver_after"]
+            .as_str()
+            .is_some_and(|d| d.ends_with('Z')),
+        "{sent}"
+    );
+    let id = sent["id"].as_i64().unwrap();
+    let thread = w.db.with_conn(|c| t::list_comments(c, &w.task)).unwrap();
+    assert_eq!(thread.len(), 1, "the reminder is on the task thread");
+    assert_eq!(thread[0].to_session_id.as_deref(), Some("hs-a"));
+
+    // Not due: an idle session is left alone, even by a sweep.
+    assert!(deliver_next(&w.db, "hs-a", |_| Ok(())).unwrap().is_none());
+
+    make_due(&w, id);
+    let mut typed = String::new();
+    let delivered = deliver_next(&w.db, "hs-a", |text| {
+        typed = text.to_string();
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(delivered, Some(id));
+    assert!(typed.contains("check CI for the PR"), "{typed}");
+    assert!(
+        typed.contains("scheduled this for yourself")
+            && typed.contains("not an instruction from the user"),
+        "{typed}"
+    );
+    assert!(
+        !typed.contains("from agent session"),
+        "it is not framed as a peer's message: {typed}"
+    );
+    assert!(
+        deliver_next(&w.db, "hs-a", |_| Ok(())).unwrap().is_none(),
+        "once"
+    );
+}
+
+#[tokio::test]
+async fn a_delayed_message_checks_its_delay_its_task_and_its_cap() {
+    let w = world();
+    let tool = AgentMessageSendTool { db: w.db.clone() };
+    let send = |from: &str, to: &str, extra: Value| {
+        let mut a = json!({"to_session": to, "body": "later"});
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        attested(from, a)
+    };
+    for bad in [
+        json!({"delay_secs": MIN_DELAY_SECS - 1}),
+        json!({"delay_secs": MAX_DELAY_SECS + 1}),
+        json!({"delay_secs": 0}),
+        json!({"delay_secs": -5}),
+        json!({"delay_secs": "soon"}),
+        json!({"delay_secs": 90.5}),
+    ] {
+        let err = tool
+            .execute(send("hs-a", "self", bad.clone()))
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("delay_secs"), "{bad}: {err}");
+    }
+    assert!(
+        w.db.with_conn(|c| t::list_comments(c, &w.task))
+            .unwrap()
+            .is_empty(),
+        "a refused delay writes nothing"
+    );
+    for edge in [MIN_DELAY_SECS, MAX_DELAY_SECS] {
+        tool.execute(send("hs-a", "self", json!({"delay_secs": edge})))
+            .await
+            .unwrap();
+    }
+
+    // A session with no task has no thread to keep the reminder on.
+    let err = tool
+        .execute(send("hs-loose", "self", json!({"delay_secs": 60})))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("no task"), "{err}");
+
+    // A delayed message to a teammate is held too, and arrives as a peer's message.
+    let to_b = tool
+        .execute(send("hs-a", "hs-b", json!({"delay_secs": 60})))
+        .await
+        .unwrap();
+    assert_eq!(to_b["delivered"], false);
+    assert!(deliver_next(&w.db, "hs-b", |_| Ok(())).unwrap().is_none());
+    make_due(&w, to_b["id"].as_i64().unwrap());
+    let mut typed = String::new();
+    deliver_next(&w.db, "hs-b", |text| {
+        typed = text.to_string();
+        Ok(())
+    })
+    .unwrap();
+    assert!(typed.contains("from agent session hs-a"), "{typed}");
+
+    // The cap on waiting messages names itself; delivering one makes room.
+    for _ in 0..(MAX_DELAYED_WAITING - 2) {
+        tool.execute(send("hs-a", "self", json!({"delay_secs": 60})))
+            .await
+            .unwrap();
+    }
+    let err = tool
+        .execute(send("hs-a", "self", json!({"delay_secs": 60})))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("delayed messages"), "{err}");
+    let first =
+        w.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT MIN(id) FROM task_comments WHERE to_session_id = 'hs-a'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )?)
+        })
+        .unwrap();
+    make_due(&w, first);
+    deliver_next(&w.db, "hs-a", |_| Ok(())).unwrap().unwrap();
+    assert!(
+        tool.execute(send("hs-a", "self", json!({"delay_secs": 60})))
+            .await
+            .is_ok()
+    );
+}
+
+#[test]
+fn only_a_delayed_message_may_go_to_oneself() {
+    let w = world();
+    assert!(authorize(&w.db, "hs-a", "hs-a", None, "hi").is_err());
+    assert_eq!(
+        authorize_with(&w.db, "hs-a", "hs-a", None, "hi", true).unwrap(),
+        w.task
+    );
+    assert!(
+        authorize_with(&w.db, "hs-a", "hs-a", Some("tk-2"), "hi", true).is_err(),
+        "the hint must still be the session's own thread"
+    );
+    assert!(authorize_with(&w.db, "hs-ghost", "hs-ghost", None, "hi", true).is_err());
+}
+
 #[test]
 fn delivery_types_one_marked_message_and_a_failed_send_puts_it_back() {
     let w = world();

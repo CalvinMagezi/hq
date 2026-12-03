@@ -60,6 +60,15 @@ pub fn add_relay_message(
     Ok(message)
 }
 
+/// A message held back until it is due, and how many such messages its sender may have waiting.
+#[derive(Debug, Clone, Copy)]
+pub struct Delay {
+    /// Seconds from now until the message may be delivered.
+    pub secs: i64,
+    /// Most messages from one sender that may wait for their time at once.
+    pub max_waiting: i64,
+}
+
 /// Like `add_message`, but inserts only while `from_session` has sent fewer than
 /// `limit` messages in the last `window_minutes`, decided in the same statement so
 /// concurrent senders cannot slip past it. None when the limit is reached.
@@ -74,13 +83,46 @@ pub fn add_message_limited(
     limit: i64,
     window_minutes: i64,
 ) -> Result<Option<TaskComment>> {
+    add_message_limited_at(
+        conn,
+        task_id,
+        from_session,
+        to_session,
+        body,
+        reply_to,
+        limit,
+        window_minutes,
+        None,
+    )
+}
+
+/// `add_message_limited` for a message that is delivered only after `delay`. It also needs
+/// room among the sender's waiting delayed messages, checked in the same statement. None when
+/// either limit is reached (`delayed_waiting` tells which).
+#[allow(clippy::too_many_arguments)]
+pub fn add_message_limited_at(
+    conn: &Connection,
+    task_id: &str,
+    from_session: &str,
+    to_session: &str,
+    body: &str,
+    reply_to: Option<i64>,
+    limit: i64,
+    window_minutes: i64,
+    delay: Option<Delay>,
+) -> Result<Option<TaskComment>> {
     let inserted = conn.execute(
         "INSERT INTO task_comments \
-         (task_id, author, body, kind, sender_session_id, to_session_id, reply_to) \
-         SELECT ?1, ?2, ?3, ?4, ?2, ?5, ?6 \
+         (task_id, author, body, kind, sender_session_id, to_session_id, reply_to, deliver_after) \
+         SELECT ?1, ?2, ?3, ?4, ?2, ?5, ?6, \
+                CASE WHEN ?9 IS NULL THEN NULL ELSE datetime('now', ?9) END \
          WHERE (SELECT COUNT(*) FROM task_comments \
                 WHERE sender_session_id = ?2 AND kind = ?4 \
-                  AND created_at >= datetime('now', ?8)) < ?7",
+                  AND created_at >= datetime('now', ?8)) < ?7 \
+           AND (?9 IS NULL OR (SELECT COUNT(*) FROM task_comments \
+                WHERE sender_session_id = ?2 AND kind = ?4 \
+                  AND deliver_after IS NOT NULL AND delivered_at IS NULL \
+                  AND deliver_after >= datetime('now', ?11)) < ?10)",
         params![
             task_id,
             from_session,
@@ -89,7 +131,10 @@ pub fn add_message_limited(
             to_session,
             reply_to,
             limit,
-            format!("-{window_minutes} minutes")
+            format!("-{window_minutes} minutes"),
+            delay.map(|d| format!("+{} seconds", d.secs)),
+            delay.map_or(0, |d| d.max_waiting),
+            format!("-{MESSAGE_TTL_HOURS} hours"),
         ],
     )?;
     if inserted == 0 {
@@ -104,11 +149,41 @@ pub fn add_message_limited(
     )?))
 }
 
+/// How many delayed messages `from_session` has waiting for their time.
+pub fn delayed_waiting(conn: &Connection, from_session: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM task_comments \
+         WHERE sender_session_id = ?1 AND kind = ?2 \
+           AND deliver_after IS NOT NULL AND delivered_at IS NULL \
+           AND deliver_after >= datetime('now', ?3)",
+        params![
+            from_session,
+            KIND_MESSAGE,
+            format!("-{MESSAGE_TTL_HOURS} hours")
+        ],
+        |r| r.get(0),
+    )?)
+}
+
+/// When a delayed message becomes deliverable, as SQLite's UTC text; None for an ordinary one.
+pub fn deliver_after_of(conn: &Connection, id: i64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT deliver_after FROM task_comments WHERE id = ?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// Messages older than this are not delivered: a recipient that was away that
-/// long, or resumed days later, should not receive a stale instruction.
+/// long, or resumed days later, should not receive a stale instruction. A delayed message
+/// counts its age from the time it was due.
 const MESSAGE_TTL_HOURS: i64 = 24;
 
-/// Takes the oldest message nobody has delivered to `to_session` yet. The claim
+/// Takes the oldest message nobody has delivered to `to_session` yet and that is due: a delayed
+/// message waits for its time without holding back the ones behind it. The claim
 /// is one conditional write, so two sweeps cannot both deliver it. Give it back
 /// with `release_message` if typing it failed.
 pub fn claim_next_message(conn: &Connection, to_session: &str) -> Result<Option<TaskComment>> {
@@ -116,7 +191,8 @@ pub fn claim_next_message(conn: &Connection, to_session: &str) -> Result<Option<
         .query_row(
             "SELECT id FROM task_comments \
              WHERE to_session_id = ?1 AND kind = ?2 AND delivered_at IS NULL \
-               AND created_at >= datetime('now', ?3) \
+               AND (deliver_after IS NULL OR deliver_after <= datetime('now')) \
+               AND COALESCE(deliver_after, created_at) >= datetime('now', ?3) \
              ORDER BY id LIMIT 1",
             params![
                 to_session,
@@ -307,5 +383,162 @@ mod tests {
                 .body,
             "fresh"
         );
+    }
+
+    fn delayed(
+        db: &Database,
+        task: &str,
+        to: &str,
+        body: &str,
+        secs: i64,
+        max: i64,
+    ) -> Option<i64> {
+        db.with_conn(|c| {
+            add_message_limited_at(
+                c,
+                task,
+                "hs-a",
+                to,
+                body,
+                None,
+                60,
+                60,
+                Some(Delay {
+                    secs,
+                    max_waiting: max,
+                }),
+            )
+        })
+        .unwrap()
+        .map(|m| m.id)
+    }
+
+    fn make_due(db: &Database, id: i64, offset: &str) {
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE task_comments SET deliver_after = datetime('now', ?2) WHERE id = ?1",
+                params![id, offset],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_delayed_message_waits_for_its_time_without_holding_back_the_rest() {
+        let (db, task) = setup();
+        let later = delayed(&db, &task, "hs-b", "check CI", 300, 5).unwrap();
+        let wait = db
+            .with_conn(|c| deliver_after_of(c, later))
+            .unwrap()
+            .expect("a delayed message says when it is due");
+        assert!(wait.len() == 19, "{wait}");
+        assert_eq!(
+            db.with_conn(|c| deliver_after_of(c, later + 99)).unwrap(),
+            None
+        );
+
+        db.with_conn(|c| add_message(c, &task, "hs-a", "hs-b", "now", None))
+            .unwrap();
+        let claim = || db.with_conn(|c| claim_next_message(c, "hs-b")).unwrap();
+        assert_eq!(
+            claim().unwrap().body,
+            "now",
+            "the later one does not block it"
+        );
+        assert!(claim().is_none(), "not due yet");
+
+        make_due(&db, later, "-1 seconds");
+        let got = claim().unwrap();
+        assert_eq!((got.id, got.body.as_str()), (later, "check CI"));
+        assert!(claim().is_none(), "delivered once");
+    }
+
+    #[test]
+    fn a_delayed_message_is_released_and_expires_from_its_due_time() {
+        let (db, task) = setup();
+        let id = delayed(&db, &task, "hs-b", "ping", 60, 5).unwrap();
+        make_due(&db, id, "-1 seconds");
+        let first = db
+            .with_conn(|c| claim_next_message(c, "hs-b"))
+            .unwrap()
+            .unwrap();
+        db.with_conn(|c| release_message(c, first.id)).unwrap();
+        assert!(
+            db.with_conn(|c| claim_next_message(c, "hs-b"))
+                .unwrap()
+                .is_some(),
+            "a failed typing puts it back, still due"
+        );
+
+        // The day's grace runs from the due time, not from when the message was written.
+        let (db, task) = setup();
+        let stale = delayed(&db, &task, "hs-b", "old", 60, 5).unwrap();
+        make_due(&db, stale, "-25 hours");
+        assert!(
+            db.with_conn(|c| claim_next_message(c, "hs-b"))
+                .unwrap()
+                .is_none()
+        );
+        let fresh = delayed(&db, &task, "hs-b", "new", 60, 5).unwrap();
+        make_due(&db, fresh, "-23 hours");
+        assert_eq!(
+            db.with_conn(|c| claim_next_message(c, "hs-b"))
+                .unwrap()
+                .unwrap()
+                .id,
+            fresh
+        );
+    }
+
+    #[test]
+    fn a_sender_may_have_only_so_many_delayed_messages_waiting() {
+        let (db, task) = setup();
+        for i in 0..3 {
+            assert!(delayed(&db, &task, "hs-a", &format!("p{i}"), 60, 3).is_some());
+        }
+        assert!(
+            delayed(&db, &task, "hs-a", "p3", 60, 3).is_none(),
+            "the fourth waits for room"
+        );
+        assert_eq!(db.with_conn(|c| delayed_waiting(c, "hs-a")).unwrap(), 3);
+        // An ordinary message is not held by the cap, and one delivered frees a place.
+        db.with_conn(|c| {
+            add_message_limited(c, &task, "hs-a", "hs-b", "plain", None, 60, 60).map(|m| m.unwrap())
+        })
+        .unwrap();
+        let first = db.with_conn(|c| delayed_waiting(c, "hs-a")).unwrap();
+        assert_eq!(first, 3);
+        let id = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT MIN(id) FROM task_comments WHERE deliver_after IS NOT NULL",
+                    [],
+                    |r| r.get::<_, i64>(0),
+                )?)
+            })
+            .unwrap();
+        make_due(&db, id, "-1 seconds");
+        db.with_conn(|c| claim_next_message(c, "hs-a")).unwrap();
+        assert_eq!(db.with_conn(|c| delayed_waiting(c, "hs-a")).unwrap(), 2);
+        assert!(delayed(&db, &task, "hs-a", "p4", 60, 3).is_some());
+    }
+
+    #[test]
+    fn the_migration_adds_the_column_and_leaves_every_old_row_deliverable() {
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        c.execute_batch(
+            "CREATE TABLE task_comments (id INTEGER PRIMARY KEY, body TEXT, delivered_at TEXT);
+             INSERT INTO task_comments (body) VALUES ('written before');",
+        )
+        .unwrap();
+        let migration = include_str!("../../sql/169_message_deliver_after.sql");
+        c.execute_batch(migration).unwrap();
+        let (body, after): (String, Option<String>) = c
+            .query_row("SELECT body, deliver_after FROM task_comments", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((body.as_str(), after), ("written before", None));
     }
 }
