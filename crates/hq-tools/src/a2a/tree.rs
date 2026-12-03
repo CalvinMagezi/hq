@@ -20,7 +20,7 @@ pub struct Node {
     pub purpose: String,
     pub status: String,
     pub agent_status: Option<String>,
-    /// Display id of the member's task, such as `TAIH-026`, and its status.
+    /// Display id of the member's task, such as `PROJ-026`, and its status.
     pub task: Option<(String, String)>,
     /// The member's last report to its parent.
     pub said: Option<String>,
