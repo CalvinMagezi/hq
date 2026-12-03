@@ -378,7 +378,7 @@ const pickerOptions = [
           <li class="gcard reveal"><p>Install Rust with <a href={links.rustup}>rustup</a>, if you do not have it.</p><CodeBlock id="src-rustup" label="Install Rust" code={rustupCmd} /></li>
           <li class="gcard reveal"><p>Clone the repository.</p><CodeBlock id="src-clone" label="Clone" code={cloneCmd} /></li>
           <li class="gcard reveal"><p>On Debian or Ubuntu, install the build dependencies first.</p><CodeBlock id="src-deps" label="Linux build dependencies" code={linuxDeps} /></li>
-          <li class="gcard reveal"><p>Build the release binary. It is about 58 MB.</p><CodeBlock id="src-build" label="Build" code={buildCmd} /></li>
+          <li class="gcard reveal"><p>Build the release binary. It comes to about 150 MB on disk.</p><CodeBlock id="src-build" label="Build" code={buildCmd} /></li>
           <li class="gcard reveal"><p>Put it on your PATH. Make sure <code>~/.local/bin</code> is on it.</p><CodeBlock id="src-path" label="Install the binary" code={pathCmd} /></li>
           <li class="gcard reveal"><p>Run first-run setup.</p><CodeBlock id="src-first" label="First run" code={firstRun} /></li>
           <li class="gcard reveal"><p>Optional: add the web UI. <code>--web-only</code> installs the signed release build into <code>~/.local/share/agent-hq/web/dist</code>, which HQ finds from any directory; <code>hq web --build</code> builds it from the checkout with bun.</p><CodeBlock id="src-web" label="Web UI" code={webBuild} /></li>

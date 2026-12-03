@@ -34,14 +34,14 @@ export const processModel: DiagramSpec = {
   caption:
     'Every role is a subcommand of the same binary. hq start runs the long-lived components, while an MCP client launches hq mcp-serve itself.',
   alt: [
-    'One binary, hq, about 58 MB, built from the hq-cli crate.',
+    'One binary, hq, about 150 MB on disk, built from the hq-cli crate.',
     'Five roles come out of it: terminal chat (hq chat), the daemon, the chat relays for Discord and Telegram, the web server that carries REST, the chat socket, the MCP endpoint and the PWA, and the MCP stdio server (hq mcp-serve).',
     'All five read and write the same vault: markdown files plus one SQLite database.',
   ],
   width: 768,
   height: 330,
   nodes: [
-    { x: 254, y: 12, w: 260, h: 52, kind: 'accent', title: 'hq', sub: ['one Rust binary, about 58 MB'] },
+    { x: 254, y: 12, w: 260, h: 52, kind: 'accent', title: 'hq', sub: ['one Rust binary, about 150 MB'] },
     { x: 20, y: 110, w: 136, h: 76, title: 'Terminal chat', sub: ['hq chat'] },
     { x: 168, y: 110, w: 136, h: 76, title: 'Daemon', sub: ['hq start daemon'] },
     { x: 316, y: 110, w: 136, h: 76, title: 'Chat relays', sub: ['Discord, Telegram'] },

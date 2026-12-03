@@ -26,7 +26,7 @@
 
 Agent-HQ (HQ for short) puts one AI agent on every channel you use (Discord, Telegram, a web UI that installs as a PWA, the terminal) and keeps all your data in a markdown vault on your filesystem. Coding agents such as Claude Code, Codex CLI or OpenCode run as supervised harness sessions inside its built-in host (`hq host`), and so can personal agents such as Hermes and OpenClaw, sandboxed and kept away from code ([guide](docs/PERSONAL_AGENTS.md)).
 
-No cloud backend. No vendor lock-in. One binary of about 58 MB.
+No cloud backend. No vendor lock-in. One binary (a download of about 50 to 60 MB, about 150 MB on disk).
 
 ---
 
@@ -75,7 +75,15 @@ The vault is the center. Every agent reads from it and writes back to it. Switch
 
 ## Quick Start
 
-Not a developer? Give [AGENTS-SETUP.md](AGENTS-SETUP.md) to your AI coding agent and ask it to set HQ up for you.
+Not a developer? Give [AGENTS-SETUP.md](AGENTS-SETUP.md) to your AI coding agent (Claude Code, Codex, Cursor or similar), name your devices, and ask it to set HQ up for you. The same guide, routed by device, is at <https://agent-hq.online/llms.txt>.
+
+| You have | Start here |
+|---|---|
+| An Android phone | Download the [signed APK](https://github.com/CalvinMagezi/hq/releases/latest/download/agent-hq-android.apk), then [docs/HQ_MOBILE.md](docs/HQ_MOBILE.md). The phone is the home base. If the app says HQ has stopped: [docs/HQ_WONT_START.md](docs/HQ_WONT_START.md). |
+| A Mac or Linux computer to run coding agents for that phone | `curl -fsSL https://agent-hq.online/install.sh \| bash -s -- --pair`, then scan the QR code ([docs/JOIN_A_MACHINE.md](docs/JOIN_A_MACHINE.md)). On a Mac, run `brew install minisign` first. |
+| A Mac or Linux computer, HQ on the computer itself | [Install a prebuilt binary](#install-a-prebuilt-binary), then [First Run](#first-run) |
+| Windows | [Windows](#windows) |
+| A server | [Hetzner form](#quickest-deploy-on-hetzner-with-one-form) or [Deploy to a server](#deploy-to-a-server) |
 
 ### Quickest: deploy on Hetzner with one form
 
@@ -135,7 +143,7 @@ signature and checksum, and installs `hq` into `~/.local/bin` and the web UI int
 exist for Linux x86_64, Linux aarch64 and macOS (Apple Silicon and Intel). Other
 platforms build from source with `cargo`.
 
-`stable` follows `main`: a build is promoted once it has been out 24 hours with CI and the release checks green ([`auto-promote.yml`](.github/workflows/auto-promote.yml)), so stable is at most about a day and a half behind. For the newest build, add `--channel main` to the install script (`bash -s -- --channel main`). After installing, `hq --version` shows what you got; `hq update --check` shows whether a newer one is out.
+`stable` follows `main`: a build is promoted once it has been out 24 hours with CI and the release checks green ([`auto-promote.yml`](.github/workflows/auto-promote.yml)), so stable is at most about a day and a half behind. For the newest build, add `--channel main` to the install script (`bash -s -- --channel main`). After installing, `hq --version` shows what you got; `hq update --check` shows whether a newer one is out. A merge to `main` that produced no build: [docs/RELEASING.md](docs/RELEASING.md).
 
 **Docker:** `docker run -d -p 127.0.0.1:5678:5678 -v hq-data:/data ghcr.io/calvinmagezi/hq` runs HQ with its web UI and prints a web token on first start. A Compose example and the details are in [docs/DOCKER.md](docs/DOCKER.md).
 
@@ -361,7 +369,7 @@ Tasks have no CLI command: they are MCP tools (`task_list`, `task_create` and fr
 
 ### Crate Structure
 
-Agent-HQ is a Cargo workspace of 41 crates:
+Agent-HQ is a Cargo workspace of about 45 crates. The main ones:
 
 | Crate | Purpose |
 |-------|---------|
@@ -445,7 +453,7 @@ Recurring work uses watches: `/watch <minutes> [for <N>h] <prompt>` registers a 
 
 ## Daemon
 
-The daemon ticks every 5 seconds and runs 18 interval tasks in three tiers: fast (approvals, harness-session supervision, heartbeat, value-bus delivery, email poll), memory (consolidation, embeddings, note tagging, forgetting), and maintenance (vault health, thread rotation, clean-up, disk watchdog, SQLite vacuum). Two loops run beside the scheduler: the agent worker, which triages inbound events and email, and the machine profile, which records the host's CLIs in `MACHINE.md`.
+The daemon ticks every 5 seconds and runs a few dozen interval tasks in three tiers: fast (approvals, harness-session supervision, heartbeat, value-bus delivery, email poll), memory (consolidation, embeddings, note tagging, forgetting), and maintenance (vault health, thread rotation, clean-up, disk watchdog, SQLite vacuum). Two loops run beside the scheduler: the agent worker, which triages inbound events and email, and the machine profile, which records the host's CLIs in `MACHINE.md`.
 
 Status is written to `.vault/DAEMON-STATUS.md` (and `_system/.daemon-metrics.json`) at start and then once a minute.
 
@@ -609,7 +617,7 @@ Sending `!cancel` via Discord or Telegram triggers a graceful `Cancelled` exit a
 cargo check                        # type-check all crates
 cargo test -p hq-tools             # test a specific crate (faster)
 cargo test --workspace             # run all tests
-cargo build --release -p hq-cli    # release build (about 58 MB)
+cargo build --release -p hq-cli    # release build
 ./scripts/install-hq.sh            # build + install to ~/bin (after a one-time `sudo ./scripts/install-hq.sh --link`)
 cargo clippy --workspace --all-targets -- -D warnings   # lint (CI gate)
 hq mcp doctor                      # verify MCP connection health

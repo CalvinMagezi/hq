@@ -2,7 +2,7 @@
 audience: start
 order: 10
 summary: "Connect HQ to an AI service with one key, from the web app, with no terminal."
-updated: 2026-12-02
+updated: 2026-12-03
 ---
 
 # First run: connecting a model
@@ -70,6 +70,10 @@ Your screen shows six digits. Read them out; they type them on theirs. Only then
 **On the phone app**, the first-run screen "Your AI model" has a button "Someone is giving me access". Scan the giver's code with the camera, or paste their link, then read them the six digits. The key is tested, sealed on the phone like a typed key, and HQ starts on the giver's model. A code opened from the stock camera goes to the same screen. The phone uses its bridge relay setting (n0's public relays by default), so the giver either uses `--relay default` too or is on the same Wi-Fi.
 
 The web setup screen cannot receive model access this way yet; on a computer, the person runs `hq provision receive`.
+
+## Changing the model later
+
+Once a key is set, **Settings**, **AI service** has a picker (on the phone the row is "Choose which AI HQ uses"). It lists the GitHub Copilot models your account can use right now, 1M-context variants included, and the other AI services you have set up. HQ keeps your pick, so every chat and task uses it from the next message, and the chat, Settings and the picker name the same model. The Copilot list is read from Copilot and saved for six hours, so it still opens offline. If the picker says the HQ is older than the app and cannot switch models yet, update that HQ. For one terminal chat only, `hq chat -m <model>` names a model without changing your pick.
 
 ## When it does not appear
 

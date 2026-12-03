@@ -194,8 +194,9 @@ const first = DEVICES[0];
       <div class="bento">
         <article class="gcard reveal"><span class="tag">2 minutes</span><h3>Add your AI key</h3><p class="body">Pick a service, paste the key, set a spending limit.</p><a href={links.firstRunDocs}>First run guide</a></article>
         <article class="gcard reveal"><span class="tag">3 minutes</span><h3>Save a note, ask a question</h3><p class="body">See your first answer and keep it in your Vault.</p><a href={links.firstRunDocs}>First run guide</a></article>
-        <article class="gcard reveal"><span class="tag">3 minutes</span><h3>Make a backup</h3><p class="body">One encrypted file that brings everything back if the phone is lost.</p><a href={`${links.repo}/blob/main/docs/BACKUP.md`}>Backup guide</a></article>
+        <article class="gcard reveal"><span class="tag">3 minutes</span><h3>Make a backup</h3><p class="body">One file that brings your notes and tasks back if the phone is lost. A copy saved from the phone is not locked with a password, so keep it private.</p><a href="/guides/backup/">Backup guide</a></article>
       </div>
+      <p class="small">Rather have an AI agent (Claude Code, Codex, Cursor) do the setup? Give it <a href={`${links.repo}/raw/main/AGENTS-SETUP.md`}>the agent setup guide</a> and tell it which devices you have. It does the computer steps and asks you for the parts only you can do, such as tapping install on your phone.</p>
       <p class="small">Newest build: <code>{build.tag}</code>. Every download is signed, and the installers check the signature.</p>
     </div>
   </section>

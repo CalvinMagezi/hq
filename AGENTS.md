@@ -2,9 +2,11 @@
 
 This file provides context for AI assistants working on this project.
 
+**Setting HQ up for a person, not changing its code?** Stop here and follow [AGENTS-SETUP.md](AGENTS-SETUP.md). It routes by device (Android phone, Mac or Linux computer, Windows, server) and says what to ask the person. The rest of this file is for changing the code.
+
 ## What This Is
 
-Agent-HQ: a local-first AI agent hub written in Rust. Single binary (about 58 MB release). Data lives in `.vault/` (a markdown vault, gitignored). Puts one agent on Discord, Telegram, a web UI (PWA) and the terminal, all backed by a shared markdown knowledge base. Coding agents run as harness sessions in the host.
+Agent-HQ: a local-first AI agent hub written in Rust. Single binary (a download of about 50 to 60 MB, about 150 MB on disk). Data lives in `.vault/` (a markdown vault, gitignored). Puts one agent on Discord, Telegram, a web UI (PWA) and the terminal, all backed by a shared markdown knowledge base. Coding agents run as harness sessions in the host.
 
 ## Project Type: Rust
 
@@ -14,14 +16,14 @@ Agent-HQ: a local-first AI agent hub written in Rust. Single binary (about 58 MB
 cargo check                        # type-check all crates
 cargo test -p hq-tools             # test a specific crate (prefer this for speed)
 cargo test                         # run ALL tests (slow, 30+ test binaries; run before a PR)
-cargo build --release -p hq-cli    # release build (about 58 MB)
+cargo build --release -p hq-cli    # release build
 cargo clippy --workspace --all-targets -- -D warnings   # lint (CI gate)
 cargo fmt                          # format
 ```
 
 ### Build Artifact Hygiene
 
-The debug profile accumulates stale binaries Cargo never cleans. With 41 crates and heavy deps, `target/debug/` can reach 100 GB+ in weeks.
+The debug profile accumulates stale binaries Cargo never cleans. With about 45 crates and heavy deps, `target/debug/` can reach 100 GB+ in weeks.
 
 - On macOS, an optional weekly launchd job (`com.agent-hq.cargo-gc`) runs `scripts/cargo-gc.sh` at 4am Sunday.
 - Prefer `cargo test -p <crate>` over bare `cargo test` (avoids compiling all test binaries).
@@ -30,7 +32,7 @@ The debug profile accumulates stale binaries Cargo never cleans. With 41 crates 
 
 ## Architecture
 
-- **Language**: Rust (edition 2024, requires Rust 1.83+)
+- **Language**: Rust (edition 2024, Rust 1.89 or newer; CI builds with the version pinned in `.github/workflows/ci.yml`)
 - **Binary**: `hq` at `~/bin/hq`
 - **Config**: `~/.hq/config.yaml`
 - **Vault**: `.vault/` (markdown + YAML frontmatter, single source of truth)

@@ -23,7 +23,7 @@ export const DEVICES = [
   { id: 'server', label: 'Server', detected: 'A server' },
 ] as const;
 
-export const SIZE_NOTE = '88.6 MB';
+export const SIZE_NOTE = 'Under 100 MB';
 
 export const android = {
   facts: [
