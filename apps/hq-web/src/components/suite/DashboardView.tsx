@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react'
 import { t, type StringKey } from '~/strings'
 import type { HqmdNote, TypedBlock } from '~/lib/hqmd'
 import { formatValue, parseRange, tileValue, type Sheet } from '~/lib/sheetCalc'
-import { filterColumns, plotData, tileNumbers, type ViewFilter } from '~/lib/dashQuery'
+import { filterColumns, plotData, tileNumbers, type Series, type ViewFilter } from '~/lib/dashQuery'
 import { SIZES, moveBlock, setSize, sizeOf, type Size } from '~/lib/dashLayout'
 import { plotIsThis, tileIsThis, useServed, type ServedPlot, type ServedTile, type ShapeAsk } from '~/lib/dashServer'
 import { PlotChart, Sparkline } from './PlotView'
@@ -261,19 +261,16 @@ function Plot({ block, sheets, filters, ask, rev }: { block: TypedBlock; sheets:
   const approximate = !theirs && !asking && served.state !== 'refused'
   const mine = approximate ? plotData(sheets, { from: a.from ?? '', x: a.x ?? '', y: a.y ?? '', where: a.where, group: kind === 'pie' || kind === 'donut' ? undefined : a.group, kind }, filters) : null
   const note = served.state === 'refused' ? served.message : asking ? t('suite_dash_working') : mine && !mine.ok ? t(WHY[mine.why]) : null
+  const plotOf = (labels: string[], series: Series[]) => (
+    <PlotChart kind={kind} title={title} labels={labels} series={series} format={a.format ?? 'num'} />
+  )
+  let drawn: ReactNode = <p className="a-body-sm a-muted">{note}</p>
+  if (theirs) drawn = plotOf(theirs.labels, theirs.series)
+  else if (mine?.ok) drawn = [plotOf(mine.labels, mine.series), <Approximate key="approx" />]
   return (
     <figure className="su-plot" aria-busy={asking}>
       {title && <figcaption className="a-body-b">{title}</figcaption>}
-      {theirs ? (
-        <PlotChart kind={kind} title={title} labels={theirs.labels} series={theirs.series} format={a.format ?? 'num'} />
-      ) : mine?.ok ? (
-        <>
-          <PlotChart kind={kind} title={title} labels={mine.labels} series={mine.series} format={a.format ?? 'num'} />
-          <Approximate />
-        </>
-      ) : (
-        <p className="a-body-sm a-muted">{note}</p>
-      )}
+      {drawn}
     </figure>
   )
 }
