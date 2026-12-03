@@ -13,6 +13,11 @@
 //!    the record itself and only the person may decide about that.
 //!
 //! The clock and the budget come in as values; this crate never looks at either.
+//!
+//! What the budget counts is only what a pass may free: record pictures, the cache and set-aside
+//! originals. `Exports/` (deliverables) and the dated upload folders under `_media/` are never
+//! evicted; [`storage_report`] counts them and lists duplicates and surplus dashboard snapshots,
+//! and changes nothing.
 
 use std::collections::HashSet;
 use std::fs;
@@ -25,7 +30,8 @@ use hq_suite_md::meta::KEY_ORIGINAL_STATE;
 use hq_suite_shrink::{Notes, set_original_state};
 use hq_suite_store::cas::references_in;
 use hq_suite_store::journal::Disposition;
-use hq_suite_store::{Cas, CasRef, Job, Journal, Step, SuitePaths, trash};
+use hq_suite_store::{Cas, CasRef, Job, Journal, Step, SuitePaths};
+use serde::Serialize;
 
 /// A picture newer than this is left alone even if nothing links to it yet, because a shrink
 /// stores pictures before it records its job.
@@ -55,11 +61,13 @@ impl Default for Settings {
 }
 
 /// What the suite holds, in bytes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Report {
     /// Pictures in the media store.
     pub media_bytes: u64,
-    /// Disposable: rebuildable previews, thumbnails and statistics.
+    /// Disposable files under `_data/suite/cache`. Nothing writes there today, so this is zero
+    /// in practice; the class and its eviction step stay for the first thing that does (a
+    /// preview or thumbnail store). Not `Exports/`, which holds deliverables.
     pub cache_bytes: u64,
     /// Originals a shrink set aside and that are still there.
     pub cold_bytes: u64,
@@ -150,7 +158,7 @@ pub fn report(paths: &SuitePaths) -> Report {
     }
 }
 
-fn mib(bytes: u64) -> String {
+pub(crate) fn mib(bytes: u64) -> String {
     let m = bytes as f64 / (1024.0 * 1024.0);
     if m >= 100.0 {
         format!("{m:.0} MB")
@@ -221,7 +229,32 @@ fn scan_references(vault: &Path) -> (HashSet<CasRef>, bool) {
     (refs, complete)
 }
 
-/// Marks the note of every job whose set-aside original is no longer there.
+/// Whether a vault file is there, with a third answer for "could not tell". A read error says
+/// nothing about the file, so it must never be taken for "gone".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    Present,
+    Absent,
+    Unknown,
+}
+
+fn presence(paths: &SuitePaths, rel: &str) -> Presence {
+    let Ok(path) = paths.resolve(rel) else {
+        // A link in the way or an unreadable part of the path: the file may well be there.
+        return Presence::Unknown;
+    };
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => Presence::Present,
+        Ok(_) => Presence::Absent,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Presence::Absent,
+        Err(_) => Presence::Unknown,
+    }
+}
+
+const UNCHECKED: &str = "an original could not be checked";
+
+/// Marks the note of every job whose set-aside original is no longer there. An original that
+/// could not be checked (a read error) leaves its note as it is and says so in `out.skipped`.
 fn mark_gone(
     paths: &SuitePaths,
     notes: &dyn Notes,
@@ -232,7 +265,14 @@ fn mark_gone(
         let Some(target) = cold_target(job) else {
             continue;
         };
-        if trash::exists(paths, target) || trash::exists(paths, &job.source) {
+        let (aside, source) = (presence(paths, target), presence(paths, &job.source));
+        if aside == Presence::Present || source == Presence::Present {
+            continue;
+        }
+        if aside == Presence::Unknown || source == Presence::Unknown {
+            if !out.skipped.contains(&UNCHECKED) {
+                out.skipped.push(UNCHECKED);
+            }
             continue;
         }
         let Some(text) = notes.read(&job.note)? else {
@@ -337,7 +377,7 @@ fn expire_originals(
             break;
         }
         let size = file_len(paths, target);
-        if size == 0 || trash::exists(paths, &job.source) {
+        if size == 0 || presence(paths, &job.source) != Presence::Absent {
             continue;
         }
         if !record_is_whole(paths, notes, job) {
@@ -392,6 +432,12 @@ pub fn govern(
     out.over_budget = report(paths).total() > budget;
     Ok(out)
 }
+
+mod storage;
+pub use storage::{
+    Area, DuplicateGroup, FolderUse, KEEP_SNAPSHOTS, SnapshotGroup, StorageReport,
+    describe_storage, storage_report,
+};
 
 #[cfg(test)]
 mod tests;

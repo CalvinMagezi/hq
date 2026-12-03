@@ -3942,6 +3942,7 @@ dependencies = [
  "hq-suite-md",
  "hq-suite-shrink",
  "hq-suite-store",
+ "serde",
  "tempfile",
  "thiserror 2.0.18",
 ]

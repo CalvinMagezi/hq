@@ -3,7 +3,7 @@
 //! `file_deliver` is the one door for a file a session made with a shell or a script: it checks
 //! the type, copies the file under `Exports/<yyyy-mm>/` and returns the typed `files` entry that
 //! the clients draw as a card. Exports are deliverables, not cache: the storage governor only
-//! clears `_data/cache`, so nothing here is evicted.
+//! clears `_data/suite/cache`, so nothing here is evicted. `hq suite storage` counts them.
 
 use std::path::{Path, PathBuf};
 

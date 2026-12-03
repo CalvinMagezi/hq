@@ -61,8 +61,14 @@ Each layer calls only the layer below it. Crates are added in the milestone that
 ## Storage model
 
 Three classes: the **record** (notes and the media they link to; never evicted), **cold**
-(originals that left the record, offloaded or waiting in `_trash/`), and **cache** (search
-index, thumbnails, previews, `Exports/`; rebuildable, evicted first).
+(originals that left the record, offloaded or waiting in `_trash/`), and **cache** (files under
+`_data/suite/cache` that can be rebuilt, evicted first; nothing writes there yet).
+
+Two folders sit outside all three and the governor never evicts them: `Exports/` (deliverables
+the owner may keep or send, including scheduled dashboard snapshots) and the upload folders
+`_media/<date>/` and `_media/web/` (attachments as they arrived). `hq suite storage` and
+`GET /api/suite/storage` count them by folder and list exact duplicates and snapshots beyond the
+newest 7 per note, report only. Removing any of it is the owner's decision.
 
 Shrinking one file: sniff, read into hqmd with a loss report, extract and hash media (stored
 once), recompress by policy, write the note atomically, read it back and verify, classify the

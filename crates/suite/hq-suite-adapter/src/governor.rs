@@ -5,7 +5,9 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result};
-use hq_suite_governor::{Outcome, Settings, describe, govern, report};
+use hq_suite_governor::{
+    Outcome, Settings, describe, describe_storage, govern, report, storage_report,
+};
 use hq_suite_store::SuitePaths;
 
 use crate::shrink::VaultNotes;
@@ -20,10 +22,28 @@ pub fn settings(budget_mb: Option<u64>, cold_window_days: u32) -> Settings {
     }
 }
 
-/// What the suite holds, in words.
-pub fn storage_text(vault: &Path, budget_mb: Option<u64>) -> String {
+/// What the suite holds and what sits beside it (`Exports/` and uploads), in words, with the
+/// duplicates and surplus snapshots that could be freed. Reads only; nothing is removed.
+pub fn storage_overview_text(vault: &Path, budget_mb: Option<u64>) -> String {
     let paths = SuitePaths::new(vault);
-    describe(&report(&paths), settings(budget_mb, 0).budget_bytes)
+    let managed = describe(&report(&paths), settings(budget_mb, 0).budget_bytes);
+    format!("{managed}\n\n{}", describe_storage(&storage_report(&paths)))
+}
+
+/// The same overview as data, for `GET /api/suite/storage`. It carries the words too, so an app
+/// with nothing to draw can show them.
+pub fn storage_overview_json(vault: &Path, budget_mb: Option<u64>) -> Result<serde_json::Value> {
+    let paths = SuitePaths::new(vault);
+    let r = storage_report(&paths);
+    let mut v = serde_json::to_value(&r).context("the storage report could not be written")?;
+    v["budget_bytes"] = serde_json::json!(settings(budget_mb, 0).budget_bytes);
+    v["managed_total_bytes"] = serde_json::json!(r.managed.total());
+    v["text"] = serde_json::json!(format!(
+        "{}\n\n{}",
+        describe(&r.managed, settings(budget_mb, 0).budget_bytes),
+        describe_storage(&r)
+    ));
+    Ok(v)
 }
 
 /// One governing pass over the vault.
