@@ -767,8 +767,9 @@ pub(crate) struct AdoptBody {
     thread_id: Option<String>,
 }
 
-/// Put a session under a chat's watch (observe only; Drive stays a separate
-/// switch). Without `thread_id` a new chat is created. Repeating the call, or
+/// Put a session under a chat's watch. It follows the default for a new watch: HQ drives it when
+/// its goal and definition of done pass the gate, and only observes otherwise. Without
+/// `thread_id` the main chat watches it. Repeating the call, or
 /// adopting into the chat that already watches it, changes nothing; a session
 /// another chat watches is refused (409) until that chat unwatches it.
 pub(crate) async fn adopt_handler(
@@ -822,24 +823,21 @@ fn adopt(conn: &Connection, id: &str, wanted: Option<&str>) -> anyhow::Result<Ad
         }
         (Some(owner), _) => (owner.to_string(), false, true),
         (None, Some(w)) => (w.to_string(), false, false),
-        (None, None) => {
-            let name = if row.label.is_empty() {
-                &row.id
-            } else {
-                &row.label
-            };
-            let thread =
-                hq_db::chat::create_thread(&tx, &format!("Session: {name}"), "user", "user")?;
-            (thread.thread_id, true, false)
-        }
+        // The one main chat, not a chat per session: there is no chat list to find it in.
+        (None, None) => (hq_db::chat::main_thread(&tx)?.thread_id, false, false),
     };
     if !already_watched {
+        // The owner asked for this session to be watched, so it follows the default: driven when
+        // its goal and definition of done pass the gate, observe-only otherwise.
+        let drive = hq_core::config::HqConfig::load()
+            .map(|c| c.agent_host.drive_new_watches)
+            .unwrap_or(true);
         harness::start_watch(
             &tx,
             id,
             NewWatch {
                 thread: &thread_id,
-                drive: false,
+                drive,
                 opted_out: false,
             },
         )?;
@@ -938,6 +936,34 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_adopted_session_with_a_goal_and_definition_of_done_is_driven() {
+        let state = test_state();
+        seed(&state, "hs-goal", None);
+        state
+            .db
+            .with_conn(|c| {
+                registry::set_goal(
+                    c,
+                    "hs-goal",
+                    Some("Add rate limiting to the login endpoint"),
+                    Some("Login returns 429 after 5 failed attempts and cargo test passes"),
+                    registry::ACTOR_USER,
+                )
+            })
+            .unwrap();
+        let adopted = body(
+            adopt_handler(
+                State(state.clone()),
+                AxumPath("hs-goal".into()),
+                None::<Json<AdoptBody>>,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(adopted["session"]["drive"], true);
     }
 
     async fn body(response: impl IntoResponse) -> Value {
@@ -1282,7 +1308,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn adopt_creates_a_chat_once_and_is_idempotent() {
+    async fn adopt_uses_the_main_chat_and_is_idempotent() {
         let state = test_state();
         seed(&state, "hs-free", None);
         seed(&state, "hs-taken", Some("th-other"));
@@ -1297,10 +1323,15 @@ mod tests {
         };
 
         let first = body(adopt("hs-free", None).await).await;
-        assert_eq!(first["created_thread"], true);
+        assert_eq!(first["created_thread"], false, "no chat per session");
+        let main = state
+            .db
+            .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+            .unwrap();
+        assert_eq!(first["thread_id"], main.as_str());
         assert_eq!(
             first["session"]["drive"], false,
-            "adopting never turns Drive on"
+            "a session with no goal and definition of done stays observe-only"
         );
         let thread = first["thread_id"].as_str().unwrap().to_string();
 

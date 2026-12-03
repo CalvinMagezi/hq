@@ -174,6 +174,9 @@ async fn handle_due(
             return;
         }
         if reason == WAKE_FINISHED && row.last_wake_nudges == Some(row.nudges_sent) {
+            if last_post_was_finished_update(state, &row.id) {
+                return;
+            }
             let note = format!(
                 "{}\n\n{ONE_WAKE_PER_NUDGE}",
                 update_text(&row, task.as_ref(), &reason)
@@ -189,13 +192,17 @@ async fn handle_due(
     }
     let capped = row.drive && drive_turns_today(state, &row.id) >= MAX_DRIVE_TURNS_PER_DAY;
     if !row.drive || capped {
-        if reason == CHECK_IN {
+        // A check-in has nothing to say, and a second finished turn with nothing in between
+        // would only repeat the first notice.
+        if reason == CHECK_IN
+            || (reason == WAKE_FINISHED && last_post_was_finished_update(state, &row.id))
+        {
             return;
         }
         let mut content = update_text(&row, task.as_ref(), &reason);
         if capped {
             content.push_str(&format!(
-                "\n\nDrive is paused for this session: it had {MAX_DRIVE_TURNS_PER_DAY} driver turns in the last day."
+                "\n\nNothing was sent: Drive is paused for this session because HQ already took {MAX_DRIVE_TURNS_PER_DAY} driver turns on it in the last day. It resumes by itself as the day rolls over."
             ));
         }
         crate::ws::post_assistant_message(
@@ -231,7 +238,7 @@ async fn handle_due(
         crate::ws::DriverStart::Refused => {
             if reason != CHECK_IN {
                 let note = format!(
-                    "{}\n\nHQ did not act on this: the chat belongs to a read-only question from an MCP client.",
+                    "{}\n\nNothing was sent: this chat belongs to a read-only question from an MCP client, and HQ does not steer sessions from there.",
                     update_text(&row, task.as_ref(), &reason)
                 );
                 crate::ws::post_assistant_message(
@@ -248,7 +255,7 @@ async fn handle_due(
 
 const WAKE_FINISHED: &str = "finished";
 
-const ONE_WAKE_PER_NUDGE: &str = "HQ did not act on this: it has sent the session nothing since it last answered a finished turn, so this one is not a reply to an instruction.";
+const ONE_WAKE_PER_NUDGE: &str = "HQ sent nothing: it has not instructed the session since it last answered a finished turn, so this turn is not a reply to HQ. HQ looks at it again at the next check-in, or sooner if it blocks, stalls or exits.";
 
 /// Tool-activity lines kept per screen, and the longest one kept.
 const MAX_ACTIVITY_LINES: usize = 50;
@@ -437,6 +444,31 @@ fn switch_off(
     broadcast_sync(state, thread);
 }
 
+/// Whether the newest thing the chat said about this session is a plain "finished a turn" update.
+/// Another one right after it adds nothing, so it is not posted until something else about the
+/// session has been said (a block, a driver reply, a stop notice).
+fn last_post_was_finished_update(state: &WsState, session_id: &str) -> bool {
+    state
+        .db
+        .with_conn(|c| {
+            let newest: Option<(Option<String>, Option<String>)> = c
+                .query_row(
+                    "SELECT json_extract(meta, '$.driver.reason'), json_extract(meta, '$.driver.mode')
+                     FROM chat_messages
+                     WHERE json_extract(meta, '$.driver.session_id') = ?1
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    [session_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .ok();
+            Ok(matches!(
+                newest,
+                Some((Some(reason), Some(mode))) if reason == WAKE_FINISHED && mode == MODE_UPDATE
+            ))
+        })
+        .unwrap_or(false)
+}
+
 /// A deleted or archived chat can no longer show what its sessions do.
 pub(crate) fn chat_is_open(state: &WsState, thread_id: &str) -> bool {
     match state
@@ -493,22 +525,41 @@ fn task_sentence(task: Option<&Task>) -> String {
     })
 }
 
-/// The update a watching (not driving) chat gets. It never quotes the
-/// session's screen: chat history is read back as trusted, pane text is not.
+/// What happened to a session, in the chat's words: an outcome or a specific need, never an
+/// invitation to read the session or to turn Drive on. A need starts with `Needs you:` so it
+/// can be told apart from news at a glance.
+fn headline(row: &HarnessSessionRow, task: Option<&Task>, reason: &str) -> String {
+    let (name, task) = (session_name(row), task_sentence(task));
+    match reason {
+        "finished" => format!("**Session {name} finished a turn.**{task}"),
+        "blocked" => format!("**Needs you: session {name} is waiting at a prompt.**{task}"),
+        "exited" => format!("**Session {name} exited.**{task}"),
+        registry::WAKE_REPORTED_BLOCKED => format!(
+            "**Needs you: session {name} says it cannot go on.**{task} What it needs is on the task."
+        ),
+        registry::WAKE_STALLED => format!(
+            "**Needs you: session {name} has shown no new output for a while.**{task} It may sit at a prompt HQ does not know."
+        ),
+        _ => format!("**Session {name} changed.**{task}"),
+    }
+}
+
+/// The update a chat gets when HQ did not act on a session's event. It never quotes the
+/// session's screen: chat history is read back as trusted, pane text is not. A session HQ
+/// drives gets the headline only, and the caller adds why HQ did not act this time.
 pub(crate) fn update_text(row: &HarnessSessionRow, task: Option<&Task>, reason: &str) -> String {
-    let what = match reason {
-        "finished" => "finished a turn and is waiting for its next instruction.",
-        "blocked" => "is waiting at a prompt and needs an answer.",
-        "exited" => "exited.",
-        registry::WAKE_REPORTED_BLOCKED => "says it cannot go on and needs something from you.",
-        registry::WAKE_STALLED => "has shown no new output for a while and may be stuck.",
-        _ => "changed.",
-    };
-    format!(
-        "**Session {} {what}**{}\n\nAsk me to read its output or send it the next step, or turn on Drive to let me handle it.",
-        session_name(row),
-        task_sentence(task)
-    )
+    let mut text = headline(row, task, reason);
+    if !row.drive {
+        let why = row
+            .drive_off_reason
+            .as_deref()
+            .filter(|r| !r.trim().is_empty())
+            .map_or(String::new(), |r| format!(" ({})", r.trim_end_matches('.')));
+        text.push_str(&format!(
+            "\n\nNothing was sent: Drive is off for this session{why}. Switch it on in the Watching panel and HQ carries on with it."
+        ));
+    }
+    text
 }
 
 /// The prompt of a driver turn. The model gets the task as the goal, reads
@@ -562,7 +613,7 @@ pub(crate) fn driver_prompt(
          - Never send an instruction that repeats one the session already answered (such as asking again for a wrap-up or a final report) without new evidence. HQ switches Drive off by itself when the instruction budget is used (you have {instructions_left} left), when finished turns show no new tool activity, or when the session or task ends.\n\
          Before you choose a lane for new work, or move a failed turn to another lane, call the read-only `lane_quotas` tool and avoid a lane near its limit.\n\n\
          3. Do not act, and ask the user in your reply instead, when the next step is outside the goal, deletes or overwrites data, force-pushes, touches credentials or secrets, deploys or pushes to production unless the goal says to, spends money, or you are unsure what the user wants.\n\n\
-         Reply in one to four short lines: what the session is doing and what you did, or what you need from the user.",
+         Reply in one or two short lines, in one of two shapes. When you acted or left it working: `Sent to <session>: <what you sent>. Continuing.` or `Left <session> working: <what it is doing>.` When you must not act: `Needs you: <the one specific question>.` with what you already checked. Never tell the user to read the session or to send it the next step: that is your job.",
         id = row.id,
         harness = row.harness,
         host = row.host,

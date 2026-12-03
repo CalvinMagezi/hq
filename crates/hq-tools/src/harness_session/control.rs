@@ -358,9 +358,7 @@ pub fn link_with(
         let new_task = hq_db::tasks::get_task(c, &link.task_id)?;
         if moved {
             let goal = task_goal(c, &link.task_id);
-            let done = new_task
-                .as_ref()
-                .and_then(|t| super::handoff::acceptance_of(&t.description));
+            let done = super::origin::task_done(c, &link.task_id);
             registry::set_goal(
                 c,
                 session_id,
@@ -371,7 +369,17 @@ pub fn link_with(
         } else if let Some(row) = row.filter(|r| r.goal.is_none())
             && let Some(goal) = row.mission_id.as_deref().and_then(|m| task_goal(c, m))
         {
-            registry::set_goal(c, session_id, Some(&goal), None, registry::ACTOR_HQ)?;
+            let done = row
+                .done_criteria
+                .clone()
+                .or_else(|| super::origin::task_done(c, &link.task_id));
+            registry::set_goal(
+                c,
+                session_id,
+                Some(&goal),
+                done.as_deref(),
+                registry::ACTOR_HQ,
+            )?;
         }
         if let Some(w) = watch {
             start_watch(c, session_id, w)?;
