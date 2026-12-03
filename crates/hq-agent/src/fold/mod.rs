@@ -101,10 +101,22 @@ pub fn hide_ended_off_record(tail: &mut Vec<StoredMessage>, next_on_record: bool
     });
 }
 
+/// Drops the owner-facing notices ([`hq_db::chat::NOTICE_KEY`]) from messages about to become a
+/// model's history or a summary: a line HQ posted for the owner is not something HQ said in a turn.
+fn without_notices(mut messages: Vec<StoredMessage>) -> Vec<StoredMessage> {
+    messages.retain(|m| !m.is_notice());
+    messages
+}
+
 fn load_raw_view(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Result<ThreadView> {
     db.with_conn(|conn| {
         if !cfg.enabled {
-            let tail = hq_db::chat::get_messages_page(conn, thread_id, UNFOLDED_WINDOW, None)?;
+            let tail = without_notices(hq_db::chat::get_messages_page(
+                conn,
+                thread_id,
+                UNFOLDED_WINDOW,
+                None,
+            )?);
             return Ok(ThreadView {
                 blocks: Vec::new(),
                 tail,
@@ -117,7 +129,10 @@ fn load_raw_view(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Res
             Some(_) => thread_folds::messages_after(conn, thread_id, after, cap)?,
             None => hq_db::chat::get_messages_page(conn, thread_id, cap, None)?,
         };
-        Ok(ThreadView { blocks, tail })
+        Ok(ThreadView {
+            blocks,
+            tail: without_notices(tail),
+        })
     })
 }
 
@@ -558,7 +573,7 @@ pub async fn fold_thread_as(
         let tail = db.with_conn(|conn| {
             let blocks = thread_folds::active(conn, thread_id)?;
             let after = blocks.last().map(|b| b.last_msg_id.as_str());
-            thread_folds::messages_after(conn, thread_id, after, 5_000)
+            thread_folds::messages_after(conn, thread_id, after, 5_000).map(without_notices)
         })?;
         let Some(cut) = plan_cut(&tail, cfg) else {
             break;
@@ -712,7 +727,7 @@ pub fn needs_fold(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Re
             return Ok(true);
         }
         let after = blocks.last().map(|b| b.last_msg_id.as_str());
-        let tail = thread_folds::messages_after(conn, thread_id, after, 5_000)?;
+        let tail = without_notices(thread_folds::messages_after(conn, thread_id, after, 5_000)?);
         Ok(plan_cut(&tail, cfg).is_some())
     })
 }

@@ -28,6 +28,14 @@ fn core_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/status/ai", get(status_ai::status_ai_handler))
         .route("/api/status/busy", get(status_ai::status_busy_handler))
         .route("/api/backup/status", get(status_ai::backup_status_handler))
+        .route(
+            backup_download::LATEST_PATH,
+            get(backup_download::latest_handler),
+        )
+        .route(
+            backup_download::FILE_PATH,
+            get(backup_download::file_handler),
+        )
         .route("/api/vault-status", get(api::vault_status_handler))
         .route("/api/ws-ticket", post(auth::ws_ticket_handler))
         .route(

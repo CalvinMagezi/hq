@@ -214,7 +214,13 @@ pub fn formula_is_safe(formula: &str) -> bool {
 }
 
 fn is_function(name: &str) -> bool {
-    FUNCTIONS.iter().any(|f| f.eq_ignore_ascii_case(name))
+    // `TODAY` and `NOW` are not in the engine's list (it works them out only when it is given a
+    // clock), but they are ordinary Excel functions: written as formulas, with no saved value, so
+    // the program that opens the file calculates them.
+    FUNCTIONS
+        .iter()
+        .chain(["TODAY", "NOW"].iter())
+        .any(|f| f.eq_ignore_ascii_case(name))
 }
 
 fn style_for(ty: Option<&ColType>) -> Style {

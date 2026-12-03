@@ -76,7 +76,7 @@ fn agrees(ours: &Value, theirs: &Data) -> bool {
 }
 
 /// The function names a formula uses (`SUM(` gives `SUM`).
-fn functions_in(formula: &str) -> Vec<String> {
+pub(crate) fn functions_in(formula: &str) -> Vec<String> {
     let chars: Vec<char> = formula.chars().collect();
     let mut out = Vec::new();
     let mut i = 0;

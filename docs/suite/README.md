@@ -66,6 +66,24 @@ the record, reads that, and requires the two records to be equal on headings, pa
 tables, links and the pictures they hold. It does not prove what the first read never saw, so the
 preview's list of what a shrink leaves out stays the guard for that.
 
+## What opens, and in what
+
+The `Suite files open` workflow (`.github/workflows/suite-files-open.yml`) runs on a pull request that
+touches `crates/suite/**` or `crates/hq-export/**`. It writes one Word file, one Excel workbook with a
+native chart of every kind (bar, line, pie, donut, area, stacked bar, scatter) and one PowerPoint deck
+with the suite's own writers, forces LibreOffice's Word, Excel or PowerPoint importer on each, and
+converts it to PDF. It fails on a file the importer rejects, a non-zero exit, no PDF, an empty one, or
+a page missing the text that was put in (including each chart's title). The test is
+`crates/suite/hq-suite-adapter/tests/office_files_open.rs`; it is `#[ignore]` because it needs
+`soffice` and `pdftotext`, and runs by hand with
+`cargo test -p hq-suite-adapter --test office_files_open -- --ignored`.
+
+What this proves: LibreOffice can read what the suite writes, so the package is well formed and each
+part is one a reader accepts. What it does not prove: that Microsoft Word, Excel or PowerPoint opens
+the same files without a repair prompt. LibreOffice is forgiving where Microsoft's apps are strict.
+The only way to close that is to open one file of each kind in the real apps by hand, which has not
+been done (`SLIDES.md` records Keynote for decks).
+
 ## Scheduled dashboard snapshots
 
 A daemon task, `suite-dashboard-refresh`, can write a PDF and a PNG snapshot of dashboard notes on a schedule. It is off by default:
@@ -80,5 +98,7 @@ suite:
 ```
 
 Each run renders every listed note the way the Export sheet does (numbers with labels, charts as tables of their values, tiles and plots reading other notes included) into `Exports/<yyyy-mm>/<name>-<yyyy-mm-dd>.pdf` and `.png` (with the time added when `every_minutes` is under a day). Nothing is overwritten: a second file the same day gets `-2`. One line per run goes to the daemon log, saying how many notes were snapshotted and naming any that failed. The time of the last run lives in `_data/suite/` in the vault.
+
+Nothing prunes these on its own. `hq suite prune` reports which snapshots are beyond the newest 7 of each listed dashboard (and older than 7 days), and which uploads under `_media/<date>/` and `_media/web/<date>/` are byte-for-byte duplicates that no note or chat message mentions. It changes nothing without `--apply`; with it, files move to `_trash/<day>/` (kept 30 days) and each move is logged in `_data/suite/prune-log.jsonl`. It never looks at chats, notes or exports it did not recognise by name.
 
 The task sends nothing anywhere. Delivering a snapshot to a chat is an explicit act through `file_deliver`.

@@ -1068,3 +1068,55 @@ async fn a_model_sent_confine_key_is_dropped_when_nothing_is_allowed() {
             .contains("Waiting for the owner")
     );
 }
+
+#[tokio::test]
+async fn the_task_settings_tool_gets_its_secret_only_after_the_owner_approves_that_call() {
+    use hq_tools::task_lifecycle_settings::{APPROVED_ARG, TOOL, attestation};
+    let secret = attestation();
+    let dir = tempfile::tempdir().unwrap();
+    let allowed = vec![dir.path().canonicalize().unwrap()];
+
+    // No owner to ask (a Drive turn, a sub-agent, a follow-up): a forged argument is dropped and
+    // nothing sets the real one, so the tool itself refuses.
+    let unattended = ToolGuardian::new(
+        allowed.clone(),
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    let tool = unattended.govern(Box::new(EchoArgs(TOOL)));
+    let forged = serde_json::json!({"action": "set", "stale_pass": "apply", APPROVED_ARG: secret});
+    let echoed = text_of(tool.as_ref(), forged).await;
+    assert!(!echoed.contains(APPROVED_ARG), "{echoed}");
+
+    // A chat the owner drives: the set waits, then runs once with the secret.
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let mut guardian = ToolGuardian::new(
+        allowed.clone(),
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    guardian.set_owner_approval(Some(OwnerApproval::new(db.clone(), "web:t1")));
+    let tool = guardian.govern(Box::new(EchoArgs(TOOL)));
+    let set = serde_json::json!({"action": "set", "stale_pass": "apply"});
+    assert!(
+        text_of(tool.as_ref(), set.clone())
+            .await
+            .contains("Waiting for the owner")
+    );
+    let id: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM value_items WHERE dedup_key LIKE ?1 ORDER BY rowid DESC LIMIT 1",
+                [format!("owner-approval:web:t1:{TOOL}:%")],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let echoed = text_of(tool.as_ref(), set).await;
+    assert!(echoed.contains(secret), "{echoed}");
+
+    // Reading asks nobody and carries no secret.
+    let echoed = text_of(tool.as_ref(), serde_json::json!({"action": "get"})).await;
+    assert!(!echoed.contains(APPROVED_ARG), "{echoed}");
+}

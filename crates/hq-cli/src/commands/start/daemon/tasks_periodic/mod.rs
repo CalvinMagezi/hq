@@ -5,6 +5,7 @@
 
 pub mod adoption_digest;
 pub mod backup;
+pub mod backup_digest;
 pub mod collection_tip;
 pub mod copilot_usage;
 pub mod daily_brief;
@@ -42,6 +43,7 @@ pub mod verify_dispatch;
 
 pub use adoption_digest::run_adoption_digest;
 pub use backup::run_backup;
+pub use backup_digest::run_backup_digest;
 pub use collection_tip::run_collection_tip;
 pub use copilot_usage::run_copilot_usage;
 pub use daily_brief::run_daily_brief;

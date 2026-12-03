@@ -80,23 +80,12 @@ fn d(f: &str) -> Value {
 
 #[test]
 fn the_unsupported_functions_are_named_with_a_reason_and_never_calculated() {
-    for f in [
-        "TODAY",
-        "NOW",
-        "SUMPRODUCT",
-        "CHOOSE",
-        "OFFSET",
-        "UNIQUE",
-        "SORT",
-        "FILTER",
-    ] {
+    for f in ["TODAY", "NOW", "OFFSET", "UNIQUE", "SORT", "FILTER"] {
         assert!(!FUNCTIONS.contains(&f), "{f} must stay unsupported");
         assert!(why_unsupported(f).is_some(), "{f} has no stated reason");
     }
     assert_eq!(ev("TODAY()"), NAME);
     assert_eq!(ev("NOW()"), NAME);
-    assert_eq!(d("SUMPRODUCT(B1:B5,B1:B5)"), NAME);
-    assert_eq!(ev("CHOOSE(2,10,20)"), NAME);
     assert_eq!(d("SUM(UNIQUE(B1:B5))"), NAME);
     // A formula built on one of them is not calculated either, even inside an error handler.
     assert_eq!(ev("IFERROR(TODAY()+1,0)"), NAME);

@@ -91,12 +91,38 @@ fn grouped(n: f64) -> String {
     if neg { format!("-{out}") } else { out }
 }
 
+/// A spreadsheet serial (days since 1899-12-30) as `YYYY-MM-DD`, with the time when it has one.
+/// `None` for a number that is not a plausible date (before 1900-03-01 or after the year 9999).
+fn serial_date(n: f64) -> Option<String> {
+    if !n.is_finite() || !(61.0..2_958_466.0).contains(&n) {
+        return None;
+    }
+    let epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)?.and_hms_opt(0, 0, 0)?;
+    let when = epoch + chrono::Duration::seconds((n * 86_400.0).round() as i64);
+    Some(if n.fract() == 0.0 {
+        when.format("%Y-%m-%d").to_string()
+    } else {
+        when.format("%Y-%m-%d %H:%M").to_string()
+    })
+}
+
 fn show(value: &Value, kind: &str) -> String {
     match (value, kind) {
         (Value::Num(n), "ugx") => format!("UGX {}", grouped(*n)),
         (Value::Num(n), "int") => grouped(*n),
+        // A date a workbook import kept as its spreadsheet serial reads as a date again.
+        (Value::Num(n), "date") => serial_date(*n).unwrap_or_else(|| value.to_string()),
         (v, _) => v.to_string(),
     }
+}
+
+/// Local date and time as days since 1970-01-01, the fraction being the time of day.
+fn unix_days_now() -> f64 {
+    let now = chrono::Local::now().naive_local();
+    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .unwrap_or_default();
+    (now - epoch).num_seconds() as f64 / 86_400.0
 }
 
 /// Every `sheet` block of a note as one workbook, so a formula can read another block by its name
@@ -120,6 +146,9 @@ impl NoteBook {
             })
             .collect();
         let mut book = Workbook::new();
+        // The engine reads no clock of its own; a note on screen gets today's date here so a
+        // `TODAY()` in a calendar or a "days away" column works.
+        book.set_clock(unix_days_now());
         for name in &names {
             book.add_sheet(name);
         }

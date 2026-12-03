@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Download, Maximize2 } from 'lucide-react'
 import { t } from '~/strings'
-import { htmlSaveFileName } from '~/lib/htmlDashboard'
+import { frameDocument, htmlSaveFileName } from '~/lib/htmlDashboard'
 import { Sheet } from './ui/Sheet'
 
 interface Props {
@@ -25,11 +25,12 @@ export function saveHtmlAsFile(html: string, path?: string | null): void {
 
 /**
  * Renders a standalone HTML dashboard in a sandboxed iframe (`allow-scripts` only,
- * without `allow-same-origin`, and never receiving the web token), with Open full screen
- * and Save as file actions.
+ * without `allow-same-origin`, and never receiving the web token) whose document carries a
+ * no-outside-network policy, with Open full screen and Save as file actions.
  */
 export function HtmlDashboardView({ html, path, title }: Props) {
   const [fullscreen, setFullscreen] = useState(false)
+  const doc = useMemo(() => frameDocument(html), [html])
   const label = title?.trim() || path?.split('/').filter(Boolean).pop()?.replace(/\.[^.]+$/, '') || t('html_dashboard_label')
 
   const saveButton = (
@@ -48,7 +49,7 @@ export function HtmlDashboardView({ html, path, title }: Props) {
         </button>
         {saveButton}
       </div>
-      <iframe title={label} srcDoc={html} sandbox="allow-scripts" className="hq-html-frame" />
+      <iframe title={label} srcDoc={doc} sandbox="allow-scripts" className="hq-html-frame" />
       {fullscreen && (
         <Sheet
           title={label}
@@ -57,7 +58,7 @@ export function HtmlDashboardView({ html, path, title }: Props) {
           onClose={() => setFullscreen(false)}
           headActions={saveButton}
         >
-          <iframe title={label} srcDoc={html} sandbox="allow-scripts" className="hq-html-frame hq-html-frame-full" />
+          <iframe title={label} srcDoc={doc} sandbox="allow-scripts" className="hq-html-frame hq-html-frame-full" />
         </Sheet>
       )}
     </div>

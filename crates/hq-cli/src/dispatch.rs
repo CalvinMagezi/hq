@@ -272,6 +272,9 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Doctor { egress: false, .. } => commands::doctor::run(config).await,
         Commands::Autostart { sub } => commands::lite::autostart(&sub),
         Commands::Lite { sub, folder } => commands::lite::lite(config, &sub, folder.as_deref()),
+        Commands::Backup {
+            command: commands::backup::BackupCommand::Pull(args),
+        } => commands::backup_pull::run(config, args).await,
         Commands::Backup { command } => commands::backup::run(config, command),
         Commands::Restore(args) => commands::backup::restore(config, &args),
         Commands::Finance { command } => commands::finance::run(config, command),

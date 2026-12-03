@@ -381,7 +381,19 @@ impl GovernedTool {
             why,
             tainted: self.taint.is_tainted(),
         };
-        approval.check_asked(tool_name, args, because).await
+        let denial = approval.check_asked(tool_name, args, because).await;
+        // The owner approved exactly this call: only now does the settings tool get the secret
+        // that lets it write. No other path sets it.
+        if denial.is_none()
+            && tool_name == hq_tools::task_lifecycle_settings::TOOL
+            && let Some(map) = args.as_object_mut()
+        {
+            map.insert(
+                hq_tools::task_lifecycle_settings::APPROVED_ARG.into(),
+                hq_tools::task_lifecycle_settings::attestation().into(),
+            );
+        }
+        denial
     }
 
     /// The full governance waterfall (call limits, permission-mode
@@ -394,6 +406,7 @@ impl GovernedTool {
         // Only this layer may confine a shell command to a folder (`owner_decision`).
         if let Some(map) = args.as_object_mut() {
             map.remove(super::folder_scope::CONFINE_ARG);
+            map.remove(hq_tools::task_lifecycle_settings::APPROVED_ARG);
         }
 
         if matches!(self.permission_mode, PermissionMode::BypassPermissions) {
