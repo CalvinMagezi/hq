@@ -1,10 +1,12 @@
 package example.hq.spike.ui.settings
 
 import example.hq.spike.data.HqClient
+import example.hq.spike.safe.MirrorOutcome
 import example.hq.spike.testing.testWords
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -58,7 +60,7 @@ class BackupFactsTest {
         val c = card(f)
         assertEquals(BackupWords.Tone.Good, c.tone)
         assertEquals("Backup is not set up", c.title)
-        assertEquals(listOf(BackupWords.Action.SaveCopy), c.actions)
+        assertEquals(listOf(BackupWords.Action.SaveCopy, BackupWords.Action.TurnOn), c.actions)
         assertFalse(BackupWords.warns(f, now))
     }
 
@@ -69,18 +71,19 @@ class BackupFactsTest {
         assertEquals(BackupWords.Tone.Warn, c.tone)
         assertEquals("Backups are only on this phone", c.title)
         assertTrue(c.actions.contains(BackupWords.Action.SaveCopy))
-        assertEquals("The copy is not locked with a password. Anyone with the file can read your Vault. Your keys are not in it.", c.lock)
+        assertEquals("Save a copy now makes a file with no password. Anyone with it can read your Vault. Your keys are not in it.", c.lock)
+        assertEquals("Your Vault is only on this phone. If you lose the phone, you lose it. Turn on backups and HQ saves a locked copy to your folder every day.", c.body)
     }
 
     @Test fun withSaveCopySwitchedOffTheCardIsGreyHasNoCopyButtonAndGotItIsShownOnce() {
         val f = BackupFacts(saveCopyOn = false)
         assertFalse(BackupWords.warns(f, now))
         assertEquals(BackupWords.Tone.Good, card(f).tone)
-        assertEquals(listOf(BackupWords.Action.GotIt), card(f).actions)
+        assertEquals(listOf(BackupWords.Action.GotIt, BackupWords.Action.TurnOn), card(f).actions)
         assertEquals(2, card(f).sentences.size)
         val done = card(f.copy(gotItDismissed = true))
         assertEquals(1, done.sentences.size)
-        assertTrue(done.actions.isEmpty())
+        assertEquals(listOf(BackupWords.Action.TurnOn), done.actions)
         assertNull(BackupWords.slot(w, f, now))
     }
 
@@ -182,6 +185,55 @@ class BackupFactsTest {
             assertEquals(warns, card(f).tone == BackupWords.Tone.Warn)
             assertEquals(warns, BackupWords.slot(w, f, now) != null)
         }
+    }
+
+
+    @Test fun backupsOnWithNoFolderAsksForOneAndOffersToChooseIt() {
+        val f = BackupFacts(on, BackupStatus(true, "", 10, 0, "/x/hq-backup-A.hqbak"), hoursAgo(5), "hq-backup-A.hqbak", copyOffPhoneMs = off)
+        val c = card(f)
+        assertEquals("Choose a folder and HQ copies each backup there.", c.folder)
+        assertEquals(BackupWords.Action.ChooseFolder, c.actions.first())
+        assertFalse(c.actions.contains(BackupWords.Action.TurnOn))
+    }
+
+    @Test fun aWorkingFolderSaysWhereCopiesGoAndHowFreshTheNewestIs() {
+        val f = BackupFacts(on, newestMs = hoursAgo(5), copyOffPhoneMs = off, mirror = MirrorFacts("Card"))
+        val c = card(f)
+        assertEquals("Copies go to Card. Newest copy there: 10 h ago.", c.folder)
+        assertEquals(BackupWords.Tone.Good, c.tone)
+        assertEquals(BackupWords.Action.ChangeFolder, c.actions.last())
+        assertFalse(c.actions.contains(BackupWords.Action.ChooseFolder))
+        assertEquals("Copies go to Card. None has arrived yet.", card(f.copy(copyOffPhoneMs = null)).folder)
+    }
+
+    @Test fun aFolderThatFailsSaysWhyAndOffersAnother() {
+        val base = BackupFacts(on, newestMs = hoursAgo(5), copyOffPhoneMs = off)
+        val gone = card(base.copy(mirror = MirrorFacts("Card", MirrorOutcome.PlaceGone)))
+        assertEquals("HQ cannot reach Card. Choose it again, or pick another folder.", gone.folder)
+        assertEquals(BackupWords.Action.ChooseFolder, gone.actions.first())
+        assertEquals("Card has no room for the next copy. Free some space there, or pick another folder.", card(base.copy(mirror = MirrorFacts("Card", MirrorOutcome.PlaceFull))).folder)
+        assertEquals("Card did not keep the copy whole. Pick another folder.", card(base.copy(mirror = MirrorFacts("Card", MirrorOutcome.NotWhole))).folder)
+    }
+
+    @Test fun aFolderOnThePhoneItselfIsNotCalledSafe() {
+        val c = card(BackupFacts(on, newestMs = hoursAgo(5), mirror = MirrorFacts("Documents", onPhone = true)))
+        assertEquals("Documents is on this phone, so a copy there is lost with it. Pick a memory card or a cloud drive.", c.folder)
+        assertEquals(BackupWords.Action.ChooseFolder, c.actions.first())
+        // Nothing was saved off the phone, so after a week the card warns, as it does without a folder.
+        assertTrue(BackupWords.warns(BackupFacts(on, newestMs = hoursAgo(5), mirror = MirrorFacts("Documents", onPhone = true)), now))
+    }
+
+    @Test fun serversAndUnreadableFoldersGetNoFolderLine() {
+        assertNull(card(BackupFacts(server = true)).folder)
+        assertNull(card(BackupFacts(on, dirOutside = true)).folder)
+        assertNull(card(BackupFacts()).folder)
+    }
+
+    @Test fun aWeekWithNothingOffThePhoneWarnsWhateverTheFolderSays() {
+        val f = BackupFacts(on, newestMs = hoursAgo(1), copyOffPhoneMs = hoursAgo(24 * 8), mirror = MirrorFacts("Card", MirrorOutcome.PlaceGone))
+        assertTrue(BackupWords.warns(f, now))
+        assertNotNull(BackupWords.slot(w, f, now))
+        assertFalse(BackupWords.warns(f.copy(copyOffPhoneMs = hoursAgo(24 * 6)), now))
     }
 
     @Test fun theDetailsHoldFactsAndNoKeysOrPaths() {
