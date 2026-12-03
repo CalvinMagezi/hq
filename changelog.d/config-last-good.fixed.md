@@ -1,0 +1,1 @@
+HQ now keeps the last `config.yaml` that loaded and restores it at start if the file becomes unreadable, keeping the broken one as `config.yaml.bak-broken`. A phone whose model pick had corrupted the file no longer stays stopped.
