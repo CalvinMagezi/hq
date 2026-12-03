@@ -223,7 +223,7 @@ fn codex_trust_folder_in_a_worktree() {
     assert_eq!(d.kind, DialogKind::Trust);
     assert_eq!(
         d.command.as_deref(),
-        Some("/home/dev/worktrees/app/hs-codex-1"),
+        Some("/tmp/work/wt/hs-codex-1"),
         "the folder asked about, not the repository root named in the note"
     );
     assert_eq!(
