@@ -3,6 +3,8 @@
 //! nobody else's. The "door" here is a plain TCP echo server standing in for the web server's
 //! loopback listener.
 
+mod support;
+
 use hq_bridge::{
     Bridge, BridgeConfig, DoorTarget, EDGE_ALPN, EdgeDoor, JoinResult, OpenTicket, PairingSpec,
     Purpose, Registrar, SERVICE_ALPN, Ticket, Tuning, device_label, echo_handler, host::Joiner,
@@ -593,13 +595,7 @@ async fn a_database_that_fails_closes_the_edge_gate() {
     let door = echo_door().await;
     let device = device_behind(&edge, EdgeDoor::new(DoorTarget::Tcp(door))).await;
     assert!(through_edge(&edge, &device, b"hello").await.is_some());
-    device
-        .db
-        .with_conn(|c| {
-            c.execute("DROP TABLE bridge_edge", [])?;
-            Ok(())
-        })
-        .unwrap();
+    support::damage(&device.db, "DROP TABLE bridge_edge", []);
     assert_eq!(
         through_edge(&edge, &device, b"hello").await,
         None,

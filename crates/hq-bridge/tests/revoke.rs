@@ -9,6 +9,8 @@
 //! (h) a re-pair after a revoke holds: the joiner lists the host before the host can dial it.
 #![cfg(unix)]
 
+mod support;
+
 use hq_bridge::{
     Bridge, BridgeConfig, DoorTarget, EDGE_ALPN, EdgeDoor, JoinOptions, JoinResult, Role, SVC_ALPN,
     Services, SetupConfig, Ticket, Tuning, error_close_reason,
@@ -286,11 +288,7 @@ async fn refusal_of(dialed: anyhow::Result<Connection>) -> (u64, Vec<u8>) {
 }
 
 fn delete_row(db: &Database, peer: &str) {
-    db.with_conn(|c| {
-        c.execute("DELETE FROM bridge_peers WHERE id = ?1", [peer])?;
-        Ok(())
-    })
-    .unwrap();
+    support::damage(db, "DELETE FROM bridge_peers WHERE id = ?1", [peer]);
 }
 
 #[tokio::test]
@@ -416,12 +414,11 @@ async fn a_refusal_other_than_revoked_never_revokes() {
 async fn a_hub_that_cannot_read_its_list_says_unavailable_and_nothing_is_revoked() {
     let (hub, machine, _mine) = paired_and_set_up().await;
     let seen = count_callbacks(&machine);
-    hub.db
-        .with_conn(|c| {
-            c.execute_batch("ALTER TABLE bridge_peers RENAME TO bridge_peers_away")?;
-            Ok(())
-        })
-        .unwrap();
+    support::damage(
+        &hub.db,
+        "ALTER TABLE bridge_peers RENAME TO bridge_peers_away",
+        [],
+    );
 
     let refused = machine.bridge.connect_service(&hub.id()).await;
     assert_eq!(refusal_of(refused).await, (503, b"unavailable".to_vec()));
