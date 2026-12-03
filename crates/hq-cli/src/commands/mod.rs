@@ -89,6 +89,7 @@ pub mod restart;
 pub mod search;
 #[cfg(unix)]
 pub mod self_apply;
+pub mod storage_doctor;
 pub mod web;
 #[cfg(not(unix))]
 pub mod self_apply {
