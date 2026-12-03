@@ -21,6 +21,8 @@ enum Cell {
 #[derive(Debug, Clone, Default)]
 pub struct Sheet {
     cells: HashMap<(u32, u32), Cell>,
+    /// Now, as days since 1970-01-01, if the caller gave the engine a clock.
+    clock: Option<f64>,
 }
 
 /// `0` is `A`, `26` is `AA`.
@@ -86,6 +88,14 @@ impl Sheet {
         }
         self.cells.insert((col, row), Cell::Literal(value));
         true
+    }
+
+    /// Tells the engine what time it is, as days since 1970-01-01 (the time of day is the fraction),
+    /// so `TODAY()` and `NOW()` can be worked out. The engine reads no clock of its own: without
+    /// this they stay "cannot calculate", which is also what keeps a comparison with a saved file
+    /// honest.
+    pub fn set_clock(&mut self, days_since_1970: f64) {
+        self.clock = days_since_1970.is_finite().then_some(days_since_1970);
     }
 
     /// A table as a sheet: the first row is row 1, the first column is A.
@@ -241,6 +251,10 @@ impl Cells for Run<'_> {
             .get_or_insert_with(|| sheet.cells.keys().map(|(_, r)| *r).max().unwrap_or(0))
     }
 
+    fn clock(&self) -> Option<f64> {
+        self.sheet.clock
+    }
+
     fn cell(&mut self, at: CellRef) -> Value {
         let key = (at.col, at.row);
         if !self.done.contains_key(&key) {
@@ -328,6 +342,11 @@ impl Workbook {
     /// `sheet`, so a writer can tell a real formula from text that only starts with `=`.
     pub fn formula_parses(&self, sheet: usize, formula: &str) -> bool {
         sheet < self.names.len() && parse_formula_in(formula, &self.context(sheet)).is_ok()
+    }
+
+    /// Tells the engine what time it is (see [`Sheet::set_clock`]).
+    pub fn set_clock(&mut self, days_since_1970: f64) {
+        self.grid.set_clock(days_since_1970);
     }
 
     /// The value of one cell, calculated.

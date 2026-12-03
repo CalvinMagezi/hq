@@ -99,6 +99,15 @@ fn show(value: &Value, kind: &str) -> String {
     }
 }
 
+/// Local date and time as days since 1970-01-01, the fraction being the time of day.
+fn unix_days_now() -> f64 {
+    let now = chrono::Local::now().naive_local();
+    let epoch = chrono::NaiveDate::from_ymd_opt(1970, 1, 1)
+        .and_then(|d| d.and_hms_opt(0, 0, 0))
+        .unwrap_or_default();
+    (now - epoch).num_seconds() as f64 / 86_400.0
+}
+
 /// Every `sheet` block of a note as one workbook, so a formula can read another block by its name
 /// (`=Prices!B2`). A block without a `name` is `Sheet1`, `Sheet2` and so on, in order.
 pub(crate) struct NoteBook {
@@ -120,6 +129,9 @@ impl NoteBook {
             })
             .collect();
         let mut book = Workbook::new();
+        // The engine reads no clock of its own; a note on screen gets today's date here so a
+        // `TODAY()` in a calendar or a "days away" column works.
+        book.set_clock(unix_days_now());
         for name in &names {
             book.add_sheet(name);
         }
