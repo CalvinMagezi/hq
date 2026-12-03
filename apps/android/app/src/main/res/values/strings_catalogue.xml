@@ -1005,6 +1005,11 @@
     <string name="more_menu">Search, Spending and Settings</string>
     <string name="more_spending">Spending · %1$s</string>
     <string name="more_search">Search</string>
+    <string name="note_ask_summarize">Summarize</string>
+    <string name="note_ask_what_next">What next\?</string>
+    <string name="note_ask_draft_reply">Draft a reply</string>
+    <string name="note_ask_you_asked">You asked</string>
+    <string name="note_ask_waiting">HQ is answering. This will show here when it is done.</string>
     <string name="activity_clear_failed">Could not clear them, try again</string>
     <string name="chat_save_vault_failed">Could not save it, try again</string>
     <string name="chat_used_none_notes">HQ did not read any notes for this reply.</string>

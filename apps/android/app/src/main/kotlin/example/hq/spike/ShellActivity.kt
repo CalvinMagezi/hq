@@ -770,7 +770,11 @@ class ShellActivity : ComponentActivity() {
     @androidx.compose.runtime.Composable
     private fun ShellOverlays(chatState: ChatUiState, notesState: NotesUi, inboxState: InboxUi, tasksState: TasksUi, helpersState: HelpersUi) {
         val go = LocalGoTo.current
-        NotesOverlays(notesState, notes.actions) { items ->
+        val noteAsk = androidx.compose.runtime.remember(chatState.messages, chatState.noteAsk) { example.hq.spike.ui.chat.NoteAsks.card(chatState.messages, chatState.noteAsk) }
+        val ask = example.hq.spike.ui.notes.NoteAskHooks(noteAsk, onAsk = chat.actions.onAskNote, onOpenChat = { chat.actions.onClearNoteAsk(); notes.closeAll(); go(Place.Chat) })
+        // The card belongs to the note it was asked on: once the notes close, it goes.
+        LaunchedEffect(notesState.stack.isEmpty()) { if (notesState.stack.isEmpty()) chat.actions.onClearNoteAsk() }
+        NotesOverlays(notesState, notes.actions, ask) { items ->
             notes.closeAll()
             chat.startChatWith(items.map { (path, title) -> ContextRef(ContextRef.Kind.Note, path, title) })
             go(Place.Chat)
@@ -784,7 +788,7 @@ class ShellActivity : ComponentActivity() {
                 go(Place.Chat)
             }
         }
-        ChatOverlays(chatState, chat.actions) { path -> notes.openNote(path) }
+        ChatOverlays(chatState, chat.actions) { path -> notes.openFromChat(path) }
         inboxState.details?.let { InboxDetails(it, inboxState.answering[it.id], inboxState.offline, inbox.actions, starters = inboxState.sandboxStarters) { card -> inbox.actions.onDetails(null); openFromInbox(card, go) } }
         SignOutAsk(inboxState, inbox.actions)
         inboxState.allowed?.let { a -> AllowedPage(a, inbox.actions) { thread -> inbox.actions.onAllowedDone(); chat.actions.onOpenChat(thread); go(Place.Chat) } }

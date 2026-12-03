@@ -141,6 +141,10 @@ class ChatActions(
     val onOpenShelf: () -> Unit = {},
     /** A web page HQ read, opened in the browser. */
     val onOpenLink: (String) -> Unit = {},
+    /** A question typed on a note's page: the note's path and title, then the words. It goes to the thread in use. */
+    val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
+    /** The note page no longer shows the answer to what it asked. */
+    val onClearNoteAsk: () -> Unit = {},
 )
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
@@ -206,6 +210,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onToggleOffRecord = { _state.update { it.copy(offRecord = !it.offRecord) } }, onStar = ::star,
         onSaveToVault = ::saveToVault, onMakeTask = ::makeTask, onUsed = { id -> _state.update { it.copy(pressed = null, used = id) } },
         onCloseUsed = { _state.update { it.copy(used = null) } }, onOpenShelf = { _state.update { it.copy(notice = null) }; onOpenShelf() }, onOpenLink = ::openLink,
+        onAskNote = ::askAboutNote, onClearNoteAsk = { _state.update { it.copy(noteAsk = null) } },
     )
 
     init {
@@ -920,6 +925,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val title = _state.value.title
         val caption = "$title · ${table.rows.size} rows · ${table.headers.size} columns"
         _state.update { it.copy(page = Page.Table(table, caption)) }
+    }
+
+    /** A question typed on a note's page: sent to the thread in use with that note attached, leaving the composer's own draft alone. */
+    private fun askAboutNote(path: String, title: String, question: String) {
+        _state.update { it.copy(noteAsk = NoteAsk(path, question)) }
+        submit(question, replaceFrom = null, files = emptyList(), contexts = listOf(ContextRef(ContextRef.Kind.Note, path, title)))
     }
 
     /** Puts these notes in the main chat's box as attachments, as "Ask HQ about these notes" does from search. */

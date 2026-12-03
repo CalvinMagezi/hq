@@ -211,7 +211,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun popNow() {
-        _state.update { s -> s.copy(stack = s.stack.dropLast(1), menu = false, write = if (s.top is NotesRoute.Write) null else s.write) }
+        _state.update { s -> s.copy(stack = s.stack.dropLast(1), menu = false, write = if (s.top is NotesRoute.Write) null else s.write, fromChat = s.fromChat && s.stack.size > 1) }
         // The folder and the note each have one slot, so the page now showing is loaded again rather than left as the one just closed.
         when (val top = _state.value.top) {
             is NotesRoute.Folder -> if (_state.value.folder?.path != top.path) loadFolder(top.path)
@@ -222,7 +222,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Closes every page, as when a result is sent to a chat. */
-    fun closeAll() = _state.update { it.copy(stack = emptyList(), write = null, menu = false) }
+    fun closeAll() = _state.update { it.copy(stack = emptyList(), write = null, menu = false, fromChat = false) }
 
     /** True when a page is open, so the system Back key should pop it. */
     fun hasPage(): Boolean = _state.value.stack.isNotEmpty()
@@ -361,6 +361,12 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         scrolls.forget(path)
         push(NotesRoute.Reader(path))
         loadReader(path)
+    }
+
+    /** Opens a note the chat pointed at: its bar offers Chat, which goes back to the same place in the thread. */
+    fun openFromChat(path: String) {
+        _state.update { it.copy(fromChat = it.stack.isEmpty()) }
+        openNote(path)
     }
 
     /** Opens the note a `hq://notes/n/{id}` link names, wherever it lives now; an unknown id shows the gone page. */

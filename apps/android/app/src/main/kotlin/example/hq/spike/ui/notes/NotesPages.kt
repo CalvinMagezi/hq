@@ -93,13 +93,13 @@ private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp
 
 /** The pages pushed over Notes, one at a time, with the note menu, the export steps and the line at the bottom. */
 @Composable
-fun NotesOverlays(ui: NotesUi, actions: NotesActions, onAskHq: (List<Pair<String, String>>) -> Unit) {
+fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAskHooks(), onAskHq: (List<Pair<String, String>>) -> Unit) {
     val top = ui.top
     if (top != null) {
         BackHandler(onBack = actions.onBack)
         Box(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding().navigationBarsPadding()) {
             when (top) {
-                is NotesRoute.Reader -> ReaderPage(ui, actions, onAskHq)
+                is NotesRoute.Reader -> ReaderPage(ui, actions, ask, onAskHq)
                 is NotesRoute.Folder -> FolderPage(ui, actions)
                 is NotesRoute.Write -> ui.write?.let { WritePage(it, ui.folders, actions) }
                 is NotesRoute.Trash -> TrashPage(ui, actions)
@@ -141,7 +141,7 @@ private fun NotesSnack(text: String, onDismiss: () -> Unit, modifier: Modifier) 
 
 /** Back, a title with a line of context under it, and whatever the page puts at the end. At large text the end moves under the title, so nothing is squeezed out. */
 @Composable
-private fun TopBar(title: String, crumb: String?, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
+private fun TopBar(title: String, crumb: String?, onBack: () -> Unit, backLabel: String? = null, trailing: @Composable () -> Unit = {}) {
     val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= VaultRules.LARGE_TEXT_SCALE
     @Composable
     fun heading(modifier: Modifier) {
@@ -153,17 +153,34 @@ private fun TopBar(title: String, crumb: String?, onBack: () -> Unit, trailing: 
     if (large) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconAction(HqIcons.ArrowBack, stringResource(R.string.notify_back), iconSize = 24.dp, onClick = onBack)
+                BackButton(backLabel, onBack)
                 heading(Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { trailing() }
         }
     } else {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(HqIcons.ArrowBack, stringResource(R.string.notify_back), iconSize = 24.dp, onClick = onBack)
+            BackButton(backLabel, onBack)
             heading(Modifier.weight(1f))
             trailing()
         }
+    }
+}
+
+/** The arrow; on a note the chat opened, the arrow and the word Chat in one target that goes back to the thread. */
+@Composable
+private fun BackButton(label: String?, onBack: () -> Unit) {
+    if (label == null) {
+        IconAction(HqIcons.ArrowBack, stringResource(R.string.notify_back), iconSize = 24.dp, onClick = onBack)
+        return
+    }
+    val words = stringResource(R.string.vault_back_to_chat)
+    Row(
+        Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onBack).semantics(mergeDescendants = true) { contentDescription = words }.padding(start = 8.dp, end = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(HqIcons.ArrowBack, null, Modifier.size(24.dp), tint = Mts.Ink)
+        Text(label, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1)
     }
 }
 
@@ -178,9 +195,9 @@ private fun GreenPill(label: String, modifier: Modifier = Modifier, enabled: Boo
 // ---------------------------------------------------------------- reading
 
 @Composable
-private fun ReaderPage(ui: NotesUi, actions: NotesActions, onAskHq: (List<Pair<String, String>>) -> Unit) {
+private fun ReaderPage(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks, onAskHq: (List<Pair<String, String>>) -> Unit) {
     when (val phase = ui.reader) {
-        is ReaderPhase.Ready -> ReaderReady(phase, actions) { onAskHq(listOf(phase.note.path to phase.note.title)) }
+        is ReaderPhase.Ready -> ReaderReady(phase, actions, ask, ui.chatBack) { onAskHq(listOf(phase.note.path to phase.note.title)) }
         ReaderPhase.Loading -> Column { TopBar(stringResource(R.string.quick_note_body), null, actions.onBack); Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(32) } }
         ReaderPhase.Gone -> GonePage(ui, actions)
         ReaderPhase.Failed -> Column {
@@ -194,7 +211,7 @@ private fun ReaderPage(ui: NotesUi, actions: NotesActions, onAskHq: (List<Pair<S
 }
 
 @Composable
-private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, onAsk: () -> Unit) {
+private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: NoteAskHooks, chatBack: Boolean, onAsk: () -> Unit) {
     val note = phase.note
     val blocks = remember(note.body) { parseBlocks(NoteText.withoutFrontmatter(note.body)) }
     val copied = stringResource(R.string.chat_copied)
@@ -210,7 +227,7 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, onAsk: 
         example.hq.spike.ui.chat.blocks.LocalBlocksRevision provides revision,
     ) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(note.title, listOf(note.trail, phase.edited).filter { it.isNotBlank() }.joinToString(" · "), actions.onBack) {
+        TopBar(note.title, listOf(note.trail, phase.edited).filter { it.isNotBlank() }.joinToString(" · "), actions.onBack, if (chatBack) stringResource(R.string.place_chat) else null) {
             GreenPill(stringResource(R.string.note_editor_edit), Modifier.padding(end = 4.dp), onClick = actions.onEdit)
             IconAction(HqIcons.MoreVertical, stringResource(R.string.tasks_more), iconSize = 24.dp) { actions.onMenu(true) }
         }
@@ -241,6 +258,8 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, onAsk: 
             // Lazy, so a long note opens by drawing the screenful in view, not every block of it.
             SelectionContainer(Modifier.weight(1f)) { NoteBody(note.path, blocks, handlers, note.truncated, actions) }
         }
+        // The question goes to the chat thread in use with this note attached; the answer comes back as a card above the field.
+        NoteAskDock(ask.card?.takeIf { it.path == note.path }, onAsk = { q -> ask.onAsk(note.path, note.title, q) }, onOpenChat = ask.onOpenChat)
     }
     }
 }

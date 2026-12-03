@@ -125,6 +125,8 @@ data class ChatUiState(
     val pressed: String? = null,
     /** The reply whose "What HQ used" sheet is open. */
     val used: String? = null,
+    /** The last question asked from a note's own page, so the page can show its answer. */
+    val noteAsk: NoteAsk? = null,
     /** A saved question being edited; the next send replaces it and what came after. */
     val editing: String? = null,
     /** The message the next send answers (swipe or Reply); shown as a bar above the field. */
