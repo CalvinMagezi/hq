@@ -301,3 +301,13 @@ agree with an audit of its own work. The daemon tasks are `verify-dispatch` (eve
   means the daemon is not running, and when they wait only because no reviewer budget is set.
 - Turning it on for a real instance is a decision to make in steps (see "Turning it on"), reading `hq verify status`
   between them. Nothing in HQ does that for you.
+
+## Being told it is done
+
+You do not review tasks. When HQ completes one that is not a sub-step, one line lands in the main chat saying
+what finished and how it was checked ("Merged, required checks green. No reviewer read the work against the task."
+when the local pass did it). Every completion, sub-tasks included, is also added to `Notebooks/HQ/Done/<day>.md`.
+The chat line is a notice (`meta.notice`): a fixed sentence around the title, shortened and stripped of markup. It
+is shown to you but left out of the chat's history for any model and out of every summary, because a title is text
+an agent wrote and must not read back as HQ's own words. It is posted once per task. Say in the chat that a task is
+wrong and HQ reopens it.

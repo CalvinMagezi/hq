@@ -296,6 +296,11 @@ pub fn list_threads(
     Ok(out)
 }
 
+/// The `meta` key of a line HQ posts into a chat for the owner to read (a task finished). Such a
+/// line is data about the work, not something HQ said in a turn: it is shown to the owner and kept
+/// out of what a model is given as the chat's history, summaries included.
+pub const NOTICE_KEY: &str = "notice";
+
 /// A message with its web-chat metadata (tool calls, reasoning), parsed from the `meta` column.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredMessage {
@@ -326,6 +331,42 @@ pub struct Marks {
     /// Sent off the record, or written in reply to such a message.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub off_record: bool,
+}
+
+impl StoredMessage {
+    /// Whether this is an owner-facing notice ([`NOTICE_KEY`]) and so not part of the model's history.
+    pub fn is_notice(&self) -> bool {
+        self.meta
+            .as_ref()
+            .is_some_and(|m| m.get(NOTICE_KEY).is_some())
+    }
+}
+
+/// Posts a notice into a thread: an assistant-looking line the owner reads, marked so no model is
+/// shown it as history. `notice` is a small JSON object (`kind` and ids), never free text.
+pub fn add_notice(
+    conn: &Connection,
+    thread_id: &str,
+    content: &str,
+    notice: &serde_json::Value,
+) -> Result<ChatMessage> {
+    let meta = serde_json::json!({ NOTICE_KEY: notice });
+    add_message_with_meta(conn, thread_id, "assistant", content, Some(&meta))
+}
+
+/// Whether a notice of `kind` about `subject` is already in the thread, so a repeat is not posted.
+pub fn notice_exists(
+    conn: &Connection,
+    thread_id: &str,
+    kind: &str,
+    subject: &str,
+) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM chat_messages WHERE thread_id = ?1 \
+           AND json_extract(meta, '$.notice.kind') = ?2 AND json_extract(meta, '$.notice.subject') = ?3)",
+        params![thread_id, kind, subject],
+        |r| r.get(0),
+    )?)
 }
 
 /// The columns [`stored_row`] reads, in order, for a `chat_messages` row aliased or not.
