@@ -1,0 +1,1 @@
+**A screen can see what HQ is doing.** A new read-only `hq_presence` tool says whether HQ is busy with a chat turn, what kind of thing it is doing, which helpers it has at work (including ones that just finished) and how many tasks were completed. `AGENTHQ_PRESENCE_API_KEY` opens that tool and nothing else.

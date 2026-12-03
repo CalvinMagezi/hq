@@ -1167,3 +1167,69 @@ fn a_session_may_look_at_itself_its_parent_and_its_children_only() {
     assert!(ok("hs-a", "hs-a") && ok("hs-a", "hs-kid") && ok("hs-kid", "hs-a"));
     assert!(!ok("hs-a", "hs-b") && !ok("hs-b", "hs-kid") && !ok("hs-kid", "hs-other"));
 }
+
+#[test]
+fn the_roster_draws_the_team_as_a_tree_with_each_workers_last_report() {
+    let w = world();
+    child_of(&w.db, "hs-a", "hs-k1", "tk-2", 1);
+    child_of(&w.db, "hs-k1", "hs-g1", "tk-2", 2);
+    let kid =
+        w.db.with_conn(|c| registry::get(c, "hs-g1"))
+            .unwrap()
+            .unwrap();
+    report_to_parent(&w.db, &kid, "finished", "the schema is migrated").unwrap();
+    w.db.with_conn(|c| registry::set_status_exited_if_running(c, "hs-g1"))
+        .unwrap();
+    let seen = w.db.with_conn(|c| roster(c, "hs-k1")).unwrap();
+    let tree: Vec<&str> = seen["tree"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_str().unwrap())
+        .collect();
+    assert_eq!(tree.len(), 3, "{tree:?}");
+    assert!(tree[0].starts_with("hs-a "), "{tree:?}");
+    assert!(tree[1].starts_with("  hs-k1 "), "{tree:?}");
+    assert!(
+        tree[2].starts_with("    hs-g1 ") && tree[2].contains("said: the schema is migrated"),
+        "{tree:?}"
+    );
+    assert_eq!(seen["rollup"]["sessions"]["exited"], 1);
+    assert_eq!(seen["rollup"]["sessions"]["running"], 2);
+}
+
+#[test]
+fn a_report_from_a_worker_that_led_a_team_says_how_big_that_team_was() {
+    let w = world();
+    child_of(&w.db, "hs-a", "hs-k1", "tk-2", 1);
+    child_of(&w.db, "hs-k1", "hs-g1", "tk-2", 2);
+    child_of(&w.db, "hs-k1", "hs-g2", "tk-2", 2);
+    w.db.with_conn(|c| registry::set_status_exited_if_running(c, "hs-g2"))
+        .unwrap();
+    let lead =
+        w.db.with_conn(|c| registry::get(c, "hs-k1"))
+            .unwrap()
+            .unwrap();
+    report_to_parent(&w.db, &lead, "finished", "merged both").unwrap();
+    let mut typed = String::new();
+    deliver_next(&w.db, "hs-a", |text| {
+        typed = text.to_string();
+        Ok(())
+    })
+    .unwrap();
+    assert!(
+        typed.contains("Its own team below it: 2 sessions (1 exited, 1 running)"),
+        "{typed}"
+    );
+    // A leaf says nothing about a team.
+    let leaf =
+        w.db.with_conn(|c| registry::get(c, "hs-g1"))
+            .unwrap()
+            .unwrap();
+    report_to_parent(&w.db, &leaf, "finished", "ok").unwrap();
+    deliver_next(&w.db, "hs-k1", |text| {
+        assert!(!text.contains("own team"), "{text}");
+        Ok(())
+    })
+    .unwrap();
+}

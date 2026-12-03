@@ -1071,6 +1071,63 @@ pub fn tree_members(conn: &Connection, root: &str) -> Result<Vec<HarnessSessionR
     Ok(rows)
 }
 
+/// The event kind a spawn by one of HQ's own sessions leaves, whatever its origin.
+pub const EVENT_STARTED_BY_HQ: &str = "started_by_hq";
+
+/// A session of [`list_started_by_hq`] with the newest event in the window that ended a turn
+/// or the session: its time, kind and detail.
+#[derive(Debug, Clone)]
+pub struct StartedByHq {
+    pub row: HarnessSessionRow,
+    pub ended: Option<(String, String, Option<String>)>,
+}
+
+/// A session HQ started or one started under such a session, running, or ended or finishing a
+/// turn in the window.
+pub fn list_started_by_hq(conn: &Connection, window_secs: i64) -> Result<Vec<StartedByHq>> {
+    let window = format!("-{window_secs} seconds");
+    let mut stmt = conn.prepare(&format!(
+        "WITH RECURSIVE ours(id) AS (
+           SELECT id FROM harness_sessions WHERE origin IN (?2, ?3, ?4)
+           UNION SELECT session_id FROM harness_session_events WHERE kind = ?5
+           UNION SELECT h.id FROM harness_sessions h JOIN ours ON h.parent_session_id = ours.id
+         ),
+         ends AS (
+           SELECT session_id, created_at, kind, detail, MAX(id) FROM harness_session_events
+           WHERE kind IN ('finished', 'exited', 'stopped') AND created_at >= datetime('now', ?1)
+           GROUP BY session_id
+         )
+         SELECT {COLS}, ends.at, ends.kind, ends.detail
+         FROM harness_sessions
+         LEFT JOIN (SELECT session_id AS sid, created_at AS at, kind, detail FROM ends) AS ends
+           ON ends.sid = harness_sessions.id
+         WHERE id IN (SELECT id FROM ours) AND (status = 'running' OR ends.at IS NOT NULL)
+         ORDER BY created_at DESC LIMIT 200"
+    ))?;
+    let first = COLS.split(',').count();
+    let rows = stmt
+        .query_map(
+            params![
+                window,
+                ORIGIN_USER,
+                ORIGIN_ASK,
+                ORIGIN_STACK,
+                EVENT_STARTED_BY_HQ
+            ],
+            |r| {
+                let at: Option<String> = r.get(first)?;
+                let kind: Option<String> = r.get(first + 1)?;
+                let detail = r.get(first + 2)?;
+                Ok(StartedByHq {
+                    row: row_to_session(r)?,
+                    ended: at.zip(kind).map(|(at, kind)| (at, kind, detail)),
+                })
+            },
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Event kinds an observer can be told about.
 pub const OBSERVABLE_KINDS: &[&str] = &["finished", "blocked", "exited"];
 

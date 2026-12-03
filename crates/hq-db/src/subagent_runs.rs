@@ -435,6 +435,19 @@ pub fn list(conn: &Connection, f: &ListFilter) -> Result<Vec<RunRow>> {
     Ok(rows)
 }
 
+/// Every chat's open runs and the ones settled at or after `settled_since`, newest first.
+pub fn list_open_or_settled_since(conn: &Connection, settled_since: i64) -> Result<Vec<RunRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {RUN_COLS} FROM subagent_runs
+         WHERE settled_at IS NULL OR settled_at >= ?1
+         ORDER BY started_at DESC LIMIT 200"
+    ))?;
+    let rows = stmt
+        .query_map(params![settled_since], row_to_run)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Runs started from one platform whose goal, role or result preview contains `needle`
 /// (case-insensitive, literal), newest first. Feeds global search.
 pub fn search(conn: &Connection, platform: &str, needle: &str, limit: i64) -> Result<Vec<RunRow>> {

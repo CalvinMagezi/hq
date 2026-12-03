@@ -21,6 +21,7 @@ pub mod microcompact;
 pub mod middleware;
 pub mod pairing;
 pub mod paths;
+pub mod presence;
 pub mod privacy;
 pub mod prose_quality;
 pub mod publish_check;

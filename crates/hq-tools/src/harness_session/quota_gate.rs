@@ -28,8 +28,27 @@ impl Plan {
         harness: &str,
         now: DateTime<Utc>,
     ) -> Self {
+        Self::with_extra(db, cfg, host, harness, now, &[])
+    }
+
+    /// `new`, with `extra` lanes tried after the profile's own fallbacks: the other agents HQ
+    /// found usable when it chose the start's agent itself.
+    pub fn with_extra(
+        db: &Database,
+        cfg: &HqConfig,
+        host: &str,
+        harness: &str,
+        now: DateTime<Utc>,
+        extra: &[String],
+    ) -> Self {
         let mut chain = vec![harness.to_string()];
         chain.extend(super::fallback::fallbacks_of(cfg, harness));
+        for lane in extra {
+            if !chain.contains(lane) {
+                chain.push(lane.clone());
+            }
+        }
+        chain.truncate(1 + super::fallback::MAX_FALLBACKS);
         let stored = if cfg.quota.enabled {
             db.with_conn(store::latest_per_lane).unwrap_or_default()
         } else {

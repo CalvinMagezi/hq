@@ -59,7 +59,15 @@ pub const SPARK_READONLY_ALLOWLIST: &[&str] = &[
     "harness_session_logs",
     "harness_session_events",
     "harness_session_status",
+    PRESENCE_TOOL,
 ];
+
+/// Polled every few seconds by a screen: its calls are not recorded, and its reply stays
+/// compact JSON, since a cut reply cannot be parsed.
+const PRESENCE_TOOL: &str = "hq_presence";
+
+/// Everything the presence key (`AGENTHQ_PRESENCE_API_KEY`) opens.
+pub const PRESENCE_ALLOWLIST: &[&str] = &[PRESENCE_TOOL];
 
 /// Tool names reachable by a handoff-scoped connection (`AGENTHQ_HANDOFF_API_KEY`):
 /// the read tools plus filing and updating tasks and starting coding-agent
@@ -92,6 +100,7 @@ pub const HANDOFF_ALLOWLIST: &[&str] = &[
     "history_restore",
     "harness_session_list",
     "harness_session_status",
+    PRESENCE_TOOL,
     "harness_session_wait",
     "task_list",
     "task_get",
@@ -580,6 +589,13 @@ async fn handle_call_as(
     mark_scope(&mut call_args, allowed, caller.connector);
     attest_caller(&mut call_args, caller.session);
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
+
+    if args.tool == PRESENCE_TOOL {
+        return Ok(match call_result {
+            Ok(result) => CallToolResult::success(vec![ContentBlock::text(result.to_string())]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("tool error: {e}"))]),
+        });
+    }
 
     // Telemetry is best-effort and must not fail the call. This layer never sees
     // the caller identity the HTTP transport resolves, hence "mcp-external".
@@ -1823,6 +1839,34 @@ mod tests {
             })
             .unwrap();
         assert!(!stored.contains("qqqq"), "{stored}");
+    }
+
+    /// The presence key opens one tool, and polling it leaves no usage record.
+    #[tokio::test]
+    async fn the_presence_scope_reaches_only_presence_and_records_nothing() {
+        let db = std::sync::Arc::new(hq_db::Database::open_memory().unwrap());
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(hq_tools::presence::PresenceTool::new(db.clone())));
+        registry.register(Box::new(DummyTool { name: "vault_read" }));
+        let call = |tool: &str| {
+            let call = serde_json::json!({"tool": tool, "args": {}});
+            call.as_object().unwrap().clone()
+        };
+        let allowed = Some(PRESENCE_ALLOWLIST);
+
+        let refused = handle_call(&registry, Some(&call("vault_read")), &db, allowed).await;
+        assert!(refused.is_err());
+        let reply = handle_call(&registry, Some(&call(PRESENCE_TOOL)), &db, allowed)
+            .await
+            .unwrap();
+        let text = serde_json::to_value(&reply).unwrap();
+        let body: Value =
+            serde_json::from_str(text["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert!(body["turn"].is_object(), "{body}");
+        let recorded: i64 = db
+            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM tool_usage", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(recorded, 0);
     }
 
     #[tokio::test]

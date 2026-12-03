@@ -32,6 +32,11 @@ or drop the scope. Send the key as `Authorization: Bearer <key>` or
 across scopes gets the narrower one (Spark, then tasks, then handoff, then full), and a tool missing from a scope's list is
 denied, so a new tool stays out of the scoped keys until it is added by hand.
 
+`AGENTHQ_PRESENCE_API_KEY` opens `hq_presence` and nothing else: a screen that only shows whether HQ
+is busy and which helpers it has at work. Its reply holds no chat text or tool arguments, helper
+titles only when asked for, and its calls are not recorded. A value shared with another key is
+treated as the presence key.
+
 A refused call is an HTTP `401` with a `WWW-Authenticate: Bearer` challenge (and
 `error="invalid_token"` when a credential was sent), carrying the JSON-RPC error as its body.
 With the claude.ai connector on (`mcp_connector`, see `docs/CLAUDE_CONNECTOR.md`), the challenge
