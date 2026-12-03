@@ -76,6 +76,10 @@ data class InboxCard(
     val sends: MessageQuote? = null,
     /** For an update: whether the owner has seen it. Null when HQ does not say. */
     val read: Boolean? = null,
+    /** HQ's `source_task`: what wrote the row. The Updates chips sort by it. */
+    val sourceTask: String? = null,
+    /** HQ read a helper's question in it, so the Helpers chip counts it. */
+    val fromHelper: Boolean = false,
 ) {
     val ids: List<String> get() = listOf(id) + alsoIds
 
@@ -95,7 +99,8 @@ const val SITE_ASKS_BEFORE_OFFER = 2
 object InboxWords {
     private val HELPER_TITLE = Regex("^Harness session '(.*)' (is waiting for you|needs an answer|keeps showing a prompt)$")
     private val SESSION = Regex("Session (\\S+) on (\\S+) is (?:blocked on a prompt or approval|waiting at a prompt)")
-    private const val TASK_REVIEW_SOURCE = "task_ready_for_review"
+    /** The source of a task that is ready to check; the Tasks chip counts it. */
+    const val TASK_REVIEW_SOURCE = "task_ready_for_review"
     private val TASK_PREFIX = Regex("^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*-\\d+:\\s+")
     private const val MAX_BODY = 160
     private const val APPROVAL_BODY = 400
@@ -110,7 +115,7 @@ object InboxWords {
         c.copy(
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
-            openLabel = bringBackLabel(item), read = item.read,
+            openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null,
         )
     }
 

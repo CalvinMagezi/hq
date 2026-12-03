@@ -2,12 +2,13 @@
 //! at work, for a screen that polls every few seconds.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::Result;
 use async_trait::async_trait;
-use chrono::{DateTime, NaiveDateTime, SecondsFormat, Utc};
-use hq_core::presence::{Activity, Snapshot, Turns};
+use chrono::{DateTime, NaiveDateTime, SecondsFormat, TimeDelta, Utc};
+use hq_core::presence::{Activity, Recent, Snapshot, Turns};
 use hq_db::Database;
 use hq_db::harness_sessions_registry::{self as sessions, StartedByHq};
 use hq_db::subagent_runs::{self as runs, RunRow};
@@ -54,6 +55,11 @@ struct Helper {
     role: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<String>,
+    /// A session's name and its folder's last part, so a poller needs no second call.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cwd: Option<String>,
     state: State,
     started_at: Option<String>,
     ended_at: Option<String>,
@@ -79,6 +85,10 @@ fn title_of(text: &str) -> Option<String> {
     (!first.is_empty()).then(|| first.chars().take(MAX_TITLE_CHARS).collect())
 }
 
+fn folder_of(cwd: &str) -> Option<String> {
+    title_of(&Path::new(cwd).file_name()?.to_string_lossy())
+}
+
 fn run_state(run: &RunRow) -> State {
     if run.settled_at.is_some() {
         return match run.exec_status.as_str() {
@@ -97,6 +107,8 @@ fn from_run(run: RunRow, titles: bool) -> Helper {
     Helper {
         state: run_state(&run),
         title: titles.then(|| title_of(&run.goal)).flatten(),
+        label: None,
+        cwd: None,
         id: run.run_id,
         kind: "subagent",
         harness: None,
@@ -154,6 +166,8 @@ fn from_session(entry: StartedByHq, titles: bool, now: DateTime<Utc>) -> Option<
     let heading = row.goal.as_deref().unwrap_or(&row.label);
     Some(Helper {
         title: titles.then(|| title_of(heading)).flatten(),
+        label: titles.then(|| title_of(&row.label)).flatten(),
+        cwd: titles.then(|| folder_of(&row.cwd)).flatten(),
         id: row.id,
         kind: "session",
         harness: Some(row.harness),
@@ -193,16 +207,16 @@ fn done_since(db: &Database, since: &str) -> Result<i64> {
     db.with_conn(|c| t::count_completed_since(c, since))
 }
 
-fn approval_waiting(db: &Database) -> Result<bool> {
+/// The inbox id of the request that has waited longest for the owner.
+fn oldest_approval(db: &Database) -> Result<Option<String>> {
+    let mut waiting = Vec::new();
     for prefix in APPROVAL_PREFIXES {
-        if hq_db::value_items::count_waiting_with_prefix(db, prefix)? > 0 {
-            return Ok(true);
-        }
+        waiting.extend(hq_db::value_items::oldest_waiting_with_prefix(db, prefix)?);
     }
-    Ok(false)
+    Ok(waiting.into_iter().min().map(|(_, id)| id))
 }
 
-fn turn_value(snapshot: Option<Snapshot>, waiting: bool) -> Value {
+fn turn_value(snapshot: Option<Snapshot>, recent: Vec<Recent>, waiting: bool) -> Value {
     let activity = match snapshot {
         _ if waiting => Some(Activity::WaitingApproval),
         Some(s) => Some(s.activity),
@@ -212,6 +226,7 @@ fn turn_value(snapshot: Option<Snapshot>, waiting: bool) -> Value {
         "active": snapshot.is_some(),
         "since": snapshot.map(|s| instant(s.since)),
         "activity": activity,
+        "recent": recent,
     })
 }
 
@@ -238,8 +253,13 @@ impl PresenceTool {
         let mut listed = helpers(&self.db, titles, now)?;
         let omitted = listed.len().saturating_sub(MAX_HELPERS);
         listed.truncate(MAX_HELPERS);
+        let approval = oldest_approval(&self.db)?;
+        let recent = self
+            .turns
+            .recent(now, TimeDelta::seconds(ENDED_WINDOW_SECS));
         let mut body = json!({
-            "turn": turn_value(self.turns.snapshot(), approval_waiting(&self.db)?),
+            "turn": turn_value(self.turns.snapshot(), recent, approval.is_some()),
+            "approval": approval.map(|id| json!({ "inbox_id": id })),
             "helpers": listed,
             "helpers_omitted": omitted,
             "done_today": done_since(&self.db, since)?,
@@ -265,7 +285,7 @@ impl HqTool for PresenceTool {
             "type": "object",
             "properties": {
                 "since": { "type": "string", "description": "Count tasks completed since this time, such as the caller's midnight in RFC 3339. Default: midnight UTC." },
-                "title": { "type": "boolean", "description": "Also return each helper's one-line title (at most 90 characters). Default false." }
+                "title": { "type": "boolean", "description": "Also return each helper's one-line title (at most 90 characters), and a session's label and folder name. Default false." }
             }
         })
     }

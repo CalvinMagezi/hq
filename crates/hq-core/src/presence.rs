@@ -1,10 +1,10 @@
 //! Which of HQ's own chat turns are running in this process and what they are doing.
 //! It holds a fixed activity word only, never chat text, tool names or arguments.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde_json::Value;
 
 use crate::types::SessionEvent;
@@ -68,10 +68,35 @@ struct Turn {
     changed: u64,
 }
 
+/// How many activity changes are kept for a poller that slept through them.
+const RECENT_KEPT: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Recent {
+    pub activity: Activity,
+    #[serde(serialize_with = "to_the_second")]
+    pub at: DateTime<Utc>,
+}
+
+fn to_the_second<S: serde::Serializer>(at: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
 #[derive(Default)]
 struct State {
     turns: BTreeMap<u64, Turn>,
+    recent: VecDeque<Recent>,
     clock: u64,
+}
+
+impl State {
+    fn note(&mut self, activity: Activity) {
+        if self.recent.len() == RECENT_KEPT {
+            self.recent.pop_front();
+        }
+        let at = Utc::now();
+        self.recent.push_back(Recent { activity, at });
+    }
 }
 
 /// The running turns: since the oldest one began, doing what the latest to change is doing.
@@ -106,10 +131,19 @@ impl Turns {
             changed: id,
         };
         state.turns.insert(id, turn);
+        state.note(Activity::Thinking);
         TurnGuard {
             turns: self.clone(),
             id,
         }
+    }
+
+    /// The last activity changes of any turn within `window` of `now`, oldest first. They outlast
+    /// their turn, so a tool call that began and ended between two polls is still seen.
+    pub fn recent(&self, now: DateTime<Utc>, window: TimeDelta) -> Vec<Recent> {
+        let state = self.state();
+        let kept = state.recent.iter().filter(|r| now - r.at <= window);
+        kept.copied().collect()
     }
 
     pub fn snapshot(&self) -> Option<Snapshot> {
@@ -155,6 +189,7 @@ impl TurnGuard {
             {
                 turn.activity = activity;
                 turn.changed = changed;
+                state.note(activity);
             }
         }
     }
@@ -191,6 +226,28 @@ mod tests {
         assert_eq!(turns.snapshot().unwrap().activity, Activity::Thinking);
         drop(second);
         assert_eq!(turns.snapshot(), None);
+    }
+
+    #[test]
+    fn recent_activity_outlasts_its_turn_and_stays_short() {
+        let turns = Turns::default();
+        let turn = turns.begin();
+        let see = turn.observer();
+        see(start("vault_search"));
+        see(start("vault_search"));
+        see(start("vault_read"));
+        drop(turn);
+        let window = TimeDelta::seconds(60);
+        let words = |list: Vec<Recent>| list.iter().map(|r| r.activity).collect::<Vec<_>>();
+        assert_eq!(
+            words(turns.recent(Utc::now(), window)),
+            [Activity::Thinking, Activity::Searching, Activity::Reading]
+        );
+        assert!(turns.recent(Utc::now() + window * 2, window).is_empty());
+        for _ in 0..RECENT_KEPT {
+            turns.begin();
+        }
+        assert_eq!(turns.recent(Utc::now(), window).len(), RECENT_KEPT);
     }
 
     #[test]

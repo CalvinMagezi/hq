@@ -277,6 +277,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
             host_budget: HOST_SWEEP_BUDGET,
             unreachable_after: config.agent_host.unreachable_alert_after(),
             driver_grace: config.agent_host.driver_grace(),
+            stall_after: config.agent_host.stall_after(),
             // What the owner chose in the web app wins over the config file.
             fleet: FleetQuiet::from_config(&config.inbox.fleet).with_owner_choice(
                 hq_db::owner_prefs::get(db, hq_db::owner_prefs::HELPERS_ASK_LEVEL)
@@ -314,6 +315,8 @@ struct Sweep {
     driver_grace: Duration,
     /// The quiet-fleet rules; `FleetQuiet::off()` keeps an item for every prompt and finish.
     fleet: FleetQuiet,
+    /// How long a live session's screen may stand still before it counts as stuck; `None` is off.
+    stall_after: Option<Duration>,
 }
 
 impl Sweep {
@@ -324,6 +327,7 @@ impl Sweep {
             unreachable_after: None,
             driver_grace: Duration::ZERO,
             fleet: FleetQuiet::off(),
+            stall_after: None,
         }
     }
 }
@@ -599,6 +603,7 @@ async fn supervise(
                     head,
                 };
                 sweep_alive(db, &row, seen, &resolve, sweep.driver_grace, &sweep.fleet);
+                stall::check(db, &row, &agent, screen, sweep.stall_after);
                 keep_resume_current(db, &row, &agent, &resolve).await;
                 alive.push((row, *agent));
                 continue;
@@ -631,6 +636,11 @@ async fn supervise(
         tracing::info!(session = %row.id, harness = %row.harness, "session-supervisor: marked exited");
         // A session that is gone has no prompt left to answer.
         clear_blocked_alerts(db, &row.id);
+        stall::forget(&row.id);
+        let _ = hq_db::value_items::retire_waiting_numbered(
+            db,
+            &format!("session-stalled-{}-", row.id),
+        );
         record_event(
             db,
             &row.id,
@@ -760,6 +770,7 @@ async fn supervise(
 
 mod alerts;
 mod hosts;
+mod stall;
 #[cfg(test)]
 #[cfg(unix)]
 mod tests;

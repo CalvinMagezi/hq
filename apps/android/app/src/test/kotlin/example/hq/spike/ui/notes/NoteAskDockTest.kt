@@ -78,6 +78,13 @@ class NoteAskDockTest {
         assertEquals(1, opened)
     }
 
+    @Test fun aQuestionThatNeverLeftThePhoneSaysSoInsteadOfWaiting() {
+        show(NoteAskCard("a.md", "Summarize", AskReply.NotSent))
+        rule.onNodeWithText("HQ could not be reached, so the question was not sent.").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("HQ is answering. This will show here when it is done.").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Open in chat").assertIsDisplayed()
+    }
+
     @Test fun whileHqIsStillAnsweringTheCardSaysSo() {
         show(NoteAskCard("a.md", "Summarize", AskReply.Waiting))
         rule.onNodeWithText("HQ is answering. This will show here when it is done.").assertIsDisplayed()

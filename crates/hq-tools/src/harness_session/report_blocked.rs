@@ -8,7 +8,9 @@ use crate::registry::HqTool;
 use crate::util::arg_str;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
+use hq_db::harness_sessions_registry as registry;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -70,6 +72,49 @@ pub(super) fn block_note(kind: &str, reason: &str) -> Result<String> {
     ))
 }
 
+/// A helper that says it is stuck is heard now, not when its turn ends: the chat that watches it
+/// gets a wake (a driving chat acts on it, a watching chat posts an update), a session that
+/// delegated it gets a message, and a helper nobody answers for reaches the owner's inbox. One
+/// open item per session. Best effort: the task already says it, so a failure here is logged.
+fn tell_whoever_answers(db: &Database, row: &registry::HarnessSessionRow, note: &str) {
+    match db.with_conn(|c| registry::set_wake(c, &row.id, registry::WAKE_REPORTED_BLOCKED)) {
+        Ok(true) => return,
+        Ok(false) => {}
+        Err(e) => tracing::warn!(session = %row.id, error = %e, "report_blocked: wake failed"),
+    }
+    if row.parent_session_id.is_some() {
+        match super::parent_reporter::report_to_parent(db, row, "reported it is blocked", note) {
+            Some(Ok(_)) => return,
+            Some(Err(e)) => {
+                tracing::warn!(session = %row.id, error = %e, "report_blocked: could not tell the parent");
+                return;
+            }
+            // No reporter installed: fall through to the owner's inbox so it is not lost.
+            None => {}
+        }
+    }
+    let who = if row.label.is_empty() {
+        row.id.as_str()
+    } else {
+        row.label.as_str()
+    };
+    let item = ValueItem::new(
+        "session-supervisor",
+        ValueKind::ActionNeeded,
+        format!("Helper '{who}' cannot go on"),
+        format!(
+            "Session {} reported it is blocked. {note}\nOpen the helper to answer it or give it the next step.",
+            row.id
+        ),
+    )
+    .with_dedup_key(format!("session-reported-blocked-{}", row.id))
+    .with_link(format!("/helpers/{}", row.id))
+    .owner_only(true);
+    if let Err(e) = hq_db::value_items::emit(db, &item) {
+        tracing::warn!(session = %row.id, error = %e, "report_blocked: could not file the inbox item");
+    }
+}
+
 pub struct ReportBlockedTool {
     pub(super) db: Arc<Database>,
 }
@@ -114,9 +159,13 @@ impl HqTool for ReportBlockedTool {
         let db = self.db.clone();
         let link = tokio::task::spawn_blocking(move || -> Result<Option<mission::TaskLink>> {
             let row = super::control::get_row(&db, &session)?;
-            db.with_conn(|c| {
+            let link = db.with_conn(|c| {
                 mission::record_with_note(c, &row, Event::ReportedBlocked, Some(&note))
-            })
+            })?;
+            if link.is_some() {
+                tell_whoever_answers(&db, &row, &note);
+            }
+            Ok(link)
         })
         .await??;
         Ok(match link {
@@ -129,7 +178,7 @@ impl HqTool for ReportBlockedTool {
                 "task": link.display_id,
                 "status": link.status,
                 "moved": link.moved,
-                "next": "The owner has been told. Stop here and end your turn with a short summary of what you did and what is missing; HQ resumes you when it is settled.",
+                "next": "HQ has been told, and whoever drives you or answers for you hears it now. Stop here and end your turn with a short summary of what you did and what is missing; HQ resumes you when it is settled.",
             }),
         })
     }
@@ -230,6 +279,58 @@ mod tests {
         assert_eq!(t.status, "blocked");
         let reason = t.blocked_reason.unwrap();
         assert!(reason.contains("access to files or folders"), "{reason}");
+    }
+
+    fn say_blocked(db: &Arc<Database>) -> tokio::task::JoinHandle<Result<Value>> {
+        let tool = ReportBlockedTool { db: db.clone() };
+        tokio::spawn(async move {
+            tool.execute(json!({
+                "kind": "decision",
+                "reason": "which subscription is the dev one",
+                super::super::origin::CALLER_SESSION_ARG: "hs-rb",
+            }))
+            .await
+        })
+    }
+
+    #[tokio::test]
+    async fn a_watching_chat_is_woken_at_once_and_the_owner_is_not_filed_a_second_item() {
+        let (db, _task) = db_with_task_and_session();
+        db.with_conn(|c| registry::set_owner(c, "hs-rb", Some("thread-1")))
+            .unwrap();
+        say_blocked(&db).await.unwrap().unwrap();
+        let wake = db
+            .with_conn(|c| Ok(registry::get(c, "hs-rb")?.unwrap().pm_wake))
+            .unwrap();
+        assert_eq!(wake.as_deref(), Some(registry::WAKE_REPORTED_BLOCKED));
+        let item = hq_db::value_items::find_active_by_dedup(
+            &db,
+            ValueKind::ActionNeeded,
+            "session-reported-blocked-hs-rb",
+        )
+        .unwrap();
+        assert!(item.is_none(), "the chat answers first");
+    }
+
+    #[tokio::test]
+    async fn a_helper_nobody_answers_for_reaches_the_owner_once() {
+        let (db, _task) = db_with_task_and_session();
+        say_blocked(&db).await.unwrap().unwrap();
+        say_blocked(&db).await.unwrap().unwrap();
+        let item = hq_db::value_items::find_active_by_dedup(
+            &db,
+            ValueKind::ActionNeeded,
+            "session-reported-blocked-hs-rb",
+        )
+        .unwrap()
+        .expect("an item for the owner");
+        assert!(item.body.contains("which subscription"), "{}", item.body);
+        let all = hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending)
+            .unwrap()
+            .into_iter()
+            .filter(|i| i.dedup_key.as_deref() == Some("session-reported-blocked-hs-rb"))
+            .count();
+        assert_eq!(all, 1, "asking twice is one item");
     }
 
     #[tokio::test]

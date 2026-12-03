@@ -4,5 +4,16 @@
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
   <string>HQ uses your local network to pair with your phone and your other computers.</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>online.agenthq.desktop</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>hq</string>
+      </array>
+    </dict>
+  </array>
 </dict>
 </plist>

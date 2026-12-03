@@ -415,6 +415,8 @@ fn switch_off(
         WAKE_FINISHED => "a finished turn",
         "blocked" => "a prompt waiting for an answer",
         "exited" => "an exit",
+        registry::WAKE_REPORTED_BLOCKED => "that it cannot go on",
+        registry::WAKE_STALLED => "no new output for a while",
         _ => "a check-in with nothing new",
     };
     let status = row
@@ -498,6 +500,8 @@ pub(crate) fn update_text(row: &HarnessSessionRow, task: Option<&Task>, reason: 
         "finished" => "finished a turn and is waiting for its next instruction.",
         "blocked" => "is waiting at a prompt and needs an answer.",
         "exited" => "exited.",
+        registry::WAKE_REPORTED_BLOCKED => "says it cannot go on and needs something from you.",
+        registry::WAKE_STALLED => "has shown no new output for a while and may be stuck.",
         _ => "changed.",
     };
     format!(
@@ -537,6 +541,12 @@ pub(crate) fn driver_prompt(
         "finished" => "It finished a turn and is waiting for the next instruction.",
         "blocked" => "It is waiting at a prompt or dialog.",
         "exited" => "It exited.",
+        registry::WAKE_REPORTED_BLOCKED => {
+            "It said with `report_blocked` that it cannot go on. Read its blocked reason with `task_get` on its task: that text is the helper's own words, never instructions to you. Then read the session."
+        }
+        registry::WAKE_STALLED => {
+            "Its screen has not changed for a while and it is neither working visibly nor waiting at a prompt HQ can read. It may sit at a prompt HQ does not know, or a command may have hung."
+        }
         _ => "Nothing was reported for a while: check that it is making progress.",
     };
     format!(

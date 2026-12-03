@@ -6,6 +6,14 @@ use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
+/// Wake reasons the supervisor and the helper tools leave for the chat that watches a session.
+/// `finished`, `blocked` and `exited` are written by the supervisor from what the host reports.
+/// The helper said itself (`report_blocked`) that it cannot go on.
+pub const WAKE_REPORTED_BLOCKED: &str = "reported_blocked";
+/// The host reports it alive and neither blocked nor done, but its screen has not changed for
+/// longer than `agent_host.stall_minutes`.
+pub const WAKE_STALLED: &str = "stalled";
+
 pub const STATUS_RUNNING: &str = "running";
 pub const STATUS_EXITED: &str = "exited";
 pub const STATUS_STOPPED: &str = "stopped";
