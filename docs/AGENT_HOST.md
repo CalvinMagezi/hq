@@ -355,8 +355,9 @@ What it cannot do:
   `~/.vault`, in `~/web/dist` or `~/apps/hq-web/dist/client`, all of which any program you
   run could create ahead of the installed UI. The directories
   above them cannot be renamed, so `~/.local/bin` cannot be moved aside for a planted copy;
-  other files in them stay writable. Codex cannot record a folder as trusted in its own
-  `config.toml` from inside the sandbox. A project's own `.git/hooks`, `.git/config`,
+  other files in them stay writable. Codex and Copilot cannot record a folder as trusted in
+  their own config from inside the sandbox, so the host does it before the launch (see the
+  agent table). A project's own `.git/hooks`, `.git/config`,
   `.mcp.json` and `.claude/settings.json` are writable.
 - **Start `open`, `osascript` or `launchctl`** (macOS), or look up the launcher service. An app
   started that way runs outside the sandbox.
@@ -554,10 +555,10 @@ screen.
 | --- | --- | --- |
 | Claude Code | yes | Writes only its config directory; `DISABLE_AUTOUPDATER=1`; project trust recorded by the host. Hooks named in its settings must live in a readable path (add the directory to `agent_host.sandbox.readable`, and any state directory to `writable`), or the prompt hook fails and every prompt is blocked. |
 | Antigravity (`agy`) | yes | Own state in `~/.gemini`; Google sign-in and model hosts allowed; trust dialog answered at launch. |
-| Codex | yes | Starts with `--no-daemon` (its daemon check reads other processes, which the sandbox forbids), also on resume. |
+| Codex | yes | Starts with `--no-daemon` (its daemon check reads other processes, which the sandbox forbids), also on resume. In a worktree HQ made for a helper, the host adds `[projects."<path>"] trust_level = "trusted"` to `~/.codex/config.toml` before the launch, so the "Trust this folder?" dialog does not stop a background run. |
 | Cursor | yes | No `--trust` (headless only); the workspace trust dialog appears on first use in a folder and the first prompt can be lost to it, so send the prompt again. `*.cursor.sh` allowed. |
 | pi | yes, reaches its model | Session directory is `{home}/.pi/hq-sessions/<id>` on the host that runs it. Uses whichever provider you logged into, so add that provider's host to `agent_host.sandbox.allow_domains` (Google's Gemini API is built in). |
-| GitHub Copilot, opencode, kimi, qwen | no | Hosts for the first are built in from its documented domains; the others depend on the model provider you configure, so add it to `agent_host.sandbox.allow_domains`. |
+| GitHub Copilot, opencode, kimi, qwen | no | Hosts for the first are built in from its documented domains; in a helper's worktree the host adds the folder to `trustedFolders` in `~/.copilot/config.json`; the others depend on the model provider you configure, so add it to `agent_host.sandbox.allow_domains`. |
 
 Every Node-based agent (Cursor, pi) needs `NODE_USE_ENV_PROXY=1` to send its requests through the
 egress proxy; the host sets it for all agents.

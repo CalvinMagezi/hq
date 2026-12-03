@@ -79,6 +79,8 @@ mod state;
 #[cfg(unix)]
 mod token;
 #[cfg(unix)]
+mod trust;
+#[cfg(unix)]
 mod workspace;
 #[cfg(unix)]
 mod worktree;
