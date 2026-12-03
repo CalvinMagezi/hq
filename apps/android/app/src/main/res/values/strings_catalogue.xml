@@ -1143,13 +1143,13 @@
     <string name="chat_set_enter_title">Enter sends</string>
     <string name="chat_set_enter_line">Off: Enter adds a new line, and the button sends.</string>
     <string name="chat_set_pane_title">The work pane</string>
-    <string name="chat_set_pane_line">Where HQ shows what it makes.</string>
+    <string name="chat_set_pane_line">Where HQ shows what waits for you, what it did and your tasks.</string>
     <string name="chat_set_pane_auto_title">Open it by itself</string>
-    <string name="chat_set_pane_auto_line">Once per chat, when HQ makes a note. If you close it, it stays closed in that chat.</string>
+    <string name="chat_set_pane_auto_line">Once per chat, when something waits for your OK. If you close it, it stays closed in that chat.</string>
     <string name="chat_set_pane_card_title">Only a card in the chat</string>
-    <string name="chat_set_pane_card_line">You open the pane when you want it.</string>
+    <string name="chat_set_pane_card_line">You open the pane when you want it. A request that waits still shows in the chat.</string>
     <string name="chat_set_pane_never_title">Never</string>
-    <string name="chat_set_pane_never_line">A card opens the result as a page in the Vault.</string>
+    <string name="chat_set_pane_never_line">A note HQ made opens as a page in the Vault, not beside the chat.</string>
     <string name="chat_set_titles_title">Chat titles</string>
     <string name="chat_set_titles_item">Let HQ name chats</string>
     <string name="chat_set_titles_line">HQ writes a short title after a chat\'s first reply. Click a chat\'s title to rename it.</string>
@@ -5332,6 +5332,7 @@
     <string name="chat_ctx_this_reply">This reply</string>
     <string name="chat_star_saved">Saved to the Shelf</string>
     <string name="chat_star_open_shelf">Open the Shelf</string>
+    <string name="chat_star_removed">Taken off the Shelf</string>
     <string name="chat_msg_sheet_title">This message</string>
     <string name="chat_peek">Peek</string>
     <string name="grants_tile_allowed">Allowed for you</string>
@@ -5344,4 +5345,13 @@
     <string name="activity_away_more">and %1$s more</string>
     <string name="activity_away_see_all">See all in Activity</string>
     <string name="activity_switch_label">Updates or Done</string>
+    <string name="inbox_done_allowed">Allowed: %1$s</string>
+    <string name="inbox_done_declined">Declined: %1$s</string>
+    <string name="chat_pane_no_tasks">Nothing in progress. Tasks HQ is working on show here.</string>
+    <string name="chat_pane_tasks_all">All tasks</string>
+    <string name="chat_pane_activity_open">Open in Activity</string>
+    <string name="approval_quote_send">What HQ will send</string>
+    <string name="approval_show_call">Show the exact request</string>
+    <string name="chat_stub_open">Open %1$s in Needs you</string>
+    <string name="chat_ctx_seconds_done">%1$s s</string>
 </resources>

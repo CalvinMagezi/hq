@@ -20,7 +20,7 @@ export interface MadeNote {
   path: string
 }
 
-interface StepLike {
+export interface StepLike {
   toolName: string
   status: 'running' | 'done'
   inputArgs?: Record<string, unknown>

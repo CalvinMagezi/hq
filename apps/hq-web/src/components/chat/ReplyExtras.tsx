@@ -9,7 +9,7 @@ import { Link } from '@tanstack/react-router'
 import { t } from '~/strings'
 import { useAssetUrl } from '~/lib/useAssetUrl'
 import { fileTypeLabel, sizeLabel, type FileKind, type ReplyFile } from '~/lib/replyFiles'
-import { SOURCE_CAP, splitSources, type MadeNote, type ReplySource, type SourceKind } from '~/lib/replySources'
+import type { MadeNote, SourceKind } from '~/lib/replySources'
 import { folderLabel } from '~/lib/workPane'
 
 const KIND_ICON: Record<SourceKind, typeof FileText> = { note: FileText, file: FileIcon, web: Globe }
@@ -19,34 +19,7 @@ export function SourceIcon({ kind }: { kind: SourceKind }) {
   return <Icon className="a-ic xs" aria-hidden="true" />
 }
 
-/** What a reply read, one chip each; past the cap the rest sit behind "+N more". A click shows it in the pane's Context tab, not in a new browser tab. */
-export function SourceChips({ sources, onOpen }: { sources: ReplySource[]; onOpen: (source: ReplySource) => void }) {
-  const [expanded, setExpanded] = useState(false)
-  if (sources.length === 0) return null
-  const { shown, hidden } = splitSources(sources, expanded)
-  return (
-    <div className="a-chips hq-sources" role="group" aria-label={t('chat_sources_label')}>
-      {shown.map((s) => (
-        <button key={s.ref} type="button" className="a-chip" aria-label={t('chat_source_open', { title: s.title })} onClick={() => onOpen(s)}>
-          <SourceIcon kind={s.kind} />
-          {s.title}
-        </button>
-      ))}
-      {hidden > 0 && (
-        <button type="button" className="a-chip" aria-expanded={false} onClick={() => setExpanded(true)}>
-          {t('chat_sources_more', { n: String(hidden) })}
-        </button>
-      )}
-      {expanded && SOURCE_CAP < sources.length && (
-        <button type="button" className="a-chip" aria-expanded={true} onClick={() => setExpanded(false)}>
-          {t('chat_sources_fewer')}
-        </button>
-      )}
-    </div>
-  )
-}
-
-/** Something HQ made in this reply: kind, title, where it was saved, and Open, which shows it in the pane. */
+/** Something HQ made in this reply: kind, title, where it was saved, then Peek (a read-only look over the chat) and Open in Vault. */
 export function MadeCard({ note, onOpen }: { note: MadeNote; onOpen: (note: MadeNote) => void }) {
   const folder = folderLabel(note.path)
   return (
@@ -57,9 +30,12 @@ export function MadeCard({ note, onOpen }: { note: MadeNote; onOpen: (note: Made
         <b>{note.title}</b>
         <span className="a-cap a-muted">{t('chat_made_saved', { folder })}</span>
       </span>
-      <button type="button" className="a-btn secondary compact" onClick={() => onOpen(note)}>
-        {t('chat_made_open')}
+      <button type="button" className="a-chip" onClick={() => onOpen(note)}>
+        {t('chat_peek')}
       </button>
+      <Link to="/notes/$" params={{ _splat: note.path }} className="a-chip">
+        {t('chat_open_in_notes')}
+      </Link>
       </div>
       <SheetPreview path={note.path} />
     </div>

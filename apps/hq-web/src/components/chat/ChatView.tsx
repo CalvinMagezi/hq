@@ -34,17 +34,20 @@ import { ChatApprovals } from './ChatApprovals'
 import { OfferLine } from './OfferLine'
 import { ChatTitle } from './ChatTitle'
 import { WorkPane } from './WorkPane'
+import { WhatHqUsed } from './WhatHqUsed'
+import { ShelfSheet } from './ShelfSheet'
+import { NeedsYouPill } from './NeedsYouPill'
+import { nextStarToast, rememberStarToast } from '~/lib/starToast'
 import { useWorkPane, usePane } from '~/store/workPaneStore'
-import { chatMadeItems, madeNotes, type MadeNote, type ReplySource } from '~/lib/replySources'
+import { type MadeNote } from '~/lib/replySources'
+import { useVaultNoteStore } from '~/store/vaultNoteStore'
 import { countRunningHelpers, resolveChatHelpers } from '~/lib/subagentHelpers'
 import { useThreadHelperRuns } from '~/store/helperRunsStore'
-import { readAutoOpened, shouldAutoOpen, writeAutoOpened } from '~/lib/workPane'
+import { paneShowsRequests, readAutoOpened, shouldAutoOpen, writeAutoOpened } from '~/lib/workPane'
 import { readPaneMode } from '~/lib/paneMode'
 import { useQuery } from '@tanstack/react-query'
 import { fetchSettings } from '~/lib/settingsApi'
 import { appVia } from '~/lib/appVia'
-import { hasViewer, readHqmd } from '~/lib/hqmd'
-import { extractHtmlDocument } from '~/lib/htmlDashboard'
 
 const FOCUS_DELAY_MS = 50
 // A reply alert links here with the chat to open.
@@ -101,16 +104,12 @@ export function ChatView({ active, threadId }: Props) {
   const [docked, setDocked] = useState(false)
   const pane = usePane(activeThreadId)
   const panes = useWorkPane.getState
-  // A sheet, slides or dashboard needs more room than a note: the pane widens for it, from the copy already loaded.
-  const shownNote = useQuery({ queryKey: ['pane-note', pane.note], enabled: false })
   // Which AI answers, read from the same settings the Settings page and its picker show, so the three never disagree.
   const modelName = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data
-  const shownContent = (shownNote.data as { content?: string } | undefined)?.content
-  const wideKind =
-    pane.open &&
-    pane.tab === 'result' &&
-    typeof shownContent === 'string' &&
-    (hasViewer(readHqmd(shownContent)) || extractHtmlDocument(shownContent, pane.note) !== null)
+  // The reply whose "What HQ used" sheet is open.
+  const [usedFor, setUsedFor] = useState<ThreadMessage | null>(null)
+  // The Shelf, opened from the toast that follows a star.
+  const [shelfOpen, setShelfOpen] = useState(false)
   const [followSignal, setFollowSignal] = useState(0)
   const [editing, setEditing] = useState<Editing | null>(null)
   // The message the next send answers (a swipe or Reply), and the off-the-record switch. Both are
@@ -188,17 +187,17 @@ export function ChatView({ active, threadId }: Props) {
     return () => query.removeEventListener('change', update)
   }, [])
 
-  // The pane opens by itself once per chat, when HQ finishes making a note, and only when it has room.
-  const liveMade = madeNotes((liveTurn?.toolSteps ?? []).filter((x) => x.status === 'done')).at(-1)?.path ?? null
+  // The pane opens by itself once per chat, when a request starts waiting for the person, and only when it has room beside the chat.
+  const waitingRequests = useHQStore((s) => s.pendingApprovalsCount)
   useEffect(() => {
     if (!active || !activeThreadId) return
     const opened = readAutoOpened()
     // The Settings choice: only "automatic" opens the pane by itself.
     if (readPaneMode() !== 'auto') return
-    if (!shouldAutoOpen({ made: liveMade, docked, already: opened.includes(activeThreadId) })) return
+    if (!shouldAutoOpen({ waiting: waitingRequests, docked, already: opened.includes(activeThreadId) })) return
     writeAutoOpened([...opened, activeThreadId])
-    if (liveMade) panes().showNote(activeThreadId, liveMade)
-  }, [active, activeThreadId, liveMade, docked, panes])
+    panes().showTab(activeThreadId, 'needs')
+  }, [active, activeThreadId, waitingRequests, docked, panes])
 
   // A note action hands over text; append it so a half-written message survives.
   useEffect(() => {
@@ -342,15 +341,31 @@ export function ChatView({ active, threadId }: Props) {
     focusInput()
   }
 
-  /** Stars or unstars a message: shown at once, put back if HQ refuses. */
+  /** Stars or unstars a message: shown at once, put back if HQ refuses. The first few stars say where the message went. */
   const starMessage = (m: ThreadMessage) => {
     const next = !m.starred
     const store = useThreadStore.getState()
     store.patchMessage(m.threadId, m.messageId, { starred: next || undefined })
-    void threadApi.starMessage(m.threadId, m.messageId, next).catch(() => {
-      store.patchMessage(m.threadId, m.messageId, { starred: m.starred })
-      toastAlert(t('chat_star_failed'))
-    })
+    void threadApi
+      .starMessage(m.threadId, m.messageId, next)
+      .then(() => {
+        if (!next || !nextStarToast()) return
+        rememberStarToast()
+        useToasts.getState().push({
+          text: t('chat_star_saved'),
+          kind: 'status',
+          undo: async () => {
+            store.patchMessage(m.threadId, m.messageId, { starred: undefined })
+            await threadApi.starMessage(m.threadId, m.messageId, false)
+          },
+          restored: t('chat_star_removed'),
+          action: { label: t('chat_star_open_shelf'), run: () => setShelfOpen(true) },
+        })
+      })
+      .catch(() => {
+        store.patchMessage(m.threadId, m.messageId, { starred: m.starred })
+        toastAlert(t('chat_star_failed'))
+      })
   }
 
   /** Keeps a reply as a note. The toast says so, offers to open it, and Undo puts it in the Trash. */
@@ -457,32 +472,16 @@ export function ChatView({ active, threadId }: Props) {
     })
   }
 
+  /** A made note opens in a Peek over the chat; "Never" in Settings opens it as a page in the Vault instead. */
   const openMade = (note: MadeNote) => {
-    // "Never" in Settings: a card opens the note as a page in the Vault.
     if (readPaneMode() === 'never') void navigate({ to: '/notes/$', params: { _splat: note.path } })
-    else if (activeThreadId) panes().showNote(activeThreadId, note.path)
+    else useVaultNoteStore.getState().openNote(note.path)
   }
-  const openSource = (source: ReplySource) => {
-    if (activeThreadId) panes().showSource(activeThreadId, source.ref)
-  }
-  /** Ask HQ about a note the pane shows: its path goes in the box, after anything already typed. */
-  const askAbout = (path: string) => {
-    draft.setText(input.trim() ? `${input}\n\n\`${path}\`` : `\`${path}\``)
-    focusInput()
-  }
-  const taskFromNote = (path: string) => {
-    draft.setText(t('chat_pane_task_draft', { path }))
-    focusInput()
-  }
-  const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
-  const contextSteps = liveTurn?.toolSteps ?? lastAssistant?.toolSteps ?? []
-  const contextCredits = liveTurn?.stepCredits ?? lastAssistant?.stepCredits
   const allAssistantSteps = [
     ...messages.flatMap((m) => (m.role === 'assistant' ? (m.toolSteps ?? []) : [])),
     ...(liveTurn?.toolSteps ?? []),
   ]
   const { runs: helperRuns } = useThreadHelperRuns(activeThreadId, connected)
-  const madeInChat = chatMadeItems(messages, liveTurn?.toolSteps ?? [])
   const chatHelpers = resolveChatHelpers(helperRuns, allAssistantSteps)
   const runningHelpersCount = countRunningHelpers(chatHelpers)
 
@@ -556,6 +555,7 @@ export function ChatView({ active, threadId }: Props) {
             {modelName}
           </Link>
         )}
+        {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
         <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
           <Search className="a-ic sm" aria-hidden="true" />
         </button>
@@ -609,7 +609,7 @@ export function ChatView({ active, threadId }: Props) {
         onMakeTask={makeTaskFrom}
         onPick={(text) => draft.setText(text)}
         onStop={handleStop}
-        onOpenSource={openSource}
+        onOpenUsed={setUsedFor}
         onOpenMade={openMade}
         onReply={(m) => {
           setReplyTo(m)
@@ -701,16 +701,6 @@ export function ChatView({ active, threadId }: Props) {
       pane={pane}
       onTab={(tab) => panes().showTab(activeThreadId, tab)}
       onClose={() => panes().close(activeThreadId)}
-      steps={contextSteps}
-      startedAt={liveTurn?.startedAt}
-      credits={contextCredits}
-      running={!!liveTurn}
-      onSelectSource={(ref) => panes().showSource(activeThreadId, ref)}
-      onSelectNote={(path) => panes().showNote(activeThreadId, path)}
-      onAsk={askAbout}
-      onTask={taskFromNote}
-      madeNotes={madeInChat.notes}
-      madeFiles={madeInChat.files}
       chatHelpers={chatHelpers}
       helpers={
         <SessionsPanel
@@ -734,9 +724,11 @@ export function ChatView({ active, threadId }: Props) {
         sideLabel={t('chat_pane_toggle')}
         showDetail
         sideOpen={pane.open}
-        className={wideKind ? 'hq-chat-panes hq-pane-wide' : 'hq-chat-panes'}
+        className="hq-chat-panes"
       />
       {findOpen && <ChatFind onClose={() => setFindOpen(false)} onOpenChat={openThread} />}
+      {shelfOpen && <ShelfSheet initialTab="saved" onClose={() => setShelfOpen(false)} onOpenChat={(id) => { setShelfOpen(false); openThread(id) }} />}
+      {usedFor && <WhatHqUsed steps={usedFor.toolSteps ?? []} credits={usedFor.stepCredits} onClose={() => setUsedFor(null)} />}
     </>
   )
 }

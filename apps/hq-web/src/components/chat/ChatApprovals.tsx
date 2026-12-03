@@ -18,6 +18,8 @@ import {
   type SandboxGrantProfile,
 } from '~/lib/sandboxGrantsApi'
 import { toastAlert } from '~/lib/toast'
+import { paneShowsRequests } from '~/lib/workPane'
+import { useWorkPane, usePane } from '~/store/workPaneStore'
 import { t, tn } from '~/strings'
 
 type ApprovalAction =
@@ -63,6 +65,10 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   const items = approvalsForThread(list.data ?? [], threadId, sessionIds)
   for (const i of items) if (i.state === 'pending') seenPending.current.add(i.id)
   const pending = items.filter((i) => i.state === 'pending')
+  // One live Allow once per screen: while the pane shows Needs you the thread keeps only stubs, and otherwise only the oldest request is live.
+  const pane = usePane(threadId)
+  const live = paneShowsRequests(pane) ? [] : pending.slice(0, 1)
+  const waitingStubs = pending.filter((i) => !live.includes(i))
   const hasSandboxGrant = pending.some(isSandboxGrantNotification)
   const grants = useQuery({
     queryKey: SANDBOX_GRANTS_QUERY_KEY,
@@ -108,7 +114,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   return (
     <div className="shrink-0 max-h-[45dvh] overflow-y-auto overscroll-contain px-3 sm:px-6 pb-2">
       <div className="max-w-4xl mx-auto space-y-2">
-        {pending.map((item) => (
+        {live.map((item) => (
           <ApprovalEntry
             key={item.id}
             item={item}
@@ -118,6 +124,18 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             error={errors[item.id] ?? null}
             onAnswer={(a, opts) => void answer(item, a, opts)}
           />
+        ))}
+        {waitingStubs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="hq-stub"
+            aria-label={t('chat_stub_open', { title: item.title })}
+            onClick={() => threadId && useWorkPane.getState().showTab(threadId, 'needs')}
+          >
+            <span className="hq-stub-state">{t('chat_stub_waiting')}</span>
+            <span className="hq-stub-title">{item.title}</span>
+          </button>
         ))}
         {pending.length === 0 && waiting && answered === 0 && (
           <section className="a-card" aria-label={t('chat_approval_head')}>

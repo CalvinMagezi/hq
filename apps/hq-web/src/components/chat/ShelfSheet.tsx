@@ -9,6 +9,8 @@ import { fetchShelf, isWebUrl, linkHost, type ShelfItem, type ShelfTab } from '~
 import './chat.css'
 
 interface Props {
+  /** The tab to start on; the Shelf opens on Made by default. */
+  initialTab?: ShelfTab
   onClose: () => void
   /** Opens the chat a thing came from. */
   onOpenChat: (threadId: string) => void
@@ -21,8 +23,8 @@ type State = { kind: 'working' } | { kind: 'failed' } | { kind: 'done'; items: S
  * and links. It is a view over the messages, so it never disagrees with the chats, and each item
  * names the chat it came from. Files open in the viewers the app already has.
  */
-export function ShelfSheet({ onClose, onOpenChat }: Props) {
-  const [tab, setTab] = useState<ShelfTab>('made')
+export function ShelfSheet({ initialTab = 'made', onClose, onOpenChat }: Props) {
+  const [tab, setTab] = useState<ShelfTab>(initialTab)
   const [state, setState] = useState<State>({ kind: 'working' })
 
   useEffect(() => {

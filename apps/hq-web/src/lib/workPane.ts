@@ -1,19 +1,20 @@
-// The work pane beside a chat: which tab shows, what it points at, and when it opens by itself.
-// Decided with the owner: it opens by itself once per chat, when HQ makes something, and stays
-// closed after the person closes it.
+// The pane beside a chat: Needs you, Activity, Tasks and Helpers, one tab showing at a time. It opens by itself
+// once per chat, when a request starts waiting and there is room beside the chat; once the person closes it, it stays
+// closed in that chat. A note HQ made is read in a Peek and what a reply used in its own sheet, so neither lives here.
 
-export type PaneTab = 'result' | 'context' | 'helpers'
+export type PaneTab = 'needs' | 'activity' | 'tasks' | 'helpers'
 
 export interface PaneState {
   open: boolean
   tab: PaneTab
-  /** The note the Result tab shows. */
-  note: string | null
-  /** The source the Context tab has selected, by its path or address. */
-  source: string | null
 }
 
-export const CLOSED_PANE: PaneState = { open: false, tab: 'result', note: null, source: null }
+export const CLOSED_PANE: PaneState = { open: false, tab: 'needs' }
+
+/** The pane is showing the requests: the thread then keeps only a stub for each, so one request never has two Allow buttons. */
+export function paneShowsRequests(pane: PaneState): boolean {
+  return pane.open && pane.tab === 'needs'
+}
 
 const SEEN_KEY = 'hq-pane-auto'
 
@@ -38,17 +39,17 @@ export function writeAutoOpened(ids: string[]): void {
 }
 
 interface AutoOpenInput {
-  /** A note HQ made in this chat that the pane could show, or null. */
-  made: string | null
-  /** The pane has room beside the chat; below that the card in the thread is the door. */
+  /** How many requests wait for the person. */
+  waiting: number
+  /** The pane has room beside the chat; below that it lies over the chat and a stub or card in the thread is the door. */
   docked: boolean
   /** This chat's pane has opened by itself before. */
   already: boolean
 }
 
-/** Whether the pane should open now by itself: once per chat, only with something to show and room for it. */
-export function shouldAutoOpen({ made, docked, already }: AutoOpenInput): boolean {
-  return made !== null && docked && !already
+/** Whether the pane should open now by itself: once per chat, only with a request waiting and room for the pane. */
+export function shouldAutoOpen({ waiting, docked, already }: AutoOpenInput): boolean {
+  return waiting > 0 && docked && !already
 }
 
 /** A Vault note's folder as the card says it: "Vault › Daily" for "Notebooks/Daily/Plan.md". */
