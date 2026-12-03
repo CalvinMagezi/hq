@@ -25,6 +25,8 @@ env:
   BUN_VERSION: "1.3.14"
   GITLEAKS_VERSION: "8.30.1"
   GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+  ACTIONLINT_VERSION: "1.7.12"
+  ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
   # Build deps on ubuntu-latest. openssl-sys is vendored for Linux
   # (crates/hq-cli/Cargo.toml) so libssl-dev is only a fallback for building a
   # single crate with -p; the vendored build itself needs perl and make.
@@ -527,6 +529,41 @@ jobs:
           HQ_BOOTSTRAP_REF: 0000000000000000000000000000000000000000
           HQ_BOOTSTRAP_SHA256: 0000000000000000000000000000000000000000000000000000000000000000
 
+  # Lints the workflow files: actionlint for mistakes (bad expressions, wrong shell, unknown inputs),
+  # zizmor for security (script injection, over-broad permissions, unsafe triggers, unpinned actions).
+  # Both are pinned and run offline: no token, no network beyond the pinned downloads. Reviewed
+  # exceptions live in .github/zizmor.yml. Runs when a workflow or a linter setting changes (and on every push).
+  workflow-lint:
+    name: Workflows (actionlint, zizmor)
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint (pinned, checksum verified)
+        run: |
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+
+      - name: actionlint
+        run: '"$RUNNER_TEMP/actionlint" -config-file .github/actionlint.yaml'
+
+      # The wheel is checked against its hash, so a changed upload on PyPI fails here.
+      - name: Install zizmor (pinned, hash verified)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zizmor-venv"
+          "$RUNNER_TEMP/zizmor-venv/bin/pip" install --quiet --require-hashes -r scripts/ci/zizmor-requirements.txt
+
+      - name: zizmor
+        run: '"$RUNNER_TEMP/zizmor-venv/bin/zizmor" --offline --no-progress --config .github/zizmor.yml .github/workflows'
+
   # The one check to require. It passes when every needed job passed or was skipped by the changes
   # job, and fails when any failed or was cancelled (a skipped job alone never fails it).
   ci-gate:
@@ -545,6 +582,7 @@ jobs:
       - supply-chain
       - secrets
       - personal-data
+      - workflow-lint
       - site
       - deploy-wizard
     runs-on: ubuntu-latest

@@ -53,8 +53,8 @@ while IFS= read -r f; do
     case "$f" in
         # A change to this file can change every job in it.
         .github/workflows/ci.yml) all_true ;;
-        .github/workflows/*) workflows=true ;;
-        # CODEOWNERS, issue and PR templates, actionlint config: no job reads them.
+        .github/workflows/* | .github/actionlint.yaml | .github/zizmor.yml) workflows=true ;;
+        # CODEOWNERS, issue and PR templates: no job reads them.
         .github/*) ;;
 
         # The Rust workspace and everything that feeds a Rust build or test.
