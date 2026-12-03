@@ -188,6 +188,10 @@ pub struct AgentHostConfig {
     #[serde(default)]
     pub teams: TeamsConfig,
 
+    /// Which agent HQ starts when a start names none (`harness` omitted or `auto`).
+    #[serde(default)]
+    pub routing: super::agent_routing::RoutingConfig,
+
     /// Limits on sessions started outside any team, and the spend gate on starting one.
     #[serde(default)]
     pub spawn_limits: SpawnLimitsConfig,
@@ -358,6 +362,10 @@ pub struct TeamsConfig {
     /// credit, so list one only when that is intended.
     #[serde(default)]
     pub harnesses: Vec<String>,
+    /// Tell a session HQ starts for a person or chat (a team's root) that it may lead a team:
+    /// the tools, the limits and how results come back. Default on.
+    #[serde(default = "super::default_true")]
+    pub brief_roots: bool,
 }
 
 /// Upper bound on `max_live_children`, which callers can rely on at compile time.
@@ -395,6 +403,7 @@ impl Default for TeamsConfig {
             max_live_children: default_team_max_children(),
             max_spawns_per_hour: default_team_spawns_per_hour(),
             harnesses: Vec::new(),
+            brief_roots: true,
         }
     }
 }
@@ -887,6 +896,7 @@ impl Default for AgentHostConfig {
             grants: Default::default(),
             idle_reap_hours: default_idle_reap_hours(),
             teams: TeamsConfig::default(),
+            routing: Default::default(),
             spawn_limits: SpawnLimitsConfig::default(),
             unreachable_alert_minutes: default_unreachable_alert_minutes(),
             keep_awake: KeepAwake::Off,

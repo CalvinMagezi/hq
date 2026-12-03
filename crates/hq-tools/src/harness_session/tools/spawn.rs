@@ -213,7 +213,7 @@ impl HqTool for HarnessSessionSpawnTool {
         json!({
             "type": "object",
             "properties": {
-                "harness": { "type": "string", "description": format!("One of: {} (built-in harnesses plus any agent_host.harness_profiles). Coding agents: {}. General-purpose agents: {}.", crate::harness_session::spec::known_harnesses().join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::Coding).join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::GeneralPurpose).join(", ")) },
+                "harness": { "type": "string", "description": format!("Optional. Omit it, or pass \"auto\", and HQ picks the agent: the first one in the owner's routing list for the purpose (agent_host.routing) that is installed, under its quota and not overloaded; the reply's `chosen` says which and why. Name one only when the owner asked for it. One of: {} (built-in harnesses plus any agent_host.harness_profiles). Coding agents: {}. General-purpose agents: {}.", crate::harness_session::spec::known_harnesses().join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::Coding).join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::GeneralPurpose).join(", ")) },
                 "purpose": { "type": "string", "enum": ["code", "monitor", "research", "review", "general"], "description": "What the session is for. Default: code for a coding agent, general for a general-purpose agent. A general-purpose agent refuses code. monitor and review sessions never move their task's status." },
                 "model": { "type": "string", "description": "Model to start the agent on, passed with its CLI's --model flag (for example sonnet or gpt-5.5 for claude-code, cursor or codex). Omit for the agent's own default. Refused, before anything starts, for an agent with no model flag HQ knows. The result's `model` reports what was passed." },
                 "worktree": { "type": "object", "properties": { "branch": { "type": "string" }, "from": { "type": "string" }, "detached": { "type": "string" } }, "description": "Start in a git worktree of its own, under the host's HQ folder, so it never shares a working tree with another agent: {\"branch\": \"<name>\"} for a writer (made from the folder's current commit if it does not exist; refused while another worktree has it checked out), {\"detached\": \"<commit or ref>\"} for a reviewer. {\"branch\": \"<name>\", \"from\": \"<ref>\"} starts a new branch at that ref instead (ignored when the branch exists). A new worktree gets the gitignored files the repository's .worktreeinclude names (such as .env, node_modules), copied as copy-on-write clones, listed in the reply's worktree.copied. Removed at stop or exit when nothing is uncommitted; the branch keeps every commit." },
@@ -231,7 +231,7 @@ impl HqTool for HarnessSessionSpawnTool {
                 "drive": { "type": "boolean", "description": "Web chat only. Omit to follow the default (a session no chat watched starts with Drive on, when its goal and definition of done pass the drive gate); false starts the watch with Drive off, or stops driving a session this chat already drives." },
                 "from_session": { "type": "string", "description": "Set this to your own HQ session id (the HQ_SESSION_ID environment variable) when you run inside a session HQ launched. The new session then joins your team as your worker: it gets a sub-task under your task, runs in your folder and host, reports back to you when it finishes, stops when you stop, and counts against the team's limits. cwd, host and task_id are then ignored." }
             },
-            "required": ["harness"]
+            "required": []
         })
     }
     fn category(&self) -> &str {
@@ -248,7 +248,13 @@ impl HqTool for HarnessSessionSpawnTool {
             }
             return self.delegate_claimed(from, &args).await;
         }
-        let harness = arg_str(&args, "harness");
+        let mut harness = arg_str(&args, "harness");
+        let mut chosen = None;
+        if crate::harness_session::choose::is_auto(&harness) {
+            let pick = self.choose_for(&args)?;
+            harness = pick.harness.clone();
+            chosen = Some(pick);
+        }
         if let Some(guest) = &self.family_guest {
             let canonical = |h: &str| {
                 if h == "antigravity" {
@@ -363,12 +369,13 @@ impl HqTool for HarnessSessionSpawnTool {
             Some(_) => None,
         };
         let mut note = start.note;
-        let plan = crate::harness_session::quota_gate::Plan::new(
+        let plan = crate::harness_session::quota_gate::Plan::with_extra(
             &self.db,
             &cfg,
             host_handle.name(),
             &harness,
             chrono::Utc::now(),
+            chosen.as_ref().map_or(&[][..], |c| &c.then),
         );
         let first_lane = plan.chain[plan.begin].clone();
         let mut started_lane = first_lane.clone();
@@ -454,6 +461,9 @@ impl HqTool for HarnessSessionSpawnTool {
         if let Some(warning) = plan.warning(&started_lane) {
             report["quota_warning"] = warning;
         }
+        if let Some(chosen) = &chosen {
+            report["chosen"] = chosen.to_json();
+        }
         if let Some(note) = note {
             report["cwd_note"] = json!(note);
         }
@@ -476,6 +486,40 @@ impl HqTool for HarnessSessionSpawnTool {
 }
 
 impl HarnessSessionSpawnTool {
+    /// The agent for a start that named none (`agent_host.routing`). A family guest may only
+    /// use the agents it was granted; a reviewer avoids the agents of the sessions it observes.
+    fn choose_for(&self, args: &Value) -> Result<crate::harness_session::choose::Choice> {
+        let cfg = hq_core::config::HqConfig::load()?;
+        let host = arg_str(args, "host");
+        let host = crate::agent_host::host(Some(host.as_str()).filter(|h| !h.is_empty()))?;
+        let purpose = crate::harness_session::Purpose::parse_opt(
+            args.get("purpose").and_then(Value::as_str),
+        )?;
+        let avoid: Vec<String> = arg_str_list(args, "observe")
+            .into_iter()
+            .filter_map(|id| {
+                self.db
+                    .with_conn(move |c| registry::get(c, &id))
+                    .ok()
+                    .flatten()
+            })
+            .map(|row| row.harness)
+            .collect();
+        let granted = self
+            .family_guest
+            .as_ref()
+            .map(|g| g.allowed_harnesses.clone())
+            .filter(|a| !a.is_empty());
+        crate::harness_session::choose::resolve_auto(
+            &self.db,
+            &cfg,
+            &*host,
+            purpose,
+            &avoid,
+            granted.as_deref(),
+        )
+    }
+
     /// A spawn from a caller that says it runs inside session `from`. The claim is
     /// the caller's own word (the marker header or `from_session`), so the caller's
     /// own checks still apply: its origin cap, and its folder fence on the
