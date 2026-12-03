@@ -1,0 +1,1 @@
+**A Done today note in the Vault.** Every completion HQ makes, sub-tasks included, is added to the day's note under `Notebooks/HQ/Done/`, which is searchable and never pushes. Each line carries the task's title (shortened and stripped of markup) and a fixed sentence about how it was checked.

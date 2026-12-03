@@ -136,7 +136,13 @@ impl HqTool for OfficeCreateTool {
          `office_export` next to make the .xlsx, .docx or .pptx file the owner opens. Never \
          write a deliverable anywhere else. To start from a ready-made note instead, give \
          `template` (invoice, stock, savings-group, school-fees, sales-dashboard or board-deck) \
-         and a `title`; money is in UGX and the owner overwrites the sample rows."
+         and a `title`; money is in UGX and the owner overwrites the sample rows. For a \
+         dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
+         export to PDF and PNG. Do not hand-write an HTML page and save it with \
+         `vault_write_note`; only if the owner asks for a custom HTML page, make it one \
+         self-contained document with inline style and markup (the viewer allows no outside \
+         network, so no CDN scripts, fonts or images) as the only fenced html block in the \
+         note."
     }
 
     fn parameters(&self) -> Value {
@@ -499,7 +505,7 @@ mod tests {
             assert!(bytes.starts_with(magic), "{format} bytes");
             let fidelity = out["fidelity"].as_str().unwrap();
             assert!(
-                fidelity.contains("not drawn") && fidelity.contains("comments"),
+                fidelity.contains("harts are drawn") && fidelity.contains("comments"),
                 "{fidelity}"
             );
         }

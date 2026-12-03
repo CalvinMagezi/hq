@@ -63,6 +63,7 @@ pub mod spawned_marker;
 pub mod spill;
 pub mod system_info;
 pub mod task_classifier;
+pub mod task_lifecycle_settings;
 pub mod task_placement;
 pub mod tasks;
 pub mod usage_forecast;

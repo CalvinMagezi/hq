@@ -465,6 +465,7 @@ mod shelf;
 #[cfg(test)]
 mod shelf_tests;
 mod stale;
+mod stale_pass;
 mod sweeps;
 #[cfg(test)]
 mod tests;
@@ -497,6 +498,7 @@ pub use rows::{list_task_events, validate_date};
 pub use shadow::*;
 pub use shelf::*;
 pub use stale::*;
+pub use stale_pass::*;
 pub use sweeps::*;
 pub use time::*;
 pub use verification::*;

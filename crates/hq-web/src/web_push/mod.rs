@@ -571,7 +571,7 @@ mod tests {
         let db = hq_db::Database::open_memory().unwrap();
         let (base, received) = mock_push_service().await;
         subscribe(&db, &format!("{base}/ok/a"));
-        let item = ValueItem::new("task_stale_digest", ValueKind::Fyi, "Stale tasks", "3");
+        let item = ValueItem::new("task_briefing", ValueKind::Fyi, "While you were away", "3");
         hq_db::value_items::emit(&db, &item).unwrap();
         assert_eq!(push(dir.path(), true).dispatch_once(&db).await.unwrap(), 1);
         assert_eq!(received.requests.lock().unwrap().len(), 1);

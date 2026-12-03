@@ -35,6 +35,7 @@ pub struct Markup {
 pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&Path>) -> Markup {
     let mut w = Writer {
         assets: AssetLoader::new(asset_root),
+        charts: Vec::new(),
     };
     let body = w.blocks(&doc.blocks);
     let mut source = preamble(doc, theme, mode);
@@ -44,15 +45,14 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
         literal(&doc.title)
     );
     source.push_str(&body);
-    Markup {
-        source,
-        assets: w
-            .assets
-            .into_assets()
-            .into_iter()
-            .map(|a| (a.name, a.bytes))
-            .collect(),
-    }
+    let mut assets: Vec<(String, Vec<u8>)> = w
+        .assets
+        .into_assets()
+        .into_iter()
+        .map(|a| (a.name, a.bytes))
+        .collect();
+    assets.extend(w.charts);
+    Markup { source, assets }
 }
 
 fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
@@ -113,6 +113,8 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
 
 struct Writer {
     assets: AssetLoader,
+    /// Drawn charts, as SVG files under generated names (`chart0.svg`).
+    charts: Vec<(String, Vec<u8>)>,
 }
 
 impl Writer {
@@ -171,6 +173,20 @@ impl Writer {
             }
             Block::Table(t) => self.table(t),
             Block::Svg(_) => String::new(),
+            Block::Chart(c) => match c.svg() {
+                Some(svg) => {
+                    let name = format!("chart{}.svg", self.charts.len());
+                    let alt = c.title.as_deref().unwrap_or("Chart");
+                    let out = format!(
+                        "#block(width: 100%, breakable: false, above: 0.8em, below: 1.2em)[#image({}, width: 100%, alt: {})]\n\n",
+                        literal(&name),
+                        literal(alt)
+                    );
+                    self.charts.push((name, svg.into_bytes()));
+                    out
+                }
+                None => self.blocks(&c.as_blocks()),
+            },
             Block::Rule => "#line(length: 100%, stroke: 0.5pt + luma(190))\n\n".to_owned(),
         }
     }

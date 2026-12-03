@@ -12,6 +12,7 @@ mod app_lock_gate;
 mod app_lock_reset;
 pub mod auth;
 mod auto_title;
+mod backup_download;
 mod budgets_api;
 mod capabilities_api;
 mod chat_apps;

@@ -132,6 +132,10 @@ pub const LANE_QUOTA_SOURCE: &str = "lane-quota";
 
 /// Source of the daily brief: the next step of each focus lane. Shown on the owner's devices only.
 pub const DAILY_BRIEF_SOURCE: &str = "daily_brief";
+/// Source of the weekly item that says there is no backup, or that the newest is stale. Shown on
+/// the owner's devices only: it says nothing about the content, but there is no reason to send a
+/// word about the state of their backups through a push service.
+pub const BACKUP_DIGEST_SOURCE: &str = "backup_digest";
 /// Source of the weekly finance reminder: how many ledger rows wait and how old the newest
 /// transaction is. Numbers only, and what a person spends is never sent through a push service.
 pub const FINANCE_NUDGE_SOURCE: &str = "finance_nudge";
@@ -145,6 +149,7 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     LANE_QUOTA_SOURCE,
     FLEET_DIGEST_SOURCE,
     ADOPTION_DIGEST_SOURCE,
+    BACKUP_DIGEST_SOURCE,
     COLLECTION_TIP_SOURCE,
     SCHEDULED_OFFER_SOURCE,
 ];

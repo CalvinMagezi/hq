@@ -5,9 +5,11 @@ precedence (`-2^2` is 4, `50%` is 0.5), errors that travel through a calculation
 as `#CIRC!` instead of looping, and a work stack so a chain of thousands of dependent formulas
 cannot overflow. Functions: `SUM PRODUCT AVERAGE MIN MAX COUNT COUNTA IF IFS IFERROR SWITCH AND OR
 NOT ABS INT SQRT ROUND ROUNDUP ROUNDDOWN MOD LEN CONCATENATE CONCAT ISNUMBER ISTEXT ISBLANK ISERROR
-LEFT RIGHT UPPER LOWER TRIM ROW INDEX VLOOKUP PMT EDATE COUNTIF SUMIF SEARCH FIND SUBSTITUTE N XLOOKUP TEXT POWER QUOTIENT CHAR ROWS TEXTJOIN LET`, and since the second batch (see "Second batch of functions" below) `TRUE FALSE IFNA COUNTIFS SUMIFS AVERAGEIF AVERAGEIFS MAXIFS MINIFS MEDIAN LARGE SMALL RANK RANK.EQ MATCH LOOKUP HLOOKUP VALUE REPT PROPER MID EXACT TRUNC SIGN CEILING FLOOR DATE YEAR MONTH DAY WEEKDAY EOMONTH DATEDIF`, plus references between sheets (`=Stock!B2`, `='Price list'!A1:A9`). Anything else is `#NAME?`; it is never guessed.
+LEFT RIGHT UPPER LOWER TRIM ROW INDEX VLOOKUP PMT EDATE COUNTIF SUMIF SEARCH FIND SUBSTITUTE N XLOOKUP TEXT POWER QUOTIENT CHAR ROWS TEXTJOIN LET`, and since the second batch (see "Second batch of functions" below) `TRUE FALSE IFNA COUNTIFS SUMIFS AVERAGEIF AVERAGEIFS MAXIFS MINIFS MEDIAN LARGE SMALL RANK RANK.EQ MATCH LOOKUP HLOOKUP VALUE REPT PROPER MID EXACT TRUNC SIGN CEILING FLOOR DATE YEAR MONTH DAY WEEKDAY EOMONTH DATEDIF`, `CHOOSE SUMPRODUCT REGEXMATCH REGEXEXTRACT REGEXREPLACE` (see "Functions a ledger workbook needs" below), plus references between sheets (`=Stock!B2`, `='Price list'!A1:A9`). `TODAY` and `NOW` work only where the caller gives the engine a clock (a note on screen does). Anything else is `#NAME?`; it is never guessed.
 
 ## How good it is: measured, not assumed
+
+**Read the figures in this file as a log, not as today's number.** Every percentage below was measured on 57 of the owner's own workbooks, which are not in the repository, so nothing in CI reproduces them. The last measurement is the 88.3% under "More functions". The second batch of functions and the whole-column ranges came after it and have **not been measured**: the match rate today is unknown until `hq suite calc-check` is run again on the owner's machine. Do not quote any of these as current.
 
 ```bash
 hq suite calc-check workbook.xlsx
@@ -71,8 +73,6 @@ Re-measured on the same 57 workbooks (86,082 formulas): 62,556 give Excel's save
 
 The same 57 workbooks after this and two more fixes (text dates such as `2023-06-01` read as dates in arithmetic, and a difference within rounding noise of zero is 0 as in Excel): **75,248 of 86,082 formulas match Excel (87.4%), 43 differ (0.05%), 10,791 cannot be calculated yet (12.5%)**. A result within 1e-6 of the saved one, or within 1e-9 of its size, counts as the same number, because chains of money arithmetic differ from Excel by rounding noise.
 
-Left to build, by how often the owner's workbooks use them: `LET`, `TEXT`, `COUNTIF`, `FILTER`, `XLOOKUP`, `SEARCH`, `SUBSTITUTE`, `N`, and some syntax the parser does not read yet.
-
 ## More functions
 
 `COUNTIF` and `SUMIF` (with `>5`, `<=3`, `<>x` and `*`/`?` wildcards), `SEARCH`, `FIND`, `SUBSTITUTE`, `N`, `XLOOKUP` (exact match), `POWER`, `QUOTIENT`, `CHAR`, `ROWS` and `TEXTJOIN` were added from the owner's usage counts. `TEXT` reproduces number formats (`#,##0`, `0.00`, `0.0%`); a date or free-form format is left "cannot calculate" rather than guessed. Measured on the same 57 workbooks: **76,006 of 86,082 formulas match Excel (88.3%), 54 differ (0.06%), 10,022 cannot be calculated yet (11.6%)**. Still missing by count: `LET` (1,595), `FILTER`, `TODAY` and `NOW` (not repeatable, so not planned), `SUMPRODUCT`, `CHOOSE`.
@@ -83,7 +83,7 @@ Left to build, by how often the owner's workbooks use them: `LET`, `TEXT`, `COUN
 
 Press and hold a cell in a note's sheet to edit what is typed in it (a number, text or a formula). hq changes only that cell's line of the table and writes the note back otherwise byte for byte, then sends the sheet recalculated, so a total follows the new quantity. The edit is refused, and nothing is written, if the cell no longer holds what the phone showed (someone else changed it), if the text contains a `|` or a line break, or if the cell is outside the sheet. `POST /api/suite/sheet/cell` takes `{path, index, row, col, expected, text}`.
 
-Not built: adding or deleting rows and columns, column types, and an undo for an edit (the note's own history is the undo).
+This endpoint changes one cell and nothing else. Adding and deleting rows and columns, declaring a column type and adding a sheet go through `office_edit` and `POST /api/suite/edit` (see "Editing more than a cell" below); the web grid calls them. Not built: an undo for an edit (the note's own history is the undo).
 
 ## Charts from a sheet: `plot`
 
@@ -133,8 +133,7 @@ The rule is unchanged: an unsupported thing is `#NAME?` ("cannot calculate"), ne
 |----------|-----|
 | `TODAY`, `NOW`, `RAND`, `RANDBETWEEN` | The answer depends on the clock or chance, so a saved value cannot be repeated. |
 | `OFFSET`, `INDIRECT` | Volatile: what they read depends on a calculation or a text. |
-| `SUMPRODUCT` | Works on whole arrays, and the engine has no array values. |
-| `CHOOSE` | Not built yet. |
+| `SUMPRODUCT` over an expression (`SUMPRODUCT((A:A>5)*B:B)`) | Needs array values, which the engine has not. Plain ranges (`SUMPRODUCT(A2:A9,B2:B9)`) work. |
 | `UNIQUE`, `SORT`, `FILTER` | They return an array that spills over several cells; a cell here holds one value, so there is no safe result to show. |
 | Table references (`Table1[Column]`) | The workbook model has no tables (the loader reads cells, not table definitions), so nothing can resolve the name. They fail to parse and stay "cannot calculate". |
 
@@ -146,9 +145,28 @@ Smaller refusals inside functions that exist:
 - A date given as text other than `2024-03-15` (`15/03/2024`, `March 5`), and `VALUE` of a text with a currency sign, a time, odd thousands commas or another date style: Excel's reading depends on the locale.
 - `TEXT` with a time (`hh:mm`), colours (`[Red]`), currency tags (`[$USD]`), fractions, scientific, a scaling comma (`0,`), fill characters, an unquoted letter, or a small negative that shows as zero (`-0.001` as `0.00`, which Excel shows with a sign).
 
+## Importing a workbook
+
+`hq suite import-workbook file.xlsx` (`hq-suite-adapter::import`) reads an `.xlsx` through the capped formula reader (`hq-convert` `ingest/sheet_formulas.rs`, so macros, external links and oversized files are refused first) and writes one sheet note with a `sheet` block per visible tab. A formula the engine can calculate stays; one it cannot (an unknown function, syntax it cannot read, a shared formula, a formula in the header row) becomes the saved value; a kept formula whose answer differs from the saved one is listed by address. Dates become serial numbers in a `date` column, which the grid shows as ISO dates. See `docs/finance/MIGRATING_FROM_GOOGLE_SHEETS.md`.
+
+## Functions a ledger workbook needs
+
+Added when a personal-finance workbook from Google Sheets was read for what it uses (formula shapes only, no figures).
+
+- **The clock.** `hq-suite-calc` reads no clock. `Sheet::set_clock` / `Workbook::set_clock` take today as days since 1970-01-01 (the fraction is the time of day), and only then do `TODAY()` and `NOW()` calculate. The adapter gives every note on screen the local date. The `.xlsx` writer keeps both as real formulas with no saved value, so Excel and Google Sheets calculate them on open.
+- **`CHOOSE(i, a, b, ...)`.** `i` is cut to a whole number; outside 1 to the number of choices is `#VALUE!`. Only the chosen argument is worked out.
+- **`SUMPRODUCT(r1, r2, ...)`.** Equal-sized plain ranges only, text and blanks count as zero. An argument that is an expression over a range (`(A2:A9>5)*B2:B9`) is "cannot calculate".
+- **`A2:A`.** Google's open-ended range, the same as `A2:A1048576`: it stops at the last row in use. The same refusals as whole-column ranges apply to counting blanks.
+- **`REGEXMATCH`, `REGEXEXTRACT`, `REGEXREPLACE`.** Google's meaning: the pattern may match anywhere, the dialect is RE2's (the `regex` crate, which cannot backtrack, with a 512 character pattern cap and a compiled-size cap), `REGEXEXTRACT` returns the one group or the whole match and `#N/A` when nothing matches, and `REGEXREPLACE` writes groups as `$1`. A pattern that does not compile is `#VALUE!`. A pattern with two or more groups would return several cells in Sheets, so it is "cannot calculate".
+
+Still not built, and the reason a Google workbook does not port as it stands: array results (`ARRAYFORMULA`, `FILTER`, `SORT`, `UNIQUE`, `SORTN`, `VSTACK`, `HSTACK`), `MAP` and `LAMBDA`, `GOOGLEFINANCE`, `SPARKLINE` and array arithmetic inside `SUMPRODUCT`. A cell that uses one is "cannot calculate".
+
 ### Left for the web mirror
 
-`apps/hq-web/src/lib/sheetCalc.ts` is a separate TypeScript calculator for the grid and has only five functions. It does not follow this engine, so a cell it shows can differ from the one hq calculates until it either learns these functions or asks hq for the values.
+`apps/hq-web/src/lib/sheetCalc.ts` is a separate TypeScript calculator and has only five functions (`SUM`, `COUNT`, `MIN`, `MAX`, `AVERAGE`). It does not follow this engine. Where it is used:
+
+- **The sheet grid** asks hq for every cell the browser cannot work out (`useServerValues` in `SheetView.tsx`, over `GET /api/suite/sheet`), so a grid cell follows this engine; the browser's own answer is only what shows first.
+- **Dashboard tiles and plots, `where` and `group`** (`dashQuery.ts`, `DashboardView.tsx`) and **the inline sheets in chat** (`ReplyExtras.tsx`) use the browser calculator alone. A cell it cannot work out counts as empty in a filter or a tile, so a tile can show a smaller total than the exported file of the same note. `docs/techdebt/suite-web-plot-types.md` has the fix and when to remove the note.
 
 ## Charts in the `.xlsx`
 

@@ -136,7 +136,7 @@ export interface NotificationActionOpts {
 
 export function executeNotificationAction(
   id: string,
-  action: 'approve' | 'allow_task' | 'allow_repo' | 'allow_starter' | 'reject' | 'dismiss' | 'done' | 'snooze' | string,
+  action: 'approve' | 'allow_task' | 'allow_repo' | 'allow_login_repo' | 'allow_starter' | 'reject' | 'dismiss' | 'done' | 'snooze' | string,
   opts?: NotificationActionOpts
 ): Promise<{ success: boolean; new_state: string; message: string }> {
   const body = { action, ...(opts?.starter ? { starter: opts.starter } : {}), ...(opts?.minutes ? { minutes: opts.minutes } : {}), ...(opts?.until ? { until: opts.until } : {}) }

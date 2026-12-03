@@ -1,0 +1,71 @@
+name: Suite files open
+
+# Writes one Word file, one Excel workbook with a chart of every kind and one PowerPoint deck with the
+# suite's own writers and opens each in a real LibreOffice (crates/suite/hq-suite-adapter/tests/
+# office_files_open.rs). A file LibreOffice rejects, or opens to nothing, fails the pull request.
+# This proves LibreOffice, not Microsoft's apps (docs/suite/README.md).
+# Only runs when a suite crate, the exporter that writes the Word file or this workflow changes.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "crates/suite/**"
+      - "crates/hq-export/**"
+      - ".github/workflows/suite-files-open.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: suite-files-open-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_TOOLCHAIN: "1.98.1"
+  APT_DEPS: "build-essential pkg-config perl libssl-dev"
+
+jobs:
+  open:
+    name: Suite files open in LibreOffice
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Writer, Calc and Impress are the three importers; poppler-utils reads the PDF text back.
+      - name: Install LibreOffice and system dependencies
+        run: |
+          sudo apt-get update
+          read -ra pkgs <<< "$APT_DEPS"
+          sudo apt-get install -y --no-install-recommends "${pkgs[@]}" \
+            libreoffice-writer libreoffice-calc libreoffice-impress poppler-utils
+          soffice --version
+
+      - name: Install Rust toolchain
+        run: |
+          bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: suite-files-open
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Open the files
+        run: >
+          cargo test -p hq-suite-adapter --test office_files_open --locked -- --ignored
+          --test-threads=1
+        env:
+          HQ_SUITE_RENDER_OUT: ${{ runner.temp }}/suite-files
+
+      # Kept so a failure can be looked at: the written files and what LibreOffice made of them.
+      - name: Keep the files
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: suite-files
+          path: ${{ runner.temp }}/suite-files

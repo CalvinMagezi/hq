@@ -90,6 +90,8 @@ pub enum BackupCommand {
         #[arg(long, value_name = "FILE")]
         key_out: PathBuf,
     },
+    /// Copy the newest backup from a paired hub (the phone) into a folder on this machine
+    Pull(super::backup_pull::PullArgs),
     /// Delete all but the newest backups in a folder
     Prune {
         dir: PathBuf,
@@ -117,11 +119,12 @@ pub fn run(config: &HqConfig, command: BackupCommand) -> Result<()> {
         BackupCommand::Phrase { key_out } => phrase(&key_out),
         BackupCommand::Keygen { path } => keygen(&path),
         BackupCommand::Prune { dir, keep } => prune(&dir, keep),
+        BackupCommand::Pull(_) => bail!("`hq backup pull` is run by the async dispatcher"),
     }
 }
 
 /// The secret the arguments name, else the key file from `backup.key_file`.
-fn secret(args: &SecretArgs, config: &HqConfig) -> Result<Secret> {
+pub(super) fn secret(args: &SecretArgs, config: &HqConfig) -> Result<Secret> {
     let named = usize::from(args.key_file.is_some())
         + usize::from(args.phrase_file.is_some())
         + usize::from(args.passphrase_file.is_some())

@@ -404,7 +404,11 @@ status on its own: staleness is reported, never acted on.
   action and why (review the sub-tasks, close or release a task untouched for 30 days, resume one
   with a checkpoint, otherwise release), `task_list stale=true` filters to them, `task_get` has a
   `stale` flag, `GET /api/tasks/stale` serves the web (a "stale" chip on cards and the drawer), and
-  the daemon's `task-stale-digest` posts one web-only item a day. None of them changes a task.
+  the daemon's `task-stale-digest` posts one agent-audience item a day (it steps aside when the pass below runs). None of those changes a task.
+  The daily `task-stale-pass` (`tasks.stale_pass`: `off`, `report` by default, `apply`) goes further: in `apply` it
+  returns an idle in-progress task to `to_do` unless it has open sub-tasks or a checkpoint, as actor
+  `hq-stale-pass`. It only counts old `to_do` and review work per list, keeping anything assigned, dated, linked,
+  long-horizon, high priority or tagged sensitive; parking a list stays `initiative_shelve`.
 - **Epics are initiatives.** Nesting stays one level. A large piece of work is its own initiative
   with a task per workstream and sub-tasks under those, as this epic is filed. `initiative_progress`
   rolls it up: tasks by status, share complete, summed

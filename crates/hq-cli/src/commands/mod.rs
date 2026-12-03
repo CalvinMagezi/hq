@@ -52,6 +52,7 @@ pub mod host {
     }
 }
 pub mod backup;
+pub mod backup_pull;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod bridge;
 #[cfg(all(unix, feature = "bridge"))]
@@ -88,6 +89,7 @@ pub mod restart;
 pub mod search;
 #[cfg(unix)]
 pub mod self_apply;
+pub mod storage_doctor;
 pub mod web;
 #[cfg(not(unix))]
 pub mod self_apply {

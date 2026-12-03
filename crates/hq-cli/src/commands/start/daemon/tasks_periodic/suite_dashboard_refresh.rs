@@ -120,11 +120,10 @@ async fn snapshot_note(vault: &Path, note_rel: &str, stamp: &str) -> Result<usiz
             .await??;
     let dir = vault.join(hq_tool_api::files::exports_month_dir());
     std::fs::create_dir_all(&dir)?;
-    let stem = Path::new(note_rel)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("dashboard");
-    let stem = format!("{}-{stamp}", hq_tool_api::files::clean_stem(stem));
+    let stem = format!(
+        "{}-{stamp}",
+        hq_tool_api::files::dashboard_snapshot_stem(note_rel)
+    );
     let mut made = 0;
     for (format, ext) in [
         (hq_export::Format::Pdf, "pdf"),

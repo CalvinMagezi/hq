@@ -421,7 +421,7 @@ fn context_before(
 fn on_record(messages: Vec<hq_db::chat::StoredMessage>) -> Vec<ChatMessage> {
     messages
         .into_iter()
-        .filter(|m| !m.marks.off_record)
+        .filter(|m| !m.marks.off_record && !m.is_notice())
         .map(|m| m.message)
         .collect()
 }

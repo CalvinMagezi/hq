@@ -101,6 +101,37 @@ impl HqTool for SystemInfoTool {
     }
 }
 
+/// The disk the vault lives on: its size, what is free and the percent used, from the system
+/// directly, plus `df` for the same path when it can run. Not `/` and not the daemon's working
+/// directory, which on a phone host are the read-only system image and an app folder.
+fn disk_report(vault_path: &std::path::Path) -> Value {
+    let mut report = match hq_core::disk::disk_space(vault_path) {
+        Some(d) => json!({
+            "vault_disk": {
+                "total_bytes": d.total_bytes,
+                "free_bytes": d.free_bytes,
+                "used_pct": d.used_pct,
+            }
+        }),
+        None => json!({ "vault_disk": null }),
+    };
+    // `-P` keeps one line per file system on GNU and BSD; a `df` without it still runs, so try
+    // plain `-h` before giving up.
+    for args in [&["-h", "-P"][..], &["-h"][..]] {
+        let out = std::process::Command::new("df")
+            .args(args)
+            .arg(vault_path)
+            .output();
+        if let Ok(out) = out
+            && out.status.success()
+        {
+            report["df"] = json!(String::from_utf8_lossy(&out.stdout).trim());
+            break;
+        }
+    }
+    report
+}
+
 fn run_check(check: &str, binary: Option<&str>, vault_path: &std::path::Path) -> Result<Value> {
     match check {
         "binary" => {
@@ -151,12 +182,7 @@ fn run_check(check: &str, binary: Option<&str>, vault_path: &std::path::Path) ->
             }))
         }
 
-        "disk" => {
-            let out = std::process::Command::new("df")
-                .args(["-h", "-P", "."])
-                .output()?;
-            Ok(json!({ "df": String::from_utf8_lossy(&out.stdout).trim() }))
-        }
+        "disk" => Ok(disk_report(vault_path)),
 
         // Never dump the environment wholesale — API keys and tokens live there.
         "env" => {
@@ -218,6 +244,20 @@ mod tests {
             .unwrap();
         assert_eq!(missing["installed"], json!(false));
         assert!(missing["note"].as_str().unwrap().contains("Do not claim"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn disk_check_measures_the_vault_disk_not_the_working_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = SystemInfoTool {
+            vault_path: dir.path().to_path_buf(),
+        };
+        let out = t.execute(json!({"check": "disk"})).await.unwrap();
+        let disk = &out["vault_disk"];
+        assert!(disk["total_bytes"].as_u64().unwrap() > 0, "{out}");
+        assert!(disk["used_pct"].as_u64().unwrap() <= 100, "{out}");
+        assert!(disk["free_bytes"].is_u64(), "{out}");
     }
 
     #[tokio::test]

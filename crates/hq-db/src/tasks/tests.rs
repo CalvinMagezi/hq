@@ -45,7 +45,7 @@ pub(super) fn setup() -> (Database, String) {
     (db, initiative_id)
 }
 
-fn new_task<'a>(title: &'a str, tags: &'a [String]) -> NewTask<'a> {
+pub(super) fn new_task<'a>(title: &'a str, tags: &'a [String]) -> NewTask<'a> {
     NewTask {
         title,
         tags,

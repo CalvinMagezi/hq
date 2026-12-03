@@ -138,9 +138,28 @@ pub fn clean_stem(raw: &str) -> String {
     if stem.is_empty() { "file".into() } else { stem }
 }
 
+/// The name a dashboard's scheduled snapshots start with: `Exports/<yyyy-mm>/<this>-<stamp>.pdf`.
+/// The snapshot task and the prune command both ask here, so they cannot disagree.
+pub fn dashboard_snapshot_stem(note_rel: &str) -> String {
+    let stem = Path::new(note_rel)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("dashboard");
+    clean_stem(stem)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dashboards_snapshot_stem_is_its_cleaned_file_name() {
+        assert_eq!(
+            dashboard_snapshot_stem("Notebooks/Sales: Q3.md"),
+            "Sales- Q3"
+        );
+        assert_eq!(dashboard_snapshot_stem(""), "dashboard");
+    }
 
     #[test]
     fn stems_are_clean_and_names_are_unique() {

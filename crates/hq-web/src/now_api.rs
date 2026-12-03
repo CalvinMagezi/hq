@@ -13,7 +13,9 @@ use chrono::{DateTime, Duration, Utc};
 use hq_agent::fold::open_matters;
 use hq_db::Database;
 use hq_db::now_suggestions::{self, NowAnswer};
-use hq_tools::capabilities::now::{self, Due, KINDS, Matter, Signals, Suggestion, Waiting};
+use hq_tools::capabilities::now::{
+    self, BackupGap, Due, KINDS, Matter, Signals, Suggestion, Waiting,
+};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -38,7 +40,7 @@ fn matters_of(db: &Database) -> Vec<Matter> {
         .collect()
 }
 
-fn signals(db: &Database, at: DateTime<Utc>) -> anyhow::Result<Signals> {
+fn signals(db: &Database, at: DateTime<Utc>, backup: Option<BackupGap>) -> anyhow::Result<Signals> {
     let (hour, today) = hq_db::owner_prefs::wall_clock(db, at);
     let (due, waiting) = db.with_conn(|c| {
         Ok((
@@ -70,13 +72,14 @@ fn signals(db: &Database, at: DateTime<Utc>) -> anyhow::Result<Signals> {
             })
             .collect(),
         matters: matters_of(db),
+        backup,
     })
 }
 
 /// The suggestions for `at`, with each one noted as shown today. A failure to read means none.
-fn suggestions_now(db: &Database, at: DateTime<Utc>) -> Vec<Suggestion> {
+fn suggestions_now(db: &Database, at: DateTime<Utc>, backup: Option<BackupGap>) -> Vec<Suggestion> {
     let run = || -> anyhow::Result<Vec<Suggestion>> {
-        let s = signals(db, at)?;
+        let s = signals(db, at, backup)?;
         let now = at.timestamp();
         let (blocked, muted) = db.with_conn(|c| {
             Ok((
@@ -99,13 +102,27 @@ fn suggestions_now(db: &Database, at: DateTime<Utc>) -> Vec<Suggestion> {
         .unwrap_or_default()
 }
 
+/// The gap in the backups, or none when a recent one exists. Reads the backup folder only.
+fn backup_gap(config: Option<&hq_core::config::HqConfig>) -> Option<BackupGap> {
+    let b = &config?.backup;
+    let health =
+        hq_backup::health::assess(b.enabled, b.dir.as_deref(), std::time::SystemTime::now());
+    Some(BackupGap {
+        label: health.short()?,
+        said: health.problem()?,
+    })
+}
+
 pub(crate) async fn now_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let db = state.db.clone();
-    let picked = tokio::task::spawn_blocking(move || suggestions_now(&db, Utc::now()))
-        .await
-        .map_err(ApiError::internal)?;
+    let config = state.hq_config.clone();
+    let picked = tokio::task::spawn_blocking(move || {
+        suggestions_now(&db, Utc::now(), backup_gap(config.as_deref()))
+    })
+    .await
+    .map_err(ApiError::internal)?;
     Ok(Json(json!({ "suggestions": picked })))
 }
 
@@ -208,21 +225,71 @@ mod tests {
         );
     }
 
+    fn backup_config(enabled: bool, dir: Option<&std::path::Path>) -> hq_core::config::HqConfig {
+        let mut config = hq_core::config::HqConfig::default();
+        config.backup.enabled = enabled;
+        config.backup.dir = dir.map(std::path::Path::to_path_buf);
+        config
+    }
+
+    #[test]
+    fn no_backup_set_up_shows_in_the_strip_once_noted_and_a_fresh_one_does_not() {
+        let (_dir, state) = state();
+        let none = backup_gap(Some(&backup_config(false, None)));
+        let picked = suggestions_now(&state.db, morning(), none.clone());
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].kind, now::KIND_BACKUP);
+        assert_eq!(picked[0].label, "No backup is set up");
+        assert!(picked[0].why.starts_with("No backup is set up."));
+        // A dismissal keeps it away for the rest of that week.
+        state
+            .db
+            .with_conn(|c| {
+                now_suggestions::answer(
+                    c,
+                    &picked[0].key,
+                    picked[0].kind,
+                    "2026-12-03",
+                    NowAnswer::Dismissed,
+                    morning().timestamp(),
+                )
+            })
+            .unwrap();
+        assert!(suggestions_now(&state.db, morning(), none).is_empty());
+
+        let backups = tempfile::tempdir().unwrap();
+        std::fs::write(
+            backups.path().join("hq-backup-20261203T060000Z.hqbak"),
+            b"x",
+        )
+        .unwrap();
+        assert!(backup_gap(Some(&backup_config(true, Some(backups.path())))).is_none());
+        // Without a config there is nothing to judge.
+        assert!(backup_gap(None).is_none());
+    }
+
+    #[test]
+    fn an_empty_backup_folder_with_backups_on_says_none_has_been_written() {
+        let backups = tempfile::tempdir().unwrap();
+        let gap = backup_gap(Some(&backup_config(true, Some(backups.path())))).unwrap();
+        assert_eq!(gap.label, "No backup written yet");
+    }
+
     #[test]
     fn an_idle_instance_with_nothing_pending_says_nothing() {
         let (_dir, state) = state();
-        assert!(suggestions_now(&state.db, morning()).is_empty());
+        assert!(suggestions_now(&state.db, morning(), None).is_empty());
     }
 
     #[test]
     fn a_due_task_is_suggested_once_noted_and_then_stays_away_after_a_dismissal() {
         let (_dir, state) = state();
         add_task(&state.db, "t1", "Pay rent", "2026-12-03");
-        let first = suggestions_now(&state.db, morning());
+        let first = suggestions_now(&state.db, morning(), None);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].label, "Due today: Pay rent");
         // Asking again the same day shows it again and records nothing more.
-        assert_eq!(suggestions_now(&state.db, morning()).len(), 1);
+        assert_eq!(suggestions_now(&state.db, morning(), None).len(), 1);
         let rows: i64 = state
             .db
             .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM offer_log", [], |r| r.get(0))?))
@@ -241,14 +308,14 @@ mod tests {
                 )
             })
             .unwrap();
-        assert!(suggestions_now(&state.db, morning()).is_empty());
+        assert!(suggestions_now(&state.db, morning(), None).is_empty());
     }
 
     #[test]
     fn a_hidden_kind_is_not_suggested_and_a_suggestion_does_not_use_up_offer_pacing() {
         let (_dir, state) = state();
         add_task(&state.db, "t1", "Pay rent", "2026-12-03");
-        suggestions_now(&state.db, morning());
+        suggestions_now(&state.db, morning(), None);
         let shown = state
             .db
             .with_conn(|c| hq_db::offers::shown_since(c, 0))
@@ -259,7 +326,7 @@ mod tests {
             .db
             .with_conn(|c| hq_db::offers::set_never(c, now::KIND_DUE, now))
             .unwrap();
-        assert!(suggestions_now(&state.db, morning()).is_empty());
+        assert!(suggestions_now(&state.db, morning(), None).is_empty());
     }
 
     #[tokio::test]

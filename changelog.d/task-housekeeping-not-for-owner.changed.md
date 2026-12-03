@@ -1,0 +1,1 @@
+**Task housekeeping no longer lands in your inbox.** The daily stale digest, the auto-archive notice and the new stale-pass report are filed as agent traffic: HQ and its helpers can read them, but they are not listed, counted or pushed to you. Decisions, credentials, production or destructive asks and due reminders still reach you.

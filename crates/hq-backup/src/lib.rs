@@ -10,6 +10,7 @@ mod archive;
 mod crypto;
 mod error;
 mod fsutil;
+pub mod health;
 mod key;
 pub mod object;
 mod phrase;
