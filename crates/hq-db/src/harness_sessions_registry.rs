@@ -438,6 +438,9 @@ pub const EVENT_ATTACHED: &str = "attached";
 pub const EVENT_SENT: &str = "sent";
 /// The driver sent the session an instruction (the text is never stored).
 pub const EVENT_NUDGE: &str = "nudge";
+/// The fingerprint (never the text) of the last instruction the driver typed, kept so the next
+/// one can be refused when it repeats it with nothing new in between.
+pub const EVENT_INSTRUCTION: &str = "instruction";
 /// The supervisor dismissed a known harmless prompt (detail names it).
 pub const EVENT_PROMPT_DISMISSED: &str = "prompt_dismissed";
 /// The dismissal cap was reached; the supervisor stopped dismissing and notified.
@@ -541,6 +544,19 @@ pub fn record_event(
         params![id, kind, actor, detail],
     )?;
     Ok(())
+}
+
+/// The detail of the newest event of `kind` for a session.
+pub fn last_event_detail(conn: &Connection, id: &str, kind: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT detail FROM harness_session_events
+             WHERE session_id = ?1 AND kind = ?2 ORDER BY id DESC LIMIT 1",
+            params![id, kind],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 /// The newest audit records of a session, oldest first.

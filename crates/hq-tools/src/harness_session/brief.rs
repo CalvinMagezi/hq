@@ -66,6 +66,64 @@ pub(super) fn refuse_repeated_brief(
     Ok(())
 }
 
+/// A short fingerprint of an instruction's words, ignoring case and punctuation. It is stored
+/// instead of the text, which the audit trail never keeps.
+fn fingerprint(text: &str) -> String {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    // FNV-1a over the normalised words: stable across runs, which `DefaultHasher` does not promise.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in words.join(" ").bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Refuses a driver instruction that is the one it already sent this session, when the turn
+/// that followed showed nothing new. Typing "continue" again at an agent that made no progress
+/// is how a driver and a stuck agent loop until the budget runs out, so the driver is told to
+/// say what it needs from the owner instead.
+pub(super) fn refuse_repeated_instruction(
+    db: &Arc<Database>,
+    session_id: &str,
+    text: &str,
+) -> Result<()> {
+    let row = get_row(db, session_id)?;
+    if row.no_progress_streak < 1 {
+        return Ok(());
+    }
+    let last =
+        db.with_conn(|c| registry::last_event_detail(c, session_id, registry::EVENT_INSTRUCTION))?;
+    if last.as_deref() == Some(fingerprint(text).as_str()) {
+        bail!(
+            "this is the instruction you already sent session {session_id}, and its last turn showed nothing new. \
+             Sending it again will not change that. Read the session, send something different that fits what it is \
+             stuck on, or answer with `Needs you:` and the one question for the owner."
+        );
+    }
+    Ok(())
+}
+
+/// Remember a driver instruction that was sent, as a fingerprint.
+pub(super) fn note_instruction(db: &Arc<Database>, session_id: &str, text: &str) {
+    let fp = fingerprint(text);
+    if let Err(e) = db.with_conn(|c| {
+        registry::record_event(
+            c,
+            session_id,
+            registry::EVENT_INSTRUCTION,
+            registry::ACTOR_HQ,
+            Some(&fp),
+        )
+    }) {
+        tracing::warn!(session = session_id, error = %e, "could not remember the driver's instruction");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -94,6 +152,63 @@ mod tests {
              the test for the past case still fails, fix that next.",
             BRIEF
         ));
+    }
+
+    #[test]
+    fn a_fingerprint_ignores_case_and_punctuation_and_nothing_else() {
+        assert_eq!(
+            fingerprint("Continue, please!"),
+            fingerprint("continue please")
+        );
+        assert_ne!(fingerprint("continue please"), fingerprint("continue now"));
+    }
+
+    fn session(streak: i64) -> Arc<Database> {
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-r",
+                    harness: "claude-code",
+                    label: "",
+                    cwd: "/t",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "native",
+                        agent_name: "hs-r",
+                        workspace_id: "w",
+                        pane_id: "p",
+                    },
+                    purpose: None,
+                },
+            )?;
+            registry::set_progress(c, "hs-r", streak, None)
+        })
+        .unwrap();
+        db
+    }
+
+    #[test]
+    fn the_same_instruction_twice_with_nothing_new_in_between_is_refused() {
+        let db = session(1);
+        refuse_repeated_instruction(&db, "hs-r", "Continue with the tests").unwrap();
+        note_instruction(&db, "hs-r", "Continue with the tests");
+        let err = refuse_repeated_instruction(&db, "hs-r", "continue with the tests!")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("already sent") && err.contains("Needs you:"),
+            "{err}"
+        );
+        refuse_repeated_instruction(&db, "hs-r", "Fix the failing login test next").unwrap();
+    }
+
+    #[test]
+    fn the_same_instruction_is_fine_when_the_last_turn_made_progress() {
+        let db = session(0);
+        note_instruction(&db, "hs-r", "Run the tests again");
+        refuse_repeated_instruction(&db, "hs-r", "Run the tests again").unwrap();
     }
 
     #[test]
