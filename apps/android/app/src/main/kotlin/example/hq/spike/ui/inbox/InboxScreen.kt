@@ -381,6 +381,15 @@ private fun SandboxGrantActionsColumn(
         ) { actions.onSandboxGrantAnswer(card, SandboxGrantAnswer.AllowTask) }
     }
 
+    if (loginFolder && !grant?.repo.isNullOrBlank()) {
+        example.hq.spike.ui.helpers.OutlineButton(
+            label = stringResource(R.string.grants_allow_login_repo),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = enabled,
+            maxLines = Int.MAX_VALUE,
+        ) { actions.onSandboxGrantAnswer(card, SandboxGrantAnswer.AllowLoginRepo) }
+    }
+
     if (!loginFolder && !grant?.repo.isNullOrBlank()) {
         example.hq.spike.ui.helpers.OutlineButton(
             label = stringResource(R.string.grants_allow_repo),

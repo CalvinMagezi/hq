@@ -167,6 +167,10 @@ class SandboxGrantWordsTest {
         val repoRule = grant("r-1", "repo:/work/app", null, "fs_write", "~/.gradle", "active", scope = "repo")
         assertEquals(Triple(R.string.grants_rule_repo_fs_write, "/work/app", "~/.gradle"), SandboxGrantWords.standingRuleFormat(repoRule))
 
+        val loginRule = grant("r-3", "repo:/work/app", null, "login", "~/.azure", "active", scope = "repo")
+        assertEquals(Triple(R.string.grants_rule_repo_login, "/work/app", "~/.azure"), SandboxGrantWords.standingRuleFormat(loginRule))
+        assertEquals("allow_login_repo", SandboxGrantAnswer.AllowLoginRepo.action)
+
         val taskRule = grant("r-2", "task:FR-42", "FR-42", "egress", "example.org:443", "active", scope = "task")
         assertEquals(Triple(R.string.grants_rule_task_egress, "FR-42", "example.org:443"), SandboxGrantWords.standingRuleFormat(taskRule))
 

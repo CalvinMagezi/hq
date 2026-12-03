@@ -15,6 +15,7 @@ export type SandboxGrantAnswer =
   | { action: 'approve' }
   | { action: 'allow_task' }
   | { action: 'allow_repo' }
+  | { action: 'allow_login_repo' }
   | { action: 'allow_starter'; starter: SandboxStarterName }
   | { action: 'dismiss' }
 
@@ -35,7 +36,8 @@ function isLoginFolder(resource: string): boolean {
 /** Ordered owner choices for a sandbox access request: most common safe choice first, with starter contents shown beneath the starter option. */
 export function SandboxGrantActions({ grant, starters, busy, onAnswer }: SandboxGrantActionsProps) {
   // A saved login (~/.azure and the like) is revealed to one session at a time: HQ refuses to
-  // apply it to a task, a repository or a starter, so those choices are not offered.
+  // apply it to a task, a repository or a starter, so those choices are not offered. The one wider
+  // choice is to remember that exact login for this repository for 8 hours.
   const loginFolder = grant.capability === 'fs_read' && isLoginFolder(grant.resource ?? '')
   const starterName = !loginFolder && grant.suggestedStarter && grant.repo ? grant.suggestedStarter : null
   const starterProfile = starterName ? starters?.find((s) => s.name === starterName) ?? null : null
@@ -60,6 +62,16 @@ export function SandboxGrantActions({ grant, starters, busy, onAnswer }: Sandbox
           onClick={() => onAnswer({ action: 'allow_task' })}
         >
           {t('grants_allow_task')}
+        </button>
+      )}
+      {loginFolder && grant.repo && (
+        <button
+          type="button"
+          className="a-btn secondary self-start"
+          disabled={busy}
+          onClick={() => onAnswer({ action: 'allow_login_repo' })}
+        >
+          {t('grants_allow_login_repo')}
         </button>
       )}
       {!loginFolder && grant.repo && (

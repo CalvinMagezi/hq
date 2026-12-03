@@ -27,6 +27,7 @@ type ApprovalAction =
   | 'approve'
   | 'allow_task'
   | 'allow_repo'
+  | 'allow_login_repo'
   | 'allow_starter'
   | 'approve_site'
   | 'approve_folder'

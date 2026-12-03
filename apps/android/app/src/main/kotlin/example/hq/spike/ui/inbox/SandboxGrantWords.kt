@@ -24,6 +24,7 @@ sealed class SandboxGrantAnswer(val action: String, val starter: String? = null)
     data object AllowOnce : SandboxGrantAnswer("approve")
     data object AllowTask : SandboxGrantAnswer("allow_task")
     data object AllowRepo : SandboxGrantAnswer("allow_repo")
+    data object AllowLoginRepo : SandboxGrantAnswer("allow_login_repo")
     data class AllowStarter(val name: String) : SandboxGrantAnswer("allow_starter", name)
     data object Decline : SandboxGrantAnswer("dismiss")
 
@@ -153,6 +154,7 @@ object SandboxGrantWords {
                 "fs_read" -> R.string.grants_rule_repo_fs_read
                 "loopback" -> R.string.grants_rule_repo_loopback
                 "egress" -> R.string.grants_rule_repo_egress
+                "login" -> R.string.grants_rule_repo_login
                 else -> R.string.grants_rule_repo_other
             }
             return Triple(res, repo, rule.resource)

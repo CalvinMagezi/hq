@@ -1131,6 +1131,14 @@ day, and the session restarts to pick it up. Anything the login can do, the help
 the service's hosts still need their own `egress` requests (each asked and approved on its own). A login
 reaches no other session, task or repository.
 
+One wider answer exists, and only for a login card: `allow_login_repo` ("Remember this login for this
+repository for 8 hours"). It stores one repository-scope row (capability `login`, exactly that folder) that
+ends after eight hours. While it lasts, a helper in that repository that asks for that same folder is
+revealed it without a card, still read-only, still for that one session, still with the 24 hour grant capped
+at the row's end. It is not a task or starter answer, it never makes the folder readable as ordinary
+access, it appears in the Access view where one tap revokes it (and the grants it approved), and a task rule
+or another repository's rule never counts. Starter answers (`allow_starter`) now last 30 days.
+
 `az` cannot run from a read-only folder (it writes `az.json` and its token cache on every start and
 crashes with a permission error), so for `~/.azure` under the strict profile the host does not mount the
 real folder. It copies it (without `logs`, `commands` and `telemetry`, at most 64 MB, no links) into
