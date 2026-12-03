@@ -134,6 +134,24 @@ files named exactly like backups, never the one it just wrote, and never lists a
 than a day ahead (a clock that was wrong, or a file put there by someone else). An unfinished
 `.partial` file left by a run that died is removed after a day.
 
+### Being told when there is no backup
+
+HQ says so when the vault has no backup or the newest one is more than two days old, in three
+places, all from the backup folder and the last recorded run alone (no model, no network, nothing
+is changed):
+
+- `hq doctor` has a Backup section: `warn` for a gap, `ok` with the newest backup's age otherwise.
+  A gap is a warning, not a failure.
+- A weekly inbox item ("No backup is set up", "Last backup 5 days ago"), shown on your own devices
+  only and never pushed. Off with `daemon.backup_digest: false`. It stays quiet while a recent
+  backup exists.
+- One pill a week in the "what needs you now" strip above the chat, after due tasks and things
+  waiting on you. Dismiss it and it stays away for that week.
+
+"No backup" means `backup.dir` is not set, or it is set, `backup.enabled` is off and the folder
+holds no backup. A folder with a recent backup made by hand counts as fine. Switching backups on
+still needs a key file and a place for the files, which stay your choice; HQ will not do it for you.
+
 A backup that stays on the machine it protects is not much of a backup. Copy `dir` somewhere else:
 another computer, a cloud drive, a USB stick. The files are encrypted, so where they go is your
 choice. HQ does not upload them.

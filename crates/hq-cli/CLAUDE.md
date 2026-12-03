@@ -21,6 +21,10 @@ Notes for working under `crates/hq-cli/`, moved out of the root `CLAUDE.md` so a
   that checks overall disk usage, the bun install cache, and `node_modules` and
   `target` bloat under configurable roots, putting a report in the owner's inbox on
   breach. Config: `disk_watchdog:` in `~/.hq/config.yaml`.
+- **Backup gap**: `hq_backup::health::assess` decides (none set up, none yet, stale after 2 days) and
+  three readers show it: the Backup section of `hq doctor` (`commands/doctor.rs`), the weekly daemon
+  task `backup-digest` (`tasks_periodic/backup_digest.rs`, device-only source, `daemon.backup_digest`)
+  and the `now_backup` suggestion in `hq-web/src/now_api.rs`. Read only; enabling stays the owner's.
 - **Tool failure digest**: `crates/hq-cli/src/commands/start/daemon/tasks_periodic/tool_failure_digest.rs`
   is a weekly daemon task that groups the week's failed tool calls (`tool_usage`) by a
   normalized error signature (`hq_db::tool_failures`), compares them with the week before
