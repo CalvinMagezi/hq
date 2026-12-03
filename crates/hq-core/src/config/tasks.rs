@@ -231,6 +231,20 @@ impl VerificationConfig {
     }
 }
 
+/// What the daily stale pass does (`tasks.stale_pass`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StalePassMode {
+    /// The pass does not run.
+    Off,
+    /// It reads and reports what it would do, and changes nothing. The default.
+    #[default]
+    Report,
+    /// It puts idle in-progress tasks nobody holds back to `to_do`. Backlog parking stays a
+    /// report: age alone does not say a task is unwanted.
+    Apply,
+}
+
 /// Task system settings (`tasks:` in the config).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TasksConfig {
@@ -245,7 +259,7 @@ pub struct TasksConfig {
     pub lease_ttl_secs: u64,
 
     /// Hours without a write, comment or heartbeat after which an in-progress task nobody
-    /// holds is reported as stale. Reporting only: nothing is ever changed for staleness.
+    /// holds is reported as stale. Only `stale_pass: apply` changes such a task.
     #[serde(default = "default_stale_after_hours")]
     pub stale_after_hours: u64,
 
@@ -264,6 +278,11 @@ pub struct TasksConfig {
     /// web lists: agents, the queue and the graph still see it, and it can be undone.
     #[serde(default)]
     pub auto_archive_after_days: Option<u32>,
+
+    /// The daily pass over work nobody is doing: `off`, `report` (the default) or `apply`.
+    /// It never deletes or completes anything.
+    #[serde(default)]
+    pub stale_pass: StalePassMode,
 }
 
 impl TasksConfig {
@@ -307,6 +326,7 @@ impl Default for TasksConfig {
             route_tags: default_route_tags(),
             verification: VerificationConfig::default(),
             auto_archive_after_days: None,
+            stale_pass: StalePassMode::default(),
         }
     }
 }

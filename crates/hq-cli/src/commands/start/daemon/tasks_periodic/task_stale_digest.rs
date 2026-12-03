@@ -41,6 +41,10 @@ pub fn digest_item(stale: &[StaleTask], day: &str) -> Option<ValueItem> {
 /// Daily digest of in-progress tasks nobody holds or has touched. Reports only; it
 /// never changes a task.
 pub async fn run_task_stale_digest(db: &Database, config: &HqConfig) -> Result<()> {
+    // The daily stale pass reports the same tasks, with what it did about them.
+    if config.tasks.stale_pass != hq_core::config::StalePassMode::Off {
+        return Ok(());
+    }
     let hours = i64::try_from(config.tasks.stale_hours()).unwrap_or(i64::MAX);
     let ttl = i64::try_from(config.tasks.lease_ttl()).unwrap_or(i64::MAX);
     let stale = db.with_conn(|c| stale_tasks(c, hours, ttl, MAX_SCANNED))?;
