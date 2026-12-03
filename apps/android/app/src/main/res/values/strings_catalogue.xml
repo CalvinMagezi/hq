@@ -5320,4 +5320,28 @@
     <string name="settings_reminder_text_title">Show reminder text on the lock screen</string>
     <string name="settings_reminder_text_note">Off: a notification says only that a reminder is due. On: it shows what you asked to be reminded of.</string>
     <string name="reminders_home_status">Set a time and HQ rings your phone</string>
+    <string name="clock_aria">Time in %1$s</string>
+    <plurals name="chat_needs_pill">
+        <item quantity="one">%1$s needs you</item>
+        <item quantity="other">%1$s need you</item>
+    </plurals>
+    <string name="chat_pane_activity">Activity</string>
+    <string name="chat_pane_tasks">Tasks</string>
+    <string name="chat_stub_waiting">Waiting in Needs you</string>
+    <string name="chat_what_used">What HQ used</string>
+    <string name="chat_ctx_this_reply">This reply</string>
+    <string name="chat_star_saved">Saved to the Shelf</string>
+    <string name="chat_star_open_shelf">Open the Shelf</string>
+    <string name="chat_msg_sheet_title">This message</string>
+    <string name="chat_peek">Peek</string>
+    <string name="grants_tile_allowed">Allowed for you</string>
+    <string name="grants_tile_asked">Asked you</string>
+    <string name="grants_tile_refused">Refused</string>
+    <string name="grants_tile_days">In the last 7 days</string>
+    <string name="grants_allowed_intro">What HQ and its helpers may do without asking you. Take any of it back and HQ asks again.</string>
+    <string name="vault_back_to_chat">Back to chat</string>
+    <string name="note_reply_open_chat">Open in chat</string>
+    <string name="activity_away_more">and %1$s more</string>
+    <string name="activity_away_see_all">See all in Activity</string>
+    <string name="activity_switch_label">Updates or Done</string>
 </resources>
