@@ -840,6 +840,30 @@ session keeps running untouched and later events arrive as ordinary updates.
 the gate starts driven, bounded by the limits above. Set it to `false` for every new watch to
 start observing.
 
+### A driven lead and its workers
+
+A worker a driven lead brings in (`agent_delegate`, or a spawn from inside a session) joins its
+root's chat and takes the root's Drive switch (`origin::inherit_team_watch`, with an audit event
+`drive_on` by `hq` saying it was inherited; no chat notice, so a team of five is not five notices).
+Only the chat and the switch carry over, never a launch option, a sandbox approval or a grant.
+`agent_host.drive_team_workers: false` leaves workers to their lead alone.
+
+Who answers what, so a worker is never steered twice:
+
+| Event on a worker | Who hears it |
+|---|---|
+| Finished a turn | Its lead, by the existing message. The chat is not woken and nothing goes to the inbox while the lead is running. With no lead running it falls to the chat |
+| Blocked at a dialog, or `report_blocked` | The lead is told, and the chat is woken: a lead agent cannot read a dialog the way HQ can. HQ answers only inside the ask-before rules |
+| Stalled or exited | The chat, as for any driven session |
+
+One switch governs the team: switching a lead's Drive off (the panel, a guard or the task ending)
+stops every driven worker below it with the reason "Its lead is not driven", and switching it back
+on restores only the workers that reason stopped, while their goal still passes the gate. A worker
+a guard stopped on its own stays off. A worker holds no slot under `agent_host.max_driven_sessions`
+and gets no check-ins; each keeps its own instruction budget, key allowance and no-progress streak.
+The relay hop cap still applies to every message in the chain. The driver prompt for a worker
+names its lead and tells HQ to leave the work to it.
+
 ### Sessions HQ spawned start sessions only as their team
 
 Every pane HQ launches has `HQ_SESSION_ID=<session id>` in its environment. An MCP client in

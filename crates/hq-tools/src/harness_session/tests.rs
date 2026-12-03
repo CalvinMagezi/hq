@@ -5366,3 +5366,101 @@ mod default_goal {
         assert_eq!(goal.as_deref(), Some("Add rate limiting to login"));
     }
 }
+
+mod team_watch {
+    use super::*;
+
+    fn session(db: &Database, id: &str, parent: Option<&str>) {
+        db.with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id,
+                    harness: "claude-code",
+                    label: "t",
+                    cwd: "/t",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "native",
+                        agent_name: id,
+                        workspace_id: id,
+                        pane_id: id,
+                    },
+                    purpose: None,
+                },
+            )?;
+            registry::set_goal(c, id, Some(GOAL), Some(DONE), registry::ACTOR_USER)?;
+            if let Some(p) = parent {
+                registry::set_parent(c, id, p, 1)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn lead(db: &Database, drive: bool) {
+        session(db, "hs-lead", None);
+        db.with_conn(|c| {
+            registry::watch_from_chat(c, "hs-lead", "th-1", drive)?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    fn worker(db: &Database, drive_workers: bool) -> HarnessSessionRow {
+        session(db, "hs-w", Some("hs-lead"));
+        db.with_conn(|c| inherit_team_watch(c, "hs-w", drive_workers))
+            .unwrap();
+        get_row(&Arc::new(db.clone()), "hs-w").unwrap()
+    }
+
+    #[test]
+    fn a_worker_of_a_driven_lead_joins_its_chat_driven() {
+        let db = Database::open_memory().unwrap();
+        lead(&db, true);
+        let w = worker(&db, true);
+        assert_eq!(w.owner_thread.as_deref(), Some("th-1"));
+        assert!(w.drive);
+        let events = db
+            .with_conn(|c| registry::list_events(c, "hs-w", 10))
+            .unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|e| e.kind == registry::EVENT_DRIVE_ON && e.actor == registry::ACTOR_HQ),
+            "the audit trail says Drive was inherited"
+        );
+    }
+
+    #[test]
+    fn a_worker_of_an_observed_lead_or_with_workers_off_is_watched_but_not_driven() {
+        let db = Database::open_memory().unwrap();
+        lead(&db, false);
+        let w = worker(&db, true);
+        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
+
+        let db = Database::open_memory().unwrap();
+        lead(&db, true);
+        let w = worker(&db, false);
+        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
+    }
+
+    #[test]
+    fn a_worker_with_a_vague_goal_is_not_driven_and_a_lead_nobody_watches_adds_nothing() {
+        let db = Database::open_memory().unwrap();
+        lead(&db, true);
+        session(&db, "hs-w", Some("hs-lead"));
+        db.with_conn(|c| {
+            registry::set_goal(c, "hs-w", Some("TBD"), None, registry::ACTOR_USER)?;
+            inherit_team_watch(c, "hs-w", true)
+        })
+        .unwrap();
+        let w = get_row(&Arc::new(db.clone()), "hs-w").unwrap();
+        assert_eq!((w.owner_thread.as_deref(), w.drive), (Some("th-1"), false));
+
+        let db = Database::open_memory().unwrap();
+        session(&db, "hs-lead", None);
+        let w = worker(&db, true);
+        assert_eq!((w.owner_thread, w.drive), (None, false));
+    }
+}

@@ -336,6 +336,48 @@ pub fn start_watch_capped(
     Ok(found)
 }
 
+/// A worker a driven lead brought in joins its root's chat and takes the root's Drive switch, so
+/// HQ answers the worker's dialogs, blocks and stalls while its lead answers its finished turns.
+/// Only the chat and the switch are inherited: never a launch option, a sandbox approval or a
+/// grant. Nothing is posted in the chat (the audit event says it), so a team of five is not five
+/// notices. A root nobody watches leaves the worker as it is.
+pub fn inherit_team_watch(
+    c: &rusqlite::Connection,
+    worker: &str,
+    drive_workers: bool,
+) -> Result<()> {
+    let Some(row) = registry::get(c, worker)? else {
+        return Ok(());
+    };
+    let root = registry::tree_root(c, worker)?;
+    if root == worker {
+        return Ok(());
+    }
+    let Some(thread) = registry::get(c, &root)?.and_then(|r| r.owner_thread.map(|t| (t, r.drive)))
+    else {
+        return Ok(());
+    };
+    let (thread, root_driven) = thread;
+    if row.owner_thread.is_some() {
+        return Ok(());
+    }
+    let drive = root_driven && drive_workers;
+    registry::watch_from_chat(c, worker, &thread, drive)?;
+    if drive {
+        registry::enforce_gate(c, worker)?;
+        if registry::get(c, worker)?.is_some_and(|r| r.drive) {
+            registry::record_event(
+                c,
+                worker,
+                registry::EVENT_DRIVE_ON,
+                registry::ACTOR_HQ,
+                Some("inherited from the team's root"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// Fixed text, so nothing a session or a page said can reach the owner's chat through it.
 pub const AUTO_DRIVE_NOTICE: &str = "HQ started driving a session for this chat. It follows the goal and asks you before anything outside the task, destructive, credentials, production deploys or spending. Switch it off in the Watching panel.";
 

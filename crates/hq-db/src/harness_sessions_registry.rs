@@ -351,8 +351,74 @@ pub fn set_drive(conn: &Connection, id: &str, drive: bool) -> Result<bool> {
     )?;
     if n == 1 {
         changed(id);
+        cascade_team(conn, id, drive, 0)?;
     }
     Ok(n == 1)
+}
+
+/// Why a worker's Drive went off with its lead's. Only a worker carrying exactly this reason is
+/// switched back on when the lead is driven again; one a guard or the owner stopped stays off.
+pub const TEAM_OFF_REASON: &str = "Its lead is not driven, so its workers are not either.";
+
+/// A lead's Drive switch carries to the workers it brought in that share its chat, so one
+/// switch in the Watching panel governs the team. Off stops every driven worker below it; on
+/// restores only the workers the lead's own switch stopped, and only while their goal still
+/// passes the gate.
+fn cascade_team(conn: &Connection, lead: &str, on: bool, depth: usize) -> Result<()> {
+    if depth >= MAX_CHAIN {
+        return Ok(());
+    }
+    let workers: Vec<(String, bool, Option<String>, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT w.id, w.drive, w.drive_off_reason, w.status FROM harness_sessions w
+             JOIN harness_sessions l ON l.id = w.parent_session_id
+             WHERE l.id = ?1 AND w.owner_thread IS NOT NULL AND w.owner_thread = l.owner_thread",
+        )?;
+        stmt.query_map(params![lead], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?
+    };
+    for (id, driven, reason, status) in workers {
+        if !on && driven {
+            conn.execute(
+                "UPDATE harness_sessions SET drive = 0, drive_off_reason = ?2 WHERE id = ?1",
+                params![id, TEAM_OFF_REASON],
+            )?;
+            record_event(
+                conn,
+                &id,
+                EVENT_DRIVE_OFF,
+                ACTOR_GUARD,
+                Some(TEAM_OFF_REASON),
+            )?;
+            changed(&id);
+            cascade_team(conn, &id, false, depth + 1)?;
+        } else if on
+            && !driven
+            && status == STATUS_RUNNING
+            && reason.as_deref() == Some(TEAM_OFF_REASON)
+        {
+            let Some(row) = get(conn, &id)? else { continue };
+            if !goal_gaps(&row).is_empty() {
+                continue;
+            }
+            conn.execute(
+                "UPDATE harness_sessions SET drive = 1, drive_off_reason = NULL WHERE id = ?1",
+                params![id],
+            )?;
+            record_event(
+                conn,
+                &id,
+                EVENT_DRIVE_ON,
+                ACTOR_HQ,
+                Some("its lead is driven again"),
+            )?;
+            changed(&id);
+            cascade_team(conn, &id, true, depth + 1)?;
+        }
+    }
+    Ok(())
 }
 
 /// Who made a drive or goal change, for the audit trail.
@@ -651,6 +717,7 @@ pub fn stop_drive(conn: &Connection, id: &str, actor: &str, reason: &str) -> Res
     if n == 1 {
         record_event(conn, id, EVENT_DRIVE_OFF, actor, Some(reason))?;
         changed(id);
+        cascade_team(conn, id, false, 0)?;
     }
     Ok(n == 1)
 }
@@ -738,10 +805,12 @@ pub fn set_progress(conn: &Connection, id: &str, streak: i64, mark: Option<&str>
     Ok(())
 }
 
-/// Running sessions HQ currently drives.
+/// Running sessions HQ currently drives. A worker under a driven lead holds no slot: it costs no
+/// check-ins and wakes HQ only when it blocks, stalls or exits.
 pub fn count_driven_running(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row(
-        "SELECT COUNT(*) FROM harness_sessions WHERE drive = 1 AND status = 'running'",
+        "SELECT COUNT(*) FROM harness_sessions
+         WHERE drive = 1 AND status = 'running' AND parent_session_id IS NULL",
         [],
         |r| r.get(0),
     )?)
@@ -871,6 +940,7 @@ pub fn list_due_for_driver(
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM harness_sessions
          WHERE owner_thread IS NOT NULL AND (pm_wake IS NOT NULL OR (drive = 1 AND status = 'running'
+           AND parent_session_id IS NULL
            AND last_seen_at >= datetime('now', ?2)
            AND (last_driven_at IS NULL OR last_driven_at <= datetime('now', ?1))))
          ORDER BY created_at"

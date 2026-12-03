@@ -912,3 +912,15 @@ async fn a_second_finished_turn_of_an_undriven_session_is_not_announced_again() 
         "a finished turn after something else was said is news again"
     );
 }
+
+#[test]
+fn a_workers_driver_prompt_names_its_lead_and_leaves_the_work_to_it() {
+    let mut worker = row(true);
+    worker.parent_session_id = Some("hs-lead".into());
+    let prompt = driver_prompt(&worker, None, "blocked", 8);
+    assert!(prompt.contains("worker in a team"), "{prompt}");
+    assert!(prompt.contains("`hs-lead`"), "{prompt}");
+    assert!(prompt.contains("do not message the lead"), "{prompt}");
+    let alone = driver_prompt(&row(true), None, "blocked", 8);
+    assert!(!alone.contains("worker in a team"), "{alone}");
+}
