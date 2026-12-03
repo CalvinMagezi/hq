@@ -4,7 +4,9 @@ self-hosted-runner:
     - hq-vps
 
 # Reviewed findings, matched against the message text. Each needs a reason.
-ignore:
-  # windows-lite.yml lists a directory it just created with `ls`; the names are fixed, so the
-  # "use find" advice (info level) does not apply. Editing a release workflow for it is not worth it.
-  - 'shellcheck reported issue in this script: SC2012:info'
+paths:
+  .github/workflows/windows-lite.yml:
+    ignore:
+      # It lists a directory it just created with `ls`; the names are fixed, so the "use find"
+      # advice (info level) does not apply. Editing a release workflow for it is not worth it.
+      - 'shellcheck reported issue in this script: SC2012:info'
