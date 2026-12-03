@@ -135,6 +135,12 @@ pub struct VerificationConfig {
     /// Let a code task pass on an independent review alone when its pull request has no checks to
     /// read. Off by default: code needs machine evidence.
     pub peer_only_code: bool,
+    /// With no reviewer budget, pass a tier 1 task on machine evidence alone: its pull request is
+    /// merged, the required checks passed on the head commit, and the diff scan raised nothing.
+    /// No model reads the work and no task text leaves the machine, so this proves the change
+    /// landed and CI was green, not that it does what the task asked; the verdict says so and the
+    /// audit sample still reaches the owner. Off by default.
+    pub local_pass: bool,
 }
 
 impl Default for VerificationConfig {
@@ -177,6 +183,7 @@ impl Default for VerificationConfig {
             autonomy_max_disagreement: 0.10,
             autonomy_min_catch_rate: 0.90,
             peer_only_code: false,
+            local_pass: false,
         }
     }
 }
