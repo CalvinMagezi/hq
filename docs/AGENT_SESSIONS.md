@@ -1006,6 +1006,39 @@ A running session keeps the access until it is stopped. Plan and what is still t
 the web and Android apps, denial diagnostics, brokered commands and devices):
 `docs/plans/delegated-sandbox-grants.md`.
 
+## When a helper is stuck (`report_blocked`)
+
+A helper's token opens a short list of tools (`SESSION_ALLOWLIST` in `crates/hq-mcp/src/gateway.rs`), not
+the catalog, and HQ moves its task itself: ready for review when its turn ends, blocked if it exits or
+stops at an error. So a helper is told, on connect (the MCP instructions of a session token) and in the
+brief of a narrowed start (`HELPER_GUIDE`), to read notes with `context_read`, to comment with
+`task_comment_add`, never to call `task_update`, `task_release` or `vault_read`, to ask for access with
+`sandbox_request`, and to say it is stuck with `report_blocked`.
+
+`report_blocked(kind, reason)` marks the caller's own task blocked, waiting on the owner, and leaves HQ's
+words for the kind (`files`, `network`, `credentials`, `command`, `decision`, `other`) beside the helper's
+own words, quoted and cut to one line. It moves only the caller's task and only from in progress. When the
+access or answer arrives the session resumes and the task goes back to in progress.
+
+**A chat that read outside text** starts every helper narrowed (strict sandbox, brief from the task's
+stored text). The caller's own prompt is not typed, and the launch report now says so in `prompt_withheld`
+(it did for a resume only, so a chat that wrote a long brief saw a launch that looked fine). To give the
+helper more, write it into the task description before starting it, or send it with
+`harness_session_send`, which shows the owner the exact text to approve.
+
+**Cloud logins** (`az`, `kubectl`, `aws`, `gh`) are not something a helper can ask for: the credential
+folders are refused by `sandbox_request`. The owner reveals one folder to one kind of agent in config, and
+adds the hosts the CLI talks to, and every helper of that kind then has them (the sandbox is the same
+for the whole host, so do this only for work you would run yourself):
+
+```yaml
+agent_host:
+  sandbox:
+    agent_readable:
+      claude: ["/Users/<you>/.azure"]   # absolute path on the agent's machine; read-only
+    allow_domains: ["login.microsoftonline.com", "management.azure.com"]
+```
+
 ## Publishing a helper's work (`harness_session_publish`)
 
 A sandboxed helper that committed work in its own worktree used to stop at "policy denies

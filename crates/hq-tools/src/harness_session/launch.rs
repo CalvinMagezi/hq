@@ -502,7 +502,10 @@ fn launch_prompt(db: &Arc<Database>, l: &Launch<'_>) -> Result<(Option<String>, 
     let goal = db
         .with_conn(|c| Ok(super::origin::task_goal(c, task)))?
         .unwrap_or_default();
-    Ok((Some(super::narrow::brief(task, &goal)), false))
+    // The caller's own words are dropped here, and it has to be told so: until it was, a chat
+    // that wrote a long brief saw a launch that looked fine and a helper that knew only a title.
+    let dropped = own.as_deref().is_some_and(|p| !p.trim().is_empty());
+    Ok((Some(super::narrow::brief(task, &goal)), dropped))
 }
 
 async fn launch_with(
@@ -619,9 +622,7 @@ async fn launch_with(
     };
     let mut report = launch_report(harness, &l, &launched, &settled, note);
     if withheld {
-        report["prompt_withheld"] = json!(
-            "this chat has read outside text, so your prompt was not typed; the session was resumed under the strict sandbox and stays under it"
-        );
+        report["prompt_withheld"] = json!(super::narrow::withheld_note(l.resuming));
     }
     if let Some(task) = task {
         report["task"] = task;

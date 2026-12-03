@@ -160,6 +160,7 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "harness_session_request_merge",
     "sandbox_request",
     "sandbox_denials",
+    "report_blocked",
     // Scoped reads: each resolves the proven session to its task's folders and nothing wider.
     "context_orient",
     "context_search",
@@ -416,6 +417,15 @@ const TASK_PROTOCOL_LINKS_SCOPED: &str = "5. Give `task_create` the `links` a ta
 /// work a task with the tools it has.
 pub fn tasks_scope_instructions() -> String {
     format!("{SCOPED_INSTRUCTIONS}\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}")
+}
+
+/// What a launched session's connection is told on connect. Without it the helper gets no
+/// instructions at all and reaches for tools its token does not open.
+pub fn session_scope_instructions() -> String {
+    format!(
+        "{SCOPED_INSTRUCTIONS}\n\n{}",
+        hq_tools::harness_session::HELPER_GUIDE
+    )
 }
 
 pub fn server_instructions(registry: &ToolRegistry) -> String {
@@ -1972,6 +1982,10 @@ mod tests {
         ] {
             assert!(!SESSION_ALLOWLIST.contains(&denied), "{denied}");
         }
+        assert!(
+            SESSION_ALLOWLIST.contains(&"report_blocked"),
+            "a helper must be able to say it is stuck"
+        );
         assert!(SESSION_ALLOWLIST.contains(&"task_comment_add"));
         assert!(SESSION_ALLOWLIST.contains(&"context_read"));
         assert!(SESSION_ALLOWLIST.contains(&"harness_session_request_merge"));
@@ -1979,5 +1993,32 @@ mod tests {
             SESSION_ALLOWLIST.contains(&"sandbox_request"),
             "a helper must be able to ask for the access its sandbox denies"
         );
+    }
+
+    #[test]
+    fn a_helper_is_told_which_tools_it_has_and_which_it_does_not() {
+        let text = session_scope_instructions();
+        // Every tool the guide tells it to call is one its token opens ...
+        for tool in [
+            "task_comment_add",
+            "task_get",
+            "context_orient",
+            "context_search",
+            "context_read",
+            "sandbox_denials",
+            "sandbox_request",
+            "report_blocked",
+        ] {
+            assert!(text.contains(tool), "{tool}");
+            assert!(
+                SESSION_ALLOWLIST.contains(&tool),
+                "{tool} is not open to a helper"
+            );
+        }
+        // ... and the ones it is told to leave alone are not.
+        for tool in ["task_update", "task_release", "task_claim", "vault_read"] {
+            assert!(text.contains(tool), "{tool}");
+            assert!(!SESSION_ALLOWLIST.contains(&tool), "{tool}");
+        }
     }
 }
