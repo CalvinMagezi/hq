@@ -155,6 +155,20 @@ agent_host:
 A refusal names the setting that stopped it. Stopping a session stops the sessions
 started for it, and theirs.
 
+### Leading a team, and following one
+
+A session HQ starts on a task, for a person or a chat, is told in its first prompt that it may
+lead a team: `agent_delegate`, `harness: "auto"`, the limits above, and to list what each worker
+did in its final reply. Off with `agent_host.teams.brief_roots: false`. A session without a task
+or without session tools gets no note, since it could not delegate.
+
+To follow a team, call `team_roster` (a launched session sees its own team; the owner's chat
+names any session in it). Besides the flat `members` list it returns `tree`, indented lines with
+each member's agent, purpose, status, task and its last report to its parent, and `rollup`,
+counts of sessions, agents and tasks by status. A worker that led workers of its own says so in
+its report to its parent ("Its own team below it: 3 sessions (2 exited, 1 running)"), so a
+result rolls up one level at a time, each level bounded by the 3-relay cap.
+
 ## What is checked, and what is cleaned
 
 A body, a title and a description are stripped of control characters and terminal

@@ -1,5 +1,6 @@
 mod agent;
 mod agent_host;
+mod agent_routing;
 mod backends;
 mod backup;
 mod bridge;
@@ -42,6 +43,7 @@ pub use agent_host::{
     SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig, detect_overrides_dir,
     native_host_dir,
 };
+pub use agent_routing::RoutingConfig;
 pub use backends::{
     BACKENDS_SCHEMA_VERSION, BackendEntry, BackendKind, BackendsConfig, SHARED_MODEL_ENDPOINT,
     SHARED_MODEL_KEY_ENV, SHARED_MODELS_FILE, SharedBackend, WireApi, read_shared_backends,

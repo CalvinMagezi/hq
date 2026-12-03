@@ -1097,7 +1097,10 @@ pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
         }
     }
     let id = session_id.to_string();
-    db.with_conn(move |c| registry::set_status(c, &id, registry::STATUS_STOPPED))?;
+    db.with_conn(move |c| {
+        registry::set_status(c, &id, registry::STATUS_STOPPED)?;
+        registry::record_event(c, &id, "stopped", "hq", None)
+    })?;
     screen_changed(session_id);
     // Sessions started for this one stop with it.
     let stopped_children = stop_children(db, session_id);
