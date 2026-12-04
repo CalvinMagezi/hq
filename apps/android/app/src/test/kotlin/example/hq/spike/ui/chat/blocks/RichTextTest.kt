@@ -40,4 +40,15 @@ class RichTextTest {
         assertEquals("see Dentist and x", text)
         assertEquals(emptyList<String>(), bad)
     }
+
+    @Test fun aLongIdIsAShortChipWhenTheHandlerIsSetAndStaysWholeInCodeOrWithout() {
+        val ses = "hs-claude-1a2b3c4d5e"
+        val tapped = mutableListOf<String>()
+        val chip = inlineText("Sent to $ses now, see `ssh $ses`", {}, {}, onOpenId = { tapped += it })
+        assertEquals("Sent to claude …4d5e now, see ssh $ses", chip.text)
+        val links = chip.getLinkAnnotations(0, chip.length).map { (it.item as LinkAnnotation.Clickable).tag }
+        assertEquals(listOf("id:$ses"), links)
+        // Without the handler the words are left exactly as they came.
+        assertEquals("Sent to $ses now", inlineText("Sent to $ses now", {}, {}).text)
+    }
 }

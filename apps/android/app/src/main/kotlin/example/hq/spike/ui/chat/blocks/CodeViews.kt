@@ -80,7 +80,7 @@ fun QuoteView(content: @Composable () -> Unit) {
 
 /** A read-only checklist: ticked boxes are green with a black tick, unticked ones have a line border. */
 @Composable
-fun ChecklistView(items: List<Pair<Boolean, String>>, onOpenNote: (String) -> Unit) {
+fun ChecklistView(items: List<Pair<Boolean, String>>, onOpenNote: (String) -> Unit, onOpenId: ((String) -> Unit)? = null) {
     Column {
         items.forEach { (done, label) ->
             Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -91,7 +91,7 @@ fun ChecklistView(items: List<Pair<Boolean, String>>, onOpenNote: (String) -> Un
                         contentAlignment = Alignment.Center,
                     ) { if (done) Icon(HqIcons.CheckSmall, null, Modifier.size(16.dp), tint = Mts.OnGreen) }
                 }
-                RichText(label, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f))
+                RichText(label, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f), onOpenId)
             }
         }
     }
@@ -112,12 +112,12 @@ fun BlockedImageView() {
 }
 
 @Composable
-fun ListView(ordered: Boolean, items: List<String>, onOpenNote: (String) -> Unit) {
+fun ListView(ordered: Boolean, items: List<String>, onOpenNote: (String) -> Unit, onOpenId: ((String) -> Unit)? = null) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEachIndexed { i, text ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (ordered) "${i + 1}" else "•", style = HqType.BodyBold, color = Mts.InkMuted, modifier = Modifier.width(20.dp))
-                RichText(text, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f))
+                RichText(text, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f), onOpenId)
             }
         }
     }

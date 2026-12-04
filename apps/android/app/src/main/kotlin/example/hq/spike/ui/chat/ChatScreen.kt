@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -122,6 +123,7 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
         BlockActions(
             onOpenNote = actions.onOpenNote, onOpenChart = actions.onOpenChart, onOpenTable = actions.onOpenTable,
             onOpenTasks = { go(Place.Tasks) }, onCopied = { actions.onNotice("Copied") }, onOpenFile = actions.onOpenFile, onExportFile = actions.onExportFile,
+            onOpenId = { id -> actions.onNotice(id) },
             chipState = { path ->
                 when {
                     path in state.missingNotes -> ChipState.Missing
@@ -193,9 +195,10 @@ private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<Int> = emptyList()) {
     // The list runs from the bottom, so the newest item is first and the failed card sits under a half-written reply.
-    val (waiting, shown) = state.messages.partition { it.queued }
-    val newestFirst = shown.asReversed()
-    val waitingFirst = waiting.asReversed()
+    val waitingFirst = remember(state.messages) { state.messages.filter { it.queued }.asReversed() }
+    // Helper lines of one piece of work fold into one row; everything else is a bubble.
+    val newestFirst = remember(state.messages) { WorkRows.build(state.messages.filterNot { it.queued }).asReversed() }
+    val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
     val list = rememberLazyListState()
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
@@ -205,8 +208,10 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
     var lit by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.focus) {
         val id = state.focus?.id ?: return@LaunchedEffect
-        val at = newestFirst.indexOfFirst { it.id == id }
+        val at = WorkRows.indexOfMessage(newestFirst, id)
         if (at < 0) return@LaunchedEffect
+        // A result inside a folded row opens the row, so the message it found is the one on screen.
+        (newestFirst[at] as? ChatItem.Work)?.let { opened[it.key] = true }
         // The list runs from the bottom: a negative offset lifts the message off the bottom edge so what came after it shows too.
         list.scrollToItem(waitingFirst.size + at, -list.layoutInfo.viewportSize.height / 3)
         lit = id
@@ -226,9 +231,10 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index to list.layoutInfo.totalItemsCount }
             .collect { (last, total) -> if (last != null && last >= total - OLDER_AHEAD) actions.onLoadOlder() }
     }
-    Box(Modifier.fillMaxSize()) {
+    // The way back to the latest sits in its own row under the list, so it never lies over a message.
+    Column(Modifier.fillMaxSize()) {
         LazyColumn(
-            Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
+            Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
             // Follow-up pills come last in the flow, just under the newest reply, and scroll away with it.
@@ -237,10 +243,22 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
             items(waitingFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks) }
             if (state.failed && state.live == null) item(key = "failed") { FailedCard(actions.onRetry) }
             state.live?.let { item(key = "live") { LiveReplyBubble(it, blocks) } }
-            items(newestFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks, lit = m.id == lit) }
+            items(newestFirst, key = { it.key }) { entry ->
+                when (entry) {
+                    is ChatItem.Bubble -> MessageItem(entry.message, state, actions, blocks, lit = entry.message.id == lit)
+                    is ChatItem.Work -> WorkRowView(
+                        entry, WorkRows.info(state.sessions.sessions, entry.sessionId), opened[entry.key] == true,
+                        { opened[entry.key] = opened[entry.key] != true }, blocks,
+                    )
+                }
+            }
         }
-        if (state.hasNewer) LatestPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), R.string.chat_back_to_latest, actions.onToLatest)
-        else if (away) LatestPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), R.string.chat_latest) { scope.launch { list.animateScrollToItem(0) } }
+        if (state.hasNewer || away) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                if (state.hasNewer) LatestPill(Modifier, R.string.chat_back_to_latest, actions.onToLatest)
+                else LatestPill(Modifier, R.string.chat_latest) { scope.launch { list.animateScrollToItem(0) } }
+            }
+        }
     }
 }
 
@@ -276,7 +294,7 @@ private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, 
 @Composable
 private fun LatestPill(modifier: Modifier, label: Int, onClick: () -> Unit) {
     Row(
-        modifier.heightIn(min = 36.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
+        modifier.heightIn(min = 44.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(label), style = HqType.ToolLine, color = Mts.Ink)
