@@ -131,6 +131,10 @@ pub fn create_default_registry(
     tools.extend(budget_status::create_budget_status_tools(db.clone()));
     tools.extend(notify::create_notify_tools(db.clone(), config));
     tools.extend(inbox_clear::create_inbox_clear_tools(db.clone(), config));
+    tools.extend(hq_tools::identity_note::create_identity_note_tools(
+        vault_path.clone(),
+        db.clone(),
+    ));
     // MCP callers hold an owner's key and have no chat, so a reminder from here has no thread.
     tools.extend(hq_tools::reminders::tools::create_remind_tools(
         db.clone(),

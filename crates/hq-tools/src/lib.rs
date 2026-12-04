@@ -45,6 +45,7 @@ pub mod host_builds;
 pub mod host_overview;
 pub mod host_run;
 pub mod host_update;
+pub mod identity_note;
 pub mod inbox_clear;
 pub mod link_capture;
 pub mod model_control;

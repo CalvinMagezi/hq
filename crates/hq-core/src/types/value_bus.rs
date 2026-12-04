@@ -142,6 +142,9 @@ pub const FINANCE_NUDGE_SOURCE: &str = "finance_nudge";
 /// The notes check's weekly note and its offer to fix links. They name notes and the words
 /// linked in them, so they are shown on the owner's own devices only.
 pub const VAULT_HEALTH_SOURCE: &str = "vault_health";
+/// Source of the weekly item that says what changed in HQ's identity note. Shown on the owner's
+/// devices only.
+pub const IDENTITY_DIGEST_SOURCE: &str = "identity_digest";
 pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     VAULT_HEALTH_SOURCE,
     FINANCE_NUDGE_SOURCE,
@@ -152,6 +155,7 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     BACKUP_DIGEST_SOURCE,
     COLLECTION_TIP_SOURCE,
     SCHEDULED_OFFER_SOURCE,
+    IDENTITY_DIGEST_SOURCE,
 ];
 
 impl ValueItem {

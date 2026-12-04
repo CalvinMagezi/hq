@@ -115,6 +115,20 @@ pub(super) fn tainted_reason_for(
     }
 }
 
+/// Why a write to HQ's identity note is refused, or `None`. The note shows the owner what HQ
+/// believes about itself, so nothing may reach it from a session that has read outside text, and
+/// nothing from a turn nobody typed. Refused by code, never asked: the owner writes their own
+/// sections in the vault, and HQ's lines come only from a clean chat.
+pub(super) fn identity_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    if tool != hq_tools::identity_note::TOOL {
+        return None;
+    }
+    let reads = args.get("action").and_then(Value::as_str) == Some("read");
+    (!reads && (taint.is_tainted() || taint.is_unattended())).then(|| {
+        "Not changed: HQ's identity note takes lines only from a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Tell the owner what you learned in your reply instead.".to_string()
+    })
+}
+
 fn coder_write(args: &Value) -> bool {
     let action = args
         .get("action")
@@ -601,5 +615,25 @@ mod tests {
                 .is_some(),
             "tainted unattended session must deny a marked read-only remote tool"
         );
+    }
+
+    #[test]
+    fn the_identity_note_takes_lines_only_from_a_clean_typed_chat() {
+        let learn = json!({ "action": "learn", "entry": "Prefers short answers." });
+        let read = json!({ "action": "read" });
+        let tool = hq_tools::identity_note::TOOL;
+        let clean = TaintTracker::new();
+        assert_eq!(identity_refusal(tool, &learn, &clean), None);
+        // Reading is always fine, and no other tool is judged here.
+        assert_eq!(identity_refusal(tool, &read, &tainted()), None);
+        assert_eq!(identity_refusal("vault_write", &learn, &tainted()), None);
+        for refused in [tainted(), {
+            let t = TaintTracker::new();
+            t.set_unattended();
+            t
+        }] {
+            assert!(identity_refusal(tool, &learn, &refused).is_some());
+            assert!(identity_refusal(tool, &json!({ "action": "refresh" }), &refused).is_some());
+        }
     }
 }

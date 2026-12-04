@@ -557,3 +557,32 @@ fn tree_nests_dirs_first_and_skips_dotfiles() {
     assert_eq!(kids[0]["children"][0]["path"], "Notebooks/Inbox/b.md");
     assert_eq!(kids[1]["type"], "file");
 }
+
+#[test]
+fn hqs_own_readable_notes_are_pinned_on_the_full_profile_only() {
+    let v = tempfile::tempdir().unwrap();
+    let db = hq_db::Database::open_memory().unwrap();
+    let system = v.path().join("_system");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::write(
+        system.join("SOUL.md"),
+        "---\ntitle: Soul\npinned: true\n---\nvalues",
+    )
+    .unwrap();
+    std::fs::write(
+        system.join("IDENTITY.md"),
+        "---\ntitle: Who HQ is\npinned: true\n---\nwho",
+    )
+    .unwrap();
+    // Unpinned (the pin removed in the app): not listed.
+    std::fs::write(system.join("MEMORY.md"), "---\ntitle: Memory\n---\nx").unwrap();
+
+    let mut full: Vec<String> = pinned_notes(v.path(), false, &db)
+        .iter()
+        .map(|n| n["path"].as_str().unwrap().to_string())
+        .collect();
+    full.sort();
+    assert_eq!(full, vec!["_system/IDENTITY.md", "_system/SOUL.md"]);
+    // HQ Lite never lists anything from `_system`.
+    assert!(pinned_notes(v.path(), true, &db).is_empty());
+}
