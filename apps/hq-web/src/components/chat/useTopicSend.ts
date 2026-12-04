@@ -10,6 +10,8 @@ import { type useWS } from '~/context/WebSocketContext'
 import { t } from '~/strings'
 import { type useChatOutbox } from './useChatOutbox'
 
+export type WsSend = ReturnType<typeof useWS>['send']
+
 interface Args {
   mainThreadId: string | null
   topicId: string
@@ -17,7 +19,7 @@ interface Args {
   /** A reply is running in the one chat. */
   replying: boolean
   connState: ReturnType<typeof useSharedConnection>
-  send: ReturnType<typeof useWS>['send']
+  send: WsSend
   outbox: ReturnType<typeof useChatOutbox>
   onSent?: () => void
 }

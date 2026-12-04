@@ -11,10 +11,9 @@ import { sessionWorkInfo } from '~/lib/workRows'
 import type { WatchedSession } from '~/lib/sessionsApi'
 import type { OpenedTopic } from './useTopicsChat'
 import { useTopicView } from './useTopicView'
-import { useTopicSend } from './useTopicSend'
+import { useTopicSend, type WsSend } from './useTopicSend'
 import type { useChatOutbox } from './useChatOutbox'
 import type { useSharedConnection } from '~/lib/connection'
-import type { useWS } from '~/context/WebSocketContext'
 
 interface Props {
   opened: OpenedTopic
@@ -25,7 +24,7 @@ interface Props {
   connected: boolean
   replying: boolean
   connState: ReturnType<typeof useSharedConnection>
-  send: ReturnType<typeof useWS>['send']
+  send: WsSend
   outbox: ReturnType<typeof useChatOutbox>
   latestSaved: string
   onClose: () => void
