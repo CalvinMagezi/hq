@@ -267,7 +267,8 @@ private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, 
                 refused = m.refused,
             )
         } else {
-            ReplyBubble(m, blocks, onUsed = if (saved) actions.onUsed else null)
+            val quick = remember(state.messages, m) { if (saved) QuickReplies.stateOf(state.messages, m) else null }
+            ReplyBubble(m, blocks, onUsed = if (saved) actions.onUsed else null, quick = quick, onQuickReply = actions.onQuickReply, onQuickOther = actions.onQuickOther)
         }
     }
 }

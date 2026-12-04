@@ -20,6 +20,8 @@ import { t, type StringKey } from '~/strings'
 import type { RecordedVia } from '~/lib/threadApi'
 import { MarkdownViewer } from '../MarkdownViewer'
 import { useSwipeToReply } from './useSwipeToReply'
+import { QuickReplies } from './QuickReplies'
+import type { QuickState } from '~/lib/quickReplies'
 
 const COPIED_FLASH_MS = 1500
 export const HQ_MARK = '/icons/hq-mark-96.png'
@@ -86,13 +88,18 @@ interface Props {
   onReply?: () => void
   /** Offered on saved messages: star or unstar. */
   onStar?: () => void
+  /** A question card's buttons, or the answer that was given. A tap sends that text as the reply to this card. */
+  quick?: QuickState
+  onQuickPick?: (text: string) => void
+  /** Something else: the composer opens on this card. */
+  onQuickOther?: () => void
 }
 
 /**
  * One chat message. A streaming reply renders through this same layout
  * (thinking, tools, then text), so nothing moves when it becomes a saved message.
  */
-export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar }: Props) {
+export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther }: Props) {
   const [copied, setCopied] = useState(false)
   const [sheet, setSheet] = useState(false)
   // A touch screen has no hover: a held message opens its sheet, and swiping it to the right still replies.
@@ -143,6 +150,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
         <MadeCard key={n.path} note={n} onOpen={(note) => onOpenMade?.(note)} />
       ))}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
+      {!isUser && !live && quick && onQuickPick && onQuickOther && <QuickReplies state={quick} onPick={onQuickPick} onOther={onQuickOther} />}
 
       {!live && (
         <div className="a-meta">

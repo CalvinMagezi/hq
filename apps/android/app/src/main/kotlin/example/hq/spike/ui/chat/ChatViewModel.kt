@@ -62,6 +62,10 @@ class ChatActions(
     /** Removes a message still waiting on the phone to be sent. */
     val onRemoveQueued: (String) -> Unit = {},
     val onFollowUp: (String) -> Unit = {},
+    /** A quick-reply button on a card: the card's id and the text to send as the reply to it. */
+    val onQuickReply: (String, String) -> Unit = { _, _ -> },
+    /** Something else on a card: the field opens on that card. */
+    val onQuickOther: (String) -> Unit = {},
     /** A tap on what HQ says is pending sends its request; the cross and the tick tell HQ and hide it. */
     val onNowPick: (NowSuggestion) -> Unit = {},
     val onNowAnswer: (NowSuggestion, String) -> Unit = { _, _ -> },
@@ -188,7 +192,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
+        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChats = ::openChats, onCloseChats = { _state.update { it.copy(chatsOpen = false) } }, onNewChat = { newChat() },
         onOpenChat = ::openThread, onSearchChats = { q -> _state.update { it.copy(chatSearch = q) } },
         onArchive = ::archive, onUndo = ::noticeAction, onDismissNotice = { commitArchive(); _state.update { it.copy(notice = null) } },
@@ -327,7 +331,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** [files] and [contexts] default to what is attached now; a retry or a regenerate passes what the question had. */
-    private fun submit(text: String, replaceFrom: String?, files: List<Attachment>? = null, contexts: List<ContextRef>? = null) {
+    private fun submit(text: String, replaceFrom: String?, files: List<Attachment>? = null, contexts: List<ContextRef>? = null, replyTo: String? = null) {
         val s = _state.value
         // A retry or a regenerate re-asks an old question and must leave what is being typed alone.
         val fromComposer = files == null && contexts == null
@@ -336,12 +340,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (text.isBlank() && sendFiles.isEmpty()) return
         // Viewing an old place: go to the latest first, so the reply never lands out of sight.
         if (s.hasNewer && replaceFrom == null) {
-            viewModelScope.launch { if (toLatest()) submit(text, null, files, contexts) }
+            viewModelScope.launch { if (toLatest()) submit(text, null, files, contexts, replyTo) }
             return
         }
         val clientId = "local-${UUID.randomUUID()}"
         // An edit, a retry or a regenerate keeps the replaced message's marks on the server; a new message takes the composer's.
-        val marks = if (replaceFrom != null) SendMarks() else SendMarks(s.replyingTo.takeIf { fromComposer }, s.offRecord)
+        val marks = if (replaceFrom != null) SendMarks() else SendMarks(replyTo ?: s.replyingTo.takeIf { fromComposer }, s.offRecord)
         // Offline, behind a running reply, or behind messages already waiting in this chat: it waits on the phone, in order.
         val waitingHere = outbox.all().any { it.threadId == s.threadId }
         if (replaceFrom == null && (s.offline || s.running || waitingHere)) {
@@ -410,6 +414,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         pending -= clientId
         outbox.remove(clientId)
         mergeQueued()
+    }
+
+    /**
+     * A quick-reply button sends its text as the reply to its card. While a reply runs or HQ cannot be reached the text goes into
+     * the field on that card instead, so the tap is never lost.
+     */
+    private fun quickReply(cardId: String, text: String) {
+        val s = _state.value
+        if (s.messages.none { it.id == cardId && !it.id.startsWith("local-") }) return
+        if (s.connected && !s.running && !s.offline) submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
+        else _state.update { it.copy(replyingTo = cardId, draft = text, editing = null, focusDraft = it.focusDraft + 1) }
     }
 
     private fun followUp(text: String) {
@@ -769,7 +784,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord))
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies)
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),
