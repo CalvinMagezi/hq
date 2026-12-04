@@ -1125,7 +1125,7 @@ async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outsid
     for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
         let db = Arc::new(hq_db::Database::open_memory().unwrap());
         let guardian = guardian_for(mode.clone(), Some(&db));
-        let version = probe_call(serde_json::json!(["herdr", "--version"]));
+        let version = probe_call(serde_json::json!(["widgetctl", "--version"]));
         let ran = run_on_computer(&guardian, &version).await;
         let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{mode:?}: {ran}"));
         assert_eq!(
@@ -1161,7 +1161,7 @@ async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outsid
 /// With nobody to ask, a read-only look does not run either: the owner's words started none.
 #[tokio::test]
 async fn a_read_only_look_never_runs_on_a_turn_with_nobody_to_ask() {
-    let version = probe_call(serde_json::json!(["herdr", "--version"]));
+    let version = probe_call(serde_json::json!(["widgetctl", "--version"]));
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     for store in [Some(&db), None] {
         let guardian = guardian_for(PermissionMode::Default, store);

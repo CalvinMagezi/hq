@@ -245,14 +245,14 @@ fn probe_call(argv: Value) -> Value {
 #[test]
 fn a_probe_needs_no_card_and_a_command_does() {
     assert!(!changes_computer(&probe_call(json!([
-        "herdr",
+        "widgetctl",
         "--version"
     ]))));
     assert!(!changes_computer(&probe_call(json!(["git", "status"]))));
     assert!(changes_computer(&call()));
     assert!(changes_computer(&probe_call(json!(["git", "push"]))));
     // What a version or a help text prints leaves the chat clean; a repository's text does not.
-    assert!(!output_taints(&probe_call(json!(["herdr", "--help"]))));
+    assert!(!output_taints(&probe_call(json!(["widgetctl", "--help"]))));
     assert!(output_taints(&probe_call(json!(["git", "log"]))));
     assert!(output_taints(&call()));
 }
@@ -260,7 +260,7 @@ fn a_probe_needs_no_card_and_a_command_does() {
 #[test]
 fn a_version_probe_runs_with_a_short_limit_and_no_path_check() {
     let (dir, host) = probe_host(OK, None);
-    let args = probe_call(json!(["herdr", "--version"]));
+    let args = probe_call(json!(["widgetctl", "--version"]));
     let out = run(&host, &args).unwrap();
     assert_eq!(out["ok"], true);
     let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();

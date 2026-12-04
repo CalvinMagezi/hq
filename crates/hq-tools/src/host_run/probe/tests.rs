@@ -13,10 +13,10 @@ fn kind(argv: &[&str]) -> Option<Kind> {
 fn the_shapes_that_run_without_a_card() {
     for (argv, want) in [
         (&["which", "gh"][..], Kind::Static),
-        (&["which", "herdr", "git"], Kind::Static),
-        (&["herdr", "--version"], Kind::Static),
+        (&["which", "widgetctl", "git"], Kind::Static),
+        (&["widgetctl", "--version"], Kind::Static),
         (&["gh", "-V"], Kind::Static),
-        (&["herdr", "--help"], Kind::Static),
+        (&["widgetctl", "--help"], Kind::Static),
         (&["gh", "pr", "--help"], Kind::Static),
         (&["gh", "pr", "view", "-h"], Kind::Static),
         (&["python3", "--version"], Kind::Static),
@@ -120,14 +120,14 @@ fn anything_else_keeps_its_card() {
         &["node", "script", "--help"],
         &["cargo", "run", "--help"],
         &["gh", "extension", "exec", "--help"],
-        &["./herdr", "--version"],
-        &["/usr/bin/herdr", "--version"],
-        &["herdr", "--version", "--help"],
-        &["herdr", "a", "b", "c", "--help"],
-        &["herdr", "Sub", "--help"],
+        &["./widgetctl", "--version"],
+        &["/usr/bin/widgetctl", "--version"],
+        &["widgetctl", "--version", "--help"],
+        &["widgetctl", "a", "b", "c", "--help"],
+        &["widgetctl", "Sub", "--help"],
         &[".hidden", "--version"],
         &["--version"],
-        &["herdr", "--versio\u{6e}\n"],
+        &["widgetctl", "--versio\u{6e}\n"],
     ] {
         assert_eq!(kind(argv), None, "{argv:?}");
     }
