@@ -1,0 +1,17 @@
+# Refusals that name no next step yet. This list only shrinks: fix a message, delete its line.
+# A new refusal is not added here; it says what to do next instead.
+# Print the current list with REFUSAL_PRINT=1 (see refusal_next_step.rs).
+hq-agent/src/governance/governed_tool.rs :: DontAsk mode blocked a non-read-only tool
+hq-agent/src/governance/governed_tool.rs :: path access denied by governance
+hq-tools/src/harness_session/control.rs :: that agent has no name in the host, so HQ cannot track it; name it the
+hq-tools/src/harness_session/handoff.rs :: A session is recorded as running on this task but its host cannot be r
+hq-tools/src/harness_session/handoff.rs :: The agent stopped at a dialog before it reached its prompt, so the pro
+hq-tools/src/harness_session/merge.rs :: merge refused ({code}): {message}
+hq-tools/src/harness_session/mission.rs :: {who} reported it cannot go on.
+hq-tools/src/harness_session/pr_checks.rs :: pr checks refused ({code}): {message}
+hq-tools/src/harness_session/publish.rs :: only a session working on a branch in its own worktree can publish; a
+hq-tools/src/harness_session/publish.rs :: publish refused ({code}): {message}
+hq-tools/src/harness_session/report_blocked.rs :: a command HQ's command policy refuses
+hq-tools/src/harness_session/report_blocked.rs :: a network host its sandbox refuses (the helper asks with sandbox_reque
+hq-tools/src/harness_session/sandbox_denials.rs :: List the network hosts and ports your sandbox's egress proxy refused r
+hq-tools/src/harness_session/unsandboxed.rs :: An unsandboxed helper runs under a command policy (builder by default)
