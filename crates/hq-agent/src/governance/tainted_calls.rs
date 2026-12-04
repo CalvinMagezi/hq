@@ -128,6 +128,11 @@ pub(super) fn tainted_reason_for(
         hq_tools::github::coder::CODER_TOOL if coder_write(args) => {
             Some("would start or steer a coding job".into())
         }
+        // A tool the owner allowed to read or write folders may carry what the injected text
+        // chose in its input; one with no folders can only turn input into output.
+        hq_tools::my_tool::TOOL if hq_tools::my_tool::run_touches_folders(args) => {
+            Some("would run a tool that can read or write folders on a computer".into())
+        }
         // `web_fetch` and `web_search` never ask: `web_refusal` decides them mechanically.
         _ => hq_tools::device_actions::tainted_reason(tool, args),
     }

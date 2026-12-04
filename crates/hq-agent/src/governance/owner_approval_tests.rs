@@ -571,6 +571,7 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
     let by_arguments = [
         ("host_update", json!({"action": "apply", "host": "mac"})),
         ("helper_setup", json!({"action": "install"})),
+        ("my_tool", json!({"action": "remove", "name": "tally"})),
     ];
     for entry in TOOLS.iter().filter(|e| e.class == Class::Change) {
         let asks = if let Some((_, args)) = by_arguments.iter().find(|(t, _)| *t == entry.tool) {
@@ -586,6 +587,27 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
             entry.tool
         );
     }
+}
+
+/// A tool HQ made for itself: running, listing and turning one off ask nobody here; bringing one
+/// back and removing one wait for the owner.
+#[test]
+fn only_bringing_a_made_tool_back_or_removing_it_waits_for_the_owner() {
+    for action in ["enable", "remove"] {
+        assert!(needs_owner(
+            "my_tool",
+            "harness",
+            &json!({"action": action, "name": "t"})
+        ));
+    }
+    for action in ["list", "show", "run", "disable"] {
+        assert!(!needs_owner(
+            "my_tool",
+            "harness",
+            &json!({"action": action, "name": "t"})
+        ));
+    }
+    assert_eq!(zone_of("my_tool"), Zone::C);
 }
 
 /// Reading through a tool that also changes HQ asks nobody; only the change asks.

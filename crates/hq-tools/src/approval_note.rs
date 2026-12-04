@@ -17,6 +17,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::pr_merge::TOOL => crate::pr_merge::describe(args),
         crate::helper_setup::TOOL => crate::helper_setup::describe(args),
         crate::host_run::TOOL => crate::host_run::describe(args),
+        crate::my_tool::TOOL => crate::my_tool::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
             crate::harness_session::unsandboxed::describe(args)

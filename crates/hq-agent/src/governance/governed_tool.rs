@@ -642,8 +642,9 @@ impl AgentTool for GovernedTool {
         let args = without_default_drive(tool_name, args, &self.taint);
         // A program's own version or help text is not outside content; what a repository or a pull
         // request says is.
-        let stays_clean =
-            tool_name == hq_tools::host_run::TOOL && !hq_tools::host_run::output_taints(&args);
+        let stays_clean = (tool_name == hq_tools::host_run::TOOL
+            && !hq_tools::host_run::output_taints(&args))
+            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args));
         let mut result = self.execute_governed(id, args).await;
         if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {
             self.taint.mark(tool_name);

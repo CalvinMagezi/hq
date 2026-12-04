@@ -61,6 +61,9 @@ const ZONE_C_TOOLS: &[&str] = &[
     "config_edit",
     "remote_mcp_add",
     "remote_mcp_remove",
+    // Tools HQ made for itself. Listing, showing, running and turning one off ask nobody here
+    // (`needs_owner`); bringing one back and removing one do.
+    "my_tool",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
@@ -131,6 +134,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     }
     if tool == hq_tools::host_run::TOOL {
         return hq_tools::host_run::changes_computer(args);
+    }
+    if tool == hq_tools::my_tool::TOOL {
+        return hq_tools::my_tool::changes_hq(args);
     }
     if tool == hq_tools::host_update::TOOL {
         return hq_tools::host_update::changes_computer(args);

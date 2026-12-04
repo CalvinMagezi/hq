@@ -48,6 +48,7 @@ pub mod host_update;
 pub mod inbox_clear;
 pub mod link_capture;
 pub mod model_control;
+pub mod my_tool;
 pub mod note_index;
 pub mod notify;
 pub mod owner_attestation;

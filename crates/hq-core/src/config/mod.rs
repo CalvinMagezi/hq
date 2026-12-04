@@ -27,6 +27,7 @@ mod quota;
 pub mod recovery;
 mod relay;
 mod reminders;
+mod self_tools;
 mod self_update;
 mod skills;
 mod stack;
@@ -90,6 +91,7 @@ pub use profile::{
 pub use quota::QuotaConfig;
 pub use relay::*;
 pub use reminders::RemindersConfig;
+pub use self_tools::{IDLE_DAYS, MAX_ENABLED, SelfToolConfig};
 pub use self_update::SelfUpdateConfig;
 pub use skills::{BuiltinSkillsConfig, SkillsConfig};
 pub use stack::{Specialist, StackConfig};
@@ -399,6 +401,11 @@ pub struct HqConfig {
     #[serde(default)]
     pub remote_mcp: Vec<RemoteMcpServer>,
 
+    /// Tools HQ made for itself that the owner approved (`hq_tools::my_tool`). Written only by the
+    /// approved-card path.
+    #[serde(default)]
+    pub self_tools: Vec<SelfToolConfig>,
+
     /// Repositories the `github_write` tool may push `hq/` branches to (off when empty).
     #[serde(default)]
     pub github_write: GithubWriteConfig,
@@ -591,6 +598,7 @@ impl Default for HqConfig {
             github_copilot: GitHubCopilotConfig::default(),
             governance: GovernanceConfig::default(),
             remote_mcp: Vec::new(),
+            self_tools: Vec::new(),
             github_write: GithubWriteConfig::default(),
             skills: SkillsConfig::default(),
             decisions: DecisionsConfig::default(),
