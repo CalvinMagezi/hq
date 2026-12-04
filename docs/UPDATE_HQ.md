@@ -20,7 +20,9 @@ To look for one yourself, open **Settings**, then **Updates**, and tap **Check f
 
 ## On a computer
 
-Run `hq update --apply`. 
+Run `hq update --apply`.
+
+To update the HQ host on a computer from HQ on another device, for example your MacBook from your phone, ask HQ in the chat: "update the host on my MacBook". HQ looks first, shows one card with the computer and the version change, and the host pulls and checks the release itself. If the new build does not come up, the host puts the old one back. See "Updating a host from chat" in [the agent host](AGENT_HOST.md).
 
 ## On a server
 

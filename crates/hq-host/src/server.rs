@@ -30,6 +30,7 @@ const DEFAULT_QUIET_MS: u64 = 1_000;
 const DEFAULT_STABLE_MS: u64 = 300;
 const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
 static BUILD_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+static BUILD_SHA: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Names the build this host runs, such as `0.9.1-main.789`. The crate version alone says `0.9.1`
 /// for every build of a release line, so an owner looking at `host_check` could not tell a host
@@ -40,8 +41,24 @@ pub fn set_build_version(version: &str) {
     }
 }
 
+/// The commit this host was built from. A version such as `0.9.1-main.789` is a release's name;
+/// the commit is what tells two builds apart when a release is rebuilt.
+pub fn set_build_sha(sha: &str) {
+    if !sha.trim().is_empty() {
+        let _ = BUILD_SHA.set(sha.trim().to_string());
+    }
+}
+
 fn host_version() -> &'static str {
     BUILD_VERSION.get().map_or(CRATE_VERSION, String::as_str)
+}
+
+/// The build this process runs, as the update journal names builds.
+pub fn running_build() -> crate::update::Build {
+    crate::update::Build {
+        version: host_version().to_string(),
+        git_sha: BUILD_SHA.get().cloned().unwrap_or_default(),
+    }
 }
 /// The accept loop checks the stop flag this often.
 const ACCEPT_POLL: Duration = Duration::from_millis(50);
@@ -140,6 +157,10 @@ pub struct Server {
     stop: Arc<AtomicBool>,
     limits: Limits,
     exe: Option<ExeStamp>,
+    updates: Option<Arc<crate::update::State>>,
+    restart: Arc<AtomicBool>,
+    /// A new build waiting to be confirmed: `serve` starts the clock on it.
+    probation: bool,
     /// Held for the life of the server: one host per directory.
     _lock: File,
 }
@@ -148,11 +169,24 @@ pub struct Server {
 #[derive(Clone)]
 pub struct StopHandle {
     stop: Arc<AtomicBool>,
+    restart: Arc<AtomicBool>,
 }
 
 impl StopHandle {
     pub fn stop(&self) {
         self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Ends `serve` and asks the caller to exit with [`crate::update::RESTART_EXIT_CODE`], so the
+    /// service manager starts the host again (a new build, or the old one put back).
+    pub fn restart(&self) {
+        self.restart.store(true, Ordering::SeqCst);
+        self.stop();
+    }
+
+    /// Whether `serve` ended because a restart was asked for.
+    pub fn restart_requested(&self) -> bool {
+        self.restart.load(Ordering::SeqCst)
     }
 }
 
@@ -208,6 +242,9 @@ impl Server {
             stop: Arc::new(AtomicBool::new(false)),
             limits,
             exe: ExeStamp::current(),
+            updates: None,
+            restart: Arc::new(AtomicBool::new(false)),
+            probation: false,
             _lock: lock,
         })
     }
@@ -215,12 +252,29 @@ impl Server {
     pub fn stop_handle(&self) -> StopHandle {
         StopHandle {
             stop: self.stop.clone(),
+            restart: self.restart.clone(),
         }
+    }
+
+    /// Lets HQ ask this host to update itself (`host.update_check`, `host.update_apply`,
+    /// `host.update_confirm`). Without it those methods answer `update_unavailable`.
+    /// `probation` is true when the build now running was just swapped in and is waiting for
+    /// HQ's confirmation (see [`crate::update::on_boot`]).
+    pub fn with_updates(mut self, support: crate::update::Support, probation: bool) -> Self {
+        self.updates = Some(Arc::new(crate::update::State::new(support)));
+        self.probation = probation;
+        self
     }
 
     /// Accepts connections until stopped.
     pub fn serve(self) {
         self.host.watch_states(self.stop.clone());
+        if self.probation
+            && let Some(updates) = &self.updates
+        {
+            let handle = self.stop_handle();
+            updates.watch(move || handle.restart());
+        }
         let operator = Door::new(self.limits.max_connections, false);
         let agents = Door::new(self.limits.max_agent_connections, true);
         while !self.stop.load(Ordering::SeqCst) {
@@ -282,6 +336,7 @@ impl Server {
             stop: self.stop_handle(),
             limits: self.limits.clone(),
             exe: self.exe.clone(),
+            updates: self.updates.clone(),
             stop_after_reply: Cell::new(false),
         };
         let slot = Slot(open.clone());
@@ -356,6 +411,7 @@ struct Conn {
     stop: StopHandle,
     limits: Limits,
     exe: Option<ExeStamp>,
+    updates: Option<Arc<crate::update::State>>,
     stop_after_reply: Cell<bool>,
 }
 
@@ -499,8 +555,18 @@ impl Conn {
                     "agents_unsandboxed": agents.iter().filter(|a| a.sandbox == "none").count(),
                     "binary_stale": self.exe.as_ref().is_some_and(ExeStamp::is_stale),
                     "lockdown": self.host.lockdown_status(),
+                    "build_sha": running_build().git_sha,
+                    "update": self.updates.as_ref().map(|u| u.status()),
                 }))
             }
+            "host.update_check" => self.updates()?.check(self.busy()),
+            "host.update_apply" => {
+                let updates = self.updates()?;
+                let host = self.host.clone();
+                let handle = self.stop.clone();
+                updates.apply(&params, move || busy_of(&host), move || handle.restart())
+            }
+            "host.update_confirm" => self.updates()?.confirm(&params),
             // Locking is open to every operator caller; there is deliberately no
             // method that unlocks.
             "host.lockdown" => {
@@ -631,6 +697,19 @@ impl Conn {
             m if m.starts_with("agent.") => self.agent_call(m, &params),
             other => Err(body("unknown_method", format!("no method {other:?}"))),
         }
+    }
+
+    fn updates(&self) -> Result<&Arc<crate::update::State>, ErrorBody> {
+        self.updates.as_ref().ok_or_else(|| {
+            body(
+                "update_unavailable",
+                "this host was started without the ability to update itself",
+            )
+        })
+    }
+
+    fn busy(&self) -> crate::update::Busy {
+        busy_of(&self.host)
     }
 
     /// Runs `f` against the workspace folder, creating it first. A bad path or name is the
@@ -1195,6 +1274,25 @@ struct WaitParams {
     states: Vec<AgentState>,
     /// For `until: "state"`: how long the state must hold.
     stable_ms: Option<u64>,
+}
+
+/// What a restart would cut off: agents that are working or waiting, and plain commands.
+/// Idle and finished agents are resumed afterwards and cost nothing.
+fn busy_of(host: &Host) -> crate::update::Busy {
+    let mut busy = crate::update::Busy::default();
+    for pane in host.list() {
+        if !matches!(pane.status, PaneStatus::Running) {
+            continue;
+        }
+        match pane.state {
+            Some(AgentState::Working) => busy.working += 1,
+            Some(AgentState::Blocked) => busy.blocked += 1,
+            Some(_) => {}
+            None if pane.agent.is_none() => busy.commands += 1,
+            None => {}
+        }
+    }
+    busy
 }
 
 fn body(code: &str, message: impl Into<String>) -> ErrorBody {

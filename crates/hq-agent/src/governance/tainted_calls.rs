@@ -60,6 +60,10 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
         return hq_tools::helper_setup::describe(args)
             .map(|_| "would install coding helpers and open their sign-in on a computer".into());
     }
+    // Replacing the program a computer's host runs is never silent, in a clean chat too.
+    if tool == hq_tools::host_update::TOOL && hq_tools::host_update::changes_computer(args) {
+        return Some("would update the hq program a computer's host runs and restart it".into());
+    }
     // Starting a helper with its sandbox off is never silent, in a clean chat too.
     if tool == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
         && hq_tools::harness_session::unsandboxed::requested(args)

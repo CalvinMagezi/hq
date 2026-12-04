@@ -3,7 +3,7 @@ use super::{
     AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, AwaitingAgent, GitHead, Host,
     HostBackend, HostEvent, HostEvents, INVALID_KEYS_CODE, LaunchRequest, Launched, LogsSince,
     MergeAsk, MergeOutcome, PendingRead, PromptOutcome, PublishAsk, PublishOutcome, QuotaAsk,
-    WorktreeBase, WorktreeInfo, WorktreeRemoved, WorktreeStatus, bad_reply, parse_quotas,
+    UpdateOp, WorktreeBase, WorktreeInfo, WorktreeRemoved, WorktreeStatus, bad_reply, parse_quotas,
     shell_line, validate_keys,
 };
 use hq_core::quota::LaneQuota;
@@ -26,6 +26,8 @@ const SUBMIT_ECHO_WITHIN: Duration = Duration::from_secs(2);
 const STABLE_MS: u64 = 700;
 /// The host's own deadline for `host.quota` is 15 s; this leaves room for a remote hop.
 const QUOTA_CALL_TIMEOUT: Duration = Duration::from_secs(25);
+/// Looking for a release is the host's own network round trips (pointer, then manifest).
+const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(40);
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_LAUNCH_BOUND: Duration = Duration::from_secs(60);
 /// Silence after the first output that counts as "finished drawing".
@@ -648,6 +650,16 @@ impl HostBackend for NativeBackend {
     fn binary_stale(&self) -> Option<bool> {
         let status = self.call("host.status", json!({})).ok()?;
         status.get("binary_stale").and_then(Value::as_bool)
+    }
+
+    fn update_call(&self, op: UpdateOp, params: &Value) -> Result<Value, AgentHostError> {
+        let (method, within) = match op {
+            UpdateOp::Check => ("host.update_check", UPDATE_CHECK_TIMEOUT),
+            UpdateOp::Apply => ("host.update_apply", self.command_timeout),
+            UpdateOp::Status => ("host.status", self.command_timeout),
+            UpdateOp::Confirm => ("host.update_confirm", self.command_timeout),
+        };
+        self.call_within(method, params.clone(), within)
     }
 
     fn lockdown_status(&self) -> Result<Value, AgentHostError> {

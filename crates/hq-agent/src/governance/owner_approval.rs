@@ -115,6 +115,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
                 .unwrap_or_default(),
         );
     }
+    if tool == hq_tools::host_update::TOOL {
+        return hq_tools::host_update::changes_computer(args);
+    }
     if tool == hq_tools::github::coder::CODER_TOOL {
         let action = args
             .get("action")

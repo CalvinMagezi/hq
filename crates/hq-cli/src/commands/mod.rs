@@ -19,6 +19,8 @@ pub mod health;
 pub mod host;
 #[cfg(unix)]
 pub mod host_install;
+#[cfg(unix)]
+pub mod host_update;
 pub mod inbox;
 pub mod model_probe;
 pub mod reminders;

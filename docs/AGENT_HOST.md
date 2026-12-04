@@ -737,6 +737,70 @@ lane quota rows.
   `refresh` (asks the hosts now). Both obey the time limits.
 - It does not scan any filesystem and reads no credentials.
 
+### Updating a host from chat
+
+"Update the host on my MacBook" works from HQ on any machine that can reach that host, the
+phone included. The host pulls the release itself; HQ only says "update now" and follows. The
+tool is `host_update` (`crates/hq-tools/src/host_update/`), the host side is `crates/hq-host/src/update/`
+and `crates/hq-cli/src/commands/host_update.rs`, and the checks are `hq-update`'s.
+
+**What the owner sees.** HQ asks `check`, which says what the host runs, what the release channel
+offers, whether it can update now and what is busy. It tells you, and asks to `apply`. One approval
+card names the computer and the change ("from 0.9.1-main.4 to 0.9.1-main.5"), what the host checks
+and keeps, and what protects the old build. Approve it and HQ answers at once; a few minutes later
+the chat inbox says it is done, rolled back or failed.
+
+**What happens on the host**, in order:
+
+1. The host looks again at the signed channel pointer (replay protected), then the signed manifest
+   for its platform, and refuses anything but the version you approved, a downgrade, or a version it
+   blocked earlier. A build with no release key compiled in (a source build) never updates itself.
+2. It downloads only from the release host named by `agent_host.update` (GitHub releases of this
+   project by default), checks the SHA-256, unpacks one file with the strict unpacker, signs it on
+   macOS with the host's stable identity (`hq host sign`) and runs `--version` on the staged file.
+3. If a helper is working, waiting for an answer or running a command, it stops here and says so,
+   unless the call said `force`. It checks again after the download.
+4. It keeps the running build at `<run dir>/update/hq.previous`, writes `update.json` (0600), renames
+   the staged file over its own, and exits with code 75. launchd (`KeepAlive`) or systemd
+   (`Restart=on-failure`) starts the new build. A host started by hand has nothing to start it again,
+   so it refuses.
+5. The new build counts its starts. HQ confirms it (`host.update_confirm`) only after it answers
+   ordinary calls. More than three unconfirmed starts, or no confirmation inside
+   `agent_host.update.confirm_secs` (300 by default), and the host puts the old build back and
+   restarts itself. This runs in the host, so a phone that goes offline mid-update changes nothing.
+6. HQ resumes the helpers the restart stopped (the same path as any host restart) and leaves an inbox
+   note: updated, went back (with the reason), not updated (with the reason), or no answer.
+
+**Who may ask.** Only the owner's own chat, in its normal permission mode. `apply` is in the
+always-ask class, so it waits for a card in a clean chat and in a chat that has read outside text,
+never runs in a Drive, watch or follow-up turn with nobody to ask, and never runs in bypass mode.
+The card is bound to the exact arguments (computer, both versions, `force`); after a spent approval
+the governance layer sets `_hq_native_host_update` to their digest and the tool refuses without it.
+A helper, a team and a connector cannot ask at all. Over a bridge the host's gate allows only
+`host.update_check`, `host.update_apply` and `host.update_confirm` for this, and the host itself
+checks that the machine is service managed, that no update is waiting, and that the version asked for
+is the one the channel offers.
+
+**Nothing new leaves the machine.** The host downloads the release it would download for
+`hq update`, from the same release host. The phone sends a version number and receives status.
+
+**Limits, said plainly.**
+
+- Only the host's program file is replaced. The bridge's copy, `~/bin/hq`, the daemon and the desktop
+  app are other files and are not updated.
+- The first release with these methods must be installed on the computer once by hand (`install.sh`):
+  its running host does not know `host.update_*` yet, and `check` says so.
+- A source build counts as newer than every release of its line, so it is told to install a release
+  once. After that it follows the channel.
+- A new build that starts and answers but misbehaves is confirmed, so it is not rolled back; a new
+  build that cannot even run is rolled back by the boot count only if the service manager keeps
+  restarting it. `hq host update rollback` puts the previous file back by hand.
+- A laptop that sleeps during an update finishes it when it wakes; HQ follows for twenty minutes, and
+  the host's own rollback does not depend on HQ.
+
+On the computer itself, `hq host update` looks and `hq host update rollback` restores the previous
+build; both read the same checks.
+
 ## A host on another machine
 
 HQ on a server reaches a host on your laptop (or any machine) over ssh. Pair it with

@@ -14,6 +14,7 @@ mod disk_watchdog;
 mod github_write;
 mod governance;
 mod harness;
+mod host_update;
 mod inbox;
 mod instance;
 mod llm;
@@ -68,6 +69,10 @@ pub use disk_watchdog::DiskWatchdogConfig;
 pub use github_write::GithubWriteConfig;
 pub use governance::*;
 pub use harness::*;
+pub use host_update::{
+    DEFAULT_CHANNEL as DEFAULT_UPDATE_CHANNEL, DEFAULT_REPO as DEFAULT_UPDATE_REPO,
+    HostUpdateConfig,
+};
 pub use inbox::{FleetInboxConfig, HelperPolicy, InboxConfig};
 pub use instance::*;
 pub use llm::*;

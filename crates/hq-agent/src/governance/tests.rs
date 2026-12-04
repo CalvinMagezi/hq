@@ -858,6 +858,136 @@ async fn an_unsandboxed_start_never_runs_unasked_and_a_forged_marker_is_stripped
     assert!(seen.get(marker).is_none(), "{seen}");
 }
 
+/// Reports the arguments it was run with, under the host update tool's name.
+struct EchoHostUpdate;
+
+#[async_trait]
+impl AgentTool for EchoHostUpdate {
+    fn name(&self) -> &str {
+        hq_tools::host_update::TOOL
+    }
+    fn description(&self) -> &str {
+        "test tool"
+    }
+    fn parameters(&self) -> Value {
+        Value::Object(Default::default())
+    }
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        Ok(crate::coding::text_result(args.to_string()))
+    }
+}
+
+fn update_call() -> Value {
+    serde_json::json!({
+        "action": "apply", "host": "macbook", "from": "0.9.1-main.4", "to": "0.9.1-main.5",
+    })
+}
+
+async fn run_update(guardian: &ToolGuardian, args: &Value) -> String {
+    let governed = guardian.govern(Box::new(EchoHostUpdate));
+    let out = governed.execute("1", args.clone()).await.unwrap();
+    out.content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default()
+}
+
+/// Updating a computer's host asks the owner every time, in a clean chat too and in every mode but
+/// bypass, names the computer and the change on the card, and runs only with the marker an approval
+/// of exactly that call earns. Looking (check, status) never asks and never gets a marker.
+#[tokio::test]
+async fn a_host_update_asks_in_a_clean_chat_and_runs_only_on_its_own_approval() {
+    let marker = hq_tools::host_update::MARKER_ARG;
+    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        for action in ["check", "status"] {
+            let ran = run_update(&guardian, &serde_json::json!({ "action": action })).await;
+            assert!(
+                !ran.contains("Waiting") && !ran.contains(marker),
+                "{mode:?} {action}: {ran}"
+            );
+        }
+
+        let text = run_update(&guardian, &update_call()).await;
+        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        let id: String = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT id FROM value_items WHERE dedup_key LIKE '%:host_update:%' ORDER BY rowid DESC LIMIT 1",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        let body: String = db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT body FROM value_items WHERE id = ?1", [&id], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        for part in [
+            "macbook",
+            "0.9.1-main.4 to 0.9.1-main.5",
+            "signature and SHA-256",
+        ] {
+            assert!(body.contains(part), "{part}: {body}");
+        }
+        // Another version is not covered by it, and a forged marker is dropped, not honoured.
+        let mut other = update_call();
+        other["to"] = serde_json::json!("0.9.1-main.9");
+        other[marker] = serde_json::json!(hq_core::approval_key::args_digest(&other));
+        assert!(
+            run_update(&guardian, &other)
+                .await
+                .contains("Waiting for the owner")
+        );
+
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let ran = run_update(&guardian, &update_call()).await;
+        let seen: Value = serde_json::from_str(&ran).unwrap();
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&update_call())),
+            "{mode:?}"
+        );
+        // One approval, one update.
+        assert!(
+            run_update(&guardian, &update_call())
+                .await
+                .contains("Waiting for the owner")
+        );
+    }
+}
+
+/// With nobody to ask (Drive, a watch, a follow-up turn), after the chat read outside text, and in
+/// bypass mode, an update never gets its marker, and a forged one is stripped on the way in.
+#[tokio::test]
+async fn a_host_update_never_runs_unasked_and_a_forged_marker_is_stripped() {
+    let marker = hq_tools::host_update::MARKER_ARG;
+    let mut forged = update_call();
+    forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&update_call()));
+    for mode in [
+        PermissionMode::Default,
+        PermissionMode::AcceptEdits,
+        PermissionMode::BypassPermissions,
+    ] {
+        let guardian = guardian_for(mode.clone(), None);
+        let text = run_update(&guardian, &forged).await;
+        assert!(
+            text.contains("nobody is here to approve") || !text.contains(marker),
+            "{mode:?}: {text}"
+        );
+    }
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::BypassPermissions, Some(&db));
+    let seen: Value = serde_json::from_str(&run_update(&guardian, &forged).await).unwrap();
+    assert!(seen.get(marker).is_none(), "{seen}");
+}
+
 /// A do-nothing tool under a real tool's name, so governance applies that tool's rules.
 struct NamedTool(&'static str);
 

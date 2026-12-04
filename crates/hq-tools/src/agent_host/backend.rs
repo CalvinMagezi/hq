@@ -52,6 +52,20 @@ pub struct CommandRun {
     pub env: Vec<(String, String)>,
 }
 
+/// One step of updating a host's own build (`host_update`). The host does the work and answers;
+/// nothing here changes a file on that machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateOp {
+    /// What the release channel offers against the build the host runs, and what is busy.
+    Check,
+    /// Starts the pull, swap and restart. Answers at once.
+    Apply,
+    /// The host's own account: build, update state, the journal.
+    Status,
+    /// Tells the new build it is wanted, ending its probation.
+    Confirm,
+}
+
 /// The sentence that goes beside a host whose running code is older than what is installed.
 pub const STALE_HOST_NOTE: &str = "A newer hq is installed on this machine than the one this host is running, so fixes made since it started (folder trust, sandbox, dialogs) are not in effect. Restart the host service when no agent is mid-task (rerun scripts/install-hq.sh with HQ_RESTART_HOST=1); that stops the agents it runs, and they stay resumable.";
 
@@ -313,6 +327,18 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
     fn binary_stale(&self) -> Option<bool> {
         None
     }
+    /// One step of a host updating itself from the signed release channel. Only the built-in
+    /// host can, and only a build that knows the method.
+    fn update_call(
+        &self,
+        _op: UpdateOp,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot update itself", self.name()),
+        })
+    }
     /// The lockdown in force on this host, `null` when there is none.
     fn lockdown_status(&self) -> Result<serde_json::Value, AgentHostError> {
         Ok(serde_json::Value::Null)
@@ -542,6 +568,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn lockdown_status(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).lockdown_status()
+    }
+    fn update_call(
+        &self,
+        op: UpdateOp,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).update_call(op, params)
     }
     fn list_dirs(&self, path: Option<&str>) -> Result<serde_json::Value, AgentHostError> {
         (**self).list_dirs(path)

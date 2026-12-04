@@ -7,7 +7,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const LAUNCHD_LABEL: &str = "com.hq.host";
+pub(crate) const LAUNCHD_LABEL: &str = "com.hq.host";
 pub(crate) const SYSTEMD_UNIT: &str = "hq-host.service";
 const DIR_MODE: u32 = 0o700;
 const FILE_MODE: u32 = 0o600;

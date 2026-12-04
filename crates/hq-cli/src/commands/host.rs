@@ -82,6 +82,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "join" => super::host_install::join(arg.as_deref(), addr.as_deref()),
         "add" => super::host_install::add(arg.as_deref(), from.as_deref()),
         "check" => super::host_install::check(arg.as_deref()),
+        "update" => super::host_update::run(&dir, arg.as_deref()),
         "authorize" if gate_key.is_some() => super::host_install::authorize_gate(
             gate_key.as_deref(),
             from.as_deref(),
@@ -90,7 +91,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "authorize" => super::host_install::authorize(key.as_deref(), from.as_deref()),
         "gate-key" => gate_key_command(arg.as_deref()),
         other => bail!(
-            "unknown subcommand '{other}': use serve, status, stop, lockdown, unlock, install, sign, authorize, gate-key, report, policy-check or gate"
+            "unknown subcommand '{other}': use serve, status, stop, lockdown, unlock, install, sign, update, authorize, gate-key, report, policy-check or gate"
         ),
     }
 }
@@ -200,6 +201,8 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
         bail!("--max-agents and --max-starts must be at least 1");
     }
     hq_host::set_build_version(super::update::VERSION);
+    hq_host::set_build_sha(super::update::GIT_SHA);
+    let updates = update_support(&dir)?;
     let host = Arc::new(
         Host::with_detector(state_rules())
             .with_hq_paths(hq_paths())
@@ -218,8 +221,11 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
         );
     }
     let gate_config = plan_gate()?;
-    let server = Server::bind(&dir, host.clone())
+    let mut server = Server::bind(&dir, host.clone())
         .with_context(|| format!("starting the host in {}", dir.display()))?;
+    if let Some((support, probation)) = updates {
+        server = server.with_updates(support, probation);
+    }
     let gate = start_gate(gate_config, &dir)?;
     match hq_host::ensure_workspace() {
         Ok(root) => println!("hq host workspace {}", root.display()),
@@ -250,7 +256,64 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     if let Some(awake) = awake {
         awake.stop();
     }
-    Ok(result?)
+    result?;
+    if stop.restart_requested() {
+        // The agents are stopped and listed for the next start; the service manager starts the
+        // host again, with the new build or with the old one put back.
+        println!("hq host restarting");
+        std::process::exit(hq_host::update::RESTART_EXIT_CODE);
+    }
+    Ok(())
+}
+
+/// What lets this host update itself when HQ asks, and what an update already swapped in has to
+/// do first. `Ok(None)` when it is off, or this build or machine cannot do it (said on stderr).
+/// Exits at once when a new build has been unconfirmed through too many starts: the old build is
+/// put back and the service manager starts it, before anything else of this host runs.
+fn update_support(dir: &std::path::Path) -> Result<Option<(hq_host::update::Support, bool)>> {
+    use hq_host::update::{self, Boot};
+    let cfg = hq_core::config::HqConfig::load()
+        .map(|c| c.agent_host.update)
+        .unwrap_or_default();
+    if !cfg.enabled {
+        return Ok(None);
+    }
+    let running = hq_host::running_build();
+    let probation = match update::on_boot(dir, &running, update::MAX_UNCONFIRMED_BOOTS) {
+        Boot::Normal => false,
+        Boot::Probation => true,
+        Boot::Rollback(why) => {
+            match update::roll_back(dir, &why) {
+                Ok(_) => eprintln!(
+                    "hq host: putting the previous build back: {why}; the service manager starts it"
+                ),
+                Err(e) => eprintln!("hq host: could not put the previous build back ({why}): {e}"),
+            }
+            std::process::exit(update::RESTART_EXIT_CODE);
+        }
+    };
+    let exe = super::host_update::host_exe()?;
+    let updater =
+        match super::host_update::updater(dir, &exe, &cfg, tokio::runtime::Handle::current()) {
+            Ok(u) => u,
+            Err(why) => {
+                eprintln!("hq host: not able to update itself when asked: {why}");
+                return Ok(None);
+            }
+        };
+    let managed = update::service_managed(
+        &|k| std::env::var(k).ok(),
+        super::host_install::LAUNCHD_LABEL,
+    );
+    let support = update::Support {
+        updater: std::sync::Arc::new(updater),
+        dir: dir.to_path_buf(),
+        exe,
+        running,
+        service_managed: managed,
+        confirm_window: Duration::from_secs(cfg.confirm_window_secs()),
+    };
+    Ok(Some((support, probation)))
 }
 
 /// How often the host checks whether any agent is still running, for `keep_awake`.
