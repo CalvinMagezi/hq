@@ -226,6 +226,14 @@ impl HqTool for FileDeliverTool {
         "file_deliver"
     }
 
+    /// Shown in the phone's deferred catalog and read by the per-turn hint ranker: the words a
+    /// person asks with (send me the file, attach, download), since the description speaks of the vault.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Hand the owner a file you made with a script. Send me the file, attach, download, email xlsx docx pptx pdf csv image",
+        )
+    }
+
     fn description(&self) -> &str {
         "Bring a file you made (with a script or a shell) into the vault so the owner can open it: \
          copies it to Exports/<yyyy-mm>/ and returns a `files` entry the chat shows as a card. Only \

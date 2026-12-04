@@ -1014,6 +1014,112 @@ async fn a_mobile_turn_sends_a_small_fixed_prompt() {
     assert!(!deferred.contains(&"vault_search".to_string()));
 }
 
+/// Everything HQ promises the owner it can do (`assets/capabilities.yaml`, which feeds the chips
+/// and the "Things you can offer" block) has to be reachable from a phone chat, where most tools
+/// are deferred. Reachable means one of the capability's tools is eager, or the per-turn hint
+/// names one of them for the capability's own example sentence and for the ways people really ask.
+/// The office tools were once absent from both, so a phone said "I can't make files".
+#[cfg(feature = "suite")]
+#[tokio::test]
+async fn every_capability_the_guidance_promises_is_reachable_on_a_phone() {
+    let session = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
+    let registered = session.tool_names().await;
+    let deferred = session.deferred_tool_catalog().await;
+    let is_deferred = |t: &str| deferred.iter().any(|(n, _)| n == t);
+
+    let mut unreachable = Vec::new();
+    let mut checked = 0;
+    for cap in hq_tools::capabilities::catalog() {
+        if !cap.tools.iter().all(|t| registered.contains(t)) {
+            // Needs something this measurement build lacks (a connected account); the office
+            // group is checked by name below, so it cannot hide here.
+            continue;
+        }
+        checked += 1;
+        if cap.tools.iter().all(|t| !is_deferred(t)) {
+            continue;
+        }
+        // Deferred is fine only when `tool_search` can load it, which means it is in the catalog.
+        // The pointer on top of that is held to the documents group for now.
+        if cap.group != "documents" {
+            continue;
+        }
+        let named = crate::tool_hint::likely_tools(&cap.example, &deferred);
+        if !cap.tools.iter().any(|t| named.contains(t)) {
+            unreachable.push(format!(
+                "{}: \"{}\" names {named:?}, wanted one of {:?}",
+                cap.id, cap.example, cap.tools
+            ));
+        }
+    }
+    assert!(checked >= 15, "only {checked} capabilities were checked");
+    assert!(
+        unreachable.is_empty(),
+        "a phone's hint would not point at the tool for:\n{}",
+        unreachable.join("\n")
+    );
+
+    // The office group by name: if a build drops these tools the loop above skips the capability
+    // and nothing would say so.
+    for t in [
+        "office_create",
+        "office_export",
+        "office_edit",
+        "office_file",
+        "file_deliver",
+        "vault_export",
+        "convert_from_markdown",
+    ] {
+        assert!(registered.iter().any(|n| n == t), "{t} is not registered");
+    }
+}
+
+/// The ways a person actually asks for a file, not the catalog's own sentences. Each has to make
+/// the hint name the tool that does it, or the model answers in text and says it cannot.
+#[cfg(feature = "suite")]
+#[tokio::test]
+async fn a_phone_asking_for_a_file_is_pointed_at_the_tool_that_makes_it() {
+    let session = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
+    let deferred = session.deferred_tool_catalog().await;
+    let asks: &[(&str, &[&str])] = &[
+        ("make me a spreadsheet of my shop stock", &["office_create"]),
+        ("put this in excel", &["office_create", "office_export"]),
+        ("build a budget sheet for the term fees", &["office_create"]),
+        (
+            "write a one page brief as a word document",
+            &["office_create"],
+        ),
+        ("make slides for tomorrow's meeting", &["office_create"]),
+        ("I need a powerpoint about our prices", &["office_create"]),
+        ("turn that sheet into an xlsx file", &["office_export"]),
+        (
+            "send me that report as a pdf",
+            &["office_export", "vault_export"],
+        ),
+        (
+            "give me the file so I can email it",
+            &["office_export", "file_deliver"],
+        ),
+        ("add June's sales to my stock sheet", &["office_edit"]),
+        ("this pdf is too big, make it smaller", &["office_file"]),
+    ];
+    let missed: Vec<String> = asks
+        .iter()
+        .filter_map(|(ask, wanted)| {
+            let named = crate::tool_hint::likely_tools(ask, &deferred);
+            (!wanted.iter().any(|w| named.iter().any(|n| n == w)))
+                .then(|| format!("\"{ask}\" names {named:?}, wanted one of {wanted:?}"))
+        })
+        .collect();
+    assert!(missed.is_empty(), "no pointer for:\n{}", missed.join("\n"));
+}
+
 mod pinned_model {
     use super::*;
     use crate::backend::registry::{BackendRegistry, BackendRegistryError};
