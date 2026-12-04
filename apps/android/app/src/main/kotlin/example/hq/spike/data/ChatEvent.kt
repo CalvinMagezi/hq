@@ -32,6 +32,9 @@ sealed interface ChatEvent {
     /** HQ's answer to `resume`: while [running] the reply so far, else the id of the thread's last saved message. */
     data class ReplySoFar(val threadId: String?, val running: Boolean, val content: String, val messageId: String?) : ChatEvent
 
+    /** Topics of a chat changed (a fold, a rename, a merge, a settle): a client holding a smaller [rev] refetches what it shows. */
+    data class TopicsSync(val threadId: String?, val rev: Long, val topicIds: List<String>) : ChatEvent
+
     /** An HQ Suite edit (the phone's, the web's or an agent's) wrote the note at [path]; [hash] is its new revision. */
     data class NoteEdited(val path: String, val hash: String?) : ChatEvent
 
@@ -57,6 +60,7 @@ sealed interface ChatEvent {
                 "chat_duplicate" -> Duplicate(o.optStringOrNull("client_id"), thread, o.optStringOrNull("message_id"))
                 "thread_title" -> thread?.let { Titled(it, o.optString("title")) }
                 "sessions:sync" -> SessionsChanged(thread)
+                "topics:sync" -> TopicsSync(thread, o.optLong("rev", 0), o.optJSONArray("topic_ids").strings())
                 "message_starred" -> o.optStringOrNull("message_id")?.let { Starred(thread, it, o.optStringOrNull("starred_at")) }
                 "stream_lag" -> Lagged(o.optInt("skipped"))
                 "reply_so_far" -> ReplySoFar(thread, o.optBoolean("running", false), o.optString("content"), o.optStringOrNull("message_id"))
