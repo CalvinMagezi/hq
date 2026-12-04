@@ -7,7 +7,7 @@ fn call() -> Value {
     json!({
         "host": "laptop",
         "cwd": "/Users/alice/project",
-        "argv": ["gh", "pr", "view", "12", "--json", "state"],
+        "argv": ["gh", "pr", "comment", "12", "--body", "looks good"],
     })
 }
 
@@ -171,7 +171,10 @@ fn a_run_reports_how_it_ended_and_replaces_secrets_again() {
     assert_eq!(out["ok"], true);
     assert_eq!(out["exit_code"], 0);
     assert_eq!(out["seconds"], 1.5);
-    assert_eq!(out["command"], "gh pr view 12 --json state", "{out}");
+    assert_eq!(
+        out["command"], "gh pr comment 12 --body 'looks good'",
+        "{out}"
+    );
     let stdout = out["stdout"].as_str().unwrap();
     assert!(
         stdout.contains("[REDACTED]") && !stdout.contains("a1B2c3D4"),
@@ -214,4 +217,137 @@ fn a_host_too_old_to_know_the_call_says_how_to_update_it() {
     let host: Host = Arc::new(ScriptedHost::new(path).without_binary_preflight());
     let err = run(&host, &call()).unwrap_err().to_string();
     assert!(err.contains("host_update"), "{err}");
+}
+
+/// A scripted host that answers `exec` with `exec_reply` and `realpath` with `real_reply` (or
+/// fails the call, like an older host, when there is none), and logs what it was asked.
+fn probe_host(exec_reply: &str, real_reply: Option<&str>) -> (tempfile::TempDir, Host) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("exec.json"), exec_reply).unwrap();
+    if let Some(r) = real_reply {
+        std::fs::write(dir.path().join("real.json"), r).unwrap();
+    }
+    let script = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho \"$@\" >> \"$d/calls.log\"\ncase \"$1\" in\n  exec) cat \"$d/exec.json\" ;;\n  realpath) cat \"$d/real.json\" || exit 1 ;;\n  *) exit 1 ;;\nesac\n";
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host: Host = Arc::new(ScriptedHost::new(path).without_binary_preflight());
+    (dir, host)
+}
+
+const OK: &str =
+    r#"{"program":"/usr/bin/x","exit_code":0,"stdout":"fine","stderr":"","duration_ms":5}"#;
+
+fn probe_call(argv: Value) -> Value {
+    with("argv", argv)
+}
+
+#[test]
+fn a_probe_needs_no_card_and_a_command_does() {
+    assert!(!changes_computer(&probe_call(json!([
+        "herdr",
+        "--version"
+    ]))));
+    assert!(!changes_computer(&probe_call(json!(["git", "status"]))));
+    assert!(changes_computer(&call()));
+    assert!(changes_computer(&probe_call(json!(["git", "push"]))));
+    // What a version or a help text prints leaves the chat clean; a repository's text does not.
+    assert!(!output_taints(&probe_call(json!(["herdr", "--help"]))));
+    assert!(output_taints(&probe_call(json!(["git", "log"]))));
+    assert!(output_taints(&call()));
+}
+
+#[test]
+fn a_version_probe_runs_with_a_short_limit_and_no_path_check() {
+    let (dir, host) = probe_host(OK, None);
+    let args = probe_call(json!(["herdr", "--version"]));
+    let out = run(&host, &args).unwrap();
+    assert_eq!(out["ok"], true);
+    let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(asked.contains("\"timeout_secs\":30"), "{asked}");
+    assert!(!asked.contains("realpath"), "{asked}");
+    // A longer limit asked for does not stretch a probe.
+    let mut slow = args;
+    slow["timeout_secs"] = json!(600);
+    run(&host, &slow).unwrap();
+    let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(!asked.contains("\"timeout_secs\":600"), "{asked}");
+}
+
+#[test]
+fn a_repository_probe_runs_git_without_what_the_repository_names() {
+    let real = r#"{"home":"/Users/alice","resolved":["/Users/alice/project"]}"#;
+    let (dir, host) = probe_host(OK, Some(real));
+    run(&host, &probe_call(json!(["git", "diff", "--stat"]))).unwrap();
+    let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    for want in [
+        "core.fsmonitor=false",
+        "core.hooksPath=/dev/null",
+        "--no-ext-diff",
+        "--no-textconv",
+    ] {
+        assert!(asked.contains(want), "{want}: {asked}");
+    }
+}
+
+#[test]
+fn a_file_read_checks_where_links_lead_before_it_runs() {
+    let args = probe_call(json!(["cat", "notes.md", "link"]));
+    // Inside the project folder: runs.
+    let real = r#"{"home":"/Users/alice","resolved":["/Users/alice/project","/Users/alice/project/notes.md","/Users/alice/project/link"]}"#;
+    let (_d, host) = probe_host(OK, Some(real));
+    assert_eq!(run(&host, &args).unwrap()["ok"], true);
+    // A link that leads out of the folder, to a secret, or the folder is not under home.
+    for real in [
+        r#"{"home":"/Users/alice","resolved":["/Users/alice/project","/Users/alice/project/notes.md","/Users/alice/.ssh/id_rsa"]}"#,
+        r#"{"home":"/Users/alice","resolved":["/Users/alice/project","/Users/alice/project/notes.md","/Users/alice/other/x"]}"#,
+        r#"{"home":"/Users/alice","resolved":["/Users/alice/.ssh","/Users/alice/.ssh/notes.md","/Users/alice/.ssh/link"]}"#,
+        r#"{"home":"/Users/alice","resolved":["/Users/alice","/Users/alice/notes.md","/Users/alice/link"]}"#,
+        r#"{"home":"/Users/alice","resolved":["/etc","/etc/notes.md","/etc/link"]}"#,
+        r#"{"home":"/Users/alice","resolved":["/Users/alice/project/.git","/Users/alice/project/.git/notes.md","/Users/alice/project/.git/link"]}"#,
+    ] {
+        let (dir, host) = probe_host(OK, Some(real));
+        let err = run(&host, &args).unwrap_err().to_string();
+        assert!(
+            err.contains("without a card") && err.contains("/bin/cat"),
+            "{err}"
+        );
+        let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+        assert!(!asked.contains("exec"), "nothing ran: {asked}");
+    }
+}
+
+#[test]
+fn a_host_that_cannot_resolve_paths_does_not_read_files_without_a_card() {
+    let (dir, host) = probe_host(OK, None);
+    let err = run(&host, &probe_call(json!(["ls"])))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("host_update") && err.contains("without a card"),
+        "{err}"
+    );
+    let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(!asked.contains("exec"), "{asked}");
+}
+
+#[test]
+fn merging_a_pull_request_is_steered_to_pr_merge() {
+    for argv in [
+        json!(["gh", "pr", "merge", "12"]),
+        json!(["gh", "pr", "merge", "12", "--squash"]),
+        json!(["/opt/homebrew/bin/gh", "-R", "o/r", "pr", "merge", "12"]),
+        json!(["sh", "-c", "cd x && gh pr merge 12 --auto"]),
+        json!(["gh", "api", "-X", "PUT", "repos/o/r/pulls/12/merge"]),
+    ] {
+        let why = refusal(&probe_call(argv.clone())).unwrap_or_else(|| panic!("{argv}"));
+        assert!(why.contains("pr_merge"), "{why}");
+    }
+    for argv in [
+        json!(["gh", "pr", "view", "12"]),
+        json!(["gh", "pr", "comment", "12", "--body", "merge later"]),
+        json!(["git", "merge", "main"]),
+    ] {
+        assert_eq!(refusal(&probe_call(argv.clone())), None, "{argv}");
+    }
 }

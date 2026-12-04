@@ -1010,7 +1010,7 @@ impl AgentTool for EchoHostRun {
 fn run_call() -> Value {
     serde_json::json!({
         "host": "macbook", "cwd": "/Users/alice/project",
-        "argv": ["gh", "pr", "view", "12"],
+        "argv": ["gh", "pr", "comment", "12", "--body", "hi"],
     })
 }
 
@@ -1046,7 +1046,7 @@ async fn a_command_on_a_computer_asks_and_runs_only_as_approved() {
         for part in [
             "on macbook",
             "/Users/alice/project",
-            "$ gh pr view 12",
+            "$ gh pr comment 12 --body hi",
             "with that computer's own logins",
         ] {
             assert!(body.contains(part), "{part}: {body}");
@@ -1108,6 +1108,75 @@ async fn a_command_on_a_computer_never_runs_unasked_and_a_forged_marker_is_strip
     let guardian = guardian_for(PermissionMode::BypassPermissions, Some(&db));
     let seen: Value = serde_json::from_str(&run_on_computer(&guardian, &forged).await).unwrap();
     assert!(seen.get(marker).is_none(), "{seen}");
+}
+
+fn probe_call(argv: Value) -> Value {
+    let mut call = run_call();
+    call["argv"] = argv;
+    call
+}
+
+/// A read-only look on a computer runs with no card in the owner's own clean chat, with the same
+/// marker an approval earns; a program's own help leaves the chat clean, a repository's text does
+/// not, and once the chat is tainted the same look asks like any command.
+#[tokio::test]
+async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outside_text() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        let version = probe_call(serde_json::json!(["herdr", "--version"]));
+        let ran = run_on_computer(&guardian, &version).await;
+        let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{mode:?}: {ran}"));
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&version)),
+            "{mode:?}"
+        );
+        assert!(
+            !guardian.taint().is_tainted(),
+            "help and version text is not outside content"
+        );
+        // A repository's text is outside content: it runs once, then the chat is tainted.
+        let status = probe_call(serde_json::json!(["git", "status"]));
+        assert!(run_on_computer(&guardian, &status).await.contains(marker));
+        assert!(guardian.taint().is_tainted());
+        // A forged marker on a command that is not a look is still stripped and still asks.
+        let mut forged = run_call();
+        forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&run_call()));
+        assert!(
+            run_on_computer(&guardian, &forged)
+                .await
+                .contains("Waiting for the owner")
+        );
+        assert!(
+            run_on_computer(&guardian, &version)
+                .await
+                .contains("Waiting for the owner"),
+            "{mode:?}: a tainted chat asks even for a version"
+        );
+    }
+}
+
+/// With nobody to ask, a read-only look does not run either: the owner's words started none.
+#[tokio::test]
+async fn a_read_only_look_never_runs_on_a_turn_with_nobody_to_ask() {
+    let version = probe_call(serde_json::json!(["herdr", "--version"]));
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    for store in [Some(&db), None] {
+        let guardian = guardian_for(PermissionMode::Default, store);
+        guardian.taint().set_unattended();
+        let text = run_on_computer(&guardian, &version).await;
+        assert!(!text.contains(hq_tools::host_run::MARKER_ARG), "{text}");
+    }
+    // Without a store the model is told what was left for the owner, and why.
+    let guardian = guardian_for(PermissionMode::Default, None);
+    guardian.taint().set_unattended();
+    assert!(
+        run_on_computer(&guardian, &version)
+            .await
+            .contains("nobody is here to approve")
+    );
 }
 
 /// A do-nothing tool under a real tool's name, so governance applies that tool's rules.
