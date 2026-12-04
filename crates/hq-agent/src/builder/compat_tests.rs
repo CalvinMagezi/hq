@@ -1,6 +1,5 @@
-//! Contract tests: what a web-chat turn can do today. The orchestrator role
-//! work must keep every name here callable for the Implementor role, and keep
-//! the spawn and steer tools for the Orchestrator role too.
+//! Contract tests: what a web-chat turn can do. The chat has one mode, so every name here stays
+//! callable on the owner's own typed turn.
 
 use super::*;
 use crate::session::SessionConfig;
@@ -75,23 +74,18 @@ pub(super) const PLANNING_AND_READ_TOOLS: &[&str] = &[
 ];
 
 pub(super) async fn web_chat_tool_names() -> Vec<String> {
-    tool_names_for(SessionRole::Implementor).await
-}
-
-pub(super) async fn tool_names_for(role: SessionRole) -> Vec<String> {
-    let session = chat_session(role, PermissionMode::Default).await;
+    let session = chat_session(PermissionMode::Default).await;
     let mut names = session.tool_names().await;
     names.sort();
     names
 }
 
-async fn chat_session(role: SessionRole, mode: PermissionMode) -> crate::session::AgentSession {
-    chat_session_with(role, mode, |b| b).await
+async fn chat_session(mode: PermissionMode) -> crate::session::AgentSession {
+    chat_session_with(mode, |b| b).await
 }
 
-/// A chat session for `role`, with the builder adjusted first (an unattended turn, an ask).
+/// A chat session with the builder adjusted first (an unattended turn, an ask).
 async fn chat_session_with(
-    role: SessionRole,
     mode: PermissionMode,
     adjust: impl FnOnce(SessionBuilder) -> SessionBuilder,
 ) -> crate::session::AgentSession {
@@ -103,7 +97,6 @@ async fn chat_session_with(
     };
     let cwd = vault.path().to_path_buf();
     adjust(SessionBuilder::from_config(&config))
-        .role(role)
         .permission_mode(mode)
         .working_dir(cwd.clone())
         .session_config(SessionConfig {
@@ -117,17 +110,15 @@ async fn chat_session_with(
 }
 
 #[tokio::test]
-async fn both_chat_roles_are_told_to_plan_in_tasks_and_the_vault() {
-    for role in [SessionRole::Implementor, SessionRole::Orchestrator] {
-        let session = chat_session(role, PermissionMode::Default).await;
-        let prompt = session.system_prompt().expect("chat has a system prompt");
-        assert!(prompt.contains("## Planning"), "{role:?}");
-    }
+async fn the_chat_is_told_to_plan_in_tasks_and_the_vault() {
+    let session = chat_session(PermissionMode::Default).await;
+    let prompt = session.system_prompt().expect("chat has a system prompt");
+    assert!(prompt.contains("## Planning"));
 }
 
 #[tokio::test]
 async fn a_read_only_session_is_not_told_to_plan() {
-    let session = chat_session(SessionRole::Implementor, PermissionMode::DontAsk).await;
+    let session = chat_session(PermissionMode::DontAsk).await;
     let prompt = session.system_prompt().expect("chat has a system prompt");
     assert!(!prompt.contains("## Planning"));
 }
@@ -151,7 +142,7 @@ fn only_a_top_level_session_with_the_tools_is_told_to_plan() {
     }
 }
 
-/// Today's web chat can do all of this. The orchestrator role must not take any of it away.
+/// The web chat can do all of this.
 #[tokio::test]
 async fn web_chat_keeps_spawn_steer_and_planning_tools() {
     let names = web_chat_tool_names().await;
@@ -163,9 +154,10 @@ async fn web_chat_keeps_spawn_steer_and_planning_tools() {
     }
 }
 
-/// The writers the orchestrator role is meant to remove exist today, so the removal is a real change.
+/// The owner's chat has the file writers and the shell: nothing takes them away by role. Each one
+/// that changes things outside the vault asks the owner first.
 #[tokio::test]
-async fn web_chat_today_has_the_writers_the_role_will_remove() {
+async fn web_chat_has_the_writers_and_the_shell() {
     let names = web_chat_tool_names().await;
     for writer in [
         "edit_file",
@@ -183,7 +175,7 @@ async fn web_chat_today_has_the_writers_the_role_will_remove() {
     }
     assert!(
         !names.iter().any(|n| n == "config_manage"),
-        "config_manage is MCP-only today; if it reached native sessions the role must remove it"
+        "config_manage is MCP-only today; it is not in the chat's list"
     );
 }
 
@@ -216,194 +208,6 @@ fn implementor_prompt_block_is_pinned() {
     assert!(block.trim_end().ends_with("CALLER INSTRUCTIONS"));
     let building = implementor_block(true);
     assert!(building.contains("Development work on your own source"));
-}
-
-#[test]
-fn orchestrator_prompt_block_has_no_coding_framing() {
-    let derived = DerivedPromptBlocks {
-        can_build_self: true,
-        role: SessionRole::Orchestrator,
-        ..Default::default()
-    };
-    let block = build_harness_block(
-        Some("CALLER INSTRUCTIONS"),
-        crate::tool_policy::Preset::Cloud,
-        None,
-        100,
-        derived,
-    );
-    assert!(block.contains("You are the HQ orchestrator."));
-    for banned in [
-        "primary coding agent",
-        "Self-Management",
-        "Development work on your own source",
-    ] {
-        assert!(!block.contains(banned), "{banned} leaked into: {block}");
-    }
-    assert!(block.contains("**Delegation:** `spawn_subagents`"));
-    assert!(block.trim_end().ends_with("CALLER INSTRUCTIONS"));
-}
-
-/// The role takes away exactly the named writers (and the shell only when no sandbox can contain it).
-#[tokio::test]
-async fn orchestrator_catalog_is_today_minus_the_removal_set() {
-    let today = web_chat_tool_names().await;
-    let orchestrator = tool_names_for(SessionRole::Orchestrator).await;
-    let mut expected_gone: Vec<&str> = ORCHESTRATOR_REMOVED_TOOLS
-        .iter()
-        .copied()
-        .filter(|t| today.iter().any(|n| n == t))
-        .collect();
-    if crate::bash_sandbox::available_backend_for(false).is_none() {
-        expected_gone.push("bash");
-    }
-    let mut gone: Vec<&str> = today
-        .iter()
-        .filter(|n| !orchestrator.contains(n))
-        .map(String::as_str)
-        .collect();
-    gone.sort_unstable();
-    expected_gone.sort_unstable();
-    assert_eq!(gone, expected_gone);
-    let added: Vec<&String> = orchestrator.iter().filter(|n| !today.contains(n)).collect();
-    assert!(added.is_empty(), "the role must not add tools: {added:?}");
-}
-
-#[tokio::test]
-async fn orchestrator_keeps_spawn_steer_and_planning_tools() {
-    let names = tool_names_for(SessionRole::Orchestrator).await;
-    for required in SPAWN_AND_STEER_TOOLS.iter().chain(PLANNING_AND_READ_TOOLS) {
-        assert!(
-            names.iter().any(|n| n == required),
-            "orchestrator lost {required}: {names:?}"
-        );
-    }
-}
-
-async fn orchestrator_session(vault: &std::path::Path) -> crate::session::AgentSession {
-    let config = HqConfig {
-        openrouter_api_key: Some("test-key-no-network".to_string()),
-        vault_path: vault.to_path_buf(),
-        ..HqConfig::default()
-    };
-    SessionBuilder::from_config(&config)
-        .role(SessionRole::Orchestrator)
-        .working_dir(vault.to_path_buf())
-        .session_config(SessionConfig {
-            model: CLOUD_MODEL.to_string(),
-            ..SessionConfig::default()
-        })
-        .build()
-        .await
-        .unwrap()
-}
-
-fn result_text(result: &hq_core::types::ToolResult) -> String {
-    result.content.iter().map(|c| c.text.as_str()).collect()
-}
-
-#[tokio::test]
-async fn an_orchestrator_calling_a_removed_tool_is_routed_to_delegation() {
-    let vault = tempfile::TempDir::new().unwrap();
-    let session = orchestrator_session(vault.path()).await;
-    let reply = session
-        .call_tool_for_test(
-            "edit_file",
-            serde_json::json!({"file_path": "x", "old_string": "a", "new_string": "b"}),
-        )
-        .await
-        .unwrap();
-    let text = result_text(&reply);
-    assert!(
-        text.contains("not available in the orchestrator role"),
-        "{text}"
-    );
-    assert!(text.contains("harness_session_spawn"), "{text}");
-    let unknown = session
-        .call_tool_for_test("no_such_tool", serde_json::json!({}))
-        .await;
-    assert!(unknown.is_err(), "other unknown tools still fail as before");
-}
-
-/// Needs a sandbox backend; skipped where none exists (the shell is absent there anyway).
-#[tokio::test]
-async fn an_orchestrators_shell_cannot_write_and_says_where_to_go() {
-    if crate::bash_sandbox::available_backend_for(false).is_none() {
-        eprintln!("skipped: no sandbox backend on this host");
-        return;
-    }
-    let vault = tempfile::TempDir::new().unwrap();
-    let session = orchestrator_session(vault.path()).await;
-    let probe = format!("hq-orch-probe-{}", std::process::id());
-    let home_probe = dirs::home_dir().unwrap().join(&probe);
-    let command = format!("touch ./{probe} '{}'", home_probe.display());
-    let reply = session
-        .call_tool_for_test("bash", serde_json::json!({"command": command}))
-        .await
-        .unwrap();
-    let leaked = std::env::current_dir().unwrap().join(&probe).exists() || home_probe.exists();
-    let _ = std::fs::remove_file(std::env::current_dir().unwrap().join(&probe));
-    let _ = std::fs::remove_file(&home_probe);
-    assert!(!leaked, "orchestrator bash wrote to disk");
-    let text = result_text(&reply);
-    assert!(
-        text.contains("harness_session_spawn"),
-        "no routing hint: {text}"
-    );
-}
-
-#[tokio::test]
-async fn an_orchestrator_cannot_export_a_document_outside_notebooks() {
-    let vault = tempfile::TempDir::new().unwrap();
-    // The temp directory is an allowed root, so the refused target lives in the home directory.
-    let outside = dirs::home_dir()
-        .unwrap()
-        .join(format!("hq-orch-probe-{}", std::process::id()));
-    let session = orchestrator_session(vault.path()).await;
-    let target = outside.join("x.html");
-    let reply = session
-        .call_tool_for_test(
-            "convert_from_markdown",
-            serde_json::json!({"content": "hi", "format": "html", "output": target.display().to_string()}),
-        )
-        .await
-        .unwrap();
-    assert!(
-        result_text(&reply).contains("may only write under"),
-        "{}",
-        result_text(&reply)
-    );
-    let written = outside.exists();
-    let _ = std::fs::remove_dir_all(&outside);
-    assert!(
-        !written,
-        "the refused export still created {}",
-        outside.display()
-    );
-}
-
-#[tokio::test]
-async fn an_orchestrator_cannot_point_a_note_export_outside_notebooks() {
-    let vault = tempfile::TempDir::new().unwrap();
-    let session = orchestrator_session(vault.path()).await;
-    let outside = dirs::home_dir()
-        .unwrap()
-        .join(format!("hq-orch-export-{}", std::process::id()));
-    for tool in ["vault_export", "vault_export_pdf"] {
-        let reply = session
-            .call_tool_for_test(
-                tool,
-                serde_json::json!({"path": "Notebooks/a.md", "format": "md", "output": outside.join("x.md").display().to_string()}),
-            )
-            .await
-            .unwrap();
-        assert!(
-            result_text(&reply).contains("may only write under"),
-            "{tool}: {}",
-            result_text(&reply)
-        );
-    }
-    assert!(!outside.exists());
 }
 
 /// Names that look like a tool (`word_word`) in a built-in skill's `hints:` line.
@@ -492,7 +296,7 @@ async fn every_advertised_tool_is_in_the_native_catalogue() {
 }
 
 /// What changes HQ itself and that HQ's own chat lists today. Whether a turn has them depends on
-/// who is behind it (`hq_core::self_management`), never on the role.
+/// who is behind it (`hq_core::self_management`).
 const SELF_MANAGEMENT_IN_CHAT: &[&str] = &[
     "model_switch",
     "task_lifecycle_set",
@@ -504,18 +308,16 @@ const SELF_MANAGEMENT_IN_CHAT: &[&str] = &[
     "helper_setup",
 ];
 
-/// Fails before the role stopped removing `task_lifecycle_set`: the owner's own typed chat in lead
-/// mode could not set a task setting, and HQ could not say why.
+/// The owner's own typed chat lists every one of them. (Before the role was removed, lead mode
+/// dropped `task_lifecycle_set` and HQ could not say why.)
 #[tokio::test]
-async fn the_owners_typed_chat_lists_the_self_management_tools_in_either_role() {
-    for role in [SessionRole::Implementor, SessionRole::Orchestrator] {
-        let names = tool_names_for(role).await;
-        for tool in SELF_MANAGEMENT_IN_CHAT {
-            assert!(
-                names.iter().any(|n| n == tool),
-                "{role:?}: the owner's typed chat lost {tool}: {names:?}"
-            );
-        }
+async fn the_owners_typed_chat_lists_the_self_management_tools() {
+    let names = web_chat_tool_names().await;
+    for tool in SELF_MANAGEMENT_IN_CHAT {
+        assert!(
+            names.iter().any(|n| n == tool),
+            "the owner's typed chat lost {tool}: {names:?}"
+        );
     }
 }
 
@@ -527,17 +329,11 @@ async fn an_automated_turn_and_an_ask_list_no_tool_that_changes_hq() {
     for (provenance, session) in [
         (
             Provenance::Automated,
-            chat_session_with(SessionRole::Implementor, PermissionMode::Default, |b| {
-                b.unattended(true)
-            })
-            .await,
+            chat_session_with(PermissionMode::Default, |b| b.unattended(true)).await,
         ),
         (
             Provenance::Ask,
-            chat_session_with(SessionRole::Implementor, PermissionMode::Default, |b| {
-                b.ask_turn(true)
-            })
-            .await,
+            chat_session_with(PermissionMode::Default, |b| b.ask_turn(true)).await,
         ),
     ] {
         let names = session.tool_names().await;

@@ -18,8 +18,9 @@ pub struct GovernanceConfig {
     /// Environment and sandbox policy for the agent's `bash` tool.
     #[serde(default)]
     pub bash: BashConfig,
-    /// Run web chat as the orchestrator role: it plans and delegates instead of
-    /// editing files or running state-changing commands itself.
+    /// Deprecated and ignored. The chat has one mode; see `docs/security/TOOL_PROVENANCE.md`.
+    /// The key still parses so an existing config.yaml keeps loading; `HqConfig::load` logs
+    /// once when it is set. Remove it after one release.
     #[serde(default)]
     pub orchestrator_role: bool,
     /// In a chat the owner drives (web chat, Telegram, Discord) in the default permission mode,
@@ -108,12 +109,11 @@ mod orchestrator_flag_tests {
     use super::GovernanceConfig;
 
     #[test]
-    fn orchestrator_role_is_off_unless_configured() {
-        assert!(!GovernanceConfig::default().orchestrator_role);
-        let parsed: GovernanceConfig = serde_yaml::from_str("background_review: true\n").unwrap();
-        assert!(!parsed.orchestrator_role);
+    fn a_leftover_orchestrator_role_key_still_parses() {
         let on: GovernanceConfig = serde_yaml::from_str("orchestrator_role: true\n").unwrap();
         assert!(on.orchestrator_role);
+        let parsed: GovernanceConfig = serde_yaml::from_str("background_review: true\n").unwrap();
+        assert!(!parsed.orchestrator_role);
     }
 }
 

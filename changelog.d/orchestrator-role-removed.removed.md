@@ -1,0 +1,1 @@
+**The orchestrator role is gone.** The chat has one mode with the full tool set. File, git and shell calls ask you like any other change, and the prompt tells the chat to hand sizeable code work to a helper. `governance.orchestrator_role` is read and ignored (it logs once if set), so remove it from `config.yaml`.

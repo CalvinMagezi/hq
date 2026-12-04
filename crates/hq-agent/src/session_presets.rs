@@ -48,11 +48,6 @@ pub fn chat_session_config(config: &hq_core::config::HqConfig) -> SessionConfig 
     }
 }
 
-const CODER_ROW: &str = "| Document creation / drafting | coder | code | Writing/editing files |";
-const ORCHESTRATOR_CODER_ROW: &str = "| Drafting text for notes and documents | coder | code | Returns the draft; you save it with `vault_write_note` |";
-const ORCHESTRATOR_CODE_WORK_RULE: &str = "- Children read and report; they cannot write files. Code and repository changes are never yours or a child's: start a coding session with \
-     `harness_session_spawn` (task_id, goal, done criteria), then watch and steer it.\n";
-
 /// How the two categories of host agent are told apart, for every chat surface.
 const AGENT_CATEGORIES_BLOCK: &str = "## Two kinds of host agent\n\
          - Coding agents (claude-code, codex, cursor, opencode, pi, kimi, qwen, antigravity, github-copilot) take code and repository changes.\n\
@@ -61,18 +56,6 @@ const AGENT_CATEGORIES_BLOCK: &str = "## Two kinds of host agent\n\
          - A session you start on a task may lead its own team (`agent_delegate`, limits set by the owner). `team_roster` with any session id of that team draws the tree, each member's task and its last report, so follow a team from there instead of reading every session.\n\
          - Both run in the host's process sandbox with an egress allowlist and their own state directory; a general-purpose agent gets no HQ token.\n\
          - Specialists in the owner's Agentic Stack (config `stack:`) pull the tasks assigned to their name and run each as one job, so for research or review work assign the task to the specialist (`task_update` assignees) instead of spawning a session; the result arrives on the task as ready for review.\n\n";
-
-/// `chat_harness_instructions` for a session role. The Implementor text is unchanged.
-pub fn chat_harness_instructions_for(cwd: &Path, role: crate::builder::SessionRole) -> String {
-    let text = chat_harness_instructions(cwd);
-    if role != crate::builder::SessionRole::Orchestrator {
-        return text;
-    }
-    text.replace(CODER_ROW, ORCHESTRATOR_CODER_ROW).replace(
-        "## Orchestration rules\n",
-        &format!("## Orchestration rules\n{ORCHESTRATOR_CODE_WORK_RULE}"),
-    )
-}
 
 /// Harness instructions for the HQ chat orchestrator.
 ///
@@ -114,6 +97,11 @@ pub fn chat_harness_instructions(cwd: &Path) -> String {
          - YOU handle: user intent parsing, response composition, tool orchestration.\n\
          - Call tools immediately - never narrate before calling.\n\
          - Read files before editing. Read relevant vault context before answering.\n\
+         - This is guidance for how you spend the owner's attention, not a lock. Sizeable code or \
+           repository work (several files, a feature, a fix with tests) goes to a helper with a \
+           task, a goal and done criteria, and you watch and steer it. A small edit, a quick \
+           command or a settings change you may do yourself: each one asks the owner first, so \
+           do not make them a habit.\n\
          - Work on a project folder that takes more than about three commands or edits, or any \
            script or data job, goes to a helper (`harness_session_spawn`; `helper_setup` shows \
            which helpers are ready and sets up the free ones). Run `bash` or edit files yourself \
@@ -131,21 +119,6 @@ pub fn chat_harness_instructions(cwd: &Path) -> String {
 #[cfg(test)]
 mod role_tests {
     use super::*;
-    use crate::builder::SessionRole;
-
-    #[test]
-    fn implementor_text_is_unchanged_and_orchestrator_drops_file_writing_for_children() {
-        let cwd = Path::new("/work");
-        assert_eq!(
-            chat_harness_instructions_for(cwd, SessionRole::Implementor),
-            chat_harness_instructions(cwd)
-        );
-        let base = chat_harness_instructions(cwd);
-        assert!(base.contains(CODER_ROW), "the row to replace moved");
-        let orchestrated = chat_harness_instructions_for(cwd, SessionRole::Orchestrator);
-        assert!(!orchestrated.contains("Writing/editing files"));
-        assert!(orchestrated.contains("harness_session_spawn` (task_id, goal, done criteria)"));
-    }
 
     #[test]
     fn every_chat_surface_is_told_the_two_kinds_of_host_agent_apart() {

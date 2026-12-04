@@ -6,17 +6,6 @@ use tracing::{debug, warn};
 
 use super::AgentSession;
 
-fn text_result(text: String) -> hq_core::types::ToolResult {
-    hq_core::types::ToolResult {
-        content: vec![ToolResultContent {
-            r#type: "text".to_string(),
-            text,
-        }],
-        details: None,
-        context_modifier: None,
-    }
-}
-
 impl AgentSession {
     /// Run one tool through the full dispatch path, for tests outside this module.
     #[cfg(test)]
@@ -86,14 +75,6 @@ impl AgentSession {
             return self.handle_tool_search(&tc.arguments).await;
         }
 
-        if let Some(msg) = self
-            .role_denial
-            .as_ref()
-            .and_then(|d| d.refuse_output(&tc.name, &tc.arguments))
-        {
-            return Ok(text_result(msg));
-        }
-
         let tool = {
             // Take a cloneable execution handle, then drop the registry lock
             // *before* awaiting `execute`. Holding the global mutex across the
@@ -104,30 +85,21 @@ impl AgentSession {
             match tools.get_shared(&tc.name) {
                 Some(tool) => tool,
                 None => {
-                    let hint = self
-                        .role_denial
-                        .as_ref()
-                        .and_then(|d| d.for_removed_tool(&tc.name));
-                    return match hint {
-                        Some(text) => Ok(text_result(text)),
-                        None => {
-                            let suggestion = tools.did_you_mean(&tc.name);
-                            self.note_routing(
-                                if suggestion.is_empty() {
-                                    hq_db::tool_routing::UNKNOWN_TOOL
-                                } else {
-                                    hq_db::tool_routing::UNKNOWN_TOOL_HELPED
-                                },
-                                &tc.name,
-                            );
-                            Err(anyhow::anyhow!("unknown tool: {}.{suggestion}", tc.name))
-                        }
-                    };
+                    let suggestion = tools.did_you_mean(&tc.name);
+                    self.note_routing(
+                        if suggestion.is_empty() {
+                            hq_db::tool_routing::UNKNOWN_TOOL
+                        } else {
+                            hq_db::tool_routing::UNKNOWN_TOOL_HELPED
+                        },
+                        &tc.name,
+                    );
+                    return Err(anyhow::anyhow!("unknown tool: {}.{suggestion}", tc.name));
                 }
             }
         };
 
-        let mut result = crate::middleware_runtime::tap_tool_elapsed(
+        let result = crate::middleware_runtime::tap_tool_elapsed(
             &tc.name,
             tool.execute(&tc.id, self.attested_arguments(&tc.arguments)),
         )
@@ -135,18 +107,6 @@ impl AgentSession {
         if let Ok(res) = &result {
             self.note_lease(&tc.name, res);
         }
-        if tc.name == "bash"
-            && let (Some(denial), Ok(res)) = (&self.role_denial, &mut result)
-        {
-            let output: String = res.content.iter().map(|c| c.text.as_str()).collect();
-            if let Some(hint) = denial.for_blocked_write(&output) {
-                res.content.push(ToolResultContent {
-                    r#type: "text".to_string(),
-                    text: hint,
-                });
-            }
-        }
-
         // Record tool usage telemetry (non-fatal, fire-and-forget).
         if let Some(db) = self.telemetry_db.clone() {
             let agent_name = self.config.agent_name.clone();
