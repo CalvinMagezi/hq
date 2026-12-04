@@ -94,7 +94,11 @@ normal and the `BypassPermissions` paths.
      tainted turn may also type into or answer (`harness_session_answer`) only a
      session its own web chat watches; a relay chat or an MCP client has none. A tainted
      owner chat is not asked per send to a session it drives itself (the driver is the sender);
-     a send to any other session still asks.
+     a send to any other session still asks. The session driver's own turn, which has nobody
+     to ask, may send to the session its chat drives although it read a note or the helper's
+     screen (same accepted risk and the same switch, below); the tool still lets it send only to
+     that session, within the nudge budget, and refuses a repeated instruction. Starting,
+     handing over, resuming and publishing stay denied for it.
    - Accepted risk, by the owner's decision: with `agent_host.drive_after_untrusted_reads`
      (default true) an owner chat turn that read outside text may start or turn on Drive for
      sessions its chat watches, so injected text could steer a driven session within the goal

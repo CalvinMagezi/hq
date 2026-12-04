@@ -652,6 +652,14 @@ fn a_reported_block_and_a_stall_each_get_their_own_words() {
     assert!(prompt.contains("screen has not changed"), "{prompt}");
 }
 
+#[test]
+fn a_reported_block_is_checked_for_unfinished_work_and_routine_follow_ups_are_not_asked_about() {
+    let prompt = driver_prompt(&row(true), None, registry::WAKE_REPORTED_BLOCKED, 8);
+    assert!(prompt.contains("did everything it could without the missing thing"));
+    assert!(prompt.contains("`sandbox_request` with `fs_read`"));
+    assert!(prompt.contains("is yours to send, never the user's to confirm"));
+}
+
 fn drive_on(state: &WsState, id: &str) {
     state
         .db

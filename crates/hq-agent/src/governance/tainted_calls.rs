@@ -39,6 +39,17 @@ pub(super) fn drive_after_untrusted_reads() -> bool {
         .unwrap_or(true)
 }
 
+/// Whether this is the session driver steering a helper its chat drives: the one send a tainted
+/// session with nobody to ask may still make, under the same accepted risk as the owner's own
+/// chat (`agent_host.drive_after_untrusted_reads`). Without it a driver turn that had read a
+/// vault note or the helper's screen could never answer the helper, and every routine follow-up
+/// came back to the owner as a question. The target is not judged here: `reserve_send` in the
+/// tool lets a driver turn send only to a session its own chat drives, within the nudge budget,
+/// and refuses a repeated instruction. Starting, handing over, resuming and publishing stay denied.
+fn driver_send_allowed(tool: &str, taint: &TaintTracker) -> bool {
+    tool == "harness_session_send" && taint.is_driver_turn() && drive_after_untrusted_reads()
+}
+
 /// Why this call needs the owner whether or not the session is tainted, or `None`. Changing,
 /// deleting or sending on the phone is not something the owner can undo from their notes, so a
 /// device tool of that risk class always asks.
@@ -191,6 +202,9 @@ pub(super) fn unasked_denial_for(
         ));
     }
     let source = taint.source()?;
+    if driver_send_allowed(tool, taint) {
+        return None;
+    }
     let hands_work_over = NO_ASK_DENIED_TOOLS.contains(&tool)
         || (tool == hq_tools::github::coder::CODER_TOOL && coder_write(args));
     let why = if hands_work_over {
@@ -421,6 +435,35 @@ mod tests {
             None,
             "an attended session with no inbox keeps running what the owner allowed"
         );
+    }
+
+    #[test]
+    fn a_driver_turn_may_answer_its_helper_after_reading_but_hand_nothing_else_over() {
+        let taint = tainted();
+        taint.set_unattended();
+        let send = json!({"session_id": "hs-1", "text": "go on"});
+        assert!(
+            unasked_denial("harness_session_send", &send, &taint, true).is_some(),
+            "an unattended tainted session that is not the driver still may not type into a helper"
+        );
+        taint.set_driver_turn();
+        assert_eq!(
+            unasked_denial("harness_session_send", &send, &taint, true),
+            None,
+            "the driver answers the helper its chat drives; reserve_send holds the target and budget"
+        );
+        for tool in [
+            "harness_session_spawn",
+            "harness_session_handoff",
+            "harness_session_resume",
+            "agent_delegate",
+            "harness_session_publish",
+        ] {
+            assert!(
+                unasked_denial(tool, &json!({}), &taint, true).is_some(),
+                "{tool} stays denied for a driver turn"
+            );
+        }
     }
 
     #[test]

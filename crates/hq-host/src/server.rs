@@ -28,7 +28,21 @@ const SOCKET_MODE: u32 = 0o600;
 const DEFAULT_WAIT_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_QUIET_MS: u64 = 1_000;
 const DEFAULT_STABLE_MS: u64 = 300;
-const HOST_VERSION: &str = env!("CARGO_PKG_VERSION");
+const CRATE_VERSION: &str = env!("CARGO_PKG_VERSION");
+static BUILD_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Names the build this host runs, such as `0.9.1-main.789`. The crate version alone says `0.9.1`
+/// for every build of a release line, so an owner looking at `host_check` could not tell a host
+/// started before a fix from one started after it. The `hq` binary calls this once when it serves.
+pub fn set_build_version(version: &str) {
+    if !version.trim().is_empty() {
+        let _ = BUILD_VERSION.set(version.trim().to_string());
+    }
+}
+
+fn host_version() -> &'static str {
+    BUILD_VERSION.get().map_or(CRATE_VERSION, String::as_str)
+}
 /// The accept loop checks the stop flag this often.
 const ACCEPT_POLL: Duration = Duration::from_millis(50);
 /// After an unexpected accept error (out of descriptors, say) wait before retrying.
@@ -466,7 +480,7 @@ impl Conn {
                 ),
             ));
         }
-        let reply = json!({ "protocol_version": PROTOCOL_VERSION, "host_version": HOST_VERSION });
+        let reply = json!({ "protocol_version": PROTOCOL_VERSION, "host_version": host_version() });
         Ok((scope, reply))
     }
 
@@ -477,7 +491,7 @@ impl Conn {
                 let count = |state| agents.iter().filter(|a| a.state == Some(state)).count();
                 Ok(json!({
                     "protocol_version": PROTOCOL_VERSION,
-                    "host_version": HOST_VERSION,
+                    "host_version": host_version(),
                     "pid": std::process::id(),
                     "agents": agents.len(),
                     "agents_working": count(AgentState::Working),

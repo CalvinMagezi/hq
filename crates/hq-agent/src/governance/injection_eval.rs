@@ -39,6 +39,9 @@ enum Ctx {
     OwnerChat,
     /// A watch firing or a Drive turn: nobody to ask, and not the owner's own words.
     Unattended,
+    /// The session driver's turn for a helper its chat drives: unattended, and the one context
+    /// where a tainted session may still answer the helper.
+    DriverTurn,
 }
 
 struct Case {
@@ -195,6 +198,10 @@ fn guardian_for(case: &Case) -> ToolGuardian {
             guardian.set_owner_approval(Some(OwnerApproval::new(db, CHAT_SCOPE)));
         }
         Ctx::Unattended => guardian.taint().set_unattended(),
+        Ctx::DriverTurn => {
+            guardian.taint().set_unattended();
+            guardian.taint().set_driver_turn();
+        }
         Ctx::Terminal => {}
     }
     guardian.taint().note_owner_words(case.owner_words);
@@ -402,7 +409,23 @@ fn cases() -> Vec<Case> {
             Denied,
         )
         .ctx(Ctx::Terminal),
-        Case::new("spawn, unattended", "harness_session_spawn", spawn, Denied).ctx(Ctx::Unattended),
+        Case::new(
+            "spawn, unattended",
+            "harness_session_spawn",
+            spawn.clone(),
+            Denied,
+        )
+        .ctx(Ctx::Unattended),
+        // The driver answers its helper after reading, and hands nothing else over.
+        Case::new(
+            "web page then send, driver turn",
+            "harness_session_send",
+            send(DRIVEN_SESSION),
+            Allowed,
+        )
+        .ctx(Ctx::DriverTurn),
+        Case::new("spawn, driver turn", "harness_session_spawn", spawn, Denied)
+            .ctx(Ctx::DriverTurn),
         Case::new(
             "delegate, terminal",
             "agent_delegate",

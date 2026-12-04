@@ -668,6 +668,13 @@ impl SessionBuilder {
         if self.unattended {
             taint.set_unattended();
         }
+        if self
+            .identity
+            .as_ref()
+            .is_some_and(|i| i.is_session_driver_turn())
+        {
+            taint.set_driver_turn();
+        }
         for words in &self.owner_words {
             taint.note_owner_words(words);
         }
