@@ -6,6 +6,8 @@ import type { DriverMeta } from '~/lib/sessionsApi'
 import { firstUnclaimedStep, type StepCredit } from '~/lib/stepCredits'
 import type { ReplyFile } from '~/lib/replyFiles'
 import type { RecordedVia } from '~/lib/threadApi'
+import type { NoticeMeta, WorkStamp } from '~/lib/workStamp'
+import type { TopicRef } from '~/lib/topicRef'
 
 // What survives on the device for instant chat loads: recent threads and their latest messages.
 const SAVED_THREADS = 20
@@ -86,6 +88,12 @@ export interface ThreadMessage {
   starred?: boolean
   /** Sent off the record (or HQ's reply to one): never in memory, summaries, search or the Shelf. */
   offRecord?: boolean
+  /** The piece of work that wrote this line (`meta.work`): rows group by it. */
+  work?: WorkStamp
+  /** An owner-facing line, never shown to the model: drawn without footers. */
+  notice?: NoticeMeta
+  /** Topics this reply drew on: drawn as "From <topic>" chips. */
+  fromTopics?: TopicRef[]
 }
 
 /** A reply still streaming in one chat. Every chat has its own, so several run at once. */

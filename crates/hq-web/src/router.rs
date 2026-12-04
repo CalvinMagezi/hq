@@ -279,6 +279,34 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             get(threads_api::get_thread_messages_handler),
         )
         .route(
+            "/api/topics/config",
+            get(topics_api::config_handler).put(topics_api::set_config_handler),
+        )
+        .route("/api/topics", get(topics_api::list_handler))
+        .route("/api/topics/locate", get(topics_api::locate_handler))
+        .route("/api/topics/fold", post(topics_api::fold_handler))
+        .route(
+            "/api/topics/events/{event_id}/undo",
+            post(topics_api::undo_handler),
+        )
+        .route("/api/topics/{id}", get(topics_api::detail_handler))
+        .route(
+            "/api/topics/{id}/messages",
+            get(topics_api::messages_handler),
+        )
+        .route("/api/topics/{id}/rename", post(topics_api::rename_handler))
+        .route("/api/topics/{id}/merge", post(topics_api::merge_handler))
+        .route("/api/topics/{id}/move", post(topics_api::move_handler))
+        .route(
+            "/api/topics/{id}/keep-open",
+            post(topics_api::keep_open_handler),
+        )
+        .route("/api/topics/{id}/remove", post(topics_api::remove_handler))
+        .route(
+            "/api/topics/{id}/bring-back",
+            post(topics_api::bring_back_handler),
+        )
+        .route(
             "/api/threads/{thread_id}/messages/{message_id}/star",
             post(star_api::star_handler),
         )

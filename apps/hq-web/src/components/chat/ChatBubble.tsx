@@ -15,6 +15,11 @@ import { hasWhatUsed } from '~/lib/whatUsed'
 import { RememberedChip } from './RememberedChip'
 import { madeNotes, type MadeNote } from '~/lib/replySources'
 import { ThinkingPanel } from './ThinkingPanel'
+import { IdText } from './IdChip'
+import { FromChips } from './FromChips'
+import type { TopicRef } from '~/lib/topicRef'
+import { shortId } from '~/lib/idChips'
+import type { NoticeMeta } from '~/lib/workStamp'
 import { MessageAttachments } from './AttachmentChips'
 import { t, type StringKey } from '~/strings'
 import type { RecordedVia } from '~/lib/threadApi'
@@ -51,6 +56,10 @@ interface DisplayMessage {
   starred?: boolean
   /** Sent off the record, or HQ's answer to such a message. */
   offRecord?: boolean
+  /** An owner-facing line: drawn as one quiet line, with no footers or actions. */
+  notice?: NoticeMeta
+  /** Topics this reply drew on. */
+  fromTopics?: TopicRef[]
 }
 
 /** The message a reply answers, as its bubble quotes it. `null` text: it is no longer loaded here. */
@@ -117,6 +126,15 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
     setTimeout(() => setCopied(false), COPIED_FLASH_MS)
   }
 
+  // A notice is said once and left alone: no time, credits, steps or buttons under it.
+  if (message.notice && !live && !isUser) {
+    return (
+      <p className="a-cap a-muted hq-notice hq-msg" role="status">
+        <IdText text={message.content} />
+      </p>
+    )
+  }
+
   return (
     <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg${message.offRecord ? ' hq-off-record' : ''}`} {...swipe}>
       {message.offRecord && (
@@ -142,13 +160,14 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
           ? <p className="hq-msg-text">{message.content}</p>
           : <MarkdownViewer content={message.content} bare onOpenFile={(path) => onOpenMade?.({ title: path.split('/').pop() ?? path, path })} />
       )}
-      {!isUser && !live && steps.length > 0 && <ToolCallBlock steps={steps} credits={message.stepCredits} />}
+      {!isUser && !live && steps.length > 0 && <ToolCallBlock steps={steps} credits={message.stepCredits} onOpenUsed={usedOpen} />}
       {!isUser && !live && deliverablesFirst(message.files ?? []).map((f) => (
         <FileCard key={f.path} file={f} onOpenNote={(note) => onOpenMade?.(note)} />
       ))}
       {made.map((n) => (
         <MadeCard key={n.path} note={n} onOpen={(note) => onOpenMade?.(note)} />
       ))}
+      {!isUser && !live && message.fromTopics && <FromChips topics={message.fromTopics} />}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
       {!isUser && !live && quick && onQuickPick && onQuickOther && <QuickReplies state={quick} onPick={onQuickPick} onOther={onQuickOther} />}
 
@@ -161,11 +180,6 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
               <span className="hq-meta-gap" title={CREDITS_TOOLTIP}>
                 {formatCredits(replyCredits)}
               </span>
-            )}
-            {usedOpen && (
-              <button type="button" className="a-link hq-meta-gap" onClick={usedOpen}>
-                {t('chat_what_used')}
-              </button>
             )}
           </span>
           <span className="hq-msg-actions">
@@ -277,7 +291,7 @@ function DriverLabel({ driver }: { driver: DriverMeta }) {
     <div className="a-cap a-muted hq-msg-label" title={drove ? t('chat_helper_acted') : t('chat_helper_update')}>
       <Terminal className="a-ic xs" aria-hidden="true" />
       <span>
-        {t('chat_helper_label', { id: driver.sessionId })}
+        {t('chat_helper_label', { id: shortId(driver.sessionId).short })}
         {driver.reason && ` · ${driver.reason}`}
       </span>
       {drove && <span className="a-warn-t">{t('chat_acted_for_you')}</span>}

@@ -1,11 +1,29 @@
 //! Topics: a view over the messages of the one main chat (`docs/TOPICS_CONTRACT.md`).
 //!
-//! A topic never moves or copies a message. The tables (R2) record which messages belong to which
-//! topic and which stretches the owner or HQ folded; this module is where their code lives, so
-//! `chat.rs` stays small. Do not call a topic a thread in code: `chat_threads`, `thread_id` and
-//! `/api/threads` already mean chats.
+//! A topic never moves or copies a message. The tables (`sql/173_topics.sql`) record which messages
+//! belong to which topic and which of them the owner folded away. Do not call a topic a thread in
+//! code: `chat_threads`, `thread_id` and `/api/threads` already mean chats.
 //!
-//! Today this module holds the client contract only: [`wire`] is the JSON the server sends and
-//! accepts, with tests that pin its shape.
+//! * [`wire`]: the JSON the routes send and accept, with tests that pin its shape.
+//! * [`store`]: topic rows, tags and the wire form of a topic.
+//! * [`actions`]: fold, rename, merge, move, keep open, remove, bring back and undo. Each one is a
+//!   single transaction that records what it changed, so Undo is exact.
+//! * [`view`]: the mixed list a client draws (messages, cards, markers), paged by visible items.
+//! * [`initiative`]: starting work on an initiative opens its topic.
+//! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
+//! * [`trust`]: which topic names a model may ever be shown.
 
+pub mod actions;
+pub mod cascade;
+pub mod detail;
+pub mod initiative;
+mod snapshot;
+pub mod store;
+#[cfg(test)]
+pub(crate) mod testkit;
+pub mod trust;
+pub mod view;
 pub mod wire;
+
+#[cfg(test)]
+mod tests;

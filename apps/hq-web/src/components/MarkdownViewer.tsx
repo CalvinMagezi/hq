@@ -15,6 +15,7 @@ import { codespanHtml, vaultFileLinkTarget, vaultLinkTarget } from '~/lib/noteRe
 import { wikilinkExtension } from '~/lib/wikilinks'
 import { isHtmlPath } from '~/lib/htmlDashboard'
 import { downloadVaultFile, vaultFileExists } from '~/lib/vaultApi'
+import { chipIdsInHtml, shortId } from '~/lib/idChips'
 
 // Lazy-load shiki only when first needed (avoids bundling all grammars eagerly)
 let highlighterPromise: Promise<any> | null = null
@@ -47,17 +48,19 @@ function ensureMarkedConfigured() {
 // stays the code it is. Registered once, before the first render.
 marked.use({ extensions: [wikilinkExtension] })
 
-function renderHtml(markdown: string): string {
+function renderHtml(markdown: string, chipIds = false): string {
     const raw = marked.parse(markdown, { async: false }) as string
     const sanitized = DOMPurify.sanitize(raw, { USE_PROFILES: { html: true }, ADD_ATTR: ['data-copy-text', 'data-vault-note', 'data-vault-file', 'data-chart-slot', 'data-table-copy', 'data-table-expand'] })
-    return fillChartSlots(blockRemoteImages(sanitized))
+    const html = fillChartSlots(blockRemoteImages(sanitized))
+    // A chat reply's long session and task ids become short chips; a note keeps its text exactly.
+    return chipIds ? chipIdsInHtml(html, (id) => t('id_chip_label', { id })) : html
 }
 
 /** A chat reply's first paint. An empty bubble would collapse the chat and throw the reader's place away. */
 function firstHtml(content: string, bare: boolean | undefined): string {
     if (!bare || !markedReady) return ''
     try {
-        return renderHtml(content || '')
+        return renderHtml(content || '', true)
     } catch {
         return ''
     }
@@ -189,7 +192,7 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
             // 2. Ensure marked renderer is configured (only runs once globally)
             await ensureMarkedConfigured()
 
-            const result = renderHtml(md)
+            const result = renderHtml(md, !!bare)
             if (active) setHtml(result)
         }
 
@@ -232,6 +235,16 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
                     btn.textContent = 'Copied!'
                     setTimeout(() => { btn.textContent = 'Copy' }, 1500)
                 }).catch(() => {})
+                return
+            }
+
+            const idChip = (e.target as Element).closest<HTMLElement>('[data-id-chip]')
+            if (idChip) {
+                // A tap shows the whole id, and another tap the short one again.
+                const full = idChip.getAttribute('data-id-chip') ?? ''
+                const showing = idChip.getAttribute('aria-expanded') === 'true'
+                idChip.setAttribute('aria-expanded', showing ? 'false' : 'true')
+                idChip.textContent = showing ? shortId(full).short : full
                 return
             }
 
@@ -336,7 +349,7 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
                 dangerouslySetInnerHTML={{ __html: html }}
             />
             {expanded && (
-                <Sheet title={t('chat_table_expand')} placement="center" onClose={() => setExpanded(null)}>
+                <Sheet title={t('chat_table_full_title')} placement="center" className="hq-table-full" onClose={() => setExpanded(null)}>
                     {/* Already sanitized: it is a table taken from this viewer's own rendered HTML. */}
                     <div className="a-scroll-x" dangerouslySetInnerHTML={{ __html: expanded }} />
                 </Sheet>

@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowLeft, ArrowUpRight, BellOff, Inbox } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, BellOff, Download, Inbox } from 'lucide-react'
 import { useState } from 'react'
 import { PaneHead } from '~/components/ui/Panes'
 import { allowLabel, allowTone, quoteArgs } from '~/components/ui/ApprovalCard'
@@ -19,7 +19,8 @@ import {
 import { t, type StringKey } from '~/strings'
 import { useQuery } from '@tanstack/react-query'
 import { listDevices, signOutDevice } from '~/lib/deviceSignIn'
-import { toastAlert } from '~/lib/toast'
+import { toastAlert, toastNotice } from '~/lib/toast'
+import { downloadVaultFile } from '~/lib/vaultApi'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
 
@@ -45,6 +46,8 @@ const SILENCE_LABEL: Record<SilenceTopic, StringKey> = {
   upkeep: 'silence_this_upkeep',
   email: 'silence_this_email',
 }
+
+const fileNameOf = (path: string) => path.split('/').filter(Boolean).pop() ?? path
 
 const formatWhen = (ms: number) => new Intl.DateTimeFormat(undefined, WHEN_FORMAT).format(ms)
 
@@ -95,6 +98,8 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
   const made = new Date(n.created_at).getTime()
   const server = serverHqLine(n)
   const link = n.metadata.link
+  // A file HQ hands over with this item. It is fetched here, signed in; no address carries it.
+  const file = n.metadata.artifact_path
   const topic = silenceTopicOf(n)
   const answering = (action: string) => loadingAction === `${action}-${n.id}`
   const busy = loadingAction !== null
@@ -165,6 +170,17 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
               plainBody
             ))}
           {lapsed(n) && <p className="a-cap a-muted">{t('inbox_request_ran_out')}</p>}
+          {file && (
+            <button
+              type="button"
+              className="a-btn secondary"
+              data-testid="inbox-file"
+              onClick={() => downloadVaultFile(file, fileNameOf(file)).catch(() => toastNotice(t('chat_file_link_missing')))}
+            >
+              <Download className="a-ic sm" aria-hidden="true" />
+              {t('chat_file_download')} · {fileNameOf(file)}
+            </button>
+          )}
           {link && onOpenLink && (
             <button type="button" className="a-btn secondary" onClick={() => onOpenLink(link)}>
               <ArrowUpRight className="a-ic sm" aria-hidden="true" />

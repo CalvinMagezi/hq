@@ -5,6 +5,8 @@ import type { DriverMeta } from './sessionsApi'
 import { parseStepCredits } from './stepCredits'
 import { toOffer, type ApiOffer } from './offersApi'
 import { toReplyFiles } from './replyFiles'
+import { toNotice, toWorkStamp } from './workStamp'
+import { parseRef, type TopicRef } from './topicRef'
 
 /** A list preview without the attachment marker; a files-only message reads as its file count. */
 function cleanPreview(preview: string | undefined): string | undefined {
@@ -75,6 +77,9 @@ interface ApiMessageMeta {
   quick_replies?: unknown
   files?: unknown
   recalled?: unknown
+  work?: unknown
+  notice?: unknown
+  from_topics?: unknown
 }
 
 type ApiSource = ApiSourceMeta | string
@@ -166,6 +171,13 @@ export function toRecalled(raw: unknown): number[] | undefined {
   return ids.length > 0 ? ids : undefined
 }
 
+/** The topics a reply drew on (`meta.from_topics`, R4); anything that is not a topic reference is dropped. */
+export function toFromTopics(raw: unknown): TopicRef[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const refs = raw.flatMap((r) => parseRef(r) ?? [])
+  return refs.length > 0 ? refs : undefined
+}
+
 export function toThreadMessage(m: ApiMessage): ThreadMessage {
   const { text, attachments } = splitAttachments(m.content)
   const steps = m.meta?.tool_steps ?? []
@@ -192,6 +204,9 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     replyTo: m.reply_to || undefined,
     starred: !!m.starred_at || undefined,
     offRecord: m.off_record === true || undefined,
+    work: toWorkStamp(m.meta?.work),
+    notice: toNotice(m.meta?.notice),
+    fromTopics: toFromTopics(m.meta?.from_topics),
   }
 }
 

@@ -64,6 +64,11 @@ pub const KEYS: &[Key] = &[
         what: "how what HQ remembers reaches a chat (query: only what fits the message)",
     },
     Key {
+        path: "context_fold.stable_prompt",
+        ty: Ty::Bool,
+        what: "keep the system prompt the same every turn (memories and the tool list go in a note), so a provider's cache keeps the chat history",
+    },
+    Key {
         path: "daemon.collection_tip",
         ty: Ty::Bool,
         what: "the weekly inbox tip that brings up one saved note matching open tasks",

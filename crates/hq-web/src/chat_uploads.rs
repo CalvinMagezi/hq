@@ -29,8 +29,8 @@ pub(crate) const MAX_ATTACHMENTS: usize = 10;
 const UPLOAD_DIR: &str = "_media/web";
 const MAX_NAME_CHARS: usize = 120;
 const FALLBACK_NAME: &str = "file";
-const MARKER_OPEN: &str = "<hq-attachments>";
-const MARKER_CLOSE: &str = "</hq-attachments>";
+const MARKER_OPEN: &str = hq_agent::fold::ATTACHMENTS_OPEN;
+const MARKER_CLOSE: &str = hq_agent::fold::ATTACHMENTS_CLOSE;
 
 /// Two uploads in the same millisecond still get different file names.
 static UPLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -272,25 +272,6 @@ pub(crate) fn strip_marker(content: &str) -> String {
     split_marker(content).0.to_string()
 }
 
-/// A saved message as later turns see it: the marker becomes a line naming each
-/// file and its vault path, so the agent can open it again.
-pub(crate) fn history_text(content: &str) -> String {
-    let (text, list) = split_marker(content);
-    let Some(list) = list.filter(|l| !l.is_empty()) else {
-        return text.to_string();
-    };
-    let files: Vec<String> = list
-        .iter()
-        .map(|a| format!("{} ({})", a.name, a.path))
-        .collect();
-    let note = format!("[Attached earlier: {}]", files.join(", "));
-    if text.is_empty() {
-        note
-    } else {
-        format!("{text}\n\n{note}")
-    }
-}
-
 /// The turn's prompt with every file read in, plus the images for a vision model.
 pub(crate) async fn build_prompt(
     text: &str,
@@ -397,10 +378,10 @@ mod tests {
         assert_eq!(strip_marker(&saved), "look at this");
         assert_eq!(split_marker(&saved).1, Some(files));
         assert_eq!(
-            history_text(&saved),
+            hq_agent::fold::history_text(&saved),
             "look at this\n\n[Attached earlier: a.txt (_media/web/d/1-0-a.txt)]"
         );
-        assert_eq!(history_text("plain"), "plain");
+        assert_eq!(hq_agent::fold::history_text("plain"), "plain");
         assert_eq!(marker(&[]), "");
     }
 
@@ -412,7 +393,7 @@ mod tests {
         );
         assert_eq!(strip_marker("hi\n\n<hq-attachments>[{\"name\":\"a"), "hi");
         assert_eq!(
-            history_text("hi <hq-attachments>not json</hq-attachments>"),
+            hq_agent::fold::history_text("hi <hq-attachments>not json</hq-attachments>"),
             "hi"
         );
     }
