@@ -167,8 +167,7 @@ impl HqTool for NotifyOwnerTool {
         "Send the owner a notification: it lands in the HQ web inbox and is pushed to every \
          phone or browser that turned on push notifications, even with HQ closed. Use it when \
          something finished, failed or needs the owner, not for progress chatter. Optional \
-         link opens a page of the web app (a path like /tasks). file hands over an export \
-         (Exports/2026-12/report.xlsx); the push never names it. It never goes to a chat \
+         link opens a page of the web app (a path like /tasks). It never goes to a chat \
          (Telegram or Discord). Rate-limited per hour."
     }
 
@@ -215,7 +214,7 @@ impl HqTool for NotifyOwnerTool {
                 },
                 "file": {
                     "type": "string",
-                    "description": "Vault path of a finished export (xlsx, docx, pptx, pdf, csv, image) to open from the item, such as Exports/2026-12/report.xlsx."
+                    "description": "Vault path of an export to open from the item."
                 },
                 "dedup_key": {
                     "type": "string",
