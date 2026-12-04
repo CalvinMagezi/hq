@@ -788,6 +788,9 @@ row (`drive_off_reason`, in the sessions payload and shown under the Drive switc
 | The session exited or was stopped (Drive goes off in the registry write, and the exit is reported as an update) | none | none |
 | Running sessions HQ drives at once. A default-on watch past it starts observing and says so, and `harness_session_mode` from HQ cannot go past it (the user can); a session the user already switched on is never switched off by it. Eight by default: each driven session costs a full agent turn on the chat model per wake (at most 48 a day, and the instruction budget above ends a session's Drive after 8 instructions), so eight sessions cap near 64 steering turns between your top-ups | 8 (1 to 500) | `agent_host.max_driven_sessions` |
 | Minutes a driven session may report idle or done, with no event, wake or driver turn, before it gives up its slot (the session keeps running; switch Drive back on to continue). 0 turns it off | 180 (0 to 10080) | `agent_host.driver_idle_release_minutes` |
+| Times HQ is asked to decide on a helper that is done and idle (the finished turn's own wake is the first; a helper that says `report_done` counts the same). 0 or 1 sends only that first ask | 3 (0 to 10) | `agent_host.settle_pings` |
+| Seconds between those asks | 30 (10 to 600) | `agent_host.settle_ping_secs` |
+| Minutes after the finished turn at which a helper HQ did not decide on is closed. 0 never closes one | 10 (0 to 1440) | `agent_host.settle_close_minutes` |
 | Running sessions started by an MCP client with no chat (`harness_session_spawn`, `harness_session_handoff`), recorded in `harness_sessions.origin` | 3 (1 to 500) | `agent_host.max_mcp_started_sessions` |
 | Running sessions started from a chat an `hq_ask` created, including by handoff | 2 (0 to 100) | `agent_host.max_ask_spawned_sessions` |
 | Full-mode `hq_ask` questions waiting at once | 2 (1 to 10) | `agent_host.max_full_asks` |
@@ -1087,6 +1090,48 @@ session computer's home.
 A running session keeps the access until it is stopped. Plan and what is still to come (owner prompts in
 the web and Android apps, denial diagnostics, brokered commands and devices):
 `docs/plans/delegated-sandbox-grants.md`.
+
+## Closing a finished helper (`report_done`, `harness_session_keep`)
+
+A helper that is done and idle is not left running, and HQ never waits for the owner to ask whether
+it finished. It works like this, for helpers a chat drives (a helper nobody drives, or one the owner
+switched Drive off for by hand, is the owner's to close):
+
+1. **The helper says it is done.** `report_done` (open to every helper) takes a `summary`, the
+   `artifacts` it produced (vault paths, files, branches) and, when something it meant to save could
+   not be saved, `not_saved`. A non-empty `not_saved` is recorded as `report_blocked` (kind `files`),
+   not as a finish, so a result that never reached the vault shows up as blocked work. A done
+   report moves the task to review like a finished turn and leaves the helper's own words on the
+   task, quoted. The helper guide tells helpers to call it as their last step.
+2. **HQ is told once the helper is done and idle.** The host's finished turn is the first ask, as
+   before. A helper that called `report_done` and went idle without the host reporting a finished
+   turn is treated as finished after 20 seconds (`reported_done` wake). The driver prompt carries a
+   closing step: HQ reads the result and does one of `harness_session_stop` (output, task comments
+   and resume point are kept), `harness_session_send` (more work) or `harness_session_keep`
+   (waiting on the owner). A helper whose result did not arrive where it should (a refused note, HQ's
+   tools unreachable, no `report_done` and no task comment) is not closed: HQ treats it as blocked.
+3. **Repeat asks.** While none of those happened, the driver pass wakes HQ again every
+   `settle_ping_secs` (`finish_ping`), up to `settle_pings` asks in all. The pass runs every 10
+   seconds while any helper is settling and every minute otherwise. The pings are driver turns like
+   any other (they count against the daily turn cap) and stop the moment the helper works again, is
+   sent anything, is stopped or kept, or the owner switches Drive off.
+4. **One line in the chat.** After the last ask has had its interval, the chat gets one plain line
+   saying the helper is done and still open and when it closes. It is a driver notice: it never
+   pushes (`reply_notice`).
+5. **Auto-close.** `settle_close_minutes` after the finished turn, a helper still done or idle, not
+   kept, is stopped through the normal stop. Closing is reversible: the task, `harness_session_logs`
+   and the done report stay, and `harness_session_resume` brings it back driven (the sandbox-grant
+   restart path). The event log records `auto_closed`.
+
+`harness_session_keep` lasts until the helper works again or is stopped. The Watching panel (web) and
+the phone sheet show the state next to the helper's own: "Done, HQ is deciding", "Closing in N min",
+"Kept open", with the paths it named. Helpers that were closed or ended leave the list and the count
+and sit under "Closed or ended". The registry columns are in `sql/171_helper_settle.sql`, the clock
+in `crates/hq-db/src/harness_sessions_registry/settle.rs`, the web half in
+`crates/hq-web/src/session_driver/settle.rs`.
+
+Not covered: a helper that goes silent while still showing `working` is the stall check's job
+(`agent_host.stall_minutes`), not this one.
 
 ## When a helper is stuck (`report_blocked`)
 

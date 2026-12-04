@@ -130,3 +130,9 @@ test('the list asks for archived agents only when told to', async () => {
   await globalSessionsApi.list({ include_archived: true, task_id: 't1' })
   expect(calls.map((c) => c.url)).toEqual(['/api/harness-sessions', '/api/harness-sessions?include_archived=true&task_id=t1'])
 })
+
+test('a repeat ask to HQ about a finished helper is not something the owner must answer', () => {
+  expect(needsAttention(session({ pending_wake: 'finish_ping' }))).toBe(false)
+  expect(needsAttention(session({ pending_wake: 'reported_blocked' }))).toBe(true)
+  expect(needsAttention(session({ agent_status: 'blocked' }))).toBe(true)
+})

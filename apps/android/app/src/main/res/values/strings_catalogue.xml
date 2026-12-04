@@ -2508,6 +2508,13 @@
     <string name="chat_banner_saved_window">Saved in HQ Hub at %1$s.</string>
     <string name="chat_details">Details</string>
     <string name="chat_watching">Watching</string>
+    <string name="chat_ended_helpers">Closed or ended (%1$s)</string>
+    <string name="helpers_settle_done">Done, HQ is deciding</string>
+    <string name="helpers_settle_closing">Closing in %1$s min</string>
+    <string name="helpers_settle_closing_now">Closing now</string>
+    <string name="helpers_settle_closing_soon">Closing soon</string>
+    <string name="helpers_settle_kept">Kept open</string>
+    <string name="helpers_settle_output">Its output: %1$s</string>
     <string name="chat_driving_one">HQ is driving %1$s on %2$s</string>
     <string name="chat_driving_one_no_task">HQ is driving %1$s</string>
     <string name="chat_driving_many">HQ is driving %1$s agents</string>

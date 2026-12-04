@@ -32,9 +32,20 @@ export interface WatchedSession {
   /** Instructions HQ has sent since Drive was last switched on by the user. */
   nudges_sent: number
   pending_wake: string | null
+  /** Where a finished helper stands; absent or null while it works. HQ closes it by itself unless it keeps it. */
+  settle?: SettleView | null
   last_driven_at: string | null
   created_at: string
   task: { id: string; display_id: string; title: string; status: TaskStatus } | null
+}
+
+/** A finished helper HQ has not closed yet: done and waiting for HQ's decision, closing by itself, or kept open on purpose. */
+export interface SettleView {
+  state: 'done' | 'closing' | 'kept'
+  /** Seconds until the automatic close while closing. */
+  closes_in_secs: number | null
+  /** What the helper said with report_done: its own words and the paths it named. */
+  report: { summary: string; artifacts: string[] } | null
 }
 
 /** Why the backend posted a message into a chat on a session's behalf. */
@@ -46,7 +57,7 @@ export interface DriverMeta {
 
 /** A watched session waiting on someone: blocked at a prompt, or with a wake HQ has not handled yet. */
 export const needsAttention = (s: WatchedSession) =>
-  s.status === 'running' && (s.agent_status === 'blocked' || s.pending_wake !== null)
+  s.status === 'running' && (s.agent_status === 'blocked' || (s.pending_wake !== null && s.pending_wake !== 'finish_ping'))
 
 const sessionPath = (id: string) => `/api/harness-sessions/${encodeURIComponent(id)}`
 

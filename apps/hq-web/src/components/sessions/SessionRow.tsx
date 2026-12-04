@@ -67,6 +67,32 @@ export function HelperPill({ session }: { session: StateInput }) {
   )
 }
 
+/** Where a finished helper stands, beside its state pill: HQ is deciding, it closes by itself soon, or HQ keeps it open. Nothing while it works. */
+export function SettlePill({ session: s }: { session: Pick<WatchedSession, 'settle' | 'status'> }) {
+  const settle = s.status === 'running' ? s.settle : null
+  if (!settle) return null
+  const mins = settle.closes_in_secs === null ? null : Math.ceil(settle.closes_in_secs / 60)
+  const words =
+    settle.state === 'kept'
+      ? t('helpers_settle_kept')
+      : settle.state === 'closing'
+        ? mins !== null && mins > 0
+          ? t('helpers_settle_closing', { m: mins })
+          : t('helpers_settle_closing_now')
+        : t('helpers_settle_done')
+  return (
+    <span className="a-state" data-settle={settle.state}>
+      {words}
+    </span>
+  )
+}
+
+/** The paths a finished helper named as its output, as the helper wrote them. */
+export function settleOutput(s: Pick<WatchedSession, 'settle'>): string | null {
+  const paths = s.settle?.report?.artifacts ?? []
+  return paths.length > 0 ? t('helpers_settle_output', { paths: paths.join(', ') }) : null
+}
+
 /** Red while the owner's approval to run the helper with its sandbox off is in force, with the time left. */
 export function UnsandboxedBadge({ session: s }: { session: Pick<WatchedSession, 'unsandboxed'> }) {
   const u = s.unsandboxed
@@ -88,6 +114,7 @@ export function SessionBadges({ session: s }: { session: HarnessSession }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 a-cap a-muted">
       <HelperPill session={s} />
+      <SettlePill session={s} />
       <UnsandboxedBadge session={s} />
       <span>{computerName(s.host)}</span>
       {seen && <span>{t('helpers_seen', { when: seen })}</span>}

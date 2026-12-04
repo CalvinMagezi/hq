@@ -169,6 +169,23 @@ pub struct AgentHostConfig {
     #[serde(default = "default_driver_idle_release_minutes")]
     pub driver_idle_release_minutes: u64,
 
+    /// How many times HQ is asked to decide on a helper that is done and idle: the finished turn's
+    /// own wake counts as the first, so 3 means two more pings. HQ decides by stopping the helper,
+    /// keeping it or sending it more work, and the pings stop as soon as it does. 0 or 1 sends only
+    /// the finished turn's wake. At most 10.
+    #[serde(default = "default_settle_pings")]
+    pub settle_pings: u32,
+
+    /// Seconds between those pings. Clamped to 10..=600.
+    #[serde(default = "default_settle_ping_secs")]
+    pub settle_ping_secs: u64,
+
+    /// Minutes after the finished turn at which a helper HQ did not decide on is closed (stopped,
+    /// output and resume token kept), unless HQ marked it to keep. The chat is told once before.
+    /// 0 never closes one. At most 1440.
+    #[serde(default = "default_settle_close_minutes")]
+    pub settle_close_minutes: u64,
+
     /// Running sessions that chats started by `hq_ask` may own at once, which
     /// bounds an agent asking HQ to start agents. 0 refuses them. Clamped to 0..=100.
     #[serde(default = "default_max_ask_spawned_sessions")]
@@ -825,6 +842,18 @@ fn default_driver_no_progress_limit() -> u32 {
     DEFAULT_DRIVER_NO_PROGRESS_LIMIT
 }
 
+fn default_settle_pings() -> u32 {
+    3
+}
+
+fn default_settle_ping_secs() -> u64 {
+    30
+}
+
+fn default_settle_close_minutes() -> u64 {
+    10
+}
+
 fn default_driver_idle_release_minutes() -> u64 {
     DEFAULT_DRIVER_IDLE_RELEASE_MINUTES
 }
@@ -883,6 +912,16 @@ impl AgentHostConfig {
         )
     }
 
+    /// The settle limits for a finished helper: asks in all, seconds between them, and seconds
+    /// until the automatic close (0 never).
+    pub fn settle(&self) -> (i64, i64, i64) {
+        (
+            i64::from(self.settle_pings.min(10)),
+            self.settle_ping_secs.clamp(10, 600) as i64,
+            (self.settle_close_minutes.min(1440) * 60) as i64,
+        )
+    }
+
     /// How long a driving chat gets to clear a helper's prompt before the owner is told.
     pub fn driver_grace(&self) -> std::time::Duration {
         std::time::Duration::from_secs(self.driver_grace_minutes.min(120) * 60)
@@ -930,6 +969,9 @@ impl Default for AgentHostConfig {
             max_full_asks: default_max_full_asks(),
             max_driven_sessions: default_max_driven_sessions(),
             driver_idle_release_minutes: default_driver_idle_release_minutes(),
+            settle_pings: default_settle_pings(),
+            settle_ping_secs: default_settle_ping_secs(),
+            settle_close_minutes: default_settle_close_minutes(),
             max_ask_spawned_sessions: default_max_ask_spawned_sessions(),
             spawn_cwd_deny: Vec::new(),
             handoff_cwd_allow: Vec::new(),

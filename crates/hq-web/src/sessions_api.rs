@@ -43,6 +43,12 @@ fn session_json(conn: &Connection, row: &HarnessSessionRow) -> anyhow::Result<Va
         "drive_off_reason": if row.drive { None } else { row.drive_off_reason.as_deref() },
         "nudges_sent": row.nudges_sent,
         "pending_wake": row.pm_wake,
+        // Where a finished helper stands: done and waiting for HQ, closing by itself, or kept open.
+        "settle": registry::settle::view(conn, row, &|| {
+            hq_core::config::HqConfig::load()
+                .map(|c| c.agent_host.settle().2)
+                .unwrap_or(600)
+        })?,
         "last_driven_at": row.last_driven_at,
         "created_at": row.created_at,
         "task": task.map(|t| json!({

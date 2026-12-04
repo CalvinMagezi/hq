@@ -11,7 +11,7 @@ import { t, tn } from '~/strings'
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
 import { Dialog } from '../ui/Dialog'
 import { globalSessionsApi, type WatchedSession } from '~/lib/sessionsApi'
-import { HelperPill, UnsandboxedBadge } from '../sessions/SessionRow'
+import { HelperPill, SettlePill, UnsandboxedBadge, settleOutput } from '../sessions/SessionRow'
 import { chatFoldersKey, fetchChatFolders, revokeChatFolder } from '~/lib/chatFolders'
 
 // What the registry records as the answerer when HQ itself says yes toward the goal.
@@ -60,24 +60,31 @@ export function SessionsPanel({ sessions, busy, onDrive, onUnwatch, onArchive, t
     setExplaining(null)
   }
 
+  // A helper that was closed or ended is history, not something HQ is looking after: it leaves the
+  // list and the count and waits one click away.
+  const live = sessions.filter((s) => s.status === 'running')
+  const ended = sessions.filter((s) => s.status !== 'running')
+  const row = (s: WatchedSession) => (
+    <SessionRow key={s.id} session={s} busy={busy.has(s.id)} onDrive={(drive) => turn(s.id, drive)} onUnwatch={() => onUnwatch(s.id)} />
+  )
   return (
     <div className="hq-chat-side">
       {sessions.length > 0 && (
         <>
           <p className="a-grp">
-            {t('chat_watching')} <em className="a-count">{sessions.filter((s) => s.status === 'running').length}</em>
+            {t('chat_watching')} <em className="a-count">{live.length}</em>
           </p>
           <ul className="hq-chat-side" style={{ padding: 0 }} aria-label={t('helpers_watched_aria')}>
-            {sessions.map((s) => (
-              <SessionRow
-                key={s.id}
-                session={s}
-                busy={busy.has(s.id)}
-                onDrive={(drive) => turn(s.id, drive)}
-                onUnwatch={() => onUnwatch(s.id)}
-              />
-            ))}
+            {live.map(row)}
           </ul>
+          {ended.length > 0 && (
+            <details>
+              <summary className="a-body-sm a-muted">{t('chat_ended_helpers', { n: ended.length })}</summary>
+              <ul className="hq-chat-side" style={{ padding: 0 }}>
+                {ended.map(row)}
+              </ul>
+            </details>
+          )}
         </>
       )}
       <p className="a-grp">{t('chat_this_chat')}</p>
@@ -241,8 +248,10 @@ function StatusLine({ session: s }: { session: WatchedSession }) {
   return (
     <>
       <HelperPill session={s} />
+      <SettlePill session={s} />
       <UnsandboxedBadge session={s} />
       <span className="a-body-sm a-muted">{facts.filter(Boolean).join(' · ')}</span>
+      {settleOutput(s) && <span className="a-body-sm a-muted">{settleOutput(s)}</span>}
     </>
   )
 }

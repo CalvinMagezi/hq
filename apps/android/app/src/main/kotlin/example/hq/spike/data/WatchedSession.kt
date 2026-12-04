@@ -16,6 +16,8 @@ data class WatchedSession(
     val taskDisplayId: String?,
     /** Set while the owner's approval to run this agent with its sandbox off is in force. */
     val unsandboxed: HqClient.Unsandboxed? = null,
+    /** "done" (HQ is deciding), "closing" (closes by itself soon), "kept" (left open on purpose), or empty while it works. */
+    val settle: String = "",
 ) {
     /** Waiting on someone: blocked at a prompt, or woken and not yet handled. */
     val needsAnswer: Boolean get() = running && (agentStatus == "blocked" || pendingWake)
@@ -28,7 +30,9 @@ data class WatchedSession(
             agentStatus = o.optStringOrNull("agent_status").orEmpty(),
             running = o.optString("status", "") == "running",
             drive = o.optBoolean("drive", false),
-            pendingWake = !o.isNull("pending_wake") && o.has("pending_wake"),
+            // A repeat ask to HQ about a finished helper is HQ's to answer, not the owner's.
+            pendingWake = !o.isNull("pending_wake") && o.has("pending_wake") && o.optString("pending_wake") != "finish_ping",
+            settle = o.optJSONObject("settle")?.optString("state", "").orEmpty(),
             taskDisplayId = o.optJSONObject("task")?.optStringOrNull("display_id"),
             unsandboxed = unsandboxedOf(o.optJSONObject("unsandboxed")),
         )

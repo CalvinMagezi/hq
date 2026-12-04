@@ -74,7 +74,7 @@ fn promote_waiting(state: &WsState, cap: i64) {
 }
 
 /// One fixed-text notice in the session's chat. It never wakes the driver.
-fn notify(state: &WsState, session_id: &str, slot: &str, text: &str) {
+pub(super) fn notify(state: &WsState, session_id: &str, slot: &str, text: &str) {
     let Some(thread) = state
         .db
         .with_conn(|c| registry::get(c, session_id))

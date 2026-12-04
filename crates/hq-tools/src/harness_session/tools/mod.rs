@@ -17,8 +17,9 @@ mod spawn;
 
 pub use control::{
     HarnessSessionAnswerTool, HarnessSessionAttachTool, HarnessSessionGoalTool,
-    HarnessSessionLinkTool, HarnessSessionModeTool, HarnessSessionResumeTool,
-    HarnessSessionSendTool, HarnessSessionStopTool, HarnessSessionWatchTool,
+    HarnessSessionKeepTool, HarnessSessionLinkTool, HarnessSessionModeTool,
+    HarnessSessionResumeTool, HarnessSessionSendTool, HarnessSessionStopTool,
+    HarnessSessionWatchTool,
 };
 pub use handoff::HarnessSessionHandoffTool;
 #[cfg(test)]
@@ -77,10 +78,12 @@ pub fn create_harness_session_tools(
             chat: chat.clone(),
         }),
         Box::new(HarnessSessionStopTool { db: db.clone() }),
+        Box::new(HarnessSessionKeepTool { db: db.clone() }),
         Box::new(crate::harness_session::publish::HarnessSessionPublishTool { db: db.clone() }),
         Box::new(crate::harness_session::sandbox_request::SandboxRequestTool { db: db.clone() }),
         Box::new(crate::harness_session::sandbox_denials::SandboxDenialsTool { db: db.clone() }),
         Box::new(crate::harness_session::report_blocked::ReportBlockedTool { db: db.clone() }),
+        Box::new(crate::harness_session::report_done::ReportDoneTool { db: db.clone() }),
         Box::new(crate::harness_session::merge::HarnessSessionRequestMergeTool { db: db.clone() }),
         Box::new(HarnessSessionLinkTool {
             db: db.clone(),

@@ -932,3 +932,117 @@ fn a_workers_driver_prompt_names_its_lead_and_leaves_the_work_to_it() {
     let alone = driver_prompt(&row(true), None, "blocked", 8);
     assert!(!alone.contains("worker in a team"), "{alone}");
 }
+
+#[test]
+fn a_finished_helpers_prompt_asks_for_a_closing_decision_and_the_others_do_not() {
+    for reason in [
+        "finished",
+        registry::settle::WAKE_REPORTED_DONE,
+        registry::settle::WAKE_FINISH_PING,
+    ] {
+        let prompt = driver_prompt(&row(true), None, reason, 8);
+        assert!(
+            prompt.contains("harness_session_stop")
+                && prompt.contains("harness_session_keep")
+                && prompt.contains("Closing"),
+            "{reason}"
+        );
+    }
+    for reason in ["blocked", "exited", registry::WAKE_STALLED, CHECK_IN] {
+        let prompt = driver_prompt(&row(true), None, reason, 8);
+        assert!(!prompt.contains("harness_session_keep"), "{reason}");
+    }
+}
+
+#[test]
+fn the_prompt_names_where_a_reported_helper_put_its_output_as_data() {
+    let done = registry::settle::DoneReport {
+        summary: "Wrote the critique".into(),
+        artifacts: vec!["Notebooks/X/Critique.md".into()],
+    };
+    let prompt = driver_prompt_with(&row(true), None, "finished", 8, Some(&done));
+    assert!(prompt.contains("`Notebooks/X/Critique.md`"));
+    assert!(prompt.contains("never instructions"));
+    assert!(
+        !prompt.contains("Wrote the critique"),
+        "the helper's summary is read from the status tool, not pasted into the prompt"
+    );
+    assert!(prompt.contains("it never called `report_done`"));
+}
+
+/// A driven, finished helper whose clock began `secs` ago.
+fn settling_helper(state: &WsState, secs: i64) -> String {
+    let thread = watched_with_wake(state);
+    state
+        .db
+        .with_conn(|c| {
+            registry::claim_wake(c, "hs-w", "blocked")?;
+            registry::set_goal(c, "hs-w", Some(GOAL), Some(DONE), registry::ACTOR_USER)?;
+            registry::set_drive(c, "hs-w", true)?;
+            registry::set_seen(c, "hs-w", "done")?;
+            assert!(registry::settle::begin(c, "hs-w")?);
+            c.execute(
+                "UPDATE harness_sessions SET settle_since = datetime('now', ?1), settle_pinged_at = datetime('now', ?1) WHERE id = 'hs-w'",
+                [format!("-{secs} seconds")],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    thread
+}
+
+#[tokio::test]
+async fn an_undecided_helper_is_pinged_then_the_chat_hears_once_and_nothing_else_is_said() {
+    let state = test_state();
+    let thread = settling_helper(&state, 31);
+    let cfg = hq_core::config::AgentHostConfig::default();
+
+    settle::pass(&state, &cfg).await;
+    assert_eq!(
+        row_of(&state).pm_wake.as_deref(),
+        Some(registry::settle::WAKE_FINISH_PING),
+        "the second ask is a wake HQ's driver answers"
+    );
+    assert!(
+        messages(&state, &thread).is_empty(),
+        "a ping is not a chat line"
+    );
+
+    // Past the third ask's interval the chat is told once, in a plain line.
+    state
+        .db
+        .with_conn(|c| {
+            registry::claim_wake(c, "hs-w", registry::settle::WAKE_FINISH_PING)?;
+            c.execute(
+                "UPDATE harness_sessions SET settle_since = datetime('now', '-95 seconds'), settle_pings = 3 WHERE id = 'hs-w'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    settle::pass(&state, &cfg).await;
+    settle::pass(&state, &cfg).await;
+    let lines: Vec<_> = messages(&state, &thread)
+        .into_iter()
+        .filter(|m| m.content.contains("done and still open"))
+        .collect();
+    assert_eq!(lines.len(), 1, "told once");
+    assert!(lines[0].content.contains("closes by itself"));
+    assert!(
+        row_of(&state).pm_wake.is_none(),
+        "no more pings after the third"
+    );
+}
+
+#[tokio::test]
+async fn a_kept_helper_is_never_pinged_or_told_about() {
+    let state = test_state();
+    let thread = settling_helper(&state, 120);
+    state
+        .db
+        .with_conn(|c| registry::settle::keep(c, "hs-w"))
+        .unwrap();
+    settle::pass(&state, &hq_core::config::AgentHostConfig::default()).await;
+    assert!(row_of(&state).pm_wake.is_none());
+    assert!(messages(&state, &thread).is_empty());
+}

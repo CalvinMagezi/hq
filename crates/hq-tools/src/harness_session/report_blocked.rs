@@ -120,6 +120,22 @@ fn tell_whoever_answers(db: &Database, row: &registry::HarnessSessionRow, note: 
     }
 }
 
+/// Records a block on the helper's task and tells whoever answers for it. `None` when the session
+/// has no task, or its task is archived.
+pub(super) fn record_block(
+    db: &Arc<Database>,
+    session: &str,
+    note: &str,
+) -> Result<Option<mission::TaskLink>> {
+    let row = super::control::get_row(db, session)?;
+    let link =
+        db.with_conn(|c| mission::record_with_note(c, &row, Event::ReportedBlocked, Some(note)))?;
+    if link.is_some() {
+        tell_whoever_answers(db, &row, note);
+    }
+    Ok(link)
+}
+
 pub struct ReportBlockedTool {
     pub(super) db: Arc<Database>,
 }
@@ -162,17 +178,8 @@ impl HqTool for ReportBlockedTool {
         };
         let note = block_note(&arg_str(&args, "kind"), &arg_str(&args, "reason"))?;
         let db = self.db.clone();
-        let link = tokio::task::spawn_blocking(move || -> Result<Option<mission::TaskLink>> {
-            let row = super::control::get_row(&db, &session)?;
-            let link = db.with_conn(|c| {
-                mission::record_with_note(c, &row, Event::ReportedBlocked, Some(&note))
-            })?;
-            if link.is_some() {
-                tell_whoever_answers(&db, &row, &note);
-            }
-            Ok(link)
-        })
-        .await??;
+        let link =
+            tokio::task::spawn_blocking(move || record_block(&db, &session, &note)).await??;
         Ok(match link {
             None => json!({
                 "recorded": false,
