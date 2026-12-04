@@ -697,6 +697,11 @@ impl Conn {
                 let report = crate::exec::run(&req).map_err(|e| body(e.code(), e.message()))?;
                 Ok(json!(report))
             }
+            // Self-made tools the owner approved by digest, run in a sandbox (`tool_run`).
+            "host.tool_run" | "host.tool_clear" => {
+                crate::tool_run::call(&self.host, method, &params)
+                    .map_err(|(code, message)| body(code, message))
+            }
             "pr.merge" => {
                 let p: PrMergeParams = parse(&params)?;
                 let root = self.workspace_root()?;
