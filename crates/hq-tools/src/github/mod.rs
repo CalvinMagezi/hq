@@ -239,10 +239,35 @@ async fn run_capped(
 
 /// A GET carrying the read-only token when one is set. The write token is never sent from here.
 fn read_request(client: &reqwest::Client, url: &str, accept: &str) -> reqwest::RequestBuilder {
+    read_request_with(
+        client,
+        url,
+        accept,
+        env_read_token(&|name| std::env::var(name).ok()),
+    )
+}
+
+/// The read-only token from the environment: `GITHUB_TOKEN`, else `GH_TOKEN`. A variable that is
+/// set but blank counts as unset, so it never goes out as an empty bearer (GitHub answers that
+/// with 401, even for public data).
+fn env_read_token(get: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    ["GITHUB_TOKEN", "GH_TOKEN"]
+        .into_iter()
+        .filter_map(get)
+        .map(|t| t.trim().to_string())
+        .find(|t| !t.is_empty())
+}
+
+fn read_request_with(
+    client: &reqwest::Client,
+    url: &str,
+    accept: &str,
+    token: Option<String>,
+) -> reqwest::RequestBuilder {
     let req = client.get(url).header("Accept", accept);
-    match std::env::var("GITHUB_TOKEN").or_else(|_| std::env::var("GH_TOKEN")) {
-        Ok(token) => req.bearer_auth(token),
-        Err(_) => req,
+    match token {
+        Some(token) => req.bearer_auth(token),
+        None => req,
     }
 }
 
@@ -1072,5 +1097,52 @@ mod tests {
                 .unwrap_or("")
                 .contains("rust-analyzer")
         );
+    }
+
+    #[test]
+    fn a_token_alone_is_enough_to_read_without_gh() {
+        let env = |pairs: &'static [(&str, &str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == name)
+                    .map(|(_, v)| v.to_string())
+            }
+        };
+        assert_eq!(env_read_token(&env(&[])), None);
+        assert_eq!(
+            env_read_token(&env(&[("GH_TOKEN", "t-gh")])),
+            Some("t-gh".to_string())
+        );
+        // GITHUB_TOKEN wins when both are set, and a blank one never shadows a real one.
+        assert_eq!(
+            env_read_token(&env(&[("GITHUB_TOKEN", "t-a"), ("GH_TOKEN", "t-b")])),
+            Some("t-a".to_string())
+        );
+        assert_eq!(
+            env_read_token(&env(&[("GITHUB_TOKEN", "  "), ("GH_TOKEN", "t-b")])),
+            Some("t-b".to_string())
+        );
+        assert_eq!(env_read_token(&env(&[("GITHUB_TOKEN", "")])), None);
+    }
+
+    #[test]
+    fn the_read_request_carries_the_token_as_a_bearer_and_nothing_without_one() {
+        let client = reqwest::Client::new();
+        let url = "https://example.com/repos/o/r/pulls/1";
+        let with = read_request_with(
+            &client,
+            url,
+            "application/vnd.github.diff",
+            Some("t".into()),
+        )
+        .build()
+        .unwrap();
+        assert_eq!(with.headers()["authorization"], "Bearer t");
+        assert_eq!(with.headers()["accept"], "application/vnd.github.diff");
+        let without = read_request_with(&client, url, "application/vnd.github+json", None)
+            .build()
+            .unwrap();
+        assert!(without.headers().get("authorization").is_none());
     }
 }
