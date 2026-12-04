@@ -24,6 +24,8 @@ These tools may not be in your tool list yet: they load on demand. Call `tool_se
 
 The export result has a `fidelity` line saying what was kept. Pass that line on to the owner in your reply, in your own words, together with the name of the file. Do not paste a link: the chat shows the file as a card by itself.
 
+A plain note the owner already has, one `office_create` did not make, goes out with `vault_export` (`format` pdf or docx). Use `office_export` for anything `office_create` made.
+
 ## Data you gathered
 
 - When the figures come from the web, add a `source` column, an `as of` date column, a `retail or wholesale` column and a `confidence` column to every row, and fill them with what you actually read. For price comparisons, `local-price-research` has the rules.
