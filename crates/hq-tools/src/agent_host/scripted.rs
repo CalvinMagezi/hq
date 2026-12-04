@@ -6,9 +6,9 @@
 use super::backend::HostBackend;
 use super::transport::{RawOutput, run_with_deadline};
 use super::{
-    AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, GitHead, Host, INVALID_KEYS_CODE,
-    LaunchRequest, Launched, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk,
-    PromptOutcome, PublishAsk, PublishOutcome, QuotaAsk, WorktreeBase, WorktreeInfo,
+    AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, ExecAsk, ExecOutcome, GitHead, Host,
+    INVALID_KEYS_CODE, LaunchRequest, Launched, MergeAsk, MergeOutcome, PendingRead, PrChecks,
+    PrChecksAsk, PromptOutcome, PublishAsk, PublishOutcome, QuotaAsk, WorktreeBase, WorktreeInfo,
     WorktreeRemoved, WorktreeStatus, bad_reply, validate_keys,
 };
 use hq_core::quota::LaneQuota;
@@ -573,6 +573,12 @@ impl ScriptedHost {
         serde_json::from_value(v).map_err(|e| bad_reply("pr checks", e))
     }
 
+    pub fn exec(&self, ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
+        let params = serde_json::to_string(ask).map_err(|e| bad_reply("exec", e))?;
+        let v = self.json(&["exec", &params], self.launch_bound)?;
+        serde_json::from_value(v).map_err(|e| bad_reply("exec", e))
+    }
+
     pub fn pr_merge(&self, ask: &MergeAsk) -> Result<MergeOutcome, AgentHostError> {
         let params = serde_json::to_string(ask).map_err(|e| bad_reply("pr merge", e))?;
         let v = self.json(&["pr", "merge", &params], self.launch_bound)?;
@@ -779,6 +785,9 @@ impl HostBackend for ScriptedHost {
     }
     fn pr_merge(&self, ask: &MergeAsk) -> Result<MergeOutcome, AgentHostError> {
         ScriptedHost::pr_merge(self, ask)
+    }
+    fn exec(&self, ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
+        ScriptedHost::exec(self, ask)
     }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         ScriptedHost::head(self, target)

@@ -25,6 +25,8 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
     "harness_session_events",
     "task_decisions",
     "host_read",
+    // What a command printed on the owner's computer: a pull request's text, a file, a log.
+    "host_run",
     "session_search",
     "history_restore",
     "tool_output_read",

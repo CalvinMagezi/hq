@@ -43,6 +43,7 @@ pub mod helper_catalog;
 pub mod helper_setup;
 pub mod host_builds;
 pub mod host_overview;
+pub mod host_run;
 pub mod host_update;
 pub mod inbox_clear;
 pub mod link_capture;

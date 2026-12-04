@@ -1,9 +1,9 @@
 use super::transport::Transport;
 use super::{
-    AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, AwaitingAgent, GitHead, Host,
-    HostBackend, HostEvent, HostEvents, INVALID_KEYS_CODE, LaunchRequest, Launched, LogsSince,
-    MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk, PromptOutcome, PublishAsk,
-    PublishOutcome, QuotaAsk, UpdateOp, WorktreeBase, WorktreeInfo, WorktreeRemoved,
+    AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, AwaitingAgent, ExecAsk, ExecOutcome,
+    GitHead, Host, HostBackend, HostEvent, HostEvents, INVALID_KEYS_CODE, LaunchRequest, Launched,
+    LogsSince, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk, PromptOutcome,
+    PublishAsk, PublishOutcome, QuotaAsk, UpdateOp, WorktreeBase, WorktreeInfo, WorktreeRemoved,
     WorktreeStatus, bad_reply, parse_quotas, shell_line, validate_keys,
 };
 use hq_core::quota::LaneQuota;
@@ -28,6 +28,10 @@ const STABLE_MS: u64 = 700;
 const QUOTA_CALL_TIMEOUT: Duration = Duration::from_secs(25);
 /// Looking for a release is the host's own network round trips (pointer, then manifest).
 const UPDATE_CHECK_TIMEOUT: Duration = Duration::from_secs(40);
+/// How long `host.exec` lets a command run when the call does not say (the host's own default).
+const EXEC_DEFAULT_SECS: u64 = 120;
+/// Time on top of a command's own limit for the host to start it and answer.
+const EXEC_SLACK: Duration = Duration::from_secs(20);
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_LAUNCH_BOUND: Duration = Duration::from_secs(60);
 /// Silence after the first output that counts as "finished drawing".
@@ -1099,6 +1103,15 @@ impl HostBackend for NativeBackend {
         let params = serde_json::to_value(ask).map_err(|e| bad_reply("pr.merge", e))?;
         let v = self.call_within("pr.merge", params, self.launch_bound)?;
         serde_json::from_value(v).map_err(|e| bad_reply("pr.merge", e))
+    }
+
+    fn exec(&self, ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
+        let params = serde_json::to_value(ask).map_err(|e| bad_reply("host.exec", e))?;
+        // The command may run as long as it was allowed to, plus the time to start and to answer.
+        let within = Duration::from_secs(ask.timeout_secs.unwrap_or(EXEC_DEFAULT_SECS).min(600))
+            + EXEC_SLACK;
+        let v = self.call_within("host.exec", params, within)?;
+        serde_json::from_value(v).map_err(|e| bad_reply("host.exec", e))
     }
 
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
