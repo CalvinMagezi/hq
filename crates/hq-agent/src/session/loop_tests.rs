@@ -2880,3 +2880,42 @@ async fn nothing_shown_means_no_recalled_event() {
             .any(|e| matches!(e, SessionEvent::Recalled { .. }))
     );
 }
+
+/// The deferred tools are listed at the end of the system message by default, and in the turn's
+/// note when the system message must stay byte-stable (`context_fold.stable_prompt`): the list
+/// differs with who is behind a turn, and anything that differs in the system message costs the
+/// whole history behind it in a provider's cache.
+#[tokio::test]
+async fn the_deferred_tool_list_rides_in_the_note_when_the_system_message_must_stay_stable() {
+    for in_note in [false, true] {
+        let (mut agent, provider, _db) =
+            deferred_catalog_session(vec![BufferedReply::Complete("ok".to_string())]);
+        agent.set_system_prompt("SOUL".to_string());
+        agent.set_catalog_in_note(in_note);
+        agent.prompt("hello").await.unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        let system = &requests[0]
+            .messages
+            .iter()
+            .find(|m| m.role == MessageRole::System)
+            .expect("a system message")
+            .content;
+        let note = requests[0]
+            .messages
+            .iter()
+            .find(|m| m.content.starts_with(TURN_CONTEXT_HEADER))
+            .map(|m| m.content.clone());
+        if in_note {
+            assert_eq!(system, "SOUL", "the system message still lists tools");
+            let note = note.expect("the list needs a note to ride in");
+            assert!(
+                note.contains("## Deferred Tools") && note.contains("- office_create:"),
+                "{note}"
+            );
+        } else {
+            assert!(system.contains("- office_create:"), "{system}");
+            assert!(note.is_none(), "{note:?}");
+        }
+    }
+}

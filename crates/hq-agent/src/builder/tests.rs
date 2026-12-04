@@ -428,7 +428,6 @@ fn harness_block_carries_machine_profile_and_tool_notes() {
         Some("caller instructions here"),
         crate::tool_policy::Preset::Cloud,
         None,
-        42,
         DerivedPromptBlocks {
             machine_block: Some(
                 "# Machine Profile\n- **GitHub**: gh 2.62.0 — authenticated as someone\n",
@@ -464,7 +463,6 @@ fn harness_block_omits_the_catalog_when_not_weak() {
         None,
         crate::tool_policy::Preset::Cloud,
         None,
-        42,
         DerivedPromptBlocks::default(),
     );
     assert!(!block.contains("## Your Tools"), "{block}");
@@ -473,7 +471,6 @@ fn harness_block_omits_the_catalog_when_not_weak() {
         None,
         crate::tool_policy::Preset::LocalGemma,
         None,
-        14,
         DerivedPromptBlocks {
             tool_catalog: Some(
                 "## Your Tools (14 available)\n\n**vault**\n- `vault_find` — search\n",
