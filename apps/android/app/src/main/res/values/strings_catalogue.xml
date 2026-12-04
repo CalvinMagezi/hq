@@ -4667,6 +4667,7 @@
         <item quantity="other">%1$s helper requests cleared</item>
     </plurals>
     <string name="inbox_no_longer_waiting">No longer waiting</string>
+    <string name="inbox_cleared_by_hq">HQ cleared this: %1$s</string>
     <string name="inbox_restore">Restore</string>
     <string name="inbox_digest_show">Show</string>
     <string name="inbox_digest_hide">Hide</string>
@@ -4797,9 +4798,6 @@
     <string name="sessions_status_done">Done</string>
     <string name="sessions_status_unknown">Not running</string>
     <string name="sessions_unnamed">Agent</string>
-    <string name="sessions_driving_one">HQ is driving %1$s on %2$s</string>
-    <string name="sessions_driving_one_no_task">HQ is driving %1$s</string>
-    <string name="sessions_driving_many">HQ is driving %1$s agents</string>
     <string name="sessions_drive_refused">Drive stays off until it has a goal and done check.</string>
     <string name="sessions_drive_failed">Couldn\'t change that, try again.</string>
     <string name="sessions_unwatch_failed">Couldn\'t stop watching. Try again.</string>

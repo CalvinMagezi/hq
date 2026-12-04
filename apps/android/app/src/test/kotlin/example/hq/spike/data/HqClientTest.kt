@@ -131,7 +131,7 @@ class HqClientTest {
         assertEquals(null, client().backupStatus())
     }
 
-    private val sessionJson = """{"id":"s 1","harness":"claude-code","label":"Build","status":"running","agent_status":"blocked","drive":true,"pending_wake":null,"task":{"display_id":"T-7"}}"""
+    private val sessionJson = """{"id":"s 1","harness":"claude-code","label":"Build","status":"running","agent_status":"blocked","drive":true,"pending_wake":null,"task":{"display_id":"T-7","title":"Write the blog posts"}}"""
 
     @Test fun theChatsWatchedSessionsAreListedAndReadForStatusDriveAndTask() = runBlocking {
         answer = { 200 to """{"sessions":[$sessionJson]}""" }
@@ -139,6 +139,7 @@ class HqClientTest {
         assertEquals("GET /api/threads/th+1/sessions HTTP/1.1", lines.single())
         assertEquals("Build", s.label)
         assertEquals("T-7", s.taskDisplayId)
+        assertEquals("Write the blog posts", s.taskTitle)
         assertTrue(s.drive && s.running && s.needsAnswer)
     }
 

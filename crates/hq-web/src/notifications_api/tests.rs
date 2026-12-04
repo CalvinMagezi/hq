@@ -1292,3 +1292,83 @@ async fn a_reminders_ping_offers_done_and_snooze_and_moves_the_reminder() {
     let other = insert(&state, "agent_notify", ValueKind::Fyi);
     assert_eq!(act(other, "done", None).await.status(), 400);
 }
+
+#[test]
+fn the_badge_drops_when_the_tidy_clears_what_nobody_needs_to_answer() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = hq_db::Database::open_memory().unwrap();
+    let put = |source: &str, key: &str, age_days: i64, owner_only: bool| {
+        let mut item = ValueItem::new(source, ValueKind::ActionNeeded, "t", "b")
+            .with_dedup_key(key)
+            .owner_only(owner_only);
+        item.created_at = Utc::now() - chrono::Duration::days(age_days);
+        hq_db::value_items::insert(&db, &item).unwrap();
+        item.id
+    };
+    // Old mail and a look-only notice nobody answered, plus an approval the owner must decide.
+    put("email_triage", "mail-1", 12, false);
+    put("email_triage", "mail-2", 20, false);
+    put("disk-watchdog", "disk-watchdog-1", 5, false);
+    put("owner-approval", "owner-approval-1", 12, true);
+    let before = aggregate_notifications(&db, Some("pending"), None, 50, false).unwrap();
+    assert_eq!(
+        before.pending_approvals_count, 3,
+        "the look-only notice never counted"
+    );
+    let cfg = hq_core::config::FleetInboxConfig::default();
+    hq_db::inbox_tidy::tidy_with(&db, Utc::now(), &cfg, false, true).unwrap();
+    let after = aggregate_notifications(&db, Some("pending"), None, 50, false).unwrap();
+    assert_eq!(
+        after.pending_approvals_count, 1,
+        "only the approval still needs the owner"
+    );
+    assert_eq!(after.expired_count, 3, "the three are restorable");
+}
+
+#[tokio::test]
+async fn a_request_hq_cleared_comes_back_from_activity_one_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    let item = hq_core::types::ValueItem::new(
+        "email_triage",
+        hq_core::types::ValueKind::ActionNeeded,
+        "Reply to the supplier",
+        "b",
+    );
+    hq_db::value_items::insert(&state.db, &item).unwrap();
+    let out = hq_db::inbox_clear::clear_items(
+        &state.db,
+        std::slice::from_ref(&item.id),
+        "replied by email already",
+        Utc::now(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(out.cleared.len(), 1);
+    let listed = aggregate_notifications(&state.db, None, None, 50, true).unwrap();
+    let gone = listed
+        .notifications
+        .iter()
+        .find(|n| n.id == format!("val_{}", item.id))
+        .unwrap();
+    assert_eq!(
+        gone.expired_reason.as_deref(),
+        Some("hq_cleared:hq_judged: replied by email already")
+    );
+
+    let res = restore_notification_handler(
+        State(state.clone()),
+        axum::extract::Path(format!("val_{}", item.id)),
+    )
+    .await;
+    assert_eq!(res.status(), axum::http::StatusCode::NO_CONTENT);
+    let pending = scan_value_items(&state.db, Some("pending")).unwrap();
+    assert!(pending.iter().any(|n| n.id == format!("val_{}", item.id)));
+    // Nothing is left to restore a second time.
+    let again = restore_notification_handler(
+        State(state),
+        axum::extract::Path(format!("val_{}", item.id)),
+    )
+    .await;
+    assert_eq!(again.status(), axum::http::StatusCode::CONFLICT);
+}

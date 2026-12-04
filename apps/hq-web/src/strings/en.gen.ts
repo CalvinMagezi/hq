@@ -2663,6 +2663,7 @@ export const en = {
   work_helpers_none: "None working here",
   work_helpers_line: "{working} working here · {needs} need you",
   work_helpers_line_clear: "{working} working here · none need you",
+  inbox_cleared_by_hq: "HQ cleared this: {note}",
   settings_helper_policy_title: "Helpers ask me for",
   settings_helper_policy_intro: "How much your helpers bring to you. Your agents answer the rest.",
   settings_helper_policy_nothing: "Nothing, my agents handle it",

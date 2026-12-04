@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { BellOff, Bot, Check, ClipboardCheck, X } from 'lucide-react'
-import type { NotificationItem } from '~/lib/notificationsApi'
+import { clearedNote, type NotificationItem } from '~/lib/notificationsApi'
 import { serverHqLine } from '~/lib/inboxCard'
 import { t } from '~/strings'
 import { updateKind, type UpdateKind } from './updateKind'
@@ -29,6 +29,8 @@ export function UpdateRow({ notification: n, selected, onClear, busy }: Props) {
   const title = decided ? t(n.state === 'approved' ? 'inbox_done_allowed' : 'inbox_done_declined', { title: n.title }) : n.title
   // Only a waiting update is ever new; an older HQ says nothing about read, so nothing is marked.
   const unread = n.read === false && n.state === 'pending'
+  // A request HQ cleared says why, in HQ's own words, where its description would be.
+  const note = clearedNote(n.expired_reason)
   return (
     <div className="a-msg" data-testid="inbox-update" data-unread={unread || undefined}>
       <span className="a-av">
@@ -45,7 +47,7 @@ export function UpdateRow({ notification: n, selected, onClear, busy }: Props) {
           {unread && <span className="a-sr">{t('inbox_new_update')}: </span>}
           {title}
         </b>
-        <span>{from ? `${from}. ${n.description}` : n.description}</span>
+        <span>{note ? t('inbox_cleared_by_hq', { note }) : from ? `${from}. ${n.description}` : n.description}</span>
       </Link>
       <span className="a-msg-time">
         {n.silenced && n.state === 'pending' && <BellOff className="a-ic sm" role="img" aria-label={t('inbox_silenced')} />}

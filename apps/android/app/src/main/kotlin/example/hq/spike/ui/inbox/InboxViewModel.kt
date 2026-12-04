@@ -49,7 +49,7 @@ sealed interface Answer {
 }
 
 /** What the owner decided, or, with [expired], a request HQ stopped waiting on by itself, which can be restored. */
-data class DoneEntry(val id: String, val title: String, val createdAt: String, val expired: Boolean = false)
+data class DoneEntry(val id: String, val title: String, val createdAt: String, val expired: Boolean = false, /** HQ's own words for why it cleared this, when HQ did. */ val note: String? = null)
 
 data class InboxLine(val text: String, val action: String? = null)
 
@@ -522,7 +522,7 @@ fun inboxLists(pending: List<example.hq.spike.data.HqClient.InboxItem>, history:
     val done = history.filter { it.kind == "action_needed" && (it.state == "approved" || it.state == "dismissed" || it.expiredReason != null) }
         .map {
             val title = InboxWords.card(it).title
-            if (it.expiredReason != null) DoneEntry(it.id, title, it.createdAt, expired = true)
+            if (it.expiredReason != null) DoneEntry(it.id, title, it.createdAt, expired = true, note = InboxWords.clearedNote(it.expiredReason))
             else DoneEntry(it.id, (if (it.state == "approved") "Allowed: " else "Not now: ") + title, it.createdAt)
         }
     return InboxLists(needs, foldUpdates(cards.filter { it.kind == CardKind.Update }), done)
