@@ -1016,3 +1016,57 @@ fn a_fifo_where_a_key_file_should_be_is_refused_not_waited_on() {
     assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
     assert!(Secret::key_file(&fifo).is_err());
 }
+
+#[test]
+fn topics_and_their_folds_survive_a_backup_and_restore() {
+    use hq_db::topics::actions::{self, Ctx};
+    use hq_db::topics::view::{Dir, Mode, page};
+    use hq_db::topics::wire::Target;
+
+    let f = fixture();
+    let shown = |db: &Path| {
+        let database = hq_db::Database::open(db).unwrap();
+        let view = database
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                page(c, &main, &Mode::Topics, &Dir::Newest, 100)
+            })
+            .unwrap();
+        serde_json::to_value(&view.items).unwrap()
+    };
+    {
+        let database = hq_db::Database::open(&f.db).unwrap();
+        database
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                let mut ids = Vec::new();
+                for i in 0..5 {
+                    ids.push(
+                        hq_db::chat::add_message(c, &main, "user", &format!("m{i}"))?.message_id,
+                    );
+                }
+                actions::fold(
+                    c,
+                    &ids[1..4],
+                    &Target::New {
+                        name: "Website".into(),
+                    },
+                    Ctx::owner(None),
+                )
+                .unwrap();
+                Ok(())
+            })
+            .unwrap();
+    }
+    let before = shown(&f.db);
+    assert!(
+        before.to_string().contains("Website"),
+        "the topic is in the view before the backup"
+    );
+    let secret = passphrase();
+    let out = f.dir.path().join("topics.hqbak");
+    create(&options(&f, &out, &secret)).unwrap();
+    let into = f.dir.path().join("restored-topics");
+    restore(&restore_opts(&out, &into, &secret)).unwrap();
+    assert_eq!(shown(&into.join("_data/vault.db")), before);
+}
