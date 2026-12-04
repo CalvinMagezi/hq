@@ -108,7 +108,10 @@ these:
   `agent_send_message`); no frontmatter change beyond wording and hints (required binaries, chained
   skills and the like); and no change over 2,000 characters added or removed, or one that removes
   half the skill;
-- it passes the skill's fixtures, and `governance.skills_write_approval` is off.
+- it passes the skill's fixtures, and `governance.skills_write_approval` is off. With it on, a
+  `skill_manage` change is staged in `_proposed/` and raises the same Needs you request as a held
+  review change (the new text is on the card; Approve puts it live, Decline drops it), so the
+  phone and the web settle it, not only `hq skills approve`.
 
 A change that passes goes live: the old text is archived (`hq skills revert <name>` restores it, and
 asking HQ to revert the skill does the same), the audit line says what and why, and one quiet FYI
