@@ -97,6 +97,21 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
     allowed.then(|| path.to_string())
 }
 
+/// The script that takes a window already showing HQ to `path` without loading it again, so a
+/// running reply stays on screen. It does nothing when the window is already there. HQ's router
+/// follows `pushState`, so no version of the web app has to know about this.
+pub fn move_script(path: &str) -> Option<String> {
+    let path = main_path_allowed(path)?;
+    // A failed load leaves no app on the page, and only loading again can bring it back.
+    Some(format!(
+        "if (!document.querySelector('script[type=\"module\"], link[rel=\"modulepreload\"]')) {{ \
+         location.pathname === '{path}' ? location.reload() : location.assign('{path}' + location.hash); \
+         }} else if (location.pathname !== '{path}') {{ \
+         const i = (history.state?.__TSR_index ?? 0) + 1, key = String(Math.random()).slice(2); \
+         history.pushState({{ __TSR_index: i, __TSR_key: key, key }}, '', '{path}'); }}"
+    ))
+}
+
 /// The page an `hq://` link opens, or none. A link comes from any program or web page, so only the
 /// chat and the inbox are accepted, with no query and no action; the scheme is the Android app's.
 pub fn link_path(link: &str) -> Option<String> {
@@ -184,6 +199,14 @@ mod tests {
         assert_eq!(CONTROL_TITLE, "HQ Hub");
         assert_eq!(main_title(false), "HQ");
         assert_eq!(main_title(true), "HQ · HQ on your phone");
+    }
+
+    #[test]
+    fn a_window_is_moved_only_to_an_allowed_page_and_only_when_elsewhere() {
+        let script = move_script("/chat").unwrap();
+        assert!(script.contains("else if (location.pathname !== '/chat')"));
+        assert!(script.contains("history.pushState("));
+        assert_eq!(move_script("/chat';alert(1);'"), None);
     }
 
     #[test]

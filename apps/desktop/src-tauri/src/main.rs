@@ -258,18 +258,29 @@ pub async fn choose_program_file(app: &tauri::AppHandle) -> Option<std::path::Pa
     rx.await.ok().flatten()
 }
 
+/// Takes the open window to `path` inside the page it already shows. False when it shows anything
+/// else, which only a fresh load can fix.
+fn move_within(window: &tauri::WebviewWindow, origin: &str, path: &str) -> bool {
+    let showing_hq = window
+        .url()
+        .is_ok_and(|u| hq_desktop::window::main_page_allowed(u.as_str(), origin));
+    showing_hq
+        && hq_desktop::window::move_script(path).is_some_and(|script| window.eval(script).is_ok())
+}
+
 /// Shows HQ's web app at one page, or brings its window forward and takes it there.
 pub async fn show_main(
     app: &tauri::AppHandle,
     desktop: &Desktop,
     path: &str,
 ) -> Result<(), String> {
-    let url = desktop
-        .main_window_url_at(path)
-        .await
-        .map_err(|e| format!("{e:#}"))?;
+    let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
     if let Some(window) = app.get_webview_window(MAIN) {
-        if path != "/" {
+        if path != "/" && !move_within(&window, &origin, path) {
+            let url = desktop
+                .main_window_url_at(path)
+                .await
+                .map_err(|e| format!("{e:#}"))?;
             let parsed: tauri::Url = url
                 .parse()
                 .map_err(|_| "the proxy address is not a URL".to_string())?;
@@ -277,7 +288,10 @@ pub async fn show_main(
         }
         return bring_forward(&window).map_err(|e| e.to_string());
     }
-    let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
+    let url = desktop
+        .main_window_url_at(path)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
     let parsed: tauri::Url = url
         .parse()
         .map_err(|_| "the proxy address is not a URL".to_string())?;
