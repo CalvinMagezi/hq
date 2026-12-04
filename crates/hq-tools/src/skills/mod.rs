@@ -7,6 +7,7 @@ mod proposals;
 mod security;
 mod telemetry;
 mod tools;
+mod widening;
 
 pub use crate::skill_model::fixtures::{
     FIXTURES_FILE, Fixtures, candidate_failures, check_text, load_fixtures, skill_failures,
@@ -19,6 +20,7 @@ pub use proposals::*;
 pub use security::*;
 pub use telemetry::log_skill_load;
 pub use tools::*;
+pub use widening::*;
 
 #[cfg(test)]
 mod tests;

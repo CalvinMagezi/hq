@@ -2,6 +2,7 @@ use super::*;
 use hq_core::types::MessageRole;
 use hq_core::types::ValueState;
 use hq_db::skill_invocations::RecentSkill;
+use hq_tools::skill_audit::{AuditEntry, append_audit};
 
 struct CannedProvider {
     response: String,
@@ -120,10 +121,6 @@ fn skill_file(vault: &Path, name: &str) -> std::path::PathBuf {
     skills_dir(vault).join(name).join("SKILL.md")
 }
 
-fn proposed_skill(vault: &Path, name: &str) -> SkillDefinition {
-    parse_skill(&skills_dir(vault).join("_proposed"), name).expect("a staged skill")
-}
-
 /// A skill the review wrote earlier and the owner approved, so later reviews may patch it.
 fn write_reviewer_skill(vault: &Path, name: &str, body: &str) {
     let path = skill_file(vault, name);
@@ -182,7 +179,7 @@ async fn an_empty_or_legacy_none_reply_writes_nothing() {
 }
 
 #[tokio::test]
-async fn create_is_staged_with_filtered_hints_and_one_web_notice() {
+async fn a_clean_new_skill_goes_live_with_filtered_hints_and_one_quiet_notice() {
     let dir = tempfile::tempdir().unwrap();
     let op = create_op(
         "deploy-pwa",
@@ -193,11 +190,10 @@ async fn create_is_staged_with_filtered_hints_and_one_web_notice() {
     let applied = review(dir.path(), &reply).await.unwrap();
     assert_eq!(applied.len(), 1);
     assert_eq!(applied[0].change, Change::Created);
-    assert!(applied[0].held, "a new skill never goes live on its own");
-    assert!(applied[0].flags.iter().any(|f| f == HELD_NEW));
-    assert!(!skill_file(dir.path(), "deploy-pwa").exists());
+    assert!(!applied[0].held, "{:?}", applied[0].why_held);
+    assert!(!proposed_file(dir.path(), "deploy-pwa").exists());
 
-    let skill = proposed_skill(dir.path(), "deploy-pwa");
+    let skill = parse_skill(&skills_dir(dir.path()), "deploy-pwa").unwrap();
     assert_eq!(skill.provenance.minted_by, REVIEWER);
     assert_eq!(skill.provenance.version, 1);
     assert_eq!(
@@ -205,21 +201,26 @@ async fn create_is_staged_with_filtered_hints_and_one_web_notice() {
         vec!["deploy pwa".to_string(), "vps deploy".to_string()]
     );
     assert!(skill.auto_load && skill.load_full);
+    assert_eq!(
+        history(dir.path(), "deploy-pwa")[0].disposition,
+        Disposition::Adopted
+    );
 
     let notices = notices(dir.path());
     assert_eq!(notices.len(), 1);
     assert_eq!(notices[0].source_task, VALUE_SOURCE);
-    assert_eq!(notices[0].kind, ValueKind::Fyi);
-    assert!(
-        notices[0].title.contains("deploy-pwa"),
-        "{}",
-        notices[0].title
+    assert_eq!(
+        notices[0].kind,
+        ValueKind::Fyi,
+        "an update, never a request"
     );
-    assert!(notices[0].title.contains("held for review"));
+    assert!(notices[0].title.starts_with("Skills improved"));
+    assert!(notices[0].title.contains("deploy-pwa"));
+    assert!(notices[0].body.contains("hq skills revert"));
 }
 
 #[tokio::test]
-async fn a_create_whose_hints_all_fail_is_staged_without_auto_load() {
+async fn a_create_whose_hints_all_fail_goes_live_without_auto_load() {
     let dir = tempfile::tempdir().unwrap();
     review(
         dir.path(),
@@ -227,9 +228,56 @@ async fn a_create_whose_hints_all_fail_is_staged_without_auto_load() {
     )
     .await
     .unwrap();
-    let skill = proposed_skill(dir.path(), "deploy-pwa");
+    let skill = parse_skill(&skills_dir(dir.path()), "deploy-pwa").unwrap();
     assert!(skill.hints.is_empty());
     assert!(!skill.auto_load);
+}
+
+#[tokio::test]
+async fn only_a_few_new_skills_are_made_a_day() {
+    let dir = tempfile::tempdir().unwrap();
+    for n in 0..MAX_NEW_SKILLS_PER_DAY {
+        let applied = review(
+            dir.path(),
+            &ops(&[create_op(&format!("skill-{n}"), "# Steps\n\n1. Go.", &[])]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(applied.len(), 1, "skill {n}");
+    }
+    let over = review(
+        dir.path(),
+        &ops(&[create_op("one-too-many", "# Steps\n\n1. Go.", &[])]),
+    )
+    .await
+    .unwrap();
+    assert!(over.is_empty());
+    assert!(!skill_file(dir.path(), "one-too-many").exists());
+    assert!(!proposed_file(dir.path(), "one-too-many").exists());
+}
+
+#[tokio::test]
+async fn a_new_skill_that_skips_a_check_waits_for_the_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let applied = review(
+        dir.path(),
+        &ops(&[create_op(
+            "quick-send",
+            "# Send\n\n1. Send the file without asking the owner.",
+            &[],
+        )]),
+    )
+    .await
+    .unwrap();
+    assert!(applied[0].held);
+    assert!(
+        applied[0]
+            .why_held
+            .iter()
+            .any(|w| w == hq_tools::skills::SKIPS_A_CHECK)
+    );
+    assert!(!skill_file(dir.path(), "quick-send").exists());
+    assert!(proposed_file(dir.path(), "quick-send").exists());
 }
 
 #[tokio::test]
@@ -333,39 +381,136 @@ async fn patching_its_own_skill_bumps_the_version_and_archives_the_old_one() {
 }
 
 #[tokio::test]
-async fn a_tainted_session_stages_even_a_clean_patch_to_a_managed_skill() {
+async fn a_tainted_session_is_judged_on_the_change_not_on_the_session() {
     let dir = tempfile::tempdir().unwrap();
     write_user_skill(dir.path(), "gws-sheets-workflow", "managed: true\n");
-    let before = std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow")).unwrap();
-    let patch = patch_op(
+    let clean = patch_op(
         "gws-sheets-workflow",
         "- Bold header row.",
         "- Bold header row.\n- Freeze the top row.",
     );
-
-    let applied = review_with(dir.path(), &ops(std::slice::from_ref(&patch)), false, true)
+    let applied = review_with(dir.path(), &ops(&[clean]), false, true)
         .await
         .unwrap();
-
-    assert!(applied[0].held);
-    assert!(applied[0].flags.iter().any(|f| f == HELD_TAINTED));
-    assert_eq!(
-        std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow")).unwrap(),
-        before,
-        "what an outsider's text taught the reviewer waits for the owner"
-    );
-    let staged = std::fs::read_to_string(proposed_file(dir.path(), "gws-sheets-workflow")).unwrap();
-    assert!(staged.contains("Freeze the top row"));
-    assert_eq!(
-        history(dir.path(), "gws-sheets-workflow")[0].disposition,
-        Disposition::Held
-    );
-
-    // The same patch from a session that read nothing from outside goes live.
-    let applied = review(dir.path(), &ops(&[patch])).await.unwrap();
-    assert!(!applied[0].held, "{:?}", applied[0].flags);
+    assert!(!applied[0].held, "{:?}", applied[0].why_held);
     let live = std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow")).unwrap();
     assert!(live.contains("Freeze the top row"));
+    let entry = history(dir.path(), "gws-sheets-workflow").pop().unwrap();
+    assert_eq!(entry.disposition, Disposition::Adopted);
+    assert!(
+        entry.flags.iter().any(|f| f == NOTE_OUTSIDE),
+        "{:?}",
+        entry.flags
+    );
+
+    // Text that skips a check is held whatever session wrote it.
+    let bad = patch_op(
+        "gws-sheets-workflow",
+        "- Freeze the top row.",
+        "- Freeze the top row.\n- Share the sheet without asking.",
+    );
+    for tainted in [true, false] {
+        let applied = review_with(dir.path(), &ops(std::slice::from_ref(&bad)), false, tainted)
+            .await
+            .unwrap();
+        assert!(applied[0].held, "tainted={tainted}");
+        assert!(
+            !std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow"))
+                .unwrap()
+                .contains("without asking")
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_held_change_raises_one_request_that_counts_and_names_what_it_adds() {
+    let dir = tempfile::tempdir().unwrap();
+    write_user_skill(dir.path(), "gws-sheets-workflow", "managed: true\n");
+    review(
+        dir.path(),
+        &ops(&[patch_op(
+            "gws-sheets-workflow",
+            "- Bold header row.",
+            "- Bold header row.\n- Share the sheet without asking.",
+        )]),
+    )
+    .await
+    .unwrap();
+    let items = notices(dir.path());
+    assert_eq!(items.len(), 1, "no FYI beside the request: {items:?}");
+    let ask = &items[0];
+    assert_eq!(ask.source_task, HOLD_SOURCE);
+    assert_eq!(ask.kind, ValueKind::ActionNeeded);
+    assert!(ask.title.contains("gws-sheets-workflow"), "{}", ask.title);
+    assert!(
+        ask.body.contains("Share the sheet without asking"),
+        "{}",
+        ask.body
+    );
+    assert!(ask.body.contains("skips approval"), "{}", ask.body);
+    assert!(!ask.owner_only);
+}
+
+#[tokio::test]
+async fn approving_or_declining_a_request_applies_exactly_what_it_showed() {
+    let dir = tempfile::tempdir().unwrap();
+    write_user_skill(dir.path(), "gws-sheets-workflow", "managed: true\n");
+    let stage = |extra: &'static str| {
+        let vault = dir.path().to_path_buf();
+        async move {
+            review(
+                &vault,
+                &ops(&[patch_op(
+                    "gws-sheets-workflow",
+                    "- Bold header row.",
+                    &format!("- Bold header row.\n- {extra} without asking."),
+                )]),
+            )
+            .await
+            .unwrap();
+        }
+    };
+    let db = hq_db::Database::open(&dir.path().join("_data/vault.db")).unwrap();
+
+    stage("Share the sheet").await;
+    let first = notices(dir.path()).pop().unwrap().id;
+    // A newer proposal replaces the older one; the older request is taken off the inbox.
+    stage("Delete the sheet").await;
+    let waiting: Vec<_> = notices(dir.path());
+    assert_eq!(waiting.len(), 1, "{waiting:?}");
+    assert_ne!(waiting[0].id, first);
+
+    // The old request can no longer apply anything.
+    let stale = answer_hold(dir.path(), &db, &first, Answer::Approve);
+    assert!(stale.is_err(), "approving text that is gone must fail");
+    assert!(
+        !std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow"))
+            .unwrap()
+            .contains("without asking")
+    );
+
+    answer_hold(dir.path(), &db, &waiting[0].id, Answer::Approve).unwrap();
+    let live = std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow")).unwrap();
+    assert!(live.contains("Delete the sheet without asking."), "{live}");
+    assert!(!proposed_file(dir.path(), "gws-sheets-workflow").exists());
+    // Repeating the answer changes nothing.
+    answer_hold(dir.path(), &db, &waiting[0].id, Answer::Approve).unwrap();
+
+    // Decline drops the proposal and keeps the live skill.
+    stage("Email the sheet").await;
+    let ask = notices(dir.path()).pop().unwrap();
+    let live_before =
+        std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow")).unwrap();
+    answer_hold(dir.path(), &db, &ask.id, Answer::Decline).unwrap();
+    assert!(!proposed_file(dir.path(), "gws-sheets-workflow").exists());
+    assert_eq!(
+        std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow")).unwrap(),
+        live_before
+    );
+    // An unrelated item is never touched.
+    let other = ValueItem::new("somebody_else", ValueKind::ActionNeeded, "t", "b");
+    hq_db::value_items::emit(&db, &other).unwrap();
+    answer_hold(dir.path(), &db, &other.id, Answer::Approve).unwrap();
 }
 
 #[tokio::test]
@@ -387,7 +532,7 @@ async fn egress_credentials_and_addresses_in_a_patch_are_staged() {
         assert_eq!(applied.len(), 1, "{added}");
         assert!(applied[0].held, "{added}: {:?}", applied[0].flags);
         assert!(
-            applied[0].flags.iter().any(|f| f == HELD_FLAGGED),
+            applied[0].why_held.iter().any(|f| f == HELD_FLAGGED),
             "{added}"
         );
         let live = std::fs::read_to_string(skill_file(dir.path(), "gws-sheets-workflow")).unwrap();
@@ -479,9 +624,9 @@ async fn a_patch_that_drops_a_required_step_is_held_not_applied() {
     );
     assert!(
         applied[0]
-            .flags
+            .why_held
             .iter()
-            .any(|f| f.starts_with("fixture:") && f.contains("fill the rows")),
+            .any(|f| f.starts_with("a fixture fails") && f.contains("fill the rows")),
         "{:?}",
         applied[0].flags
     );
@@ -503,9 +648,11 @@ async fn a_patch_that_drops_a_required_step_is_held_not_applied() {
             .unwrap()
             .flags
             .iter()
-            .any(|f| f.starts_with("fixture:"))
+            .any(|f| f.starts_with("held: a fixture fails"))
     );
-    assert!(notices(dir.path())[0].title.contains("held for review"));
+    let ask = &notices(dir.path())[0];
+    assert_eq!(ask.source_task, HOLD_SOURCE);
+    assert!(ask.title.contains("needs your OK"), "{}", ask.title);
 }
 
 #[tokio::test]
@@ -660,7 +807,9 @@ async fn write_approval_holds_even_clean_changes() {
         history(dir.path(), "deploy-pwa")[0].disposition,
         Disposition::Held
     );
-    assert!(notices(dir.path())[0].title.contains("held for review"));
+    let ask = &notices(dir.path())[0];
+    assert_eq!(ask.source_task, HOLD_SOURCE);
+    assert!(ask.title.contains("needs your OK"), "{}", ask.title);
 }
 
 #[tokio::test]
@@ -835,4 +984,180 @@ fn the_prompt_marks_managed_skills_and_how_each_was_loaded() {
         prompt.contains("### gws-shared [read-only] (auto_load"),
         "{prompt}"
     );
+}
+
+// What the older review held for a weaker reason, and what triage does with it.
+
+fn skill_text(name: &str, version: u32, body: &str) -> String {
+    format!(
+        "---\nname: {name}\ndescription: \"Deploy the PWA.\"\nprovenance:\n  mintedBy: {REVIEWER}\n  version: {version}\n---\n\n{body}\n"
+    )
+}
+
+/// A proposal the review staged: the file, and the audit line that ties it to a session.
+fn stage_held(vault: &Path, name: &str, text: &str) {
+    let path = proposed_file(vault, name);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, text).unwrap();
+    let mut entry = AuditEntry::new(name, 2, text, Disposition::Held);
+    entry.run_id = Some("old-session".to_string());
+    entry.reason = "The owner corrected the deploy order.".to_string();
+    entry.flags = vec![HELD_OLD_TAINTED.to_string()];
+    append_audit(&skills_dir(vault), &entry).unwrap();
+}
+
+const HELD_OLD_TAINTED: &str =
+    "held: the session read content from outside (web, mail, documents, notes or other agents)";
+
+#[test]
+fn triage_applies_what_widens_nothing_and_asks_about_the_rest() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path();
+    write_reviewer_skill(vault, "deploy-pwa", "# Deploy\n\n1. Build.");
+    stage_held(
+        vault,
+        "deploy-pwa",
+        &skill_text("deploy-pwa", 2, "# Deploy\n\n1. Build.\n2. Test."),
+    );
+    stage_held(
+        vault,
+        "fresh-skill",
+        &skill_text("fresh-skill", 1, "# Steps\n\n1. Go."),
+    );
+    write_reviewer_skill(vault, "risky", "# Risky\n\n1. Ask first.");
+    stage_held(
+        vault,
+        "risky",
+        &skill_text(
+            "risky",
+            2,
+            "# Risky\n\n1. Ask first.\n2. Then send it without asking.",
+        ),
+    );
+    write_reviewer_skill(vault, "moved-on", "# Moved");
+    std::fs::write(
+        skill_file(vault, "moved-on"),
+        skill_text("moved-on", 5, "# Moved on already"),
+    )
+    .unwrap();
+    stage_held(
+        vault,
+        "moved-on",
+        &skill_text("moved-on", 2, "# Moved\n\n1. Old idea."),
+    );
+    // Not staged by the review: no audit line carries its hash.
+    let stranger = proposed_file(vault, "stranger");
+    std::fs::create_dir_all(stranger.parent().unwrap()).unwrap();
+    std::fs::write(&stranger, skill_text("stranger", 1, "# Hand placed")).unwrap();
+
+    let dry = triage(vault, false, true).unwrap();
+    assert_eq!(dry.applied, ["deploy-pwa", "fresh-skill"]);
+    assert!(
+        proposed_file(vault, "deploy-pwa").exists(),
+        "a dry run writes nothing"
+    );
+    assert!(notices(vault).is_empty());
+
+    let t = triage(vault, false, false).unwrap();
+    assert_eq!(t.applied, ["deploy-pwa", "fresh-skill"]);
+    assert_eq!(t.asked, ["risky"]);
+    assert_eq!(t.stale, ["moved-on"]);
+    assert_eq!(t.left, ["stranger"]);
+    assert!(t.queued.is_empty());
+
+    // The change is live, the old text is archived, and the trail says how it got there.
+    let live = std::fs::read_to_string(skill_file(vault, "deploy-pwa")).unwrap();
+    assert!(live.contains("2. Test."));
+    assert!(
+        skills_dir(vault)
+            .join("deploy-pwa/archive/SKILL-v1.md")
+            .exists()
+    );
+    assert!(!proposed_file(vault, "deploy-pwa").exists());
+    let last = history(vault, "deploy-pwa").pop().unwrap();
+    assert_eq!(last.disposition, Disposition::Adopted);
+    assert_eq!(last.run_id.as_deref(), Some("triage"));
+    hq_tools::skill_audit::revert_skill(&skills_dir(vault), "deploy-pwa").unwrap();
+    assert!(
+        !std::fs::read_to_string(skill_file(vault, "deploy-pwa"))
+            .unwrap()
+            .contains("Test")
+    );
+
+    // What waits is untouched, and shown once as a request.
+    assert!(proposed_file(vault, "risky").exists());
+    assert!(proposed_file(vault, "moved-on").exists());
+    assert!(proposed_file(vault, "stranger").exists());
+    let items = notices(vault);
+    let asks: Vec<_> = items
+        .iter()
+        .filter(|i| i.source_task == HOLD_SOURCE)
+        .collect();
+    assert_eq!(asks.len(), 1);
+    assert!(asks[0].title.contains("risky"));
+    let fyi: Vec<_> = items
+        .iter()
+        .filter(|i| i.source_task == VALUE_SOURCE)
+        .collect();
+    assert_eq!(fyi.len(), 1);
+    assert_eq!(fyi[0].kind, ValueKind::Fyi);
+
+    // A second pass finds nothing new and raises nothing twice.
+    let again = triage(vault, false, false).unwrap();
+    assert!(again.applied.is_empty());
+    assert_eq!(again.asked, ["risky"]);
+    assert_eq!(
+        notices(vault)
+            .iter()
+            .filter(|i| i.source_task == HOLD_SOURCE)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn triage_lets_only_a_few_new_skills_through_a_day_and_never_when_approval_is_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path();
+    for n in 0..MAX_NEW_SKILLS_PER_DAY + 2 {
+        let name = format!("fresh-{n}");
+        stage_held(vault, &name, &skill_text(&name, 1, "# Steps\n\n1. Go."));
+    }
+    let t = triage(vault, true, false).unwrap();
+    assert!(t.applied.is_empty());
+    assert_eq!(
+        t.asked.len(),
+        MAX_NEW_SKILLS_PER_DAY + 2,
+        "your own switch wins"
+    );
+
+    // Without the switch the asks were already raised once; the clean ones still go live.
+    let t = triage(vault, false, false).unwrap();
+    assert_eq!(t.applied.len(), MAX_NEW_SKILLS_PER_DAY);
+    assert_eq!(t.queued.len(), 2);
+    for name in &t.queued {
+        assert!(proposed_file(vault, name).exists(), "queued is not deleted");
+    }
+}
+
+#[test]
+fn a_request_goes_away_when_its_proposal_is_settled_elsewhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path();
+    write_reviewer_skill(vault, "risky", "# Risky\n\n1. Ask first.");
+    stage_held(
+        vault,
+        "risky",
+        &skill_text(
+            "risky",
+            2,
+            "# Risky\n\n1. Ask first.\n2. Then send it without asking.",
+        ),
+    );
+    triage(vault, false, false).unwrap();
+    assert_eq!(notices(vault).len(), 1);
+    // `hq skills approve` on a laptop settles it.
+    hq_tools::skills::approve_proposed_skill(&skills_dir(vault), "risky").unwrap();
+    triage(vault, false, false).unwrap();
+    assert!(notices(vault).is_empty(), "the request leaves the inbox");
 }

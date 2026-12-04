@@ -91,22 +91,45 @@ here and fail in a session.
 ## What the review may change by itself
 
 The post-session review reads the last part of the session, tool results included, so a page,
-mail or note the session read reaches the model that writes the skill. What it proposes goes
-live without you only when all of these hold:
+mail or note the session read reaches the model that writes the skill. That is why the change is
+judged on its own text and not on how the session went: a tainted session's clean patch is as safe
+as any other, and a bad one is bad either way. Nobody is asked about a change that passes all of
+these:
 
-- it patches or adds hints to a skill the review already manages (one it wrote that you
-  approved, or one you adopted with `hq skills adopt`);
-- the session read nothing an outsider could have written: no web page, mail, document,
-  vault note or other agent's output (the same rule that taints a session, see
-  `docs/security/PROMPT_INJECTION.md`);
-- the added text names no network command (`curl`, `wget`, `nc`, `scp`, `rsync` and the like)
-  or outside URL, no credentials (keys, tokens, passwords) and no email address;
+- it patches, adds hints to, or creates a skill the review manages (one it wrote, or one you
+  adopted with `hq skills adopt`); an unmanaged skill is never touched;
+- the added text names no network command (`curl`, `wget`, `nc`, `scp`, `rsync` and the like) or
+  outside URL, no credentials (keys, tokens, passwords) and no email address
+  (`skills::security_flags`);
+- it widens nothing (`skills::widening`): no added wording that skips approval, confirmation or a
+  check ("without asking", "skip the confirmation", "auto-approve"); no removed line that states a
+  safety, approval or privacy rule (a line rewritten stronger is fine); no new pointer to a tool that
+  changes HQ's settings or starts other agents (`config_manage`, `skill_manage`, `harness_session`,
+  `agent_send_message`); no frontmatter change beyond wording and hints (required binaries, chained
+  skills and the like); and no change over 2,000 characters added or removed, or one that removes
+  half the skill;
 - it passes the skill's fixtures, and `governance.skills_write_approval` is off.
 
-Everything else is held in `skills/_proposed/` for `hq skills approve` or `hq skills reject`,
-with the reasons on the audit line and in the notice. A new skill is always held. Text that
-tries to override instructions or carries an encoded payload is refused outright and never
-staged.
+A change that passes goes live: the old text is archived (`hq skills revert <name>` restores it, and
+asking HQ to revert the skill does the same), the audit line says what and why, and one quiet FYI
+("Skills improved: ...") lands in Activity. It never pushes and never counts toward Needs you. A session
+that read content from outside carries a `note:` flag on the audit line so the trail still shows it.
+Each skill changes at most three times a day and the review makes at most three new skills a day.
+
+A change that fails any check waits in `skills/_proposed/<name>/`, with the reasons on the audit
+line, and raises one request in Needs you (source `skill_hold`, never silenced with the tips, never a
+push). It says why it waits and shows what it adds. Approve puts it live (the request is tied to the
+hash of the text it showed, so a newer proposal is never applied on an old yes), Decline drops the
+proposal, and Dismiss leaves it staged. `hq skills approve|reject <name>` still works and takes the
+request off the inbox. Text that tries to override instructions or carries an encoded payload is
+refused outright and never staged.
+
+**What was held before.** Earlier versions held every change from a session that read anything from
+outside, and every new skill. `hq skills triage` (also run by the review in the background, at most
+every ten minutes) reads each proposal the review staged, matched to its audit line by hash, and
+judges it as above: clean ones go live (audit run id `triage`, old text archived), the rest become
+requests. It leaves alone, and reports, a proposal the live skill has moved past, one the review did
+not stage, and a new skill beyond the daily limit, which waits its turn. It never deletes a proposal.
 
 ## Evidence reports and proposals
 

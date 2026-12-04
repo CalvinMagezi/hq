@@ -1,12 +1,20 @@
 //! Post-session skill review. One LLM call reads the session and the skills
-//! loaded recently, then patches, extends or creates skills and the operator
-//! gets one FYI in the web inbox. A small change to a skill it already manages,
-//! from a session that read nothing from outside, goes live with no approval
-//! step; every change is archived and audited, and `hq skills revert` undoes
-//! any of them. Everything else waits in `_proposed/` for the owner: a new
-//! skill, any change after the session read text an outsider could have
-//! written (the transcript the reviewer reads then carries it), and text that
-//! names a network command, credentials or an email address.
+//! loaded recently, then patches, extends or creates skills. A change that
+//! passes the checks goes live with nobody in the loop: every change is
+//! archived and audited, the owner gets one quiet FYI, and `hq skills revert`
+//! undoes any of them. The checks look at the change itself, not at the
+//! session that produced it (`skills::widening`, `skills::security_flags`, the
+//! skill's fixtures). Only a change that widens what a skill may do waits in
+//! `_proposed/`, as one item in Needs you that the owner approves or declines
+//! (`hold`): wording that skips a check, a removed safety rule, a network
+//! command, credentials or an address, a big rewrite, or a broken fixture.
+//! `triage` re-screens what an earlier version held for a weaker reason.
+
+mod hold;
+mod triage;
+
+pub use hold::{Answer, HOLD_SOURCE, answer_hold};
+pub use triage::{Triage, triage};
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,11 +25,11 @@ use anyhow::{Result, bail};
 use hq_core::redact::redact_secrets;
 use hq_core::types::{ChatMessage, SessionResult, ValueItem, ValueKind};
 use hq_db::skill_invocations::{InvocationTrigger, RecentSkill, Used};
-use hq_tools::skill_audit::{AuditEntry, Disposition, append_audit, audit_history};
+use hq_tools::skill_audit::{AuditEntry, Disposition, append_audit, audit_all, audit_history};
 use hq_tools::skill_edit::{SkillEdit, edited_text, is_managed, write_live};
 use hq_tools::skills::{
-    SkillDefinition, SkillProvenance, blocks_adoption, hint_problem, holds_for_review, list_skills,
-    parse_skill, render_skill, security_flags, write_proposal_text,
+    SkillDefinition, SkillProvenance, added_text, blocks_adoption, hint_problem, holds_for_review,
+    list_skills, parse_skill, render_skill, security_flags, widening, write_proposal_text,
 };
 use serde::Deserialize;
 
@@ -51,6 +59,10 @@ const LOW_OUTCOME: f64 = 0.5;
 
 const MAX_OPS: usize = 3;
 const MAX_CHANGES_PER_SKILL_PER_DAY: usize = 3;
+/// New skills cost a catalog line in every prompt, so the review adds a few a day at most.
+const MAX_NEW_SKILLS_PER_DAY: usize = 3;
+/// How much of what a change adds the owner sees when it waits for them.
+const EXCERPT_CHARS: usize = 400;
 const MAX_CREATE_HINTS: usize = 6;
 const TRANSCRIPT_LOOKBACK: usize = 40;
 const MAX_MESSAGE_CHARS: usize = 600;
@@ -58,11 +70,14 @@ const MAX_LOADED_SKILL_CHARS: usize = 6_000;
 const MAX_SKILL_CHARS: usize = 8_000;
 const MAX_DESCRIPTION_CHARS: usize = 120;
 const MAX_NAME_CHARS: usize = 64;
-/// Why a change waits for the owner, as flags on the audit line and the notice.
-const HELD_TAINTED: &str =
-    "held: the session read content from outside (web, mail, documents, notes or other agents)";
-const HELD_NEW: &str = "held: a new skill waits for the owner";
-const HELD_FLAGGED: &str = "held: names a network command, credentials or an email address";
+/// Why a change waits for the owner, in the words the Needs you item uses.
+const HELD_FLAGGED: &str = "names a network command, credentials or an email address";
+const HELD_APPROVAL_ON: &str =
+    "you turned on approval for every skill change (governance.skills_write_approval)";
+/// Audit-only: the session read text an outsider could have written, so the change was
+/// judged on its own text and nothing else.
+const NOTE_OUTSIDE: &str =
+    "note: the session read content from outside; the change was screened on its own text";
 
 const SYSTEM: &str = "You maintain an AI agent's skill library: markdown procedures the agent \
 loads before similar tasks. Skills improve through use, and you are how. Read the session and the \
@@ -148,10 +163,26 @@ pub struct Applied {
     pub name: String,
     pub change: Change,
     pub reason: String,
-    /// Staged in `_proposed/`: `governance.skills_write_approval` is on, or one of the reasons
-    /// in `flags` (a new skill, a tainted session, held content, a broken regression fixture).
+    /// Staged in `_proposed/` for the owner: `governance.skills_write_approval` is on, or one
+    /// of the reasons in `why_held`.
     pub held: bool,
+    /// Everything on the audit line: security flags, notes and `held: ...` reasons.
     pub flags: Vec<String>,
+    /// Why it waits, in plain words; empty when the change went live.
+    pub why_held: Vec<String>,
+    /// What the change adds, redacted and clipped, for the owner's decision.
+    pub excerpt: String,
+    /// Hash of the text that was written or staged: what an approval is tied to.
+    pub sha: String,
+}
+
+/// What `commit` did with a change.
+struct Committed {
+    held: bool,
+    why_held: Vec<String>,
+    flags: Vec<String>,
+    excerpt: String,
+    sha: String,
 }
 
 fn owner_session(agent_name: &str, enabled: bool) -> bool {
@@ -205,6 +236,7 @@ pub async fn run(
     full: bool,
     tainted: bool,
 ) -> Result<Vec<Applied>> {
+    triage::run_throttled(vault_path);
     let loaded = db
         .and_then(|db| {
             db.with_conn(|c| {
@@ -235,7 +267,8 @@ struct Review<'a> {
     vault_path: &'a Path,
     session_id: &'a str,
     write_approval: bool,
-    /// The session read text an outsider could have written; nothing it teaches goes live.
+    /// The session read text an outsider could have written. It does not hold a change by
+    /// itself (the change is screened on its own text) but the audit line says so.
     tainted: bool,
 }
 
@@ -302,14 +335,14 @@ impl Review<'_> {
                     patch: Some((&old, &new)),
                     ..Default::default()
                 };
-                self.edit(&name, &edit, &new, reason, Change::Patched)
+                self.edit(&name, &edit, reason, Change::Patched)
             }
             Op::Hints { name, add, reason } => {
                 let edit = SkillEdit {
                     add_hints: &add,
                     ..Default::default()
                 };
-                self.edit(&name, &edit, &add.join("\n"), reason, Change::HintsLearned)
+                self.edit(&name, &edit, reason, Change::HintsLearned)
             }
         }
     }
@@ -318,7 +351,6 @@ impl Review<'_> {
         &self,
         name: &str,
         edit: &SkillEdit,
-        added: &str,
         reason: String,
         change: Change,
     ) -> Result<Applied> {
@@ -331,19 +363,21 @@ impl Review<'_> {
             bail!("skill {name:?} already changed {MAX_CHANGES_PER_SKILL_PER_DAY} times today");
         }
         let reason = redact_secrets(reason.trim());
-        let flags = self.screen(name, added, &reason)?;
         let edited = edited_text(&skills_dir, name, edit)?;
-        let (held, fixture_flags) =
-            self.commit(name, &edited.text, edited.version, &reason, &flags, false)?;
-        let mut flags = flags;
-        flags.extend(fixture_flags);
-        Ok(Applied {
-            name: name.to_string(),
-            change,
-            reason,
-            held,
+        let before = std::fs::read_to_string(skills_dir.join(name).join("SKILL.md"))?;
+        // Scanned on what the change adds, not on the replacement text, which repeats the old
+        // line it is anchored on.
+        let added = added_text(Some(&before), &edited.text);
+        let flags = self.screen(name, &added, &reason)?;
+        let done = self.commit(
+            name,
+            &edited.text,
+            edited.version,
+            &reason,
             flags,
-        })
+            Some(&before),
+        )?;
+        Ok(applied(name, change, reason, done))
     }
 
     fn create(
@@ -365,6 +399,9 @@ impl Review<'_> {
         if parse_skill(&self.skills_dir(), name).is_some() {
             bail!("skill {name:?} already exists; refusing to overwrite on create");
         }
+        if created_today(&self.skills_dir()) >= MAX_NEW_SKILLS_PER_DAY {
+            bail!("already made {MAX_NEW_SKILLS_PER_DAY} new skills today; {name:?} skipped");
+        }
         let skill = new_skill(name, description, hints, content, self.session_id);
         let reason = redact_secrets(reason.trim());
         let added = format!(
@@ -374,17 +411,8 @@ impl Review<'_> {
             skill.hints.join("\n")
         );
         let flags = self.screen(name, &added, &reason)?;
-        let (held, fixture_flags) =
-            self.commit(name, &render_skill(&skill), 1, &reason, &flags, true)?;
-        let mut flags = flags;
-        flags.extend(fixture_flags);
-        Ok(Applied {
-            name: name.to_string(),
-            change: Change::Created,
-            reason,
-            held,
-            flags,
-        })
+        let done = self.commit(name, &render_skill(&skill), 1, &reason, flags, None)?;
+        Ok(applied(name, Change::Created, reason, done))
     }
 
     /// Flags for the audit line; text that could steer the agent or hide a payload is refused.
@@ -397,17 +425,19 @@ impl Review<'_> {
         bail!("skill {name:?} change rejected: {}", flags.join("; "))
     }
 
-    /// Why this change may not go live by itself, beyond the owner's own switch.
-    fn hold_reasons(&self, created: bool, flags: &[String]) -> Vec<String> {
-        [
-            (self.tainted, HELD_TAINTED),
-            (created, HELD_NEW),
-            (holds_for_review(flags), HELD_FLAGGED),
-        ]
-        .into_iter()
-        .filter(|(applies, _)| *applies)
-        .map(|(_, why)| why.to_string())
-        .collect()
+    /// Why this change may not go live by itself. Read from the change, never from how the
+    /// session that produced it went: a clean change from a session that read the web is as
+    /// safe as the same text from one that read nothing, and a bad one is bad either way.
+    fn hold_reasons(&self, old: Option<&str>, text: &str, flags: &[String]) -> Vec<String> {
+        let mut why = Vec::new();
+        if self.write_approval {
+            why.push(HELD_APPROVAL_ON.to_string());
+        }
+        why.extend(widening(old, text));
+        if holds_for_review(flags) {
+            why.push(HELD_FLAGGED.to_string());
+        }
+        why
     }
 
     fn commit(
@@ -416,16 +446,16 @@ impl Review<'_> {
         text: &str,
         version: u32,
         reason: &str,
-        flags: &[String],
-        created: bool,
-    ) -> Result<(bool, Vec<String>)> {
+        flags: Vec<String>,
+        old: Option<&str>,
+    ) -> Result<Committed> {
         let skills_dir = self.skills_dir();
         // A change has to pass the skill's regression fixtures before it goes live. One that
-        // does not is held in `_proposed/` for the owner, with what it broke on the audit line.
+        // does not waits for the owner, with what it broke on the audit line.
         let failures = hq_tools::skills::candidate_failures(&skills_dir, name, text);
-        let mut extra = self.hold_reasons(created, flags);
-        extra.extend(failures.iter().map(|f| format!("fixture: {f}")));
-        let held = self.write_approval || !extra.is_empty();
+        let mut why_held = self.hold_reasons(old, text, &flags);
+        why_held.extend(failures.iter().map(|f| format!("a fixture fails: {f}")));
+        let held = !why_held.is_empty();
         if held {
             write_proposal_text(&skills_dir, name, text)?;
         } else {
@@ -436,10 +466,20 @@ impl Review<'_> {
         } else {
             Disposition::Adopted
         };
-        let mut all = flags.to_vec();
-        all.extend(extra.iter().cloned());
+        let mut all = flags;
+        if self.tainted {
+            all.push(NOTE_OUTSIDE.to_string());
+        }
+        all.extend(why_held.iter().map(|w| format!("held: {w}")));
         self.audit(name, version, text, disposition, reason, &all)?;
-        Ok((held, extra))
+        let excerpt = clip(&redact_secrets(&added_text(old, text)), EXCERPT_CHARS);
+        Ok(Committed {
+            held,
+            why_held,
+            flags: all,
+            excerpt,
+            sha: text_sha(text),
+        })
     }
 
     fn audit(
@@ -457,6 +497,24 @@ impl Review<'_> {
         entry.flags = flags.to_vec();
         append_audit(&self.skills_dir(), &entry)
     }
+}
+
+fn applied(name: &str, change: Change, reason: String, done: Committed) -> Applied {
+    Applied {
+        name: name.to_string(),
+        change,
+        reason,
+        held: done.held,
+        flags: done.flags,
+        why_held: done.why_held,
+        excerpt: done.excerpt,
+        sha: done.sha,
+    }
+}
+
+/// The digest an audit line keeps, so a held change and its audit line can be matched.
+fn text_sha(text: &str) -> String {
+    AuditEntry::new("", 0, text, Disposition::Held).sha256
 }
 
 fn new_skill(
@@ -512,6 +570,20 @@ fn changes_today(skills_dir: &Path, name: &str) -> usize {
         .iter()
         .filter(|e| {
             e.disposition == Disposition::Adopted && e.run_id.is_some() && e.ts.starts_with(&today)
+        })
+        .count()
+}
+
+/// Skills the review made today, applied or waiting.
+fn created_today(skills_dir: &Path) -> usize {
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    audit_all(skills_dir)
+        .iter()
+        .filter(|e| {
+            e.version == 1
+                && e.run_id.is_some()
+                && matches!(e.disposition, Disposition::Adopted | Disposition::Held)
+                && e.ts.starts_with(&today)
         })
         .count()
 }
@@ -676,41 +748,32 @@ fn change_label(change: Change) -> &'static str {
     }
 }
 
+/// One quiet FYI for what went live, and one Needs you item for each change that waits. The
+/// FYI is a tip: no push, no badge, no count (`inbox_prefs`, `web_push::alerts_owner`).
 fn notify(vault_path: &Path, applied: &[Applied]) {
-    let mut names: Vec<&str> = applied.iter().map(|a| a.name.as_str()).collect();
+    let live: Vec<&Applied> = applied.iter().filter(|a| !a.held).collect();
+    if !live.is_empty() {
+        notify_live(vault_path, &live);
+    }
+    let waiting: Vec<&Applied> = applied.iter().filter(|a| a.held).collect();
+    if !waiting.is_empty() {
+        hold::ask(vault_path, &waiting);
+    }
+}
+
+fn notify_live(vault_path: &Path, live: &[&Applied]) {
+    let mut names: Vec<&str> = live.iter().map(|a| a.name.as_str()).collect();
     names.sort_unstable();
     names.dedup();
-    let held = applied.iter().any(|a| a.held);
-    let lead = if held {
-        "Skill changes held for review"
-    } else {
-        "Skills improved"
-    };
-    let title = format!("{lead}: {}", names.join(", "));
-    let mut body: Vec<String> = applied
+    let title = format!("Skills improved: {}", names.join(", "));
+    let mut body: Vec<String> = live
         .iter()
-        .map(|a| {
-            let flags = if a.flags.is_empty() {
-                String::new()
-            } else {
-                format!(" Flags: {}.", a.flags.join("; "))
-            };
-            format!(
-                "{} ({}): {}{flags}",
-                a.name,
-                change_label(a.change),
-                a.reason
-            )
-        })
+        .map(|a| format!("{} ({}): {}", a.name, change_label(a.change), a.reason))
         .collect();
-    if held {
-        body.push(
-            "Held for you: the reasons are under Flags, or governance.skills_write_approval is \
-             on. Approve or reject with `hq skills approve|reject <name>`."
-                .to_string(),
-        );
-    }
-    body.push("Undo any change with `hq skills revert <name>`.".to_string());
+    body.push(
+        "Already in use. Undo any of them with `hq skills revert <name>`, or ask HQ to revert it."
+            .to_string(),
+    );
     let dedup_key = format!(
         "{}:{}",
         chrono::Utc::now().format("%Y-%m-%d"),

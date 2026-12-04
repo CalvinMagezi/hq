@@ -42,6 +42,12 @@ pub enum SkillsAction {
     Evidence(super::skills_evidence::EvidenceArgs),
     /// Bring the skills HQ ships into the vault now (also done when HQ starts)
     Sync,
+    /// Re-screen the changes waiting in `_proposed/`: apply the ones that widen nothing, ask
+    /// about the rest. HQ also does this by itself; `--dry-run` only reports
+    Triage {
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 pub async fn run(config: &HqConfig, action: SkillsAction) -> Result<()> {
@@ -79,12 +85,51 @@ async fn run_with_output(
         SkillsAction::Adopt { name } => set_managed(&skills_dir, &name, true, output),
         SkillsAction::Unadopt { name } => set_managed(&skills_dir, &name, false, output),
         SkillsAction::Evidence(args) => super::skills_evidence::run(config, args, output),
+        SkillsAction::Triage { dry_run } => triage_skills(config, dry_run, output),
         SkillsAction::Sync => {
             let report = sync_builtin(config)?;
             writeln!(output, "{}", serde_json::to_string_pretty(&report)?)?;
             Ok(())
         }
     }
+}
+
+fn triage_skills(config: &HqConfig, dry_run: bool, output: &mut dyn Write) -> Result<()> {
+    let t = hq_agent::skill_review::triage(
+        &config.vault_path,
+        config.governance.skills_write_approval,
+        dry_run,
+    )?;
+    let verb = if dry_run {
+        "would go live"
+    } else {
+        "went live"
+    };
+    let groups: [(String, &Vec<String>); 5] = [
+        (verb.to_string(), &t.applied),
+        ("need your OK (a Needs you item)".to_string(), &t.asked),
+        (
+            "wait their turn (a few new skills a day)".to_string(),
+            &t.queued,
+        ),
+        (
+            "out of date (the live skill moved on); left in place".to_string(),
+            &t.stale,
+        ),
+        (
+            "not staged by the review; left in place".to_string(),
+            &t.left,
+        ),
+    ];
+    for (what, names) in groups {
+        if !names.is_empty() {
+            writeln!(output, "{}: {what}: {}", names.len(), names.join(", "))?;
+        }
+    }
+    if t == Default::default() {
+        writeln!(output, "Nothing is waiting in _proposed/.")?;
+    }
+    Ok(())
 }
 
 /// Enough of the content hash to tell versions apart by eye.

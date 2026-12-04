@@ -51,6 +51,9 @@ const ALWAYS_PUSHED_SOURCES: &[&str] = &[
     hq_db::owner_decisions::SOURCE,
 ];
 
+/// A request that counts toward Needs you but never buzzes.
+const QUIET_ASK_SOURCE: &str = hq_agent::skill_review::HOLD_SOURCE;
+
 /// Whether an inbox item may buzz the owner's devices at all: the one rule behind web push and the
 /// phone's notices, so they cannot disagree.
 ///
@@ -72,6 +75,10 @@ pub(crate) fn alerts_owner(
         return false;
     }
     if needs_answer {
+        // A skill change waiting for a yes counts in Needs you and waits there: it is never urgent.
+        if source == QUIET_ASK_SOURCE {
+            return false;
+        }
         return owner_only
             || (!crate::notifications_api::is_notice(dedup_key)
                 && Topic::of_source(source) != Topic::Helpers);
@@ -662,6 +669,13 @@ mod tests {
         assert!(alerts("task_ready_for_review", false, None));
         // A dismiss-only notice asks for no decision.
         assert!(!alerts("disk-watchdog", false, Some("disk-watchdog-root")));
+        // A skill change waiting for a yes counts in Needs you and never buzzes, with push_all too.
+        assert!(!alerts(
+            "skill_hold",
+            false,
+            Some("skill-hold:sheets:0123456789ab")
+        ));
+        assert!(!alerts_owner("skill_hold", false, true, None, true));
         // Updates: only what the owner's own agents sent, reminders and sign-ins, unless push_all.
         let update = |source: &str, push_all| alerts_owner(source, false, false, None, push_all);
         assert!(update(hq_tools::notify::NOTIFY_SOURCE, false));

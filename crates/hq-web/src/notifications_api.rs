@@ -941,6 +941,29 @@ pub(crate) async fn notification_action_handler(
         }
         Ok(Answered::Recorded | Answered::AlreadySo) => {}
     }
+    // A skill change that waited for the owner: Approve puts it live, Decline drops the proposal.
+    // Applied on a repeat too, so an answer whose write failed can be tried again.
+    if answered {
+        let skill_answer = match body.action.as_str() {
+            "approve" | "engage" => Some(hq_agent::skill_review::Answer::Approve),
+            "reject" => Some(hq_agent::skill_review::Answer::Decline),
+            _ => None,
+        };
+        if let Some(skill_answer) = skill_answer
+            && let Err(e) = hq_agent::skill_review::answer_hold(
+                &state.vault_path,
+                &state.db,
+                val_id,
+                skill_answer,
+            )
+        {
+            warn!(id = %id, error = %e, "applying the answer to a skill change failed");
+            return ApiError::internal(format!(
+                "Your answer was recorded, but the skill was not updated: {e}. Try again."
+            ))
+            .into_response();
+        }
+    }
     // Standing access for the task or repository, and what it added, so the owner is told when the
     // rule did not land instead of believing it did.
     let mut rules_added: Option<usize> = None;

@@ -273,6 +273,14 @@ nobody can be asked.
   text untainted. It is one step removed from the outside text, written by a model with no tools,
   and labelled as a record of the past; that is the trade this rule makes so a chat is not held
   to the tainted policy forever.
+- The post-session skill review (`docs/SKILL_FLYWHEEL.md`) does not wait for the owner because a
+  session was tainted. Its reviewer model reads the transcript, so an outsider's text can shape what it
+  proposes; what stops that is a check of the change itself: no network command, credential or address
+  in what it adds, no wording that skips approval or a check, no removed safety rule, no new pointer to a
+  settings or agent-starting tool, a size limit, the skill's fixtures, at most three changes to one skill
+  and three new skills a day, and an archive that `hq skills revert` restores. Plain steering text that
+  trips none of those (a preference for one kind of source, say) can go live; it is audited, shown as a
+  quiet note in Activity and reversible. A change that trips one waits as a request in Needs you.
 - `config_manage` is not registered in native sessions. It only exists in
   the external MCP registry, which is not governed by this layer.
 
