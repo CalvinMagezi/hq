@@ -452,7 +452,7 @@ mod tests {
             "git_diff",
             "google_workspace",
             "call_researcher",
-            "config_manage",
+            "config_edit",
         ] {
             assert!(blocks(tool), "{tool}");
         }
