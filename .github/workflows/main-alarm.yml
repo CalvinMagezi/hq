@@ -1,0 +1,67 @@
+name: Main alarm
+
+# A red build on main used to go unseen: the Android build job failed on main without anyone being
+# told, because nothing ties a push-to-main run to a person (pull request checks do). This opens one
+# issue per failing workflow, comments when the same workflow fails again, and closes it when that
+# workflow next passes on main, so a red main shows up in the owner's GitHub notifications and in the
+# issue list instead of in a run nobody opens. Making it a required check is a repository setting
+# (branch protection); this works without it.
+#
+# Nothing from the run is interpolated into a script: the workflow name and run URL come in through
+# the environment, and only runs on main are looked at.
+on:
+  workflow_run:
+    workflows: ["Android", "Android app", "CI", "Release"]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: main-alarm-${{ github.event.workflow_run.name }}
+  cancel-in-progress: false
+
+jobs:
+  alarm:
+    name: Tell someone when main is red
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # open, comment on and close the alarm issue
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      WORKFLOW: ${{ github.event.workflow_run.name }}
+      CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      RUN_URL: ${{ github.event.workflow_run.html_url }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Open, update or close the issue for this workflow
+        run: |
+          set -euo pipefail
+          title="main is red: ${WORKFLOW}"
+          short="${SHA:0:7}"
+          gh api -X POST "repos/$REPO/labels" -f name=main-red -f color=b60205 \
+            -f description="A workflow failed on main" >/dev/null 2>&1 || true
+          open=$(gh api "repos/$REPO/issues?state=open&labels=main-red&per_page=100" \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ "$CONCLUSION" = "failure" ]; then
+            if [ -n "$open" ]; then
+              gh api -X POST "repos/$REPO/issues/$open/comments" \
+                -f body="Failed again on \`$short\`: $RUN_URL" >/dev/null
+              echo "Commented on #$open."
+            else
+              gh api -X POST "repos/$REPO/issues" -f title="$title" -f "labels[]=main-red" \
+                -f body="The **${WORKFLOW}** workflow failed on main at \`$short\`: $RUN_URL
+
+          This issue closes itself when the workflow next passes on main." >/dev/null
+              echo "Opened an issue."
+            fi
+          elif [ -n "$open" ]; then
+            gh api -X POST "repos/$REPO/issues/$open/comments" \
+              -f body="Passed on \`$short\`: $RUN_URL. Closing." >/dev/null
+            gh api -X PATCH "repos/$REPO/issues/$open" -f state=closed -f state_reason=completed >/dev/null
+            echo "Closed #$open."
+          fi
