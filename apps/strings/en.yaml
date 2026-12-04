@@ -5482,3 +5482,21 @@ approval_quote_send: "What HQ will send"
 approval_show_call: "Show the exact request"
 chat_stub_open: "Open {title} in Needs you"
 chat_ctx_seconds_done: "{n} s"
+
+# Topics R1: less clutter in the chat (docs/plans/topics-ui-checklist.md)
+work_row_title: "Helper log · {name}"
+work_row_title_plain: "Helper log"
+work_row_running: "Running"
+work_row_finished: "Finished"
+work_row_sub:
+  one: "{line} · {n} update"
+  other: "{line} · {n} updates"
+work_row_sub_none: "{line}"
+work_row_drove: "HQ started driving this helper."
+chat_quiet_steps:
+  one: "{n} step"
+  other: "{n} steps"
+chat_quiet_sources: "sources"
+id_chip_label: "Show the whole id {id}"
+id_chip_hide_label: "Show the short id"
+chat_table_full_title: "Table"

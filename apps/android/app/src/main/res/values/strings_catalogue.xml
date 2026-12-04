@@ -5464,4 +5464,22 @@
     <string name="approval_show_call">Show the exact request</string>
     <string name="chat_stub_open">Open %1$s in Needs you</string>
     <string name="chat_ctx_seconds_done">%1$s s</string>
+    <string name="work_row_title">Helper log · %1$s</string>
+    <string name="work_row_title_plain">Helper log</string>
+    <string name="work_row_running">Running</string>
+    <string name="work_row_finished">Finished</string>
+    <plurals name="work_row_sub">
+        <item quantity="one">%1$s · %2$s update</item>
+        <item quantity="other">%1$s · %2$s updates</item>
+    </plurals>
+    <string name="work_row_sub_none">%1$s</string>
+    <string name="work_row_drove">HQ started driving this helper.</string>
+    <plurals name="chat_quiet_steps">
+        <item quantity="one">%1$s step</item>
+        <item quantity="other">%1$s steps</item>
+    </plurals>
+    <string name="chat_quiet_sources">sources</string>
+    <string name="id_chip_label">Show the whole id %1$s</string>
+    <string name="id_chip_hide_label">Show the short id</string>
+    <string name="chat_table_full_title">Table</string>
 </resources>

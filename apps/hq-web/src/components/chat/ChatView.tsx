@@ -36,6 +36,7 @@ import { useQuery } from '@tanstack/react-query'
 import { fetchSettings } from '~/lib/settingsApi'
 import { FOCUS_DELAY_MS, type Editing } from './chatViewTypes'
 import { useAwayCard } from './useAwayCard'
+import { sessionWorkInfo } from '~/lib/workRows'
 import { useChatOpen } from './useChatOpen'
 import { useChatPane } from './useChatPane'
 import { useChatSend } from './useChatSend'
@@ -267,6 +268,7 @@ export function ChatView({ active, threadId }: Props) {
         }}
         onStar={starMessage}
         onQuickReply={pickQuickReply}
+        workInfo={(id) => sessionWorkInfo(watched.sessions, id)}
         onQuickOther={(card) => {
           setReplyTo(card)
           focusInput()

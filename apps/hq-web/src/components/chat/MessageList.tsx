@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowDown, Loader2, RotateCw } from 'lucide-react'
 import { t } from '~/strings'
 import { useWS } from '~/context/WebSocketContext'
@@ -12,6 +12,8 @@ import { useStickToBottom } from './useStickToBottom'
 import { isMcpLocked } from './mcpLock'
 import type { MadeNote } from '~/lib/replySources'
 import { quickState } from '~/lib/quickReplies'
+import { buildRows } from '~/lib/workRows'
+import { WorkRow } from './WorkRow'
 
 // Start fetching the previous page a little before the very top is reached.
 const LOAD_OLDER_MARGIN = '400px 0px 0px 0px'
@@ -55,6 +57,8 @@ interface Props {
   onQuickReply?: (card: ThreadMessage, text: string) => void
   /** Something else was tapped on a card: open the composer on it. */
   onQuickOther?: (card: ThreadMessage) => void
+  /** What HQ knows of the helper behind a work row: its name, and whether it is working now. */
+  workInfo?: (sessionId: string | undefined) => { name?: string; running: boolean }
 }
 
 /** The quoted line for a message that answers another, from the messages loaded here. */
@@ -65,7 +69,7 @@ export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined
 }
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
-export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther }: Props) {
+export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo }: Props) {
   const liveTurn = useLiveTurn(threadId)
   const { connected } = useWS()
   const unansweredKey = connected ? 'fail_finish_reply_no_reply' : 'fail_finish_reply_unreachable'
@@ -73,6 +77,8 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
+  // Helper chatter is one row per piece of work; everything else stays a bubble.
+  const rows = useMemo(() => buildRows(messages), [messages])
   const activity = `${messages.length}:${liveTurn?.content.length ?? 0}:${liveTurn?.toolSteps.length ?? 0}`
   const { atBottom, hasUnseen, scrollToBottom } = useStickToBottom(scrollRef, contentRef, threadId, activity)
   const olderPage = useOlderPages(threadId, olderAvailable, scrollRef, sentinelRef, messages[0]?.messageId)
@@ -90,6 +96,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
 
   return (
     <div className="hq-thread-box">
+      <div className="hq-thread-view">
       <div ref={scrollRef} className="hq-thread-scroll">
         <div ref={contentRef} className="a-wrap a-thread hq-thread">
           <div ref={sentinelRef} />
@@ -104,7 +111,13 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
 
           {messages.length === 0 && !liveTurn && <StartScreen onPick={onPick} />}
 
-          {messages.map((m, i) => (
+          {rows.map((row) => {
+            if (row.kind === 'work') {
+              const info = workInfo?.(row.sessionId)
+              return <WorkRow key={row.id} id={row.id} messages={row.messages} name={info?.name} running={info?.running ?? false} />
+            }
+            const { message: m, index: i } = row
+            return (
             <StreamErrorBoundary key={m.messageId} plainText={m.content} resetKey={m.content}>
             <ChatBubble
               key={m.messageId}
@@ -125,6 +138,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                 recalled: m.recalled,
                 starred: m.starred,
                 offRecord: m.offRecord,
+                notice: m.notice,
               }}
               quoted={quotedFor(messages, m.replyTo)}
               quick={isSaved(m) ? quickState(messages, m) : null}
@@ -140,7 +154,8 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
               onMakeTask={onMakeTask && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onMakeTask(m) : undefined}
             />
             </StreamErrorBoundary>
-          ))}
+            )
+          })}
 
           {unanswered && (
             <div role="alert" className="a-stale">
@@ -156,13 +171,17 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
           <LiveTurnView threadId={threadId} onStop={onStop} />
         </div>
       </div>
+      </div>
 
+      {/* In its own row under the thread, so it is never laid over a line of text. */}
       {!atBottom && (
-        <button type="button" className="a-btn secondary compact hq-thread-latest" onClick={() => scrollToBottom(true)}>
-          <ArrowDown className="a-ic sm" aria-hidden="true" />
-          {hasUnseen ? t('chat_new_messages') : t('chat_latest')}
-          {hasUnseen && <span className="a-unread" aria-hidden="true" />}
-        </button>
+        <div className="hq-thread-latest-row">
+          <button type="button" className="a-btn secondary compact hq-thread-latest" onClick={() => scrollToBottom(true)}>
+            <ArrowDown className="a-ic sm" aria-hidden="true" />
+            {hasUnseen ? t('chat_new_messages') : t('chat_latest')}
+            {hasUnseen && <span className="a-unread" aria-hidden="true" />}
+          </button>
+        </div>
       )}
     </div>
   )
