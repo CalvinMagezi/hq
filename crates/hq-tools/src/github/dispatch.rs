@@ -125,7 +125,15 @@ fn report_finished_in(conn: &rusqlite::Connection) -> Result<()> {
         };
         coder_jobs::finish(conn, &job.task_id)?;
         if let Some(thread) = &job.origin_thread {
-            hq_db::chat::add_message(conn, thread, "assistant", &words)?;
+            // Stamped with the task so the line groups with the rest of that work (`hq_db::work_stamp`).
+            let work = hq_db::work_stamp::resolve(
+                conn,
+                None,
+                Some(&job.task_id),
+                hq_db::topics::wire::WorkKind::CoderResult,
+            );
+            let meta = serde_json::json!({ hq_db::topics::wire::WORK_META_KEY: work });
+            hq_db::chat::add_message_with_meta(conn, thread, "assistant", &words, Some(&meta))?;
         }
     }
     Ok(())
