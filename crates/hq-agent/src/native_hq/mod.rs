@@ -333,6 +333,20 @@ fn owner_clock_line(config: &HqConfig, hooks: &NativeHqHooks) -> Option<String> 
     Some(hq_tools::reminders::clock_line(zone, chrono::Utc::now()))
 }
 
+/// The owner's own sessions only: a guest or an unverified audience is told nothing about the
+/// owner's computers.
+fn host_builds_line(config: &HqConfig, hooks: &NativeHqHooks) -> Option<String> {
+    let owner = hooks
+        .identity
+        .as_ref()
+        .is_none_or(|id| matches!(id.scope, hq_core::privacy::DisclosureScope::Unrestricted));
+    if !owner {
+        return None;
+    }
+    let db = hq_db::Database::open(&config.db_path()).ok()?;
+    hq_tools::host_builds::context_line(&db)
+}
+
 /// Build and run a native-hq `AgentSession`. The single shared path for the hq harness.
 pub async fn run_native_hq(
     config: &HqConfig,
@@ -374,6 +388,15 @@ pub async fn run_native_hq(
     // The owner's own time, in their zone, for words like "tomorrow at 4". It rides in the per-turn
     // note, not the cached system prompt, and only the owner's own sessions get it.
     if let Some(line) = owner_clock_line(config, &hooks) {
+        let context = match session.turn_context() {
+            Some(existing) => format!("{line}\n{existing}"),
+            None => line,
+        };
+        session.set_turn_context(context);
+    }
+    // Which computers answer and whether their builds match HQ's own, in one line and only when
+    // something differs. Read from the device's own table: no call on the turn, nothing sent out.
+    if let Some(line) = host_builds_line(config, &hooks) {
         let context = match session.turn_context() {
             Some(existing) => format!("{line}\n{existing}"),
             None => line,

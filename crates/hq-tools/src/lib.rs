@@ -40,6 +40,7 @@ pub mod harness_usage;
 pub mod harness_usage_collect;
 pub mod helper_catalog;
 pub mod helper_setup;
+pub mod host_builds;
 pub mod host_overview;
 pub mod host_update;
 pub mod link_capture;

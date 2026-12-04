@@ -227,9 +227,22 @@ pub async fn apply(db: &Arc<Database>, host: Host, args: &Value) -> Result<Value
     let (note_db, host_name) = (db.clone(), name.clone());
     tokio::spawn(async move {
         let _guard = guard;
+        let landed = crate::host_builds::Build {
+            version: to.clone(),
+            git_sha: started.to_sha.clone(),
+        };
         let outcome = blocking(move || follow::follow(&link, &started, &Timing::default()))
             .await
             .unwrap_or_else(|e| Outcome::Failed(e.to_string()));
+        // The turn line should not call the host behind until the next look.
+        if matches!(outcome, Outcome::Updated { .. }) {
+            crate::host_builds::record(
+                &note_db,
+                &host_name,
+                &crate::host_builds::Reading::Build(landed),
+                chrono::Utc::now().timestamp(),
+            );
+        }
         follow::announce(&note_db, &host_name, &from, &to, &outcome);
     });
     Ok(json!({
