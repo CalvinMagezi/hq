@@ -28,3 +28,12 @@ Notes for working under `crates/hq-relay/`, moved out of the root `CLAUDE.md` so
   `watch_create`/`watch_list`/`watch_cancel` (`crates/hq-tools/src/background_turns.rs`).
   A firing whose reply contains `WATCH_DONE` delivers once and stops its watch.
   `background_turn_status` looks any turn up by its 8-character short ref.
+- **Files go to a chat only from `turn_files.rs`, and only behind `relay.deliver_files` (off).**
+  A finished watch firing or detached turn may send the files an export tool just made, to the
+  owner's own chat (the one that got the reply), after the reply text. The rules are tests in
+  `turn_files/tests.rs`: a trusted tool's result names the file (`files_from_tool_result`), never
+  model text; it is under `Exports/` and newer than the turn; the turn read no outside text
+  (`on_taint`); the source note is known and not private; at most 5 files and under the
+  service's limit. Anything held is named in the chat, not sent. Do not add a second path that
+  uploads a file to a relay, and do not widen the tool list (`SOURCED_TOOLS`) without a source
+  note to check.

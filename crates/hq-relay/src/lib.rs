@@ -21,6 +21,7 @@ mod session_info;
 mod session_runner;
 mod subagent_followup;
 mod thread_sync;
+mod turn_files;
 mod watch_scheduler;
 
 #[cfg(feature = "discord")]
