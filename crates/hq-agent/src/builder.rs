@@ -66,9 +66,6 @@ pub enum SessionRole {
     Orchestrator,
 }
 
-/// Tools an orchestrator session never gets. They change files, git history or
-/// HQ's own config; that work goes to a coding session or child agent instead.
-/// Chosen by effect: every tool that writes outside the vault and task stores.
 /// All the unattended coding worker's own turn may call. It reads text anyone may have written, so
 /// this is a list of what it needs and not of what to take away: a new tool stays out by default.
 pub const WORKER_TOOLS: &[&str] = &[
@@ -91,6 +88,10 @@ pub const WORKER_TOOLS: &[&str] = &[
     "notify_owner",
 ];
 
+/// Tools an orchestrator session never gets. They change files or git history; that work goes to
+/// a coding session or child agent instead. Chosen by effect: every tool that writes outside the
+/// vault and task stores. Tools that change HQ itself are not here: whether a turn has them
+/// depends on who is behind it, not on a role (`hq_core::self_management`).
 pub const ORCHESTRATOR_REMOVED_TOOLS: &[&str] = &[
     "edit_file",
     "write_file",
@@ -99,8 +100,6 @@ pub const ORCHESTRATOR_REMOVED_TOOLS: &[&str] = &[
     "git_commit",
     "git_pr",
     "github_write",
-    "config_manage",
-    "task_lifecycle_set",
 ];
 
 /// Tools that survive the `SessionProfile` filter regardless of their
@@ -289,6 +288,11 @@ pub struct SessionBuilder {
     pinned: bool,
     /// Whether this session works or orchestrates; see [`SessionRole`].
     role: SessionRole,
+    /// Send full schemas only for the core tools and defer the rest behind `tool_search`. Nothing
+    /// is removed: a deferred tool is listed by name and one search away.
+    slim_tools: bool,
+    /// Set by the surface for a turn that answers an outside question; see [`Self::provenance`].
+    ask_turn: bool,
     /// Originating chat turn id (e.g. a `background_turns` row) copied into the
     /// `ChildExecContext` so non-blocking child completions can be routed back.
     child_parent_turn_id: Option<String>,
@@ -332,6 +336,8 @@ impl SessionBuilder {
             pinned_model: None,
             pinned: false,
             role: SessionRole::default(),
+            slim_tools: false,
+            ask_turn: false,
             child_parent_turn_id: None,
             child_completion_sink: None,
             child_progress_sink: None,
@@ -518,10 +524,6 @@ impl SessionBuilder {
         self
     }
 
-    pub(crate) fn session_role(&self) -> SessionRole {
-        self.role
-    }
-
     /// Set the session profile controlling which tool tier is visible.
     ///
     /// Use `Weak` for relay sessions and sub-agents running on local/free models.
@@ -586,6 +588,38 @@ impl SessionBuilder {
 
     pub fn session_profile(mut self, profile: SessionProfile) -> Self {
         self.session_profile = profile;
+        self
+    }
+
+    /// This turn answers a question from outside the chat (`hq_ask`, the connector). Set by the
+    /// runtime only; it takes self-management tools off the list.
+    pub fn ask_turn(mut self, ask: bool) -> Self {
+        self.ask_turn = ask;
+        self
+    }
+
+    /// Who is behind this session, from what the runtime set: never from the model. It decides
+    /// which self-management tools are listed (`hq_core::self_management`).
+    pub(crate) fn provenance(&self) -> hq_core::self_management::Provenance {
+        use hq_core::self_management::Provenance;
+        if self.subagent_depth > 0 {
+            Provenance::SubAgent
+        } else if !self.reads_owner_history() {
+            Provenance::Guest
+        } else if self.ask_turn {
+            Provenance::Ask
+        } else if self.unattended {
+            Provenance::Automated
+        } else {
+            Provenance::OwnerTyped
+        }
+    }
+
+    /// Ship only the core tools' schemas and defer the others behind `tool_search`, as the phone
+    /// edition always does. This cuts a request's size without taking a tool away, which a
+    /// session profile does.
+    pub fn slim_tools(mut self, slim: bool) -> Self {
+        self.slim_tools = slim;
         self
     }
 

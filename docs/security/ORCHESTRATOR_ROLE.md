@@ -8,9 +8,10 @@ The limits are in code (tool catalog, sandbox, guardian), not in the prompt.
 
 ## What an orchestrator turn has
 
-Everything an Implementor web-chat turn has, minus the tools that change files, git history or
-HQ's own config: `edit_file`, `write_file`, `file_edit_batch`, `rollback_file`, `git_commit`,
-`git_pr`, `github_write` and `config_manage` (`ORCHESTRATOR_REMOVED_TOOLS` in `crates/hq-agent/src/builder.rs`).
+Everything an Implementor web-chat turn has, minus the tools that change files or git history: `edit_file`, `write_file`, `file_edit_batch`,
+`rollback_file`, `git_commit`, `git_pr` and `github_write` (`ORCHESTRATOR_REMOVED_TOOLS` in
+`crates/hq-agent/src/builder.rs`). Tools that change HQ itself are not removed by the role; see
+`TOOL_PROVENANCE.md`.
 It keeps reading and searching (`read_file`, `grep`, `find_files`, LSP, `git_log`, `git_diff`,
 `git_status`), the vault, tasks, memory, web, `convert_*`, and every tool for starting and steering
 coding sessions (`harness_session_*`, `host_*`, `spawn_subagents`).
@@ -39,8 +40,8 @@ coding sessions (`harness_session_*`, `host_*`, `spawn_subagents`).
 
 ## Not covered
 
-`self_update_*`, `skill_manage`, `slash_command_manage`, `watch_create`, `host_add` and `model_switch`
-stay available. `host_add` and `model_switch` write the config file. See `TECHDEBT.md`.
+`self_update_*`, `skill_manage`, `slash_command_manage`, `watch_create`, `host_add`, `model_switch`
+and `task_lifecycle_set` stay available, and each change waits for the owner's card (`TOOL_PROVENANCE.md`).
 
 ## Protecting identity and config for every role
 

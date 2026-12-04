@@ -875,7 +875,6 @@ pub(crate) async fn start_driver_turn(
 /// Tool only a session-driver turn lacks: `harness_session_send` is the metered path for typing
 /// into a pane. Every driver-started turn also loses `config_manage`.
 const DRIVER_DENIED_TOOL: &str = "host_send";
-const CONFIG_TOOL: &str = "config_manage";
 
 /// What `start_driver_turn` did.
 #[derive(Debug, PartialEq, Eq)]
@@ -1048,9 +1047,21 @@ impl ChatTurn {
                 .unwrap_or_default()
                 .into_iter()
                 .chain(session_driver.then(|| DRIVER_DENIED_TOOL.to_string()))
-                .chain(driver_turn.then(|| CONFIG_TOOL.to_string()))
-                .chain(automated.then(|| hq_tools::task_lifecycle_settings::TOOL.to_string()))
+                .chain(
+                    automated
+                        .then(|| {
+                            // Automated turns lose every tool that changes HQ itself (one table, not a list here).
+                            hq_core::self_management::withheld_names(
+                                hq_core::self_management::Provenance::Automated,
+                            )
+                            .into_iter()
+                            .map(String::from)
+                        })
+                        .into_iter()
+                        .flatten(),
+                )
                 .collect(),
+            ask_turn: self.ask.is_some(),
             worker_preset: self.ask.as_ref().is_some_and(|a| a.worker_preset),
             permission_preset: self.ask.as_ref().and_then(ask::AskTurn::permission_preset),
             untrusted_input: self

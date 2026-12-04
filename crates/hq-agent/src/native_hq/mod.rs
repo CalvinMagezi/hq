@@ -124,6 +124,9 @@ pub struct NativeHqHooks {
     pub prompt_by_hq: bool,
     /// Run the turn on this declared backend or model (see `SessionBuilder::pinned_model`).
     pub pinned_model: Option<String>,
+    /// The turn answers a question from outside the chat (`hq_ask`, the connector). Set by the
+    /// runtime only.
+    pub ask_turn: bool,
     /// Orchestrator sessions plan and delegate; the default keeps today's behavior.
     pub role: crate::builder::SessionRole,
     /// Where `PermissionMode::Default` asks the owner before a call that needs them. Set by a
@@ -193,29 +196,21 @@ pub fn configure_native_hq_builder(
     base_instructions: String,
 ) -> SessionBuilder {
     let mut builder = builder;
-    // Vault-centric requests ("remember X", "save this note", "search my vault")
-    // never need the ~70-tool coding/dev/calendar/cursor catalog that `SessionBuilder`
-    // registers by default — every one of those tool schemas is serialized into the
-    // model request on every turn regardless of task type. `SessionProfile::Weak`
-    // narrows the session to the lightweight vault/dev shortcut tools (already tagged
-    // `ToolPolicy::Weak` for exactly this purpose) instead.
+    // Vault-centric requests ("remember X", "save this note", "search my vault") rarely need
+    // the ~70-tool catalog, and every schema in it is serialized into the model request on every
+    // turn (a "Remember the code word" message once overran a 12,000 tokens-per-minute limit).
+    // So a message that reads as vault-shaped ships only the core schemas and defers the rest
+    // behind `tool_search`. It never removes a tool: the old `SessionProfile::Weak` downgrade did,
+    // and a word like "note" took helper, host, task and settings tools away from the owner's
+    // chat. A deferred tool stays in the catalog by name, one search away.
     //
-    // `prompt_has_code_signal` guards against a Weak session stripping
-    // `bash`/`edit`/`read`/`write` entirely (a hard failure, not a degraded one, if
-    // wrong): `classify_task` checks `TaskType::Vault` triggers (bare "note",
-    // "notebook", "remember") before `TaskType::CodeEditing` triggers, so a real
-    // coding prompt like "Add a note explaining the recursion in fibonacci.rs"
-    // misclassifies as Vault. That's a pre-existing, shared-classifier quirk
-    // (out of scope to fix here); this is a local, cheap secondary check that
-    // skips the downgrade when the prompt still carries an obvious code signal
-    // despite the Vault classification.
-    // An orchestrator needs the harness_session and host tools the Weak tier drops.
-    if builder.session_role() == crate::builder::SessionRole::Implementor
-        && hq_tools::task_classifier::classify_task(prompt)
-            == hq_tools::task_classifier::TaskType::Vault
+    // `prompt_has_code_signal` keeps a real coding prompt that happens to say "note" (for
+    // instance "Add a note explaining the recursion in fibonacci.rs") on the full schemas.
+    if hq_tools::task_classifier::classify_task(prompt)
+        == hq_tools::task_classifier::TaskType::Vault
         && !prompt_has_code_signal(prompt)
     {
-        builder = builder.session_profile(crate::builder::SessionProfile::Weak);
+        builder = builder.slim_tools(true);
     }
     builder.harness_instructions(base_instructions)
 }
@@ -267,7 +262,9 @@ fn native_builder(
             .map(|m| m.content.clone());
         base_builder = base_builder.owner_words(earlier.chain([prompt.to_string()]));
     }
-    base_builder = base_builder.unattended(hooks.unattended);
+    base_builder = base_builder
+        .unattended(hooks.unattended)
+        .ask_turn(hooks.ask_turn);
     if let Some(model) = &hooks.pinned_model {
         base_builder = base_builder.pinned_model(model.clone());
     }
@@ -367,7 +364,18 @@ pub async fn run_native_hq(
         session_config,
         &mut hooks,
     );
+    let provenance = builder.provenance();
     let mut session = builder.build().await?;
+    // A turn that lacks the tools which change HQ itself says so, and where the owner gets them.
+    // One line from the self-management table and the kind of turn, in the per-turn note and not
+    // the cached system prompt. The owner's own typed turn withholds nothing, so gets no line.
+    if let Some(line) = hq_core::self_management::withheld_note(provenance) {
+        let context = match session.turn_context() {
+            Some(existing) => format!("{line}\n{existing}"),
+            None => line,
+        };
+        session.set_turn_context(context);
+    }
     // Memory is the owner's: only their own turns are learned from, and only they are shown what
     // was learned. A guest, an unverified audience and an MCP question get neither.
     if ingest::learns_from_turn(hooks.identity.as_ref(), hooks.skip_memory_ingestion) {

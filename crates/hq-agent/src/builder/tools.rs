@@ -229,7 +229,13 @@ impl SessionBuilder {
             .as_ref()
             .is_none_or(|id| matches!(id.scope, hq_core::privacy::DisclosureScope::Unrestricted));
         if owner_scope {
-            tools.extend(hq_tools::model_control::create_model_tools());
+            // Which of these this turn has comes from the self-management table, not from a list here.
+            let provenance = self.provenance();
+            tools.extend(
+                hq_tools::model_control::create_model_tools()
+                    .into_iter()
+                    .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
+            );
             // Notifications reach the owner's phone, so a restricted audience cannot send them.
             if let Some(ref db) = shared_db {
                 tools.extend(hq_tools::notify::create_notify_tools(
@@ -271,7 +277,10 @@ impl SessionBuilder {
         // The owner's own chat can switch on how HQ closes tasks. The tool writes only after the
         // owner approves that exact call (governance hands it the secret), so a sub-agent or an
         // unattended turn gets nothing from it; they do not even list it.
-        if self.reads_owner_history() && self.subagent_depth == 0 {
+        if !hq_core::self_management::is_withheld(
+            hq_tools::task_lifecycle_settings::TOOL,
+            self.provenance(),
+        ) {
             tools.push(Box::new(
                 hq_tools::task_lifecycle_settings::TaskLifecycleSetTool,
             ));
@@ -577,6 +586,12 @@ impl SessionBuilder {
             .filter(|t| self.worker_checkouts.is_none() || super::WORKER_TOOLS.contains(&t.name()))
             .collect::<Vec<_>>();
         let tools = self.apply_role(tools);
+        // Whatever the table says this kind of turn does not have, wherever the tool came from.
+        let provenance = self.provenance();
+        let tools = tools
+            .into_iter()
+            .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance))
+            .collect::<Vec<_>>();
         let slim = self.config.sends_slim_prompt();
         if tools.is_empty() {
             tracing::warn!(
@@ -614,6 +629,15 @@ impl SessionBuilder {
         );
         if slim {
             governed_registry.keep_eager_only(MOBILE_EAGER_TOOLS.iter().map(|n| n.to_string()));
+        } else if self.slim_tools {
+            // Off the phone the file and shell tools stay in full: a message the keyword rule
+            // called vault-shaped may still need them, and they are five small schemas.
+            governed_registry.keep_eager_only(
+                MOBILE_EAGER_TOOLS
+                    .iter()
+                    .chain(super::CAPABILITY_FLOOR)
+                    .map(|n| n.to_string()),
+            );
         }
         (governed_registry, preset)
     }

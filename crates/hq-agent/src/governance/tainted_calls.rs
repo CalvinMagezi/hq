@@ -6,6 +6,7 @@
 
 use serde_json::Value;
 
+use super::owner_approval::Zone;
 use super::taint::TaintTracker;
 
 /// Starting, briefing or typing into another agent: a tainted session without anyone to ask
@@ -211,6 +212,16 @@ pub(super) fn unasked_denial_for(
              their chat."
         ));
     }
+    // A call that changes HQ itself needs the owner, and on an unattended turn nobody is here to
+    // ask, tainted or not: a driver or follow-up turn reads what a helper wrote, which anyone may
+    // have influenced.
+    if needs_owner && taint.is_unattended() && super::owner_approval::zone_of(tool) == Zone::C {
+        return Some(format!(
+            "Not run: '{tool}' changes HQ itself, and this is an automated turn with nobody here to \
+             approve it. It was left for the owner: say what you wanted to change and why, and they \
+             can ask you again from their chat."
+        ));
+    }
     let source = taint.source()?;
     if driver_send_allowed(tool, taint) {
         return None;
@@ -242,6 +253,46 @@ mod tests {
         let t = TaintTracker::new();
         t.mark("web_search");
         t
+    }
+
+    /// A turn HQ started itself has nobody to ask, so a call that changes HQ does not run there,
+    /// whether or not the session has read outside text.
+    #[test]
+    fn a_clean_unattended_turn_may_not_change_hq() {
+        let unattended = TaintTracker::new();
+        unattended.set_unattended();
+        let args = json!({"action": "set"});
+        for tool in [
+            "skill_manage",
+            "slash_command_manage",
+            "watch_create",
+            "host_add",
+            "self_update_install",
+            "self_update_rollback",
+            "task_lifecycle_set",
+        ] {
+            let denial = unasked_denial_for(tool, "", &args, &unattended, true)
+                .unwrap_or_else(|| panic!("{tool} ran on a clean unattended turn"));
+            assert!(
+                denial.contains("changes HQ itself") && denial.contains("their chat"),
+                "{denial}"
+            );
+        }
+        // Reading is not a change, and an attended clean turn is untouched.
+        assert!(
+            unasked_denial_for(
+                "task_lifecycle_set",
+                "",
+                &json!({"action": "get"}),
+                &unattended,
+                false
+            )
+            .is_none()
+        );
+        let attended = TaintTracker::new();
+        assert!(unasked_denial_for("skill_manage", "", &args, &attended, true).is_none());
+        // Ordinary work on an unattended turn still runs.
+        assert!(unasked_denial_for("vault_write_note", "", &args, &unattended, false).is_none());
     }
 
     #[test]
