@@ -71,6 +71,7 @@ vault = 11
 lane_quotas = 12
 tasks = 13
 helper_setup = 14
+host_builds = 15
 host_overview = 15
 host_update = 15
 skill_edit = 15

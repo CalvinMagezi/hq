@@ -771,6 +771,17 @@ the chat inbox says it is done, rolled back or failed.
 6. HQ resumes the helpers the restart stopped (the same path as any host restart) and leaves an inbox
    note: updated, went back (with the reason), not updated (with the reason), or no answer.
 
+**HQ knows the versions without asking.** Every ten minutes the `lane-quotas` daemon tick asks each
+host one small `host.status` question (side by side, eight seconds each) and writes the build it runs,
+and whether it answered, to the device's own `host_builds` table. The owner's chat gets one line in its
+per-turn note, from that table, and only when something differs: `Builds: HQ main.824 · mac main.821
+(behind) · office not answering (last ran main.790)`. A host on HQ's own build adds nothing, and when
+every host matches there is no line at all. It is for the chat to mention, never a push or an inbox
+item; a host that is really broken is still the session supervisor's alert. A guest or restricted
+chat gets no line. A build with a channel number is compared by its commit, then its number; a source
+build has no order against a release, so it reads "different build". The update tool records the new
+build the moment an update is confirmed, so the line does not call a host behind for ten minutes after.
+
 **Who may ask.** Only the owner's own chat, in its normal permission mode. `apply` is in the
 always-ask class, so it waits for a card in a clean chat and in a chat that has read outside text,
 never runs in a Drive, watch or follow-up turn with nobody to ask, and never runs in bypass mode.

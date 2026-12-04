@@ -668,6 +668,45 @@ fn the_owner_clock_line_goes_to_the_owner_only_and_only_with_a_zone() {
     );
 }
 
+/// The owner's chat is told when a host is behind HQ or not answering, in one line, from what the
+/// device recorded. A guest's chat is not, and a matching host adds nothing.
+#[test]
+fn the_host_builds_line_goes_to_the_owner_only_and_only_when_something_differs() {
+    let vault = tempfile::tempdir().unwrap();
+    let config = HqConfig {
+        vault_path: vault.path().to_path_buf(),
+        ..Default::default()
+    };
+    let owner =
+        hq_core::identity::RequestIdentity::from_proxy_user("owner", vec!["*".into()], None);
+    let hooks = |identity| NativeHqHooks {
+        identity: Some(identity),
+        ..Default::default()
+    };
+    assert!(host_builds_line(&config, &hooks(owner.clone())).is_none());
+
+    let db = hq_db::Database::open(&config.db_path()).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let own = hq_tools::host_builds::Build::own();
+    // A host on HQ's own build is not worth a line.
+    hq_db::host_builds::note_answered(&db, "mac", &own.version, &own.git_sha, now).unwrap();
+    assert!(host_builds_line(&config, &hooks(owner.clone())).is_none());
+
+    hq_db::host_builds::note_answered(&db, "mac", "0.0.1-main.1", "0000000000", now).unwrap();
+    let line = host_builds_line(&config, &hooks(owner.clone())).expect("a host differs");
+    assert!(
+        line.starts_with("Builds: HQ ") && line.contains("mac main.1"),
+        "{line}"
+    );
+
+    let mut guest = owner;
+    guest.scope = hq_core::privacy::DisclosureScope::deny_all();
+    assert!(
+        host_builds_line(&config, &hooks(guest)).is_none(),
+        "a restricted audience is not told about the owner's computers"
+    );
+}
+
 /// A turn tainted only by HQ's own earlier reply keeps the owner's words theirs (hosts they named
 /// still count for the fetch rule); one tainted by an outsider's words in view does not. Both
 /// report their starting source to the surface, so the reply they write is stamped.

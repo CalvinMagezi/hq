@@ -474,7 +474,8 @@ fn default_tasks() -> Vec<DaemonTask> {
         // Detaches its pass, so the one-minute timeout only covers starting it.
         DaemonTask::with_default_timeout("verify-dispatch", Duration::from_secs(60)),
         DaemonTask::with_default_timeout("copilot-usage", Duration::from_secs(60)),
-        // Asks the hosts at `quota.interval_minutes`; the scheduler tick only checks the clock.
+        // Asks the hosts at `quota.interval_minutes` and, every ten minutes, which build each runs; the
+        // scheduler tick only checks the clock.
         DaemonTask::with_default_timeout("lane-quotas", Duration::from_secs(60)),
         // Starts a reply and returns; the work runs in its chat thread.
         DaemonTask::with_default_timeout("edge-worker-dispatch", Duration::from_secs(120)),
@@ -713,7 +714,13 @@ async fn dispatch_task(
         }
         "backup" => tasks_periodic::run_backup(config).await,
         "copilot-usage" => tasks_periodic::run_copilot_usage(db, config).await,
-        "lane-quotas" => tasks_periodic::run_lane_quotas(db, config).await,
+        "lane-quotas" => {
+            // The same tick also asks each host which build it runs (every ten minutes).
+            if let Err(e) = tasks_periodic::run_host_builds(db).await {
+                tracing::warn!(error = %e, "host-builds failed");
+            }
+            tasks_periodic::run_lane_quotas(db, config).await
+        }
         "usage-ledger" => tasks_periodic::run_usage_ledger(db, config).await,
         "harness-usage" => tasks_periodic::run_harness_usage(db).await,
         "skill-outcomes" => tasks_periodic::run_skill_outcomes(db),
