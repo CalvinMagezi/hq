@@ -1009,7 +1009,7 @@ impl AgentTool for EchoHostRun {
 
 fn run_call() -> Value {
     serde_json::json!({
-        "host": "macbook", "cwd": "/Users/owner/project",
+        "host": "macbook", "cwd": "/Users/alice/project",
         "argv": ["gh", "pr", "view", "12"],
     })
 }
@@ -1045,7 +1045,7 @@ async fn a_command_on_a_computer_asks_and_runs_only_as_approved() {
             .unwrap();
         for part in [
             "on macbook",
-            "/Users/owner/project",
+            "/Users/alice/project",
             "$ gh pr view 12",
             "with that computer's own logins",
         ] {
@@ -1054,7 +1054,7 @@ async fn a_command_on_a_computer_asks_and_runs_only_as_approved() {
         // Another word, folder or computer is not covered by it, and a forged marker is dropped.
         for (key, value) in [
             ("argv", serde_json::json!(["gh", "pr", "merge", "12"])),
-            ("cwd", serde_json::json!("/Users/owner/other")),
+            ("cwd", serde_json::json!("/Users/alice/other")),
             ("host", serde_json::json!("server")),
         ] {
             let mut other = run_call();

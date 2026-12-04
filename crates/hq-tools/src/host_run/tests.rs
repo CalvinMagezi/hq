@@ -6,7 +6,7 @@ use std::sync::Arc;
 fn call() -> Value {
     json!({
         "host": "laptop",
-        "cwd": "/Users/owner/project",
+        "cwd": "/Users/alice/project",
         "argv": ["gh", "pr", "view", "12", "--json", "state"],
     })
 }
@@ -106,7 +106,7 @@ fn the_card_shows_the_computer_the_folder_and_the_exact_command() {
     ))
     .unwrap();
     assert!(text.contains("on laptop"), "{text}");
-    assert!(text.contains("/Users/owner/project"), "{text}");
+    assert!(text.contains("/Users/alice/project"), "{text}");
     assert!(
         text.contains("$ git commit -m 'it'\\''s done; rm -rf /'"),
         "{text}"
@@ -139,7 +139,7 @@ fn only_the_digest_of_the_approved_arguments_authorises_a_run() {
     // Any change after the approval breaks it: another word, folder, computer or time limit.
     for (key, value) in [
         ("argv", json!(["gh", "pr", "merge", "12"])),
-        ("cwd", json!("/Users/owner/other")),
+        ("cwd", json!("/Users/alice/other")),
         ("host", json!("server")),
         ("timeout_secs", json!(600)),
     ] {
@@ -179,7 +179,7 @@ fn a_run_reports_how_it_ended_and_replaces_secrets_again() {
     );
     let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     assert!(asked.contains("exec"), "{asked}");
-    assert!(asked.contains("/Users/owner/project"), "{asked}");
+    assert!(asked.contains("/Users/alice/project"), "{asked}");
     assert!(asked.contains("\"timeout_secs\":120"), "{asked}");
 }
 
