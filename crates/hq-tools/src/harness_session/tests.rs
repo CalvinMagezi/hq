@@ -1470,6 +1470,31 @@ async fn the_watch_tool_defaults_drive_on_and_never_turns_it_back_on() {
         notices.iter().any(|m| m.content == AUTO_DRIVE_NOTICE),
         "the chat is told in fixed text"
     );
+    // The line is a notice (owner-facing, out of the model's history), and said once per session.
+    db.with_conn(|c| super::origin::announce_drive_on(c, "hs-b", "th-1"))
+        .unwrap();
+    let said = db
+        .with_conn(|c| hq_db::chat::get_messages_page(c, "th-1", 50, None))
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.message.content == AUTO_DRIVE_NOTICE)
+        .filter(|m| {
+            m.meta
+                .as_ref()
+                .is_some_and(|v| v["notice"]["subject"] == "hs-b")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        said.len(),
+        1,
+        "a second Drive-on for the session adds no line"
+    );
+    assert!(said[0].is_notice());
+    assert_eq!(
+        said[0].meta.as_ref().unwrap()["work"]["session_id"],
+        "hs-b",
+        "and it is stamped with the work it is about"
+    );
 
     let strict_tools =
         tools::create_harness_session_tools(db.clone(), Some(strict_chat(true)), None);

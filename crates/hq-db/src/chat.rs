@@ -427,7 +427,9 @@ pub fn add_message_marked(
     let message_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let preview: String = content.chars().take(PREVIEW_CHARS).collect();
-    let meta_text = meta.map(serde_json::Value::to_string);
+    // The one write-time seam for `meta.work` (`work_stamp`): every message passes through here.
+    let stamped = crate::work_stamp::stamp_meta(conn, meta);
+    let meta_text = stamped.as_ref().or(meta).map(serde_json::Value::to_string);
 
     conn.execute(
         "INSERT INTO chat_messages

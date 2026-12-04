@@ -404,19 +404,27 @@ fn announce_automatic_drive(
 }
 
 /// The chat notice for a Drive-on HQ chose; the audit event is written by the caller.
+///
+/// It is a notice (`hq_db::chat::NOTICE_KEY`), so it is shown to the owner and kept out of the
+/// model's history, and it is posted once per session: a session switched off and on again does not
+/// repeat the same words. `hq_db::work_stamp` stamps it with the session's task and initiative.
 pub(super) fn announce_drive_on(
     c: &rusqlite::Connection,
     session_id: &str,
     thread: &str,
 ) -> Result<()> {
     // Best effort: a missing thread must not undo a session that is already running.
-    if let Err(e) = hq_db::chat::add_message_with_meta(
-        c,
-        thread,
-        "assistant",
-        AUTO_DRIVE_NOTICE,
-        Some(&json!({ "kind": "drive_on", "session_id": session_id })),
-    ) {
+    let posted =
+        hq_db::chat::notice_exists(c, thread, hq_db::work_stamp::DRIVE_ON_KIND, session_id)
+            .and_then(|seen| {
+                if seen {
+                    return Ok(());
+                }
+                let notice =
+                    json!({ "kind": hq_db::work_stamp::DRIVE_ON_KIND, "subject": session_id });
+                hq_db::chat::add_notice(c, thread, AUTO_DRIVE_NOTICE, &notice).map(|_| ())
+            });
+    if let Err(e) = posted {
         tracing::warn!("drive notice for {session_id} was not posted: {e:#}");
     }
     Ok(())
