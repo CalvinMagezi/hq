@@ -38,6 +38,7 @@ pub mod telegram_access;
 pub mod test_util;
 pub mod text;
 pub mod tokens;
+pub mod tool_bundle;
 pub mod types;
 
 pub use config::HqConfig;

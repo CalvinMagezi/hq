@@ -1188,6 +1188,12 @@ impl Host {
         *lock(&self.run_dir) = Some(dir.to_path_buf());
     }
 
+    /// Where this host keeps self-made tools: inside the host directory, which no sandbox
+    /// reveals. `None` before the host has a directory.
+    pub fn tools_root(&self) -> Option<PathBuf> {
+        lock(&self.run_dir).as_ref().map(|d| d.join("tools"))
+    }
+
     /// The agent a pane token belongs to, if that agent still exists.
     pub fn agent_for_token(&self, given: &str) -> Option<String> {
         let tokens = lock(&self.pane_tokens);

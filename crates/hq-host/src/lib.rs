@@ -47,6 +47,8 @@ mod hooks;
 mod host;
 #[cfg(unix)]
 mod host_git;
+#[cfg(unix)]
+mod tool_run;
 /// Git with every program a repository can name pinned off, for code outside any sandbox.
 #[cfg(unix)]
 pub use host_git::{for_push as hardened_git_for_push, hardened as hardened_git};
