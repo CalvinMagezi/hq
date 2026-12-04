@@ -83,3 +83,36 @@ tool takes one argument, `pr` (an address or `<owner>/<repo>#<n>`). It never mer
 Never: force, `--admin`, auto-merge, a repository outside the list, a fork, the default branch
 as head. The helper's arguments carry no approval, commit or session; identity comes from the
 gateway's attested session, and nothing a helper or an MCP caller can reach signs an approval.
+
+## Merging from the owner's chat (`pr_merge`)
+
+A helper's request above needs a setting that is off by default and a repository on a list. The
+owner's own chat has a second way that needs neither, because the owner is the one asking:
+`pr_merge`.
+
+1. `action: check` with `prs: ["<owner>/<repo>#<n>", ...]` (or pull request addresses). HQ reads
+   each one on a computer (the one that last ran a helper in a worktree of that repository, or the
+   `host` named, or the default host) with the host's own `gh` login and the same rules as above,
+   and reports what is ready and why the rest is not. Nothing merges and nobody is asked. The read
+   is kept in memory for three hours.
+2. `action: merge` with `prs: [{pr, sha}]`. The approval layer asks the owner once for the whole
+   call. The card lists every pull request with its repository, number, title, branch, commit and
+   the checks that passed. Those facts are the host's read from step 1 (`approval_note::stored_text`),
+   not the model's words, and the approval is bound to them: a call for a pull request HQ has not
+   read, or read at another commit, is refused before any card is made, and a fresh read after the
+   yes asks again.
+3. On the yes the governance layer sets the owner secret (`owner_attestation`), the one every
+   change from chat needs. Only then does the tool merge, one pull request at a time, each with the
+   approved commit. The host reads the pull request again, requires the head to still be that commit
+   and the checks still green, and runs `gh pr merge --squash --delete-branch --match-head-commit`.
+   A pull request that moved is skipped and reported, and the rest still merge.
+
+The card is the allowance. `agent_host.publish.merge.enabled` and `merge.repos` are not consulted,
+nothing is remembered for the next call, and the approval covers only the pull requests and
+commits on the card. `never_merge` still wins: HQ refuses those repositories at the check.
+A helper that asks for a merge while that setting is off is told to hand the job to the main chat
+or to flip the setting, with the exact key names, instead of a bare refusal.
+
+Never: force, `--admin`, auto-merge, a fork, a draft, a red or running check, a repository on
+`never_merge`. A call from a helper, a driver turn, a watch or the MCP gateway carries no owner
+secret, so `merge` refuses there. A chat that has read outside text still asks, with the same card.

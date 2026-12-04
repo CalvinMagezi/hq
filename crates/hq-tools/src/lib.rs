@@ -50,6 +50,7 @@ pub mod model_control;
 pub mod note_index;
 pub mod notify;
 pub mod owner_attestation;
+pub mod pr_merge;
 pub mod prose_lint;
 pub mod provenance;
 pub mod reminders;

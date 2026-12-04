@@ -110,6 +110,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::config_edit::CONFIG_TOOL {
         return hq_tools::config_edit::changes_config(args);
     }
+    if tool == hq_tools::pr_merge::TOOL {
+        return hq_tools::pr_merge::changes_repository(args);
+    }
     if tool == "model_switch" {
         return args
             .get("model")
@@ -343,6 +346,10 @@ impl OwnerApproval {
 
     fn stored_text(&self, tool: &str, args: &Value) -> Result<Option<String>, String> {
         hq_tools::approval_note::stored_text(&self.db, tool, args).map_err(|e| {
+            // A call that names something HQ has not looked at says so, in words for the model.
+            if let Some(refusal) = e.downcast_ref::<hq_tools::pr_merge::Refusal>() {
+                return refusal.to_string();
+            }
             tracing::warn!(%e, "owner approval: reading what the call acts on failed");
             lookup_failed()
         })
@@ -386,6 +393,12 @@ impl OwnerApproval {
     fn unchanged(&self, tool: &str, args: &Value, approved: Option<&str>) -> Option<String> {
         match self.stored_text(tool, args) {
             Ok(now) if now.as_deref() == approved => None,
+            Ok(_) if tool == hq_tools::pr_merge::TOOL => Some(
+                "HQ read the pull requests again after the owner approved, so the approval no \
+                 longer matches what it read. Nothing merged. Call pr_merge again to ask the owner \
+                 about them as they are now."
+                    .into(),
+            ),
             Ok(_) => Some(format!(
                 "The task this {tool} call works on changed after the owner approved it, so \
                  nothing ran. Make the same call again to ask the owner about the task as it is now."
@@ -442,7 +455,7 @@ impl OwnerApproval {
         let note = taint
             .into_iter()
             .chain(hq_tools::approval_note::for_call(tool, &held))
-            .chain(stored.map(hq_tools::approval_note::stored_note))
+            .chain(stored.map(|s| hq_tools::approval_note::stored_note_for(tool, s)))
             .map(|n| format!("{n}\n\n"))
             .collect::<String>();
         let mut item = ValueItem::new(

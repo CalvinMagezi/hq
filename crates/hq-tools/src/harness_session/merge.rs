@@ -46,7 +46,7 @@ fn approval_key(ready: &MergeOutcome) -> String {
 
 /// A pull request title is the helper's text, shown to the owner: one line, no control or
 /// invisible characters, bounded.
-fn shown_title(title: &str) -> String {
+pub(crate) fn shown_title(title: &str) -> String {
     let clean: String = title
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
@@ -106,7 +106,7 @@ enum Gate {
     Declined,
 }
 
-fn host_refusal(e: AgentHostError) -> anyhow::Error {
+pub(crate) fn host_refusal(e: AgentHostError) -> anyhow::Error {
     match e {
         AgentHostError::Api { code, message } => {
             anyhow::anyhow!("merge refused ({code}): {message}")
@@ -139,7 +139,12 @@ fn caller_of(db: &Database, session_id: &str) -> Result<Caller> {
 /// never allow.
 fn refuse_early(cfg: &PublishConfig, pr: &str) -> Result<(String, u64)> {
     if !cfg.merge.enabled {
-        bail!("merging for helpers is turned off (agent_host.publish.merge.enabled)");
+        bail!(
+            "merging for helpers is turned off. Do not retry. Tell the owner they can ask HQ's main \
+             chat to merge {pr} (it reads the pull request and asks them once, no setting needed), \
+             or set agent_host.publish.merge.enabled: true and list the repository in \
+             agent_host.publish.merge.repos (or publish.repos) in the HQ config, then ask you again"
+        );
     }
     let Some((repo, number)) = parse_pr_ref(pr) else {
         bail!("`pr` must be a pull request address or <owner>/<repo>#<number>");
@@ -149,7 +154,7 @@ fn refuse_early(cfg: &PublishConfig, pr: &str) -> Result<(String, u64)> {
     }
     if !cfg.merge_lists(&repo) {
         bail!(
-            "{repo} is not in agent_host.publish.merge.repos (or publish.repos); HQ does not merge there"
+            "{repo} is not in agent_host.publish.merge.repos (or publish.repos), so HQ does not merge it for a helper. Do not retry. Tell the owner they can ask HQ's main chat to merge {pr} (it asks them once), or list the repository there in the HQ config"
         );
     }
     Ok((repo, number))
@@ -420,7 +425,11 @@ mod tests {
             repos: Vec::new(),
             ..enabled()
         };
-        assert!(err(&f, &unlisted).await.contains("does not merge there"));
+        assert!(
+            err(&f, &unlisted)
+                .await
+                .contains("does not merge it for a helper")
+        );
         let own_list = PublishConfig {
             merge: MergeConfig {
                 enabled: true,
@@ -428,7 +437,11 @@ mod tests {
             },
             ..enabled()
         };
-        assert!(err(&f, &own_list).await.contains("does not merge there"));
+        assert!(
+            err(&f, &own_list)
+                .await
+                .contains("does not merge it for a helper")
+        );
         let never = PublishConfig {
             never_merge: vec!["ACME/widgets".into()],
             ..enabled()

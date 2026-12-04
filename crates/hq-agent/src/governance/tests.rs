@@ -1413,7 +1413,25 @@ async fn the_other_settings_tools_get_the_secret_only_after_the_owner_approves_t
             serde_json::json!({"name": "x", "url": "https://x.example.com/mcp"}),
         ),
         ("remote_mcp_remove", serde_json::json!({"name": "x"})),
+        (
+            "pr_merge",
+            serde_json::json!({"action": "merge", "prs": [{"pr": "acme/secret-case#3", "sha": "0123456789abcdef0123456789abcdef01234567"}]}),
+        ),
     ];
+    hq_tools::pr_merge::remember(
+        &hq_tools::agent_host::MergeOutcome {
+            repo: "acme/secret-case".into(),
+            number: 3,
+            title: "t".into(),
+            url: "https://example.com/acme/secret-case/pull/3".into(),
+            head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+            base: "main".into(),
+            head_ref: "feat/x".into(),
+            checks: vec!["ci".into()],
+            merged: false,
+        },
+        None,
+    );
     for (tool_name, args) in cases {
         // Nobody to ask: a forged secret is dropped and nothing sets the real one.
         let unattended = ToolGuardian::new(

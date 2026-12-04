@@ -1,0 +1,468 @@
+//! `pr_merge`: the owner asks HQ's chat to merge pull requests, and HQ does it after one approval.
+//!
+//! `check` reads each pull request through a host (its own `gh` login, run outside any sandbox)
+//! and reports what it found: ready, or the first rule it breaks. It merges nothing and asks nobody.
+//! `merge` is the change. The approval layer in `hq-agent` asks the owner once for the whole
+//! call: the card lists every pull request with its repository, number, title, branch, commit and
+//! the checks that passed, taken from what `check` read (`stored_text`), never from what the model
+//! says about them. On the owner's yes the governance layer sets the owner secret
+//! (`owner_attestation`), and only then does the tool merge, one pull request at a time, each with
+//! the commit the owner saw. The host re-reads the pull request first and GitHub itself refuses the
+//! merge if a commit landed in between, so a pull request that moved is skipped and reported.
+//!
+//! The rules a pull request must pass are the ones a helper's request passes
+//! (`hq_core::merge_check`, run on the host): open, not a draft, a branch of the repository itself,
+//! aimed at the default branch, mergeable, no merge commits, every check passed. `never_merge`
+//! repositories are refused outright. Squash only; never forced, never `--admin`, never
+//! auto-merge. The repository does not have to be on the helper lists
+//! (`agent_host.publish.merge`): the owner's card is the allowance, for exactly these pull
+//! requests at exactly these commits, and nothing is remembered for later.
+//!
+//! Only the owner's own typed chat lists the tool with an approval layer around it. Any other
+//! path (a helper, a driver turn, the MCP gateway) has no way to set the secret, so `merge`
+//! refuses there.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use hq_core::config::{HqConfig, PublishConfig};
+use hq_core::merge_check::{NEVER_MERGE_REASON, parse_pr_ref};
+use hq_db::Database;
+use serde_json::{Value, json};
+
+use crate::agent_host::{Host, MergeAsk, MergeOutcome, blocking};
+use crate::harness_session::merge::{host_refusal, shown_title};
+use crate::owner_attestation::{self, REFUSED};
+use crate::registry::HqTool;
+use crate::util::arg_str;
+
+pub const TOOL: &str = "pr_merge";
+/// Most pull requests one call may name, so a card stays readable.
+const MAX_PRS: usize = 10;
+/// How long what `check` read may be shown on a card and merged on. The host re-reads the pull
+/// request at merge time, so this only stops a very old read from being offered again.
+const FACTS_TTL: Duration = Duration::from_secs(3 * 60 * 60);
+/// Remembered reads, oldest dropped first.
+const MAX_FACTS: usize = 50;
+
+/// Whether this call changes anything: only `merge` does.
+pub fn changes_repository(args: &Value) -> bool {
+    arg_str(args, "action") == "merge"
+}
+
+// ----- what check read -----
+
+#[derive(Clone)]
+struct Facts {
+    outcome: MergeOutcome,
+    /// The host it was read on; the merge goes through the same one.
+    host: Option<String>,
+    read_at: chrono::DateTime<chrono::Utc>,
+    kept: Instant,
+}
+
+fn store() -> &'static Mutex<HashMap<String, Facts>> {
+    static STORE: OnceLock<Mutex<HashMap<String, Facts>>> = OnceLock::new();
+    STORE.get_or_init(Default::default)
+}
+
+fn fact_key(repo: &str, number: u64) -> String {
+    format!("{}#{number}", repo.to_ascii_lowercase())
+}
+
+/// Records what a check read, for the card and the merge. Only the tool and tests call it.
+pub fn remember(outcome: &MergeOutcome, host: Option<&str>) {
+    let mut map = store().lock().unwrap_or_else(|p| p.into_inner());
+    map.retain(|_, f| f.kept.elapsed() < FACTS_TTL);
+    while map.len() >= MAX_FACTS {
+        let Some(oldest) = map
+            .iter()
+            .min_by_key(|(_, f)| f.kept)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        map.remove(&oldest);
+    }
+    map.insert(
+        fact_key(&outcome.repo, outcome.number),
+        Facts {
+            outcome: outcome.clone(),
+            host: host.map(str::to_string),
+            read_at: chrono::Utc::now(),
+            kept: Instant::now(),
+        },
+    );
+}
+
+fn recall(repo: &str, number: u64) -> Option<Facts> {
+    let map = store().lock().unwrap_or_else(|p| p.into_inner());
+    map.get(&fact_key(repo, number))
+        .filter(|f| f.kept.elapsed() < FACTS_TTL)
+        .cloned()
+}
+
+fn forget(repo: &str, number: u64) {
+    store()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remove(&fact_key(repo, number));
+}
+
+// ----- the request -----
+
+/// One pull request named in a call: the address as given, and for `merge` the commit the owner
+/// is shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Req {
+    repo: String,
+    number: u64,
+    sha: Option<String>,
+}
+
+fn is_sha(s: &str) -> bool {
+    matches!(s.len(), 40 | 64) && s.chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The pull requests a call names. `prs` is a list of addresses (or `<owner>/<repo>#<n>`); for
+/// `merge` each is `{pr, sha}`.
+fn requests(args: &Value) -> Result<Vec<Req>> {
+    let merging = changes_repository(args);
+    let Some(list) = args.get("prs").and_then(Value::as_array) else {
+        bail!("`prs` is a list of pull request addresses, or <owner>/<repo>#<number>");
+    };
+    if list.is_empty() || list.len() > MAX_PRS {
+        bail!("name between 1 and {MAX_PRS} pull requests in `prs`");
+    }
+    let mut out: Vec<Req> = Vec::new();
+    for item in list {
+        let (pr, sha) = match item {
+            Value::String(s) => (s.clone(), None),
+            Value::Object(_) => (
+                arg_str(item, "pr"),
+                Some(arg_str(item, "sha")).filter(|s| !s.is_empty()),
+            ),
+            _ => bail!("each of `prs` is an address or {{pr, sha}}"),
+        };
+        let Some((repo, number)) = parse_pr_ref(&pr) else {
+            bail!("`{pr}` is not a pull request address or <owner>/<repo>#<number>");
+        };
+        if merging && !sha.as_deref().is_some_and(is_sha) {
+            bail!(
+                "`merge` needs the commit of every pull request, as `check` reported it: prs: [{{pr, sha}}]"
+            );
+        }
+        let sha = sha.map(|s| s.to_ascii_lowercase());
+        if out
+            .iter()
+            .any(|r| r.repo.eq_ignore_ascii_case(&repo) && r.number == number)
+        {
+            continue;
+        }
+        out.push(Req { repo, number, sha });
+    }
+    Ok(out)
+}
+
+fn plain_host(args: &Value) -> Result<Option<String>> {
+    let host = arg_str(args, "host");
+    let host = host.trim();
+    if host.is_empty() {
+        return Ok(None);
+    }
+    let plain = host.chars().count() <= 80
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
+    if !plain {
+        bail!("`host` is a computer's name, as host_list shows it");
+    }
+    Ok(Some(host.to_string()))
+}
+
+// ----- the card -----
+
+/// A refusal the approval layer shows the model as it is, instead of asking the owner about
+/// something that cannot run.
+#[derive(Debug)]
+pub struct Refusal(pub String);
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// What the owner is told the call does, built from the arguments alone. `None` for `check`.
+pub fn describe(args: &Value) -> Option<String> {
+    if !changes_repository(args) {
+        return None;
+    }
+    Some(
+        "If approved, HQ squash-merges each pull request listed above, one at a time, at exactly \
+         the commit shown, with the GitHub login on the computer that read it. Before each merge \
+         that computer reads the pull request again: one that has a new commit, a failing or \
+         running check, a conflict or no longer targets the default branch is skipped, not \
+         merged. GitHub's squash merge deletes the merged branch. Nothing is forced, bypassed or \
+         set to merge later, and this approval covers only these pull requests."
+            .into(),
+    )
+}
+
+/// The pull requests as HQ read them, shown on the card and bound into its approval. Errors with a
+/// [`Refusal`] when one was not checked, or was checked at another commit, so the owner is never
+/// asked about something HQ has not looked at.
+pub fn card_text(args: &Value) -> Result<Option<String>> {
+    if !changes_repository(args) {
+        return Ok(None);
+    }
+    let reqs = requests(args).map_err(|e| Refusal(e.to_string()))?;
+    let mut lines = Vec::new();
+    for r in reqs {
+        let sha = r.sha.as_deref().unwrap_or_default();
+        let Some(facts) = recall(&r.repo, r.number) else {
+            return Err(Refusal(format!(
+                "HQ has no recent read of {}#{}. Call pr_merge with action check first, then ask again with the commit it reports.",
+                r.repo, r.number
+            ))
+            .into());
+        };
+        let o = &facts.outcome;
+        if !o.head_sha.eq_ignore_ascii_case(sha) {
+            return Err(Refusal(format!(
+                "{}#{} was last read at commit {}, not {}. Call pr_merge with action check again.",
+                r.repo, r.number, o.head_sha, sha
+            ))
+            .into());
+        }
+        lines.push(format!(
+            "\u{2022} {repo}#{n}: {title}\n  branch {head} into {base}, commit {sha}\n  checks passed: {checks}\n  {url}\n  read from GitHub at {at} UTC",
+            repo = o.repo,
+            n = o.number,
+            title = shown_title(&o.title),
+            head = shown_title(&o.head_ref),
+            base = shown_title(&o.base),
+            sha = o.head_sha,
+            checks = o.checks.join(", "),
+            url = o.url,
+            at = facts.read_at.format("%H:%M"),
+        ));
+    }
+    Ok(Some(lines.join("\n")))
+}
+
+// ----- the tool -----
+
+pub struct PrMergeTool {
+    db: Arc<Database>,
+}
+
+impl PrMergeTool {
+    pub fn new(db: Arc<Database>) -> Self {
+        Self { db }
+    }
+}
+
+/// The computer that last ran a helper in a worktree of this repository, so a merge goes where
+/// the GitHub login that opened the pull request lives.
+fn host_of_repo(db: &Database, repo: &str) -> Option<String> {
+    let name = repo.rsplit('/').next()?.to_ascii_lowercase();
+    let needle = format!("/worktrees/{name}/");
+    let rows = db
+        .with_conn(|c| hq_db::harness_sessions_registry::list(c, None, 200))
+        .ok()?;
+    rows.into_iter()
+        .find(|r| r.cwd.to_ascii_lowercase().contains(&needle))
+        .map(|r| r.host)
+}
+
+/// Hosts by name, built once per call.
+struct Hosts<'a> {
+    open: &'a (dyn Fn(Option<&str>) -> Result<Host> + Sync),
+    made: HashMap<Option<String>, Host>,
+}
+
+impl Hosts<'_> {
+    fn get(&mut self, name: Option<&str>) -> Result<Host> {
+        let key = name.map(str::to_string);
+        if let Some(h) = self.made.get(&key) {
+            return Ok(h.clone());
+        }
+        let host = (self.open)(name)?;
+        self.made.insert(key, host.clone());
+        Ok(host)
+    }
+}
+
+async fn ask_host(host: &Host, ask: MergeAsk) -> Result<MergeOutcome> {
+    let host = host.clone();
+    blocking(move || host.pr_merge(&ask).map_err(host_refusal)).await?
+}
+
+/// Reads each pull request and says which are ready. Nothing is merged.
+async fn check_with(
+    db: &Database,
+    cfg: &PublishConfig,
+    reqs: &[Req],
+    host_arg: Option<&str>,
+    hosts: &mut Hosts<'_>,
+) -> Result<Value> {
+    let (mut ready, mut refused) = (Vec::new(), Vec::new());
+    for r in reqs {
+        let shown = format!("{}#{}", r.repo, r.number);
+        if cfg.never_merges(&r.repo) {
+            refused.push(json!({
+                "pr": shown,
+                "why": format!("HQ never merges in {}: {NEVER_MERGE_REASON}", r.repo),
+            }));
+            continue;
+        }
+        let name = host_arg
+            .map(str::to_string)
+            .or_else(|| host_of_repo(db, &r.repo));
+        let host = hosts.get(name.as_deref())?;
+        let read = MergeAsk {
+            repo: r.repo.clone(),
+            number: r.number,
+            approved_sha: None,
+        };
+        match ask_host(&host, read).await {
+            Ok(o) if o.repo.eq_ignore_ascii_case(&r.repo) && o.number == r.number => {
+                remember(&o, name.as_deref());
+                ready.push(json!({
+                    "pr": shown,
+                    "title": shown_title(&o.title),
+                    "branch": o.head_ref,
+                    "base": o.base,
+                    "sha": o.head_sha,
+                    "checks_passed": o.checks,
+                    "url": o.url,
+                }));
+            }
+            Ok(_) => refused.push(json!({
+                "pr": shown,
+                "why": "the host answered for a different pull request than the one asked about",
+            })),
+            Err(e) => refused.push(json!({ "pr": shown, "why": e.to_string() })),
+        }
+    }
+    let next = if ready.is_empty() {
+        "Nothing is ready to merge. Tell the owner why for each pull request."
+    } else {
+        "To merge, call pr_merge with action merge and prs: [{pr, sha}] for the ready ones the owner \
+         wants merged, using the sha shown here. HQ asks the owner once for the whole list on a card \
+         that shows these facts; nothing merges until they approve. Tell the owner what is ready \
+         and what is not, in a sentence each."
+    };
+    Ok(json!({ "ready": ready, "refused": refused, "next": next }))
+}
+
+/// Merges what the owner approved. The caller has checked the owner's secret.
+async fn merge_with(reqs: &[Req], hosts: &mut Hosts<'_>) -> Result<Value> {
+    let (mut merged, mut skipped) = (Vec::new(), Vec::new());
+    for r in reqs {
+        let shown = format!("{}#{}", r.repo, r.number);
+        let sha = r.sha.clone().unwrap_or_default();
+        let Some(facts) = recall(&r.repo, r.number) else {
+            skipped.push(json!({ "pr": shown, "why": "not checked recently; call check first" }));
+            continue;
+        };
+        if !facts.outcome.head_sha.eq_ignore_ascii_case(&sha) {
+            skipped.push(json!({
+                "pr": shown,
+                "why": "checked at a different commit than the one approved; check again",
+            }));
+            continue;
+        }
+        let host = hosts.get(facts.host.as_deref())?;
+        let go = MergeAsk {
+            repo: r.repo.clone(),
+            number: r.number,
+            approved_sha: Some(sha.clone()),
+        };
+        match ask_host(&host, go).await {
+            Ok(done) if done.merged => {
+                tracing::info!(pr = %shown, sha = %done.head_sha, "pr_merge: merged after the owner approved");
+                forget(&r.repo, r.number);
+                merged.push(json!({ "pr": shown, "url": done.url, "sha": done.head_sha }));
+            }
+            Ok(_) => skipped.push(json!({ "pr": shown, "why": "the host did not merge it" })),
+            Err(e) => {
+                forget(&r.repo, r.number);
+                skipped.push(json!({ "pr": shown, "why": e.to_string() }));
+            }
+        }
+    }
+    Ok(json!({
+        "merged": merged,
+        "not_merged": skipped,
+        "note": "Tell the owner what merged and what did not, with each reason. A skipped pull request \
+                 needs a new check and a new approval.",
+    }))
+}
+
+#[async_trait]
+impl HqTool for PrMergeTool {
+    fn name(&self) -> &str {
+        TOOL
+    }
+
+    fn description(&self) -> &str {
+        "Merge pull requests for the owner (\"merge the PRs\"), on any repository, through a computer's own GitHub login. Two steps. First action check with prs: [\"<owner>/<repo>#<n>\" or the pull request address, ...]: HQ reads each one and reports which are ready (open, not a draft, mergeable, every check passed) and which are not and why; nothing merges. Then action merge with prs: [{pr, sha}] for the ready ones, using the sha check reported: the owner gets ONE approval card listing every pull request with its branch, commit and passing checks, and HQ squash-merges them only after they approve. Never merges by itself, never forces. Say what a refusal means in plain words. Optional host: the computer to use (default: the one that worked on that repository)."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["check", "merge"] },
+                "prs": {
+                    "type": "array",
+                    "description": "check: pull request addresses or <owner>/<repo>#<n>. merge: objects {pr, sha} with the sha check reported.",
+                    "items": {}
+                },
+                "host": { "type": "string", "description": "Computer to use, as host_list shows it" }
+            },
+            "required": ["action", "prs"]
+        })
+    }
+
+    fn category(&self) -> &str {
+        "harness"
+    }
+
+    async fn execute(&self, args: Value) -> Result<Value> {
+        let action = arg_str(&args, "action");
+        if action != "check" && action != "merge" {
+            bail!("action is check or merge");
+        }
+        let reqs = requests(&args)?;
+        let host_arg = plain_host(&args)?;
+        let cfg = HqConfig::load()?.agent_host.publish;
+        let open = |name: Option<&str>| crate::agent_host::host(name);
+        let mut hosts = Hosts {
+            open: &open,
+            made: HashMap::new(),
+        };
+        if action == "check" {
+            return check_with(&self.db, &cfg, &reqs, host_arg.as_deref(), &mut hosts).await;
+        }
+        if !owner_attestation::granted(&args) {
+            bail!(REFUSED);
+        }
+        for r in &reqs {
+            if cfg.never_merges(&r.repo) {
+                bail!("HQ never merges in {}: {NEVER_MERGE_REASON}", r.repo);
+            }
+        }
+        merge_with(&reqs, &mut hosts).await
+    }
+}
+
+#[cfg(test)]
+mod tests;
