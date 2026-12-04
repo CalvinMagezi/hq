@@ -261,6 +261,7 @@ mod tests {
             "components/SearchOverlay.tsx",
             "components/QuickNoteOverlay.tsx",
             "components/chat/ChatView.tsx",
+            "components/chat/useChatPane.ts",
         ] {
             all.push_str(&std::fs::read_to_string(web.join(rel)).unwrap_or_default());
         }
