@@ -471,9 +471,20 @@ fn anchor_of(
     }))
 }
 
-/// What a deep link to a message should open (`GET /api/topics/locate`).
-pub fn locate(conn: &Connection, message_id: &str) -> Result<super::wire::Placement> {
+/// What a deep link to a message should open (`GET /api/topics/locate`). `None` when there is no
+/// such message.
+pub fn locate(conn: &Connection, message_id: &str) -> Result<Option<super::wire::Placement>> {
     use rusqlite::OptionalExtension;
+    let thread_id: Option<String> = conn
+        .query_row(
+            "SELECT thread_id FROM chat_messages WHERE message_id = ?1",
+            params![message_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(thread_id) = thread_id else {
+        return Ok(None);
+    };
     let topic = store::topic_of_message(conn, message_id)?;
     let fold_id: Option<String> = conn
         .query_row(
@@ -489,9 +500,22 @@ pub fn locate(conn: &Connection, message_id: &str) -> Result<super::wire::Placem
         }
         None => false,
     };
-    Ok(super::wire::Placement {
+    let item_id = match (&fold_id, &topic) {
+        (Some(fold), Some(t)) => {
+            let live = folds(conn, &thread_id)?;
+            if cards(&live).get(&t.id) == Some(fold) {
+                format!("card:{fold}")
+            } else {
+                format!("marker:{fold}")
+            }
+        }
+        _ => format!("m:{message_id}"),
+    };
+    Ok(Some(super::wire::Placement {
+        thread_id,
+        item_id,
         topic,
         fold_id,
         settled,
-    })
+    }))
 }

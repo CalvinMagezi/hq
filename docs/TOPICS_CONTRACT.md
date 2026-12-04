@@ -128,7 +128,8 @@ type Item =
       stretches: number; line?: string; needs_owner: boolean; running: boolean; folded_at: string; last_activity_at: string }
   | { kind: "marker"; item_id: string; topic: TopicRef; fold_id: string; count: number;
       first_message_id: string; last_message_id: string; first_at: string; at: string }
-  | { kind: "tag_header"; item_id: string; topic: TopicRef; at: string }
+  | { kind: "tag_header"; item_id: string; topic: TopicRef; at: string;
+      message_count: number; settled_at?: string }
   | { kind: "group"; item_id: string; count: number; topics: TopicRef[]; fold_ids: string[];
       first_at: string; last_at: string };
 ```
@@ -145,6 +146,8 @@ type Item =
   and not otherwise (a later action on the topic, or the undo itself, removes it).
 * `marker`: an earlier folded stretch, one line at its own time (`first_at` to `at`).
 * `tag_header`: above each stretch of a settled topic (R5), so its messages read under `#tag`.
+  `message_count` is the topic's messages ("52 messages") and `settled_at` when it settled
+  ("settled 19 November"); `settled_at` is absent while the topic is open.
 * `group`: neighbouring quiet cards collapsed into one "N topics" row (R5). `topics` is at most
   three, newest first; `fold_ids` is all of them.
 
@@ -162,11 +165,16 @@ had. Errors: 404 `unknown_topic`, 409 `topics_off`.
 quote, star, shelf item, "From" chip):
 
 ```json
-{ "topic": { "id": "t1", "tag": "website", "name": "Website" }, "fold_id": "f1", "settled": false }
+{ "thread_id": "main-id", "item_id": "card:f1",
+  "topic": { "id": "t1", "tag": "website", "name": "Website" }, "fold_id": "f1", "settled": false }
 ```
 
-`topic` is absent when the message is loose; `fold_id` is absent when nothing hides it. Open the
-card (`fold_id`) or the topic view at that message, else the message in the main chat.
+`topic` is absent when the message is loose; `fold_id` is absent when nothing hides it. `item_id`
+is the item that stands for the message in the mixed list: `card:<fold_id>` when the topic's
+current card hides it, `marker:<fold_id>` when an earlier stretch does, else `m:<message_id>`.
+To land on it, open the chat with `GET /api/threads/{thread_id}/messages?view=topics&around=<message_id>`
+and scroll to `item_id`; open the card (`fold_id`) or the topic view when the owner taps it. An
+unknown message is 404 `unknown_message`.
 
 `GET /api/topics/{id}` is the topic's page:
 
@@ -278,10 +286,27 @@ The `chat` frame on the WebSocket gains two optional fields. Old servers ignore 
 A queued message (the phone's send queue) keeps its `topic`; if the topic was merged meanwhile,
 the server follows the alias.
 
-## 8. Search (R3, reserved)
+## 8. Search (R3)
 
-`GET /api/threads/search` hits gain `topic?: TopicRef`; the query accepts `#tag` and `topic=<id>`;
-the response gains a `topics: Topic[]` group beside `matters`. Unknown to older servers.
+`GET /api/threads/search` gains, while topics are on (nothing changes while they are off, and a
+`#word` is then just a word):
+
+* `topic=<id or tag>`, and `#tag` anywhere in `q`: only messages filed in that topic (a renamed
+  or merged topic's old tag works). A `#word` that names no topic stays part of the words. A `topic`
+  that names no topic finds nothing rather than everything. A query that is only a `#tag` lists the
+  topic's newest messages (`q` may then be empty when `topic` is given).
+* each message hit gains `topic?: TopicRef`, when it is filed in one.
+* the response gains `topics: TopicHit[]`, beside `matters`, at most 8:
+
+```ts
+type TopicHit = { topic: TopicRef; state: "open" | "settled"; message_count: number;
+                  match_count: number;       // matching messages in the topic; 0 when only its name matched
+                  last_activity_at: string; settled_at?: string };
+```
+
+Most matches first. A topic is listed when it holds matching messages or its name or tag holds
+every word typed. `match_count` counts across the whole topic, not just the hits returned, and is
+not narrowed by a `topic` filter.
 
 ## 9. Reserved fields (R4 and later)
 

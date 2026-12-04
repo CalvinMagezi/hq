@@ -239,3 +239,47 @@ async fn a_topic_that_does_not_exist_is_404_and_a_bad_name_is_422() {
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
+
+#[tokio::test]
+async fn locate_says_which_item_stands_for_a_message_and_404s_for_a_stranger() {
+    let vault = tempfile::tempdir().unwrap();
+    let state = state_in(vault.path());
+    let (thread, ids) = seed(&state, 4);
+    turn_on(&state);
+    let app = crate::create_router(state);
+    let (_, done) = send(
+        &app,
+        req(
+            "POST",
+            "/api/topics/fold",
+            Some(json!({"message_ids": [ids[1], ids[2]], "into": {"new": {"name": "Site"}}})),
+        ),
+    )
+    .await;
+    let fold = done["fold_id"].as_str().unwrap().to_string();
+    let (status, hidden) = send(
+        &app,
+        req(
+            "GET",
+            &format!("/api/topics/locate?message_id={}", ids[1]),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hidden["thread_id"], thread);
+    assert_eq!(hidden["item_id"], format!("card:{fold}"));
+    assert_eq!(hidden["topic"]["name"], "Site");
+    let (_, loose) = send(
+        &app,
+        req(
+            "GET",
+            &format!("/api/topics/locate?message_id={}", ids[0]),
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(loose["item_id"], format!("m:{}", ids[0]));
+    let (status, _) = send(&app, req("GET", "/api/topics/locate?message_id=nope", None)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

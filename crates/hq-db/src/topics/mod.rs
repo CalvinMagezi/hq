@@ -19,6 +19,7 @@ pub mod cascade;
 pub mod detail;
 pub mod filing;
 pub mod initiative;
+pub mod search;
 mod snapshot;
 pub mod store;
 #[cfg(test)]

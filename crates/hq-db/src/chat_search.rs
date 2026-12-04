@@ -61,6 +61,8 @@ pub struct Filters {
     /// Search as the owner types: the last word may be unfinished (a prefix), and recent messages
     /// rank a little above old ones of the same relevance. Off for the model's own search.
     pub as_you_type: bool,
+    /// Only messages filed in this topic (`docs/TOPICS_CONTRACT.md`).
+    pub topic_id: Option<String>,
     pub limit: i64,
 }
 
@@ -215,17 +217,8 @@ fn blend_recency(rows: &mut [Row]) {
     });
 }
 
-fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Result<Vec<Row>> {
-    if fts.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut stmt = conn.prepare(
-        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at,
-                COALESCE(m.recorded_via, th.platform), m.rowid, bm25(chat_fts)
-           FROM chat_fts
-           JOIN chat_messages m ON m.message_id = chat_fts.message_id
-           JOIN chat_threads th ON th.thread_id = m.thread_id
-          WHERE chat_fts MATCH ?1
+/// The conditions both the hit query and the per-topic count share, as parameters `?1` to `?11`.
+const MESSAGE_WHERE: &str = "WHERE chat_fts MATCH ?1
             AND m.off_record = 0
             AND (?7 IS NULL OR COALESCE(m.recorded_via, th.platform) = ?7)
             AND (?10 IS NULL OR th.platform = ?10)
@@ -240,9 +233,23 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Re
             AND (?4 IS NULL OR m.created_at > ?4)
             AND (?5 IS NULL OR m.created_at < ?5)
             AND (?9 OR th.private = 0)
+            AND (?11 IS NULL OR m.message_id IN (SELECT message_id FROM topic_messages WHERE topic_id = ?11))";
+
+fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Result<Vec<Row>> {
+    if fts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let sql = format!(
+        "SELECT m.message_id, m.thread_id, m.role, m.content, m.created_at,
+                COALESCE(m.recorded_via, th.platform), m.rowid, bm25(chat_fts)
+           FROM chat_fts
+           JOIN chat_messages m ON m.message_id = chat_fts.message_id
+           JOIN chat_threads th ON th.thread_id = m.thread_id
+          {MESSAGE_WHERE}
           ORDER BY bm25(chat_fts)
-          LIMIT ?6",
-    )?;
+          LIMIT ?6"
+    );
+    let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(
         params![
             fts,
@@ -254,7 +261,8 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Re
             f.platform,
             f.has.map(Has::word),
             f.include_private,
-            f.thread_platform
+            f.thread_platform,
+            f.topic_id
         ],
         |row| {
             let message = ChatMessage {
@@ -279,6 +287,62 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Re
     rows.collect::<rusqlite::Result<Vec<_>>>()
         .map_err(Into::into)
 }
+
+/// How many matching messages each topic holds, most first, for the topics result group. The same
+/// words are tried as in [`search_messages_with_kind`]: exact, then (while typing) the last word as
+/// a prefix, then any word.
+pub fn topic_match_counts(
+    conn: &Connection,
+    query: &str,
+    f: &Filters,
+) -> Result<Vec<(String, i64)>> {
+    let mut tries = vec![sanitize_fts_query(query)];
+    if f.as_you_type {
+        tries.push(fts_all_last_prefix(query, " "));
+        tries.push(fts_all_last_prefix(query, " OR "));
+    } else {
+        tries.push(sanitize_fts_query_any(query));
+    }
+    let sql = format!(
+        "SELECT tm.topic_id, COUNT(*)
+           FROM chat_fts
+           JOIN chat_messages m ON m.message_id = chat_fts.message_id
+           JOIN chat_threads th ON th.thread_id = m.thread_id
+           JOIN topic_messages tm ON tm.message_id = m.message_id
+          {MESSAGE_WHERE}
+          GROUP BY tm.topic_id
+          ORDER BY COUNT(*) DESC, tm.topic_id
+          LIMIT ?6"
+    );
+    for fts in tries.into_iter().filter(|t| !t.is_empty()) {
+        let mut stmt = conn.prepare(&sql)?;
+        let rows = stmt
+            .query_map(
+                params![
+                    fts,
+                    f.thread_id,
+                    f.role,
+                    f.after,
+                    f.before,
+                    TOPIC_COUNT_LIMIT,
+                    f.platform,
+                    f.has.map(Has::word),
+                    f.include_private,
+                    f.thread_platform,
+                    f.topic_id
+                ],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if !rows.is_empty() {
+            return Ok(rows);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// Most topics a count is made for.
+const TOPIC_COUNT_LIMIT: i64 = 30;
 
 /// Which active block holds a message, for many hits in the same chat: each chat's blocks and
 /// their end positions are read once, and a hit is placed by comparing positions in memory.
