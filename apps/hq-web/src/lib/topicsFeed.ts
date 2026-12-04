@@ -2,7 +2,7 @@
 // visible items. Pure helpers here; the hook that calls them is `components/chat/useTopicsFeed.ts`.
 
 import type { ThreadMessage } from '~/store/threadStore'
-import type { TopicItem, TopicsView } from './topicsApi'
+import type { TopicItem, TopicRef, TopicsView } from './topicsApi'
 import { buildRows, type RowItem } from './workRows'
 
 export type NonMessageItem = Exclude<TopicItem, { kind: 'message' }>
@@ -11,7 +11,8 @@ export type NonMessageItem = Exclude<TopicItem, { kind: 'message' }>
 export type LoadOlder = () => Promise<void>
 
 /** What the list draws: bubbles and work rows as in the flat chat, plus the topic items and a day label above the first of a day. */
-export type FeedRow = RowItem | { kind: 'topic'; item: NonMessageItem } | { kind: 'day'; id: string; at: string }
+export type MessageRow = Extract<RowItem, { kind: 'message' }> & { topic?: TopicRef }
+export type FeedRow = Exclude<RowItem, { kind: 'message' }> | MessageRow | { kind: 'topic'; item: NonMessageItem } | { kind: 'day'; id: string; at: string }
 
 export interface Feed {
   items: TopicItem[]
@@ -95,13 +96,16 @@ const itemAt = (item: NonMessageItem): string => {
 /** The list to draw: message runs become bubbles and work rows, the rest stay as items, in the server's order. */
 export function feedRows(items: TopicItem[], tail: ThreadMessage[] = []): FeedRow[] {
   const rows: FeedRow[] = []
+  // A message that belongs to a topic cannot be edited or regenerated from the main chat (the server refuses it).
+  const topicOf = new Map<string, TopicRef>()
+  for (const i of items) if (i.kind === 'message' && i.topic) topicOf.set(i.message.messageId, i.topic)
   let run: ThreadMessage[] = []
   let lastDay = ''
   let before = 0
   const flush = () => {
     if (run.length === 0) return
     // `index` counts from the first message of the whole list, as in the flat chat.
-    for (const r of buildRows(run)) rows.push(r.kind === 'message' ? { ...r, index: before + r.index } : r)
+    for (const r of buildRows(run)) rows.push(r.kind === 'message' ? { ...r, index: before + r.index, topic: topicOf.get(r.message.messageId) } : r)
     before += run.length
     run = []
   }

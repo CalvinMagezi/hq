@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
+import { usePicking } from './usePicking'
 import type { TopicRef, TopicsConfig } from '~/lib/topicsApi'
 import type { ThreadMessage } from '~/store/threadStore'
 import type { OpenTopicOptions, TopicsUi } from './TopicsContext'
@@ -23,7 +24,8 @@ export function useTopicsChat(active: boolean, threadId: string | null, isMain: 
   const [opened, setOpened] = useState<OpenedTopic | null>(null)
   const openTopic = useCallback((topic: TopicRef, options: OpenTopicOptions = {}) => setOpened({ topic, ...options }), [])
   const close = useCallback(() => setOpened(null), [])
-  const ui: TopicsUi = useMemo(() => ({ enabled: on, openTopic }), [on, openTopic])
+  const fold = usePicking()
+  const ui: TopicsUi = useMemo(() => ({ enabled: on, openTopic, fold: on ? fold : undefined }), [on, openTopic, fold])
   const list = feed.drawing ? { feed: feed.feed, tail: feed.tail, olderAvailable: feed.olderAvailable, loadOlder: feed.loadOlder } : undefined
-  return { config, on, ui, list, refresh: feed.refresh, opened: on ? opened : null, close }
+  return { config, on, ui, list, refresh: feed.refresh, opened: on ? opened : null, open: openTopic, close, fold }
 }

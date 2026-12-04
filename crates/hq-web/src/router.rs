@@ -286,6 +286,10 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/topics/locate", get(topics_api::locate_handler))
         .route("/api/topics/fold", post(topics_api::fold_handler))
         .route(
+            "/api/threads/{thread_id}/edit-impact",
+            get(topic_send::impact_handler),
+        )
+        .route(
             "/api/topics/events/{event_id}/undo",
             post(topics_api::undo_handler),
         )

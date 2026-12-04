@@ -482,11 +482,21 @@ private fun ReminderAnswerRow(card: InboxCard, sending: Boolean, offline: Boolea
     val tomorrow = example.hq.spike.ui.reminders.RemindersLogic.tomorrowMorning(now).toEpochSecond()
     val hour = now.plusMinutes(example.hq.spike.ui.reminders.RemindersLogic.SNOOZE_HOUR_MINUTES).toEpochSecond()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        card.fileName?.let { name -> FileButton(name, card, actions) }
         PrimaryButton(stringResource(R.string.reminders_mark_done), Modifier.fillMaxWidth(), enabled = !sending && !offline) { actions.onReminderDone(card) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.reminders_snooze_hour), Modifier.weight(1f), enabled = !sending && !offline, maxLines = 2) { actions.onReminderSnooze(card, hour) }
             example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.reminders_snooze_tomorrow), Modifier.weight(1f), enabled = !sending && !offline, maxLines = 2) { actions.onReminderSnooze(card, tomorrow) }
         }
+    }
+}
+
+/** Opens the file an item hands over. The file is fetched in the app; its name is on this button only, never in a push. */
+@Composable
+private fun FileButton(name: String, card: InboxCard, actions: InboxActions) {
+    val label = stringResource(R.string.chat_file_chip_open) + " · " + name
+    Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = { actions.onOpenFile(card) }), contentAlignment = Alignment.CenterStart) {
+        Text(label, style = HqType.BodySmBold, color = Mts.BrandBlue)
     }
 }
 
@@ -643,6 +653,7 @@ private fun UpdateRow(card: InboxCard, actions: InboxActions) {
             Column(Modifier.weight(1f)) {
                 Text(card.title, style = HqType.BodyBold, color = Mts.Ink)
                 if (card.body.isNotBlank()) Text(card.body, style = HqType.BodySm, color = Mts.InkMuted, maxLines = if (open) Int.MAX_VALUE else UPDATE_BODY_LINES, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!open && it.hasVisualOverflow) clipped = true })
+                card.fileName?.let { name -> FileButton(name, card, actions) }
                 card.openLabel?.let { label ->
                     val word = label.ifBlank { stringResource(R.string.inbox_bring_back) }
                     val named = stringResource(R.string.inbox_bring_back_named, word, card.title)
@@ -686,6 +697,7 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
             } else {
                 Text(if (card.kind == CardKind.SignIn) signInBody(card) else card.fullBody.ifEmpty { card.body }, style = HqType.Body, color = Mts.InkMuted)
             }
+            card.fileName?.let { name -> FileButton(name, card, actions) }
             if (card.canAllow || card.kind == CardKind.Approval) {
                 Outcome(HqIcons.Check, Mts.BrandBlue, "If you allow it", "HQ records your yes. What asked then goes ahead.")
                 Outcome(HqIcons.Pause, Mts.InkMuted, "If you say not now", "Nothing is done.")

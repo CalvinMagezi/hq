@@ -1011,6 +1011,47 @@ async fn a_mobile_turn_sends_a_small_fixed_prompt() {
     assert!(!deferred.contains(&"vault_search".to_string()));
 }
 
+/// The same request, held to a budget for each of its two halves, so a new tool schema cannot be
+/// paid for by trimming the prompt (or the reverse) and slip under the total above. Measured on
+/// 2026-12-04 at 27.58 KB of schemas and 20.31 KB of system text for the standard phone profile,
+/// and 5.92 KB and 6.38 KB for the weak one; each limit has about 200 bytes of room, since CI has
+/// run about 130 bytes above a laptop. Raise a limit only with the reason in this comment.
+#[tokio::test]
+async fn each_half_of_a_phone_request_stays_inside_its_own_budget() {
+    // (profile, schema budget, system budget)
+    let budgets = [
+        (SessionProfile::Standard, 27_800, 20_550),
+        (SessionProfile::Weak, 6_100, 6_600),
+    ];
+    for (profile, schema_budget, system_budget) in budgets {
+        let session = build_measurement_session_with(profile, |c| {
+            c.profile = hq_core::config::Profile::Mobile;
+        })
+        .await;
+        let (schemas, system) = session.first_request_bytes().await;
+        assert!(
+            schemas <= schema_budget,
+            "{profile:?} on a phone sends {schemas} schema bytes, over {schema_budget}"
+        );
+        assert!(
+            system <= system_budget,
+            "{profile:?} on a phone sends {system} system bytes, over {system_budget}"
+        );
+    }
+}
+
+/// Capabilities whose own example sentence does not make the hint name their tool, with why. The
+/// list only shrinks: an entry that now passes fails the test, so the change that fixes it deletes
+/// its line. A new capability that fails is not added here without a reason a reviewer accepts;
+/// fix its tool's `search_hint` instead (see `office_create`).
+const EXAMPLE_NOT_HINTED: &[(&str, &str)] = &[(
+    "tasks-from-list",
+    "the hint ranker drops \"make\", \"list\" and \"from\", which leaves the one word \"tasks\", and \
+     every task tool ties on it; alphabetical order then names `task_activity` and its neighbours. \
+     `task_create` is eager and `tool_search` still loads `task_create_many`, so a list becomes \
+     tasks one at a time at worst. Fix in the ranker (a phrase or tie-break rule), not by a hint",
+)];
+
 /// The usage notes sit in the cached system message, so a note for a tool whose schema a phone
 /// does not send (the shell, the file tools) was bytes on every request for nothing. A note is
 /// there only for a tool the model can call; a loaded one brings its note in the `tool_search`
@@ -1048,7 +1089,7 @@ async fn a_phone_gets_usage_notes_only_for_the_tools_it_can_call() {
 /// Everything HQ promises the owner it can do (`assets/capabilities.yaml`, which feeds the chips
 /// and the "Things you can offer" block) has to be reachable from a phone chat, where most tools
 /// are deferred. Reachable means one of the capability's tools is eager, or the per-turn hint
-/// names one of them for the capability's own example sentence and for the ways people really ask.
+/// names one of them for the capability's own example sentence (every group, not only documents).
 /// The office tools were once absent from both, so a phone said "I can't make files".
 #[cfg(feature = "suite")]
 #[tokio::test]
@@ -1073,24 +1114,37 @@ async fn every_capability_the_guidance_promises_is_reachable_on_a_phone() {
         if cap.tools.iter().all(|t| !is_deferred(t)) {
             continue;
         }
-        // Deferred is fine only when `tool_search` can load it, which means it is in the catalog.
-        // The pointer on top of that is held to the documents group for now.
-        if cap.group != "documents" {
-            continue;
-        }
+        // Deferred is fine only when the hint points at it, which needs it in the catalog.
         let named = crate::tool_hint::likely_tools(&cap.example, &deferred);
         if !cap.tools.iter().any(|t| named.contains(t)) {
-            unreachable.push(format!(
-                "{}: \"{}\" names {named:?}, wanted one of {:?}",
-                cap.id, cap.example, cap.tools
+            unreachable.push((
+                cap.id.to_string(),
+                format!(
+                    "{}: \"{}\" names {named:?}, wanted one of {:?}",
+                    cap.id, cap.example, cap.tools
+                ),
             ));
         }
     }
     assert!(checked >= 15, "only {checked} capabilities were checked");
+    let new: Vec<&str> = unreachable
+        .iter()
+        .filter(|(id, _)| !EXAMPLE_NOT_HINTED.iter().any(|(k, _)| k == id))
+        .map(|(_, line)| line.as_str())
+        .collect();
     assert!(
-        unreachable.is_empty(),
+        new.is_empty(),
         "a phone's hint would not point at the tool for:\n{}",
-        unreachable.join("\n")
+        new.join("\n")
+    );
+    let fixed: Vec<&str> = EXAMPLE_NOT_HINTED
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| !unreachable.iter().any(|(k, _)| k == id))
+        .collect();
+    assert!(
+        fixed.is_empty(),
+        "these now pass: delete them from EXAMPLE_NOT_HINTED: {fixed:?}"
     );
 
     // The office group by name: if a build drops these tools the loop above skips the capability
@@ -1108,11 +1162,11 @@ async fn every_capability_the_guidance_promises_is_reachable_on_a_phone() {
     }
 }
 
-/// The ways a person actually asks for a file, not the catalog's own sentences. Each has to make
-/// the hint name the tool that does it, or the model answers in text and says it cannot.
+/// The ways a person actually asks (for a file, a person remembered, a project, a helper), not the catalog's own sentences. Each has to make the hint name the tool that does it,
+/// or the model answers in text and says it cannot.
 #[cfg(feature = "suite")]
 #[tokio::test]
-async fn a_phone_asking_for_a_file_is_pointed_at_the_tool_that_makes_it() {
+async fn a_phone_asking_in_plain_words_is_pointed_at_the_tool_that_does_it() {
     let session = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.profile = hq_core::config::Profile::Mobile;
     })
@@ -1139,6 +1193,19 @@ async fn a_phone_asking_for_a_file_is_pointed_at_the_tool_that_makes_it() {
         ),
         ("add June's sales to my stock sheet", &["office_edit"]),
         ("this pdf is too big, make it smaller", &["office_file"]),
+        // The other groups: how people ask, not the catalog's own sentences.
+        (
+            "remember that my supplier prefers Mondays",
+            &["vault_person_record_fact"],
+        ),
+        (
+            "start a project for my new shop",
+            &["space_create", "initiative_create"],
+        ),
+        (
+            "send a helper to fix the failing test",
+            &["harness_session_spawn"],
+        ),
     ];
     let missed: Vec<String> = asks
         .iter()

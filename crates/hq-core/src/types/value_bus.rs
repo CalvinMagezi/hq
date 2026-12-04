@@ -85,6 +85,9 @@ pub struct ValueItem {
     pub kind: ValueKind,
     pub title: String,
     pub body: String,
+    /// A file in the vault this item hands over (an export under `Exports/`), as a vault-relative
+    /// path. Set only by runtime code that checked it (`ValueItem::with_file`); the clients open
+    /// it through the app with the owner's own sign-in, and a push never carries its name.
     pub artifact_path: Option<String>,
     pub score: f64,
     pub dedup_key: Option<String>,
@@ -142,7 +145,11 @@ pub const FINANCE_NUDGE_SOURCE: &str = "finance_nudge";
 /// The notes check's weekly note and its offer to fix links. They name notes and the words
 /// linked in them, so they are shown on the owner's own devices only.
 pub const VAULT_HEALTH_SOURCE: &str = "vault_health";
+/// Source of the item a scheduled dashboard snapshot leaves: the note's name and where the files
+/// are. Shown on the owner's devices only.
+pub const SUITE_REFRESH_SOURCE: &str = "suite-dashboard-refresh";
 pub const DEVICE_ONLY_SOURCES: &[&str] = &[
+    SUITE_REFRESH_SOURCE,
     VAULT_HEALTH_SOURCE,
     FINANCE_NUDGE_SOURCE,
     DAILY_BRIEF_SOURCE,
@@ -192,6 +199,12 @@ impl ValueItem {
     /// Marks the item as one only the owner can decide. For runtime code, not tool input.
     pub fn owner_only(mut self, owner_only: bool) -> Self {
         self.owner_only = owner_only;
+        self
+    }
+
+    /// Attaches a vault file the owner can open from this item. The caller has checked the path.
+    pub fn with_file(mut self, rel_path: impl Into<String>) -> Self {
+        self.artifact_path = Some(rel_path.into());
         self
     }
 
