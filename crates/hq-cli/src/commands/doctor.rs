@@ -415,7 +415,7 @@ fn report_skill_issues(config: &HqConfig) -> usize {
     use hq_tools::skills::Severity;
 
     let skills_dir = hq_core::skills_dir(&config.vault_path);
-    let issues = hq_tools::skills::validate_skills(&skills_dir);
+    let issues = super::skills::all_skill_issues(config, &skills_dir);
     let errors = issues
         .iter()
         .filter(|i| i.severity == Severity::Error)

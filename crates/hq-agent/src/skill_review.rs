@@ -540,6 +540,7 @@ fn new_skill(
         next_skills: Vec::new(),
         bundle_only: false,
         requires_bins: Vec::new(),
+        requires_host: None,
         context_need: None,
         provenance: SkillProvenance {
             minted_by: REVIEWER.to_string(),

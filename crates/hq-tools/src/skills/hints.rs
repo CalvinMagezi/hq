@@ -31,9 +31,28 @@ impl SkillHintIndex {
     /// Reads only frontmatter (name, description, hints) — no content loaded.
     /// Returns an empty index if the directory doesn't exist.
     pub fn build(skills_dir: &Path) -> Self {
+        Self::build_with(skills_dir, |_| true)
+    }
+
+    /// Like [`SkillHintIndex::build`], for a chat that knows which computers are connected: a
+    /// skill that names a computer (`requires.host`) is left out, catalog line and auto-load
+    /// alike, while none it names is connected. It stays loadable by name with `load_skill`.
+    /// `default` stands for any connected computer. A skill with no `requires.host` is always in.
+    pub fn build_for_hosts(skills_dir: &Path, connected: &[String]) -> Self {
+        Self::build_with(skills_dir, |host| {
+            if host == "default" {
+                !connected.is_empty()
+            } else {
+                connected.iter().any(|c| c == host)
+            }
+        })
+    }
+
+    fn build_with(skills_dir: &Path, host_is_in: impl Fn(&str) -> bool) -> Self {
         let metas = list_skills(skills_dir);
         let entries = metas
             .into_iter()
+            .filter(|m| m.requires_host.as_deref().is_none_or(&host_is_in))
             .map(|m| SkillHintEntry {
                 name: m.name,
                 description: m.description,

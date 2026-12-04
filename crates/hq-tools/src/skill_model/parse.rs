@@ -25,6 +25,11 @@ pub struct SkillDefinition {
     /// Executables the skill shells out to, from `metadata.requires.bins` or `requires.bins`.
     #[serde(default)]
     pub requires_bins: Vec<String>,
+    /// The computer `requires.bins` live on, from `requires.host` (a host name as `host_list`
+    /// shows it, or `default`). Without it the bins are looked for where HQ runs; with it they
+    /// are looked for on that computer, so a phone hub does not call a laptop-only tool missing.
+    #[serde(default)]
+    pub requires_host: Option<String>,
     /// Vault context the skill wants retrieved at task time (a `context:` frontmatter block).
     /// Retrieval guidance only: it never holds note text.
     #[serde(default)]
@@ -56,6 +61,9 @@ pub struct SkillMeta {
     pub next_skills: Vec<String>,
     #[serde(default)]
     pub bundle_only: bool,
+    /// `requires.host`: the computer this skill is about (see `SkillDefinition::requires_host`).
+    #[serde(default)]
+    pub requires_host: Option<String>,
 }
 
 /// Cap for the SKILL.md fallback when an autoLoad skill has no SUMMARY.md.
@@ -123,6 +131,7 @@ fn load_bundle_skill(skills_dir: &Path, name: &str) -> Option<SkillDefinition> {
         next_skills: Vec::new(),
         bundle_only: false,
         requires_bins: Vec::new(),
+        requires_host: None,
         context_need: None,
         provenance: SkillProvenance {
             // Bundles are authored as YAML by hand; they are not minted.
@@ -302,6 +311,7 @@ pub(crate) fn parse_skill_text(name: &str, raw: &str) -> Option<SkillDefinition>
         next_skills,
         bundle_only,
         requires_bins: result.data.as_ref().map(required_bins).unwrap_or_default(),
+        requires_host: result.data.as_ref().and_then(required_host),
         context_need: parse_context_need(raw),
         provenance,
         content: result.content,
@@ -320,8 +330,9 @@ fn parse_context_need(raw: &str) -> Option<hq_memory::context_packet::ContextNee
     parsed.data.context.filter(|need| !need.is_empty())
 }
 
-/// Published skills nest the list under `metadata` or `metadata.<vendor>`; older ones put it at the top.
-fn required_bins(data: &gray_matter::Pod) -> Vec<String> {
+/// Published skills nest `requires` under `metadata` or `metadata.<vendor>`; older ones put it at
+/// the top. This finds `requires.<key>` in any of those places.
+fn required<'a>(data: &'a gray_matter::Pod, key: &str) -> Option<&'a gray_matter::Pod> {
     fn at<'a>(pod: &'a gray_matter::Pod, path: &[&str]) -> Option<&'a gray_matter::Pod> {
         path.iter().try_fold(pod, |pod, key| match pod {
             gray_matter::Pod::Hash(map) => map.get(*key),
@@ -330,14 +341,17 @@ fn required_bins(data: &gray_matter::Pod) -> Vec<String> {
     }
     let vendor_nested = || match at(data, &["metadata"]) {
         Some(gray_matter::Pod::Hash(vendors)) => {
-            vendors.values().find_map(|v| at(v, &["requires", "bins"]))
+            vendors.values().find_map(|v| at(v, &["requires", key]))
         }
         _ => None,
     };
-    let Some(gray_matter::Pod::Array(bins)) = at(data, &["metadata", "requires", "bins"])
+    at(data, &["metadata", "requires", key])
         .or_else(vendor_nested)
-        .or_else(|| at(data, &["requires", "bins"]))
-    else {
+        .or_else(|| at(data, &["requires", key]))
+}
+
+fn required_bins(data: &gray_matter::Pod) -> Vec<String> {
+    let Some(gray_matter::Pod::Array(bins)) = required(data, "bins") else {
         return Vec::new();
     };
     bins.iter()
@@ -348,11 +362,28 @@ fn required_bins(data: &gray_matter::Pod) -> Vec<String> {
         .collect()
 }
 
+/// `requires.host`: one plain host name, or `default`.
+fn required_host(data: &gray_matter::Pod) -> Option<String> {
+    match required(data, "host")? {
+        gray_matter::Pod::String(s) => {
+            let s = s.trim();
+            (!s.is_empty()
+                && s.len() <= 80
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)))
+            .then(|| s.to_string())
+        }
+        _ => None,
+    }
+}
+
 /// List all skills in the skills directory.
 pub fn list_skills(skills_dir: &Path) -> Vec<SkillMeta> {
     // Built-ins come from the binary; a vault folder or bundle claiming one's name is skipped.
     let mut out: Vec<SkillMeta> = super::shipped::active_builtins()
         .filter_map(|b| parse_skill(skills_dir, b.name))
+        // A hidden built-in costs no catalog line, like a hidden skill in the vault.
+        .filter(|skill| !skill.bundle_only)
         .map(|skill| SkillMeta {
             name: skill.name,
             description: skill.description,
@@ -361,6 +392,7 @@ pub fn list_skills(skills_dir: &Path) -> Vec<SkillMeta> {
             hints: skill.hints,
             next_skills: skill.next_skills,
             bundle_only: false,
+            requires_host: skill.requires_host,
         })
         .collect();
     let entries = std::fs::read_dir(skills_dir).into_iter().flatten();
@@ -391,6 +423,7 @@ pub fn list_skills(skills_dir: &Path) -> Vec<SkillMeta> {
                     hints: skill.hints,
                     next_skills: skill.next_skills,
                     bundle_only: false,
+                    requires_host: skill.requires_host,
                 });
             }
         }
@@ -409,6 +442,7 @@ pub fn list_skills(skills_dir: &Path) -> Vec<SkillMeta> {
             hints: Vec::new(),
             next_skills: Vec::new(),
             bundle_only: false,
+            requires_host: None,
         });
     }
 

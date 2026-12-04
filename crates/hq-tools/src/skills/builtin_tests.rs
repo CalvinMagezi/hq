@@ -10,6 +10,7 @@ const DIAGNOSE: &str = "hq-diagnose";
 const REVIEW_LOOP: &str = "hq-review-loop";
 const ENGINEERING: &str = "hq-engineering-core";
 const EDGE_ENGINEERING: &str = "hq-engineering-edge";
+const LEARN_A_TOOL: &str = "learn-a-tool";
 const CALENDAR: &str = CALENDAR_CREATION_SKILL;
 const READING: &str = CALENDAR_READING_SKILL;
 const EDITING: &str = CALENDAR_EDITING_SKILL;
@@ -106,6 +107,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             BRIEF,
             ENGINEERING,
             EDGE_ENGINEERING,
+            LEARN_A_TOOL,
             WAYFINDER,
             DIAGNOSE,
             REVIEW_LOOP,
@@ -126,6 +128,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             BRIEF,
             ENGINEERING,
             EDGE_ENGINEERING,
+            LEARN_A_TOOL,
             WAYFINDER,
             DIAGNOSE,
             REVIEW_LOOP,
@@ -144,6 +147,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             BRIEF,
             ENGINEERING,
             EDGE_ENGINEERING,
+            LEARN_A_TOOL,
             WAYFINDER,
             DIAGNOSE,
             REVIEW_LOOP,

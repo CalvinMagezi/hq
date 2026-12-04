@@ -160,7 +160,10 @@ impl SessionBuilder {
 
             // Enrich with skill hints
             let skills_dir = hq_core::skills_dir(vault_path);
-            let skill_index = hq_tools::skills::SkillHintIndex::build(&skills_dir);
+            // A skill about a computer costs prompt bytes only in a chat that can reach one.
+            let connected = connected_hosts(&inputs.shared_db);
+            let skill_index =
+                hq_tools::skills::SkillHintIndex::build_for_hosts(&skills_dir, &connected);
             // Catalog only: hint matching needs the user's instruction, which
             // does not exist yet. The session runs the match itself on the
             // first turn (`enrich_with_matching_skills`) — passing an empty
@@ -629,4 +632,18 @@ pub(super) fn split_volatile(blocks: &[crate::context::block::ContextBlock]) -> 
 
 pub(super) fn truncate_to_chars(s: &str, max_chars: usize) -> String {
     hq_core::text::truncate_chars_with(s, max_chars, "...")
+}
+
+/// The computers HQ last reached, from the table the host-build check keeps. Empty when there is
+/// no database or nothing has answered yet.
+fn connected_hosts(db: &Option<Arc<hq_db::Database>>) -> Vec<String> {
+    let Some(db) = db else {
+        return Vec::new();
+    };
+    hq_db::host_builds::list(db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| h.reachable)
+        .map(|h| h.host)
+        .collect()
 }
