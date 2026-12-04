@@ -4,6 +4,7 @@
 //! only, never notifications. The tool only writes the inbox row, so it works from any process
 //! sharing the vault database, and holds no push keys itself.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
@@ -43,11 +44,13 @@ pub const RESERVED_DEDUP_PREFIXES: &[&str] = &[
 
 pub fn create_notify_tools(
     db: Arc<Database>,
+    vault_path: PathBuf,
     config: Option<&hq_core::config::HqConfig>,
 ) -> Vec<Box<dyn HqTool>> {
     let push = config.map(|c| c.web_push.clone()).unwrap_or_default();
     vec![Box::new(NotifyOwnerTool {
         db,
+        vault_path,
         max_per_hour: push.max_agent_per_hour,
         push_enabled: push.enabled,
     })]
@@ -55,14 +58,21 @@ pub fn create_notify_tools(
 
 pub struct NotifyOwnerTool {
     db: Arc<Database>,
+    vault_path: PathBuf,
     max_per_hour: u32,
     push_enabled: bool,
 }
 
 impl NotifyOwnerTool {
-    pub fn new(db: Arc<Database>, max_per_hour: u32, push_enabled: bool) -> Self {
+    pub fn new(
+        db: Arc<Database>,
+        vault_path: PathBuf,
+        max_per_hour: u32,
+        push_enabled: bool,
+    ) -> Self {
         Self {
             db,
+            vault_path,
             max_per_hour,
             push_enabled,
         }
@@ -74,6 +84,8 @@ struct Notice {
     title: String,
     body: String,
     link: Option<String>,
+    /// A vault file to hand over, still to be checked against the vault.
+    file: Option<String>,
     dedup_key: Option<String>,
 }
 
@@ -124,6 +136,7 @@ fn parse(args: &Value) -> Result<Notice> {
         title: title.to_string(),
         body: body.to_string(),
         link,
+        file: str_arg(args, "file").map(str::to_string),
         dedup_key,
     })
 }
@@ -154,8 +167,10 @@ impl HqTool for NotifyOwnerTool {
         "Send the owner a notification: it lands in the HQ web inbox and is pushed to every \
          phone or browser that turned on push notifications, even with HQ closed. Use it when \
          something finished, failed or needs the owner, not for progress chatter. Optional \
-         link opens a page of the web app (a path like /tasks). It never goes to a chat \
-         (Telegram or Discord). Rate-limited per hour."
+         link opens a page of the web app (a path like /tasks). file hands over a finished \
+         export (a vault path such as Exports/2026-12/report.xlsx): the owner opens or saves it \
+         from the inbox item, and the push says only that a file is ready. It never goes to a \
+         chat (Telegram or Discord). Rate-limited per hour."
     }
 
     fn category(&self) -> &str {
@@ -199,6 +214,10 @@ impl HqTool for NotifyOwnerTool {
                     "type": "string",
                     "description": "Page of the HQ web app to open on tap: a path such as /tasks, /notifications or /chat?thread=<id>. Full URLs are refused."
                 },
+                "file": {
+                    "type": "string",
+                    "description": "A finished file in the vault to hand over, as a path from the vault root, such as Exports/2026-12/report.xlsx (xlsx, docx, pptx, pdf, csv or an image). The owner opens or saves it from the inbox item; the push never names it."
+                },
                 "dedup_key": {
                     "type": "string",
                     "description": "Names the event. A second notification with a key that is still in the inbox, or that the owner dismissed, is dropped."
@@ -209,7 +228,10 @@ impl HqTool for NotifyOwnerTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        let notice = parse(&args)?;
+        let mut notice = parse(&args)?;
+        if let Some(file) = notice.file.take() {
+            notice.file = Some(crate::deliver::checked_vault_file(&self.vault_path, &file)?);
+        }
         let db = self.db.clone();
         let max = self.max_per_hour as usize;
         let push_enabled = self.push_enabled;
@@ -246,6 +268,9 @@ impl HqTool for NotifyOwnerTool {
             if let Some(link) = notice.link {
                 item = item.with_link(link);
             }
+            if let Some(file) = notice.file {
+                item = item.with_file(file);
+            }
             if let Some(key) = notice.dedup_key {
                 item = item.with_dedup_key(key);
             }
@@ -271,8 +296,21 @@ mod tests {
     use super::*;
 
     fn tool(max: u32) -> (NotifyOwnerTool, Arc<Database>) {
+        let (tool, db, _vault) = tool_in_vault(max);
+        (tool, db)
+    }
+
+    fn tool_in_vault(max: u32) -> (NotifyOwnerTool, Arc<Database>, tempfile::TempDir) {
+        let vault = tempfile::tempdir().unwrap();
         let db = Arc::new(Database::open_memory().unwrap());
-        (NotifyOwnerTool::new(db.clone(), max, true), db)
+        let tool = NotifyOwnerTool::new(db.clone(), vault.path().to_path_buf(), max, true);
+        (tool, db, vault)
+    }
+
+    fn write(vault: &tempfile::TempDir, rel: &str, bytes: &[u8]) {
+        let path = vault.path().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
     }
 
     fn inbox(db: &Database) -> Vec<ValueItem> {
@@ -440,5 +478,72 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("limit"), "{err}");
         assert_eq!(inbox(&db).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_export_rides_on_the_item() {
+        let (tool, db, vault) = tool_in_vault(5);
+        write(&vault, "Exports/2026-12/week.xlsx", b"PK");
+        let out = tool
+            .execute(json!({"title": "Weekly sheet is ready", "file": "Exports/2026-12/week.xlsx"}))
+            .await
+            .unwrap();
+        assert_eq!(out["sent"], true);
+        assert_eq!(
+            inbox(&db)[0].artifact_path.as_deref(),
+            Some("Exports/2026-12/week.xlsx")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_outside_the_deliverable_set_is_refused() {
+        let (tool, db, vault) = tool_in_vault(5);
+        write(&vault, "Exports/2026-12/ok.pdf", b"%PDF");
+        write(&vault, "_system/IDENTITY.xlsx", b"PK");
+        write(&vault, "Notebooks/plan.md", b"# plan");
+        write(&vault, "Notebooks/run.sh", b"echo");
+        for file in [
+            "_system/IDENTITY.xlsx",
+            "Notebooks/plan.md",
+            "Notebooks/run.sh",
+            "../outside.pdf",
+            "/etc/passwd",
+            "Exports/2026-12/missing.pdf",
+            "Exports",
+        ] {
+            assert!(
+                tool.execute(json!({"title": "t", "file": file}))
+                    .await
+                    .is_err(),
+                "{file}"
+            );
+        }
+        assert!(inbox(&db).is_empty(), "a refused file leaves no item");
+        assert!(
+            tool.execute(json!({"title": "t", "file": "./Exports/2026-12/ok.pdf"}))
+                .await
+                .is_ok()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_cannot_be_smuggled_in_through_a_symlink() {
+        let (tool, _db, vault) = tool_in_vault(5);
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.pdf"), b"%PDF").unwrap();
+        std::fs::create_dir_all(vault.path().join("Exports")).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                outside.path().join("secret.pdf"),
+                vault.path().join("Exports/link.pdf"),
+            )
+            .unwrap();
+            assert!(
+                tool.execute(json!({"title": "t", "file": "Exports/link.pdf"}))
+                    .await
+                    .is_err()
+            );
+        }
     }
 }

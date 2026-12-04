@@ -28,6 +28,7 @@ import example.hq.spike.data.markAllRead
 import example.hq.spike.data.markRead
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.sendSessionKeys
+import example.hq.spike.data.download
 import example.hq.spike.data.helperScreen
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.SandboxGrantProfile
@@ -138,6 +139,8 @@ class InboxActions(
     val onClearDone: () -> Unit = {},
     /** Puts back every request HQ stopped waiting on. */
     val onRestoreAll: () -> Unit = {},
+    /** Fetches the file an item hands over and opens it in whichever app handles that kind of file. */
+    val onOpenFile: (InboxCard) -> Unit = {},
 )
 
 class InboxViewModel(app: Application) : AndroidViewModel(app) {
@@ -156,7 +159,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onBannerNotNow = { NotifAccess.snooze(getApplication()); refreshBanner() },
         onKeepGoing = ::keepGoing, onAllowedDone = { _state.update { it.copy(allowed = null) } },
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
-        onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack,
+        onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
         onReadAll = ::readAll, onRead = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
@@ -282,6 +285,31 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             }
             refresh()
             actions.onBroughtBack(ChatLink.threadOf(card.link))
+        }
+    }
+
+    /** Fetches the item's file to the app's cache with the owner's own sign-in and hands it to the app that opens that kind of file. */
+    private fun openFile(card: InboxCard) {
+        val path = card.file ?: return
+        val name = card.fileName ?: return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val failed = { _state.update { it.copy(line = InboxLine(app.getString(R.string.chat_file_link_missing))) } }
+            try {
+                val dest = java.io.File(app.cacheDir, "chat-files/${name.replace('/', '_')}")
+                client.download(path, dest)
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
+                val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+                app.startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                actions.onRead(card)
+            } catch (e: HqUnavailable) {
+                failed()
+            } catch (e: android.content.ActivityNotFoundException) {
+                failed()
+            }
         }
     }
 

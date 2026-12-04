@@ -199,6 +199,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val openLabel: String? = null,
         /** Whether the owner has seen it. Null from an HQ that does not say, which counts every update as unread. */
         val read: Boolean? = null,
+        /** A vault file HQ hands over with this item (`metadata.artifact_path`), such as an export under Exports/. Fetched in the app, never named in a push. */
+        val file: String? = null,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */
