@@ -18,6 +18,15 @@ class SessionsReducerTest {
         assertEquals(0, SessionsUi().count)
     }
 
+    @Test fun agentsThatEndedAreHistoryAndNeitherCountedNorListed() {
+        val ended = (1..20).map { session("old$it", running = false, status = "done") }
+        val ui = SessionsUi(sessions = ended + session("now", drive = true))
+        assertEquals(1, ui.count)
+        assertEquals(listOf("now"), ui.live.map { it.id })
+        assertEquals(0, SessionsUi(sessions = ended).count)
+        assertEquals(0, SessionsUi(sessions = ended).waiting)
+    }
+
     @Test fun onlyRunningAgentsWithDriveOnCountAsDriven() {
         val ui = SessionsUi(sessions = listOf(session("a", drive = true), session("b", drive = true, running = false), session("c")))
         assertEquals(listOf("a"), ui.driving.map { it.id })

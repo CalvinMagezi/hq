@@ -228,16 +228,84 @@ pub fn set_model(conn: &Connection, id: &str, model: &str) -> Result<()> {
 /// Point an existing session at a freshly launched agent (resume) and mark it
 /// running again. The new agent counts its state changes from scratch, so the
 /// alert claim is reset; otherwise its first `done` could lose to the old seq.
+///
+/// A relaunch is a new instruction to the agent (a restart for a sandbox grant, a resume with a
+/// prompt), so the one-wake-per-nudge rule is re-armed: its next finished turn answers that
+/// restart and must reach the chat, not be dropped as an unprompted one. A session that was
+/// driven when it ended comes back driven (see [`restore_drive_lost_to_exit`]).
 pub fn relaunch(conn: &Connection, id: &str, p: &Placement) -> Result<()> {
     conn.execute(
         "UPDATE harness_sessions
          SET host = ?1, agent_name = ?2, workspace_id = ?3, pane_id = ?4,
-             status = 'running', blocked_notified_seq = NULL, updated_at = datetime('now')
+             status = 'running', blocked_notified_seq = NULL, last_wake_nudges = NULL,
+             updated_at = datetime('now')
          WHERE id = ?5",
         params![p.host, p.agent_name, p.workspace_id, p.pane_id, id],
     )?;
+    restore_drive_lost_to_exit(conn, id)?;
     changed(id);
     Ok(())
+}
+
+/// Turns Drive back on for a running session that lost it only because it ended while HQ drove
+/// it. `set_status` records [`SESSION_ENDED`] when it switches a driven session off, and nothing
+/// else writes that reason: a switch the owner or a guard turned off carries no such reason, so
+/// it stays off. Without this a stopped and resumed helper (a sandbox grant restart, a host
+/// restart, a hand resume) kept working with nobody listening, and its finished turn became a
+/// passive note instead of a turn of HQ's own. A goal that no longer passes the gate keeps it
+/// off, with the gap as the reason, so the check does not repeat every sweep. True when Drive
+/// came back on.
+pub fn restore_drive_lost_to_exit(conn: &Connection, id: &str) -> Result<bool> {
+    let Some(row) = get(conn, id)? else {
+        return Ok(false);
+    };
+    if row.status != STATUS_RUNNING
+        || row.drive
+        || row.owner_thread.is_none()
+        || row.drive_off_reason.as_deref() != Some(SESSION_ENDED)
+    {
+        return Ok(false);
+    }
+    let gaps = goal_gaps(&row);
+    if !gaps.is_empty() {
+        conn.execute(
+            "UPDATE harness_sessions SET drive_off_reason = ?2 WHERE id = ?1",
+            params![id, gaps.join("; ")],
+        )?;
+        changed(id);
+        return Ok(false);
+    }
+    set_drive(conn, id, true)?;
+    record_event(
+        conn,
+        id,
+        EVENT_DRIVE_ON,
+        ACTOR_HQ,
+        Some("the session is running again, so HQ drives it again"),
+    )?;
+    Ok(true)
+}
+
+/// Heals running sessions that came back without their Drive (a row relaunched before
+/// [`relaunch`] restored it, or any other route that marked one running). One pass per
+/// supervisor sweep. Returns the sessions whose Drive came back.
+pub fn restore_lost_drives(conn: &Connection) -> Result<Vec<String>> {
+    let ids: Vec<String> = {
+        let mut stmt = conn.prepare(
+            "SELECT id FROM harness_sessions
+             WHERE status = 'running' AND drive = 0 AND owner_thread IS NOT NULL
+               AND drive_off_reason = ?1",
+        )?;
+        stmt.query_map(params![SESSION_ENDED], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?
+    };
+    let mut back = Vec::new();
+    for id in ids {
+        if restore_drive_lost_to_exit(conn, &id)? {
+            back.push(id);
+        }
+    }
+    Ok(back)
 }
 
 pub fn get(conn: &Connection, id: &str) -> Result<Option<HarnessSessionRow>> {

@@ -603,6 +603,15 @@ async fn supervise(
     sweep: Sweep,
 ) -> Result<()> {
     let db_arc = Arc::new(db.clone());
+    // A helper that was driven, ended and came back running must not be left unlistened to.
+    match db.with_conn(registry::restore_lost_drives) {
+        Ok(back) => {
+            for id in back {
+                tracing::info!(session = %id, "session-supervisor: a resumed session is driven again");
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "session-supervisor: could not restore Drive"),
+    }
     let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 100))?;
     let (rows, resolver, host_budget) = (running.clone(), resolve.clone(), sweep.host_budget);
     let tracked: HashSet<String> = running

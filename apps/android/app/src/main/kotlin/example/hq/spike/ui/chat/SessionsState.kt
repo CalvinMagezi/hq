@@ -9,8 +9,13 @@ data class SessionsUi(
     /** Sessions with a Drive or stop request in flight; their rows ignore taps and a refresh keeps their local state. */
     val busy: Set<String> = emptySet(),
 ) {
-    val count: Int get() = sessions.size
-    val waiting: Int get() = sessions.count { it.needsAnswer }
+    /**
+     * The agents that run now. The chat keeps every session it ever watched, so the header number, the sheet and the Helpers pane
+     * count and list only these: an agent that ended is history, not something HQ is looking after.
+     */
+    val live: List<WatchedSession> get() = sessions.filter { it.running }
+    val count: Int get() = live.size
+    val waiting: Int get() = live.count { it.needsAnswer }
 
     /** Agents HQ answers for right now: running with Drive on. */
     val driving: List<WatchedSession> get() = sessions.filter { it.running && it.drive }

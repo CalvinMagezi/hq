@@ -65,7 +65,7 @@ export function SessionsPanel({ sessions, busy, onDrive, onUnwatch, onArchive, t
       {sessions.length > 0 && (
         <>
           <p className="a-grp">
-            {t('chat_watching')} <em className="a-count">{sessions.length}</em>
+            {t('chat_watching')} <em className="a-count">{sessions.filter((s) => s.status === 'running').length}</em>
           </p>
           <ul className="hq-chat-side" style={{ padding: 0 }} aria-label={t('helpers_watched_aria')}>
             {sessions.map((s) => (
