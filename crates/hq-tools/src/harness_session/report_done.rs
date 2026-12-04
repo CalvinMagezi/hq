@@ -1,0 +1,296 @@
+//! `report_done`: how a helper says it finished, and where its output is. A helper that only
+//! stops typing leaves HQ to work out from a screen that it is done and whether its result went
+//! anywhere; this is the one clear signal, with the paths it produced. The harness does the rest:
+//! HQ is told the helper is done and idle, asked to decide, and the helper is closed if nobody
+//! does (`hq_db::harness_sessions_registry::settle`).
+//!
+//! A save that failed is not a finish. When the helper lists what it could not save, the call is
+//! recorded as a block instead, so a result that never reached the vault or the task shows up as
+//! "cannot go on" and not as a quiet success.
+
+use super::mission::{self, Event};
+use super::report_blocked::{block_note, record_block};
+use crate::registry::HqTool;
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use hq_db::Database;
+use hq_db::harness_sessions_registry::settle::{
+    DoneReport, MAX_ARTIFACT_CHARS, MAX_ARTIFACTS, MAX_SUMMARY_CHARS, one_line, store_done_report,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+
+fn strings(args: &Value, key: &str) -> Vec<String> {
+    args.get(key)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(|s| one_line(s, MAX_ARTIFACT_CHARS))
+                .filter(|s| !s.is_empty())
+                .take(MAX_ARTIFACTS)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What the helper said, bounded. `not_saved` is kept apart: any entry turns the call into a block.
+pub(super) struct Told {
+    pub report: DoneReport,
+    pub not_saved: Vec<String>,
+}
+
+pub(super) fn told(args: &Value) -> Result<Told> {
+    let summary = one_line(
+        args.get("summary").and_then(Value::as_str).unwrap_or(""),
+        MAX_SUMMARY_CHARS,
+    );
+    if summary.is_empty() {
+        bail!("summary is required: say in a sentence or two what you did");
+    }
+    Ok(Told {
+        report: DoneReport {
+            summary,
+            artifacts: strings(args, "artifacts"),
+        },
+        not_saved: strings(args, "not_saved"),
+    })
+}
+
+/// The note a done report leaves on the task: the helper's words, quoted, with the paths.
+pub(super) fn done_note(report: &DoneReport) -> String {
+    let outputs = if report.artifacts.is_empty() {
+        "It named no output files.".to_string()
+    } else {
+        format!(
+            "Its output, as it named it: {}.",
+            report
+                .artifacts
+                .iter()
+                .map(|a| format!("`{a}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    format!("The helper's own words: \"{}\"\n{outputs}", report.summary)
+}
+
+pub struct ReportDoneTool {
+    pub(super) db: Arc<Database>,
+}
+
+#[async_trait]
+impl HqTool for ReportDoneTool {
+    fn name(&self) -> &str {
+        "report_done"
+    }
+
+    fn description(&self) -> &str {
+        "Say you are done. Call it once, as your last step, after your result is saved: a short summary of what you did and `artifacts`, the vault paths or files you produced (or the task comment you left it in). HQ then reads it and closes you, so do not wait for further instructions. If something you meant to save could not be saved (a refused note, a failed task comment), list it in `not_saved` and HQ treats you as blocked, not done."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string",
+                    "description": "One or two sentences: what you did and what you found."
+                },
+                "artifacts": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Where your output is: vault note paths, files, branches or pull request links. Only ones that exist."
+                },
+                "not_saved": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "What you could not save, and why. Leave empty when everything is saved."
+                }
+            },
+            "required": ["summary"]
+        })
+    }
+
+    fn category(&self) -> &str {
+        "harness"
+    }
+
+    async fn execute(&self, args: Value) -> Result<Value> {
+        let Some(session) = super::caller_session(&args).map(str::to_string) else {
+            bail!("only a session HQ launched can report that it is done");
+        };
+        let told = told(&args)?;
+        let db = self.db.clone();
+        tokio::task::spawn_blocking(move || -> Result<Value> {
+            if !told.not_saved.is_empty() {
+                let reason = format!(
+                    "I finished but could not save: {}",
+                    told.not_saved.join("; ")
+                );
+                let note = block_note("files", &reason)?;
+                let link = record_block(&db, &session, &note)?;
+                return Ok(json!({
+                    "recorded": "blocked",
+                    "task": link.as_ref().map(|l| l.display_id.clone()),
+                    "next": "Because part of your result was not saved, HQ has been told you are blocked, not done. Put the full text in a task comment if you can, then end your turn; HQ resumes you when the way to save it is open.",
+                }));
+            }
+            let row = super::control::get_row(&db, &session)?;
+            let note = done_note(&told.report);
+            let link = db.with_conn(|c| {
+                let link = mission::record_with_note(c, &row, Event::ReportedDone, Some(&note))?;
+                store_done_report(c, &row.id, &told.report)?;
+                Ok(link)
+            })?;
+            Ok(json!({
+                "recorded": "done",
+                "task": link.as_ref().map(|l| l.display_id.clone()),
+                "next": "HQ has your report and will close this session once it has read it. End your turn now with a one-line summary; do not start new work.",
+            }))
+        })
+        .await?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_needs_a_summary_and_is_bounded() {
+        assert!(told(&json!({})).is_err());
+        let long = "x".repeat(MAX_SUMMARY_CHARS * 2);
+        let many: Vec<&str> = vec!["a\nb"; 30];
+        let t = told(&json!({ "summary": long, "artifacts": many })).unwrap();
+        assert!(t.report.summary.chars().count() <= MAX_SUMMARY_CHARS + 3);
+        assert_eq!(t.report.artifacts.len(), MAX_ARTIFACTS);
+        assert_eq!(t.report.artifacts[0], "a b");
+        assert!(t.not_saved.is_empty());
+    }
+
+    #[test]
+    fn anything_listed_as_not_saved_is_kept_apart() {
+        let t = told(&json!({ "summary": "done", "not_saved": ["note: 403 from the gateway"] }))
+            .unwrap();
+        assert_eq!(t.not_saved, vec!["note: 403 from the gateway".to_string()]);
+    }
+
+    #[test]
+    fn the_task_note_quotes_the_helper_and_names_its_output() {
+        let note = done_note(&DoneReport {
+            summary: "Wrote the critique".into(),
+            artifacts: vec!["Notebooks/Projects/X/Critique.md".into()],
+        });
+        assert!(note.contains("The helper's own words: \"Wrote the critique\""));
+        assert!(note.contains("`Notebooks/Projects/X/Critique.md`"));
+        assert!(
+            done_note(&DoneReport {
+                summary: "ok".into(),
+                artifacts: vec![]
+            })
+            .contains("named no output")
+        );
+    }
+
+    fn db_with_task_and_session() -> (Arc<Database>, String) {
+        use hq_db::harness_sessions_registry::{self as registry, NewSession, Placement};
+        let db = Arc::new(Database::open_memory().unwrap());
+        let task = db
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'FR')",
+                    [],
+                )?;
+                let t = hq_db::tasks::create_task(
+                    c,
+                    "tk-1",
+                    "in-1",
+                    &hq_db::tasks::NewTask {
+                        title: "critique",
+                        created_by: "test",
+                        ..Default::default()
+                    },
+                )?;
+                registry::insert(
+                    c,
+                    &NewSession {
+                        id: "hs-rd",
+                        harness: "agy",
+                        label: "",
+                        cwd: "/repo",
+                        mission_id: Some(&t.id),
+                        placement: Placement {
+                            host: "local",
+                            agent_name: "hs-rd",
+                            workspace_id: "w1",
+                            pane_id: "w1:p1",
+                        },
+                        purpose: None,
+                    },
+                )?;
+                Ok(t.id)
+            })
+            .unwrap();
+        db.with_conn(|c| mission::record(c, &registry::get(c, "hs-rd")?.unwrap(), Event::Launched))
+            .unwrap();
+        (db, task)
+    }
+
+    async fn call(db: &Arc<Database>, args: Value) -> Value {
+        let mut args = args;
+        args[super::super::origin::CALLER_SESSION_ARG] = json!("hs-rd");
+        ReportDoneTool { db: db.clone() }
+            .execute(args)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_done_report_moves_the_task_to_review_and_keeps_the_helpers_words() {
+        use hq_db::harness_sessions_registry::settle;
+        let (db, task) = db_with_task_and_session();
+        let out = call(
+            &db,
+            json!({ "summary": "Wrote the critique", "artifacts": ["Notebooks/X/Critique.md"] }),
+        )
+        .await;
+        assert_eq!(out["recorded"], "done", "{out}");
+        let t = db
+            .with_conn(|c| Ok(hq_db::tasks::get_task(c, &task)?.unwrap()))
+            .unwrap();
+        assert_eq!(t.status, "ready_for_review");
+        let report = db
+            .with_conn(|c| settle::done_report(c, "hs-rd"))
+            .unwrap()
+            .expect("the report is kept");
+        assert_eq!(
+            report.artifacts,
+            vec!["Notebooks/X/Critique.md".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_is_a_block_not_a_finish() {
+        use hq_db::harness_sessions_registry::settle;
+        let (db, task) = db_with_task_and_session();
+        let out = call(
+            &db,
+            json!({ "summary": "Critique written", "not_saved": ["vault note: 403 Forbidden from the gateway"] }),
+        )
+        .await;
+        assert_eq!(out["recorded"], "blocked", "{out}");
+        let t = db
+            .with_conn(|c| Ok(hq_db::tasks::get_task(c, &task)?.unwrap()))
+            .unwrap();
+        assert_eq!(t.status, "blocked");
+        assert!(t.blocked_reason.unwrap().contains("403 Forbidden"));
+        assert!(
+            db.with_conn(|c| settle::done_report(c, "hs-rd"))
+                .unwrap()
+                .is_none(),
+            "nothing is recorded as a finished result"
+        );
+    }
+}

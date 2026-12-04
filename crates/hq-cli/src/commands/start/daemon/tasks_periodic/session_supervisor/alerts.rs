@@ -190,6 +190,14 @@ pub(super) fn alert_finished(
         return;
     }
     if hand_to_chat(db, row, WAKE_FINISHED) {
+        // A helper HQ drives that is done and idle is asked about, pinged and closed
+        // (`registry::settle`); one that is blocked on the owner is not done and is left alone.
+        if link
+            .as_ref()
+            .is_none_or(|l| l.status != hq_db::tasks::STATUS_BLOCKED)
+        {
+            let _ = db.with_conn(|c| registry::settle::begin(c, &row.id));
+        }
         return;
     }
     if fleet.digest_on() {

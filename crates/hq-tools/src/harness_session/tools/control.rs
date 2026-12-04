@@ -152,6 +152,46 @@ impl HqTool for HarnessSessionStopTool {
     }
 }
 
+/// HQ's decision on a finished helper that it is not closing: leave it open.
+pub struct HarnessSessionKeepTool {
+    pub(super) db: Arc<Database>,
+}
+
+#[async_trait]
+impl HqTool for HarnessSessionKeepTool {
+    fn name(&self) -> &str {
+        "harness_session_keep"
+    }
+    fn description(&self) -> &str {
+        "Keep a helper open. HQ pings you a few times about a helper that is done and idle, then closes it after a grace period; this stops both until the helper works again or is stopped. Use it only when you are waiting on the owner for the helper's next step or expect to send it more work; otherwise close it with harness_session_stop (its output and resume token are kept)."
+    }
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": { "session_id": { "type": "string" } },
+            "required": ["session_id"]
+        })
+    }
+    fn category(&self) -> &str {
+        "harness"
+    }
+    async fn execute(&self, args: Value) -> Result<Value> {
+        let db = self.db.clone();
+        let id = arg_str(&args, "session_id");
+        crate::harness_session::spawned_may_target(&args, &id)?;
+        crate::harness_session::connector_may_drive(&db, &args, &id)?;
+        tokio::task::spawn_blocking(move || {
+            let kept = db.with_conn(|c| registry::settle::keep(c, &id))?;
+            Ok(if kept {
+                json!({ "session_id": id, "kept_open": true, "note": "It stays open and is not closed automatically. Stop it with harness_session_stop when it is no longer needed." })
+            } else {
+                json!({ "session_id": id, "kept_open": false, "note": "That session is not running, so there is nothing to keep open." })
+            })
+        })
+        .await?
+    }
+}
+
 pub struct HarnessSessionResumeTool {
     pub(super) db: Arc<Database>,
     pub(super) chat: Option<WatchingChat>,

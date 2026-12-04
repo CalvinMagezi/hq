@@ -124,6 +124,9 @@ internal fun SessionRow(s: WatchedSession, busy: Boolean, actions: ChatActions) 
 private fun statusWords(s: WatchedSession): Int = when {
     !s.running -> R.string.sessions_status_unknown
     s.needsAnswer -> R.string.sessions_status_blocked
+    s.settle == "kept" -> R.string.helpers_settle_kept
+    s.settle == "closing" -> R.string.helpers_settle_closing_soon
+    s.settle == "done" -> R.string.helpers_settle_done
     s.agentStatus == "working" -> R.string.sessions_status_working
     s.agentStatus == "done" -> R.string.sessions_status_done
     s.agentStatus == "idle" -> R.string.sessions_status_idle

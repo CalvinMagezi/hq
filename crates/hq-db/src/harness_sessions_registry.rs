@@ -109,6 +109,7 @@ pub const MAX_OBSERVED: usize = 10;
 const COLS: &str = "id, harness, label, host, agent_name, workspace_id, pane_id, cwd, status, resume_token, mission_id, created_at, updated_at, owner_thread, drive, pm_wake, last_driven_at, last_agent_status, last_seen_at, goal, done_criteria, nudges_sent, last_wake_nudges, no_progress_streak, progress_mark, drive_off_reason, keys_sent, origin, dismissals, last_dismiss_tail, parent_session_id, spawn_depth, purpose, model";
 
 mod resume;
+pub mod settle;
 mod slots;
 pub use resume::{restore_drive_lost_to_exit, restore_lost_drives};
 pub use slots::*;
@@ -244,6 +245,7 @@ pub fn relaunch(conn: &Connection, id: &str, p: &Placement) -> Result<()> {
          WHERE id = ?5",
         params![p.host, p.agent_name, p.workspace_id, p.pane_id, id],
     )?;
+    settle::clear(conn, id)?;
     restore_drive_lost_to_exit(conn, id)?;
     changed(id);
     Ok(())
@@ -799,6 +801,11 @@ pub fn stop_drive(conn: &Connection, id: &str, actor: &str, reason: &str) -> Res
     )?;
     if n == 1 {
         record_event(conn, id, EVENT_DRIVE_OFF, actor, Some(reason))?;
+        // A switch the owner turned off is a decision to take over: HQ no longer settles it. A
+        // guard's or the gate's stop leaves the clock, so the helper is still closed once done.
+        if actor == ACTOR_USER {
+            settle::clear(conn, id)?;
+        }
         changed(id);
         cascade_team(conn, id, false, 0)?;
     }
@@ -845,6 +852,8 @@ pub fn refund_nudge(conn: &Connection, id: &str, keys: bool) -> Result<()> {
 /// Record a send that went through. The driver's was already counted by `reserve_nudge`;
 /// any other send re-arms the one-wake-per-nudge rule, so a user steering the session is never ignored.
 pub fn note_send(conn: &Connection, id: &str, by_driver: bool, keys: bool) -> Result<()> {
+    // Anything sent is new work for the helper, so a finished helper stops being settled.
+    settle::clear(conn, id)?;
     if by_driver {
         record_event(
             conn,
@@ -1062,6 +1071,10 @@ pub fn set_seen(conn: &Connection, id: &str, agent_status: &str) -> Result<()> {
         "UPDATE harness_sessions SET last_seen_at = datetime('now') WHERE id = ?1",
         params![id],
     )?;
+    if matches!(agent_status, "working" | "blocked") {
+        // Working again (or waiting at a prompt): whatever was waiting on HQ's decision is moot.
+        settle::clear(conn, id)?;
+    }
     if moved == 1 {
         changed(id);
     }
@@ -1115,6 +1128,7 @@ pub fn set_status(conn: &Connection, id: &str, status: &str) -> Result<()> {
     )?;
     if status != STATUS_RUNNING {
         stop_drive(conn, id, ACTOR_GUARD, SESSION_ENDED)?;
+        settle::end(conn, id)?;
     }
     changed(id);
     Ok(())
@@ -1137,6 +1151,7 @@ pub fn set_status_exited_if_running(conn: &Connection, id: &str) -> Result<bool>
     )?;
     if changed == 1 {
         stop_drive(conn, id, ACTOR_GUARD, SESSION_ENDED)?;
+        settle::end(conn, id)?;
         self::changed(id);
     }
     Ok(changed == 1)

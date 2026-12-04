@@ -60,6 +60,9 @@ pub enum Event {
     ReportedBlocked,
     /// The supervisor dismissed a known harmless prompt; commented once per session.
     PromptDismissed,
+    /// The helper itself said (`report_done`) that it finished, with what it did and where its
+    /// output is. Moves the task like a finished turn, and the note carries the report.
+    ReportedDone,
 }
 
 /// The linked task after an event was recorded on it.
@@ -189,9 +192,11 @@ fn record_in(
     };
     // A turn that ends after the session was stopped says nothing about the work: a stop that
     // arrives first must not be followed by a move to review.
-    let stopped_since = matches!(event, Event::Finished | Event::RunEnded)
-        && registry::get(conn, &session.id)?
-            .is_some_and(|now| now.status == registry::STATUS_STOPPED);
+    let stopped_since = matches!(
+        event,
+        Event::Finished | Event::RunEnded | Event::ReportedDone
+    ) && registry::get(conn, &session.id)?
+        .is_some_and(|now| now.status == registry::STATUS_STOPPED);
     let moved = match (
         does_work,
         target(event, siblings_running, session_running, task.long_horizon)
@@ -276,6 +281,7 @@ fn target(
         && matches!(
             event,
             Event::Finished
+                | Event::ReportedDone
                 | Event::RunEnded
                 | Event::RunFailed
                 | Event::Exited
@@ -290,7 +296,7 @@ fn target(
         }
         Event::Linked if session_running => Some((RESTARTABLE, t::STATUS_IN_PROGRESS)),
         Event::Linked => None,
-        Event::Finished | Event::RunEnded => {
+        Event::Finished | Event::RunEnded | Event::ReportedDone => {
             Some((&[t::STATUS_IN_PROGRESS], t::STATUS_READY_FOR_REVIEW))
         }
         Event::Exited | Event::RunFailed if !siblings_running => {
@@ -351,9 +357,11 @@ fn open_lease(
 /// time on the task counts work and not the wait for the next instruction.
 fn close_lease(conn: &Connection, session: &HarnessSessionRow, event: Event) -> Result<()> {
     let reason = match event {
-        Event::Finished | Event::RunEnded | Event::ErrorScreen | Event::ReportedBlocked => {
-            t::END_RELEASED
-        }
+        Event::Finished
+        | Event::RunEnded
+        | Event::ReportedDone
+        | Event::ErrorScreen
+        | Event::ReportedBlocked => t::END_RELEASED,
         Event::Exited | Event::RunFailed | Event::Stopped | Event::BlockedAtLaunch => {
             t::END_SESSION_ENDED
         }
@@ -505,6 +513,10 @@ fn comment(session: &HarnessSessionRow, event: Event, moved: Option<&Task>) -> O
             "{who} reported it cannot go on, so the task is blocked and waiting on the owner. What it needs is in the blocked reason; the session is still running and picks up when its access or answer arrives."
         ),
         Event::ReportedBlocked => format!("{who} reported it cannot go on."),
+        Event::ReportedDone if moved.is_some() => format!(
+            "{who} reported it is done, so the task is ready for review. What it says it did and where its output is are below, in its own words; the agent saying it is done is not verification, check the work before marking the task complete."
+        ),
+        Event::ReportedDone => format!("{who} reported it is done."),
         Event::Stopped => format!("{who} was stopped."),
         Event::PromptDismissed => format!(
             "{who} showed a known harmless prompt (the feedback survey) and HQ dismissed it with a fixed key. This is noted once per session; later dismissals are in the session's event log."

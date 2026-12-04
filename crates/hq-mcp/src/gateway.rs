@@ -170,6 +170,7 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "sandbox_request",
     "sandbox_denials",
     "report_blocked",
+    "report_done",
     // Scoped reads: each resolves the proven session to its task's folders and nothing wider.
     "context_orient",
     "context_search",
@@ -2044,6 +2045,7 @@ mod tests {
             "harness_session_unsubscribe",
             "harness_session_wait",
             "report_blocked",
+            "report_done",
             "sandbox_denials",
             "sandbox_request",
             "task_comment_add",
@@ -2121,6 +2123,7 @@ mod tests {
             "sandbox_denials",
             "sandbox_request",
             "report_blocked",
+            "report_done",
         ] {
             assert!(text.contains(tool), "{tool}");
             assert!(
