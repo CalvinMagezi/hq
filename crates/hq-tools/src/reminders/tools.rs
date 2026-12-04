@@ -3,6 +3,7 @@
 //! gets them (the telegram guest profile denies them, and a Discord guest is refused here), and
 //! none of them can run from an unattended turn, so a firing cannot set reminders of its own.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
@@ -66,11 +67,13 @@ fn platform_thread(db: &Database, platform: &str, external: &str) -> Option<Stri
 /// The four reminder tools. `origin` is `None` for sessions with no chat (MCP clients, the CLI).
 pub fn create_remind_tools(
     db: Arc<Database>,
+    vault_path: PathBuf,
     origin: Option<ReminderOrigin>,
     config: &RemindersConfig,
 ) -> Vec<Box<dyn HqTool>> {
     let shared = Shared {
         db,
+        vault_path,
         origin,
         limits: Limits {
             max_active: i64::from(config.max_active),
@@ -88,6 +91,7 @@ pub fn create_remind_tools(
 #[derive(Clone)]
 struct Shared {
     db: Arc<Database>,
+    vault_path: PathBuf,
     origin: Option<ReminderOrigin>,
     limits: Limits,
 }
@@ -175,6 +179,7 @@ pub fn reminder_json(r: &Reminder, now: i64) -> Value {
         "id": r.id,
         "title": r.title,
         "note": r.note,
+        "file": r.file,
         "status": r.status,
         "due": when_words(r.due_at, now, tz),
         "due_at": DateTime::from_timestamp(r.due_at, 0).map(|t| t.to_rfc3339()),
@@ -249,6 +254,7 @@ impl HqTool for RemindCreate {
                 "nudge": { "type": "boolean", "description": "Keep reminding until the owner marks it done." },
                 "repeat": { "type": "string", "description": "daily, every:N, weekdays, weekly:1,4 or monthly:15." },
                 "note": { "type": "string", "description": "Extra detail shown under the title." },
+                "file": { "type": "string", "description": "Vault path of an export to open from the ping." },
                 "task_id": { "type": "string", "description": "A task this follows. The reminder stops when the task is complete." }
             },
             "required": ["title"]
@@ -295,6 +301,9 @@ impl HqTool for RemindCreate {
             .get(TAINTED_SESSION_ARG)
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let file = str_arg(&args, "file")
+            .map(|f| crate::deliver::checked_vault_file(&self.0.vault_path, f))
+            .transpose()?;
         let origin = self.0.origin.clone().unwrap_or_default();
         let source = if origin.ui {
             "ui"
@@ -308,6 +317,7 @@ impl HqTool for RemindCreate {
             &NewReminder {
                 title,
                 note: str_arg(&args, "note"),
+                file: file.as_deref(),
                 due_at: due,
                 tz: tz.name(),
                 repeat_rule: repeat.as_deref(),
@@ -494,7 +504,12 @@ mod tests {
     fn tools(origin: Option<ReminderOrigin>) -> (Arc<Database>, Vec<Box<dyn HqTool>>) {
         let db = Arc::new(Database::open_memory().unwrap());
         hq_db::owner_prefs::set(&db, hq_db::owner_prefs::OWNER_TIMEZONE, "Africa/Kampala").unwrap();
-        let t = create_remind_tools(db.clone(), origin, &RemindersConfig::default());
+        let t = create_remind_tools(
+            db.clone(),
+            PathBuf::new(),
+            origin,
+            &RemindersConfig::default(),
+        );
         (db, t)
     }
 
@@ -531,6 +546,39 @@ mod tests {
             );
             assert!(x.parameters().is_object());
         }
+    }
+
+    #[tokio::test]
+    async fn a_reminder_can_carry_an_export_but_not_a_path_outside_the_shareable_vault() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vault.path().join("Exports")).unwrap();
+        std::fs::write(vault.path().join("Exports/report.xlsx"), b"x").unwrap();
+        std::fs::create_dir_all(vault.path().join("_data")).unwrap();
+        std::fs::write(vault.path().join("_data/secret.xlsx"), b"x").unwrap();
+        let db = Arc::new(Database::open_memory().unwrap());
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::OWNER_TIMEZONE, "Africa/Kampala").unwrap();
+        let t = create_remind_tools(
+            db.clone(),
+            vault.path().to_path_buf(),
+            None,
+            &RemindersConfig::default(),
+        );
+        let make = |file: &str| {
+            tool(&t, "remind_create").execute(json!({
+                "title": "Send the report",
+                "in_minutes": 5,
+                "tz": "Africa/Kampala",
+                "file": file,
+            }))
+        };
+        let out = make("Exports/report.xlsx").await.unwrap();
+        assert_eq!(out["file"], "Exports/report.xlsx");
+        let stored = reminders::get(&db, out["id"].as_str().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.file.as_deref(), Some("Exports/report.xlsx"));
+        assert!(make("_data/secret.xlsx").await.is_err());
+        assert!(make("Exports/missing.xlsx").await.is_err());
     }
 
     #[tokio::test]
@@ -587,7 +635,7 @@ mod tests {
         );
         // No saved zone and none passed: asks rather than guessing.
         let bare = Arc::new(Database::open_memory().unwrap());
-        let t2 = create_remind_tools(bare, None, &RemindersConfig::default());
+        let t2 = create_remind_tools(bare, PathBuf::new(), None, &RemindersConfig::default());
         let err = tool(&t2, "remind_create")
             .execute(json!({"title": "x", "in_minutes": 5}))
             .await
@@ -734,7 +782,7 @@ mod tests {
             max_per_hour: 2,
             ..RemindersConfig::default()
         };
-        let t = create_remind_tools(db, None, &cfg);
+        let t = create_remind_tools(db, PathBuf::new(), None, &cfg);
         let make = || {
             tool(&t, "remind_create")
                 .execute(json!({"title": "x", "in_minutes": 5, "tz": "Africa/Kampala"}))

@@ -232,6 +232,7 @@ impl SessionBuilder {
                     .map(|id| hq_tools::reminders::tools::ReminderOrigin::from_identity(db, id));
                 tools.extend(hq_tools::reminders::tools::create_remind_tools(
                     db.clone(),
+                    vault_path.to_path_buf(),
                     origin,
                     &self.config.reminders,
                 ));

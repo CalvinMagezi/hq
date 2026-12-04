@@ -115,6 +115,13 @@ from outside cannot send you anywhere. At most 30 can be set in an hour and 200 
 
 A task can be named (`task_id`): the reminder then stops when the task is complete or archived.
 
+A reminder can carry a file (`file`: the vault path of an export, such as `Exports/2026-12/report.xlsx`).
+When it rings, the inbox item has a button that gets the file, on the web and on the phone. The push
+still shows the reminder's own title and never the file's name; tapping it opens the inbox item, where
+you are signed in, because a browser opening the file's address directly would be refused. Only a
+shareable vault file is accepted (not an `_` or `.` folder, a known type, up to 50 MB), and a reminder
+set after HQ read outside content drops the file along with the link.
+
 For a time, use a reminder, not `/watch`. A watch asks the model a question on every check and only
 works from Telegram and Discord; a reminder costs nothing and works everywhere.
 

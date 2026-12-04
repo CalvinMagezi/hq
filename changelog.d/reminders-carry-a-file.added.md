@@ -1,0 +1,1 @@
+**A reminder can carry a file.** `remind_create` takes an optional `file`, the vault path of an export. When the reminder rings, its inbox item gets the same button as other file items, so "remind me at 4 to send the payroll sheet" brings the sheet with it. The push shows only the reminder's title, never the file name. A reminder set after HQ read outside content drops the file.
