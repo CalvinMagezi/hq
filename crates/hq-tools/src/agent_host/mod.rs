@@ -326,6 +326,15 @@ pub struct PublishOutcome {
     pub existing: bool,
 }
 
+/// A pull request whose check status the host reads with its own `gh` login.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PrChecksAsk {
+    pub repo: String,
+    pub number: u64,
+}
+
+pub use hq_core::merge_check::PrChecks;
+
 /// A pull request the host reads, or merges when `approved_sha` is set and still the head.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MergeAsk {

@@ -1,7 +1,7 @@
 use super::{
     AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, GitHead, LaunchRequest, Launched,
-    LogsSince, MergeAsk, MergeOutcome, PendingRead, PromptOutcome, PublishAsk, PublishOutcome,
-    WorktreeBase, WorktreeInfo, WorktreeRemoved, WorktreeStatus,
+    LogsSince, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk, PromptOutcome,
+    PublishAsk, PublishOutcome, WorktreeBase, WorktreeInfo, WorktreeRemoved, WorktreeStatus,
 };
 use hq_core::quota::LaneQuota;
 use serde::Serialize;
@@ -214,6 +214,15 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Err(AgentHostError::Api {
             code: "unsupported".into(),
             message: format!("host '{}' cannot publish branches", self.name()),
+        })
+    }
+
+    /// Reads the check status of a pull request through the host's own login. Only the built-in
+    /// host can.
+    fn pr_checks(&self, _ask: &PrChecksAsk) -> Result<PrChecks, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot read pull request checks", self.name()),
         })
     }
 
@@ -530,6 +539,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn worktree_publish(&self, ask: &PublishAsk) -> Result<PublishOutcome, AgentHostError> {
         (**self).worktree_publish(ask)
+    }
+    fn pr_checks(&self, ask: &PrChecksAsk) -> Result<PrChecks, AgentHostError> {
+        (**self).pr_checks(ask)
     }
     fn pr_merge(&self, ask: &MergeAsk) -> Result<MergeOutcome, AgentHostError> {
         (**self).pr_merge(ask)

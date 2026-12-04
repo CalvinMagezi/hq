@@ -117,6 +117,12 @@ pub fn yes_option(dialog: &PendingDialog) -> Option<u32> {
 
 /// What the agent is told when its command is declined.
 pub fn denial_message(policy: &Policy, rule: &str) -> String {
+    if rule == "git push" {
+        return format!(
+            "HQ declined that: the '{}' command policy this session runs under denies `{rule}`. Commit your changes in your worktree and call `harness_session_publish` instead: HQ pushes the branch and opens the pull request with its own login.",
+            policy.name
+        );
+    }
     format!(
         "HQ declined that: the '{}' command policy this session runs under denies `{rule}`. Find another way, or say what you need and why so the owner can decide.",
         policy.name
@@ -336,5 +342,25 @@ mod tests {
             judge(&builder, &d3, "/W").map(|d| d.as_str()),
             Some("allow")
         );
+    }
+
+    #[test]
+    fn git_push_denial_points_helper_to_harness_session_publish() {
+        let builder = hq_core::command_policy::resolve("builder", &Default::default())
+            .unwrap()
+            .unwrap();
+        let push_msg = denial_message(&builder, "git push");
+        assert!(push_msg.contains("harness_session_publish"), "{push_msg}");
+        assert!(
+            !push_msg.contains("so the owner can decide"),
+            "push denial should direct to publish, not ask the owner: {push_msg}"
+        );
+        let force_msg = denial_message(&builder, "git push --force");
+        assert!(
+            !force_msg.contains("harness_session_publish"),
+            "{force_msg}"
+        );
+        let rm_msg = denial_message(&builder, "rm -r");
+        assert!(rm_msg.contains("so the owner can decide"), "{rm_msg}");
     }
 }

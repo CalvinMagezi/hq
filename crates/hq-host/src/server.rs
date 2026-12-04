@@ -669,6 +669,13 @@ impl Conn {
                     .map_err(|e| body(e.code(), e.message()))?;
                 Ok(json!(report))
             }
+            "pr.checks" => {
+                let p: PrChecksParams = parse(&params)?;
+                let root = self.workspace_root()?;
+                let report = crate::merge::checks(&root, &p.repo, p.number)
+                    .map_err(|e| body(e.code(), e.message()))?;
+                Ok(json!(report))
+            }
             "pr.merge" => {
                 let p: PrMergeParams = parse(&params)?;
                 let root = self.workspace_root()?;
@@ -1060,6 +1067,13 @@ struct WorktreePublishParams {
     check_only: bool,
     max_files: usize,
     max_bytes: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PrChecksParams {
+    repo: String,
+    number: u64,
 }
 
 #[derive(Deserialize)]

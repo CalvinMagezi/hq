@@ -135,6 +135,33 @@ fn copilot_ask_user() {
 }
 
 #[test]
+fn copilot_trust_folder_startup_dialog() {
+    // Copilot CLI 1.0.120 shows "Confirm folder trust" above its "Getting started" card.
+    let d = read("copilot", "blocked--trust-folder");
+    assert_eq!(d.kind, DialogKind::Trust);
+    assert_eq!(d.command.as_deref(), Some("/tmp/work/app"));
+    assert_eq!(
+        d.question.as_deref(),
+        Some("Do you trust the files in this folder?")
+    );
+    assert_eq!(
+        options(&d),
+        [
+            (1, "Yes", true, false, false),
+            (
+                2,
+                "Yes, and remember this folder for future sessions",
+                false,
+                true,
+                false
+            ),
+            (3, "No (Esc)", false, false, false),
+        ]
+    );
+    assert_eq!(d.decline, ["esc"]);
+}
+
+#[test]
 fn antigravity_ask_question() {
     let d = read("antigravity", "blocked--ask-question");
     assert_eq!(d.kind, DialogKind::Question);

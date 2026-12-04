@@ -80,6 +80,7 @@ pub fn create_harness_session_tools(
         Box::new(HarnessSessionStopTool { db: db.clone() }),
         Box::new(HarnessSessionKeepTool { db: db.clone() }),
         Box::new(crate::harness_session::publish::HarnessSessionPublishTool { db: db.clone() }),
+        Box::new(crate::harness_session::pr_checks::HarnessSessionPrChecksTool { db: db.clone() }),
         Box::new(crate::harness_session::sandbox_request::SandboxRequestTool { db: db.clone() }),
         Box::new(crate::harness_session::sandbox_denials::SandboxDenialsTool { db: db.clone() }),
         Box::new(crate::harness_session::report_blocked::ReportBlockedTool { db: db.clone() }),
