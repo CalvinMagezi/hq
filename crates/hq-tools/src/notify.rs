@@ -167,10 +167,9 @@ impl HqTool for NotifyOwnerTool {
         "Send the owner a notification: it lands in the HQ web inbox and is pushed to every \
          phone or browser that turned on push notifications, even with HQ closed. Use it when \
          something finished, failed or needs the owner, not for progress chatter. Optional \
-         link opens a page of the web app (a path like /tasks). file hands over a finished \
-         export (a vault path such as Exports/2026-12/report.xlsx): the owner opens or saves it \
-         from the inbox item, and the push says only that a file is ready. It never goes to a \
-         chat (Telegram or Discord). Rate-limited per hour."
+         link opens a page of the web app (a path like /tasks). file hands over an export \
+         (Exports/2026-12/report.xlsx); the push never names it. It never goes to a chat \
+         (Telegram or Discord). Rate-limited per hour."
     }
 
     fn category(&self) -> &str {
@@ -216,7 +215,7 @@ impl HqTool for NotifyOwnerTool {
                 },
                 "file": {
                     "type": "string",
-                    "description": "A finished file in the vault to hand over, as a path from the vault root, such as Exports/2026-12/report.xlsx (xlsx, docx, pptx, pdf, csv or an image). The owner opens or saves it from the inbox item; the push never names it."
+                    "description": "Vault path of a finished export (xlsx, docx, pptx, pdf, csv, image) to open from the item, such as Exports/2026-12/report.xlsx."
                 },
                 "dedup_key": {
                     "type": "string",
