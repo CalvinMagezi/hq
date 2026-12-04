@@ -2210,9 +2210,6 @@
     <string name="gs_done">Done</string>
     <string name="gs_mark_done">Mark done</string>
     <string name="chat_group_today">Today</string>
-    <string name="chat_group_yesterday">Yesterday</string>
-    <string name="chat_group_week">Previous 7 days</string>
-    <string name="chat_group_older">Older</string>
     <string name="chat_row_working">Working</string>
     <string name="chat_show_chats">Show your chats</string>
     <string name="chat_row_unread">New reply</string>
