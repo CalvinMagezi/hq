@@ -423,13 +423,16 @@ mod private_picture_tests {
     use super::*;
 
     #[test]
-    fn every_private_vault_folder_is_closed_to_pictures() {
-        for folder in hq_vault::rel_path::PRIVATE_FOLDERS {
-            assert!(
-                hq_convert::vault_guard::PRIVATE_FOLDERS.contains(folder),
-                "{folder}"
-            );
-        }
+    fn the_picture_guard_and_the_vault_agree_on_the_private_folders() {
+        let mut vault: Vec<&str> = hq_vault::rel_path::PRIVATE_FOLDERS.to_vec();
+        vault.push(hq_vault::rel_path::TRASH_FOLDER);
+        let mut guard: Vec<&str> = hq_convert::vault_guard::PRIVATE_FOLDERS.to_vec();
+        vault.sort_unstable();
+        guard.sort_unstable();
+        assert_eq!(
+            vault, guard,
+            "a folder one list closes and the other leaves open"
+        );
     }
 
     #[test]

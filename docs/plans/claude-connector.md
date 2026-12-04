@@ -186,7 +186,7 @@ tasks and handoff scopes (`HANDOFF_SCOPE_ARG`, `TASKS_SCOPE_ARG`, `mark_spawned_
    commits, PRs and clones on the HQ host, and the convert and OCR tools (they read
    and write host paths). Some count only by their arguments: a vault export with `output`
    (it writes anywhere the HQ user can), and a vault write, move or delete whose `path`, `from`
-   or `to` is inside `SYSTEM_VAULT_FOLDERS` (`skills/`, `_skills/`, `_commands/` and `agents/`
+   or `to` is inside `hq_vault::rel_path::system_folders()` (`skills/`, `_skills/`, `_commands/` and `agents/`
    become instructions; `_system/`, `_threads/`, `_data/`, `_trash/` and `_mailboxes/` are HQ's
    own state), read with `hq_vault::rel_path::RelPath` so `.//./skills/x` counts as `skills/x`.
    The note tools themselves refuse writes into the instruction folders and the private ones,
