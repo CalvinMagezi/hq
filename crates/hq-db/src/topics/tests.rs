@@ -144,10 +144,19 @@ fn around_a_hidden_message_lands_on_its_card() {
         view.items.iter().any(|i| matches!(i, Item::Card { .. })),
         "the card that hides the message is in the page"
     );
-    let placed = super::view::locate(&conn, &m[4]).unwrap();
+    let placed = super::view::locate(&conn, &m[4]).unwrap().unwrap();
     assert!(placed.fold_id.is_some());
     assert_eq!(placed.topic.unwrap().tag, "a");
-    assert!(super::view::locate(&conn, &m[0]).unwrap().topic.is_none());
+    assert!(placed.item_id.starts_with("card:"), "{}", placed.item_id);
+    assert_eq!(placed.thread_id, thread);
+    let loose = super::view::locate(&conn, &m[0]).unwrap().unwrap();
+    assert!(loose.topic.is_none());
+    assert_eq!(loose.item_id, format!("m:{}", m[0]));
+    assert!(
+        super::view::locate(&conn, "no-such-message")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -558,4 +567,40 @@ fn needs_owner_and_running_follow_the_topics_tasks_and_sessions() {
     assert!(store::running(&conn, &topic).unwrap());
     let wire = store::to_wire(&conn, &topic).unwrap();
     assert!(wire.needs_owner && wire.running);
+}
+
+#[test]
+fn a_card_carries_its_first_time_and_the_event_that_undoes_it_until_something_else_happens() {
+    let conn = migrated();
+    let (thread, m) = main_with_messages(&conn, 8);
+    let done = fold_ids(&conn, &[2, 3, 4], &m, &new("A"));
+    let card = |conn: &Connection| {
+        let view = page(conn, &thread, &Mode::Topics, &Dir::Newest, 100).unwrap();
+        view.items
+            .into_iter()
+            .find_map(|i| match i {
+                Item::Card {
+                    first_at,
+                    undo_event,
+                    ..
+                } => Some((first_at, undo_event)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (first_at, undo) = card(&conn);
+    assert_eq!(first_at, "2026-12-01T10:02:00+00:00");
+    assert_eq!(undo, done.event_id);
+    // The event the card offers is one Undo accepts.
+    let topic = done.topics[0].id.clone();
+    actions::rename(&conn, &topic, "Renamed", owner()).unwrap();
+    assert_eq!(
+        card(&conn).1,
+        None,
+        "a later action on the topic withdraws the offer"
+    );
+    assert!(matches!(
+        actions::undo(&conn, done.event_id.unwrap(), owner()),
+        Err(ActionError::Changed)
+    ));
 }

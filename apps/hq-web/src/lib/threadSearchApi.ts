@@ -1,6 +1,7 @@
 import { hqJson } from './hqAuth'
 import { toThreadMessage, type ApiMessage } from './threadApi'
 import type { ThreadMessage } from '~/store/threadStore'
+import { parseRef, parseTopic, type Topic, type TopicRef } from './topicsApi'
 
 /** Who said it: the filters read "from me" and "from HQ". */
 export type SearchFrom = 'user' | 'assistant'
@@ -25,6 +26,8 @@ interface ApiMessageHit {
   recorded_via?: string
   /** The summary block that now stands for this message in HQ's view, once it has been folded. */
   folded_into?: string
+  /** The topic the message belongs to (Topics R3). Absent on an older server and for a loose message. */
+  topic?: unknown
 }
 
 interface ApiMatterHit {
@@ -45,6 +48,7 @@ export interface MessageHit {
   createdAt: number
   inMain: boolean
   recordedVia: string
+  topic?: TopicRef
 }
 
 export interface MatterHit {
@@ -62,6 +66,8 @@ export interface ThreadSearchResult {
   partial: boolean
   /** Private chats were left out: the app is locked, or no PIN is set. */
   privateHidden: boolean
+  /** Topics that match, beside the matters (Topics R3). Empty on an older server. */
+  topics: Topic[]
 }
 
 export interface MessageWindow {
@@ -83,6 +89,7 @@ export function toMessageHit(h: ApiMessageHit): MessageHit {
     createdAt: new Date(h.created_at).getTime(),
     inMain: h.in_main === true,
     recordedVia: h.recorded_via ?? '',
+    topic: parseRef(h.topic) ?? undefined,
   }
 }
 
@@ -108,16 +115,19 @@ export interface SearchOptions {
   from?: SearchFrom
   has?: SearchHas
   period?: SearchPeriod
+  /** Keep one topic's messages (its id): the `topic=` filter of Topics R3. */
+  topic?: string
 }
 
 export async function searchThreads(query: string, options: SearchOptions = {}): Promise<ThreadSearchResult> {
   const params = new URLSearchParams({ q: query.trim() })
   if (options.from) params.set('from', options.from)
   if (options.has) params.set('has', options.has)
+  if (options.topic) params.set('topic', options.topic)
   const after = periodStart(options.period ?? 'any')
   if (after) params.set('after', after)
-  const res = await hqJson<{ matters: ApiMatterHit[]; messages: ApiMessageHit[]; partial?: boolean; private_hidden?: boolean }>(`/api/threads/search?${params}`)
-  return { matters: res.matters.map(toMatterHit), messages: res.messages.map(toMessageHit), partial: res.partial === true, privateHidden: res.private_hidden === true }
+  const res = await hqJson<{ matters: ApiMatterHit[]; messages: ApiMessageHit[]; partial?: boolean; private_hidden?: boolean; topics?: unknown[] }>(`/api/threads/search?${params}`)
+  return { matters: res.matters.map(toMatterHit), messages: res.messages.map(toMessageHit), partial: res.partial === true, privateHidden: res.private_hidden === true, topics: (res.topics ?? []).flatMap((x) => parseTopic(x) ?? []) }
 }
 
 interface ApiWindow {

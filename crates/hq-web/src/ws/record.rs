@@ -66,6 +66,8 @@ pub(super) struct TurnRecord {
     via: Option<&'static str>,
     /// The turn's message went off the record, so its reply does too.
     off_record: bool,
+    /// The topic the turn's message was filed in, so its reply is filed there too.
+    topic: Option<String>,
 }
 
 /// Wall-clock start of a reply (milliseconds since the epoch), taken when its record is made.
@@ -102,6 +104,8 @@ pub(super) struct ReplyToSave {
     pub via: Option<&'static str>,
     /// Answers an off-the-record message, so it is off the record too.
     pub off_record: bool,
+    /// The topic the question was filed in.
+    pub topic: Option<String>,
     /// The kind of offer the meta carries, to note it as shown once the reply has an id.
     pub offer_kind: Option<&'static str>,
 }
@@ -123,6 +127,11 @@ impl TurnRecord {
     /// Marks the reply off the record, as its question was.
     pub(super) fn set_off_record(&mut self, off_record: bool) {
         self.off_record = off_record;
+    }
+
+    /// Files the reply where its question was filed.
+    pub(super) fn set_topic(&mut self, topic: Option<String>) {
+        self.topic = topic;
     }
 
     pub(super) fn with_driver(driver: Value) -> Self {
@@ -317,6 +326,7 @@ impl TurnRecord {
             meta,
             via: self.via,
             off_record: self.off_record,
+            topic: self.topic.clone(),
             offer_kind,
         })
     }

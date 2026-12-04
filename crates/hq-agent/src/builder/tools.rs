@@ -222,6 +222,7 @@ impl SessionBuilder {
             if let Some(ref db) = shared_db {
                 tools.extend(hq_tools::notify::create_notify_tools(
                     db.clone(),
+                    vault_path.to_path_buf(),
                     Some(&self.config),
                 ));
                 // Reminders ring the owner's phone, so only the owner's own sessions set them.

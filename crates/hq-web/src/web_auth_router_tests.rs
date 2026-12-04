@@ -437,6 +437,32 @@ async fn session_posts_need_the_client_header() {
 
 /// URL tokens are refused; the socket opens with a one-time ticket that was
 /// minted over the Authorization header.
+/// Why a push for a file opens the inbox item and never the file's address: a notification tap is
+/// a plain navigation, which carries no `Authorization` header, and a token in the URL is refused.
+/// Only the signed-in app, which sends the header, can fetch an export.
+#[tokio::test]
+async fn an_export_cannot_be_opened_by_navigating_to_its_address() {
+    let vault = tempfile::TempDir::new().unwrap();
+    std::fs::create_dir_all(vault.path().join("Exports")).unwrap();
+    std::fs::write(vault.path().join("Exports/report.pdf"), b"%PDF-1.4").unwrap();
+    let mut state = WsState::new(vault.path().to_path_buf(), None);
+    state.web_auth_token = Some("s3cret".to_string());
+    let app = create_router(Arc::new(state));
+
+    let asset = "/api/vault-asset?path=Exports/report.pdf";
+    let navigation = local("GET", asset).body(Body::empty()).unwrap();
+    assert_eq!(status(&app, navigation).await, StatusCode::UNAUTHORIZED);
+    let token_in_url = local("GET", &format!("{asset}&token=s3cret"))
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status(&app, token_in_url).await, StatusCode::UNAUTHORIZED);
+    let app_fetch = local("GET", asset)
+        .header("authorization", "Bearer s3cret")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(status(&app, app_fetch).await, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn socket_uses_single_use_tickets_not_url_tokens() {
     let vault = tempfile::TempDir::new().unwrap();

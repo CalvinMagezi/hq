@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use rusqlite::{Connection, params};
 
+use super::actions;
 use super::store::{self, TopicRow};
 use super::wire::{CONTRACT_VERSION, Item, MessagesView, TopicRef, ViewKind};
 use crate::chat::{STORED_COLUMNS, StoredMessage, stored_row};
@@ -74,6 +75,8 @@ struct FoldInfo {
     folded_at: String,
     count: i64,
     first_message_id: String,
+    /// When the stretch's first message was written.
+    first_at: String,
     last_message_id: String,
     last: Pos,
 }
@@ -115,6 +118,7 @@ fn folds(conn: &Connection, thread_id: &str) -> Result<BTreeMap<String, FoldInfo
             folded_at,
             count,
             first_message_id: String::new(),
+            first_at: String::new(),
             last_message_id: String::new(),
             last: Pos {
                 created_at: String::new(),
@@ -123,6 +127,7 @@ fn folds(conn: &Connection, thread_id: &str) -> Result<BTreeMap<String, FoldInfo
         });
         if rn_first == 1 {
             e.first_message_id = message.clone();
+            e.first_at = created_at.clone();
         }
         if rn_last == 1 {
             e.last_message_id = message;
@@ -302,6 +307,7 @@ impl Scan<'_> {
                     count: fold.count,
                     first_message_id: fold.first_message_id,
                     last_message_id: fold.last_message_id,
+                    first_at: fold.first_at,
                     at: fold.last.created_at,
                 }));
             }
@@ -326,6 +332,8 @@ impl Scan<'_> {
                 count: fold.count,
                 first_message_id: fold.first_message_id,
                 last_message_id: fold.last_message_id,
+                first_at: fold.first_at,
+                undo_event: actions::fold_undo_event(self.conn, &fold.topic_id)?,
                 stretches,
                 line: None,
                 needs_owner,
@@ -463,9 +471,20 @@ fn anchor_of(
     }))
 }
 
-/// What a deep link to a message should open (`GET /api/topics/locate`).
-pub fn locate(conn: &Connection, message_id: &str) -> Result<super::wire::Placement> {
+/// What a deep link to a message should open (`GET /api/topics/locate`). `None` when there is no
+/// such message.
+pub fn locate(conn: &Connection, message_id: &str) -> Result<Option<super::wire::Placement>> {
     use rusqlite::OptionalExtension;
+    let thread_id: Option<String> = conn
+        .query_row(
+            "SELECT thread_id FROM chat_messages WHERE message_id = ?1",
+            params![message_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(thread_id) = thread_id else {
+        return Ok(None);
+    };
     let topic = store::topic_of_message(conn, message_id)?;
     let fold_id: Option<String> = conn
         .query_row(
@@ -481,9 +500,22 @@ pub fn locate(conn: &Connection, message_id: &str) -> Result<super::wire::Placem
         }
         None => false,
     };
-    Ok(super::wire::Placement {
+    let item_id = match (&fold_id, &topic) {
+        (Some(fold), Some(t)) => {
+            let live = folds(conn, &thread_id)?;
+            if cards(&live).get(&t.id) == Some(fold) {
+                format!("card:{fold}")
+            } else {
+                format!("marker:{fold}")
+            }
+        }
+        _ => format!("m:{message_id}"),
+    };
+    Ok(Some(super::wire::Placement {
+        thread_id,
+        item_id,
         topic,
         fold_id,
         settled,
-    })
+    }))
 }

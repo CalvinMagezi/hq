@@ -276,7 +276,8 @@ pub(crate) async fn locate_handler(
         .db_blocking(move |c| view::locate(c, &q.message_id))
         .await
     {
-        Ok(p) => Json(p).into_response(),
+        Ok(Some(p)) => Json(p).into_response(),
+        Ok(None) => ApiError::NotFound("unknown_message".into()).into_response(),
         Err(e) => ApiError::from(e).into_response(),
     }
 }

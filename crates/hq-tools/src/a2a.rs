@@ -336,7 +336,10 @@ pub fn authorize_with(
         bail!("a message is at most {MAX_MESSAGE_CHARS} characters");
     }
     if sender == to && !delayed {
-        bail!("a session cannot message itself, except to remind itself later with delay_secs");
+        bail!(
+            "a session cannot message itself, except to remind itself later with delay_secs; \
+             put what you need in your own task thread instead"
+        );
     }
     let Some(from_row) = running(db, sender)? else {
         bail!("the sending session is not running");
@@ -345,7 +348,9 @@ pub fn authorize_with(
         bail!("a reminder to yourself is kept on your task's thread, and this session has no task");
     }
     let Some(to_row) = running(db, to)? else {
-        bail!("session {to} is not running, so it cannot receive a message");
+        bail!(
+            "session {to} is not running, so it cannot receive a message; start one or check `harness_session_list`"
+        );
     };
     let thread = match thread_between(&from_row, &to_row) {
         Ok(thread) => thread,
@@ -408,7 +413,7 @@ fn thread_between(from: &HarnessSessionRow, to: &HarnessSessionRow) -> Result<St
             "messages go between sessions working on the same task, or a parent and its child, and one of these has no task"
         ),
         None => bail!(
-            "session {} works on a different task, so you cannot message it",
+            "session {} works on a different task, so you cannot message it; send it through its task or ask the owner",
             to.id
         ),
     }

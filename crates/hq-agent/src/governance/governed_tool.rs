@@ -84,7 +84,7 @@ impl GovernedTool {
             if top == hq_vault::rel_path::DATA_FOLDER {
                 return Some(format!(
                     "Access denied: '{raw}' is in the vault's _data folder, which holds HQ's \
-                     database and keys. No tool reads or writes it directly."
+                     database and keys. No tool reads or writes it directly; ask the owner if you need something from it."
                 ));
             }
             if writes && loaded.contains(&top.as_str()) {
@@ -198,7 +198,7 @@ impl GovernedTool {
             if !self.is_path_allowed(&path_val) {
                 return Some(format!(
                     "Access denied: path '{}' is outside allowed directories. \
-                         Allowed: {:?}",
+                         Allowed: {:?}. To work elsewhere, ask the owner to allow that folder.",
                     path_val, self.allowed_paths
                 ));
             }

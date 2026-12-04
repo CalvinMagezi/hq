@@ -129,7 +129,11 @@ pub fn create_default_registry(
     tools.extend(github::create_github_tools(&write_repos));
     tools.extend(system_info::create_system_info_tools(vault_path.clone()));
     tools.extend(budget_status::create_budget_status_tools(db.clone()));
-    tools.extend(notify::create_notify_tools(db.clone(), config));
+    tools.extend(notify::create_notify_tools(
+        db.clone(),
+        vault_path.clone(),
+        config,
+    ));
     tools.extend(inbox_clear::create_inbox_clear_tools(db.clone(), config));
     tools.extend(hq_tools::identity_note::create_identity_note_tools(
         vault_path.clone(),

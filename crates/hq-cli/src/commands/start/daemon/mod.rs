@@ -714,7 +714,7 @@ async fn dispatch_task(
         "disk-watchdog" => tasks_periodic::run_disk_watchdog(vault_path, db, config).await,
         "suite-governor" => tasks_periodic::run_suite_governor(vault_path, config).await,
         "suite-dashboard-refresh" => {
-            tasks_periodic::run_suite_dashboard_refresh(vault_path, config).await
+            tasks_periodic::run_suite_dashboard_refresh(vault_path, db, config).await
         }
         "backup" => tasks_periodic::run_backup(config).await,
         "copilot-usage" => tasks_periodic::run_copilot_usage(db, config).await,

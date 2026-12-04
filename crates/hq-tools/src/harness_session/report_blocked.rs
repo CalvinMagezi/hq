@@ -190,7 +190,9 @@ impl HqTool for ReportBlockedTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let Some(session) = super::caller_session(&args).map(str::to_string) else {
-            bail!("only a session HQ launched can report that it is blocked");
+            bail!(
+                "only a session HQ launched can report that it is blocked; tell the owner in your reply instead"
+            );
         };
         let replies: Vec<String> = args["replies"]
             .as_array()

@@ -124,11 +124,12 @@ type TopicRef = { id: string; tag: string; name: string };   // tag has no '#'
 type Item =
   | { kind: "message"; item_id: string; message: StoredMessage; topic?: TopicRef }
   | { kind: "card"; item_id: string; topic: TopicRef; fold_id: string; count: number;
-      first_message_id: string; last_message_id: string; stretches: number; line?: string;
-      needs_owner: boolean; running: boolean; folded_at: string; last_activity_at: string }
+      first_message_id: string; last_message_id: string; first_at: string; undo_event?: number;
+      stretches: number; line?: string; needs_owner: boolean; running: boolean; folded_at: string; last_activity_at: string }
   | { kind: "marker"; item_id: string; topic: TopicRef; fold_id: string; count: number;
-      first_message_id: string; last_message_id: string; at: string }
-  | { kind: "tag_header"; item_id: string; topic: TopicRef; at: string }
+      first_message_id: string; last_message_id: string; first_at: string; at: string }
+  | { kind: "tag_header"; item_id: string; topic: TopicRef; at: string;
+      message_count: number; settled_at?: string }
   | { kind: "group"; item_id: string; count: number; topics: TopicRef[]; fold_ids: string[];
       first_at: string; last_at: string };
 ```
@@ -139,9 +140,14 @@ type Item =
 * `card`: a folded topic's latest stretch. `count` messages are hidden behind it. `stretches` is
   how many earlier stretches the topic has (each one a `marker` at its own time). `needs_owner`
   and `running` drive the card's state; a card that needs the owner is never inside a `group`.
-  `line` is one line of where the topic stands and is absent until R4.
-* `marker`: an earlier folded stretch, one line at its own time.
+  `line` is one line of where the topic stands and is absent until R4. `first_at` is when the
+  stretch's first message was written. `undo_event` is the event that made the fold, present only
+  while `POST /api/topics/events/{id}/undo` would still be accepted: draw "Undo" when it is there
+  and not otherwise (a later action on the topic, or the undo itself, removes it).
+* `marker`: an earlier folded stretch, one line at its own time (`first_at` to `at`).
 * `tag_header`: above each stretch of a settled topic (R5), so its messages read under `#tag`.
+  `message_count` is the topic's messages ("52 messages") and `settled_at` when it settled
+  ("settled 19 November"); `settled_at` is absent while the topic is open.
 * `group`: neighbouring quiet cards collapsed into one "N topics" row (R5). `topics` is at most
   three, newest first; `fold_ids` is all of them.
 
@@ -159,11 +165,16 @@ had. Errors: 404 `unknown_topic`, 409 `topics_off`.
 quote, star, shelf item, "From" chip):
 
 ```json
-{ "topic": { "id": "t1", "tag": "website", "name": "Website" }, "fold_id": "f1", "settled": false }
+{ "thread_id": "main-id", "item_id": "card:f1",
+  "topic": { "id": "t1", "tag": "website", "name": "Website" }, "fold_id": "f1", "settled": false }
 ```
 
-`topic` is absent when the message is loose; `fold_id` is absent when nothing hides it. Open the
-card (`fold_id`) or the topic view at that message, else the message in the main chat.
+`topic` is absent when the message is loose; `fold_id` is absent when nothing hides it. `item_id`
+is the item that stands for the message in the mixed list: `card:<fold_id>` when the topic's
+current card hides it, `marker:<fold_id>` when an earlier stretch does, else `m:<message_id>`.
+To land on it, open the chat with `GET /api/threads/{thread_id}/messages?view=topics&around=<message_id>`
+and scroll to `item_id`; open the card (`fold_id`) or the topic view when the owner taps it. An
+unknown message is 404 `unknown_message`.
 
 `GET /api/topics/{id}` is the topic's page:
 
@@ -275,15 +286,39 @@ The `chat` frame on the WebSocket gains two optional fields. Old servers ignore 
 A queued message (the phone's send queue) keeps its `topic`; if the topic was merged meanwhile,
 the server follows the alias.
 
-## 8. Search (R3, reserved)
+## 8. Search (R3)
 
-`GET /api/threads/search` hits gain `topic?: TopicRef`; the query accepts `#tag` and `topic=<id>`;
-the response gains a `topics: Topic[]` group beside `matters`. Unknown to older servers.
+`GET /api/threads/search` gains, while topics are on (nothing changes while they are off, and a
+`#word` is then just a word):
+
+* `topic=<id or tag>`, and `#tag` anywhere in `q`: only messages filed in that topic (a renamed
+  or merged topic's old tag works). A `#word` that names no topic stays part of the words. A `topic`
+  that names no topic finds nothing rather than everything. A query that is only a `#tag` lists the
+  topic's newest messages (`q` may then be empty when `topic` is given).
+* each message hit gains `topic?: TopicRef`, when it is filed in one.
+* the response gains `topics: TopicHit[]`, beside `matters`, at most 8:
+
+```ts
+type TopicHit = { topic: TopicRef; state: "open" | "settled"; message_count: number;
+                  match_count: number;       // matching messages in the topic; 0 when only its name matched
+                  last_activity_at: string; settled_at?: string };
+```
+
+Most matches first. A topic is listed when it holds matching messages or its name or tag holds
+every word typed. `match_count` counts across the whole topic, not just the hits returned, and is
+not narrowed by a `topic` filter.
 
 ## 9. Reserved fields (R4 and later)
 
 * `meta.from_topics: TopicRef[]` on an assistant reply that used another topic: draw a "From
   <name>" chip, and offer "Continue there" (open that topic).
 * `line` on cards, `summary` on topic pages, `related` on topic pages.
+* `meta.fold_offer` (R6): an assistant message that offers to fold a new subject carries
+  `{ name: string, message_ids: string[] }` in its meta. `name` is HQ's proposed topic name (1 to
+  80 characters, shown as text and never trusted as anything else), `message_ids` are main-chat
+  messages on the record, oldest first. The client draws "New subject. Fold "name" (N messages)
+  into a topic?" with Fold and Not now. Fold calls `POST /api/topics/fold` with
+  `into: {new: {name}}` and those ids. "Not now" is remembered on the device per name; the server
+  does not track it. Optional and ignored by clients that do not know it.
 
 Do not rely on them before the release that lists them.

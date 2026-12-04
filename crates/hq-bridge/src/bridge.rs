@@ -399,6 +399,30 @@ impl Drop for PeerClaim {
     }
 }
 
+/// How many times [`retry_db`] asks, and how long it waits between asks (about 5 s in all).
+const DB_ATTEMPTS: u32 = 100;
+const DB_RETRY_WAIT: Duration = Duration::from_millis(50);
+
+/// Runs a database step again while it errors, up to [`DB_ATTEMPTS`] times, and returns the last
+/// result. For a step that must not be lost to a momentary lock.
+async fn retry_db<T, F, Fut>(mut step: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    let mut attempt = 1;
+    loop {
+        match step().await {
+            Ok(done) => return Ok(done),
+            Err(e) if attempt >= DB_ATTEMPTS => return Err(e),
+            Err(_) => {
+                attempt += 1;
+                tokio::time::sleep(DB_RETRY_WAIT).await;
+            }
+        }
+    }
+}
+
 impl Revoker {
     /// A revoke made on this side. Its caller does any cleanup outside the bridge itself.
     pub(crate) async fn revoke(&self, peer: &EndpointId) -> Result<bool> {
@@ -435,12 +459,20 @@ impl Revoker {
 
     /// The peer told us it revoked us: the callback runs once, while the setup row it may read is
     /// still there, and then the same revoke as one made here.
+    ///
+    /// The close that says "revoked" is one datagram QUIC never sends again, so this is the only
+    /// chance to act on it. A database that errors for a moment (a lock held by another task) is
+    /// asked again, not taken for an answer: reading the error as "not paired" or giving up on the
+    /// revoke would leave this side paired with a peer that has already dropped it.
     pub(crate) async fn learned(&self, peer: &EndpointId) {
         let Some(_claim) = PeerClaim::take(&self.revoking, peer) else {
             return;
         };
-        let paired = matches!(standing(&self.db, *peer).await, Ok(peers::Standing::Paired));
-        if !paired {
+        let standing = retry_db(|| standing(&self.db, *peer)).await;
+        if !matches!(standing, Ok(peers::Standing::Paired)) {
+            if let Err(e) = standing {
+                tracing::warn!(peer = %peer.fmt_short(), "the peer revoked us, but its standing cannot be read: {e:#}");
+            }
             return;
         }
         let callback = self.on_revoked.lock().unwrap().clone();
@@ -452,7 +484,7 @@ impl Revoker {
                 tracing::warn!(peer = %peer.fmt_short(), "the revoke callback failed: {e}");
             }
         }
-        if let Err(e) = self.revoke(peer).await {
+        if let Err(e) = retry_db(|| self.revoke(peer)).await {
             tracing::warn!(peer = %peer.fmt_short(), "the peer revoked us, but the revoke here failed: {e:#}");
         }
     }

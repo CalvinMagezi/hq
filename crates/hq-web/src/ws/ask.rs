@@ -953,6 +953,7 @@ mod tests {
                 via: "web",
                 reply_to: None,
                 off_record: false,
+                topic: Default::default(),
             },
         )
         .await;
