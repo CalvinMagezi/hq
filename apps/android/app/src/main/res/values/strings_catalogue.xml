@@ -2235,6 +2235,9 @@
     <string name="chat_live_writing">HQ is writing the answer…</string>
     <string name="chat_live_seconds">%1$s s</string>
     <string name="chat_next_steps">Next:</string>
+    <string name="chat_quick_label">Quick replies</string>
+    <string name="chat_quick_other">Something else</string>
+    <string name="chat_quick_answered">You answered: %1$s</string>
     <string name="chat_live_reading">Reading your request…</string>
     <string name="chat_live_thinking">Thinking it through…</string>
     <string name="chat_live_next_step">Deciding the next step (%1$s done)…</string>

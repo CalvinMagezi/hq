@@ -284,7 +284,18 @@ impl TurnRecord {
         // A stopped reply was cut short; offering more under it would read oddly.
         let offer = self.offer.take().filter(|_| !stopped);
         let offer_kind = offer.as_ref().map(|o| o.kind);
+        // The reply's own `Quick replies:` line becomes buttons and leaves the text; a plain
+        // yes/no question gets Yes and No. A stopped reply was cut short and offers nothing.
+        let (content, quick) = if stopped {
+            (content, Vec::new())
+        } else {
+            hq_core::quick_replies::for_reply(&content)
+        };
         let mut meta = self.meta(stopped);
+        if !quick.is_empty() {
+            let obj = meta.get_or_insert_with(|| Value::Object(Map::new()));
+            obj["quick_replies"] = json!(quick);
+        }
         if !stopped {
             let kinds: Vec<&str> = self
                 .files
@@ -497,6 +508,43 @@ mod tests {
             tool_name: tool.into(),
             tool_call_id: id.into(),
             result: result.into(),
+        }
+    }
+
+    #[test]
+    fn a_question_cards_options_are_saved_as_meta_and_the_trailer_line_is_not_shown() {
+        let ask = "Needs you: should I restart the session so it can run `bun install`?";
+        // The writer's own options win over the Yes/No a plain question would get.
+        let mut rec = TurnRecord::with_driver(json!({"session_id": "hs-1", "mode": "drive"}));
+        let saved = rec
+            .take(
+                Some(&format!(
+                    "{ask}\n\nQuick replies: Yes, restart it | No, leave it"
+                )),
+                false,
+            )
+            .unwrap();
+        assert_eq!(saved.content, ask);
+        assert_eq!(
+            saved.meta.unwrap()["quick_replies"],
+            json!(["Yes, restart it", "No, leave it"])
+        );
+        // A plain yes/no question with no line gets Yes and No.
+        let saved = TurnRecord::default().take(Some(ask), false).unwrap();
+        assert_eq!(saved.content, ask);
+        assert_eq!(saved.meta.unwrap()["quick_replies"], json!(["Yes", "No"]));
+        // An open question, a sensitive one and a stopped reply get none.
+        for (text, stopped) in [
+            ("Needs you: which repo should it use?", false),
+            (
+                "Should I delete the old branch?\nQuick replies: Yes | No",
+                false,
+            ),
+            (ask, true),
+        ] {
+            let saved = TurnRecord::default().take(Some(text), stopped).unwrap();
+            let meta = saved.meta.unwrap();
+            assert!(meta.get("quick_replies").is_none(), "{text}");
         }
     }
 

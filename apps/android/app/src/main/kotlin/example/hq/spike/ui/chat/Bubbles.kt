@@ -137,12 +137,17 @@ private fun ReplyFrame(modifier: Modifier = Modifier, border: androidx.compose.u
 }
 
 @Composable
-fun ReplyBubble(message: UiMessage, blocks: BlockActions, lifted: Boolean = false, modifier: Modifier = Modifier, onUsed: ((String) -> Unit)? = null) = ReplyFrame(modifier, if (lifted) Mts.Line else Mts.Hairline) {
+fun ReplyBubble(
+    message: UiMessage, blocks: BlockActions, lifted: Boolean = false, modifier: Modifier = Modifier, onUsed: ((String) -> Unit)? = null,
+    /** A question card's buttons, or the answer given; null for a message that offers none. */
+    quick: QuickReplies.State? = null, onQuickReply: (String, String) -> Unit = { _, _ -> }, onQuickOther: (String) -> Unit = {},
+) = ReplyFrame(modifier, if (lifted) Mts.Line else Mts.Hairline) {
     if (message.text.isNotBlank()) ReplyBody(message.text, blocks)
     val cards = remember(message.tools) { StepCards.of(message.tools) }
     message.files.forEach { f -> FileCardView(f, { blocks.onOpenFile(f) }, Modifier.padding(top = 12.dp), onExport = { format -> blocks.onExportFile(f, format) }) }
     ReplyCards(cards, message.createdAt.let { if (it.isBlank()) "just now" else ChatTime.since(it) }, blocks, Modifier.padding(top = 12.dp))
     if (message.tools.isNotEmpty()) ToolLine(message.tools)
+    if (quick != null) QuickReplyRow(quick, { text -> onQuickReply(message.id, text) }, { onQuickOther(message.id) })
     if (onUsed != null && !lifted) WhatUsedLink { onUsed(message.id) }
 }
 

@@ -72,6 +72,7 @@ interface ApiMessageMeta {
   source?: ApiSource | null
   offer?: ApiOffer | null
   next_steps?: unknown
+  quick_replies?: unknown
   files?: unknown
   recalled?: unknown
 }
@@ -151,6 +152,13 @@ export function toNextSteps(raw: unknown): NextStep[] | undefined {
   return steps.length > 0 ? steps : undefined
 }
 
+/** Keeps the short, non-empty strings of `meta.quick_replies` (at most three); anything else is dropped, so a bad row shows no buttons. */
+export function toQuickReplies(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const options = raw.filter((r): r is string => typeof r === 'string' && r.trim() !== '' && r.length <= 80).slice(0, 3)
+  return options.length > 0 ? options : undefined
+}
+
 /** Keeps the whole numbers of `meta.recalled`; anything else is dropped, so a bad row shows no chip. */
 export function toRecalled(raw: unknown): number[] | undefined {
   if (!Array.isArray(raw)) return undefined
@@ -177,6 +185,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     spoken: toSpoken(m.meta?.source) || undefined,
     offer: toOffer(m.meta?.offer),
     nextSteps: toNextSteps(m.meta?.next_steps),
+    quickReplies: toQuickReplies(m.meta?.quick_replies),
     files: toReplyFiles(m.meta?.files),
     recalled: toRecalled(m.meta?.recalled),
     recordedVia: toRecordedVia(m.recorded_via),

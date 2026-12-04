@@ -72,6 +72,8 @@ export interface ThreadMessage {
   offer?: ChatOffer
   /** Two to four next steps HQ chose on this device from what the reply did; a tap sends the request. */
   nextSteps?: NextStep[]
+  /** Two or three answers this card offers as buttons, chosen at the source (`meta.quick_replies`); a tap sends that text as the reply to this card. */
+  quickReplies?: string[]
   /** Files this reply made, checked by the server. */
   files?: ReplyFile[]
   /** The notes HQ remembered and showed the model for this reply, by number. */

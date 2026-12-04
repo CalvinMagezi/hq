@@ -11,6 +11,7 @@ import { StreamErrorBoundary } from './StreamErrorBoundary'
 import { useStickToBottom } from './useStickToBottom'
 import { isMcpLocked } from './mcpLock'
 import type { MadeNote } from '~/lib/replySources'
+import { quickState } from '~/lib/quickReplies'
 
 // Start fetching the previous page a little before the very top is reached.
 const LOAD_OLDER_MARGIN = '400px 0px 0px 0px'
@@ -50,6 +51,10 @@ interface Props {
   onReply?: (message: ThreadMessage) => void
   /** Stars or unstars a saved message. */
   onStar?: (message: ThreadMessage) => void
+  /** A quick-reply button was tapped on a card: send that text as the reply to it. */
+  onQuickReply?: (card: ThreadMessage, text: string) => void
+  /** Something else was tapped on a card: open the composer on it. */
+  onQuickOther?: (card: ThreadMessage) => void
 }
 
 /** The quoted line for a message that answers another, from the messages loaded here. */
@@ -60,7 +65,7 @@ export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined
 }
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
-export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar }: Props) {
+export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther }: Props) {
   const liveTurn = useLiveTurn(threadId)
   const { connected } = useWS()
   const unansweredKey = connected ? 'fail_finish_reply_no_reply' : 'fail_finish_reply_unreachable'
@@ -122,6 +127,9 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                 offRecord: m.offRecord,
               }}
               quoted={quotedFor(messages, m.replyTo)}
+              quick={isSaved(m) ? quickState(messages, m) : null}
+              onQuickPick={onQuickReply ? (text) => onQuickReply(m, text) : undefined}
+              onQuickOther={onQuickOther ? () => onQuickOther(m) : undefined}
               onReply={onReply && isSaved(m) && !m.driver ? () => onReply(m) : undefined}
               onStar={onStar && isSaved(m) && !m.offRecord ? () => onStar(m) : undefined}
               onOpenUsed={onOpenUsed && m.role === 'assistant' ? () => onOpenUsed(m) : undefined}

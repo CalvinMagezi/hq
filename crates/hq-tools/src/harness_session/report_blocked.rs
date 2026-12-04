@@ -56,7 +56,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// The note a block leaves on the task: HQ's words for the kind, then the helper's own, quoted.
-pub(super) fn block_note(kind: &str, reason: &str) -> Result<String> {
+pub(super) fn block_note(kind: &str, reason: &str, replies: &[String]) -> Result<String> {
     let Some(needs) = label(kind) else {
         bail!(
             "kind must be one of {}",
@@ -67,8 +67,14 @@ pub(super) fn block_note(kind: &str, reason: &str) -> Result<String> {
     if reason.is_empty() {
         bail!("reason is required: say in a sentence what stopped you");
     }
+    let replies = hq_core::quick_replies::sanitize(replies.iter().cloned());
+    let suggested = if replies.is_empty() {
+        String::new()
+    } else {
+        format!(" Suggested replies: {}", replies.join(" | "))
+    };
     Ok(format!(
-        "It needs {needs}. The helper's own words: \"{reason}\""
+        "It needs {needs}. The helper's own words: \"{reason}\".{suggested}"
     ))
 }
 
@@ -147,7 +153,7 @@ impl HqTool for ReportBlockedTool {
     }
 
     fn description(&self) -> &str {
-        "Say you cannot go on. Marks your own task blocked, waiting on the owner, with what you need. Use it when a sandbox denial, a missing login or a decision stops the work and sandbox_request cannot or did not settle it. Do not use task_update or task_release: HQ moves your task itself when your turn ends. kind: files, network, credentials, command, decision or other."
+        "Say you cannot go on. Marks your own task blocked, waiting on the owner, with what you need. Use it when a sandbox denial, a missing login or a decision stops the work and sandbox_request cannot or did not settle it. Do not use task_update or task_release: HQ moves your task itself when your turn ends. kind: files, network, credentials, command, decision or other. If you end on a question for the owner, add replies: two or three short answers they can tap."
     }
 
     fn parameters(&self) -> Value {
@@ -162,6 +168,12 @@ impl HqTool for ReportBlockedTool {
                 "reason": {
                     "type": "string",
                     "description": "One or two sentences: what you tried, what refused it, and the exact path, host or login."
+                },
+                "replies": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": hq_core::quick_replies::MAX_REPLIES,
+                    "description": "Optional. When your reason ends in a question, two or three short answers the owner can tap, written as they would say them (for example \"Yes, restart the session\", \"No, leave it\"). Never for access, logins, money or deleting: those need an approval."
                 }
             },
             "required": ["kind", "reason"]
@@ -176,7 +188,15 @@ impl HqTool for ReportBlockedTool {
         let Some(session) = super::caller_session(&args).map(str::to_string) else {
             bail!("only a session HQ launched can report that it is blocked");
         };
-        let note = block_note(&arg_str(&args, "kind"), &arg_str(&args, "reason"))?;
+        let replies: Vec<String> = args["replies"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let note = block_note(&arg_str(&args, "kind"), &arg_str(&args, "reason"), &replies)?;
         let db = self.db.clone();
         let link =
             tokio::task::spawn_blocking(move || record_block(&db, &session, &note)).await??;
@@ -202,7 +222,7 @@ mod tests {
 
     #[test]
     fn the_note_names_the_kind_in_hq_words_and_quotes_the_helper() {
-        let note = block_note("credentials", "az login   failed\nreading ~/.azure").unwrap();
+        let note = block_note("credentials", "az login   failed\nreading ~/.azure", &[]).unwrap();
         assert!(note.contains("a login or credential"));
         assert!(
             note.contains("\"az login failed reading ~/.azure\""),
@@ -211,14 +231,33 @@ mod tests {
     }
 
     #[test]
+    fn suggested_replies_ride_on_the_note_for_the_driver_to_offer() {
+        let replies = vec![
+            "Yes, restart it".to_string(),
+            " ".to_string(),
+            "No, leave it".to_string(),
+        ];
+        let note = block_note("decision", "Restart the session?", &replies).unwrap();
+        assert!(
+            note.ends_with("Suggested replies: Yes, restart it | No, leave it"),
+            "{note}"
+        );
+        assert!(
+            !block_note("decision", "Which?", &[])
+                .unwrap()
+                .contains("Suggested")
+        );
+    }
+
+    #[test]
     fn an_unknown_kind_or_an_empty_reason_is_refused() {
-        assert!(block_note("root", "x").is_err());
-        assert!(block_note("files", "  \n ").is_err());
+        assert!(block_note("root", "x", &[]).is_err());
+        assert!(block_note("files", "  \n ", &[]).is_err());
     }
 
     #[test]
     fn a_long_reason_is_cut_and_stays_under_the_task_field_limit() {
-        let note = block_note("other", &"word ".repeat(400)).unwrap();
+        let note = block_note("other", &"word ".repeat(400), &[]).unwrap();
         assert!(note.contains("..."));
         assert!(
             note.chars().count() < hq_db::tasks::MAX_BLOCK_TEXT_CHARS - 100,

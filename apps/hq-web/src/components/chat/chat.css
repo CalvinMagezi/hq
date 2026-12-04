@@ -42,6 +42,8 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-offer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--hairline)}
 .hq-now{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:760px;margin:0 auto}
 .hq-now-item{display:inline-flex;align-items:center;gap:2px}
+.hq-quick{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.hq-quick-done{display:flex;align-items:center;gap:6px;margin-top:8px}
 .hq-nextsteps{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:760px;margin:0 auto}
 .hq-offer>span:first-child{flex:1 1 12rem}
 .hq-start{display:flex;flex-direction:column;gap:24px;padding:24px 0}
