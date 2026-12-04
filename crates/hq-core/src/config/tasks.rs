@@ -113,6 +113,15 @@ pub struct VerificationConfig {
     /// Monthly spend allowed on reviewer (model) runs, in USD. Unset: no model is called and only
     /// deterministic checks run.
     pub reviewer_monthly_ceiling_usd: Option<f64>,
+    /// Review with a helper session HQ starts on whichever coding-agent lane has quota left, not
+    /// a model priced in USD. No ceiling is needed and none is applied; a lane over its limit is
+    /// skipped and a task with no usable lane waits. Takes the place of the model reviewer when
+    /// both are set. Off by default: a review uses the owner's lane quota.
+    pub reviewer_helpers: bool,
+    /// Model family of a coding-agent lane, for a lane HQ does not know (`cursor: anthropic`).
+    /// A tier 2 review by helpers counts families: `claude-code` is anthropic, `codex` openai and
+    /// `antigravity` google; every other lane counts as one unknown family unless named here.
+    pub reviewer_lane_families: std::collections::BTreeMap<String, String>,
     /// Models that review, as router aliases or model ids. Empty means the `premium` alias. A
     /// tier 2 task needs reviewers from two different model families, so two entries that route
     /// to one family leave it undecided rather than pretending to be independent.
@@ -174,6 +183,8 @@ impl Default for VerificationConfig {
             owner_queue_age_days: 3,
             shadow_e2_sample: 50,
             reviewer_monthly_ceiling_usd: None,
+            reviewer_helpers: false,
+            reviewer_lane_families: Default::default(),
             reviewer_models: Vec::new(),
             reviewer_timeout_secs: 120,
             canary_rate: 0.1,
@@ -194,9 +205,9 @@ impl VerificationConfig {
         self.mode == VerificationMode::Enforce && self.enforce_tiers.contains(&tier)
     }
 
-    /// Whether a reviewer (model) may be called at all: only with a ceiling above zero.
+    /// Whether a reviewer may be asked at all: a helper session, or a model with a ceiling above zero.
     pub fn reviewer_enabled(&self) -> bool {
-        self.reviewer_monthly_ceiling_usd.is_some_and(|c| c > 0.0)
+        self.reviewer_helpers || self.reviewer_monthly_ceiling_usd.is_some_and(|c| c > 0.0)
     }
 
     /// The audit share, kept inside 0 to 1.

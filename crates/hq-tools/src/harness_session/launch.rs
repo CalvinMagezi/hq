@@ -368,7 +368,7 @@ fn mcp_access(
 /// agents the host can connect from outside (`hq_host::session_mcp`: Copilot, Codex, opencode), so
 /// every harness HQ runs in a terminal can message its team. An ACP agent gets them only when its
 /// profile asks (`hq_mcp: true`), since the server then travels in its session request.
-fn wants_session_mcp(harness: &Harness) -> bool {
+pub(super) fn wants_session_mcp(harness: &Harness) -> bool {
     let wired_terminal = harness.transport() == spec::Transport::Pty
         && hq_host::supports_session_mcp(harness.spec.kind);
     harness.spec.kind == "claude" || wired_terminal || harness.gives_hq_mcp()

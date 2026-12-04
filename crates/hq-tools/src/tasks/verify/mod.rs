@@ -20,6 +20,7 @@ pub mod canary;
 pub mod collect;
 pub mod contract;
 pub mod dispatch;
+pub mod helper_reviewer;
 pub mod observation;
 pub mod pipeline;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub use collect::{
 };
 pub use contract::{Contract, contract_of};
 pub use dispatch::{DispatchReport, dispatch};
+pub use helper_reviewer::HelperReviewer;
 pub use observation::{Observation, ObservationLog};
 pub use pipeline::{
     Disposition, Env, Evidence, Finished, Gate, Moved, Resolution, WaitingFor, finish, finish_as,
