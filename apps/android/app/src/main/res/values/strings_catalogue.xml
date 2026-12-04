@@ -1474,9 +1474,9 @@
     <string name="helpers_seen">seen %1$s</string>
     <string name="helpers_driven">answered %1$s</string>
     <string name="helpers_unsandboxed">UNSANDBOXED · %1$s left</string>
-    <string name="helpers_unsandboxed_none">NO SANDBOX AT ALL · %1$s left</string>
-    <string name="helpers_unsandboxed_why">You approved starting this helper with its sandbox off. It can use your saved logins and reach any network host. HQ\'s own tokens, files and vault database stay walled.</string>
-    <string name="helpers_unsandboxed_none_why">You approved starting this helper with no sandbox at all. Nothing is walled, including HQ\'s own tokens and the vault database.</string>
+    <string name="helpers_unsandboxed_none">NO WALLS AT ALL · %1$s left</string>
+    <string name="helpers_unsandboxed_why">You approved starting this helper with its walls off. It can use your saved logins and reach any network host. HQ\'s own tokens, files and vault database stay walled.</string>
+    <string name="helpers_unsandboxed_none_why">You approved starting this helper with no walls at all. Nothing is walled, including HQ\'s own tokens and the vault database.</string>
     <string name="helpers_left_hours">%1$s h %2$s min</string>
     <string name="helpers_left_min">%1$s min</string>
     <string name="helpers_revoke_unsandboxed">Take back and stop %1$s</string>
