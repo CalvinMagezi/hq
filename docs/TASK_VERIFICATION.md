@@ -183,6 +183,7 @@ tasks:
 | `owner_queue_age_days` | `3` | Days the oldest item waiting on you may age before an alert |
 | `briefing_hour_utc` | unset | UTC hour to post the briefing once a day; unset builds it on demand only |
 | `reviewer_monthly_ceiling_usd` | unset | Spend allowed on reviewer calls this month; unset means no model |
+| `reviewer_helpers` | `false` | Review with a helper session HQ starts on a coding-agent lane with quota left, not a model priced in USD. No ceiling is needed or applied; see "Reviews by a helper" |
 | `reviewer_models` | `premium` alias | Reviewers; tier 2 needs two different families |
 | `reviewer_timeout_secs` | `120` | One reviewer call |
 | `shadow_e2_sample` | `50` | Reviews run in shadow mode to price the rest |
@@ -194,6 +195,32 @@ tasks:
 | `autonomy_min_canaries` | `20` | Planted defects a verifier needs before its catch rate means anything |
 | `autonomy_max_disagreement` | `0.10` | Upper bound on audits you disagreed with |
 | `autonomy_min_catch_rate` | `0.90` | Share of planted defects the reviewer must catch |
+
+## Reviews by a helper
+
+With `reviewer_helpers: true` a review is done by a fresh helper session, picked by lane quota,
+instead of a model call. No monthly ceiling is needed and none applies: the lanes' own quota is the
+limit.
+
+- **Which lane.** The owner's `agent_host.routing.review` order, minus every lane that is over its
+  quota line, at its live cap, not installed, or without HQ tools connected (it could not report).
+  A lane that did not work on the task is asked before one that did. A tier 2 task needs two lanes
+  of different model families.
+- **What the helper may do.** It starts as a `review` session under the read-only `reviewer`
+  command policy, on no task, so it cannot edit, publish or merge and never moves the task. It is
+  always a new session, never the worker's. The evidence it reads is fenced as data, as for any
+  reviewer, and its verdict is checked as strictly (every criterion, cited observations).
+- **How it answers.** Through the `report_review` HQ tool. The verdict is filed under the session
+  the gateway attested for the call, once, and only for a session started for review; a session id
+  in the arguments is ignored.
+- **When no lane is free** (all at their line, none installed, the host unreachable, or a helper
+  that gave no verdict in time) the task waits, with the reason on its wait, and is retried. It is
+  never passed, and the owner is not notified: a wait on a lane is HQ's to retry.
+- **Timing.** A review takes minutes. The `verify-dispatch` tick returns at once and the pass runs
+  detached, so nothing else in the daemon waits on it. `reviewer_timeout_secs` applies, with a
+  five minute floor for a helper.
+- Canaries and audits apply as for a model reviewer. When both `reviewer_helpers` and a ceiling are
+  set, helpers are used.
 
 ## Without a model
 

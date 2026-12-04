@@ -74,6 +74,16 @@ pub trait Reviewer: Send + Sync {
     /// The models it can ask, in the order they are preferred.
     fn models(&self) -> Vec<String>;
     async fn review(&self, request: &ReviewRequest) -> Result<ReviewReply>;
+    /// Why it has nothing to ask right now, when `models` is empty for a reason the owner can
+    /// read (no coding-agent lane has room, the host cannot be reached).
+    fn unavailable(&self) -> Option<String> {
+        None
+    }
+    /// Whether what it can ask changes with the lanes' quota, so a task short of a second model
+    /// family waits for a lane instead of waiting for the owner to configure one.
+    fn waits_on_lanes(&self) -> bool {
+        false
+    }
 }
 
 /// The model family behind a model id, so two reviewers can be told apart from one reviewer
@@ -85,6 +95,8 @@ pub fn family_of(model: &str) -> String {
         ("claude", "anthropic"),
         ("anthropic", "anthropic"),
         ("gpt", "openai"),
+        ("codex", "openai"),
+        ("antigravity", "google"),
         ("openai", "openai"),
         ("o1", "openai"),
         ("o3", "openai"),
@@ -391,7 +403,7 @@ impl Reviewer for NoReviewer {
 
     async fn review(&self, _request: &ReviewRequest) -> Result<ReviewReply> {
         anyhow::bail!(
-            "no reviewer is configured; set tasks.verification.reviewer_monthly_ceiling_usd"
+            "no reviewer is configured; set tasks.verification.reviewer_helpers or reviewer_monthly_ceiling_usd"
         )
     }
 }
@@ -586,6 +598,10 @@ mod tests {
         assert_eq!(family_of("openai/gpt-5.4"), "openai");
         assert_eq!(family_of("o4-mini"), "openai");
         assert_eq!(family_of("gemini-2.5-flash"), "google");
+        // A coding agent named as a lane stands for the family behind it.
+        assert_eq!(family_of("claude-code"), "anthropic");
+        assert_eq!(family_of("codex"), "openai");
+        assert_eq!(family_of("antigravity"), "google");
         assert_eq!(family_of("deepseek-chat"), "deepseek");
         assert_eq!(family_of("someone/unknown-model"), "someone");
         assert_ne!(family_of("claude-x"), family_of("gpt-x"));

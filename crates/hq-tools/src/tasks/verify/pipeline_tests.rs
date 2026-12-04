@@ -2626,3 +2626,208 @@ mod second_opinions {
         assert!(err.to_string().contains("no task"), "{err}");
     }
 }
+
+// Reviews by a helper session on a lane with quota (`reviewer_helpers`): no ceiling is set.
+mod helper_reviews {
+    use super::*;
+    use crate::tasks::verify::helper_reviewer::HelperReviewer;
+    use crate::tasks::verify::helper_reviewer::fake::{ScriptedRunner, open, shut};
+    use hq_db::harness_sessions_registry::{self as registry, NewSession, Placement};
+    use std::time::Duration;
+
+    fn helper_world(gh: FakeGitHub) -> World {
+        let mut w = World::code(gh);
+        w.cfg.reviewer_monthly_ceiling_usd = None;
+        w.cfg.reviewer_helpers = true;
+        sync(&w.db, &w.cfg);
+        w
+    }
+
+    fn reviewer(
+        lanes: Vec<crate::harness_session::choose::Lane>,
+        runner: &Arc<ScriptedRunner>,
+    ) -> HelperReviewer {
+        HelperReviewer::new(Ok(lanes), runner.clone(), Duration::from_secs(1))
+    }
+
+    #[tokio::test]
+    async fn with_no_ceiling_a_task_in_review_gets_a_verdict_from_a_helper() {
+        let w = helper_world(merged_pr_github(CLEAN_DIFF));
+        assert!(w.cfg.reviewer_monthly_ceiling_usd.is_none());
+        let pass = w
+            .answer("pass", &["pr_state", "required_checks"], &[])
+            .await;
+        let runner = ScriptedRunner::new(vec![("claude-code", Ok(pass))]);
+        let done = w
+            .verify_with(&reviewer(vec![open("claude-code")], &runner))
+            .await;
+        assert!(completed(&done), "{done:?}");
+        assert_eq!(runner.lanes_run(), ["claude-code"]);
+        let prompt = runner.ran.lock().unwrap()[0].1.clone();
+        // The evidence goes in fenced as data, and the helper is told to report and change nothing.
+        assert!(prompt.contains("<observations>") && prompt.contains("report_review"));
+        assert!(prompt.contains("do not edit, create or delete anything"));
+        assert_eq!(verdicts(&w.db)[0].verdict, "pass");
+    }
+
+    #[tokio::test]
+    async fn a_lane_over_its_limit_is_skipped() {
+        let w = helper_world(merged_pr_github(CLEAN_DIFF));
+        let pass = w
+            .answer("pass", &["pr_state", "required_checks"], &[])
+            .await;
+        let runner = ScriptedRunner::new(vec![("codex", Ok(pass))]);
+        let lanes = vec![
+            shut("claude-code", "at its quota block line"),
+            open("codex"),
+        ];
+        let done = w.verify_with(&reviewer(lanes, &runner)).await;
+        assert!(completed(&done), "{done:?}");
+        assert_eq!(
+            runner.lanes_run(),
+            ["codex"],
+            "the lane at its line never ran"
+        );
+    }
+
+    #[tokio::test]
+    async fn with_no_usable_lane_the_task_waits_and_says_why_without_telling_the_owner() {
+        let w = helper_world(merged_pr_github(CLEAN_DIFF));
+        let runner = ScriptedRunner::new(vec![]);
+        let lanes = vec![
+            shut("claude-code", "at its quota block line"),
+            shut("opencode", "not installed on this host"),
+        ];
+        let done = w.verify_with(&reviewer(lanes, &runner)).await;
+        assert!(
+            matches!(&done, Finished::Deferred { waiting_for: WaitingFor::Verifier, reason, .. }
+                if reason.contains("claude-code (at its quota block line)") && reason.contains("opencode")),
+            "{done:?}"
+        );
+        assert!(runner.lanes_run().is_empty());
+        assert!(verdicts(&w.db).is_empty(), "waiting is not a verdict");
+        assert_eq!(
+            get(&w.db).status,
+            t::STATUS_READY_FOR_REVIEW,
+            "never passed"
+        );
+
+        // A host that cannot be reached waits the same way.
+        let down = HelperReviewer::new(
+            Err(anyhow!("host unreachable: no route")),
+            runner.clone(),
+            Duration::from_secs(1),
+        );
+        let done = w.verify_with(&down).await;
+        assert!(
+            matches!(&done, Finished::Deferred { waiting_for: WaitingFor::Verifier, reason, .. } if reason.contains("host unreachable")),
+            "{done:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_helper_that_fails_to_review_leaves_the_task_waiting_for_a_lane() {
+        let w = helper_world(merged_pr_github(CLEAN_DIFF));
+        let runner = ScriptedRunner::new(vec![("claude-code", Err(anyhow!("gave no verdict")))]);
+        let done = w
+            .verify_with(&reviewer(vec![open("claude-code")], &runner))
+            .await;
+        assert!(
+            matches!(&done, Finished::Deferred { waiting_for: WaitingFor::Verifier, reason, .. } if reason.contains("gave no verdict")),
+            "{done:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lane_that_did_not_do_the_work_is_asked_first() {
+        let w = helper_world(merged_pr_github(CLEAN_DIFF));
+        // The worker ran on claude-code, which the owner's order lists first.
+        w.db.with_conn(|c| {
+            registry::insert(
+                c,
+                &NewSession {
+                    id: "hs-worker",
+                    harness: "claude-code",
+                    label: "work",
+                    cwd: "/t",
+                    mission_id: Some("tk-1"),
+                    placement: Placement {
+                        host: "native",
+                        agent_name: "hs-worker",
+                        workspace_id: "w",
+                        pane_id: "p",
+                    },
+                    purpose: None,
+                },
+            )
+        })
+        .unwrap();
+        let pass = w
+            .answer("pass", &["pr_state", "required_checks"], &[])
+            .await;
+        let runner =
+            ScriptedRunner::new(vec![("codex", Ok(pass.clone())), ("claude-code", Ok(pass))]);
+        let lanes = vec![open("claude-code"), open("codex")];
+        let done = w.verify_with(&reviewer(lanes, &runner)).await;
+        assert!(completed(&done), "{done:?}");
+        assert_eq!(runner.lanes_run(), ["codex"]);
+    }
+
+    #[tokio::test]
+    async fn a_tier_2_task_needs_two_families_and_waits_for_a_lane_when_it_has_one() {
+        let w = helper_world(merged_pr_github(SKIP_DIFF));
+        assert_eq!(w.evidence().await.tier, 2);
+        let ok = w
+            .answer(
+                "pass",
+                &["pr_state", "required_checks"],
+                &[("skipped_test", true)],
+            )
+            .await;
+        // Two lanes of one family are one opinion, and that is a wait for a lane, not for the owner.
+        let runner = ScriptedRunner::new(vec![("claude-code", Ok(ok.clone()))]);
+        let lanes = vec![
+            open("claude-code"),
+            shut("codex", "at its quota block line"),
+        ];
+        let done = w.verify_with(&reviewer(lanes, &runner)).await;
+        assert!(
+            matches!(&done, Finished::Deferred { waiting_for: WaitingFor::Verifier, reason, .. } if reason.contains("another lane")),
+            "{done:?}"
+        );
+        // With a lane of another family it goes ahead.
+        let runner = ScriptedRunner::new(vec![("claude-code", Ok(ok.clone())), ("codex", Ok(ok))]);
+        let lanes = vec![open("claude-code"), open("codex")];
+        let done = w.verify_with(&reviewer(lanes, &runner)).await;
+        assert!(
+            matches!(
+                &done,
+                Finished::Recorded {
+                    moved: Moved::Held,
+                    ..
+                }
+            ),
+            "{done:?}"
+        );
+        assert_eq!(runner.lanes_run(), ["claude-code", "codex"]);
+        assert_eq!(
+            verdicts(&w.db).last().unwrap().independence,
+            "different_model"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_usd_ceiling_is_not_consulted_for_a_helper_review() {
+        // A ceiling already used up would stop a model review; it does not stop a helper.
+        let mut w = helper_world(merged_pr_github(CLEAN_DIFF));
+        w.cfg.reviewer_monthly_ceiling_usd = Some(0.01);
+        let pass = w
+            .answer("pass", &["pr_state", "required_checks"], &[])
+            .await;
+        let runner = ScriptedRunner::new(vec![("claude-code", Ok(pass))]);
+        let done = w
+            .verify_with(&reviewer(vec![open("claude-code")], &runner))
+            .await;
+        assert!(completed(&done), "{done:?}");
+    }
+}

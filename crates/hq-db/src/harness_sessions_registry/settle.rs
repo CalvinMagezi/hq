@@ -106,6 +106,30 @@ pub fn done_report(conn: &Connection, id: &str) -> Result<Option<DoneReport>> {
     Ok(text.and_then(|t| serde_json::from_str(&t).ok()))
 }
 
+/// Longest verdict kept, in bytes: a review of a dozen criteria with notes fits several times over.
+pub const MAX_REVIEW_VERDICT_BYTES: usize = 24_000;
+
+/// Keep the verdict a review helper reported. It lands once: a second report, or one for a session
+/// that does not exist, changes nothing and returns false.
+pub fn store_review_verdict(conn: &Connection, id: &str, verdict: &str) -> Result<bool> {
+    let n = conn.execute(
+        "UPDATE harness_sessions SET review_verdict = ?2 WHERE id = ?1 AND review_verdict IS NULL",
+        params![id, verdict],
+    )?;
+    Ok(n == 1)
+}
+
+pub fn review_verdict_of(conn: &Connection, id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT review_verdict FROM harness_sessions WHERE id = ?1",
+            params![id],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// Start the clock for a driven, running helper whose finished turn HQ was just told about. The
 /// finished wake counts as the first ask. False for a helper nobody drives, one already settling,
 /// or one HQ marked to keep.

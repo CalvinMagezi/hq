@@ -618,6 +618,17 @@ pub(super) fn merge(
         .collect()
 }
 
+/// The coding agents that worked on a task, by canonical name.
+fn worker_harnesses(env: &Env<'_>, task_id: &str) -> Vec<String> {
+    let id = task_id.to_string();
+    env.db
+        .with_conn(move |c| hq_db::harness_sessions_registry::list_for_mission(c, &id))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| crate::harness_alias::canonical_name(&r.harness).to_string())
+        .collect()
+}
+
 /// Asks the reviewer to judge the criteria against the recorded observations. A tier 2 task needs
 /// two reviewers from different model families; if only one family is available it is left
 /// undecided rather than passed on a single opinion.
@@ -628,8 +639,14 @@ pub async fn review(
     reviewer: &dyn Reviewer,
 ) -> Resolution {
     let ceiling = env.cfg.reviewer_monthly_ceiling_usd.unwrap_or(0.0);
-    match env.db.with_conn(t::reviewer_spend_this_month) {
-        Ok(spent) if spent >= ceiling => {
+    // A helper review costs lane quota, which the lanes themselves limit; no USD ceiling applies.
+    let spend = if env.cfg.reviewer_helpers {
+        Ok(0.0)
+    } else {
+        env.db.with_conn(t::reviewer_spend_this_month)
+    };
+    match spend {
+        Ok(spent) if !env.cfg.reviewer_helpers && spent >= ceiling => {
             return Resolution::defer(
                 format!("the reviewer ceiling for this month (${ceiling:.2}) is used"),
                 WaitingFor::Budget,
@@ -664,7 +681,14 @@ pub async fn review(
     let mut families: Vec<String> = Vec::new();
     let mut models_used: Vec<String> = Vec::new();
     let mut unusable: Option<String> = None;
-    for model in reviewer.models().into_iter().take(MAX_REVIEW_CALLS) {
+    let mut models = reviewer.models();
+    // Prefer a reviewer that did not do the work: stable, so the owner's order holds inside each group.
+    let worker = worker_harnesses(env, &ev.task.id);
+    models.sort_by_key(|m| worker.contains(&crate::harness_alias::canonical_name(m).to_string()));
+    if models.is_empty() {
+        unusable = reviewer.unavailable();
+    }
+    for model in models.into_iter().take(MAX_REVIEW_CALLS) {
         if families.len() >= need_families {
             break;
         }
@@ -706,6 +730,17 @@ pub async fn review(
     if answers.is_empty() {
         return Resolution::defer(
             unusable.unwrap_or_else(|| "no reviewer answered".to_string()),
+            WaitingFor::Verifier,
+            REVIEWER_RETRY_SECS,
+        );
+    }
+    if families.len() < need_families && reviewer.waits_on_lanes() {
+        return Resolution::defer(
+            format!(
+                "a tier {} task needs reviews from {need_families} model families and only {} could be had: waiting for another lane with quota",
+                ev.tier,
+                families.join(", ")
+            ),
             WaitingFor::Verifier,
             REVIEWER_RETRY_SECS,
         );

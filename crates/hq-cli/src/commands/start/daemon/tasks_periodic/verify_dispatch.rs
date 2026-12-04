@@ -11,7 +11,7 @@ use anyhow::Result;
 use hq_core::config::{HqConfig, VerificationMode};
 use hq_db::Database;
 use hq_tools::tasks::verify::{
-    DispatchReport, Env, GhCli, LlmReviewer, NoReviewer, Reviewer, advance_sweeps,
+    DispatchReport, Env, GhCli, HelperReviewer, LlmReviewer, NoReviewer, Reviewer, advance_sweeps,
     answer_second_opinions, dispatch,
 };
 use std::path::{Path, PathBuf};
@@ -21,6 +21,9 @@ use std::time::Duration;
 
 /// How long one pass may run before the rest of the queue is left to the next one.
 const PASS_DEADLINE: Duration = Duration::from_secs(20 * 60);
+
+/// Least time a helper review may take before it is given up on: a session starts, reads and answers.
+const HELPER_REVIEW_MIN: Duration = Duration::from_secs(300);
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
@@ -70,14 +73,22 @@ pub async fn run_verify_dispatch(
     Ok(())
 }
 
-/// The reviewer for one pass. The router is built only when the owner set a monthly ceiling;
+/// The reviewer for one pass. With `reviewer_helpers` it is a helper session on a lane with quota
+/// (no ceiling applies); else the router is built only when the owner set a monthly ceiling, and
 /// without one nothing here can reach a model (the gate defers first, and this one refuses).
-fn reviewer_for(cfg: &hq_core::config::VerificationConfig) -> Box<dyn Reviewer> {
-    if cfg.reviewer_enabled() {
+async fn reviewer_for(db: &Database, config: &HqConfig) -> Box<dyn Reviewer> {
+    let cfg = &config.tasks.verification;
+    let timeout = Duration::from_secs(cfg.reviewer_timeout_secs.max(5));
+    if cfg.reviewer_helpers {
+        // A review is a whole session, which takes minutes, so the model call's two minutes
+        // would cut every one short.
+        let timeout = timeout.max(HELPER_REVIEW_MIN);
+        Box::new(HelperReviewer::start(Arc::new(db.clone()), config, timeout).await)
+    } else if cfg.reviewer_enabled() {
         Box::new(LlmReviewer::new(
             Arc::new(hq_llm::router::LlmRouter::from_env()),
             cfg.reviewers(),
-            Duration::from_secs(cfg.reviewer_timeout_secs.max(5)),
+            timeout,
         ))
     } else {
         Box::new(NoReviewer)
@@ -94,7 +105,7 @@ async fn pass(vault_path: &Path, db: &Database, config: &HqConfig) -> Result<Dis
         cfg,
         route_tags: config.tasks.route_tags,
     };
-    let reviewer = reviewer_for(cfg);
+    let reviewer = reviewer_for(db, config).await;
     let report = dispatch(&env, reviewer.as_ref()).await?;
     // The live queue comes first; sweeps use what is left of the pass.
     match advance_sweeps(
@@ -158,16 +169,21 @@ mod tests {
     use super::*;
     use hq_core::config::VerificationConfig;
 
-    #[test]
-    fn with_no_ceiling_the_reviewer_has_no_model_to_call() {
+    #[tokio::test]
+    async fn with_no_ceiling_the_reviewer_has_no_model_to_call() {
+        let db = Database::open_memory().unwrap();
         for ceiling in [None, Some(0.0), Some(-1.0)] {
-            let cfg = VerificationConfig {
+            let mut config = HqConfig::default();
+            config.tasks.verification = VerificationConfig {
                 mode: VerificationMode::Shadow,
                 reviewer_monthly_ceiling_usd: ceiling,
                 reviewer_models: vec!["premium".into()],
                 ..VerificationConfig::default()
             };
-            assert!(reviewer_for(&cfg).models().is_empty(), "{ceiling:?}");
+            assert!(
+                reviewer_for(&db, &config).await.models().is_empty(),
+                "{ceiling:?}"
+            );
         }
     }
 }

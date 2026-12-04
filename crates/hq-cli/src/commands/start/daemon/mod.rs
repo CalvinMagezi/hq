@@ -305,7 +305,7 @@ const MOBILE_REMOVED_DAEMON_TASKS: &[&str] = &["disk-watchdog"];
 /// `verify-dispatch` is not here on purpose. It reads the config on every tick and does nothing
 /// while `tasks.verification.mode` is `off`, so the owner switching verification on (from the
 /// chat, with no restart) takes effect on the phone too. It calls a model only when the owner set
-/// `reviewer_monthly_ceiling_usd`; without it, it reads GitHub for evidence and records verdicts.
+/// `reviewer_monthly_ceiling_usd` and starts review helpers only with `reviewer_helpers`; without either, it reads GitHub for evidence and records verdicts.
 const MOBILE_DATA_SAVER_REMOVED_DAEMON_TASKS: &[&str] =
     &["memory-consolidation", "inbox-triage", "email-poll"];
 
