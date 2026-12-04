@@ -394,6 +394,18 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for an update of a computer's host: exactly this call, host and versions included.
+        if denial.is_none()
+            && tool_name == hq_tools::host_update::TOOL
+            && hq_tools::host_update::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(
+                hq_tools::host_update::MARKER_ARG.into(),
+                Value::String(digest),
+            );
+        }
         // Only now does the settings tool get the secret that lets it write. No other path sets it.
         if denial.is_none()
             && tool_name == hq_tools::task_lifecycle_settings::TOOL
@@ -419,6 +431,7 @@ impl GovernedTool {
             map.remove(super::folder_scope::CONFINE_ARG);
             // Only an approval this layer just saw spent may set it (`owner_decision`).
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
+            map.remove(hq_tools::host_update::MARKER_ARG);
             map.remove(hq_tools::task_lifecycle_settings::APPROVED_ARG);
         }
 

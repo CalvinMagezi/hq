@@ -39,7 +39,24 @@ pub struct CheckReport {
     pub available_git_sha: Option<String>,
     pub update_available: bool,
     pub blocked: bool,
+    /// Whether the release carries a binary for this platform. A release can be missing one (a
+    /// Mac build that never got a runner), which is not an error and not a build to wait for.
+    pub platform_published: bool,
     pub note: Option<String>,
+}
+
+/// A release binary downloaded, checked against the signed manifest, run once with `--version`,
+/// signed for this machine when the platform wants it, and staged beside the install path
+/// ([`Layout::staged_binary`], so the final rename stays on one filesystem). Nothing is in place
+/// yet. It holds the update lock until it is dropped, so two callers cannot stage at once.
+#[derive(Debug)]
+pub struct Prepared {
+    pub from: Installed,
+    pub to: Installed,
+    pub staged: PathBuf,
+    pub warnings: Vec<String>,
+    pointer_seq: Option<(u64, String)>,
+    _lock: UpdateLock,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -369,8 +386,105 @@ impl Engine<'_> {
             available_git_sha: Some(resolved.manifest.git_sha.clone()),
             update_available,
             blocked,
+            platform_published: resolved
+                .manifest
+                .artifact(&manifest::binary_artifact_name_for(
+                    &resolved.manifest.version,
+                    &self.platform,
+                ))
+                .is_some(),
             note,
         })
+    }
+
+    /// Stages the channel head's binary for a caller that swaps files and restarts by itself (a
+    /// host on someone's own computer, which has no service manager of the updater's kind). Does
+    /// everything `apply` does before the swap, for the binary only: the signed pointer and
+    /// manifest, the replay and downgrade checks, a blocked version, the platform's artifact, its
+    /// size and SHA-256, a strict single-file unpack, the staged `--version`, and the platform's
+    /// signing. `expect_version` is what the owner approved: if the channel now offers another
+    /// release, nothing is downloaded. The version must be newer than the running one.
+    pub async fn prepare_binary(&self, expect_version: Option<&str>) -> Result<Prepared> {
+        swap::make_private_dir(&self.layout.state_dir)?;
+        let lock = UpdateLock::acquire(&self.layout.lock_file())?;
+        let mut state = State::load(&self.layout)?;
+        let resolved = self.resolve(None).await?;
+        let m = &resolved.manifest;
+        if let Some(expect) = expect_version
+            && expect != m.version
+        {
+            return Err(UpdateError::Invalid {
+                what: "release",
+                reason: format!(
+                    "the {} channel now offers {}, not the {expect} that was asked for",
+                    self.cfg.channel, m.version
+                ),
+            });
+        }
+        let (target, current) = (m.semver(), self.current_semver()?);
+        if target < current {
+            return Err(UpdateError::Downgrade {
+                current: self.current.version.clone(),
+                target: m.version.clone(),
+            });
+        }
+        if target == current {
+            return Err(UpdateError::Invalid {
+                what: "release",
+                reason: format!("already running {}", m.version),
+            });
+        }
+        if state.is_blocked(&m.version) {
+            return Err(UpdateError::Blocked(m.version.clone()));
+        }
+        let _ = std::fs::remove_dir_all(self.layout.work_dir());
+        let mut warnings = resolved.warnings.clone();
+        let staged = async {
+            self.stage(&resolved, false).await?;
+            self.sign_staged(m, &mut warnings).await
+        }
+        .await;
+        if let Err(e) = staged {
+            self.cleanup_staging();
+            if matches!(
+                e,
+                UpdateError::StagedBinary(_)
+                    | UpdateError::UnsafeArchive(_)
+                    | UpdateError::Invalid { .. }
+            ) {
+                state.block(&m.version, self.cfg.blocked_ttl_secs);
+                let _ = state.save(&self.layout);
+            }
+            return Err(e);
+        }
+        Ok(Prepared {
+            from: self.current.clone(),
+            to: Installed {
+                version: m.version.clone(),
+                git_sha: m.git_sha.clone(),
+            },
+            staged: self.layout.staged_binary(),
+            warnings,
+            pointer_seq: resolved.pointer_seq,
+            _lock: lock,
+        })
+    }
+
+    /// Remembers the channel pointer a swapped-in release came from, so an older one is refused
+    /// from then on. Call it once the staged binary is in place.
+    pub fn record_swapped(&self, prepared: &Prepared) {
+        if let Some((seq, sha)) = &prepared.pointer_seq
+            && let Ok(mut state) = State::load(&self.layout)
+            && state.record_pointer(&self.cfg.channel, *seq, sha)
+        {
+            let _ = state.save(&self.layout);
+        }
+    }
+
+    /// Removes the staged file of a release that will not be swapped in after all.
+    pub fn discard(&self, prepared: Prepared) {
+        drop(prepared);
+        let _ = std::fs::remove_file(self.layout.staged_binary());
     }
 
     /// The macOS restarter cannot stop the service, so a swap or database
@@ -632,7 +746,7 @@ impl Engine<'_> {
         Ok(dest)
     }
 
-    async fn stage(&self, resolved: &Resolved) -> Result<bool> {
+    async fn stage(&self, resolved: &Resolved, with_web: bool) -> Result<bool> {
         let m = &resolved.manifest;
         let work = WorkDir(self.layout.work_dir().join(std::process::id().to_string()));
         swap::make_private_dir(&work.0)?;
@@ -650,7 +764,7 @@ impl Engine<'_> {
             .download_artifact(resolved, &bin_name, limits.max_binary_bytes, &work.0)
             .await?;
         let web_name = manifest::web_artifact_name(&m.version);
-        let web_tgz = if m.artifact(&web_name).is_some() {
+        let web_tgz = if with_web && m.artifact(&web_name).is_some() {
             Some(
                 self.download_artifact(resolved, &web_name, limits.max_web_bytes, &work.0)
                     .await?,
@@ -809,7 +923,7 @@ impl Engine<'_> {
         let m = &resolved.manifest;
         // A killed run can leave a work dir behind; sweep it while holding the lock.
         let _ = std::fs::remove_dir_all(self.layout.work_dir());
-        let has_web = match self.stage(resolved).await {
+        let has_web = match self.stage(resolved, true).await {
             Ok(w) => w,
             Err(e) => {
                 self.cleanup_staging();

@@ -18,9 +18,14 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// Methods a remote caller may use. `host.stop` is left out (a remote key must
 /// not end the host), and so is `agent.report`, which belongs to the agent's own
 /// hooks on the machine where it runs. `host.lockdown` is in so HQ can stop a
-/// machine's agents from anywhere; unlocking has no method at all.
-const ALLOWED: [&str; 36] = [
+/// machine's agents from anywhere; unlocking has no method at all. The three `host.update_*`
+/// methods let HQ ask the host to update itself: the host pulls and checks the signed release
+/// on its own and nothing the caller sends becomes a file or a command (`crate::update`).
+const ALLOWED: [&str; 39] = [
     "host.status",
+    "host.update_check",
+    "host.update_apply",
+    "host.update_confirm",
     "host.programs",
     "host.realpath",
     "host.lockdown",

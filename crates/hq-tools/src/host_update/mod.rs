@@ -1,0 +1,305 @@
+//! `host_update`: HQ asks another computer's host to update its own `hq` build, from chat.
+//!
+//! The host pulls the release itself (signed channel pointer, signed manifest, SHA-256, a staged
+//! `--version` check), keeps the old build, replaces its own file and exits for its service manager
+//! to start the new one. HQ only signals "update now" and follows. Design, limits and what is
+//! checked: "Updating a host from chat" in `docs/AGENT_HOST.md`.
+//!
+//! `check` and `status` read. `apply` is in the always-ask class (`hq-agent`'s `always_ask_reason`):
+//! in the owner's chat it waits for an approval card that names the computer and the version change
+//! and is bound to the exact arguments; a turn with nobody to ask (Drive, a watch, a follow-up) never
+//! runs it. After a spent approval the governance layer sets [`MARKER_ARG`] to the call's argument
+//! digest, and `apply` does nothing without it. Native sessions drop every `_hq_*` key a model sent
+//! and the MCP gateway drops every `_hq_native_*` key a caller sent, so neither can forge it.
+
+mod follow;
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use hq_db::Database;
+use serde_json::{Value, json};
+
+use crate::agent_host::{AgentHostError, Host, UpdateOp, blocking};
+use crate::registry::HqTool;
+use crate::util::arg_str;
+pub use follow::{Outcome, Timing};
+
+pub const TOOL: &str = "host_update";
+/// Set by the governance layer after the owner approved exactly this call; never by a caller.
+pub const MARKER_ARG: &str = "_hq_native_host_update";
+const MAX_FIELD_CHARS: usize = 80;
+
+/// Whether this call changes a computer: only `apply` does.
+pub fn changes_computer(args: &Value) -> bool {
+    arg_str(args, "action") == "apply"
+}
+
+fn word(args: &Value, key: &str) -> String {
+    arg_str(args, key).trim().to_string()
+}
+
+/// A host name or a version, one short plain word: nothing that could hide anything on a card.
+fn plain_word(s: &str, extra: &[char]) -> bool {
+    !s.is_empty()
+        && s.chars().count() <= MAX_FIELD_CHARS
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+}
+
+fn forced(args: &Value) -> bool {
+    args.get("force").and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Why an `apply` may not be asked about at all, or `None` when the owner may be asked. Checked
+/// before any card is made and again in the tool, so a refusal never costs the owner an approval.
+pub fn refusal(args: &Value) -> Option<String> {
+    match arg_str(args, "action").as_str() {
+        "" | "check" | "status" => return None,
+        "apply" => {}
+        other => {
+            return Some(format!(
+                "unknown action '{other}': use check, status or apply"
+            ));
+        }
+    }
+    if let Some(v) = args.get("force").filter(|v| !v.is_null())
+        && !v.is_boolean()
+    {
+        return Some("force is true or false.".into());
+    }
+    // A helper, a connector, the handoff key and a team all act on behalf of someone else.
+    // None of them may update a computer, whatever a marker says.
+    let others = [
+        crate::harness_session::FROM_SESSION_ARG,
+        crate::harness_session::CALLER_SESSION_ARG,
+        crate::harness_session::CONNECTOR_ARG,
+        crate::harness_session::HANDOFF_SCOPE_ARG,
+        crate::harness_session::TASKS_SCOPE_ARG,
+        "team",
+    ];
+    if others.iter().any(|k| {
+        args.get(*k)
+            .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty()))
+    }) {
+        return Some(
+            "Only the owner's own chat can update a computer, not a helper, a team or a connector."
+                .into(),
+        );
+    }
+    if !plain_word(&word(args, "host"), &['-', '_', '.']) {
+        return Some("Name the computer to update (host), as `host_update` check shows it.".into());
+    }
+    for key in ["from", "to"] {
+        if !plain_word(&word(args, key), &['-', '_', '.', '+']) {
+            return Some(format!(
+                "Give {key}: the version, as `host_update` check shows it (from is what the host runs now, to is what it would run). The owner approves that exact change."
+            ));
+        }
+    }
+    if word(args, "from") == word(args, "to") {
+        return Some("from and to are the same version: there is nothing to update.".into());
+    }
+    None
+}
+
+/// Whether the owner approved exactly this call: the marker governance sets after a spent
+/// approval carries the digest of the arguments it approved.
+pub fn authorised(args: &Value) -> bool {
+    args.get(MARKER_ARG)
+        .and_then(Value::as_str)
+        .is_some_and(|m| m == hq_core::approval_key::args_digest(args))
+}
+
+/// The card's account of what an update does, built from the arguments, never from anything the
+/// model says about itself. `None` for a call that changes nothing.
+pub fn describe(args: &Value) -> Option<String> {
+    if !changes_computer(args) {
+        return None;
+    }
+    let (host, from, to) = (word(args, "host"), word(args, "from"), word(args, "to"));
+    let helpers = if forced(args) {
+        "You said to go ahead although helpers are working: any that are will be stopped by the restart, and HQ resumes them once the host is back."
+    } else {
+        "It does not start if a helper on that computer is working or waiting for an answer."
+    };
+    Some(format!(
+        "This updates the HQ host on {host} from {from} to {to}.\n\n\
+         The host downloads the release itself from HQ's signed release channel and checks its signature and SHA-256 before it uses it. \
+         It keeps its current build as a backup, replaces its own program file and restarts through its service manager. \
+         {helpers}\n\n\
+         If the new build does not start, or HQ cannot confirm it within a few minutes, the host puts the old build back by itself. \
+         Only that host's program file changes: other copies of hq on that computer (the app, the bridge, the daemon) are not touched. \
+         HQ tells you in the chat inbox how it ended."
+    ))
+}
+
+fn brief(e: &AgentHostError) -> String {
+    match e {
+        AgentHostError::Unreachable { host, detail } => format!("{host} did not answer: {detail}"),
+        AgentHostError::Api { code, message } => format!("{code}: {message}"),
+    }
+}
+
+fn host_call(host: &Host, op: UpdateOp, params: &Value) -> Result<Value> {
+    host.update_call(op, params).map_err(|e| match &e {
+        AgentHostError::Api { code, .. } if code == "unsupported" || code == "unknown_method" => {
+            anyhow::anyhow!(
+                "{} cannot update itself yet: its host program is too old to know how. Install a release build with host updates there once (install.sh), and it can be updated from chat from then on.",
+                host.name()
+            )
+        }
+        _ => anyhow::anyhow!("{}", brief(&e)),
+    })
+}
+
+/// What the host says about its build and the channel, shaped for the owner's chat.
+pub fn check(host: &Host) -> Result<Value> {
+    let found = host_call(host, UpdateOp::Check, &json!({}))?;
+    let version = |side: &str| {
+        found[side]
+            .get("version")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+    };
+    let (current, latest) = (version("current"), version("latest"));
+    let can = found["can_update"].as_bool().unwrap_or(false);
+    let next = if can {
+        format!(
+            "{} runs {} and the {} channel has {}. To update it, call host_update with action apply, host, from and to; the owner approves it on a card.",
+            host.name(),
+            current.as_deref().unwrap_or("?"),
+            found["channel"].as_str().unwrap_or("release"),
+            latest.as_deref().unwrap_or("?")
+        )
+    } else if found["update_available"].as_bool().unwrap_or(false) {
+        format!(
+            "A newer release exists but {} cannot take it now: {}",
+            host.name(),
+            found["cannot_because"].as_str().unwrap_or("unknown reason")
+        )
+    } else {
+        format!("{} is up to date.", host.name())
+    };
+    Ok(json!({
+        "host": host.name(),
+        "current": found["current"], "latest": found["latest"], "channel": found["channel"],
+        "update_available": found["update_available"], "can_update": can,
+        "cannot_because": found["cannot_because"], "note": found["note"],
+        "busy": found["busy"],
+        "next": next,
+    }))
+}
+
+/// The host's own account of an update in progress or the last one.
+pub fn status(host: &Host) -> Result<Value> {
+    let found = host_call(host, UpdateOp::Status, &json!({}))?;
+    Ok(json!({
+        "host": host.name(),
+        "host_version": found["host_version"], "build_sha": found["build_sha"],
+        "update": found["update"],
+    }))
+}
+
+/// Pulls, swaps and restarts `host`, after the owner approved exactly `args`. Returns once the host
+/// has started; a background follower confirms the new build, resumes helpers and leaves an
+/// inbox note (see [`follow`]).
+pub async fn apply(db: &Arc<Database>, host: Host, args: &Value) -> Result<Value> {
+    if let Some(why) = refusal(args) {
+        bail!(why);
+    }
+    if !authorised(args) {
+        bail!(
+            "Updating a computer needs the owner's approval of exactly this call, which only the owner's own chat in its normal permission mode can get. Nothing was changed. Ask the owner."
+        );
+    }
+    let (from, to, force) = (word(args, "from"), word(args, "to"), forced(args));
+    let name = host.name().to_string();
+    let guard = follow::Guard::take(&name)?;
+    let link = follow::Live::new(host, db.clone());
+    let started = {
+        let (link, from, to) = (link.clone(), from.clone(), to.clone());
+        blocking(move || follow::begin(&link, &from, &to, force)).await??
+    };
+    let (note_db, host_name) = (db.clone(), name.clone());
+    tokio::spawn(async move {
+        let _guard = guard;
+        let outcome = blocking(move || follow::follow(&link, &started, &Timing::default()))
+            .await
+            .unwrap_or_else(|e| Outcome::Failed(e.to_string()));
+        follow::announce(&note_db, &host_name, &from, &to, &outcome);
+    });
+    Ok(json!({
+        "started": true, "host": name, "from": word(args, "from"), "to": word(args, "to"),
+        "tell_the_owner": format!("{name} is updating to {}. It downloads the release, restarts and comes back in a few minutes; if the new build does not come up it goes back to the old one by itself. HQ confirms it, resumes any helpers and leaves a note in the inbox. Look at host_update status to follow it.", word(args, "to")),
+    }))
+}
+
+pub struct HostUpdateTool {
+    db: Arc<Database>,
+}
+
+impl HostUpdateTool {
+    pub fn new(db: Arc<Database>) -> Self {
+        Self { db }
+    }
+}
+
+#[async_trait]
+impl HqTool for HostUpdateTool {
+    fn name(&self) -> &str {
+        TOOL
+    }
+    fn description(&self) -> &str {
+        "Update the hq build a computer's host runs, for example the owner's laptop while HQ runs on their phone. `check` asks the host what it runs, what the release channel offers, whether it can update now and what is busy (no changes, no approval). `apply` makes the host pull the release itself, verify its signature and checksum, keep the old build as a backup, swap and restart, and puts back the old build if the new one fails; the owner approves it once on a card naming the computer and the change, and HQ never applies without that. `apply` needs host, from and to exactly as `check` showed them, and refuses when a helper there is working or waiting unless the owner said to go ahead anyway (force). It returns at once; HQ confirms the new build, resumes helpers and leaves an inbox note when it ends. `status` shows an update under way or the last one. Always `check` first, and say what you found before you ask to apply."
+    }
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "action": { "type": "string", "enum": ["check", "apply", "status"], "default": "check" },
+                "host": { "type": "string", "description": "The computer, as host_overview names it" },
+                "from": { "type": "string", "description": "apply: the version the host runs now, from check" },
+                "to": { "type": "string", "description": "apply: the version to install, from check" },
+                "force": { "type": "boolean", "default": false, "description": "apply: only when the owner said to go ahead although helpers there are working; they are stopped by the restart and resumed after it" }
+            }
+        })
+    }
+    fn category(&self) -> &str {
+        "harness"
+    }
+    async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
+        // Before any card: an update that could never run is not put to the owner.
+        match refusal(args) {
+            Some(message) => hq_core::types::ValidationResult::Err {
+                message,
+                error_code: 0,
+                behavior: hq_core::types::ValidationBehavior::Block,
+            },
+            None => hq_core::types::ValidationResult::ok(),
+        }
+    }
+    async fn execute(&self, args: Value) -> Result<Value> {
+        if let Some(why) = refusal(&args) {
+            bail!(why);
+        }
+        let action = match arg_str(&args, "action").as_str() {
+            "" => "check".to_string(),
+            other => other.to_string(),
+        };
+        let named = word(&args, "host");
+        let host = if named.is_empty() {
+            blocking(crate::helper_setup::only_reachable_host).await??
+        } else {
+            blocking(move || crate::agent_host::host(Some(&named))).await??
+        };
+        match action.as_str() {
+            "check" => blocking(move || check(&host)).await?,
+            "status" => blocking(move || status(&host)).await?,
+            _ => apply(&self.db, host, &args).await,
+        }
+    }
+}

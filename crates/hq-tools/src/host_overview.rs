@@ -459,6 +459,9 @@ pub fn create_host_tools_with_extras(db: Arc<Database>) -> Vec<Box<dyn HqTool>> 
     tools.push(Box::new(crate::lane_quotas::LaneQuotasTool::new(
         db.clone(),
     )));
-    tools.push(Box::new(crate::helper_setup::HelperSetupTool::new(db)));
+    tools.push(Box::new(crate::helper_setup::HelperSetupTool::new(
+        db.clone(),
+    )));
+    tools.push(Box::new(crate::host_update::HostUpdateTool::new(db)));
     tools
 }

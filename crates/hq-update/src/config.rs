@@ -273,6 +273,13 @@ pub fn is_loopback_url(url: &str) -> bool {
     is_loopback_host(url)
 }
 
+/// Whether this process runs as root. A host on someone's own computer never should, and a
+/// download that is swapped over a file as root is not a thing to do for a user's request.
+pub fn running_as_root() -> bool {
+    // SAFETY: geteuid has no preconditions.
+    unsafe { libc::geteuid() == 0 }
+}
+
 pub fn is_trusted_file(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let Ok(meta) = std::fs::metadata(path) else {

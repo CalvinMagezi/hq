@@ -1,5 +1,5 @@
 # Tools that change things and are zone A by name: no approval for the tool as such.
-# config_manage, helper_setup, vault_export, hq_coder and the office tool ask for some arguments;
+# config_manage, helper_setup, host_update (apply), vault_export, hq_coder and the office tool ask for some arguments;
 # harness_session_send and _publish ask once the chat has read outside text.
 # sandbox_request is itself the gate: it approves under the owner's profile, asks the owner, or refuses.
 # context_note_write is reachable only with a helper's session token and is bounded by its task's notes: it creates a new note (never overwrites) or appends a dated section, so an owner prompt per write would stop an unattended helper at the last step.
@@ -33,6 +33,7 @@ harness_session_unsubscribe
 harness_session_watch
 helper_setup
 host_lockdown
+host_update
 hq
 hq_ask
 hq_ask_result

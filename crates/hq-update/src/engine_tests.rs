@@ -1687,3 +1687,144 @@ async fn musl_host_gets_a_clear_missing_platform_error_and_is_not_blocked() {
             .is_blocked("0.9.1")
     );
 }
+
+#[tokio::test]
+async fn prepare_binary_stages_the_verified_binary_and_changes_nothing_else() {
+    let f = fixture_with_release();
+    let engine = f.engine();
+    let prepared = engine.prepare_binary(Some("0.9.1")).await.unwrap();
+    assert_eq!(prepared.from.version, "0.9.0");
+    assert_eq!(prepared.to.version, "0.9.1");
+    assert_eq!(prepared.to.git_sha, NEW_SHA);
+    let layout = Layout::from_config(&f.cfg);
+    assert_eq!(prepared.staged, layout.staged_binary());
+    assert!(
+        fs::read_to_string(&prepared.staged)
+            .unwrap()
+            .contains(NEW_SHA)
+    );
+    // The install path, the web tree and the service are as they were.
+    assert!(f.installed_binary().contains(OLD_SHA));
+    assert_eq!(f.web_index(), "web 0.9.0 index.html");
+    assert!(!layout.staged_web().exists());
+    assert!(f.world.events().is_empty(), "{:?}", f.world.events());
+    // The lock is held until the staged file is dealt with.
+    assert!(matches!(
+        engine.prepare_binary(Some("0.9.1")).await,
+        Err(UpdateError::Locked)
+    ));
+    engine.discard(prepared);
+    assert!(!layout.staged_binary().exists());
+    engine.prepare_binary(None).await.unwrap();
+}
+
+#[tokio::test]
+async fn prepare_binary_signs_the_staged_file_and_checks_it_again() {
+    let f = fixture_with_release();
+    *f.world.signing.lock().unwrap() = Signing::Signs;
+    let prepared = f.engine().prepare_binary(Some("0.9.1")).await.unwrap();
+    assert!(
+        fs::read_to_string(&prepared.staged)
+            .unwrap()
+            .contains("SIGNED")
+    );
+    drop(prepared);
+
+    *f.world.signing.lock().unwrap() = Signing::SignsAndBreaksTheBinary;
+    let err = f.engine().prepare_binary(None).await.unwrap_err();
+    assert!(!matches!(err, UpdateError::Locked), "{err}");
+    assert!(!Layout::from_config(&f.cfg).staged_binary().exists());
+}
+
+#[tokio::test]
+async fn prepare_binary_refuses_a_release_that_is_not_the_one_approved() {
+    let f = fixture_with_release();
+    let err = f.engine().prepare_binary(Some("0.9.7")).await.unwrap_err();
+    assert!(
+        err.to_string().contains("now offers 0.9.1, not the 0.9.7"),
+        "{err}"
+    );
+    // Refused before any download: no staged file, no block.
+    let layout = Layout::from_config(&f.cfg);
+    assert!(!layout.staged_binary().exists());
+    assert!(State::load(&layout).unwrap().blocked.is_empty());
+}
+
+#[tokio::test]
+async fn prepare_binary_refuses_the_same_build_and_an_older_one() {
+    let f = fixture_with_release();
+    let same = f.engine_as("0.9.1", NEW_SHA).prepare_binary(None).await;
+    assert!(same.unwrap_err().to_string().contains("already running"),);
+    let newer = f.engine_as("0.9.5", NEW_SHA).prepare_binary(None).await;
+    assert!(matches!(newer, Err(UpdateError::Downgrade { .. })));
+    assert!(!Layout::from_config(&f.cfg).staged_binary().exists());
+}
+
+#[tokio::test]
+async fn prepare_binary_refuses_a_tampered_download_and_a_wrong_build() {
+    let f = Fixture::new();
+    f.publish_and_point(&ReleaseSpec::new("0.9.1", NEW_SHA));
+    let url = format!("{REPO_BASE}/v0.9.1/hq-0.9.1-linux-x86_64.tar.gz");
+    let mut bytes = f.http.get_raw(&url).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 0xff;
+    f.http.put(url, bytes);
+    let err = f.engine().prepare_binary(None).await.unwrap_err();
+    assert!(matches!(err, UpdateError::ChecksumMismatch { .. }), "{err}");
+    assert!(!Layout::from_config(&f.cfg).staged_binary().exists());
+
+    let f = Fixture::new();
+    let mut spec = ReleaseSpec::new("0.9.1", NEW_SHA);
+    spec.binary = Some(binary_content("0.9.1", "deadbeef999"));
+    f.publish_and_point(&spec);
+    let err = f.engine().prepare_binary(None).await.unwrap_err();
+    assert!(matches!(err, UpdateError::StagedBinary(_)), "{err}");
+    // The wrong build is blocked, like an apply would.
+    let again = f.engine().prepare_binary(None).await.unwrap_err();
+    assert!(matches!(again, UpdateError::Blocked(_)), "{again}");
+}
+
+#[tokio::test]
+async fn prepare_binary_refuses_an_unsigned_pointer_and_a_replayed_one() {
+    let f = Fixture::new();
+    f.publish(&ReleaseSpec::new("0.9.1", NEW_SHA));
+    f.http
+        .point_channel_with(&f.signer, "main", "0.9.1", Some(5), None);
+    let prepared = f.engine().prepare_binary(None).await.unwrap();
+    f.engine().record_swapped(&prepared);
+    drop(prepared);
+
+    // An older pointer, correctly signed, is a replay once a newer one was accepted.
+    f.publish(&ReleaseSpec::new("0.9.2", "ccccccc3333"));
+    f.http
+        .point_channel_with(&f.signer, "main", "0.9.2", Some(3), None);
+    let err = f.engine().prepare_binary(None).await.unwrap_err();
+    assert!(err.to_string().contains("replayed pointer"), "{err}");
+
+    let url = format!("{REPO_BASE}/channel-main/channel-main.json.minisig");
+    f.http.remove(&url);
+    let err = f.engine().prepare_binary(None).await.unwrap_err();
+    assert!(matches!(err, UpdateError::Signature { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn a_release_without_this_platforms_binary_is_reported_not_staged() {
+    let f = fixture_with_release();
+    let mut engine = f.engine();
+    engine.platform = "darwin-aarch64".into();
+    let report = engine.check(None).await.unwrap();
+    assert!(report.update_available && !report.platform_published);
+    let err = engine.prepare_binary(None).await.unwrap_err();
+    assert!(
+        matches!(err, UpdateError::NoPlatformArtifact { .. }),
+        "{err}"
+    );
+    // Not a bad build, so it does not block the version.
+    assert!(
+        State::load(&Layout::from_config(&f.cfg))
+            .unwrap()
+            .blocked
+            .is_empty()
+    );
+    assert!(f.engine().check(None).await.unwrap().platform_published);
+}
