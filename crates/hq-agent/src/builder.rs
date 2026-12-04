@@ -774,7 +774,6 @@ impl SessionBuilder {
                 vault_path: &vault_path,
                 shared_db,
                 preset,
-                tool_count,
                 tool_notes: tool_notes.as_deref(),
                 weak_catalog: weak_catalog.as_deref(),
                 capability_block,
@@ -804,6 +803,8 @@ impl SessionBuilder {
     }
 }
 
+#[cfg(test)]
+mod cache_prefix_tests;
 #[cfg(test)]
 mod compat_tests;
 #[cfg(test)]

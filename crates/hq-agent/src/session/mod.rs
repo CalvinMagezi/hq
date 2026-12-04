@@ -227,6 +227,11 @@ pub struct AgentSession {
     /// a note just before the next user message instead of inside the system prompt, so the
     /// system prompt and history stay byte-identical from turn to turn and stay cached.
     pub(super) turn_context: Option<String>,
+    /// List the deferred tools in the turn's note instead of at the end of the system message.
+    /// The list changes with who is behind the turn and with what `tool_search` loaded, and the
+    /// system message sits in front of the whole history in a provider's cache, so a change
+    /// there costs the history. Set with `context_fold.stable_prompt`.
+    pub(super) catalog_in_note: bool,
     /// Memories that fit the message being sent, looked up fresh for every prompt and added to
     /// the same note as `turn_context`, so they never touch the cached system prompt.
     pub(super) turn_recall: Option<Arc<dyn TurnRecall>>,
@@ -317,6 +322,7 @@ impl AgentSession {
             preemptive_handle: None,
             post_turn_callback: None,
             turn_context: None,
+            catalog_in_note: false,
             turn_recall: None,
             last_hinted: Vec::new(),
             last_resolved_model: None,
@@ -450,6 +456,12 @@ impl AgentSession {
         (tools, system)
     }
 
+    /// The request the next model call would send, as the provider receives it.
+    #[cfg(test)]
+    pub async fn next_request(&self) -> hq_llm::provider::ChatRequest {
+        self.build_turn_request(true).await
+    }
+
     /// Deferred tools as `(name, hint)`, i.e. those whose schemas are loaded
     /// on demand via `tool_search` instead of shipping every turn.
     #[cfg(test)]
@@ -498,6 +510,11 @@ impl AgentSession {
     /// Context for the next prompt only; see the `turn_context` field.
     pub fn set_turn_context(&mut self, context: String) {
         self.turn_context = (!context.trim().is_empty()).then_some(context);
+    }
+
+    /// Keep the deferred-tool list out of the system message; see the `catalog_in_note` field.
+    pub fn set_catalog_in_note(&mut self, on: bool) {
+        self.catalog_in_note = on;
     }
 
     /// Look up what HQ remembers for every prompt from now on; see the `turn_recall` field.

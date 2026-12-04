@@ -113,8 +113,14 @@ impl AgentSession {
             }
             None => None,
         };
+        // The deferred-tool list rides in the note when the system message must stay byte-stable.
+        let catalog = if self.catalog_in_note && self.backend.root_capabilities().tools {
+            catalog_section(&self.tools.lock().await.deferred_catalog())
+        } else {
+            None
+        };
         // What was recalled for this message, then what the builder gathered, then the hint.
-        let parts: Vec<String> = [recalled, self.turn_context.take(), hint]
+        let parts: Vec<String> = [recalled, self.turn_context.take(), hint, catalog]
             .into_iter()
             .flatten()
             .filter(|p| !p.trim().is_empty())
@@ -584,18 +590,11 @@ impl AgentSession {
         }
 
         let mut request_messages = Vec::new();
-        let sys_content = match (&self.system_prompt, deferred_catalog.is_empty()) {
-            (Some(sys), false) => {
-                let catalog_lines: Vec<String> = deferred_catalog
-                    .iter()
-                    .map(|(name, hint)| format!("- {name}: {}", catalog_hint(hint)))
-                    .collect();
-                Some(format!(
-                    "{sys}\n\n## Deferred Tools\nUse tool_search to load full schemas:\n{}",
-                    catalog_lines.join("\n")
-                ))
+        let sys_content = match (&self.system_prompt, catalog_section(&deferred_catalog)) {
+            (Some(sys), Some(catalog)) if !self.catalog_in_note => {
+                Some(format!("{sys}\n\n{catalog}"))
             }
-            (Some(sys), true) => Some(sys.clone()),
+            (Some(sys), _) => Some(sys.clone()),
             _ => None,
         };
         if let Some(content) = sys_content {
@@ -809,6 +808,22 @@ mod loop_tests;
 /// Longest hint a deferred tool gets in the catalog. Many tools fall back to their whole
 /// description, and the catalog rides in every request; `tool_search` still matches the full text.
 const CATALOG_HINT_CHARS: usize = 80;
+
+/// The deferred tools by name and first sentence, with how to load them. `None` when none are
+/// deferred.
+fn catalog_section(deferred: &[(String, String)]) -> Option<String> {
+    if deferred.is_empty() {
+        return None;
+    }
+    let lines: Vec<String> = deferred
+        .iter()
+        .map(|(name, hint)| format!("- {name}: {}", catalog_hint(hint)))
+        .collect();
+    Some(format!(
+        "## Deferred Tools\nUse tool_search to load full schemas:\n{}",
+        lines.join("\n")
+    ))
+}
 
 /// The first sentence of `hint`, cut to `CATALOG_HINT_CHARS`.
 fn catalog_hint(hint: &str) -> String {

@@ -188,7 +188,6 @@ fn implementor_block(can_build_self: bool) -> String {
         Some("CALLER INSTRUCTIONS"),
         crate::tool_policy::Preset::Cloud,
         Some(std::path::Path::new("/work")),
-        100,
         derived,
     );
     // Platform and date vary per machine and day.
