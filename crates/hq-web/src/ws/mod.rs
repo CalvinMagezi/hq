@@ -1020,11 +1020,6 @@ impl ChatTurn {
                 record.followup_turn_id(),
             )
         };
-        let hooks_role = if config.governance.orchestrator_role && self.ask.is_none() {
-            hq_agent::builder::SessionRole::Orchestrator
-        } else {
-            hq_agent::builder::SessionRole::Implementor
-        };
         let is_followup = followup_turn_id.is_some();
         let automated = driver_turn || session_driver || is_followup;
         let hooks = hq_agent::native_hq::NativeHqHooks {
@@ -1072,7 +1067,6 @@ impl ChatTurn {
             history_taint: reply_taint,
             on_taint: Some(self.taint_sink()),
             pinned_model: self.ask.as_ref().and_then(|a| a.model.clone()),
-            role: hooks_role,
             owner_approval: (!automated).then(|| self.owner_approval(&config)).flatten(),
             unattended: automated,
             prompt_by_hq: automated,
@@ -1098,7 +1092,7 @@ impl ChatTurn {
         let run = hq_agent::native_hq::run_native_hq(
             &config,
             &message,
-            hq_agent::session_presets::chat_harness_instructions_for(&cwd, hooks_role),
+            hq_agent::session_presets::chat_harness_instructions(&cwd),
             cwd.clone(),
             self.session_config(&config),
             hooks,

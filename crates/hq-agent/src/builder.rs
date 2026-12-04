@@ -56,16 +56,6 @@ impl SessionProfile {
     }
 }
 
-/// What a session is for. The Implementor does the work itself; the
-/// Orchestrator plans, delegates, monitors and reports, and is held to that by
-/// the tool catalog and sandbox rather than by its prompt.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SessionRole {
-    #[default]
-    Implementor,
-    Orchestrator,
-}
-
 /// All the unattended coding worker's own turn may call. It reads text anyone may have written, so
 /// this is a list of what it needs and not of what to take away: a new tool stays out by default.
 pub const WORKER_TOOLS: &[&str] = &[
@@ -86,20 +76,6 @@ pub const WORKER_TOOLS: &[&str] = &[
     "subagent_run_list",
     "report_progress",
     "notify_owner",
-];
-
-/// Tools an orchestrator session never gets. They change files or git history; that work goes to
-/// a coding session or child agent instead. Chosen by effect: every tool that writes outside the
-/// vault and task stores. Tools that change HQ itself are not here: whether a turn has them
-/// depends on who is behind it, not on a role (`hq_core::self_management`).
-pub const ORCHESTRATOR_REMOVED_TOOLS: &[&str] = &[
-    "edit_file",
-    "write_file",
-    "file_edit_batch",
-    "rollback_file",
-    "git_commit",
-    "git_pr",
-    "github_write",
 ];
 
 /// Tools that survive the `SessionProfile` filter regardless of their
@@ -286,8 +262,6 @@ pub struct SessionBuilder {
     /// Set once the session is pinned: its children then run on its provider, never on the
     /// chain's primary.
     pinned: bool,
-    /// Whether this session works or orchestrates; see [`SessionRole`].
-    role: SessionRole,
     /// Send full schemas only for the core tools and defer the rest behind `tool_search`. Nothing
     /// is removed: a deferred tool is listed by name and one search away.
     slim_tools: bool,
@@ -335,7 +309,6 @@ impl SessionBuilder {
             owner_words: Vec::new(),
             pinned_model: None,
             pinned: false,
-            role: SessionRole::default(),
             slim_tools: false,
             ask_turn: false,
             child_parent_turn_id: None,
@@ -515,12 +488,6 @@ impl SessionBuilder {
     /// Disable cross-session thread continuity.
     pub fn no_thread_continuity(mut self) -> Self {
         self.enable_thread_continuity = false;
-        self
-    }
-
-    /// Run this session as an implementor (the default) or an orchestrator.
-    pub fn role(mut self, role: SessionRole) -> Self {
-        self.role = role;
         self
     }
 
@@ -779,13 +746,6 @@ impl SessionBuilder {
         );
         session.session_id = session_id;
         session.set_taint(taint);
-        if self.role == SessionRole::Orchestrator {
-            session.set_role_denial(Arc::new(crate::session::role_denial::RoleDenial::new(
-                ORCHESTRATOR_REMOVED_TOOLS,
-                inbox_denial_notifier(vault_path.clone()),
-                vec![vault_path.join("Notebooks"), std::env::temp_dir()],
-            )));
-        }
 
         // Explicit root backend: when the versioned `backends` chain is
         // configured (see `provider::resolve_backends`) *and no `.provider(...)` override was

@@ -579,11 +579,10 @@ async fn a_handoff_ask_turn_has_none_of_the_tools_the_handoff_key_is_kept_off() 
     }
 }
 
-/// A vault-shaped prompt downgrades an implementor to the Weak tier, which has no
-/// spawn or steer tools. An orchestrator must keep them.
+/// A vault-shaped prompt defers schemas but never takes a helper, fleet, host or task tool away.
 #[tokio::test]
-async fn no_role_loses_helper_tools_to_the_word_note() {
-    use crate::builder::{SessionBuilder, SessionRole};
+async fn no_chat_loses_helper_tools_to_the_word_note() {
+    use crate::builder::SessionBuilder;
 
     let vault = tempfile::TempDir::new().unwrap();
     let config = HqConfig {
@@ -591,30 +590,24 @@ async fn no_role_loses_helper_tools_to_the_word_note() {
         vault_path: vault.path().to_path_buf(),
         ..HqConfig::default()
     };
-    let names = |role: SessionRole| {
-        let builder = SessionBuilder::from_config(&config)
-            .working_dir(vault.path().to_path_buf())
-            .session_config(SessionConfig {
-                model: "claude-sonnet-5-5".to_string(),
-                is_live_user_turn: true,
-                ..SessionConfig::default()
-            })
-            .role(role);
-        let builder =
-            configure_native_hq_builder(builder, &config, "remember this note", String::new());
-        async move { builder.build().await.unwrap().tool_names().await }
-    };
-    for role in [SessionRole::Implementor, SessionRole::Orchestrator] {
-        let names = names(role).await;
-        for tool in [
-            "harness_session_spawn",
-            "host_list",
-            "task_create",
-            "model_switch",
-            "task_lifecycle_set",
-        ] {
-            assert!(names.iter().any(|n| n == tool), "{role:?} lost {tool}");
-        }
+    let builder = SessionBuilder::from_config(&config)
+        .working_dir(vault.path().to_path_buf())
+        .session_config(SessionConfig {
+            model: "claude-sonnet-5-5".to_string(),
+            is_live_user_turn: true,
+            ..SessionConfig::default()
+        });
+    let builder =
+        configure_native_hq_builder(builder, &config, "remember this note", String::new());
+    let names = builder.build().await.unwrap().tool_names().await;
+    for tool in [
+        "harness_session_spawn",
+        "host_list",
+        "task_create",
+        "model_switch",
+        "task_lifecycle_set",
+    ] {
+        assert!(names.iter().any(|n| n == tool), "lost {tool}");
     }
 }
 

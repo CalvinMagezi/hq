@@ -84,8 +84,6 @@ pub struct AgentService {
     bash_settings: crate::bash_sandbox::BashSettings,
     /// The parent session's taint, shared so delegation cannot launder it.
     taint: crate::governance::TaintTracker,
-    /// The parent's role: an orchestrator's children read and report but never write.
-    role: crate::builder::SessionRole,
 }
 
 /// How a child's backend resolved after governance + policy.
@@ -165,19 +163,12 @@ impl AgentService {
             db: None,
             bash_settings: crate::bash_sandbox::BashSettings::default(),
             taint: crate::governance::TaintTracker::new(),
-            role: crate::builder::SessionRole::default(),
         }
     }
 
     /// Give children's bash tool the operator's `governance.bash` settings.
     pub fn with_bash_settings(mut self, settings: crate::bash_sandbox::BashSettings) -> Self {
         self.bash_settings = settings;
-        self
-    }
-
-    /// Hold every child to the parent's role.
-    pub fn with_role(mut self, role: crate::builder::SessionRole) -> Self {
-        self.role = role;
         self
     }
 
@@ -408,7 +399,7 @@ impl AgentService {
 
         // Capability negotiation: a child that needs a tool it will not have
         // is blocked up front rather than allowed to report success without
-        // the deliverable. The role's tool restrictions are never widened.
+        // the deliverable.
         let missing = self.missing_capabilities(&req, &resolution);
         if !missing.is_empty() {
             let mut outcome = ChildOutcome::blocked(
@@ -606,14 +597,6 @@ impl AgentService {
                         req.files_in_scope.join(", ")
                     ));
                 }
-                if self.role == crate::builder::SessionRole::Orchestrator
-                    && hq_tools::harness_chunk::is_agentic_harness(name)
-                {
-                    return Err(format!(
-                        "requested backend '{name}' can edit files, which an orchestrator's children may not do; \
-                         use the in-process executor, or start a coding session with harness_session_spawn"
-                    ));
-                }
                 // Explicit external request: honor it or reject. Never silently
                 // downgrade to in-process — the caller asked for this backend.
                 let backend = self
@@ -644,11 +627,10 @@ impl AgentService {
                         allowed_paths,
                         model: ModelPlan::default(),
                     })
-                } else if self.role != crate::builder::SessionRole::Orchestrator
-                    && let Some((name, backend)) = self
-                        .backend_registry
-                        .as_ref()
-                        .and_then(|r| r.default_external())
+                } else if let Some((name, backend)) = self
+                    .backend_registry
+                    .as_ref()
+                    .and_then(|r| r.default_external())
                 {
                     Ok(Resolution {
                         executor: ResolvedExecutor::External(backend),
@@ -879,9 +861,6 @@ impl AgentService {
             ))));
         }
 
-        if self.role == crate::builder::SessionRole::Orchestrator {
-            tools.retain(|t| !crate::builder::ORCHESTRATOR_REMOVED_TOOLS.contains(&t.name()));
-        }
         // Path limits bind file tools only, so a confined child gets nothing else: a shell or a
         // language server would walk straight out of the folder.
         if confined {
