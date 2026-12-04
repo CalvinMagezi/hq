@@ -61,7 +61,9 @@ impl Detector {
             Detector::PastedList | Detector::DatedTodo => &["task_create", "task_create_many"],
             Detector::PhotoArrived => &["vault_import", "convert_to_markdown"],
             Detector::DocumentArrived => &["convert_to_markdown"],
-            Detector::SendOrPrint => &["vault_export_pdf", "convert_from_markdown"],
+            Detector::SendOrPrint => {
+                &["vault_export_pdf", "convert_from_markdown", "office_export"]
+            }
             Detector::RepeatedQuestion => &["web_fetch"],
         };
         let own = super::catalog()
@@ -822,6 +824,16 @@ mod tests {
     use hq_db::Database;
 
     const NOW: i64 = 1_800_000_000;
+
+    /// A PDF or Word file made with the office tools is the same job the print offer asks for, so
+    /// a turn that already ran `office_export` must not be offered it again.
+    #[test]
+    fn making_the_file_with_the_office_tools_counts_as_done() {
+        let done = Detector::SendOrPrint.done_by();
+        for t in ["office_export", "vault_export", "vault_export_pdf"] {
+            assert!(done.iter().any(|d| d == t), "{t} missing from {done:?}");
+        }
+    }
 
     #[test]
     fn single_messages_fire_the_detectors_they_should_and_no_others() {

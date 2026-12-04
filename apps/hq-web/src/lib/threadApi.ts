@@ -5,6 +5,7 @@ import type { DriverMeta } from './sessionsApi'
 import { parseStepCredits } from './stepCredits'
 import { toOffer, type ApiOffer } from './offersApi'
 import { toReplyFiles } from './replyFiles'
+import { toNotice, toWorkStamp } from './workStamp'
 
 /** A list preview without the attachment marker; a files-only message reads as its file count. */
 function cleanPreview(preview: string | undefined): string | undefined {
@@ -75,6 +76,8 @@ interface ApiMessageMeta {
   quick_replies?: unknown
   files?: unknown
   recalled?: unknown
+  work?: unknown
+  notice?: unknown
 }
 
 type ApiSource = ApiSourceMeta | string
@@ -192,6 +195,8 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     replyTo: m.reply_to || undefined,
     starred: !!m.starred_at || undefined,
     offRecord: m.off_record === true || undefined,
+    work: toWorkStamp(m.meta?.work),
+    notice: toNotice(m.meta?.notice),
   }
 }
 

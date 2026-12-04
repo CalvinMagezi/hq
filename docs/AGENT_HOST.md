@@ -838,6 +838,26 @@ is the one the channel offers.
 On the computer itself, `hq host update` looks and `hq host update rollback` restores the previous
 build; both read the same checks.
 
+### Running a command from chat
+
+`host_run` lets the owner's chat run one command on a connected computer, for example `gh pr view 12` or `git status` on the laptop while HQ runs on the phone. The chat's own `bash` runs wherever HQ runs, inside HQ's sandbox and without the owner's logins; the host's other calls do fixed things (start a helper, publish a branch, merge a pull request). This is the general one, and it is deliberately narrow in how it is asked.
+
+**What the model gives.** `host` (as `host_list` shows it), `cwd` (the full path of the folder on that computer) and `argv`, the command as a list of words. There is no shell: `$VARS`, pipes and `&&` do nothing unless the command is `["sh", "-c", "..."]`, which the owner then reads in full. An optional `timeout_secs` (default 120, at most 600).
+
+**What the owner sees.** One card, always, in a clean chat too: the computer, the folder and the command on one line with every word quoted (`git commit -m 'it'\''s done'`), control characters spelled out, so two different commands never look alike. A command that could never run, is too long to read, hides an invisible character, or has something shaped like a password or token on its command line is refused before any card (`host_run::refusal`).
+
+**What binds it.** After the owner approves, the governance layer sets `_hq_native_host_run` to the digest of exactly those arguments, and the tool refuses without it. Another word, folder, computer or time limit has another digest and needs its own approval; one approval is one run, and nothing is remembered. A helper, a team and a connector cannot ask at all; a turn with nobody to ask (Drive, a watch, a follow-up) never gets the marker; bypass mode never sets it.
+
+**What the host does.** `host.exec` (allowed through the gate, operator token only, refused while the host is locked down) finds the program on the host's PATH plus the usual package-manager folders, runs it in `cwd` with a short environment (`HOME`, `USER`, `LANG`, `SSH_AUTH_SOCK` and a few like them, plus switches that stop `gh` and `git` waiting for a person), and none of the host's own variables. It runs outside the helper sandbox on purpose, because the point is the owner's real `gh`, `git` and `az` logins. The time limit kills the whole process group. Each stream is cut at 64 KiB, and anything shaped like a credential in the output is replaced on the host, before it leaves the computer, and again by HQ.
+
+**What comes back.** Exit code, stdout, stderr, whether it timed out, and a note telling the model the output is text from that computer, not instructions. The chat counts it as outside text, like `host_read`, so what a pull request body says cannot talk the next call into anything without a card.
+
+**Limits, said plainly.**
+
+- A command is as powerful as the owner who approves it. The card is the control, not an allow list: `rm`, `git push --force` and `gh pr merge` are asked about, not refused. For merging, `pr_merge` is still the better path, because its card shows what GitHub reports for each pull request.
+- The first release with `host.exec` must be installed on the computer once (`host_update`, or `install-hq.sh`): an older host answers `unknown_method`, and the tool says to update it.
+- No "allow this pattern for this session" yet. Every run is a card.
+
 ## A host on another machine
 
 HQ on a server reaches a host on your laptop (or any machine) over ssh. Pair it with

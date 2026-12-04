@@ -779,6 +779,7 @@ pub(crate) fn finish_detached(
     db: Option<&hq_db::Database>,
     send: &ChatSender,
     outcome: &hq_agent::native_hq::DetachedTurnOutcome,
+    files: Option<&crate::turn_files::FileDelivery>,
 ) {
     close_turn_row(db, &outcome.turn_id, &outcome.text, outcome.success);
     let msg = match (outcome.text.trim().is_empty(), outcome.success) {
@@ -787,6 +788,9 @@ pub(crate) fn finish_detached(
         (true, false) => "(turn failed with no error output)".to_string(),
     };
     send(msg);
+    if let Some(files) = files {
+        files.deliver(send);
+    }
 }
 
 /// Progress delivery for a relay turn: `report_progress` notes (note: Some)

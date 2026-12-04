@@ -1,0 +1,177 @@
+import { type Dispatch, type SetStateAction } from 'react'
+import { newClientId } from '~/lib/outbox'
+import { useHQStore } from '~/store/hqStore'
+import { useThreadStore, type ThreadMessage, type useLiveTurn } from '~/store/threadStore'
+import { type useWS } from '~/context/WebSocketContext'
+import { toastNotice } from '~/lib/toast'
+import { t } from '~/strings'
+import { type useSharedConnection } from '~/lib/connection'
+import { sendFailureKey, stopFailureKey, stopReply } from '~/lib/chatConnection'
+import { threadApi, newThread } from '~/lib/threadApi'
+import { rejectSend } from '~/lib/chatEvents'
+import { type ChatAttachment } from '~/lib/chatUploads'
+import { appVia } from '~/lib/appVia'
+import { parseSlashCommand, isSlashInput } from './SlashCommandPalette'
+import { isSaved } from './MessageList'
+import { type useChatOutbox } from './useChatOutbox'
+import { type useDraft } from './draftStore'
+import { type Editing, type SendMarks } from './chatViewTypes'
+
+interface Args {
+  activeThreadId: string | null
+  mainThreadId: string | null
+  setActiveThread: (id: string | null) => void
+  messages: ThreadMessage[]
+  liveTurn: ReturnType<typeof useLiveTurn>
+  connected: boolean
+  connState: ReturnType<typeof useSharedConnection>
+  send: ReturnType<typeof useWS>['send']
+  draft: ReturnType<typeof useDraft>
+  outboxChat: ReturnType<typeof useChatOutbox>
+  editing: Editing | null
+  setEditing: Dispatch<SetStateAction<Editing | null>>
+  replyTo: ThreadMessage | null
+  setReplyTo: Dispatch<SetStateAction<ThreadMessage | null>>
+  offRecord: boolean
+  setFollowSignal: Dispatch<SetStateAction<number>>
+  focusInput: () => void
+}
+
+/** Everything that puts a message on its way: the send, the offline wait, edit, regenerate and stop. */
+export function useChatSend(a: Args) {
+  const { activeThreadId, mainThreadId, setActiveThread, messages, liveTurn, connected, connState, send, draft, outboxChat, editing, setEditing } = a
+  const { replyTo, setReplyTo, offRecord, setFollowSignal, focusInput } = a
+  const { attachments, takeReady } = draft
+  const input = draft.text
+
+  /** There are no slash commands: `/clear` and `/topic` went with New chat. A lone word after a slash is told so; anything longer is ordinary text. */
+  const runSlashCommand = (content: string): boolean => {
+    const parsed = parseSlashCommand(content)
+    if (!parsed) return false
+    const retired = parsed.command === '/clear' || parsed.command === '/topic'
+    if (retired || (parsed.args === null && /^\/[a-z]+$/.test(parsed.command))) {
+      toastNotice(t('chat_slash_unknown'))
+      return true
+    }
+    return false
+  }
+
+  /** Shows the message at once and starts the reply; the server's copy replaces it on turn_start. */
+  const sendChat = (tid: string, content: string, files: ChatAttachment[], replaceFrom?: string, marks: SendMarks = {}) => {
+    const store = useThreadStore.getState()
+    if (replaceFrom) store.removeFrom(tid, replaceFrom)
+    // `local-` marks it unsaved here; the random rest keeps two devices from ever sharing one, since HQ drops repeats.
+    const clientId = `local-${newClientId()}`
+    store.appendMessage(tid, {
+      messageId: clientId,
+      threadId: tid,
+      role: 'user',
+      content,
+      createdAt: Date.now(),
+      attachments: files.length > 0 ? files : undefined,
+      replyTo: marks.replyTo,
+      offRecord: marks.offRecord || undefined,
+    })
+    store.startTurn(tid)
+    setFollowSignal((n) => n + 1)
+    const sent = send({
+      type: 'chat',
+      content,
+      thread_id: tid,
+      attachments: files,
+      client_id: clientId,
+      replace_from: replaceFrom,
+      via: appVia(),
+      reply_to: marks.replyTo,
+      off_record: marks.offRecord || undefined,
+    })
+    // The socket closed after the connected check: the message never left, so undo it instead of waiting on a reply that cannot come.
+    if (!sent) rejectSend(tid, clientId, t(sendFailureKey(connState)), false)
+  }
+
+  const handleSend = async (overrideContent?: string) => {
+    // With the socket down a plain message waits in the outbox; anything else waits for the socket.
+    // The same wait holds while a reply runs: a plain message goes out when that reply ends.
+    if ((!connected || liveTurn) && (await queueOffline(overrideContent))) return
+    // A send on a closed socket is dropped, which would leave the chat stuck on "working".
+    if (!connected || liveTurn || attachments.some((a) => a.status === 'uploading')) return
+    const content = overrideContent ?? input.trim()
+    const kept = overrideContent ? [] : editing?.attachments ?? []
+    if (!content && kept.length === 0 && !attachments.some((a) => a.status === 'ready')) return
+    const files = overrideContent ? [] : [...kept, ...takeReady()]
+    const replaceFrom = overrideContent ? undefined : editing?.messageId
+    // An edit keeps what the edited message answered and how it was sent; a new message takes the
+    // composer's reply and switch.
+    const marks: SendMarks = editing && !overrideContent
+      ? { replyTo: editing.replyTo, offRecord: editing.offRecord }
+      : { replyTo: replyTo?.messageId, offRecord }
+    setEditing(null)
+    setReplyTo(null)
+    // Before the chat list has loaded nothing is open yet: a message still goes to the main chat, never a new one.
+    let tid = activeThreadId ?? mainThreadId
+    if (tid && tid !== activeThreadId) setActiveThread(tid)
+    if (!tid) {
+      try {
+        tid = await newThread()
+        setActiveThread(tid)
+      } catch (err) {
+        console.error('ChatView: failed to create a chat', err)
+        return
+      }
+    }
+    if (!replaceFrom && files.length === 0 && isSlashInput(content) && runSlashCommand(content)) return
+    sendChat(tid, content, files, replaceFrom, marks)
+  }
+
+  /** Puts a typed message in "Waiting to send" while HQ cannot be reached. Returns whether it did. */
+  const queueOffline = async (overrideContent?: string): Promise<boolean> => {
+    const content = overrideContent ?? input.trim()
+    if (!outboxChat.enabled || !content || editing || attachments.length > 0 || !activeThreadId) return false
+    // The outbox keeps plain words only. An off-the-record message must never go out as an ordinary
+    // one, so it waits in the composer instead.
+    if (offRecord || replyTo) {
+      if (offRecord) useHQStore.getState().setSystemNotice(t('chat_off_record_waits'))
+      return offRecord
+    }
+    const refused = await outboxChat.queue(activeThreadId, content)
+    if (refused) {
+      useHQStore.getState().setSystemNotice(refused)
+      return true
+    }
+    if (!overrideContent) draft.setText('')
+    return true
+  }
+
+  const startEdit = (m: ThreadMessage) => {
+    setEditing({ messageId: m.messageId, attachments: m.attachments ?? [], replyTo: m.replyTo, offRecord: m.offRecord })
+    draft.setText(m.content)
+    focusInput()
+  }
+
+  /** Runs the last question again: it and the reply after it are replaced. */
+  const regenerate = () => {
+    if (!activeThreadId || !connected || liveTurn) return
+    const question = [...messages].reverse().find((m) => m.role === 'user' && isSaved(m))
+    if (question) {
+      sendChat(activeThreadId, question.content, question.attachments ?? [], question.messageId, {
+        replyTo: question.replyTo,
+        offRecord: question.offRecord,
+      })
+    }
+  }
+
+  const handleStop = () => {
+    if (!activeThreadId) return
+    void stopReply(activeThreadId, send, threadApi.stopThread).then((ok) => {
+      if (!ok) useHQStore.getState().setSystemNotice(t(stopFailureKey(connState)))
+    })
+  }
+
+  /** The last saved message of mine goes back in the box to be changed and sent again. */
+  const editLast = () => {
+    const mine = [...messages].reverse().find((m) => m.role === 'user' && isSaved(m))
+    if (mine && !liveTurn) startEdit(mine)
+  }
+
+  return { sendChat, handleSend, startEdit, regenerate, handleStop, editLast }
+}

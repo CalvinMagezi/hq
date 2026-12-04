@@ -427,7 +427,9 @@ pub fn add_message_marked(
     let message_id = Uuid::new_v4().to_string();
     let now = Utc::now().to_rfc3339();
     let preview: String = content.chars().take(PREVIEW_CHARS).collect();
-    let meta_text = meta.map(serde_json::Value::to_string);
+    // The one write-time seam for `meta.work` (`work_stamp`): every message passes through here.
+    let stamped = crate::work_stamp::stamp_meta(conn, meta);
+    let meta_text = stamped.as_ref().or(meta).map(serde_json::Value::to_string);
 
     conn.execute(
         "INSERT INTO chat_messages
@@ -451,6 +453,19 @@ pub fn add_message_marked(
           WHERE thread_id = ?3",
         params![now, preview, thread_id],
     )?;
+
+    // Work on an initiative opens its topic (`topics::initiative`). Best effort: a message is never
+    // refused for want of a topic.
+    if let Some(work) = stamped
+        .as_ref()
+        .or(meta)
+        .and_then(|m| m.get(crate::topics::wire::WORK_META_KEY))
+        .and_then(|w| serde_json::from_value::<crate::topics::wire::WorkStamp>(w.clone()).ok())
+        && let Err(e) =
+            crate::topics::initiative::assign_on_write(conn, thread_id, &message_id, &now, &work)
+    {
+        tracing::warn!(thread_id, "topic for a work message was not set: {e:#}");
+    }
 
     Ok(ChatMessage {
         message_id,
@@ -696,10 +711,13 @@ pub fn delete_messages_from(conn: &Connection, thread_id: &str, message_id: &str
     };
     // Fold blocks that summarize a deleted message would put it back in the model's view.
     crate::thread_folds::drop_reaching(conn, thread_id, message_id)?;
+    let doomed = crate::topics::cascade::before_delete(conn, thread_id, &created, rowid)?;
     let deleted = conn.execute(
         "DELETE FROM chat_messages WHERE thread_id = ?1 AND (created_at, rowid) >= (?2, ?3)",
         params![thread_id, created, rowid],
     )?;
+    // Topic rows of the deleted messages went with them; drop the folds and topics left empty.
+    crate::topics::cascade::after_delete(conn, &doomed)?;
     let last: Option<String> = conn
         .query_row(
             "SELECT content FROM chat_messages WHERE thread_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",

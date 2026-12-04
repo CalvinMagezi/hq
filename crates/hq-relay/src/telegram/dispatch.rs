@@ -43,6 +43,36 @@ pub(super) fn tg_sender(
     })
 }
 
+/// Telegram's limit for a file a bot uploads is 50 MB; a little under it.
+const TG_FILE_MAX_BYTES: u64 = 49_000_000;
+
+/// Where files for one Telegram chat go. The same chat as `tg_sender`, nowhere else.
+pub(super) fn tg_file_target(
+    bot: Bot,
+    chat: teloxide::types::ChatId,
+) -> crate::turn_files::FileTarget {
+    crate::turn_files::FileTarget {
+        send: Arc::new(move |files| {
+            let bot = bot.clone();
+            tokio::spawn(async move {
+                for file in files {
+                    let input = teloxide::types::InputFile::file(&file.path).file_name(file.name);
+                    if let Err(e) = bot.send_document(chat, input).await {
+                        tracing::warn!(error = %e, "telegram file delivery failed");
+                        let _ = bot
+                            .send_message(
+                                chat,
+                                format!("Could not send `{}` here; it is in the vault.", file.rel),
+                            )
+                            .await;
+                    }
+                }
+            });
+        }),
+        max_bytes: TG_FILE_MAX_BYTES,
+    }
+}
+
 /// Run a prompt through the native HQ session with a live activity feed in
 /// the placeholder, wiring cancel and steer into `ChannelState`.
 #[allow(clippy::too_many_arguments)]
@@ -94,12 +124,29 @@ pub(super) async fn dispatch_hq(
     let (history, history_taint) =
         crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
     let (place, on_taint) = (mirror.place.clone(), mirror.taint_sink());
+    // A long turn's files go on to the owner's own chat only, never a guest's.
+    let files = crate::turn_files::FileDelivery::for_turn(
+        &config,
+        place.main.then(|| tg_file_target(bot.clone(), chat_id)),
+    );
+    let on_taint = match &files {
+        Some(f) => Some(f.turn.taint_hook(on_taint)),
+        None => on_taint,
+    };
+    let on_event = feed_hook(feed, fallback_seen.clone());
+    let on_event = match &files {
+        Some(f) => f.turn.event_hook(Some(on_event)),
+        None => on_event,
+    };
     let on_detached = crate::native_run::detached_sink(
         &threads,
         chat_key,
         format!("tg-{chat_key}"),
         &row,
-        send.clone(),
+        crate::native_run::Outlet {
+            text: send.clone(),
+            files,
+        },
         mirror,
         config.vault_path.clone(),
     );
@@ -114,7 +161,7 @@ pub(super) async fn dispatch_hq(
             history_taint,
             on_taint,
             image_parts: inputs.images,
-            on_event: Some(feed_hook(feed, fallback_seen.clone())),
+            on_event: Some(on_event),
             on_cancel: Some(crate::native_run::cancel_hook(&threads, chat_key)),
             on_steer: Some(crate::native_run::steer_hook(&threads, chat_key)),
             on_detached: Some(on_detached),

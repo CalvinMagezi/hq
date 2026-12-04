@@ -127,6 +127,14 @@ impl HqTool for OfficeCreateTool {
         "office_create"
     }
 
+    /// Shown in the phone's deferred catalog and read by the per-turn hint ranker: the words a
+    /// person asks with (Excel, Word, PowerPoint), since the description speaks of notes.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Make a new spreadsheet, Word document or PowerPoint deck. Excel xlsx docx pptx sheet slide slides presentation write brief report proposal letter page budget ledger invoice table template savings group school fees",
+        )
+    }
+
     fn description(&self) -> &str {
         "Make a spreadsheet, document or slide deck as a note in the vault. Give `kind` \
          (sheet, doc or slides), a `title`, and either `sheets` (for a sheet: columns with a \
@@ -248,6 +256,14 @@ pub struct OfficeExportTool {
 impl HqTool for OfficeExportTool {
     fn name(&self) -> &str {
         "office_export"
+    }
+
+    /// Shown in the phone's deferred catalog and read by the per-turn hint ranker: the words a
+    /// person asks with (Excel, Word, PowerPoint), since the description speaks of notes.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Turn a sheet, document or deck note into an Excel, Word, PowerPoint, PDF or CSV file to open or send. Export xlsx docx pptx pdf csv png share email attach",
+        )
     }
 
     fn description(&self) -> &str {

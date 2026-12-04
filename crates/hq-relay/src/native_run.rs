@@ -359,6 +359,13 @@ impl Mirror {
     }
 }
 
+/// Where a detached turn's result goes: the chat's text sender and, when `relay.deliver_files` is
+/// on for this turn, its files.
+pub(crate) struct Outlet {
+    pub text: ChatSender,
+    pub files: Option<crate::turn_files::FileDelivery>,
+}
+
 /// Deliver a detached turn's result, then make it the turn's answer where the
 /// "Parked" ack was recorded: the web UI mirror and the replayed chat history.
 pub(crate) fn detached_sink<K: ChatKey>(
@@ -366,14 +373,14 @@ pub(crate) fn detached_sink<K: ChatKey>(
     key: K,
     state_file: String,
     row: &TurnRow,
-    send: ChatSender,
+    out: Outlet,
     mirror: Mirror,
     vault_path: PathBuf,
 ) -> DetachedTurnSink {
     let (threads, db) = (threads.clone(), row.db.clone());
     let state_file = Arc::new(state_file);
     Arc::new(move |outcome: DetachedTurnOutcome| {
-        finish_detached(db.as_deref(), &send, &outcome);
+        finish_detached(db.as_deref(), &out.text, &outcome, out.files.as_ref());
         mirror.record_reply(&outcome.text);
         let (threads, vault_path, state_file) =
             (threads.clone(), vault_path.clone(), state_file.clone());

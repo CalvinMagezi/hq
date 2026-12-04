@@ -36,6 +36,8 @@ mod error;
 #[cfg(unix)]
 mod events;
 #[cfg(unix)]
+mod exec;
+#[cfg(unix)]
 mod gate;
 #[cfg(unix)]
 mod git_includes;

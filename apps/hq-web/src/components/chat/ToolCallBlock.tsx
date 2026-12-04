@@ -16,14 +16,16 @@ interface Props {
   steps: ToolStep[]
   /** Credits per agent step; each shows on the step's first tool call. */
   credits?: StepCredit[]
+  /** Opens what the reply used (its sources); shown on the same quiet line as the steps. */
+  onOpenUsed?: () => void
 }
 
 /**
- * A finished reply's tool calls as one collapsed row, "What I did · N steps", under the answer. Open,
- * it lists the steps in plain words; tool names, timings, inputs and outputs sit under Technical
- * details. It never opens by itself. While a reply streams, the live line says what is happening.
+ * A finished reply's footer as one quiet line, "5 steps · sources". The steps open into a plain list (tool names, timings,
+ * inputs and outputs sit under Technical details); the sources open the "What HQ used" sheet. It never opens by itself.
+ * While a reply streams, the live line says what is happening.
  */
-export function ToolCallBlock({ steps, credits }: Props) {
+export function ToolCallBlock({ steps, credits, onOpenUsed }: Props) {
   // Keyed on the first call id, which survives the live turn becoming a saved message.
   const [expanded, setExpanded] = usePersistentToggle(`tools:${steps[0]?.toolCallId ?? ''}`, false)
   const [activeStepId, setActiveStepId] = useState<string | null>(null)
@@ -34,25 +36,21 @@ export function ToolCallBlock({ steps, credits }: Props) {
   const lines = stepLines(steps)
 
   return (
-    <div className="mt-2 text-xs rounded-xl overflow-hidden bg-white/[0.025] border border-white/[0.07]">
-      <button
-        type="button"
-        onClick={() => setExpanded(!expanded)}
-        aria-expanded={expanded}
-        className="w-full flex items-center gap-2 px-3 min-h-10 py-2 text-left transition-colors hover:bg-white/5"
-        style={{ color: 'var(--ink-muted)' }}
-      >
-        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--text-green)' }} />
-        <span className="min-w-0 flex-1 truncate">
-          <span className="font-semibold" style={{ color: 'var(--ink)' }}>
-            {tn('chat_did', lines.length)}
-          </span>
-        </span>
-        {expanded ? <ChevronDown className="w-3.5 h-3.5 shrink-0" /> : <ChevronRight className="w-3.5 h-3.5 shrink-0" />}
-      </button>
+    <div className="hq-foot-wrap">
+      <div className="hq-foot">
+        <button type="button" onClick={() => setExpanded(!expanded)} aria-expanded={expanded} className="hq-foot-link">
+          {tn('chat_quiet_steps', lines.length)}
+          {expanded ? <ChevronDown className="a-ic xs" aria-hidden="true" /> : <ChevronRight className="a-ic xs" aria-hidden="true" />}
+        </button>
+        {onOpenUsed && (
+          <button type="button" onClick={onOpenUsed} className="hq-foot-link">
+            {t('chat_quiet_sources')}
+          </button>
+        )}
+      </div>
 
       {expanded && (
-        <div className="px-2 sm:px-3 pb-2.5 pt-1 space-y-1.5 border-t border-white/5 max-h-80 overflow-y-auto">
+        <div className="mt-1 text-xs rounded-xl px-2 sm:px-3 pb-2.5 pt-1 space-y-1.5 bg-white/[0.025] border border-white/[0.07] max-h-80 overflow-y-auto">
           <ul className="text-[13px] space-y-1 py-1" style={{ color: 'var(--ink-muted)' }}>
             {lines.map((line, i) => (
               <li key={i} className="flex items-start gap-2 min-h-6">

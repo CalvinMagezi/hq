@@ -1,0 +1,81 @@
+package example.hq.spike.ui.chat
+
+import example.hq.spike.data.ChatEvent
+
+/** Applies one server event to the open chat. Pure, so the rules can be tested without a phone. */
+object ChatReducer {
+    /** The server's newest page in place, keeping older pages already loaded when they join up, so a reload never moves someone reading them. */
+    fun mergeLatest(current: List<UiMessage>, latest: List<UiMessage>, pageWasFull: Boolean): List<UiMessage> {
+        val join = if (pageWasFull && latest.isNotEmpty()) current.indexOfFirst { it.id == latest.first().id } else -1
+        return if (join > 0) current.take(join) + latest else latest
+    }
+
+    fun apply(state: ChatUiState, event: ChatEvent, pendingClientIds: Set<String>): ChatUiState = when (event) {
+        is ChatEvent.TurnStart -> turnStart(state, event, pendingClientIds)
+        is ChatEvent.Titled -> if (event.threadId == state.threadId) state.copy(title = event.title) else state
+        is ChatEvent.Starred -> if (event.threadId == state.threadId) state.copy(messages = state.messages.map { if (it.id == event.messageId) it.copy(starred = event.starredAt != null) else it }) else state
+        else -> if (event.threadOf() != null && event.threadOf() == state.threadId) reply(state, event) else state
+    }
+
+    private fun turnStart(state: ChatUiState, e: ChatEvent.TurnStart, pending: Set<String>): ChatUiState {
+        val mine = e.clientId != null && e.clientId in pending
+        val here = e.threadId != null && (e.threadId == state.threadId || (state.threadId == null && mine))
+        if (!here) return state
+        val saved = e.userMessage?.let { UiMessage.saved(it.id, Speaker.User, it.content, marks = Marks(it.replyTo, it.starredAt != null, it.offRecord)) }
+        // An edit made in another tab or on another device replaced a question and what followed it.
+        val base = if (!mine && e.replaceFrom != null) state.messages.takeWhile { it.id != e.replaceFrom } else state.messages
+        val messages = when {
+            // A message that waited on the phone may have left the list just before HQ's copy arrived: the saved copy is added then.
+            mine && saved != null && base.none { it.id == e.clientId } -> if (base.none { it.id == saved.id }) base + saved else base
+            mine && saved != null -> base.map { if (it.id == e.clientId) saved else it }.distinctBy { it.id }
+            saved != null && base.none { it.id == saved.id } -> base + saved
+            else -> base
+        }
+        return state.copy(threadId = e.threadId, messages = messages, live = LiveReply(), failed = false, finishedReplyId = null, replyCompletedInSession = false)
+    }
+
+    private fun reply(state: ChatUiState, event: ChatEvent): ChatUiState {
+        // A turn_end with no turn running here is a message the server posted (a helper's update): the caller reloads the chat.
+        if (event is ChatEvent.TurnEnd && state.live == null) return state
+        val live = state.live ?: LiveReply()
+        return when (event) {
+            is ChatEvent.Text -> state.copy(live = live.copy(text = live.text + event.text))
+            is ChatEvent.ToolStarted -> state.copy(
+                live = live.copy(steps = live.steps + LiveStep(event.step, false)),
+            )
+            is ChatEvent.ToolFinished -> state.copy(
+                live = live.copy(steps = live.steps.map { if (it.id == event.toolCallId) it.copy(done = true) else it }),
+            )
+            is ChatEvent.TurnEnd -> finish(state, live, event)
+            is ChatEvent.Failed -> state.copy(failed = true)
+            else -> state
+        }
+    }
+
+    private fun finish(state: ChatUiState, live: LiveReply, e: ChatEvent.TurnEnd): ChatUiState {
+        val steps = live.steps.map { it.step }
+        val empty = live.text.isBlank() && steps.isEmpty()
+        // HQ's reply to an off-the-record message is off the record too; the saved copy that replaces this one says so as well.
+        val offRecord = state.messages.lastOrNull { it.speaker == Speaker.User }?.offRecord == true
+        val message = UiMessage(e.messageId ?: "reply-${state.messages.size}", Speaker.Reply, live.text, steps, offRecord = offRecord)
+        val added = !empty && state.messages.none { it.id == message.id }
+        return state.copy(
+            live = null,
+            messages = if (added) state.messages + message else state.messages,
+            failed = state.failed || (empty && !e.stopped),
+            finishedReplyId = if (added) message.id else state.finishedReplyId,
+            replyCompletedInSession = state.replyCompletedInSession || (!empty && !e.stopped),
+        )
+    }
+
+    private fun ChatEvent.threadOf(): String? = when (this) {
+        is ChatEvent.Text -> threadId
+        is ChatEvent.Reasoning -> threadId
+        is ChatEvent.ToolStarted -> threadId
+        is ChatEvent.ToolProgress -> threadId
+        is ChatEvent.ToolFinished -> threadId
+        is ChatEvent.TurnEnd -> threadId
+        is ChatEvent.Failed -> threadId
+        else -> null
+    }
+}
