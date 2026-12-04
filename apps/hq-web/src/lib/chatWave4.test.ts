@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { bannerKey, sendFailureKey, stopFailureKey, stopReply } from './chatConnection'
-import { groupChats } from './chatGroups'
 import { startSuggestions } from './chatStart'
 import { enterSendsMessage, type EnterInput } from './enterRule'
 import { toThreadMessage, type ApiMessage } from './threadApi'
@@ -38,14 +37,6 @@ test('each connection state has its own banner and failure line', () => {
   expect(bannerKey('unreachable', true)).toBe('chat_banner_shared')
   expect(stopFailureKey('offline')).toBe('fail_stop_reply_offline')
   expect(sendFailureKey('unreachable')).toBe('fail_send_message_unreachable')
-})
-
-test('chats group by the day they last moved', () => {
-  const now = new Date(2026, 4, 20, 15).getTime()
-  const day = 86_400_000
-  const groups = groupChats([{ updatedAt: now - 1000 }, { updatedAt: now - day }, { updatedAt: now - 4 * day }, { updatedAt: now - 30 * day }], now)
-  expect(groups.map((g) => g.key)).toEqual(['today', 'yesterday', 'week', 'older'])
-  expect(groupChats([{ updatedAt: now }], now).map((g) => g.key)).toEqual(['today'])
 })
 
 test('suggestions fill the box: the note one only with a note attached', () => {

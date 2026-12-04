@@ -10,7 +10,7 @@ use tracing::info;
 
 /// Source name of the report. It is HQ's own bookkeeping, so `inbox_prefs` files it as agent
 /// traffic: the owner is not told, and agents and the vault can read it.
-pub const STALE_PASS_SOURCE: &str = "task_stale_pass";
+pub const STALE_PASS_SOURCE: &str = hq_core::types::STALE_PASS_SOURCE;
 /// Days a `to_do` task sits untouched before the pass counts it as a candidate to park.
 pub const TO_DO_PARK_DAYS: u32 = 30;
 /// Days a task waits in review with nobody verifying it before it counts as a candidate.

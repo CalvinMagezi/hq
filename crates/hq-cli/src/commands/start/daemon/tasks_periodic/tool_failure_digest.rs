@@ -8,7 +8,7 @@ use hq_db::tool_routing::{RoutingSummary, summary_since};
 use tracing::info;
 
 /// Source name of the digest item, shown in the web inbox.
-pub const TOOL_FAILURE_DIGEST_SOURCE: &str = "tool_failure_digest";
+pub const TOOL_FAILURE_DIGEST_SOURCE: &str = hq_core::types::TOOL_FAILURE_DIGEST_SOURCE;
 /// Failure groups named in one digest; the totals still cover all of them.
 const MAX_LISTED: usize = 5;
 const PERCENT: f64 = 100.0;

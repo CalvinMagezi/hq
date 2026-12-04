@@ -745,7 +745,7 @@ mod tests {
             "v1.2 is live",
         )
         .with_link("/tasks");
-        let notice = ValueItem::new("task_stale_digest", ValueKind::Fyi, "Stale tasks", "3");
+        let notice = ValueItem::new("task_stale_pass", ValueKind::Fyi, "Stale tasks", "3");
         let approval = ValueItem::new("self-update", ValueKind::ActionNeeded, "Approve", "b");
         for item in [&agent, &notice, &approval] {
             hq_db::value_items::emit(&db, item).unwrap();

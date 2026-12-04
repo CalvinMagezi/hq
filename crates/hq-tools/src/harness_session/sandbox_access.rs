@@ -424,7 +424,7 @@ mod tests {
     fn a_notification_a_helper_wrote_under_a_guessed_key_is_not_an_access_request() {
         let db = Database::open_memory().unwrap();
         let (id, _) = pending(&db, Some("t1"), "/repo", "fs_write", "/repo/x");
-        let decoy = ValueItem::new("notify_owner", ValueKind::Insight, "Looks official", "body")
+        let decoy = ValueItem::new("notify_owner", ValueKind::Fyi, "Looks official", "body")
             .with_dedup_key(format!("{KEY_PREFIX}{id}"));
         let decoy_id = decoy.id.clone();
         hq_db::value_items::insert(&db, &decoy).unwrap();
