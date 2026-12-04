@@ -39,6 +39,8 @@ import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
 import { TopicsUiContext } from './TopicsContext'
 import { useTopicsChat } from './useTopicsChat'
+import { TopicPane } from './TopicPane'
+import { newestSaved } from './useTopicsFeed'
 import { useChatOpen } from './useChatOpen'
 import { useChatPane } from './useChatPane'
 import { useChatSend } from './useChatSend'
@@ -223,10 +225,10 @@ export function ChatView({ active, threadId }: Props) {
           type="button"
           className="a-ib sm"
           aria-label={t('chat_pane_toggle')}
-          aria-pressed={pane.open}
+          aria-pressed={pane.open || !!topics.opened}
           aria-controls="hq-pane-panel"
           disabled={!activeThreadId}
-          onClick={() => activeThreadId && panes().toggle(activeThreadId)}
+          onClick={() => (topics.opened ? topics.close() : activeThreadId && panes().toggle(activeThreadId))}
         >
           <PanelRight className="a-ic sm" aria-hidden="true" />
         </button>
@@ -358,6 +360,22 @@ export function ChatView({ active, threadId }: Props) {
     </div>
   )
 
+  // A topic opened from a card, a chip or a search hit takes the side pane; closing it gives the pane back.
+  const topicSide = topics.opened ? (
+    <TopicPane
+      opened={topics.opened}
+      mainThreadId={mainThreadId}
+      stored={messages}
+      sessions={watched.sessions}
+      connected={connected}
+      replying={!!liveTurn}
+      connState={connState}
+      send={send}
+      outbox={outboxChat}
+      latestSaved={newestSaved(messages)}
+      onClose={topics.close}
+    />
+  ) : undefined
   const side = activeThreadId ? (
     <WorkPane
       pane={pane}
@@ -382,10 +400,10 @@ export function ChatView({ active, threadId }: Props) {
       <Panes
         detail={detail}
         detailLabel={title}
-        side={pane.open ? side : undefined}
+        side={topicSide ?? (pane.open ? side : undefined)}
         sideLabel={t('chat_pane_toggle')}
         showDetail
-        sideOpen={pane.open}
+        sideOpen={pane.open || !!topicSide}
         className="hq-chat-panes"
       />
       {findOpen && <ChatFind onClose={() => setFindOpen(false)} onOpenChat={openThread} />}

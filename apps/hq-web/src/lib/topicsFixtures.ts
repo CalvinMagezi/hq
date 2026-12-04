@@ -110,3 +110,38 @@ export const markerItem = () => ({
   last_message_id: 'old-last',
   at: at(9, 0, 1),
 })
+
+/** `GET /api/topics/t-site`: the page of the Personal website topic (T-Phone-Thread). */
+export const siteDetail = () => ({
+  topic: { ...REF.website, state: 'open', kept_open: false, created_at: at(13, 5), last_activity_at: at(14, 10), message_count: 52, folded: true, needs_owner: true, running: true },
+  stretches: 1,
+  tasks: [
+    { id: 'k1', display_id: 'T-1', title: 'UX polish', status: 'ready_for_review' },
+    { id: 'k2', display_id: 'T-2', title: 'SEO audit', status: 'ready_for_review' },
+    { id: 'k3', display_id: 'T-3', title: 'Blog posts', status: 'ready_for_review' },
+  ],
+  sessions: [
+    { id: 's1', name: 'website UX', state: 'running' },
+    { id: 's2', name: 'SEO', state: 'running' },
+  ],
+  pull_requests: ['#3', '#4', '#5'],
+  related: [],
+  summary: 'UX, SEO and blog posts are ready for review. Nothing is merged.',
+})
+
+/** `GET /api/topics/t-site/messages`: the topic's own messages. */
+export const siteMessages = () => ({
+  contract: 1,
+  view: 'topics',
+  rev: 7,
+  items: [
+    { kind: 'message', item_id: 'p1', message: message('p1', 'assistant', 'Sent to hs-claude-1a2b3c4d5e: check the build.', 13, 20, { meta: { work: { session_id: 's1', kind: 'driver_update' } } }) },
+    { kind: 'message', item_id: 'p2', message: message('p2', 'assistant', 'Finished a turn.', 13, 40, { meta: { work: { session_id: 's1', kind: 'driver_update' } } }) },
+    { kind: 'message', item_id: 'p3', message: message('p3', 'user', 'Go ahead and merge the PRs', 14, 5) },
+    { kind: 'message', item_id: 'p4', message: message('p4', 'assistant', 'HQ refused all three: merging for helpers is switched off.', 14, 6, { reply_to: 'p3' }) },
+    { kind: 'message', item_id: 'p5', message: message('p5', 'user', 'What was the laptop’s version again?', 14, 8) },
+    { kind: 'message', item_id: 'p6', message: message('p6', 'assistant', '0.9.1, confirmed at 14:15.', 14, 9, { meta: { from_topics: [REF.laptop] } }) },
+  ],
+  older: null,
+  newer: null,
+})

@@ -5,15 +5,11 @@ import { hqJson, HqHttpError } from './hqAuth'
 import { newClientId } from './outbox'
 import { toThreadMessage, type ApiMessage } from './threadApi'
 import type { ThreadMessage } from '~/store/threadStore'
+import { parseRef, type TopicRef } from './topicRef'
+
+export { parseRef, type TopicRef }
 
 export const CONTRACT = 1
-
-export interface TopicRef {
-  id: string
-  /** Without the hash. Unique, and still works after a rename or merge. */
-  tag: string
-  name: string
-}
 
 export interface TopicsConfig {
   contract: number
@@ -96,14 +92,6 @@ export interface ActionResult {
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
 const num = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
-
-export function parseRef(raw: unknown): TopicRef | null {
-  const r = obj(raw)
-  const id = str(r?.id)
-  const tag = str(r?.tag)
-  if (!r || !id || !tag) return null
-  return { id, tag, name: str(r.name) ?? tag }
-}
 
 export function parseTopic(raw: unknown): Topic | null {
   const r = obj(raw)

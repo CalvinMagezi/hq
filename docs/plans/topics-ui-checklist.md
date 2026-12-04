@@ -43,7 +43,7 @@ Rules this list holds to:
 | [x] T-CARD-1 | T-Phone-Away, T-Web-Main | Folded topic card: name, line, time span, message count, tag; a button | `TopicCard` | `topicRows.test.tsx` |
 | [x] T-CARD-2 | T-Phone-Away | Card that needs you: warn dot and border, state in the accessible label | `TopicCard` | `topicRows.test.tsx` |
 | [x] T-CARD-3 | T-Phone-Main | Card with a running helper: running state in label | `TopicCard` | `topicRows.test.tsx` |
-| T-CARD-4 | T-Phone-Away | Card opens the topic (pane on wide, full view on narrow); 44 px target; colour never the only signal | `TopicCard` | `topicRows.test.tsx` |
+| [x] T-CARD-4 | T-Phone-Away | Card opens the topic (pane on wide, full view on narrow); 44 px target; colour never the only signal | `TopicCard` | `topicRows.test.tsx` |
 | [x] T-MARK-1 | T-Gaps | Earlier stretch of a folded topic: one-line marker at its own time | `TopicMarker` | `topicRows.test.tsx` |
 | T-FOLD-1 | T-Phone-Away, T-Web-Main | Fold line "Away 1 h 04 min. Folded into 3 topics." with Undo, merged with "While you were away" into one return surface | `AwayCard` (extended), `lib/awayCard.ts` | `awayCard.test.ts` |
 | T-FOLD-2 | T-Web-Main | Undo on the fold line undoes every fold of that return | `AwayCard`, `useTopicActions` | `topicActions.test.ts` |
@@ -65,13 +65,13 @@ Rules this list holds to:
 
 | ID | Board | State or interaction | Component | Test |
 |----|-------|----------------------|-----------|------|
-| T-PANE-1 | T-Web-Main | Topic in the side pane: header with name, "Return to main", close | `TopicPane` | `topicPane.test.tsx` |
-| T-PANE-2 | T-Phone-Thread | Topic header "Topic · 52 messages", chips (PRs, tasks, helpers), "Where it stands" card (when `summary` exists) | `TopicPane` | `topicPane.test.tsx` |
-| T-PANE-3 | T-Phone-Thread | Topic view lists the topic's own messages across all stretches, paged by visible items | `TopicPane`, `useTopicMessages` | `topicMessages.test.ts` |
-| T-PANE-4 | T-Phone-Thread, T-Gaps | "Edit and regenerate are off inside a topic" and the buttons are gone there | `TopicPane`, `ChatBubble` | `topicPane.test.tsx` |
-| T-PANE-5 | T-Web-Main | Composer "Message about <topic>" sends with `topic` on the chat frame | `ChatComposer`, `useChatSend` | `topicSend.test.ts` |
-| T-PANE-6 | T-Web-Main, T-Gaps | While HQ replies in main the topic composer says "HQ is replying in main. This sends when it finishes." and queues | `TopicPane`, `useChatOutbox` | `topicSend.test.ts` |
-| T-PANE-7 | T-Phone-Thread | Back to main keeps the reader's place | `TopicPane`, `MessageList` | `topicPane.test.tsx` |
+| [x] T-PANE-1 | T-Web-Main | Topic in the side pane: header with name, "Return to main", close | `TopicPane` | browser (390 and 1440 px) |
+| [x] T-PANE-2 | T-Phone-Thread | Topic header "Topic · 52 messages", chips (PRs, tasks, helpers), "Where it stands" card (when `summary` exists) | `TopicPane` | browser (390 and 1440 px) |
+| [x] T-PANE-3 | T-Phone-Thread | Topic view lists the topic's own messages across all stretches, paged by visible items | `TopicPane`, `useTopicView` | `topicsFeed.test.ts` (paging), browser |
+| [x] T-PANE-4 | T-Phone-Thread, T-Gaps | "Edit and regenerate are off inside a topic" and the buttons are gone there | `TopicPane`, `ChatBubble` | browser (390 and 1440 px) |
+| [x] T-PANE-5 | T-Web-Main | Composer "Message about <topic>" sends with `topic` on the chat frame | `TopicPane` box, `useTopicSend`, `lib/topicSend.ts` | `topicSend.test.ts` |
+| [x] T-PANE-6 | T-Web-Main, T-Gaps | While HQ replies in main the topic composer says "HQ is replying in main. This sends when it finishes." and queues | `useTopicSend`, `useChatOutbox` (payload keeps `topic`) | `topicSend.test.ts` |
+| [x] T-PANE-7 | T-Phone-Thread | Back to main keeps the reader's place | `TopicPane`, `MessageList` | browser (390 and 1440 px) |
 | T-MAIN-1 | T-Gaps | Edit in main warns when later messages belong to topics (`edit-impact`, `confirm_drop`) | `EditImpactNote`, `useChatSend` | `editImpact.test.ts` |
 | T-LOC-1 | T-Gaps | Deep link (notification, quote, star, shelf, From chip) opens the card at that message (`locate`) | `lib/topicLocate.ts` | `topicLocate.test.ts` |
 | T-SRCH-1 | T-Web-Main | Search field reads "Search this chat and its topics" | `ChatFind` | `chatFindTopics.test.tsx` |
@@ -83,8 +83,8 @@ Rules this list holds to:
 
 | ID | Board | State or interaction | Component | Test |
 |----|-------|----------------------|-----------|------|
-| T-ASK-1 | T-Phone-Ask | "From <topic>" chip under a reply that used another topic (`meta.from_topics`) | `FromChip` | `fromChip.test.tsx` |
-| T-ASK-2 | T-Phone-Ask | "Continue there" opens that topic | `FromChip` | `fromChip.test.tsx` |
+| [x] T-ASK-1 | T-Phone-Ask | "From <topic>" chip under a reply that used another topic (`meta.from_topics`) | `FromChip` | `fromChips.test.tsx` |
+| [x] T-ASK-2 | T-Phone-Ask | "Continue there" opens that topic | `FromChip` | `fromChips.test.tsx` |
 | [x] T-SET-1 | T-Phone-Settled | Settled history: a #tag header above each stretch with count and "settled <date>" | `TagHeader` | `topicRows.test.tsx` |
 | T-SET-2 | T-Phone-Settled | "<date> · scrolled back" label while reading old history | `TagHeader` | `topicRows.test.tsx` |
 | T-SET-3 | T-Phone-Search | Bring back on a settled topic | `useTopicActions` | `topicActions.test.ts` |

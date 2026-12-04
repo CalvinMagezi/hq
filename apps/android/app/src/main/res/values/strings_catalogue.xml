@@ -5518,4 +5518,37 @@
     <string name="topic_tag_header_label">Topic %1$s, %2$s. Opens the topic.</string>
     <string name="topic_group_sheet_title">Folded topics</string>
     <string name="topic_group_sheet_note">Older ones are found by search.</string>
+    <string name="topic_back_main">Back to main chat</string>
+    <string name="topic_return_main">Return to main</string>
+    <plurals name="topic_head_meta">
+        <item quantity="one">Topic · %1$s message</item>
+        <item quantity="other">Topic · %1$s messages</item>
+    </plurals>
+    <plurals name="topic_chip_prs">
+        <item quantity="one">%1$s PR</item>
+        <item quantity="other">%1$s PRs</item>
+    </plurals>
+    <plurals name="topic_chip_tasks">
+        <item quantity="one">%1$s task</item>
+        <item quantity="other">%1$s tasks</item>
+    </plurals>
+    <plurals name="topic_chip_helpers">
+        <item quantity="one">%1$s helper</item>
+        <item quantity="other">%1$s helpers</item>
+    </plurals>
+    <string name="topic_where_it_stands">Where it stands</string>
+    <string name="topic_edit_off">Edit and regenerate are off inside a topic.</string>
+    <string name="topic_composer_label">Message about %1$s</string>
+    <string name="topic_queue_note">HQ is replying in main. This sends when it finishes.</string>
+    <string name="topic_waiting_heading">Waiting to send</string>
+    <string name="topic_load_older">Load earlier messages</string>
+    <string name="topic_load_newer">Load later messages</string>
+    <string name="topic_loading">Opening the topic</string>
+    <string name="topic_failed">Couldn\'t open this topic.</string>
+    <string name="topic_gone">That topic is gone. Its messages are still in the chat.</string>
+    <string name="topic_retry">Try again</string>
+    <string name="topic_empty">Nothing in this topic yet.</string>
+    <string name="topic_from_chip">From %1$s</string>
+    <string name="topic_from_label">From %1$s. Opens that topic at the source.</string>
+    <string name="topic_continue_there">Continue there</string>
 </resources>

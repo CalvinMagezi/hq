@@ -17,7 +17,7 @@ export function useTopicsConfig(active: boolean): { config: TopicsConfig | null;
 }
 
 /** The id of the newest saved message, so a new one (any device, any bot) triggers a refetch of the list. */
-const newestSaved = (messages: ThreadMessage[]): string => {
+export const newestSaved = (messages: ThreadMessage[]): string => {
   for (let i = messages.length - 1; i >= 0; i--) {
     const id = messages[i].messageId
     if (!id.startsWith('local-') && !id.startsWith('streamed-')) return id
