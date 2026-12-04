@@ -28,7 +28,9 @@ use super::commands::{
     handle_model, handle_permission_pin, handle_reset, handle_status, normalize_command,
     register_hq_commands,
 };
-use super::dispatch::{TG_MESSAGE_CHARS, TG_PROGRESS_CHARS, dispatch_hq, tg_sender};
+use super::dispatch::{
+    TG_MESSAGE_CHARS, TG_PROGRESS_CHARS, dispatch_hq, tg_file_target, tg_sender,
+};
 use super::mailbox::run_mailbox_poller;
 use super::media::{MediaResult, handle_media, merge_album};
 use super::supervisor::{Standing, TaskGuard, heartbeat, probe};
@@ -197,6 +199,7 @@ fn spawn_watch_scheduler(
     system_prompt: Arc<String>,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let sender_bot = bot.clone();
+    let file_bot = bot.clone();
     let surface = crate::watch_scheduler::WatchSurface {
         platform: "telegram",
         threads,
@@ -206,6 +209,9 @@ fn spawn_watch_scheduler(
         sender: Arc::new(move |chat: i64| {
             tg_sender(sender_bot.clone(), teloxide::types::ChatId(chat))
         }),
+        files: Some(Arc::new(move |chat: i64| {
+            tg_file_target(file_bot.clone(), teloxide::types::ChatId(chat))
+        })),
         // Read fresh each time, so a chat demoted to guest stops getting firings.
         owner_chat: Arc::new(|chat: i64| {
             let config = crate::native_run::load_config("telegram owner check");

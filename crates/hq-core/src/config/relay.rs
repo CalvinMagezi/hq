@@ -90,6 +90,15 @@ pub struct RelayConfig {
     #[serde(default)]
     pub background_progress_secs: Option<u64>,
 
+    /// Send the files an unattended turn made (a watch firing, or a long turn that detached) to the
+    /// owner's chat, as a Telegram or Discord attachment after the reply. Default false: a file
+    /// sent to a chat service leaves the device, so it is the owner's explicit choice. Only files
+    /// a trusted export tool returned for the turn, under `Exports/`, from a note that is not
+    /// private, and only when the turn read no outside text; the rest are named in the chat and
+    /// stay in the vault. Env: `HQ_RELAY__DELIVER_FILES`.
+    #[serde(default)]
+    pub deliver_files: bool,
+
     /// Run a harness session's final pane output through an LLM before it goes to the inbox,
     /// instead of the exit code, goal and the tail of the output. Default false: the
     /// deterministic report needs no model. Any failure falls back to the raw excerpt.
@@ -172,6 +181,7 @@ impl Default for RelayConfig {
             turn_ack_timeout_secs: default_turn_ack_timeout_secs(),
             background_turn_max_days: default_background_turn_max_days(),
             background_progress_secs: None,
+            deliver_files: false,
             summarize_session_exits: default_summarize_session_exits(),
             session_exit_summary_timeout_secs: default_session_exit_summary_timeout_secs(),
             discord_allowed_user_ids: Vec::new(),
@@ -192,6 +202,19 @@ mod tests {
         let config: RelayConfig = serde_yaml::from_str(yaml).unwrap();
         assert_eq!(config.turn_ack_timeout_secs, 270);
         assert_eq!(config.background_turn_max_days, 5);
+    }
+
+    #[test]
+    fn files_are_not_sent_to_a_chat_unless_asked() {
+        assert!(!RelayConfig::default().deliver_files);
+        let config: RelayConfig =
+            serde_yaml::from_str("discord_enabled: false\ntelegram_enabled: true\n").unwrap();
+        assert!(!config.deliver_files);
+        let config: RelayConfig = serde_yaml::from_str(
+            "telegram_enabled: true\ndiscord_enabled: false\ndeliver_files: true\n",
+        )
+        .unwrap();
+        assert!(config.deliver_files);
     }
 
     #[test]

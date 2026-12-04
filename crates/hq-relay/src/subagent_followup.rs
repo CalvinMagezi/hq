@@ -196,6 +196,7 @@ mod tests {
         let threads = Arc::new(TokioMutex::new(HashMap::new()));
         let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let surface = WatchSurface {
+            files: None,
             platform: "telegram",
             threads: threads.clone(),
             system_prompt: Arc::new(String::new()),

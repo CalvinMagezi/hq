@@ -30,6 +30,50 @@ pub(super) fn dc_sender(
     })
 }
 
+/// A little under Discord's 10 MB limit for a bot's upload in a channel without a boost.
+const DC_FILE_MAX_BYTES: u64 = 9_000_000;
+
+/// Where files for one Discord channel go. The same channel as `dc_sender`, nowhere else.
+pub(super) fn dc_file_target(
+    http: Arc<serenity::http::Http>,
+    channel: ChannelId,
+) -> crate::turn_files::FileTarget {
+    crate::turn_files::FileTarget {
+        send: Arc::new(move |files| {
+            let http = http.clone();
+            tokio::spawn(async move {
+                for file in files {
+                    let sent = match tokio::fs::read(&file.path).await {
+                        Ok(bytes) => {
+                            let attachment = serenity::builder::CreateAttachment::bytes(
+                                bytes,
+                                file.name.clone(),
+                            );
+                            let message =
+                                serenity::builder::CreateMessage::new().add_file(attachment);
+                            channel
+                                .send_message(&http, message)
+                                .await
+                                .map(|_| ())
+                                .map_err(|e| e.to_string())
+                        }
+                        Err(e) => Err(e.to_string()),
+                    };
+                    if let Err(e) = sent {
+                        tracing::warn!(error = %e, "discord file delivery failed");
+                        let notice = serenity::builder::CreateMessage::new().content(format!(
+                            "Could not send `{}` here; it is in the vault.",
+                            file.rel
+                        ));
+                        let _ = channel.send_message(&http, notice).await;
+                    }
+                }
+            });
+        }),
+        max_bytes: DC_FILE_MAX_BYTES,
+    }
+}
+
 /// Run a Discord message through the shared `run_native_hq` path, with a
 /// 30-second ticker that edits the placeholder with turn and tool info.
 // Per-message Discord context is threaded as flat parameters; a params struct is tracked in TECHDEBT.md.
@@ -105,18 +149,36 @@ rather than trying to work around it.{harness_rule}\n\n"
     let (history, history_taint) =
         crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
     let (place, on_taint) = (mirror.place.clone(), mirror.taint_sink());
+    // A long turn's files go on to the owner's own chat only, never a guest's.
+    let files = crate::turn_files::FileDelivery::for_turn(
+        &config,
+        place
+            .main
+            .then(|| dc_file_target(discord_ctx.http.clone(), channel)),
+    );
+    let on_taint = match &files {
+        Some(f) => Some(f.turn.taint_hook(on_taint)),
+        None => on_taint,
+    };
     let on_detached = crate::native_run::detached_sink(
         threads,
         channel_key,
         format!("dc-{channel_key}"),
         &row,
-        send.clone(),
+        crate::native_run::Outlet {
+            text: send.clone(),
+            files: files.clone(),
+        },
         mirror,
         config.vault_path.clone(),
     );
 
     let feed = crate::heartbeat::new_activity_feed();
     let on_event = feed_hook(feed.clone());
+    let on_event = match &files {
+        Some(f) => f.turn.event_hook(Some(on_event)),
+        None => on_event,
+    };
     let _ticker = AbortOnDrop(spawn_ticker(discord_ctx, channel, placeholder_id, feed));
 
     let run = hq_agent::native_hq::run_native_hq(
