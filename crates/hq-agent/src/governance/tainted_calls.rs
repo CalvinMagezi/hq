@@ -61,6 +61,11 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
         return hq_tools::helper_setup::describe(args)
             .map(|_| "would install coding helpers and open their sign-in on a computer".into());
     }
+    // A command on a computer, with that computer's own logins, is never silent: not in a clean
+    // chat, not once an owner allowed a folder, and never on a turn with nobody to ask.
+    if tool == hq_tools::host_run::TOOL && hq_tools::host_run::changes_computer(args) {
+        return Some("would run a command on a computer with its own logins".into());
+    }
     // Replacing the program a computer's host runs is never silent, in a clean chat too.
     if tool == hq_tools::host_update::TOOL && hq_tools::host_update::changes_computer(args) {
         return Some("would update the hq program a computer's host runs and restart it".into());

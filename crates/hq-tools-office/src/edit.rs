@@ -56,6 +56,14 @@ impl HqTool for OfficeEditTool {
         "office_edit"
     }
 
+    /// Shown in the phone's deferred catalog and read by the per-turn hint ranker: the words a
+    /// person asks with (Excel, Word, PowerPoint), since the description speaks of notes.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Change a sheet, document or deck you already have. Update figures, rows, columns, cells, a slide or a paragraph in an Excel, Word or PowerPoint note",
+        )
+    }
+
     fn description(&self) -> &str {
         "Change part of a sheet, document, deck or dashboard note that already exists, instead of \
          making a new one. Read first: `blocks` lists the note's blocks (each has an `index` and \

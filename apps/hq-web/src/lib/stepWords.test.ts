@@ -59,7 +59,7 @@ describe('the What I did block', () => {
     const html = renderToStaticMarkup(
       createElement(ToolCallBlock, { steps: [step('a', 'web_search', { query: 'x' }), step('b', 'web_fetch', { url: 'https://example.com' }), step('c', 'web_fetch', { url: 'https://example.com' })] }),
     )
-    expect(html).toContain('What I did · 2 steps')
+    expect(html).toContain('2 steps')
     expect(html).not.toContain('web_search')
     expect(html).not.toContain('web_fetch')
   })

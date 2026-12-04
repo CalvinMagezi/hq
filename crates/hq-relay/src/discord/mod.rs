@@ -339,6 +339,7 @@ pub async fn run_discord_relay(
     {
         let sched_db = db.clone();
         let sender_http = Arc::clone(&client.http);
+        let file_http = Arc::clone(&client.http);
         let surface = crate::watch_scheduler::WatchSurface {
             platform: "discord",
             threads: Arc::clone(&threads),
@@ -348,6 +349,9 @@ pub async fn run_discord_relay(
             sender: Arc::new(move |channel: u64| {
                 dc_sender(sender_http.clone(), ChannelId::new(channel))
             }),
+            files: Some(Arc::new(move |channel: u64| {
+                dc_file_target(file_http.clone(), ChannelId::new(channel))
+            })),
             // The family channel and its threads are guests' chats; read fresh each time.
             owner_chat: Arc::new(|channel: u64| {
                 let config = crate::native_run::load_config("discord owner check");

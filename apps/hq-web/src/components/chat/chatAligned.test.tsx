@@ -93,14 +93,16 @@ describe('A reply reads result first', () => {
       ),
     )
 
-  test('a saved reply shows its words, then the fold, the made card and a What HQ used link; sources live in that sheet', async () => {
+  test('a saved reply shows its words, then the made card, then one quiet line of steps and sources', async () => {
     const out = await html(false)
     const at = (s: string) => out.indexOf(s)
     // The words render through the markdown viewer, so its box marks where they are.
     expect(at('markdown-viewer')).toBeGreaterThan(-1)
-    expect(at('What I did · 3 steps')).toBeGreaterThan(at('markdown-viewer'))
-    expect(at('hq-made')).toBeGreaterThan(at('What I did'))
-    expect(at('What HQ used')).toBeGreaterThan(at('hq-made'))
+    expect(at('3 steps')).toBeGreaterThan(at('markdown-viewer'))
+    expect(at('hq-made')).toBeGreaterThan(at('3 steps'))
+    // The steps and the sources share one line, and the old boxed "What I did" row is gone.
+    expect(out).toMatch(/hq-foot[\s\S]*3 steps[\s\S]*sources/)
+    expect(out).not.toContain('What I did')
     expect(out).toContain('Note · saved to Vault › Daily')
     // The chips under the reply are gone: what it read is one tap away, not always on show.
     expect(out).not.toContain('hq-sources')
@@ -110,7 +112,7 @@ describe('A reply reads result first', () => {
     const out = await html(true)
     expect(out.match(/class="hq-live"/g)).toHaveLength(1)
     expect(out.indexOf('hq-live')).toBeLessThan(out.indexOf('markdown-viewer'))
-    for (const gone of ['What I did', 'hq-made', 'What HQ used']) expect(out).not.toContain(gone)
+    for (const gone of ['3 steps', 'hq-made', 'sources']) expect(out).not.toContain(gone)
   })
   test('the offer is not in the bubble: it has the one slot above the box', () => {
     expect(read('ChatBubble.tsx')).not.toContain('OfferLine')

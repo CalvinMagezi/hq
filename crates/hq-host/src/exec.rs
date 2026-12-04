@@ -1,0 +1,415 @@
+//! Running one command the owner approved, on this computer, with its own logins.
+//!
+//! The owner's chat asks (`host_run` in `hq-tools`) and the owner approves the exact command, folder
+//! and computer on a card. This is the host's half: it runs `argv` directly (no shell unless the
+//! argv names one), in `cwd`, with a short environment of its own and no sandbox, so `gh`, `git` and
+//! the like find the owner's real logins. It bounds what it can: a time limit that kills the whole
+//! process group, a cap on the output it keeps, and secrets the output carries are replaced before
+//! it leaves this computer. Only the operator token reaches it (a pane's token may only report).
+
+use crate::worktree::WorktreeError;
+use serde::Serialize;
+use std::ffi::OsString;
+use std::io::Read;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// Words in one command.
+pub const MAX_ARGS: usize = 64;
+/// Bytes in one word.
+pub const MAX_ARG_BYTES: usize = 4096;
+/// Output kept per stream.
+const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long to wait for the output after the command ended or was killed, in case something it
+/// started still holds the pipe.
+const DRAIN_WAIT: Duration = Duration::from_secs(2);
+/// Directories searched after the host's own PATH. A service manager often starts the host with a
+/// PATH that lacks the folder a package manager installed `gh` into.
+const EXTRA_BIN_DIRS: &[&str] = &[
+    "/opt/homebrew/bin",
+    "/opt/homebrew/sbin",
+    "/usr/local/bin",
+    "/usr/bin",
+    "/bin",
+    "/usr/sbin",
+    "/sbin",
+];
+/// Variables the command inherits from the host. Nothing else does: the host's own environment
+/// can hold tokens of its own.
+const PASS_ENV: &[&str] = &[
+    "HOME",
+    "USER",
+    "LOGNAME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TMPDIR",
+    "TZ",
+    "SHELL",
+    "SSH_AUTH_SOCK",
+];
+/// Set for every command so nothing waits for a person at a terminal that is not there.
+const FIXED_ENV: &[(&str, &str)] = &[
+    ("TERM", "dumb"),
+    ("NO_COLOR", "1"),
+    ("GH_PROMPT_DISABLED", "1"),
+    ("GH_NO_UPDATE_NOTIFIER", "1"),
+    ("GH_PAGER", "cat"),
+    ("GIT_PAGER", "cat"),
+    ("PAGER", "cat"),
+    ("GIT_TERMINAL_PROMPT", "0"),
+    ("GIT_EDITOR", "true"),
+];
+
+pub struct Request<'a> {
+    pub argv: &'a [String],
+    pub cwd: &'a str,
+    pub timeout_secs: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Report {
+    /// The program that ran, as found on this computer.
+    pub program: String,
+    /// `None` when a signal ended it.
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    pub timed_out: bool,
+    pub stdout: String,
+    pub stderr: String,
+    /// Some output was dropped for size.
+    pub truncated: bool,
+    pub duration_ms: u64,
+}
+
+fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
+    Err(WorktreeError::Refused(why.into()))
+}
+
+/// The directories to look for a program in, and to give the command as its PATH.
+fn search_path() -> OsString {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
+    for extra in EXTRA_BIN_DIRS {
+        let extra = PathBuf::from(extra);
+        if !dirs.contains(&extra) {
+            dirs.push(extra);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
+fn find_program(name: &str, path: &OsString, cwd: &Path) -> Result<PathBuf, WorktreeError> {
+    if name.contains('/') {
+        if !Path::new(name).is_absolute() {
+            return refuse(
+                "name the program on its own (gh) or by its full path (/usr/bin/gh), not by a relative path",
+            );
+        }
+        return which::which_in(name, Some(path), cwd)
+            .or_else(|_| refuse(format!("{name} is not a program this computer can run")));
+    }
+    which::which_in(name, Some(path), cwd).map_err(|_| {
+        WorktreeError::Step(
+            "program_missing",
+            format!("{name} is not installed on this computer, or not on its PATH"),
+        )
+    })
+}
+
+fn check(req: &Request) -> Result<(), WorktreeError> {
+    if req.argv.is_empty() || req.argv.len() > MAX_ARGS {
+        return refuse(format!("a command is between 1 and {MAX_ARGS} words"));
+    }
+    if req.argv[0].is_empty() {
+        return refuse("the first word is the program to run");
+    }
+    if req
+        .argv
+        .iter()
+        .any(|a| a.len() > MAX_ARG_BYTES || a.contains('\0'))
+    {
+        return refuse(format!(
+            "a word of the command is longer than {MAX_ARG_BYTES} bytes or has a NUL in it"
+        ));
+    }
+    if req
+        .argv
+        .iter()
+        .any(|a| hq_core::redact::looks_like_credential(a))
+    {
+        return refuse(
+            "a word of the command looks like a password or token. Do not put secrets on a command line: this computer's own logins are used",
+        );
+    }
+    if req.cwd.contains('\0') || !Path::new(req.cwd).is_absolute() {
+        return refuse("the folder is a full path on this computer, such as /Users/you/project");
+    }
+    if !Path::new(req.cwd).is_dir() {
+        return Err(WorktreeError::Step(
+            "cwd_missing",
+            format!("{} is not a folder on this computer", req.cwd),
+        ));
+    }
+    Ok(())
+}
+
+fn timeout_of(req: &Request) -> Duration {
+    req.timeout_secs
+        .map(Duration::from_secs)
+        .map(|d| d.clamp(Duration::from_secs(1), MAX_TIMEOUT))
+        .unwrap_or(DEFAULT_TIMEOUT)
+}
+
+/// Keeps the first [`MAX_OUTPUT_BYTES`] of a stream and counts the rest.
+fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<(Vec<u8>, bool)> {
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut kept, mut dropped) = (Vec::new(), false);
+        let mut buf = [0u8; 8192];
+        loop {
+            match pipe.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let room = MAX_OUTPUT_BYTES.saturating_sub(kept.len());
+                    kept.extend_from_slice(&buf[..n.min(room)]);
+                    dropped |= n > room;
+                }
+            }
+        }
+        let _ = tx.send((kept, dropped));
+    });
+    rx
+}
+
+fn text_of(rx: &mpsc::Receiver<(Vec<u8>, bool)>) -> (String, bool) {
+    match rx.recv_timeout(DRAIN_WAIT) {
+        Ok((bytes, dropped)) => (
+            hq_core::redact::redact_secrets(&String::from_utf8_lossy(&bytes)),
+            dropped,
+        ),
+        Err(_) => (String::new(), true),
+    }
+}
+
+fn kill_group(pid: u32) {
+    use nix::sys::signal::{Signal, killpg};
+    use nix::unistd::Pid;
+    if let Ok(pid) = i32::try_from(pid) {
+        let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+    }
+}
+
+/// Runs the command and waits for it, up to its time limit.
+pub fn run(req: &Request) -> Result<Report, WorktreeError> {
+    check(req)?;
+    let path = search_path();
+    let cwd = Path::new(req.cwd);
+    let program = find_program(&req.argv[0], &path, cwd)?;
+    let mut cmd = Command::new(&program);
+    cmd.args(&req.argv[1..])
+        .current_dir(cwd)
+        .env_clear()
+        .env("PATH", &path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // Its own group, so the time limit ends everything it started.
+        .process_group(0);
+    for key in PASS_ENV {
+        if let Some(v) = std::env::var_os(key) {
+            cmd.env(key, v);
+        }
+    }
+    for (k, v) in FIXED_ENV {
+        cmd.env(k, v);
+    }
+    let started = Instant::now();
+    let mut child = cmd.spawn().map_err(|e| {
+        WorktreeError::Step(
+            "spawn_failed",
+            format!("could not start {}: {e}", program.display()),
+        )
+    })?;
+    let out = child.stdout.take().map(drain);
+    let err = child.stderr.take().map(drain);
+    let limit = timeout_of(req);
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() >= limit => {
+                timed_out = true;
+                kill_group(child.id());
+                let _ = child.kill();
+                break child.wait().ok();
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(e) => {
+                kill_group(child.id());
+                return Err(WorktreeError::Step(
+                    "wait_failed",
+                    format!("lost the command: {e}"),
+                ));
+            }
+        }
+    };
+    // Anything the command left running goes with it.
+    kill_group(child.id());
+    let empty = || mpsc::channel().1;
+    let (stdout, cut_out) = text_of(&out.unwrap_or_else(empty));
+    let (stderr, cut_err) = text_of(&err.unwrap_or_else(empty));
+    Ok(Report {
+        program: program.display().to_string(),
+        exit_code: status.and_then(|s| s.code()),
+        signal: status.and_then(|s| s.signal()),
+        timed_out,
+        stdout,
+        stderr,
+        truncated: cut_out || cut_err,
+        duration_ms: started.elapsed().as_millis().try_into().unwrap_or(u64::MAX),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ask<'a>(argv: &'a [String], cwd: &'a str, secs: Option<u64>) -> Request<'a> {
+        Request {
+            argv,
+            cwd,
+            timeout_secs: secs,
+        }
+    }
+
+    fn words(w: &[&str]) -> Vec<String> {
+        w.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn tmp() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
+    }
+
+    fn cwd_of(dir: &tempfile::TempDir) -> String {
+        dir.path().canonicalize().unwrap().display().to_string()
+    }
+
+    #[test]
+    fn runs_a_program_in_the_folder_and_reports_its_output_and_exit() {
+        let dir = tmp();
+        let cwd = cwd_of(&dir);
+        let argv = words(&["sh", "-c", "pwd; echo oops >&2; exit 3"]);
+        let r = run(&ask(&argv, &cwd, None)).unwrap();
+        assert_eq!(r.exit_code, Some(3));
+        assert_eq!(r.stdout.trim(), cwd);
+        assert_eq!(r.stderr.trim(), "oops");
+        assert!(!r.timed_out && !r.truncated);
+    }
+
+    #[test]
+    fn arguments_are_passed_as_given_with_no_shell_in_between() {
+        let dir = tmp();
+        let argv = words(&["echo", "$HOME", "a;b", "*"]);
+        let r = run(&ask(&argv, &cwd_of(&dir), None)).unwrap();
+        assert_eq!(r.stdout.trim(), "$HOME a;b *");
+    }
+
+    #[test]
+    fn the_command_sees_a_short_environment_not_the_hosts() {
+        let dir = tmp();
+        // SAFETY: a name no other test reads, set before the command starts.
+        unsafe { std::env::set_var("HQ_EXEC_TEST_SECRET_VALUE", "do-not-leak") };
+        let argv = words(&["env"]);
+        let r = run(&ask(&argv, &cwd_of(&dir), None)).unwrap();
+        assert!(
+            !r.stdout.contains("HQ_EXEC_TEST_SECRET_VALUE"),
+            "{}",
+            r.stdout
+        );
+        assert!(r.stdout.contains("GH_PROMPT_DISABLED=1"));
+        assert!(r.stdout.contains("PATH="));
+    }
+
+    #[test]
+    fn a_command_that_runs_too_long_is_killed_with_what_it_started() {
+        let dir = tmp();
+        let argv = words(&["sh", "-c", "sleep 30 & sleep 30"]);
+        let began = Instant::now();
+        let r = run(&ask(&argv, &cwd_of(&dir), Some(1))).unwrap();
+        assert!(r.timed_out);
+        assert_eq!(r.exit_code, None);
+        assert!(
+            began.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            began.elapsed()
+        );
+    }
+
+    #[test]
+    fn long_output_is_cut_and_says_so() {
+        let dir = tmp();
+        let argv = words(&["sh", "-c", "head -c 300000 /dev/zero | tr '\\0' x"]);
+        let r = run(&ask(&argv, &cwd_of(&dir), None)).unwrap();
+        assert!(r.truncated);
+        assert_eq!(r.stdout.len(), MAX_OUTPUT_BYTES);
+    }
+
+    #[test]
+    fn a_secret_in_the_output_is_replaced() {
+        let dir = tmp();
+        let token = format!("ghp_{}", "a1B2c3D4e5F6".repeat(3));
+        let argv = words(&["sh", "-c", &format!("echo {token}")]);
+        // A token spelled out in the script is refused before anything runs...
+        assert!(run(&ask(&argv, &cwd_of(&dir), None)).is_err());
+        // ...so build it at run time, the way a real `gh auth token` would print it.
+        let argv = words(&[
+            "sh",
+            "-c",
+            "printf 'ghp_%s' a1B2c3D4e5F6a1B2c3D4e5F6a1B2c3D4e5F6",
+        ]);
+        let r = run(&ask(&argv, &cwd_of(&dir), None)).unwrap();
+        assert!(r.stdout.contains("[REDACTED]"), "{}", r.stdout);
+        assert!(!r.stdout.contains("a1B2c3D4"), "{}", r.stdout);
+    }
+
+    #[test]
+    fn refuses_what_it_should_not_run() {
+        let dir = tmp();
+        let cwd = cwd_of(&dir);
+        let none: Vec<String> = Vec::new();
+        assert!(run(&ask(&none, &cwd, None)).is_err());
+        let relative = words(&["./gh"]);
+        assert!(run(&ask(&relative, &cwd, None)).is_err());
+        let echo = words(&["echo", "hi"]);
+        assert!(run(&ask(&echo, "relative/folder", None)).is_err());
+        let gone = format!("{cwd}/nope");
+        assert_eq!(
+            run(&ask(&echo, &gone, None)).unwrap_err().code(),
+            "cwd_missing"
+        );
+        let missing = words(&["hq-no-such-program-xyz"]);
+        assert_eq!(
+            run(&ask(&missing, &cwd, None)).unwrap_err().code(),
+            "program_missing"
+        );
+        let nul = words(&["echo", "a\0b"]);
+        assert!(run(&ask(&nul, &cwd, None)).is_err());
+        let too_many = vec!["echo".to_string(); MAX_ARGS + 1];
+        assert!(run(&ask(&too_many, &cwd, None)).is_err());
+    }
+
+    #[test]
+    fn a_secret_on_the_command_line_is_refused() {
+        let dir = tmp();
+        let argv = words(&["echo", &format!("ghp_{}", "a1B2c3D4e5F6".repeat(3))]);
+        let err = run(&ask(&argv, &cwd_of(&dir), None)).unwrap_err();
+        assert!(err.message().contains("secrets"), "{}", err.message());
+    }
+}

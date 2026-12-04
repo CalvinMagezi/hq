@@ -25,6 +25,7 @@ use tokio::sync::Mutex as TokioMutex;
 
 use crate::native_run::{ChatKey, TurnRow};
 use crate::relay_common::{ChannelState, ChatSender};
+use crate::turn_files::{FileDelivery, FileTarget};
 
 /// Returned by a dispatch whose chat already has a turn running. The tick puts
 /// the watch's fire time back so the firing is retried on the next poll instead
@@ -226,6 +227,9 @@ pub(crate) struct WatchSurface<K> {
     pub progress_chars: usize,
     pub identity: fn(K) -> RequestIdentity,
     pub sender: Arc<dyn Fn(K) -> ChatSender + Send + Sync>,
+    /// Where this chat's files go, when the surface can send them. A firing's files go to the
+    /// same chat as its reply, and only when `relay.deliver_files` is on.
+    pub files: Option<Arc<dyn Fn(K) -> FileTarget + Send + Sync>>,
     /// Whether this chat is the owner's, asked again before every watch firing
     /// and sub-agent follow-up. Those turns run unattended with the owner's
     /// tools, so a guest's chat (a Telegram guest, the Discord family channel
@@ -321,13 +325,15 @@ async fn run_watch_firing<K: ChatKey>(
         &row.prompt,
     );
     let send = (surface.sender)(key);
+    let files = FileDelivery::for_turn(&config, surface.files.as_ref().map(|f| f(key)));
     let on_detached: hq_agent::native_hq::DetachedTurnSink = {
         let (db, send, watch_id) = (turn.db.clone(), send.clone(), row.id.clone());
+        let files = files.clone();
         Arc::new(move |outcome: hq_agent::native_hq::DetachedTurnOutcome| {
             let (text, _) =
                 crate::relay_common::settle_watch_firing(db.as_deref(), &watch_id, &outcome.text);
             let outcome = hq_agent::native_hq::DetachedTurnOutcome { text, ..outcome };
-            crate::relay_common::finish_detached(db.as_deref(), &send, &outcome);
+            crate::relay_common::finish_detached(db.as_deref(), &send, &outcome, files.as_ref());
         })
     };
     let permission_preset = surface
@@ -352,6 +358,9 @@ async fn run_watch_firing<K: ChatKey>(
             owner_approval: None,
             // So once a firing reads outside text, what would need the owner is left for them.
             unattended: true,
+            // What the firing makes is sent on only if it never read outside text.
+            on_event: files.as_ref().map(|f| f.turn.event_hook(None)),
+            on_taint: files.as_ref().map(|f| f.turn.taint_hook(None)),
             ..turn.hooks(
                 &config,
                 (surface.identity)(key),
@@ -367,7 +376,14 @@ async fn run_watch_firing<K: ChatKey>(
             tracing::info!(watch = %row.id, detached = result.detached, "watch dispatch: firing completed/parked");
             // Detached firings are closed and delivered by `on_detached`.
             if !result.detached {
-                settle_inline_firing(turn.db.as_deref(), &turn.id, row, &result, &send);
+                settle_inline_firing(
+                    turn.db.as_deref(),
+                    &turn.id,
+                    row,
+                    &result,
+                    &send,
+                    files.as_ref(),
+                );
             }
             Ok(())
         }
@@ -391,6 +407,7 @@ fn settle_inline_firing(
     row: &BackgroundTurnRow,
     result: &hq_agent::native_hq::NativeHqResult,
     send: &ChatSender,
+    files: Option<&FileDelivery>,
 ) {
     let (text, done) = crate::relay_common::settle_watch_firing(db, &row.id, &result.text);
     crate::relay_common::close_turn_row(db, turn_id, &text, result.success);
@@ -410,6 +427,9 @@ fn settle_inline_firing(
         tracing::debug!(watch = %row.id, "watch dispatch: unchanged result, delivery skipped");
     } else if !text.trim().is_empty() {
         send(text);
+        if let Some(files) = files {
+            files.deliver(send);
+        }
     }
 }
 
@@ -769,6 +789,7 @@ mod tests {
             progress_chars: 100,
             identity: RequestIdentity::from_discord,
             sender,
+            files: None,
             owner_chat: Arc::new(|_| true),
         });
 
@@ -797,6 +818,7 @@ mod tests {
             progress_chars: 100,
             identity: RequestIdentity::from_telegram,
             sender: Arc::new(|_key: i64| -> ChatSender { Arc::new(|_| {}) }),
+            files: None,
             owner_chat: Arc::new(|key: i64| key != 42),
         });
         let err = dispatch(row).await.unwrap_err();

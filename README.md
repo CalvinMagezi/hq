@@ -449,6 +449,8 @@ Detached turns stay visible in chat. Every `relay.background_progress_secs` (def
 
 Recurring work uses watches: `/watch <minutes> [for <N>h] <prompt>` registers a durable watch row (`kind='watch'`) that fires the prompt every N minutes, with an optional expiry (`for 4h`); `/unwatch <id>` stops it. Watches are stored in the same registry, so the relay watch scheduler re-dispatches them after a restart. The reconciler leaves live watches alone; watches abandoned past `relay.background_turn_max_days` are interrupted silently.
 
+A watch firing or a detached turn can make a file (an `office_export` spreadsheet or document) while you are away. By default it stays in `Exports/` in the vault. Set `relay.deliver_files: true` (or `HQ_RELAY__DELIVER_FILES=true`) to have the relay send it to your own chat as a Telegram or Discord attachment after the reply. This hands the file to the chat service, so it is off by default and narrow when on: only files an export tool just made under `Exports/` from a note that is not private, only in your own chat, nothing from a turn that read outside text (web, mail, documents), at most 5 a turn and under the service's size limit. Anything held back is named in the chat with the reason and stays in the vault.
+
 ---
 
 ## Daemon
