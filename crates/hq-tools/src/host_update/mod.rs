@@ -54,6 +54,24 @@ fn forced(args: &Value) -> bool {
     args.get("force").and_then(Value::as_bool).unwrap_or(false)
 }
 
+/// Whether the call was made on behalf of someone else: a helper, a connector, the handoff key or
+/// a team all act for another party, and none of them may change a computer, whatever a marker
+/// says.
+pub(crate) fn acting_for_another(args: &Value) -> bool {
+    let others = [
+        crate::harness_session::FROM_SESSION_ARG,
+        crate::harness_session::CALLER_SESSION_ARG,
+        crate::harness_session::CONNECTOR_ARG,
+        crate::harness_session::HANDOFF_SCOPE_ARG,
+        crate::harness_session::TASKS_SCOPE_ARG,
+        "team",
+    ];
+    others.iter().any(|k| {
+        args.get(*k)
+            .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty()))
+    })
+}
+
 /// Why an `apply` may not be asked about at all, or `None` when the owner may be asked. Checked
 /// before any card is made and again in the tool, so a refusal never costs the owner an approval.
 pub fn refusal(args: &Value) -> Option<String> {
@@ -71,20 +89,7 @@ pub fn refusal(args: &Value) -> Option<String> {
     {
         return Some("force is true or false.".into());
     }
-    // A helper, a connector, the handoff key and a team all act on behalf of someone else.
-    // None of them may update a computer, whatever a marker says.
-    let others = [
-        crate::harness_session::FROM_SESSION_ARG,
-        crate::harness_session::CALLER_SESSION_ARG,
-        crate::harness_session::CONNECTOR_ARG,
-        crate::harness_session::HANDOFF_SCOPE_ARG,
-        crate::harness_session::TASKS_SCOPE_ARG,
-        "team",
-    ];
-    if others.iter().any(|k| {
-        args.get(*k)
-            .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty()))
-    }) {
+    if acting_for_another(args) {
         return Some(
             "Only the owner's own chat can update a computer, not a helper, a team or a connector."
                 .into(),

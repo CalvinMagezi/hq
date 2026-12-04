@@ -358,6 +358,33 @@ pub struct MergeOutcome {
     pub merged: bool,
 }
 
+/// One command the owner approved, for a host to run with its own logins (`host_run`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ExecAsk {
+    pub argv: Vec<String>,
+    pub cwd: String,
+    pub timeout_secs: Option<u64>,
+}
+
+/// What running it did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct ExecOutcome {
+    pub program: String,
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub signal: Option<i32>,
+    #[serde(default)]
+    pub timed_out: bool,
+    #[serde(default)]
+    pub stdout: String,
+    #[serde(default)]
+    pub stderr: String,
+    #[serde(default)]
+    pub truncated: bool,
+    #[serde(default)]
+    pub duration_ms: u64,
+}
+
 /// The commit an agent's folder is at.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct GitHead {

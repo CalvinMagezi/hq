@@ -394,6 +394,15 @@ impl GovernedTool {
                 Value::String(digest),
             );
         }
+        // The same for a command on a computer: exactly these words, this folder and this computer.
+        if denial.is_none()
+            && tool_name == hq_tools::host_run::TOOL
+            && hq_tools::host_run::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(hq_tools::host_run::MARKER_ARG.into(), Value::String(digest));
+        }
         // The same for an update of a computer's host: exactly this call, host and versions included.
         if denial.is_none()
             && tool_name == hq_tools::host_update::TOOL
@@ -432,6 +441,7 @@ impl GovernedTool {
             // Only an approval this layer just saw spent may set it (`owner_decision`).
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
+            map.remove(hq_tools::host_run::MARKER_ARG);
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
         }
 

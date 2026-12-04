@@ -1,7 +1,8 @@
 use super::{
-    AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, GitHead, LaunchRequest, Launched,
-    LogsSince, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk, PromptOutcome,
-    PublishAsk, PublishOutcome, WorktreeBase, WorktreeInfo, WorktreeRemoved, WorktreeStatus,
+    AgentHostError, AgentInfo, AgentStatus, AnswerOutcome, ExecAsk, ExecOutcome, GitHead,
+    LaunchRequest, Launched, LogsSince, MergeAsk, MergeOutcome, PendingRead, PrChecks, PrChecksAsk,
+    PromptOutcome, PublishAsk, PublishOutcome, WorktreeBase, WorktreeInfo, WorktreeRemoved,
+    WorktreeStatus,
 };
 use hq_core::quota::LaneQuota;
 use serde::Serialize;
@@ -232,6 +233,15 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Err(AgentHostError::Api {
             code: "unsupported".into(),
             message: format!("host '{}' cannot merge pull requests", self.name()),
+        })
+    }
+
+    /// Runs one command the owner approved, with the host's own logins and no sandbox. Only the
+    /// built-in host can.
+    fn exec(&self, _ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot run a command", self.name()),
         })
     }
 
@@ -545,6 +555,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn pr_merge(&self, ask: &MergeAsk) -> Result<MergeOutcome, AgentHostError> {
         (**self).pr_merge(ask)
+    }
+    fn exec(&self, ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
+        (**self).exec(ask)
     }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         (**self).head(target)
