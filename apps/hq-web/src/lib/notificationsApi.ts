@@ -67,6 +67,18 @@ export interface NotificationItem {
   topic?: string
   /** Its topic is silenced: listed, but no notification and no count on the badge. */
   silenced?: boolean
+  /** Only the owner can decide it (a sign-in, a connector, a block that would lose work). Absent from an older HQ. */
+  owner_only?: boolean
+  /** Who it is from: `you`, `helpers` or `system`. Absent from an older HQ. */
+  source_group?: string
+}
+
+/**
+ * A request from a helper session that its own parent, chat or policy answers. It is listed under helpers and never
+ * counted as Needs you. An older HQ sends neither field, so nothing is treated as handled there.
+ */
+export function isFleetHandled(item: Pick<NotificationItem, 'owner_only' | 'source_group'>): boolean {
+  return item.source_group === 'helpers' && item.owner_only === false
 }
 
 export const SILENCE_TOPICS = ['helpers', 'tasks', 'tips', 'upkeep', 'email'] as const

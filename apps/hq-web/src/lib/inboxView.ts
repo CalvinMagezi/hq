@@ -2,6 +2,7 @@
 // helpers, the one digest row for helper updates, and what waits for later. Pure, so each is tested.
 import type { NotificationItem } from './notificationsApi'
 import { updateKind } from '../components/notifications/updateKind'
+import { isFleetHandled } from './notificationsApi'
 
 /** The item the card shows when nothing is open: a sign-in first, since only the owner can answer it, then the oldest. */
 export function preferredItem(items: NotificationItem[]): NotificationItem | null {
@@ -11,10 +12,12 @@ export function preferredItem(items: NotificationItem[]): NotificationItem | nul
   return [...waiting].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0] ?? null
 }
 
-/** Requests from helpers fold into one quiet row; everything else stays in the list. */
+/**
+ * Requests a helper's own session answers fold into one quiet row and do not count. A helper's block that only the owner
+ * can decide (it would lose work, or a policy escalated it) stays in the list with the owner's own.
+ */
 export function splitHelpers(items: NotificationItem[]): { mine: NotificationItem[]; helpers: NotificationItem[] } {
-  const helpers = items.filter((n) => updateKind(n) === 'helpers')
-  return { mine: items.filter((n) => updateKind(n) !== 'helpers'), helpers }
+  return { mine: items.filter((n) => !isFleetHandled(n)), helpers: items.filter(isFleetHandled) }
 }
 
 /** How many helper updates make a digest instead of a row each. */
@@ -66,7 +69,3 @@ export function splitLater(items: NotificationItem[], later: LaterMap, now: numb
   return { waiting, rest: items.filter((n) => !((later[n.id] ?? 0) > now)) }
 }
 
-/** The unread updates: the server's unread count covers every waiting item, and the requests are not updates. */
-export function unreadUpdates(unread: number, pendingRequests: number): number {
-  return Math.max(0, unread - pendingRequests)
-}

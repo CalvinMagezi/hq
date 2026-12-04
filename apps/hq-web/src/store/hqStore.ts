@@ -3,6 +3,7 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { idbStateStorage } from '~/lib/offlineCache'
 
 import { compareTasksByActivity } from '~/components/tasks/hierarchy'
+import { isFleetHandled } from '~/lib/notificationsApi'
 
 interface HQState {
   wsConnected: boolean
@@ -21,8 +22,11 @@ interface HQState {
   notifications: import('~/lib/notificationsApi').NotificationItem[]
   setNotifications: (items: import('~/lib/notificationsApi').NotificationItem[]) => void
   unreadNotificationsCount: number
+  /** Waiting requests that need the person themselves; a helper's request its own session answers is not in it. */
   pendingApprovalsCount: number
-  setNotificationCounts: (unread: number, pending: number) => void
+  /** Updates not read yet: what the Activity tab counts. */
+  unreadUpdatesCount: number
+  setNotificationCounts: (unread: number, pending: number, unreadUpdates?: number) => void
   /** Coding agents waiting on the person; drives the Workbench nav badge. Not persisted. */
   needsYouCount: number
   /** Helpers working right now, for the status line's "Connected · 2 working". Not persisted. */
@@ -70,8 +74,14 @@ export const useHQStore = create<HQState>()(
       setNotifications: (notifications) => set({ notifications }),
       unreadNotificationsCount: 0,
       pendingApprovalsCount: 0,
-      setNotificationCounts: (unreadNotificationsCount, pendingApprovalsCount) =>
-        set({ unreadNotificationsCount, pendingApprovalsCount }),
+      unreadUpdatesCount: 0,
+      // An older HQ sends no unread-updates count: then the waiting items less the requests are the nearest answer.
+      setNotificationCounts: (unreadNotificationsCount, pendingApprovalsCount, unreadUpdates) =>
+        set({
+          unreadNotificationsCount,
+          pendingApprovalsCount,
+          unreadUpdatesCount: unreadUpdates ?? Math.max(0, unreadNotificationsCount - pendingApprovalsCount),
+        }),
       needsYouCount: 0,
       workingHelpersCount: 0,
       setNeedsYouCount: (needsYouCount, workingHelpersCount = 0) => set({ needsYouCount, workingHelpersCount }),
@@ -82,7 +92,7 @@ export const useHQStore = create<HQState>()(
           const next = s.notifications.map((n) => (n.id === id ? { ...n, state } : n))
           const unread = next.filter((n) => n.state === 'pending').length
           const pending = next.filter(
-            (n) => n.state === 'pending' && n.kind === 'action_needed' && !n.silenced
+            (n) => n.state === 'pending' && n.kind === 'action_needed' && !n.silenced && !isFleetHandled(n)
           ).length
           return { notifications: next, unreadNotificationsCount: unread, pendingApprovalsCount: pending }
         }),
