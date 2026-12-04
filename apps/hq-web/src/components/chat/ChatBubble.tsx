@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
-import { Mic, Copy, Check, EyeOff, FilePlus, ListChecks, Pencil, Plug, Reply, RotateCw, Star, Terminal } from 'lucide-react'
+import { Mic, Copy, Check, EyeOff, FilePlus, GitBranch, ListChecks, Pencil, Plug, Reply, RotateCw, Star, Terminal } from 'lucide-react'
 import type { ToolStep } from '~/store/threadStore'
 import type { DriverMeta } from '~/lib/sessionsApi'
 import type { ChatAttachment } from '~/lib/chatUploads'
@@ -10,6 +10,7 @@ import { ToolCallBlock } from './ToolCallBlock'
 import { LiveLine } from './LiveLine'
 import { FileCard, MadeCard } from './ReplyExtras'
 import { MessageSheet } from './MessageSheet'
+import { useTopicsUi } from './TopicsContext'
 import { mergeHandlers, useLongPress } from './useLongPress'
 import { hasWhatUsed } from '~/lib/whatUsed'
 import { RememberedChip } from './RememberedChip'
@@ -80,6 +81,8 @@ interface Props {
   onSave?: () => void
   /** Offered on HQ's saved replies: start a task from this one. */
   onMakeTask?: () => void
+  /** Starts picking messages to fold into a topic, with this one picked. Absent when topics are off. */
+  onFold?: () => void
   /** Live only: when the turn started, for the seconds on the live line. */
   startedAt?: number
   /** Live only: the live line offers it after ten seconds. */
@@ -108,9 +111,11 @@ interface Props {
  * One chat message. A streaming reply renders through this same layout
  * (thinking, tools, then text), so nothing moves when it becomes a saved message.
  */
-export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther }: Props) {
+export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther }: Props) {
   const [copied, setCopied] = useState(false)
   const [sheet, setSheet] = useState(false)
+  // With topics on, each bubble says when it was said, so the "scrolled back" label can read the date at the top.
+  const topicsOn = useTopicsUi().enabled
   // A touch screen has no hover: a held message opens its sheet, and swiping it to the right still replies.
   const swipe = mergeHandlers(useSwipeToReply(live ? undefined : onReply), useLongPress(live ? undefined : () => setSheet(true)))
   const isUser = message.role === 'user'
@@ -136,7 +141,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
   }
 
   return (
-    <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg${message.offRecord ? ' hq-off-record' : ''}`} {...swipe}>
+    <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg${message.offRecord ? ' hq-off-record' : ''}`} {...swipe} {...(topicsOn ? { 'data-at': message.timestamp } : {})}>
       {message.offRecord && (
         <span className="a-cap a-muted hq-msg-label">
           <EyeOff className="a-ic xs" aria-hidden="true" /> {t('chat_off_record_label')}
@@ -225,6 +230,11 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
                 <ListChecks className="a-ic xs" aria-hidden="true" />
               </button>
             )}
+            {onFold && (
+              <button type="button" onClick={onFold} className="a-ib sm" title={t('topic_fold_action')} aria-label={t('topic_fold_action')}>
+                <GitBranch className="a-ic xs" aria-hidden="true" />
+              </button>
+            )}
           </span>
         </div>
       )}
@@ -239,6 +249,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
           onSave={message.content ? onSave : undefined}
           onMakeTask={message.content ? onMakeTask : undefined}
           onUsed={usedOpen}
+          onFold={onFold}
         />
       )}
     </div>

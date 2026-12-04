@@ -1,8 +1,10 @@
+import { useState } from 'react'
 import { GitBranch } from 'lucide-react'
 import { t, tn } from '~/strings'
 import type { CardItem, GroupItem, HeaderItem, MarkerItem, TopicRef } from '~/lib/topicsApi'
 import type { NonMessageItem } from '~/lib/topicsFeed'
 import { dayLabel, dayPart, stretchLine } from '~/lib/topicWords'
+import { Sheet } from '../ui/Sheet'
 import type { OpenTopicOptions } from './TopicsContext'
 
 interface Open {
@@ -20,6 +22,7 @@ export function TopicCard({ item, onOpen }: { item: CardItem } & Open) {
       className={`hq-tcard${item.needsOwner ? ' is-warn' : ''}`}
       aria-label={t('topic_card_label', { name: item.topic.name, state, line, when })}
       data-topic-card={item.topic.id}
+      data-at={Date.parse(item.lastActivityAt) || undefined}
       onClick={() => onOpen(item.topic, { messageId: item.firstMessageId || undefined })}
     >
       <span className="hq-tcard-head">
@@ -61,21 +64,48 @@ export function TopicMarker({ item, onOpen }: { item: MarkerItem } & Open) {
   )
 }
 
-/** Quiet neighbouring cards folded into one row: "5 topics", with the newest names. */
-export function TopicGroupRow({ item, onOpen }: { item: GroupItem; onOpen: () => void }) {
+/** Quiet neighbouring cards folded into one row: "5 topics", with the newest names. A tap lists the ones the row names. */
+export function TopicGroupRow({ item, onOpen }: { item: GroupItem } & Open) {
+  const [open, setOpen] = useState(false)
   const names = item.topics.map((x) => x.name).join(', ')
   const extra = item.count - item.topics.length
   const shown = extra > 0 ? tn('topic_group_more', extra, { names }) : names
   const when = dayPart(item.lastAt)
   const title = tn('topic_group_title', item.count)
   return (
-    <button type="button" className="hq-tgroup" aria-label={t('topic_group_label', { title, names: shown, when })} onClick={onOpen}>
-      <span className="hq-tgroup-main">
-        <b className="a-body-sm-b">{title}</b>
-        <span className="a-body-sm a-muted hq-tgroup-names">{shown}</span>
-      </span>
-      <span className="a-cap a-muted">{when}</span>
-    </button>
+    <>
+      <button type="button" className="hq-tgroup" aria-label={t('topic_group_label', { title, names: shown, when })} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <span className="hq-tgroup-main">
+          <b className="a-body-sm-b">{title}</b>
+          <span className="a-body-sm a-muted hq-tgroup-names">{shown}</span>
+        </span>
+        <span className="a-cap a-muted">{when}</span>
+      </button>
+      {open && (
+        <Sheet title={title} placement="bottom" onClose={() => setOpen(false)}>
+          <div className="hq-topic-picker">
+            {item.topics.map((topic) => (
+              <button
+                key={topic.id}
+                type="button"
+                className="a-row"
+                onClick={() => {
+                  setOpen(false)
+                  onOpen(topic)
+                }}
+              >
+                <GitBranch className="a-ic sm" aria-hidden="true" />
+                <span className="a-row-main">
+                  <b>{topic.name}</b>
+                  <span className="a-cap a-muted">#{topic.tag}</span>
+                </span>
+              </button>
+            ))}
+            {extra > 0 && <p className="a-cap a-muted">{t('topic_group_sheet_note')}</p>}
+          </div>
+        </Sheet>
+      )}
+    </>
   )
 }
 
@@ -83,7 +113,7 @@ export function TopicGroupRow({ item, onOpen }: { item: GroupItem; onOpen: () =>
 export function TagHeader({ item, onOpen }: { item: HeaderItem } & Open) {
   const date = new Date(item.at).toLocaleDateString([], { day: 'numeric', month: 'long' })
   return (
-    <div className="hq-tagrow">
+    <div className="hq-tagrow" data-at={Date.parse(item.at) || undefined}>
       <button
         type="button"
         className="hq-tag"
@@ -113,7 +143,7 @@ export function TopicItemRow({ item, onOpen }: { item: NonMessageItem } & Open) 
     case 'tag_header':
       return <TagHeader item={item} onOpen={onOpen} />
     case 'group':
-      return <TopicGroupRow item={item} onOpen={() => item.topics[0] && onOpen(item.topics[0])} />
+      return <TopicGroupRow item={item} onOpen={onOpen} />
   }
 }
 

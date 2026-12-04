@@ -1,3 +1,4 @@
+import { rejectionWords } from './topicEdit'
 import { useHQStore } from '~/store/hqStore'
 import { useHelperRunsStore } from '~/store/helperRunsStore'
 import { useThreadStore } from '~/store/threadStore'
@@ -202,7 +203,7 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
       void loadMessages(tid).catch(() => {})
       break
     case 'chat_rejected':
-      rejectSend(tid, str(msg.client_id), str(msg.reason) ?? 'The message was not sent', msg.running === true)
+      rejectSend(tid, str(msg.client_id), rejectionWords(str(msg.reason) ?? 'The message was not sent'), msg.running === true)
       // A Private chat while the app is locked: the message waits as a draft behind the PIN.
       if (msg.locked === true) noteLocked()
       break
