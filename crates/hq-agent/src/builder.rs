@@ -18,7 +18,7 @@ use hq_core::types::{PermissionMode, PermissionPreset, SecurityProfile};
 use hq_llm::provider::LlmProvider;
 
 use crate::session::{AgentSession, SessionConfig};
-use crate::tools::AgentTool;
+use crate::tools::{AgentTool, MAX_BEHAVIORAL_NOTE_CHARS};
 
 pub(crate) mod prompt;
 mod provider;
@@ -29,8 +29,6 @@ mod tools;
 pub fn provider_for(config: &HqConfig) -> Result<Arc<dyn LlmProvider>> {
     Ok(provider::resolve_backends(config, None, None)?.provider)
 }
-
-use prompt::*;
 
 /// Controls which tool tier is injected into a session.
 ///

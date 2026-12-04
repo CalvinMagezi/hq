@@ -1011,6 +1011,40 @@ async fn a_mobile_turn_sends_a_small_fixed_prompt() {
     assert!(!deferred.contains(&"vault_search".to_string()));
 }
 
+/// The usage notes sit in the cached system message, so a note for a tool whose schema a phone
+/// does not send (the shell, the file tools) was bytes on every request for nothing. A note is
+/// there only for a tool the model can call; a loaded one brings its note in the `tool_search`
+/// result instead.
+#[tokio::test]
+async fn a_phone_gets_usage_notes_only_for_the_tools_it_can_call() {
+    let session = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
+    let sent: Vec<String> = session
+        .active_tool_definitions()
+        .await
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
+    let prompt = session.system_prompt().unwrap_or_default();
+    let notes = prompt
+        .split("## Tool Usage Notes")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .unwrap_or_default();
+    let mut named = 0;
+    for line in notes.lines().filter(|l| l.starts_with("- **")) {
+        let name = line[4..].split("**").next().unwrap_or_default();
+        named += 1;
+        assert!(
+            sent.iter().any(|t| t == name),
+            "a usage note for {name}, whose schema is not sent on a phone"
+        );
+    }
+    assert!(named > 0, "the tools that are sent keep their notes");
+}
+
 /// Everything HQ promises the owner it can do (`assets/capabilities.yaml`, which feeds the chips
 /// and the "Things you can offer" block) has to be reachable from a phone chat, where most tools
 /// are deferred. Reachable means one of the capability's tools is eager, or the per-turn hint

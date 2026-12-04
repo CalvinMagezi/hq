@@ -104,6 +104,9 @@ pub trait AgentTool: Send + Sync {
     }
 }
 
+/// Longest per-tool behavioral note admitted into the prompt or a `tool_search` result.
+pub(crate) const MAX_BEHAVIORAL_NOTE_CHARS: usize = 280;
+
 /// Registry holding all available tools for a session.
 ///
 /// Tools are stored behind [`Arc`] so an execution handle can be cloned out of
@@ -259,11 +262,17 @@ impl ToolRegistry {
     /// Sessions get this instead of a name+hint enumeration: their tool
     /// schemas already ship in full every turn, so listing the names again
     /// is pure duplication. Notes are truncated on a char boundary.
+    ///
+    /// Only tools whose schema is sent get a note here. A deferred tool's note would sit in
+    /// the cached system message for a tool the model cannot call yet (on a phone that was
+    /// about 2.4 KB on every request); [`behavioral_note_for`](Self::behavioral_note_for)
+    /// hands it over in the `tool_search` result instead, when the tool is loaded.
     pub fn behavioral_block(&self, max_chars_per_note: usize) -> String {
         let mut notes: Vec<(&str, &str)> = self
             .tools
-            .values()
-            .filter_map(|t| t.behavioral_prompt().map(|bp| (t.name(), bp)))
+            .iter()
+            .filter(|(name, t)| !self.is_deferred(name, t))
+            .filter_map(|(_, t)| t.behavioral_prompt().map(|bp| (t.name(), bp)))
             .collect();
         if notes.is_empty() {
             return String::new();
@@ -279,6 +288,14 @@ impl ToolRegistry {
             ));
         }
         out
+    }
+
+    /// The usage note for one tool, cut the way [`behavioral_block`](Self::behavioral_block)
+    /// cuts it, for a tool whose note was left out of the system message because its schema
+    /// was not loaded.
+    pub fn behavioral_note_for(&self, name: &str, max_chars: usize) -> Option<String> {
+        let note = self.tools.get(name)?.behavioral_prompt()?;
+        Some(hq_tool_api::registry::truncate_note(note, max_chars))
     }
 
     /// Compact `name: hint` catalog grouped by category.
@@ -391,5 +408,67 @@ mod activation_order_tests {
         r.register(Box::new(Stub("alpha")));
         r.activate("beta");
         assert_eq!(names(&r), ["alpha", "beta"]);
+    }
+}
+
+#[cfg(test)]
+mod usage_note_tests {
+    use super::*;
+
+    struct Noted(&'static str, &'static str);
+
+    #[async_trait]
+    impl AgentTool for Noted {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn description(&self) -> &str {
+            "a stub"
+        }
+        fn parameters(&self) -> Value {
+            serde_json::json!({"type": "object", "properties": {}})
+        }
+        fn behavioral_prompt(&self) -> Option<&str> {
+            Some(self.1)
+        }
+        async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
+            unreachable!("not called")
+        }
+    }
+
+    fn registry() -> ToolRegistry {
+        let mut r = ToolRegistry::new();
+        r.register(Box::new(Noted("sent", "note for a sent tool")));
+        r.register(Box::new(Noted("held", "note for a held tool")));
+        r.keep_eager_only(["sent".to_string()]);
+        r
+    }
+
+    /// The notes ride in the cached system message, so a note for a tool whose schema is not
+    /// sent is bytes on every request for something the model cannot call.
+    #[test]
+    fn the_system_message_carries_notes_only_for_tools_whose_schema_is_sent() {
+        let block = registry().behavioral_block(280);
+        assert!(block.contains("**sent**: note for a sent tool"), "{block}");
+        assert!(!block.contains("held"), "{block}");
+    }
+
+    #[test]
+    fn a_tool_that_gets_loaded_keeps_its_note_for_the_tool_search_result() {
+        let mut r = registry();
+        assert_eq!(
+            r.behavioral_note_for("held", 280).as_deref(),
+            Some("note for a held tool")
+        );
+        // Loading it does not change the system message already sent; the next build adds it.
+        r.activate("held");
+        assert!(r.behavioral_block(280).contains("**held**"));
+    }
+
+    #[test]
+    fn a_session_with_nothing_eager_has_no_notes_block() {
+        let mut r = registry();
+        r.keep_eager_only(Vec::new());
+        assert!(r.behavioral_block(280).is_empty());
     }
 }

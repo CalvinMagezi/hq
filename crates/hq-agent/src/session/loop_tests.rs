@@ -2737,6 +2737,55 @@ fn a_cut_tool_output_names_where_its_full_text_is() {
     assert!(full.contains("line 3000"));
 }
 
+/// A deferred tool with a usage note, for the `tool_search` result that now carries it.
+struct NotedTool;
+
+#[async_trait]
+impl crate::tools::AgentTool for NotedTool {
+    fn name(&self) -> &str {
+        "guarded_tool"
+    }
+    fn description(&self) -> &str {
+        "Do the guarded thing"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn behavioral_prompt(&self) -> Option<&str> {
+        Some("Always pass the dry-run flag first.")
+    }
+    async fn execute(&self, _id: &str, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        unreachable!("not called")
+    }
+}
+
+#[tokio::test]
+async fn loading_a_deferred_tool_hands_over_its_usage_note() {
+    let tools: Vec<Box<dyn crate::tools::AgentTool>> = vec![Box::new(NotedTool)];
+    let mut registry = crate::governance::ToolGuardian::with_default_mode(
+        vec![std::env::current_dir().unwrap()],
+        SecurityProfile::Guarded,
+    )
+    .build_registry(tools, crate::governance::LiveUserTurn::unattended());
+    registry.keep_eager_only(Vec::new());
+    assert!(
+        registry.behavioral_block(280).is_empty(),
+        "no note in the system message for a tool that is not loaded"
+    );
+    let agent = AgentSession::new(idle_provider(), registry, SessionConfig::default());
+
+    let result = agent
+        .handle_tool_search(&serde_json::json!({"query": "guarded"}))
+        .await
+        .unwrap();
+    let text: String = result.content.iter().map(|c| c.text.as_str()).collect();
+    assert!(text.contains("guarded_tool"), "{text}");
+    assert!(
+        text.contains("Always pass the dry-run flag first."),
+        "the note arrives with the tool: {text}"
+    );
+}
+
 #[tokio::test]
 async fn a_message_that_needs_a_deferred_tool_gets_one_line_naming_it() {
     let (mut agent, provider, db) = deferred_catalog_session(vec![

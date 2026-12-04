@@ -460,9 +460,6 @@ those go through an approval, never a button.";
 pub(super) const MACHINE_PROFILE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(6 * 3600);
 
-/// Longest per-tool behavioral note admitted into the prompt.
-pub(super) const MAX_BEHAVIORAL_NOTE_CHARS: usize = 280;
-
 /// Ceiling on auto-loaded skill content injected into the system prompt.
 pub(crate) const MAX_SKILL_TOKENS: usize = 3000;
 
