@@ -104,7 +104,7 @@ these:
 - it widens nothing (`skills::widening`): no added wording that skips approval, confirmation or a
   check ("without asking", "skip the confirmation", "auto-approve"); no removed line that states a
   safety, approval or privacy rule (a line rewritten stronger is fine); no new pointer to a tool that
-  changes HQ's settings or starts other agents (`config_manage`, `skill_manage`, `harness_session`,
+  changes HQ's settings or starts other agents (`config_edit`, `skill_manage`, `harness_session`,
   `agent_send_message`); no frontmatter change beyond wording and hints (required binaries, chained
   skills and the like); and no change over 2,000 characters added or removed, or one that removes
   half the skill;
@@ -222,7 +222,7 @@ skills:
 The next sync removes HQ's copy (only files that are exactly a text HQ shipped) and keeps its
 archive. The name is then released: a skill of
 your own under that name loads and behaves like any other, and sync leaves it alone. The setting
-is yours alone: `config_manage` refuses the `skills` key, and agents cannot write the config file.
+is yours alone: `config_edit` refuses the `skills` key, and agents cannot write the config file.
 A name in `off` that no built-in has is reported at start, because it is most likely a typo.
 
 **Shipping a new skill.** Add its folder under `assets/skills/` and an entry in `BUILTIN_SKILLS`,

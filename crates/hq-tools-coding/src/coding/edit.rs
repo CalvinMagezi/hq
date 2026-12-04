@@ -103,8 +103,8 @@ impl HqTool for BatchEditTool {
             if hq_core::config::protected::is_config_file(path) {
                 return Ok(json!({"error": format!(
                     "edit[{i}]: {file_path} is HQ's config file. Change settings with config_edit \
-                     (in the owner's chat) or config_manage; they check that the result loads and \
-                     keep a backup."
+                     (in the owner's chat); it checks that the result loads and keeps a \
+                     backup."
                 )}));
             }
             if !path.exists() {

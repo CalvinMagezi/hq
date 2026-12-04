@@ -92,13 +92,6 @@ pub const TOOLS: &[Entry] = &[
         instead: "ask in the main chat to change how tasks are closed",
     },
     Entry {
-        tool: "config_manage",
-        class: Class::Change,
-        withheld_on: NOT_TYPED,
-        in_chat: false,
-        instead: "ask in the main chat to change a setting",
-    },
-    Entry {
         tool: "config_edit",
         class: Class::Change,
         withheld_on: NOT_TYPED,
@@ -261,10 +254,6 @@ mod tests {
         }
         let note = withheld_note(Provenance::Automated).unwrap();
         assert!(note.contains("task_lifecycle_set") && note.contains("model_switch"));
-        assert!(
-            !note.contains("config_manage"),
-            "MCP-only tools stay out of the note"
-        );
         assert!(note.contains("automated turn"));
     }
 

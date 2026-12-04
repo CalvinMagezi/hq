@@ -79,10 +79,6 @@ pub fn zone_of(tool: &str) -> Zone {
 const EXPORT_TOOLS: &[&str] = &["convert_from_markdown", "vault_export", "vault_export_pdf"];
 const EXPORT_PATH_ARG: &str = "output";
 
-/// `config_manage` changes HQ only when it sets something.
-const CONFIG_TOOL: &str = "config_manage";
-const CONFIG_READ_ACTION: &str = "get";
-
 /// How long a call waits in the turn for the owner before it returns as pending.
 const APPROVAL_WAIT: Duration = if cfg!(test) {
     Duration::from_millis(300)
@@ -107,9 +103,6 @@ const KEY_PREFIX: &str = "owner-approval";
 
 /// Whether a call to `tool` (in `category`) with `args` waits for the owner.
 pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
-    if tool == CONFIG_TOOL {
-        return args.get("action").and_then(Value::as_str) != Some(CONFIG_READ_ACTION);
-    }
     if tool == hq_tools::config_edit::CONFIG_TOOL {
         return hq_tools::config_edit::changes_config(args);
     }

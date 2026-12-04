@@ -123,6 +123,8 @@ pub fn create_default_registry(
     tools.push(Box::new(web::WebFetchHqTool));
 
     tools.extend(coding::create_coding_tools());
+    // Settings: `get` is free; `set` runs only on a call the owner approved (connector card).
+    tools.push(Box::new(hq_tools::config_edit::ConfigEditTool));
     let write_repos = config
         .map(|c| c.github_write.repos.clone())
         .unwrap_or_default();
@@ -565,7 +567,7 @@ mod tests {
             "imagegen",
             "hq_ask",
             "agent_message_send",
-            "config_manage",
+            "config_edit",
             "gws",
         ] {
             assert!(

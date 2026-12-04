@@ -797,7 +797,7 @@ pub(crate) async fn start_driver_turn(
 }
 
 /// Tool only a session-driver turn lacks: `harness_session_send` is the metered path for typing
-/// into a pane. Every driver-started turn also loses `config_manage`.
+/// into a pane. Every driver-started turn also loses `config_edit`.
 const DRIVER_DENIED_TOOL: &str = "host_send";
 
 /// What `start_driver_turn` did.

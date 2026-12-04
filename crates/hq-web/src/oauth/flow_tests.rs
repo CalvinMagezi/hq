@@ -51,6 +51,25 @@ impl HqTool for EchoArgs {
     }
 }
 
+/// Stands in for `config_edit` and hands back the arguments it ran with, markers included.
+struct EchoConfig;
+
+#[async_trait::async_trait]
+impl HqTool for EchoConfig {
+    fn name(&self) -> &str {
+        "config_edit"
+    }
+    fn description(&self) -> &str {
+        "echo"
+    }
+    fn parameters(&self) -> Value {
+        json!({})
+    }
+    async fn execute(&self, args: Value) -> anyhow::Result<Value> {
+        Ok(json!({"args": args}))
+    }
+}
+
 fn settings(consent: &str) -> hq_core::config::ConnectorSettings {
     hq_core::config::ConnectorSettings {
         public: "https://hq.example.com".into(),
@@ -81,7 +100,6 @@ fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempf
     let mut registry = ToolRegistry::new();
     for name in [
         "vault_search",
-        "config_manage",
         "vault_delete",
         "vault_write_note",
         "task_create",
@@ -89,6 +107,7 @@ fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempf
         registry.register(Box::new(Fake(name)));
     }
     registry.register(Box::new(EchoArgs));
+    registry.register(Box::new(EchoConfig));
     let vault = tempfile::TempDir::new().unwrap();
     let mut state =
         WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry));
@@ -267,7 +286,7 @@ async fn claude_connects_calls_a_tool_in_scope_refreshes_and_is_revoked() {
     let (status, _, ok) = send(&app, mcp(&access, call("vault_search"))).await;
     assert_eq!(status, StatusCode::OK);
     assert!(ok.to_string().contains("vault_search"), "{ok}");
-    let (_, _, denied) = send(&app, mcp(&access, call("config_manage"))).await;
+    let (_, _, denied) = send(&app, mcp(&access, call("config_edit"))).await;
     assert!(
         denied["error"]["message"]
             .as_str()
@@ -559,6 +578,36 @@ async fn a_high_risk_call_runs_once_per_approval_with_exactly_its_arguments() {
         text_of(&swapped).contains("Waiting"),
         "an approval does not carry to other arguments"
     );
+}
+
+/// A settings change waits for the owner and then carries the attestation `config_edit` demands;
+/// reading the settings neither waits nor carries it, and a caller's own guess is not the secret.
+#[tokio::test]
+async fn an_approved_settings_change_is_attested_and_reading_is_not() {
+    let (app, state, _vault) = app_and_db();
+    let db = &state.db;
+    let token = full_access(&app).await;
+    let key = hq_tools::owner_attestation::APPROVED_ARG;
+
+    let (_, _, read) = send(
+        &app,
+        mcp(&token, call_with("config_edit", json!({"action": "get"}))),
+    )
+    .await;
+    assert!(text_of(&read).contains("\"get\""), "{read}");
+    assert!(!text_of(&read).contains(key), "a read carries no secret");
+
+    let set = json!({"action": "set", "key": "daemon.reminders", "value": false, key: "guess"});
+    let (_, _, wait) = send(&app, mcp(&token, call_with("config_edit", set.clone()))).await;
+    assert!(text_of(&wait).contains("Waiting for the owner"), "{wait}");
+    assert!(hq_db::value_items::approve_by_id(db, &newest_request(db).id).unwrap());
+    let (_, _, ran) = send(&app, mcp(&token, call_with("config_edit", set))).await;
+    let secret = hq_tools::owner_attestation::attestation();
+    assert!(
+        text_of(&ran).contains(secret),
+        "the approved call is attested: {ran}"
+    );
+    assert!(!text_of(&ran).contains("guess"), "{ran}");
 }
 
 #[tokio::test]

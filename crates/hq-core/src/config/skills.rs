@@ -8,7 +8,7 @@ pub struct SkillsConfig {
     pub builtin: BuiltinSkillsConfig,
 }
 
-/// The owner's alone: `config_manage` refuses the `skills` key and agents cannot write the config.
+/// The owner's alone: `config_edit` has no `skills` key and agents cannot write the config.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuiltinSkillsConfig {
     /// Built-in skills to leave out. To change one, copy it under another name and list it here.
