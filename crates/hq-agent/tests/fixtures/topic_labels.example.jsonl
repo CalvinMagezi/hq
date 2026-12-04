@@ -1,0 +1,8 @@
+{"ref":"m:00000001","truth":"school-fees","predicted":"school-fees"}
+{"ref":"m:00000002","truth":"school-fees","predicted":"school-fees"}
+{"ref":"m:00000003","truth":"shop-site","predicted":"school-fees"}
+{"ref":"m:00000004","truth":"shop-site","predicted":"shop-site"}
+{"ref":"m:00000005","truth":"laptop-host","predicted":"loose"}
+{"ref":"m:00000006","truth":"loose","predicted":"loose"}
+{"ref":"m:00000007","truth":"loose","predicted":"laptop-host"}
+{"ref":"m:00000008","truth":"skip"}
