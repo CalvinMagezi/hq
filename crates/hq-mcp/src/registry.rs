@@ -72,10 +72,10 @@ pub fn create_default_registry(
         db.clone(),
         format!("mcp-{}", uuid::Uuid::new_v4()),
     )));
-    tools.push(Box::new(skill_manage_tool::SkillManageTool::new(
-        skills_dir,
-        skills_write_approval,
-    )));
+    tools.push(Box::new(
+        skill_manage_tool::SkillManageTool::new(skills_dir, skills_write_approval)
+            .with_ask(db.clone()),
+    ));
     tools.push(Box::new(task_lifecycle_settings::TaskLifecycleSetTool));
     tools.push(Box::new(slash_commands::SlashCommandManageTool::new(
         vault_path.clone(),

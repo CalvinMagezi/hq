@@ -3,6 +3,7 @@
 pub mod builtin;
 mod evidence_proposal;
 mod hints;
+pub mod hold;
 mod proposals;
 mod security;
 mod telemetry;

@@ -5,9 +5,11 @@
 //! of taking effect immediately.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use hq_db::Database;
 use serde_json::{Value, json};
 
 use crate::registry::HqTool;
@@ -22,6 +24,9 @@ const ALLOWED_FILES: &[&str] = &["SKILL.md", "SUMMARY.md", "README.md"];
 pub struct SkillManageTool {
     skills_dir: PathBuf,
     write_approval: bool,
+    /// Where a staged change raises its Needs you request. Without one it only waits in
+    /// `_proposed/` for `hq skills approve`.
+    db: Option<Arc<Database>>,
 }
 
 impl SkillManageTool {
@@ -29,6 +34,30 @@ impl SkillManageTool {
         Self {
             skills_dir,
             write_approval,
+            db: None,
+        }
+    }
+
+    /// A staged change also raises the request the owner answers on the phone or the web.
+    pub fn with_ask(mut self, db: Arc<Database>) -> Self {
+        self.db = Some(db);
+        self
+    }
+
+    /// After a staged change was dropped: its request has nothing left to approve.
+    fn retire_asks(&self) {
+        if let Some(db) = self.db.as_ref().filter(|_| self.write_approval) {
+            crate::skills::hold::retire_resolved(db, &self.skills_dir);
+        }
+    }
+
+    /// After a SKILL.md was staged: put the exact text in front of the owner.
+    fn ask_owner(&self, name: &str) {
+        let Some(db) = self.db.as_ref().filter(|_| self.write_approval) else {
+            return;
+        };
+        if let Err(e) = crate::skills::hold::ask_for_staged(db, &self.skills_dir, name) {
+            tracing::warn!(%e, skill = name, "skill_manage: could not raise the request");
         }
     }
 
@@ -124,6 +153,7 @@ impl SkillManageTool {
         let archived = self.archive_if_live(name)?;
         tokio::fs::write(&path, body).await?;
         self.keep_and_audit(name, archived, "create")?;
+        self.ask_owner(name);
         Ok(json!({
             "status": "created",
             "path": path.to_string_lossy()
@@ -147,6 +177,7 @@ impl SkillManageTool {
         let archived = self.archive_if_live(name)?;
         tokio::fs::write(&path, content).await?;
         self.keep_and_audit(name, archived, "write_file")?;
+        self.ask_owner(name);
         Ok(json!({
             "status": "written",
             "path": path.to_string_lossy()
@@ -168,6 +199,9 @@ impl SkillManageTool {
             archive_current(&self.skills_dir, name)?;
         }
         tokio::fs::remove_file(&path).await?;
+        if file == "SKILL.md" {
+            self.retire_asks();
+        }
         if removes_live_skill {
             audit_live(
                 &self.skills_dir,
@@ -190,6 +224,7 @@ impl SkillManageTool {
             delete_live_skill(&self.skills_dir, name, "skill_manage delete")?;
         } else if dir.exists() {
             tokio::fs::remove_dir_all(&dir).await?;
+            self.retire_asks();
         } else {
             bail!("skill does not exist: {}", dir.to_string_lossy());
         }

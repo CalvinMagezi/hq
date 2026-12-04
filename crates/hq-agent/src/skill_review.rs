@@ -514,7 +514,7 @@ fn applied(name: &str, change: Change, reason: String, done: Committed) -> Appli
 
 /// The digest an audit line keeps, so a held change and its audit line can be matched.
 fn text_sha(text: &str) -> String {
-    AuditEntry::new("", 0, text, Disposition::Held).sha256
+    hq_tools::skills::hold::text_sha(text)
 }
 
 fn new_skill(
