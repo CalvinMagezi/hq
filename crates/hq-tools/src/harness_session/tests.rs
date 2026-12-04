@@ -464,6 +464,97 @@ async fn a_narrowed_launch_that_had_no_prompt_of_its_own_reports_nothing_withhel
     assert!(report.get("prompt_withheld").is_none(), "{report}");
 }
 
+fn narrow_task(db: &Arc<Database>) -> String {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO initiatives (id, space_id, name, slug, id_prefix) VALUES ('in-1', 'personal', 'Work', 'work', 'FR')",
+            [],
+        )?;
+        let new = hq_db::tasks::NewTask {
+            title: "narrow",
+            created_by: "test",
+            ..Default::default()
+        };
+        Ok(hq_db::tasks::create_task(c, "tk-1", "in-1", &new)?.id)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_narrowed_helper_that_cannot_be_kept_from_the_owners_servers_is_not_started() {
+    let (dir, host) = fake_host(&[
+        ("workspace create", CREATED.into(), None),
+        ("agent start", OK.into(), None),
+        ("agent get", agent_json("hs-n5", "idle"), None),
+    ]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let task = narrow_task(&db);
+    let l = Launch {
+        mission_id: Some(&task),
+        ..launch(host, "hs-n5", None)
+    };
+
+    let err = super::narrow::scoped(launch_session(&db, &harness("agy"), l))
+        .await
+        .unwrap_err()
+        .to_string();
+
+    assert!(
+        err.contains("cannot be kept") && err.contains("claude-code"),
+        "{err}"
+    );
+    assert!(!calls(&dir).contains("agent start"), "nothing was started");
+}
+
+#[tokio::test]
+async fn the_same_harness_is_started_when_the_chat_read_nothing_from_outside() {
+    // Unnarrowed, nothing is held strict, so the owner's own setup is theirs to give.
+    let (_dir, host) = fake_host(&[
+        ("workspace create", CREATED.into(), None),
+        ("agent start", OK.into(), None),
+        ("agent get", agent_json("hs-w1", "idle"), None),
+    ]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let report = launch_session(&db, &harness("agy"), launch(host, "hs-w1", None))
+        .await
+        .unwrap();
+    assert!(report.get("mcp_isolation").is_none(), "{report}");
+}
+
+#[tokio::test]
+async fn a_strict_helper_with_no_hq_connection_is_told_so_and_so_is_its_owner() {
+    let (dir, host) = fake_host(&[
+        ("workspace create", CREATED.into(), None),
+        ("agent start", OK.into(), None),
+        ("agent get", agent_json("hs-n6", "idle"), None),
+        ("agent prompt", OK.into(), None),
+    ]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    let task = narrow_task(&db);
+    let l = Launch {
+        mission_id: Some(&task),
+        ..launch(host, "hs-n6", None)
+    };
+
+    let report = super::narrow::scoped(launch_session(&db, &harness("claude-code"), l))
+        .await
+        .unwrap();
+
+    assert_eq!(report["mcp_isolation"], "flags", "{report}");
+    assert_eq!(report["hq_tools_connected"], false, "{report}");
+    let note = report["hq_tools_note"].as_str().unwrap_or_default();
+    assert!(
+        note.contains("sandbox_request") && note.contains("last message"),
+        "{note}"
+    );
+    // What was typed into the helper does not send it looking for tools that are not there.
+    let typed = calls(&dir);
+    assert!(
+        typed.contains("not connected to you") && !typed.contains("Never call `task_update`"),
+        "{typed}"
+    );
+}
+
 #[tokio::test]
 async fn a_resume_from_a_narrowed_chat_needs_no_task_and_types_none_of_its_words() {
     // No "agent prompt" reply: anything typed would hit the script's `unexpected` arm and fail.

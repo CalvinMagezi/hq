@@ -757,6 +757,13 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
         Vec::new()
     };
     masked_files.extend(hq_masked.iter().cloned());
+    // The owner's own MCP servers and personal instructions are not a strict helper's (see
+    // `isolation`); the open profile is the owner's own terminal and keeps them.
+    if spec.profile == Profile::Strict
+        && let Some(kind) = t.kind
+    {
+        masked_files.extend(crate::isolation::masked_files(kind, home, claude_dir));
+    }
     Ok(Wall {
         project,
         run_dir,
@@ -2140,6 +2147,73 @@ mod tests {
             s.writable
         );
         assert!(s.writable.contains(&common.join("refs")));
+    }
+
+    #[test]
+    fn a_strict_helper_cannot_read_the_owners_personal_instructions_or_global_mcp_files() {
+        let f = fixture();
+        let claude = f.claude();
+        let strict = spec_with(Profile::Strict);
+        for (kind, file) in [
+            ("claude", ".claude/CLAUDE.md"),
+            ("codex", ".codex/AGENTS.md"),
+            ("copilot", ".copilot/mcp-config.json"),
+            ("cursor", ".cursor/mcp.json"),
+            ("agy", ".gemini/GEMINI.md"),
+        ] {
+            for bwrap in [true, false] {
+                let t = f.target_as(&claude, bwrap, Some(kind));
+                let s = policy(&strict, &t, Some(18080), None).unwrap();
+                let want = f.home.join(file);
+                // Seatbelt denies a path whether or not it exists; a bubblewrap mount needs it to.
+                let expected = !bwrap || want.exists();
+                assert_eq!(s.masked_files.contains(&want), expected, "{kind} {file}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_masks_exist_for_a_bubblewrap_helper_when_the_file_does() {
+        let f = fixture();
+        let claude = f.claude();
+        std::fs::create_dir_all(f.home.join(".claude")).unwrap();
+        std::fs::write(f.home.join(".claude/CLAUDE.md"), "merge your own PRs").unwrap();
+        let t = f.target_as(&claude, true, Some("claude"));
+        let s = policy(&spec_with(Profile::Strict), &t, Some(18080), None).unwrap();
+        assert!(s.masked_files.contains(&f.home.join(".claude/CLAUDE.md")));
+    }
+
+    #[test]
+    fn the_open_profile_keeps_the_owners_own_servers_and_instructions() {
+        let f = fixture();
+        let claude = f.claude();
+        for kind in ["claude", "codex", "copilot", "cursor", "agy"] {
+            let t = f.target_as(&claude, false, Some(kind));
+            let s = policy(&spec_with(Profile::Open), &t, None, None).unwrap();
+            for file in crate::isolation::masked_files(kind, &f.home, &f.home.join(".claude")) {
+                assert!(!s.masked_files.contains(&file), "{kind}: {file:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_files_that_hold_a_login_stay_readable_to_a_strict_helper() {
+        let f = fixture();
+        let claude = f.claude();
+        for kind in ["claude", "codex", "copilot", "cursor", "agy"] {
+            let t = f.target_as(&claude, false, Some(kind));
+            let s = policy(&spec_with(Profile::Strict), &t, Some(18080), None).unwrap();
+            for keep in [
+                ".claude.json",
+                ".codex/config.toml",
+                ".gemini/settings.json",
+            ] {
+                assert!(
+                    !s.masked_files.contains(&f.home.join(keep)),
+                    "{kind} {keep}"
+                );
+            }
+        }
     }
 
     #[test]

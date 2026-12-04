@@ -192,6 +192,47 @@ pub(super) fn extend_plan(
     plan
 }
 
+/// `plan` with the address this launch's session connection really uses allowed, private
+/// addresses included. `plan` allows the configured `agent_mcp_url`, but a machine paired through
+/// the bridge is given its own forward, and a session connection to a host the allowlist lacks is
+/// refused by the egress proxy with a 403 that looks like the server turned the helper away: the
+/// helper then has no `sandbox_request` or `report_blocked` to say so. A plan with no sandbox, or
+/// an address already allowed on that port, is returned as it was.
+pub(super) fn allow_endpoint(mut plan: Value, url: &str) -> Value {
+    if plan.get("mode").and_then(Value::as_str) != Some("process") {
+        return plan;
+    }
+    let Some((host, port)) = mcp_target(url) else {
+        return plan;
+    };
+    let Some(obj) = plan.as_object_mut() else {
+        return plan;
+    };
+    let allow = obj.entry("allow").or_insert_with(|| json!([]));
+    let Some(list) = allow.as_array_mut() else {
+        return plan;
+    };
+    let covered = list.iter().any(|rule| {
+        rule.get("host").and_then(Value::as_str) == Some(host.as_str())
+            && rule
+                .get("ports")
+                .and_then(Value::as_array)
+                .is_some_and(|ports| ports.iter().any(|p| p.as_u64() == Some(u64::from(port))))
+            && rule.get("private").and_then(Value::as_bool) == Some(true)
+    });
+    if !covered {
+        list.push(json!({ "host": host, "ports": [port], "private": true }));
+    }
+    plan
+}
+
+/// Whether a sandbox request is the strict profile: the one whose files, network and (since the
+/// host isolates it) MCP servers are limited.
+pub(super) fn is_strict(plan: &Value) -> bool {
+    plan.get("mode").and_then(Value::as_str) == Some("process")
+        && plan.get("profile").and_then(Value::as_str) != Some("open")
+}
+
 /// The plan an owner-approved unsandboxed start gets: the open profile with the credential stores
 /// visible. It is not the host's `mode: none`: HQ's own files (the host's tokens, `~/.hq`, the
 /// vault's database and config) and other processes' environments stay walled off. A host the
@@ -391,6 +432,48 @@ mod tests {
             p["allow"][1],
             json!({ "host": "hq.example.ts.net", "ports": [8444], "private": true })
         );
+    }
+
+    #[test]
+    fn a_session_endpoint_the_plan_lacks_is_allowed_and_one_it_has_is_not_added_twice() {
+        let mut c = cfg();
+        c.agent_mcp_url = Some("https://hq.example.ts.net:8444/mcp".into());
+        let base = plan(&c);
+        // The configured address: nothing to add.
+        let same = allow_endpoint(base.clone(), "https://hq.example.ts.net:8444/mcp");
+        assert_eq!(same, base);
+        // A bridge forward on loopback, which `plan` never heard of.
+        let bridged = allow_endpoint(base.clone(), "http://127.0.0.1:47411/mcp");
+        let rules = bridged["allow"].as_array().unwrap();
+        assert!(rules.contains(&json!({ "host": "127.0.0.1", "ports": [47411], "private": true })));
+        assert_eq!(rules.len(), base["allow"].as_array().unwrap().len() + 1);
+        assert_eq!(
+            allow_endpoint(bridged.clone(), "http://127.0.0.1:47411/mcp"),
+            bridged
+        );
+        // The same host on another port is another rule.
+        let other = allow_endpoint(base, "https://hq.example.ts.net:9000/mcp");
+        assert!(
+            other["allow"].as_array().unwrap().contains(
+                &json!({ "host": "hq.example.ts.net", "ports": [9000], "private": true })
+            )
+        );
+    }
+
+    #[test]
+    fn a_host_with_no_sandbox_is_left_alone_and_a_bad_url_adds_nothing() {
+        let none = json!({ "mode": "none" });
+        assert_eq!(allow_endpoint(none.clone(), "http://127.0.0.1:1/mcp"), none);
+        let base = plan(&cfg());
+        assert_eq!(allow_endpoint(base.clone(), "not a url"), base);
+    }
+
+    #[test]
+    fn only_a_process_plan_that_is_not_open_is_strict() {
+        assert!(is_strict(&strict_plan(&cfg())));
+        assert!(!is_strict(&plan(&cfg())));
+        assert!(!is_strict(&full_plan()));
+        assert!(!is_strict(&unsandboxed_plan(&cfg())));
     }
 
     #[test]

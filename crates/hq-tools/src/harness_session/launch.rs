@@ -507,7 +507,11 @@ pub(super) fn launch_is_strict(db: &Arc<Database>, l: &Launch<'_>) -> Result<boo
 /// A resumed session already has its brief, so only the words of a chat that read outside text are
 /// kept from it. A new narrowed session is told its task's stored text instead of the prompt, except
 /// a worker delegated by an agent already held strict, whose prompt is how it learns its team.
-fn launch_prompt(db: &Arc<Database>, l: &Launch<'_>) -> Result<(Option<String>, bool)> {
+fn launch_prompt(
+    db: &Arc<Database>,
+    l: &Launch<'_>,
+    has_hq_tools: bool,
+) -> Result<(Option<String>, bool)> {
     let own = l.prompt.map(str::to_string);
     if !launch_is_narrowed(db, l) {
         // The brief is the caller's own, but `context_read` still has to open what the task names.
@@ -544,7 +548,10 @@ fn launch_prompt(db: &Arc<Database>, l: &Launch<'_>) -> Result<(Option<String>, 
     // The caller's own words are dropped here, and it has to be told so: until it was, a chat
     // that wrote a long brief saw a launch that looked fine and a helper that knew only a title.
     let dropped = own.as_deref().is_some_and(|p| !p.trim().is_empty());
-    Ok((Some(super::narrow::brief(task, &goal, &notes)), dropped))
+    Ok((
+        Some(super::narrow::brief(task, &goal, &notes, has_hq_tools)),
+        dropped,
+    ))
 }
 
 /// The vault notes and folders the task's own text names, with the task opened to read exactly
@@ -582,7 +589,8 @@ async fn launch_with(
 ) -> Result<Value> {
     let profile = harness.profile.as_ref();
     let acp_argv = acp_argv_for(harness, &l)?;
-    let (prompt, withheld) = launch_prompt(db, &l)?;
+    let has_hq_tools = mcp.is_some();
+    let (prompt, withheld) = launch_prompt(db, &l, has_hq_tools)?;
     let note = lead_brief::for_start(
         &agent_host_config(),
         l.purpose,
@@ -596,6 +604,13 @@ async fn launch_with(
         (p, _) => p,
     };
     let strict = launch_is_strict(db, &l)?;
+    // A strict helper is kept to HQ's own tools (`hq_host::isolation`). One that cannot be is not
+    // started: it would load the owner's own servers, which answer with the owner's keys, into a
+    // session that may be running text from outside. The refusal comes before anything is made.
+    let isolation = hq_host::isolation::level(harness.spec.kind);
+    if strict && !isolation.is_isolated() {
+        anyhow::bail!(hq_host::isolation::refusal(&harness.name));
+    }
     let prompt = prompt.as_deref().filter(|p| !p.trim().is_empty());
     // A resume is not handed the prompt at start: its prompt is a follow-up, typed in as one.
     let prompt_at_start = match (prompt, l.one_shot, l.resuming) {
@@ -729,6 +744,15 @@ async fn launch_with(
         (task, _) => task,
     };
     let mut report = launch_report(harness, &l, &launched, &settled, note);
+    if strict {
+        // What the strict helper can reach of HQ, said plainly: with no connection it has none of
+        // `sandbox_request`, `report_blocked` or the context tools, and the owner is told so.
+        report["mcp_isolation"] = json!(isolation.as_str());
+        report["hq_tools_connected"] = json!(has_hq_tools);
+        if !has_hq_tools {
+            report["hq_tools_note"] = json!(super::narrow::NO_TOOLS_NOTE);
+        }
+    }
     if withheld {
         report["prompt_withheld"] = json!(super::narrow::withheld_note(l.resuming));
     }

@@ -381,6 +381,21 @@ fn a_launch_with_hq_access_gets_a_private_mcp_config_and_flag() {
     assert!(!host.dir.path().join("run/mcp/hs-nomcp.json").exists());
 }
 
+#[test]
+fn a_strict_launch_is_marked_isolated_before_it_starts_and_an_open_one_is_not() {
+    let strict = serde_json::json!({ "mode": "process", "profile": "strict", "allow": [] });
+    let open = serde_json::json!({ "mode": "process", "profile": "open", "allow": [] });
+    for (plan, name, marked) in [(strict, "hs-strict", true), (open, "hs-open", false)] {
+        let host = Running::start();
+        let b = host.backend().with_sandbox(plan);
+        // The sandbox program may be missing here, so the start itself may fail; the host is
+        // asked for the flags first either way, and that is what is being looked at.
+        let _ = b.launch(&cat(name, "claude"));
+        let mark = host.dir.path().join(format!("run/mcp/{name}.isolate"));
+        assert_eq!(mark.exists(), marked, "{name}");
+    }
+}
+
 /// A launch of `kind` with HQ access, run through a wrapper that prints its own flags and the
 /// variables the session connection travels in.
 fn launched_with_access(host: &Running, name: &str, kind: &str) -> String {
