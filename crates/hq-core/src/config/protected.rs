@@ -47,6 +47,36 @@ pub fn registered() -> ProtectedFiles {
         .unwrap_or_default()
 }
 
+/// Whether `path` is HQ's config file, or a copy HQ keeps beside it (`.bak-*`, `.new-*`,
+/// `.check-*`). A file tool that edits by path refuses these and points at `config_edit`, which
+/// checks that the result loads, keeps a backup and changes only the asked keys.
+pub fn is_config_file(path: &std::path::Path) -> bool {
+    is_config_file_of(
+        path,
+        &[HqConfig::config_file_path(), HqConfig::config_read_path()],
+    )
+}
+
+fn is_config_file_of(path: &std::path::Path, configs: &[PathBuf]) -> bool {
+    let resolve = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let given = resolve(path);
+    let (Some(dir), Some(name)) = (given.parent(), given.file_name()) else {
+        return false;
+    };
+    let name = name.to_string_lossy();
+    configs.iter().map(|c| resolve(c)).any(|config| {
+        let (Some(cdir), Some(cname)) = (config.parent(), config.file_name()) else {
+            return false;
+        };
+        let cname = cname.to_string_lossy();
+        dir == cdir
+            && (name == cname
+                || ["bak-", "new-", "check-"]
+                    .iter()
+                    .any(|kind| name.starts_with(&format!("{cname}.{kind}"))))
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -59,6 +89,28 @@ mod tests {
         let files = ProtectedFiles::from_config(&config);
         assert_eq!(files.secret, vec![PathBuf::from("/srv/keys/backup.key")]);
         assert_eq!(files.readonly, vec![PathBuf::from("/opt/bin/hq")]);
+    }
+
+    #[test]
+    fn the_config_file_and_its_copies_are_recognised() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yaml");
+        std::fs::write(&config, "x: 1\n").unwrap();
+        let configs = [config.clone()];
+        assert!(is_config_file_of(&config, &configs));
+        assert!(is_config_file_of(
+            &dir.path().join("config.yaml.bak-1700000000000"),
+            &configs
+        ));
+        assert!(is_config_file_of(
+            &dir.path().join("config.yaml.new-12"),
+            &configs
+        ));
+        assert!(!is_config_file_of(&dir.path().join("notes.md"), &configs));
+        assert!(!is_config_file_of(
+            &dir.path().join("config.yamlx"),
+            &configs
+        ));
     }
 
     #[test]

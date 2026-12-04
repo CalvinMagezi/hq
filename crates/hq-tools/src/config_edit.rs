@@ -1,0 +1,757 @@
+//! `config_edit`, `remote_mcp_add` and `remote_mcp_remove`: the owner changing a few settings
+//! and the remote MCP servers from the chat, safely.
+//!
+//! What makes it safe, in order of how much each one matters:
+//!
+//! 1. **Only listed keys.** [`KEYS`] names every key the chat may set, with its type and range.
+//!    Nothing under `governance`, no token or key, no origin list, no connector, no skill setting
+//!    is in it, and a test fails if one is added. A key that is not listed cannot be set, whatever
+//!    the model says; the owner edits the file for it.
+//! 2. **Only after the owner approved this exact call.** The approval layer sets the secret in
+//!    [`crate::owner_attestation`] once the owner says yes; without it nothing is written.
+//! 3. **Only the asked keys change.** The edit is line based, so comments and the rest of the file
+//!    stay, and the new text is parsed and compared with the old one: any other difference, and
+//!    nothing is written.
+//! 4. **The result must load.** The candidate is loaded as the real config from a side file before
+//!    it replaces anything, the old file is kept as `<file>.bak-<time>` (five newest), the swap is a
+//!    rename, and the live file is loaded once more afterwards; if that fails the backup goes back.
+//!
+//! A remote MCP server is added without a key: a key typed into a chat would sit in the
+//! conversation history, so the owner puts it in the config file themselves. A URL that carries
+//! credentials is refused. Its tools stay off for turns the owner did not type
+//! (`live_user_turn_only: true`).
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Result, bail};
+use async_trait::async_trait;
+use hq_core::config::HqConfig;
+use serde_json::{Value, json};
+
+use crate::owner_attestation::{self, REFUSED};
+use crate::registry::HqTool;
+use crate::task_lifecycle_settings::{edit_config_text, indent_of, is_blank_or_comment, locate};
+
+pub const CONFIG_TOOL: &str = "config_edit";
+pub const MCP_ADD_TOOL: &str = "remote_mcp_add";
+pub const MCP_REMOVE_TOOL: &str = "remote_mcp_remove";
+
+/// How many `<file>.bak-<time>` copies are kept.
+const BACKUPS_KEPT: usize = 5;
+
+/// What a key accepts.
+#[derive(Debug, Clone, Copy)]
+pub enum Ty {
+    Bool,
+    Choice(&'static [&'static str]),
+    Int(i64, i64),
+}
+
+/// One setting the chat may change.
+#[derive(Debug, Clone, Copy)]
+pub struct Key {
+    pub path: &'static str,
+    pub ty: Ty,
+    pub what: &'static str,
+}
+
+/// Every key the chat may set. Add a row only for a setting that cannot widen what HQ may do,
+/// reveal a secret or send the owner's words to a new place.
+pub const KEYS: &[Key] = &[
+    Key {
+        path: "daemon.memory_recall",
+        ty: Ty::Choice(&["shadow", "query", "recent", "off"]),
+        what: "how what HQ remembers reaches a chat (query: only what fits the message)",
+    },
+    Key {
+        path: "daemon.collection_tip",
+        ty: Ty::Bool,
+        what: "the weekly inbox tip that brings up one saved note matching open tasks",
+    },
+    Key {
+        path: "daemon.tool_failure_digest",
+        ty: Ty::Bool,
+        what: "the weekly inbox digest of recurring tool failures",
+    },
+    Key {
+        path: "daemon.adoption_digest",
+        ty: Ty::Bool,
+        what: "the weekly digest of how HQ was used (stays on this device)",
+    },
+    Key {
+        path: "daemon.backup_digest",
+        ty: Ty::Bool,
+        what: "the weekly reminder when there is no recent backup",
+    },
+    Key {
+        path: "daemon.finance_nudge",
+        ty: Ty::Bool,
+        what: "the weekly reminder to review finance rows",
+    },
+    Key {
+        path: "daemon.helper_setup_offer",
+        ty: Ty::Bool,
+        what: "the one-time offer to set up the free coding helpers",
+    },
+    Key {
+        path: "daemon.inbox_tidy",
+        ty: Ty::Bool,
+        what: "the daily tidy that moves stale helper requests out of Needs you",
+    },
+    Key {
+        path: "daemon.daily_brief",
+        ty: Ty::Bool,
+        what: "the daily card with the next step of each focus lane",
+    },
+    Key {
+        path: "daemon.reminders",
+        ty: Ty::Bool,
+        what: "firing the reminders the owner set",
+    },
+];
+
+/// The key named `path`, if the chat may set it.
+pub fn key(path: &str) -> Option<&'static Key> {
+    KEYS.iter().find(|k| k.path == path)
+}
+
+/// Whether a call to `config_edit` changes anything (so it needs the owner).
+pub fn changes_config(args: &Value) -> bool {
+    args.get("action").and_then(Value::as_str) != Some("get")
+}
+
+// ----- values -----
+
+/// The value as one line of YAML and as a YAML value, after checking it against the key's type.
+fn typed(key: &Key, value: &Value) -> Result<(String, serde_yaml::Value)> {
+    match key.ty {
+        Ty::Bool => match value.as_bool() {
+            Some(b) => Ok((b.to_string(), b.into())),
+            None => bail!("{} is true or false", key.path),
+        },
+        Ty::Choice(options) => match value.as_str() {
+            Some(s) if options.contains(&s) => Ok((s.to_string(), s.into())),
+            _ => bail!("{} is one of: {}", key.path, options.join(", ")),
+        },
+        Ty::Int(min, max) => match value.as_i64() {
+            Some(n) if (min..=max).contains(&n) => Ok((n.to_string(), n.into())),
+            _ => bail!("{} is a whole number from {min} to {max}", key.path),
+        },
+    }
+}
+
+/// The value in force for `path`, read from the file as the real config.
+fn current(file: &Path, path: &str) -> Value {
+    let Ok(config) = HqConfig::load_from_path(file) else {
+        return Value::Null;
+    };
+    let mut at = serde_json::to_value(&config).unwrap_or(Value::Null);
+    for part in path.split('.') {
+        at = at.get(part).cloned().unwrap_or(Value::Null);
+    }
+    at
+}
+
+fn show(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Null => "its default".to_string(),
+        other => other.to_string(),
+    }
+}
+
+// ----- the safe write -----
+
+/// What a committed change left behind.
+#[derive(Debug)]
+pub struct Committed {
+    pub backup: Option<PathBuf>,
+}
+
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "config.yaml".to_string());
+    path.with_file_name(format!("{name}{suffix}"))
+}
+
+fn backups(path: &Path) -> Vec<(u128, PathBuf)> {
+    let Some(dir) = path.parent() else {
+        return Vec::new();
+    };
+    let prefix = format!(
+        "{}.bak-",
+        path.file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default()
+    );
+    let mut found: Vec<(u128, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let stamp = name.strip_prefix(&prefix)?.parse::<u128>().ok()?;
+            Some((stamp, e.path()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// Replace the config file with `text`, keeping the old one, and put the old one back if the new
+/// one does not load. Nothing is touched when `text` does not load as a config.
+pub fn commit(path: &Path, text: &str) -> Result<Committed> {
+    if let Some(parent) = path.parent() {
+        hq_core::fs_private::create_private_dir_all(parent)?;
+    }
+    let side = sibling(path, &format!(".check-{}", std::process::id()));
+    hq_core::fs_private::write_private(&side, text)?;
+    let loads = HqConfig::load_from_path(&side);
+    let _ = std::fs::remove_file(&side);
+    if let Err(e) = loads {
+        bail!("the edit would leave a config that does not load ({e}), so nothing was written");
+    }
+
+    let backup = if path.exists() {
+        let stamp = chrono::Utc::now().timestamp_millis().unsigned_abs();
+        let target = sibling(path, &format!(".bak-{stamp}"));
+        std::fs::copy(path, &target)?;
+        Some(target)
+    } else {
+        None
+    };
+    let staged = sibling(path, &format!(".new-{}", std::process::id()));
+    hq_core::fs_private::write_private(&staged, text)?;
+    std::fs::rename(&staged, path)?;
+
+    if let Err(e) = HqConfig::load_from_path(path) {
+        match &backup {
+            Some(b) => {
+                let _ = std::fs::copy(b, path);
+            }
+            None => {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+        bail!("the new config did not load after it was written ({e}); the old one is back");
+    }
+    let all = backups(path);
+    if all.len() > BACKUPS_KEPT {
+        for (_, old) in &all[..all.len() - BACKUPS_KEPT] {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    Ok(Committed { backup })
+}
+
+fn read_text(path: &Path) -> Result<String> {
+    if path.exists() {
+        Ok(std::fs::read_to_string(path)?)
+    } else {
+        Ok(String::new())
+    }
+}
+
+// ----- config_edit -----
+
+pub struct ConfigEditTool;
+
+#[async_trait]
+impl HqTool for ConfigEditTool {
+    fn name(&self) -> &str {
+        CONFIG_TOOL
+    }
+
+    fn description(&self) -> &str {
+        "Read or change a few of HQ's own settings from the chat. `get` lists the settings this \
+         tool may change, with what each does and its current value. `set` changes one (`key`, \
+         `value`) and waits for the owner's approval. Anything not listed (secrets, governance, \
+         origins, tokens) is never changed here; the owner edits the config file for those. The \
+         old file is kept as a backup and put back if the new one does not load."
+    }
+
+    fn search_hint(&self) -> Option<&str> {
+        Some("change an HQ setting, turn a weekly digest or nudge on or off, memory recall mode")
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {"type": "string", "enum": ["get", "set"]},
+                "key": {"type": "string", "enum": KEYS.iter().map(|k| k.path).collect::<Vec<_>>(),
+                    "description": "The setting to change (set only)"},
+                "value": {"description": "The new value, of the type `get` shows for that key (set only)"}
+            }
+        })
+    }
+
+    fn category(&self) -> &str {
+        "config"
+    }
+
+    async fn execute(&self, args: Value) -> Result<Value> {
+        run_config(&HqConfig::config_file_path(), &args)
+    }
+}
+
+fn run_config(path: &Path, args: &Value) -> Result<Value> {
+    match args.get("action").and_then(Value::as_str) {
+        Some("get") => {
+            let settings: Vec<Value> = KEYS
+                .iter()
+                .map(|k| {
+                    let ty = match k.ty {
+                        Ty::Bool => json!("true or false"),
+                        Ty::Choice(o) => json!(o),
+                        Ty::Int(a, b) => json!(format!("whole number {a} to {b}")),
+                    };
+                    json!({"key": k.path, "value": current(path, k.path), "accepts": ty, "what": k.what})
+                })
+                .collect();
+            Ok(json!({"settings": settings}))
+        }
+        Some("set") => {
+            if !owner_attestation::granted(args) {
+                bail!(REFUSED);
+            }
+            let (key, value) = requested(args)?;
+            let (rendered, yaml) = typed(key, &value)?;
+            let parts: Vec<&str> = key.path.split('.').collect();
+            let before = current(path, key.path);
+            let content = read_text(path)?;
+            let text = edit_config_text(&content, &[(&parts, rendered, yaml)])?;
+            let done = commit(path, &text)?;
+            Ok(json!({
+                "success": true,
+                "key": key.path,
+                "was": before,
+                "now": current(path, key.path),
+                "backup": done.backup.map(|b| b.display().to_string()),
+                "note": "The daemon reloads the config file by itself."
+            }))
+        }
+        Some(other) => bail!("unknown action: {other}"),
+        None => bail!("missing action"),
+    }
+}
+
+fn requested(args: &Value) -> Result<(&'static Key, Value)> {
+    let name = args
+        .get("key")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("set needs a key"))?;
+    let Some(key) = key(name) else {
+        bail!(
+            "`{name}` is not a setting this tool may change. Call it with action get to see the \
+             list; anything else is edited in the config file by the owner."
+        );
+    };
+    let value = args
+        .get("value")
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("set needs a value"))?;
+    Ok((key, value))
+}
+
+/// What a `config_edit` call would do, for the owner's approval card.
+pub fn describe_config(args: &Value) -> Option<String> {
+    let (key, value) = requested(args).ok()?;
+    let (rendered, _) = typed(key, &value).ok()?;
+    let was = show(&current(&HqConfig::config_file_path(), key.path));
+    Some(format!(
+        "If approved, it changes `{}` ({}) from {was} to {rendered} in the config file. The old \
+         file is kept as a backup.",
+        key.path, key.what
+    ))
+}
+
+// ----- remote MCP servers -----
+
+/// A server name that is safe to use as a tool-name prefix and a YAML scalar.
+fn valid_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// A URL for a remote server: https (or http to this machine), no credentials in it.
+fn checked_url(raw: &str) -> Result<url::Url> {
+    let url = url::Url::parse(raw.trim()).map_err(|e| anyhow::anyhow!("not a URL: {e}"))?;
+    let host = url.host_str().unwrap_or_default().to_string();
+    let local = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]";
+    match url.scheme() {
+        "https" => {}
+        "http" if local => {}
+        _ => bail!("the URL must be https (http only for this machine)"),
+    }
+    if host.is_empty() {
+        bail!("the URL has no host");
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        bail!("the URL carries a username or password; keys are never put in a chat");
+    }
+    if let Some(q) = url.query() {
+        let q = q.to_lowercase();
+        if ["key", "token", "secret", "auth", "password", "sig"]
+            .iter()
+            .any(|w| q.contains(w))
+        {
+            bail!(
+                "the URL's query looks like it carries a credential; keys are never put in a chat"
+            );
+        }
+    }
+    if url.fragment().is_some() {
+        bail!("the URL has a fragment");
+    }
+    Ok(url)
+}
+
+fn server_args(args: &Value) -> Result<(String, url::Url)> {
+    let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
+    if !valid_name(name) {
+        bail!(
+            "name is 1 to 32 characters: lowercase letters, digits and underscores, starting with a letter"
+        );
+    }
+    let url = checked_url(args.get("url").and_then(Value::as_str).unwrap_or_default())?;
+    Ok((name.to_string(), url))
+}
+
+/// The line index of the top-level `remote_mcp:` key.
+fn list_line(lines: &[String]) -> Option<usize> {
+    locate(lines, 0, lines.len(), 0, "remote_mcp")
+}
+
+/// The `- name:` first line of the entry called `name` at or after `from`, and its dash indent.
+fn entry_start(lines: &[String], from: usize, to: usize, name: &str) -> Option<(usize, usize)> {
+    let plain = format!("name: {name}");
+    let double = format!("name: \"{name}\"");
+    let single = format!("name: '{name}'");
+    (from..to).find_map(|i| {
+        let line = &lines[i];
+        if is_blank_or_comment(line) {
+            return None;
+        }
+        let indent = indent_of(line);
+        let rest = line[indent..].strip_prefix("- ")?.trim_start();
+        let rest = rest.split(" #").next().unwrap_or("").trim_end();
+        (rest == plain || rest == double || rest == single).then_some((i, indent))
+    })
+}
+
+/// One past the last line of the list entry whose dash is at `i` with `indent`.
+fn entry_end(lines: &[String], i: usize, indent: usize, to: usize) -> usize {
+    let mut end = i + 1;
+    let mut j = i + 1;
+    while j < to {
+        let line = &lines[j];
+        if is_blank_or_comment(line) {
+            j += 1;
+            continue;
+        }
+        if indent_of(line) > indent {
+            j += 1;
+            end = j;
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+fn parse(text: &str) -> Result<serde_yaml::Value> {
+    if text.trim().is_empty() {
+        return Ok(serde_yaml::Value::Null);
+    }
+    serde_yaml::from_str(text).map_err(|e| anyhow::anyhow!("the config file does not parse: {e}"))
+}
+
+fn entries_of(root: &serde_yaml::Value) -> Vec<serde_yaml::Value> {
+    root.get("remote_mcp")
+        .and_then(|v| v.as_sequence())
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn names_in(root: &serde_yaml::Value) -> Vec<String> {
+    entries_of(root)
+        .iter()
+        .filter_map(|e| e.get("name").and_then(|n| n.as_str()).map(str::to_string))
+        .collect()
+}
+
+/// `content` with a server added to `remote_mcp`, or why it cannot be done safely.
+pub fn add_server_text(content: &str, name: &str, url: &str) -> Result<String> {
+    let before = parse(content)?;
+    if names_in(&before).iter().any(|n| n == name) {
+        bail!("a remote MCP server called `{name}` already exists");
+    }
+    let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
+    let item = |pad: usize| {
+        let p = " ".repeat(pad);
+        vec![
+            format!("{p}- name: {name}"),
+            format!("{p}  url: {url}"),
+            format!("{p}  live_user_turn_only: true"),
+        ]
+    };
+    match list_line(&lines) {
+        None => {
+            lines.push("remote_mcp:".to_string());
+            lines.extend(item(2));
+        }
+        Some(i) => {
+            let rest = lines[i]["remote_mcp:".len()..]
+                .split(" #")
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let end = list_block_end(&lines, i);
+            if rest == "[]" || rest == "~" || rest == "null" {
+                lines[i] = "remote_mcp:".to_string();
+                let new = item(2);
+                for (k, l) in new.into_iter().enumerate() {
+                    lines.insert(i + 1 + k, l);
+                }
+            } else if rest.is_empty() {
+                let pad = (i + 1..end)
+                    .find(|&j| !is_blank_or_comment(&lines[j]))
+                    .map(|j| indent_of(&lines[j]))
+                    .unwrap_or(2);
+                let new = item(pad);
+                for (k, l) in new.into_iter().enumerate() {
+                    lines.insert(end + k, l);
+                }
+            } else {
+                bail!("`remote_mcp` is written on one line in the config file; edit it there");
+            }
+        }
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    let mut expected = before;
+    let mut entry = serde_yaml::Mapping::new();
+    entry.insert("name".into(), name.into());
+    entry.insert("url".into(), url.into());
+    entry.insert("live_user_turn_only".into(), true.into());
+    if expected.is_null() {
+        expected = serde_yaml::Value::Mapping(Default::default());
+    }
+    let map = expected
+        .as_mapping_mut()
+        .ok_or_else(|| anyhow::anyhow!("the config file's top level is not a mapping"))?;
+    let list = map
+        .entry("remote_mcp".into())
+        .or_insert_with(|| serde_yaml::Value::Sequence(Vec::new()));
+    if list.is_null() {
+        *list = serde_yaml::Value::Sequence(Vec::new());
+    }
+    list.as_sequence_mut()
+        .ok_or_else(|| anyhow::anyhow!("`remote_mcp` is not a list"))?
+        .push(serde_yaml::Value::Mapping(entry));
+    if parse(&text)? != expected {
+        bail!("the edit would change more than the new server, so nothing was written");
+    }
+    Ok(text)
+}
+
+/// One past the last line of the `remote_mcp:` block that starts at `i`. A list may sit at the
+/// key's own indent (`- name:` under `remote_mcp:` with no extra spaces).
+fn list_block_end(lines: &[String], i: usize) -> usize {
+    let mut end = i + 1;
+    let mut j = i + 1;
+    while j < lines.len() {
+        let line = &lines[j];
+        if is_blank_or_comment(line) {
+            j += 1;
+        } else if indent_of(line) > 0 || line.starts_with("- ") {
+            j += 1;
+            end = j;
+        } else {
+            break;
+        }
+    }
+    end
+}
+
+/// `content` without the server called `name`, or why it cannot be done safely.
+pub fn remove_server_text(content: &str, name: &str) -> Result<String> {
+    let before = parse(content)?;
+    if !names_in(&before).iter().any(|n| n == name) {
+        bail!("there is no remote MCP server called `{name}`");
+    }
+    let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
+    let Some(list) = list_line(&lines) else {
+        bail!("`remote_mcp` is not written as a block in the config file; edit it there");
+    };
+    let end = list_block_end(&lines, list);
+    let Some((start, dash)) = entry_start(&lines, list + 1, end, name) else {
+        bail!(
+            "`{name}` is not written as `- name: {name}` first in its entry in the config file; \
+             edit it there"
+        );
+    };
+    let stop = entry_end(&lines, start, dash, end);
+    lines.drain(start..stop);
+    let end = list_block_end(&lines, list);
+    if (list + 1..end).all(|j| is_blank_or_comment(&lines[j])) {
+        lines.drain(list + 1..end);
+        lines[list] = "remote_mcp: []".to_string();
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    let mut expected = before;
+    if let Some(seq) = expected
+        .get_mut("remote_mcp")
+        .and_then(|v| v.as_sequence_mut())
+    {
+        seq.retain(|e| e.get("name").and_then(|n| n.as_str()) != Some(name));
+    }
+    if parse(&text)? != expected {
+        bail!("the edit would change more than the removed server, so nothing was written");
+    }
+    Ok(text)
+}
+
+pub struct RemoteMcpAddTool;
+
+#[async_trait]
+impl HqTool for RemoteMcpAddTool {
+    fn name(&self) -> &str {
+        MCP_ADD_TOOL
+    }
+
+    fn description(&self) -> &str {
+        "Add a remote MCP server (an https URL) so its tools show up as `<name>_discover` and \
+         `<name>_call`. The owner approves the exact name and URL. No key goes through the chat: \
+         if the server needs one, the owner adds it to the config file, and a URL that carries a \
+         credential is refused. The server's tools stay off for turns the owner did not type."
+    }
+
+    fn search_hint(&self) -> Option<&str> {
+        Some("connect or add an MCP server, add a remote tool server by URL")
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["name", "url"],
+            "properties": {
+                "name": {"type": "string", "description": "Lowercase letters, digits and underscores; becomes the tool prefix"},
+                "url": {"type": "string", "description": "The server's https URL, with no key in it"}
+            }
+        })
+    }
+
+    fn category(&self) -> &str {
+        "config"
+    }
+
+    async fn execute(&self, args: Value) -> Result<Value> {
+        run_add(&HqConfig::config_file_path(), &args)
+    }
+}
+
+fn run_add(path: &Path, args: &Value) -> Result<Value> {
+    if !owner_attestation::granted(args) {
+        bail!(REFUSED);
+    }
+    let (name, url) = server_args(args)?;
+    let text = add_server_text(&read_text(path)?, &name, url.as_str())?;
+    let done = commit(path, &text)?;
+    Ok(json!({
+        "success": true,
+        "added": name,
+        "url": url.as_str(),
+        "backup": done.backup.map(|b| b.display().to_string()),
+        "note": "It has no key and its tools are off for turns the owner did not type. If it needs a key, add api_key to its entry in the config file. The tools appear in a new chat."
+    }))
+}
+
+pub struct RemoteMcpRemoveTool;
+
+#[async_trait]
+impl HqTool for RemoteMcpRemoveTool {
+    fn name(&self) -> &str {
+        MCP_REMOVE_TOOL
+    }
+
+    fn description(&self) -> &str {
+        "Remove a remote MCP server by name. The owner approves it. The server's entry, including \
+         any key it held, leaves the config file; the backup of the old file still has it."
+    }
+
+    fn search_hint(&self) -> Option<&str> {
+        Some("remove or disconnect an MCP server")
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["name"],
+            "properties": {"name": {"type": "string"}}
+        })
+    }
+
+    fn category(&self) -> &str {
+        "config"
+    }
+
+    async fn execute(&self, args: Value) -> Result<Value> {
+        run_remove(&HqConfig::config_file_path(), &args)
+    }
+}
+
+fn run_remove(path: &Path, args: &Value) -> Result<Value> {
+    if !owner_attestation::granted(args) {
+        bail!(REFUSED);
+    }
+    let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
+    let text = remove_server_text(&read_text(path)?, name)?;
+    let done = commit(path, &text)?;
+    Ok(json!({
+        "success": true,
+        "removed": name,
+        "backup": done.backup.map(|b| b.display().to_string()),
+    }))
+}
+
+/// What a remote MCP call would do, for the owner's approval card.
+pub fn describe_mcp(tool: &str, args: &Value) -> Option<String> {
+    if tool == MCP_ADD_TOOL {
+        let (name, url) = server_args(args).ok()?;
+        return Some(format!(
+            "If approved, it adds the remote MCP server `{name}` at {url}, with no key, its tools \
+             off for turns you did not type. Only approve a server you trust: its tools can act \
+             on whatever it is connected to."
+        ));
+    }
+    if tool == MCP_REMOVE_TOOL {
+        let name = args.get("name").and_then(Value::as_str)?;
+        return Some(format!(
+            "If approved, it removes the remote MCP server `{name}` from the config file, with \
+             any key it held. The old file is kept as a backup."
+        ));
+    }
+    None
+}
+
+/// Every tool in this module, for the chat's tool list.
+pub fn create_config_edit_tools() -> Vec<Box<dyn HqTool>> {
+    vec![
+        Box::new(ConfigEditTool),
+        Box::new(RemoteMcpAddTool),
+        Box::new(RemoteMcpRemoveTool),
+    ]
+}
+
+#[cfg(test)]
+mod tests;
