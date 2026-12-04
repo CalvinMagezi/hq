@@ -1,6 +1,8 @@
 //! Pairing end to end on loopback: real iroh endpoints, no relay, the real gate, the real migrated
 //! database. A second loopback address (`::1`, or `127.0.0.2` where there is no IPv6) stands in for a second source.
 
+mod support;
+
 use hq_bridge::{
     Bridge, BridgeConfig, JoinOptions, JoinResult, OpenTicket, PairingSpec, Purpose, Registrar,
     SERVICE_ALPN, Ticket, Tuning, code, echo, echo_handler,
@@ -635,9 +637,7 @@ async fn a_database_that_fails_closes_the_gate() {
         .unwrap();
     with_timeout(echo(&conn, b"fine")).await.unwrap();
 
-    host.db
-        .with_conn(|c| Ok(c.execute("DROP TABLE bridge_peers", [])?))
-        .unwrap();
+    support::damage(&host.db, "DROP TABLE bridge_peers", []);
     assert!(
         with_timeout(echo(&conn, b"no list")).await.is_err(),
         "an unreadable list let a request through"
