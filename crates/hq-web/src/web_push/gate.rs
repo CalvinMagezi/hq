@@ -77,6 +77,11 @@ impl Gate {
         Decision::Send
     }
 
+    /// Whether `now` falls in the owner's quiet hours.
+    pub(crate) fn is_quiet(&self, now: DateTime<Utc>) -> bool {
+        self.in_quiet_hours(now)
+    }
+
     fn in_quiet_hours(&self, now: DateTime<Utc>) -> bool {
         let Some((start, end)) = self.quiet else {
             return false;

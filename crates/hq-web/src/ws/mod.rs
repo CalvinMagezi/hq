@@ -90,6 +90,13 @@ enum ClientMsg {
     Resume {
         thread_id: Option<String>,
     },
+    /// A device says whether it is showing the chat right now; repeated every 20 seconds while it
+    /// is. Any device that is means the owner is looking, so nothing alerts (`reply_notice`).
+    Presence {
+        client: String,
+        #[serde(default)]
+        looking: bool,
+    },
     #[serde(other)]
     Other,
 }
@@ -239,6 +246,11 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             thread_id: Some(tid),
         } if !tid.is_empty() => resume_reply(state, &tid).await,
         ClientMsg::Resume { .. } => info!("ws chat resume requested with no thread_id"),
+        ClientMsg::Presence { client, looking } => {
+            state
+                .reply_notices
+                .presence(&client, looking, std::time::Instant::now());
+        }
         ClientMsg::Other => info!(msg = %text, "ws client message"),
     }
 }
@@ -890,9 +902,17 @@ pub(crate) fn post_assistant_message(
         })
         .inspect_err(|e| tracing::warn!(thread_id, "could not save session update: {e}"))
         .ok()?;
+    // A notice about a helper is chat history, never a reply to the owner: it alerts only when it
+    // asks them something (`Needs you:`).
     state.broadcast(
-        &json!({"type": "turn_end", "thread_id": thread_id, "message_id": saved.message_id})
-            .to_string(),
+        &json!({
+            "type": "turn_end",
+            "thread_id": thread_id,
+            "message_id": saved.message_id,
+            "for_owner": false,
+            "needs_owner": crate::reply_notice::asks_owner(content),
+        })
+        .to_string(),
     );
     Some(saved.message_id)
 }
@@ -964,6 +984,12 @@ impl ChatTurn {
 
     fn send(&self, v: serde_json::Value) {
         let _ = self.tx.send(v.to_string());
+    }
+
+    /// The reply answers what the owner typed (or said), not an `hq_ask` and not a helper's
+    /// driver turn. The owner's turns are the ones that carry an offer context.
+    fn is_owner_reply(&self) -> bool {
+        self.ask.is_none() && self.offer.is_some()
     }
 
     async fn drive(
@@ -1252,7 +1278,7 @@ impl ChatTurn {
             });
             match saved {
                 Ok(m) => {
-                    let _ = tx.send(json!({"type": "turn_end", "thread_id": thread, "message_id": m.message_id}).to_string());
+                    let _ = tx.send(json!({"type": "turn_end", "thread_id": thread, "message_id": m.message_id, "for_owner": false}).to_string());
                 }
                 Err(e) => tracing::warn!(thread, "could not save sub-agent notice: {e}"),
             }
@@ -1314,11 +1340,20 @@ impl ChatTurn {
             .tid
             .as_deref()
             .is_some_and(|t| waiting_for_owner(&self.db, t));
+        // Only a reply to what the owner typed is news. A turn HQ ran to steer a helper, or for an
+        // MCP client's `hq_ask`, is history in the chat; it alerts only when it ends by asking the
+        // owner something (`reply_notice`).
+        let for_owner = self.is_owner_reply();
         self.send(json!({
             "type": "turn_end",
             "thread_id": self.tid,
             "message_id": message_id,
             "waiting_for_owner": waiting,
+            "for_owner": for_owner,
+            "needs_owner": !for_owner
+                && failure.is_none()
+                && self.ask.is_none()
+                && crate::reply_notice::asks_owner(content),
         }));
         let Some(t) = &self.tid else { return };
         let mut guard = self.turns.write().await;
@@ -1721,6 +1756,107 @@ mod tests {
         // Only "voice" is ever kept.
         assert_eq!(spoken_source(Some("typed")), None);
         assert_eq!(spoken_source(None), None);
+    }
+
+    /// The `turn_end` a finished turn sends, for a turn started the way `offer` says.
+    async fn finished_turn_end(owner_typed: bool, content: &str) -> serde_json::Value {
+        let state = test_state();
+        let tid = state
+            .db
+            .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "user"))
+            .unwrap()
+            .thread_id;
+        let offer = owner_typed.then(|| crate::offers_api::OfferContext {
+            asked_at: 0,
+            text: "hi".into(),
+            registry: None,
+            voice: false,
+        });
+        let turn = ChatTurn {
+            db: state.db.clone(),
+            tx: state.tx.clone(),
+            turns: state.active_chat_turns.clone(),
+            tid: Some(tid),
+            record: Arc::new(std::sync::Mutex::new(TurnRecord::default())),
+            ask: None,
+            spoken: None,
+            offer,
+            device: None,
+        };
+        let mut rx = state.tx.subscribe();
+        let id = tokio::spawn(async {}).id();
+        turn.finish(content, true, id, None).await;
+        loop {
+            let ev = next_event(&mut rx);
+            if ev["type"] == "turn_end" {
+                return ev;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn only_a_reply_to_what_the_owner_typed_is_marked_for_them() {
+        let typed = finished_turn_end(true, "Done.").await;
+        assert_eq!(typed["for_owner"], true);
+        assert_eq!(typed["needs_owner"], false);
+        // A turn HQ ran to steer a helper is history, unless it ends by asking the owner something.
+        let steered = finished_turn_end(false, "Sent to s1: the next step. Continuing.").await;
+        assert_eq!(steered["for_owner"], false);
+        assert_eq!(steered["needs_owner"], false);
+        let stuck = finished_turn_end(false, "Needs you: which repo should it use?").await;
+        assert_eq!(stuck["for_owner"], false);
+        assert_eq!(stuck["needs_owner"], true);
+        // The listener that turns these into one notice reads exactly these frames.
+        assert!(crate::reply_notice::reply_in(&typed.to_string()).is_some());
+        assert!(crate::reply_notice::reply_in(&steered.to_string()).is_none());
+        assert!(
+            crate::reply_notice::reply_in(&stuck.to_string())
+                .unwrap()
+                .needs
+        );
+    }
+
+    #[tokio::test]
+    async fn a_note_about_a_helper_in_the_chat_never_alerts_unless_it_asks() {
+        let state = test_state();
+        let tid = state
+            .db
+            .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "user"))
+            .unwrap()
+            .thread_id;
+        let mut rx = state.tx.subscribe();
+        let none = json!({});
+        post_assistant_message(&state, &tid, "**Session x finished a turn.**", &none);
+        post_assistant_message(
+            &state,
+            &tid,
+            "**Needs you: session x is waiting at a prompt.**",
+            &none,
+        );
+        let finished = next_event(&mut rx);
+        assert_eq!(finished["for_owner"], false);
+        assert_eq!(finished["needs_owner"], false);
+        assert!(crate::reply_notice::reply_in(&finished.to_string()).is_none());
+        let asks = next_event(&mut rx);
+        assert_eq!(asks["needs_owner"], true);
+        assert!(
+            crate::reply_notice::reply_in(&asks.to_string())
+                .unwrap()
+                .needs
+        );
+    }
+
+    #[test]
+    fn presence_frames_parse() {
+        let parse = |s: &str| serde_json::from_str::<ClientMsg>(s).unwrap();
+        assert!(matches!(
+            parse(r#"{"type":"presence","client":"web-1","looking":true}"#),
+            ClientMsg::Presence { looking: true, .. }
+        ));
+        assert!(matches!(
+            parse(r#"{"type":"presence","client":"web-1"}"#),
+            ClientMsg::Presence { looking: false, .. }
+        ));
     }
 
     #[test]

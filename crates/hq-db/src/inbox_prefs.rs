@@ -62,7 +62,7 @@ impl Topic {
     pub fn of_source(source: &str) -> Topic {
         match source {
             "session-supervisor" | "session_chat" | "harness-sessions" | "subagent_runs"
-            | "background-turn" | "fleet-digest" => Topic::Helpers,
+            | "background-turn" | "fleet-digest" | "helper_notify" => Topic::Helpers,
             "due_reminder" => Topic::Tasks,
             s if s.starts_with("task_") => Topic::Tasks,
             "adoption_digest"

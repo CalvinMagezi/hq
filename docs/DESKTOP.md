@@ -23,7 +23,7 @@ Pairing itself: [PAIRING.md](PAIRING.md).
 |---|---|
 | This computer | What HQ is doing on this computer, in one card: working, ready, slow to start, stopped (with what the log says), locked after too many starts, or waiting on a held port. Start, Open HQ, Stop (a red confirmation when helpers are working, a green one otherwise) and Restart for a slow start. A switch that starts HQ when HQ Hub opens, the `hq` program in use with **Change…** (a file panel, or a pasted path), and the log of the last run with Copy details. A locked host is cleared with **Allow helpers again**, which runs `hq host unlock`. |
 | Devices | Switch the app on for paired devices, show a pairing code (QR and the `hqpair://` link), type the six digits the other device shows, list paired devices, revoke one. While the app is on it also lists what it shares with paired devices and the forwards it opened, with "running elsewhere" for a forward whose port another process already holds. |
-| Helpers | The coding helpers on this computer, the ones waiting for you first, with a count on the tab. Each helper has its own page (see "Helpers"). A helper that needs you also raises a macOS notice, "AgentHQ · HQ Hub", once per blocked helper. |
+| Helpers | The coding helpers on this computer, the ones waiting for you first, with a count on the tab. Each helper has its own page (see "Helpers"). The app posts no macOS notice for a helper: the owner hears from HQ, not from helpers. |
 
 The app is named AgentHQ in the Dock and Finder, and its control window is titled HQ Hub. The HQ window is
 titled HQ, or "HQ · HQ on your phone" while a phone is the hub. HQ Hub opens `/`, `/chat`,

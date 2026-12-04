@@ -194,10 +194,18 @@ final class Alerts {
 
     static final String SILENCED = "silenced";
 
-    /** The ids in [items] whose topic the owner silenced. */
+    /**
+     * Whether HQ says this item may buzz the phone (its `alert` field, which an older HQ omits). A helper's request that its fleet
+     * answers, a dismiss-only notice and a tip stay in the Inbox with no notice, the same rule web push follows.
+     */
+    static boolean mayAlert(JSONObject item) {
+        return item.optBoolean("alert", true);
+    }
+
+    /** The ids in [items] whose topic the owner silenced, or that HQ says may not alert. */
     static List<String> silencedIds(Map<String, JSONObject> items) {
         List<String> out = new ArrayList<>();
-        for (Map.Entry<String, JSONObject> e : items.entrySet()) if (e.getValue().optBoolean(SILENCED, false)) out.add(e.getKey());
+        for (Map.Entry<String, JSONObject> e : items.entrySet()) if (e.getValue().optBoolean(SILENCED, false) || !mayAlert(e.getValue())) out.add(e.getKey());
         return out;
     }
 

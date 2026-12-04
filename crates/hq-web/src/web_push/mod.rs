@@ -51,12 +51,54 @@ const ALWAYS_PUSHED_SOURCES: &[&str] = &[
     hq_db::owner_decisions::SOURCE,
 ];
 
+/// Whether an inbox item may buzz the owner's devices at all: the one rule behind web push and the
+/// phone's notices, so they cannot disagree.
+///
+/// Only HQ itself reaches the owner, and only for what counts toward Needs you
+/// (`notifications_api`, `docs/plans/quiet-fleet.md`): a decision that is theirs (`owner_only`) or
+/// any approval that is not a dismiss-only notice and not a helper's request its own fleet answers.
+/// The always-pushed sources (`notify_owner` from the owner's own agents, a new sign-in,
+/// reminders) alert too. `push_all` adds every other item of the owner's own topics, never a
+/// helper's. A tip, a digest and an upkeep note wait in the Inbox.
+pub(crate) fn alerts_owner(
+    source: &str,
+    owner_only: bool,
+    needs_answer: bool,
+    dedup_key: Option<&str>,
+    push_all: bool,
+) -> bool {
+    use hq_db::inbox_prefs::{Audience, Topic, audience};
+    if audience(source, owner_only, needs_answer) != Audience::Owner {
+        return false;
+    }
+    if needs_answer {
+        return owner_only
+            || (!crate::notifications_api::is_notice(dedup_key)
+                && Topic::of_source(source) != Topic::Helpers);
+    }
+    push_all || ALWAYS_PUSHED_SOURCES.contains(&source)
+}
+
 pub(crate) struct WebPush {
     key: vapid::VapidKey,
     subject: String,
     pub(crate) config: WebPushConfig,
     http: reqwest::Client,
     gate: gate::Gate,
+}
+
+/// How long a push service keeps a reply notice for an offline device. A reply that waited
+/// longer than this is already old news in the chat.
+const REPLY_TTL_SECS: u32 = 60 * 60;
+
+/// The push service's delivery hints for one message (RFC 8030).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Delivery<'a> {
+    pub(crate) urgent: bool,
+    pub(crate) ttl_secs: u32,
+    /// Replaces an earlier message with the same topic that has not been delivered yet.
+    /// Base64url characters only, at most 32.
+    pub(crate) topic: Option<&'a str>,
 }
 
 /// What one push to one subscription came to.
@@ -103,14 +145,13 @@ impl WebPush {
             ValueState::Pending | ValueState::Routed | ValueState::Delivered
         );
         let needs_answer = matches!(item.kind, ValueKind::ActionNeeded | ValueKind::Proposal);
-        // Helper and agent traffic is never pushed, whatever `push_all` says.
-        let for_owner =
-            hq_db::inbox_prefs::audience(&item.source_task, item.owner_only, needs_answer)
-                == hq_db::inbox_prefs::Audience::Owner;
-        open && for_owner
-            && (self.config.push_all
-                || ALWAYS_PUSHED_SOURCES.contains(&item.source_task.as_str())
-                || needs_answer)
+        open && alerts_owner(
+            &item.source_task,
+            item.owner_only,
+            needs_answer,
+            item.dedup_key.as_deref(),
+            self.config.push_all,
+        )
     }
 
     /// Pushes `payload` to one subscription, recording the result on it.
@@ -121,7 +162,23 @@ impl WebPush {
         payload: &[u8],
         urgent: bool,
     ) -> PushOutcome {
-        let outcome = match self.post(sub, payload, urgent).await {
+        let opts = Delivery {
+            urgent,
+            ttl_secs: PUSH_TTL_SECS,
+            topic: None,
+        };
+        self.send_with(db, sub, payload, opts).await
+    }
+
+    /// [`Self::send`] with the push service's own delivery hints.
+    pub(crate) async fn send_with(
+        &self,
+        db: &hq_db::Database,
+        sub: &hq_db::push_subscriptions::PushSubscription,
+        payload: &[u8],
+        opts: Delivery<'_>,
+    ) -> PushOutcome {
+        let outcome = match self.post(sub, payload, opts).await {
             Ok(status) if status.is_success() => PushOutcome::Sent,
             Ok(status) if status.as_u16() == 404 || status.as_u16() == 410 => PushOutcome::Removed,
             Ok(status) => PushOutcome::Failed(format!("push service answered {status}")),
@@ -152,7 +209,7 @@ impl WebPush {
         &self,
         sub: &hq_db::push_subscriptions::PushSubscription,
         payload: &[u8],
-        urgent: bool,
+        opts: Delivery<'_>,
     ) -> Result<reqwest::StatusCode> {
         let endpoint = reqwest::Url::parse(&sub.endpoint).context("bad endpoint")?;
         let keys = encrypt::ReceiverKeys::new(
@@ -160,11 +217,15 @@ impl WebPush {
             &B64.decode(sub.auth.trim_end_matches('='))?,
         )?;
         let body = encrypt::encrypt(&keys, payload)?;
-        let res = self
-            .http
-            .post(endpoint.clone())
-            .header("TTL", PUSH_TTL_SECS.to_string())
-            .header("Urgency", if urgent { "high" } else { "normal" })
+        let mut req = self.http.post(endpoint.clone());
+        // A push service holds one message per topic for a device that is offline, so a phone
+        // that was off for an hour wakes to the newest reply notice, not to a pile of them.
+        if let Some(topic) = opts.topic {
+            req = req.header("Topic", topic);
+        }
+        let res = req
+            .header("TTL", opts.ttl_secs.to_string())
+            .header("Urgency", if opts.urgent { "high" } else { "normal" })
             .header("Content-Encoding", "aes128gcm")
             .header("Content-Type", "application/octet-stream")
             .header(
@@ -235,6 +296,43 @@ impl WebPush {
         });
         let outcomes = futures::future::join_all(sends).await;
         outcomes.iter().filter(|o| **o == PushOutcome::Sent).count()
+    }
+
+    /// Tells every browser that wants it that HQ replied (or needs the owner), once. The words
+    /// are fixed: no browser, old service worker or push service receives the reply's text.
+    /// Quiet hours drop it: the reply is in the chat, and a night's worth of "HQ replied" at
+    /// seven in the morning says nothing the chat does not.
+    pub(crate) async fn push_reply(
+        &self,
+        db: &hq_db::Database,
+        count: usize,
+        needs: bool,
+    ) -> Result<usize> {
+        if self.gate.is_quiet(Utc::now()) {
+            return Ok(0);
+        }
+        let kind = if needs {
+            PushKind::Needs
+        } else {
+            PushKind::Updates
+        };
+        let payload = reply_payload(count, needs);
+        let opts = Delivery {
+            urgent: needs,
+            ttl_secs: REPLY_TTL_SECS,
+            topic: Some(if needs {
+                REPLY_TOPIC_NEEDS
+            } else {
+                REPLY_TOPIC
+            }),
+        };
+        let subs = hq_db::push_subscriptions::list(db)?;
+        let sends = subs
+            .iter()
+            .filter(|s| s.receives(kind.name()))
+            .map(|sub| self.send_with(db, sub, &payload, opts));
+        let outcomes = futures::future::join_all(sends).await;
+        Ok(outcomes.iter().filter(|o| **o == PushOutcome::Sent).count())
     }
 
     /// Posts each item still waiting, of the kinds a subscription just gained, to that
@@ -398,6 +496,45 @@ pub(crate) fn payload(item: &ValueItem, who: Option<&str>, details: bool) -> Vec
     serde_json::to_vec(&body).unwrap_or_default()
 }
 
+/// Tag and topic of a reply notice: one on the lock screen and one at the push service, so the
+/// newest replaces the last.
+pub(crate) const REPLY_TAG: &str = "hq-chat-reply";
+const REPLY_TAG_NEEDS: &str = "hq-chat-needs";
+const REPLY_TOPIC: &str = "hq-reply";
+const REPLY_TOPIC_NEEDS: &str = "hq-reply-needs";
+
+/// The push for `count` replies HQ gave while the owner was not looking. Fixed words.
+pub(crate) fn reply_payload(count: usize, needs: bool) -> Vec<u8> {
+    let (title, body, tag, kind) = if needs {
+        (
+            "HQ needs you",
+            "Open HQ to see what it asks.",
+            REPLY_TAG_NEEDS,
+            PushKind::Needs,
+        )
+    } else {
+        (
+            "HQ replied",
+            "Open HQ to read it.",
+            REPLY_TAG,
+            PushKind::Updates,
+        )
+    };
+    let title = if count > 1 {
+        format!("{title} ({count})")
+    } else {
+        title.to_string()
+    };
+    let body = serde_json::json!({
+        "title": title,
+        "body": body,
+        "kind": kind.name(),
+        "url": "/chat",
+        "tag": tag,
+    });
+    serde_json::to_vec(&body).unwrap_or_default()
+}
+
 /// A path on this web app, never another origin.
 pub(crate) fn is_app_path(link: &str) -> bool {
     link.starts_with('/') && !link.starts_with("//") && !link.contains('\\')
@@ -494,7 +631,48 @@ mod tests {
             "needs you",
             "b",
         );
-        assert!(wp.wants(&ask), "an item the owner must answer is pushed");
+        assert!(
+            !wp.wants(&ask),
+            "a helper's request its fleet answers is not pushed, even with push_all"
+        );
+        assert!(
+            wp.wants(&ask.owner_only(true)),
+            "a helper's request only the owner can decide is"
+        );
+    }
+
+    #[test]
+    fn only_what_needs_the_owner_alerts() {
+        let alerts = |source: &str, owner_only, key: Option<&str>| {
+            alerts_owner(source, owner_only, true, key, false)
+        };
+        // Helpers: the fleet answers first (`owner_only` is set only for what it cannot).
+        assert!(!alerts(
+            "session-supervisor",
+            false,
+            Some("session-blocked-hs-1-2")
+        ));
+        assert!(alerts(
+            "session-supervisor",
+            true,
+            Some("session-blocked-hs-1-2")
+        ));
+        // HQ's own and a task's approvals.
+        assert!(alerts("owner-approval", false, None));
+        assert!(alerts("task_ready_for_review", false, None));
+        // A dismiss-only notice asks for no decision.
+        assert!(!alerts("disk-watchdog", false, Some("disk-watchdog-root")));
+        // Updates: only what the owner's own agents sent, reminders and sign-ins, unless push_all.
+        let update = |source: &str, push_all| alerts_owner(source, false, false, None, push_all);
+        assert!(update(hq_tools::notify::NOTIFY_SOURCE, false));
+        assert!(update(hq_core::types::REMINDER_SOURCE, false));
+        // Tips, digests and upkeep notes wait in the Inbox, unless push_all asks for everything.
+        assert!(!update("daily_brief", false));
+        assert!(!update("backup_digest", false));
+        assert!(update("daily_brief", true));
+        // A helper's notify_owner is the helpers' own traffic, whatever push_all says.
+        assert!(!update(hq_tools::notify::HELPER_NOTIFY_SOURCE, false));
+        assert!(!update(hq_tools::notify::HELPER_NOTIFY_SOURCE, true));
     }
 
     fn push(dir: &Path, push_all: bool) -> WebPush {
@@ -712,6 +890,8 @@ mod tests {
             "Session hs-1 on laptop is blocked on a prompt or approval:\nrm -rf /tmp/x",
         )
         .with_dedup_key("session-blocked-hs-1-7")
+        // Only a block the owner must decide is pushed.
+        .owner_only(true)
     }
 
     #[test]
@@ -879,5 +1059,65 @@ mod tests {
             "the same waiting item again, not the one that ran out"
         );
         assert_eq!(received.requests.lock().unwrap().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_reply_notice_has_fixed_words_goes_to_its_kind_and_replaces_the_last() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = hq_db::Database::open_memory().unwrap();
+        let (base, received) = mock_push_service().await;
+        choose(&db, &format!("{base}/ok/updates"), "updates", false);
+        choose(&db, &format!("{base}/ok/needs"), "needs", false);
+        let push = push(dir.path(), false);
+
+        assert_eq!(push.push_reply(&db, 1, false).await.unwrap(), 1);
+        {
+            let reqs = received.requests.lock().unwrap();
+            assert_eq!(reqs.len(), 1);
+            assert_eq!(
+                reqs[0].0, "ok/updates",
+                "a reply goes to the Updates switch"
+            );
+            assert_eq!(reqs[0].1["topic"], REPLY_TOPIC);
+            assert_eq!(reqs[0].1["ttl"], REPLY_TTL_SECS.to_string());
+            assert_eq!(reqs[0].1["urgency"], "normal");
+        }
+        assert_eq!(push.push_reply(&db, 3, true).await.unwrap(), 1);
+        let reqs = received.requests.lock().unwrap();
+        assert_eq!(
+            reqs[1].0, "ok/needs",
+            "a question goes to the Needs you switch"
+        );
+        assert_eq!(reqs[1].1["urgency"], "high");
+        assert_eq!(reqs[1].1["topic"], REPLY_TOPIC_NEEDS);
+    }
+
+    #[test]
+    fn a_reply_notice_says_nothing_of_the_reply() {
+        let one: serde_json::Value = serde_json::from_slice(&reply_payload(1, false)).unwrap();
+        assert_eq!(one["title"], "HQ replied");
+        assert_eq!(one["url"], "/chat");
+        assert_eq!(one["tag"], REPLY_TAG);
+        assert_eq!(one["kind"], "updates");
+        let many: serde_json::Value = serde_json::from_slice(&reply_payload(4, true)).unwrap();
+        assert_eq!(many["title"], "HQ needs you (4)");
+        assert_eq!(many["kind"], "needs");
+        assert_ne!(many["tag"], one["tag"], "a need never replaces plain news");
+    }
+
+    #[tokio::test]
+    async fn quiet_hours_drop_a_reply_notice() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = hq_db::Database::open_memory().unwrap();
+        let (base, received) = mock_push_service().await;
+        subscribe(&db, &format!("{base}/ok/a"));
+        let cfg = WebPushConfig {
+            enabled: true,
+            quiet_hours_utc: Some("00:00-23:59".into()),
+            ..Default::default()
+        };
+        let push = WebPush::new(dir.path(), &cfg, &[]).unwrap();
+        assert_eq!(push.push_reply(&db, 1, false).await.unwrap(), 0);
+        assert!(received.requests.lock().unwrap().is_empty());
     }
 }

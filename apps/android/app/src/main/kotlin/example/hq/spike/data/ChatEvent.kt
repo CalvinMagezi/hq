@@ -11,6 +11,11 @@ sealed interface ChatEvent {
     data class ToolProgress(val threadId: String?, val toolCallId: String, val message: String) : ChatEvent
     data class ToolFinished(val threadId: String?, val toolCallId: String, val result: String?) : ChatEvent
     data class TurnEnd(val threadId: String?, val messageId: String?, val stopped: Boolean, val waitingForOwner: Boolean = false) : ChatEvent
+    /**
+     * HQ decided that [count] replies to the owner, given while no device showed the chat, are worth one alert. [needs] when one of
+     * them asks the owner something. The server folds bursts and ignores helper turns; the phone only shows it.
+     */
+    data class ReplyNotice(val threadId: String?, val count: Int, val needs: Boolean) : ChatEvent
     data class Failed(val threadId: String?, val message: String) : ChatEvent
     data class Rejected(val clientId: String?, val threadId: String?, val reason: String, val running: Boolean) : ChatEvent
     data class Titled(val threadId: String, val title: String) : ChatEvent
@@ -46,6 +51,7 @@ sealed interface ChatEvent {
                 "tool_progress" -> ToolProgress(thread, o.optString("tool_call_id"), o.optString("message"))
                 "tool_end" -> ToolFinished(thread, o.optString("tool_call_id"), o.optStringOrNull("result"))
                 "turn_end" -> TurnEnd(thread, o.optStringOrNull("message_id"), o.optBoolean("stopped", false), o.optBoolean("waiting_for_owner", false))
+                "reply_notice" -> ReplyNotice(thread, o.optInt("count", 1).coerceAtLeast(1), o.optBoolean("needs", false))
                 "error" -> Failed(thread, o.optString("content"))
                 "chat_rejected" -> Rejected(o.optStringOrNull("client_id"), thread, o.optString("reason"), o.optBoolean("running", false))
                 "chat_duplicate" -> Duplicate(o.optStringOrNull("client_id"), thread, o.optStringOrNull("message_id"))

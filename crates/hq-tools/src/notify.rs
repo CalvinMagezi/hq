@@ -18,6 +18,11 @@ use crate::registry::{HqTool, ToolPolicy};
 /// Inbox source of the notifications this tool sends.
 pub const NOTIFY_SOURCE: &str = "agent_notify";
 
+/// Inbox source of a notification a helper session sent (the gateway named the session). The
+/// owner hears from HQ, not from helpers: it lands among the helpers' own traffic and is never
+/// pushed. Keep in step with `hq_db::inbox_prefs::Topic::of_source`.
+pub const HELPER_NOTIFY_SOURCE: &str = "helper_notify";
+
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_BODY_CHARS: usize = 2000;
 const MAX_LINK_CHARS: usize = 512;
@@ -70,6 +75,14 @@ struct Notice {
     body: String,
     link: Option<String>,
     dedup_key: Option<String>,
+}
+
+/// The gateway sets `_hq_caller_session` (`harness_session::CALLER_SESSION_ARG`, a higher layer
+/// than this module) only once a session proved itself with its token; a caller cannot supply it.
+fn from_helper_session(args: &Value) -> bool {
+    args.get("_hq_caller_session")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty())
 }
 
 fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
@@ -200,6 +213,7 @@ impl HqTool for NotifyOwnerTool {
         let db = self.db.clone();
         let max = self.max_per_hour as usize;
         let push_enabled = self.push_enabled;
+        let from_helper = from_helper_session(&args);
         tokio::task::spawn_blocking(move || {
             if let Some(key) = &notice.dedup_key
                 && let Some(existing) =
@@ -215,7 +229,7 @@ impl HqTool for NotifyOwnerTool {
             let since = Utc::now() - Duration::hours(1);
             let recent = hq_db::value_items::count_from_sources_since(
                 &db,
-                &[NOTIFY_SOURCE],
+                &[NOTIFY_SOURCE, HELPER_NOTIFY_SOURCE],
                 &since,
             )?;
             if recent >= max {
@@ -223,7 +237,12 @@ impl HqTool for NotifyOwnerTool {
                     "notify_owner limit reached: {recent} notifications in the last hour (web_push.max_agent_per_hour is {max}). Wait, or fold this into one summary later."
                 );
             }
-            let mut item = ValueItem::new(NOTIFY_SOURCE, ValueKind::Fyi, notice.title, notice.body);
+            let source = if from_helper {
+                HELPER_NOTIFY_SOURCE
+            } else {
+                NOTIFY_SOURCE
+            };
+            let mut item = ValueItem::new(source, ValueKind::Fyi, notice.title, notice.body);
             if let Some(link) = notice.link {
                 item = item.with_link(link);
             }
@@ -234,7 +253,13 @@ impl HqTool for NotifyOwnerTool {
             Ok(json!({
                 "sent": true,
                 "id": item.id,
-                "push": if push_enabled { "queued for every subscribed device" } else { "off on this server (web_push.enabled); the notification is in the web inbox" },
+                "push": if from_helper {
+                    "not pushed: the owner hears from HQ, not from helpers. It is with the helpers' own notices, and HQ's chat relays what needs them."
+                } else if push_enabled {
+                    "queued for every subscribed device"
+                } else {
+                    "off on this server (web_push.enabled); the notification is in the web inbox"
+                },
             }))
         })
         .await?
@@ -267,6 +292,38 @@ mod tests {
         assert_eq!(items[0].source_task, NOTIFY_SOURCE);
         assert_eq!(items[0].title, "Deploy finished");
         assert_eq!(items[0].link.as_deref(), Some("/tasks"));
+    }
+
+    #[tokio::test]
+    async fn a_helpers_notification_is_the_helpers_own_traffic_and_never_pushed() {
+        let (tool, db) = tool(5);
+        let out = tool
+            .execute(json!({"title": "Tests done", "_hq_caller_session": "hs-1"}))
+            .await
+            .unwrap();
+        assert_eq!(out["sent"], true);
+        assert!(out["push"].as_str().unwrap().starts_with("not pushed"));
+        let items = inbox(&db);
+        assert_eq!(items[0].source_task, HELPER_NOTIFY_SOURCE);
+        assert_eq!(
+            hq_db::inbox_prefs::Topic::of_source(&items[0].source_task),
+            hq_db::inbox_prefs::Topic::Helpers
+        );
+        // The owner's own agents (no attested session) still reach the phone.
+        tool.execute(json!({"title": "Deploy finished"}))
+            .await
+            .unwrap();
+        assert!(inbox(&db).iter().any(|i| i.source_task == NOTIFY_SOURCE));
+    }
+
+    #[tokio::test]
+    async fn a_helpers_notifications_count_against_the_same_hourly_limit() {
+        let (tool, _db) = tool(2);
+        tool.execute(json!({"title": "a", "_hq_caller_session": "hs-1"}))
+            .await
+            .unwrap();
+        tool.execute(json!({"title": "b"})).await.unwrap();
+        assert!(tool.execute(json!({"title": "c"})).await.is_err());
     }
 
     #[tokio::test]
