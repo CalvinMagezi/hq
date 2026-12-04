@@ -34,9 +34,9 @@ pub fn carry<F: Future>(fut: F) -> impl Future<Output = F::Output> {
 
 /// The prompt a narrowed session starts with: the stored task and nothing the model typed, then
 /// what the helper needs to know to get unstuck without the chat that started it.
-pub(super) fn brief(task_id: &str, goal: &str) -> String {
+pub(super) fn brief(task_id: &str, goal: &str, notes: &str) -> String {
     format!(
-        "You were started from HQ task {task_id}. Work only on this task:\n\n{goal}\n\n\
+        "You were started from HQ task {task_id}. Work only on this task:\n\n{goal}{notes}\n\n\
          The request that started you was withheld because the chat had read outside text. \
          You run under a strict sandbox: no credentials, and only the network hosts it allows.\n\n{}",
         super::HELPER_GUIDE
@@ -84,13 +84,13 @@ mod tests {
 
     #[test]
     fn the_brief_carries_the_task_and_says_the_request_was_withheld() {
-        let b = brief("tk-1", "Fix the login page");
+        let b = brief("tk-1", "Fix the login page", "");
         assert!(b.contains("tk-1") && b.contains("Fix the login page") && b.contains("withheld"));
     }
 
     #[test]
     fn the_brief_tells_the_helper_how_to_get_unstuck() {
-        let b = brief("tk-1", "Fix the login page");
+        let b = brief("tk-1", "Fix the login page", "");
         for tool in [
             "sandbox_request",
             "sandbox_denials",

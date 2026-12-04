@@ -79,6 +79,7 @@ pub struct TaintTracker {
     seen_urls: Arc<Mutex<HashSet<String>>>,
     on_new_urls: Arc<Mutex<Option<SeenHook>>>,
     unattended: Arc<AtomicBool>,
+    driver_turn: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
 }
 
@@ -213,5 +214,16 @@ impl TaintTracker {
 
     pub fn is_unattended(&self) -> bool {
         self.unattended.load(Ordering::Relaxed)
+    }
+
+    /// Mark the session as one the web session driver started to steer a helper its chat drives.
+    /// Shared with sub-agents. It changes nothing by itself: only the one call in
+    /// `tainted_calls::driver_send_allowed` reads it.
+    pub fn set_driver_turn(&self) {
+        self.driver_turn.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_driver_turn(&self) -> bool {
+        self.driver_turn.load(Ordering::Relaxed)
     }
 }

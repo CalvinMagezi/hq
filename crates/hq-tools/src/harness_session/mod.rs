@@ -53,6 +53,7 @@ pub mod spec;
 pub mod stack;
 pub mod stats;
 pub mod subscribe;
+mod task_notes;
 pub mod team;
 pub mod tools;
 pub mod unsandboxed;

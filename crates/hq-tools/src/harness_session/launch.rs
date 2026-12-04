@@ -510,6 +510,12 @@ pub(super) fn launch_is_strict(db: &Arc<Database>, l: &Launch<'_>) -> Result<boo
 fn launch_prompt(db: &Arc<Database>, l: &Launch<'_>) -> Result<(Option<String>, bool)> {
     let own = l.prompt.map(str::to_string);
     if !launch_is_narrowed(db, l) {
+        // The brief is the caller's own, but `context_read` still has to open what the task names.
+        if let (Some(task), false) = (l.mission_id, l.resuming)
+            && let Some(goal) = db.with_conn(|c| Ok(super::origin::task_goal(c, task)))?
+        {
+            task_notes_for(db, task, &goal);
+        }
         return Ok((own, false));
     }
     let tainted_caller = super::narrow::active();
@@ -534,10 +540,39 @@ fn launch_prompt(db: &Arc<Database>, l: &Launch<'_>) -> Result<(Option<String>, 
     let goal = db
         .with_conn(|c| Ok(super::origin::task_goal(c, task)))?
         .unwrap_or_default();
+    let notes = task_notes_for(db, task, &goal);
     // The caller's own words are dropped here, and it has to be told so: until it was, a chat
     // that wrote a long brief saw a launch that looked fine and a helper that knew only a title.
     let dropped = own.as_deref().is_some_and(|p| !p.trim().is_empty());
-    Ok((Some(super::narrow::brief(task, &goal)), dropped))
+    Ok((
+        Some(super::narrow::brief(
+            task,
+            &goal,
+            &super::task_notes::section(&notes),
+        )),
+        dropped,
+    ))
+}
+
+/// The vault notes the task's own text names, with the task opened to read exactly those through
+/// `context_read`. Nothing found, or no readable vault, is an empty list: a brief only gains.
+fn task_notes_for(db: &Arc<Database>, task: &str, goal: &str) -> Vec<super::task_notes::TaskNote> {
+    let Ok(cfg) = hq_core::config::HqConfig::load() else {
+        return Vec::new();
+    };
+    let linked: Vec<String> = db
+        .with_conn(|c| hq_db::tasks::list_task_links(c, task))
+        .map(|links| {
+            links
+                .into_iter()
+                .filter(|l| l.kind == hq_db::tasks::LINK_VAULT_NOTE)
+                .map(|l| l.reference)
+                .collect()
+        })
+        .unwrap_or_default();
+    let notes = super::task_notes::referenced(&cfg.vault_path, &linked, goal);
+    super::task_notes::mark_scope(db, task, &notes);
+    notes
 }
 
 async fn launch_with(

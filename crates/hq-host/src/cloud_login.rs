@@ -23,8 +23,19 @@ pub(crate) const AZURE_ENV: &str = "AZURE_CONFIG_DIR";
 /// Under the login folder: logs, command history and telemetry are not needed to sign in and
 /// hold what the owner ran.
 const SKIP: &[&str] = &["logs", "commands", "telemetry"];
-/// A login folder is a few hundred kilobytes. A bigger one is not copied.
+/// The sign-in files are a few hundred kilobytes. More than this outside the extensions is not a
+/// login folder and is not copied.
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Installed `az` extensions (`aks-preview` and the like) are tens of megabytes each and a person
+/// who uses a few of them went over [`MAX_BYTES`] on its own, which refused the whole copy and
+/// left the helper with no login and no word why. They are copied after the sign-in files, one
+/// extension at a time, while they fit here, and an extension that does not fit is left out.
+const EXTENSIONS: &str = "cliextensions";
+const MAX_EXTENSION_BYTES: u64 = 256 * 1024 * 1024;
+/// Written next to the copy when staging failed, so the owner and the helper can read why.
+const FAILED_NOTE: &str = "azure.error";
+/// Without this file there is no login in the copy, whatever else was copied.
+const PROFILE: &str = "azureProfile.json";
 
 /// A staged copy: where it is, and the variable that makes the tool use it.
 #[derive(Debug)]
@@ -63,8 +74,21 @@ pub(crate) fn take_azure(
                 "hq host: could not stage the Azure login for {}: {e}",
                 cwd.display()
             );
+            note_failure(cwd, &e);
             None
         }
+    }
+}
+
+/// Leaves the reason beside where the copy would have been. Best effort: it only helps whoever
+/// looks, and it names no path under the real login folder.
+fn note_failure(cwd: &Path, error: &std::io::Error) {
+    let root = cwd.join(STAGE_ROOT);
+    if fs::symlink_metadata(&root).is_ok_and(|m| m.is_dir()) {
+        let _ = fs::write(
+            root.join(FAILED_NOTE),
+            format!("HQ could not make a private copy of the Azure login: {error}\n"),
+        );
     }
 }
 
@@ -89,6 +113,15 @@ pub(crate) fn stage_azure(home: &Path, cwd: &Path) -> std::io::Result<Staged> {
         let _ = remove(&dest);
         return Err(e);
     }
+    if !dest.join(PROFILE).is_file() {
+        let _ = remove(&dest);
+        return Err(std::io::Error::other(format!(
+            "{PROFILE} was not copied: there is no sign-in in {} or it could not be read",
+            source.display()
+        )));
+    }
+    copy_extensions(&source.join(EXTENSIONS), &dest.join(EXTENSIONS));
+    let _ = fs::remove_file(root.join(FAILED_NOTE));
     Ok(Staged {
         env: (AZURE_ENV.to_string(), dest.to_string_lossy().into_owned()),
         root: dest,
@@ -133,6 +166,35 @@ fn make_private_dir(path: &Path) -> std::io::Result<()> {
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))
 }
 
+/// Copies each installed extension that still fits, and nothing of one that does not. Never an
+/// error: a helper without an extension fails on that one command, not on its login.
+fn copy_extensions(from: &Path, to: &Path) {
+    let Ok(entries) = fs::read_dir(from) else {
+        return;
+    };
+    let mut left = MAX_EXTENSION_BYTES;
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_dir() || kind.is_symlink() {
+            continue;
+        }
+        if make_private_dir(to).is_err() {
+            return;
+        }
+        let target = to.join(entry.file_name());
+        let mut budget = left;
+        if make_private_dir(&target).is_err()
+            || copy_dir(&entry.path(), &target, &mut budget, false).is_err()
+        {
+            let _ = remove(&target);
+            continue;
+        }
+        left = budget;
+    }
+}
+
 fn copy_dir(from: &Path, to: &Path, left: &mut u64, top: bool) -> std::io::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -144,7 +206,7 @@ fn copy_dir(from: &Path, to: &Path, left: &mut u64, top: bool) -> std::io::Resul
         }
         let target = to.join(&name);
         if kind.is_dir() {
-            if top && SKIP.iter().any(|s| name == *s) {
+            if top && (name == EXTENSIONS || SKIP.iter().any(|s| name == *s)) {
                 continue;
             }
             make_private_dir(&target)?;
@@ -154,13 +216,21 @@ fn copy_dir(from: &Path, to: &Path, left: &mut u64, top: bool) -> std::io::Resul
             *left = left
                 .checked_sub(size)
                 .ok_or_else(|| std::io::Error::other("the login folder is too large to copy"))?;
-            let mut src = fs::File::open(entry.path())?;
+            // A file that cannot be read (a lock, a cache another process holds) is left out:
+            // `az` rebuilds those. Whether the sign-in itself made it is checked by the caller.
+            let Ok(mut src) = fs::File::open(entry.path()) else {
+                *left += size;
+                continue;
+            };
             let mut dst = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
                 .open(&target)?;
-            std::io::copy(&mut src, &mut dst)?;
+            if std::io::copy(&mut src, &mut dst).is_err() {
+                let _ = fs::remove_file(&target);
+                *left += size;
+            }
         }
     }
     Ok(())
@@ -208,6 +278,31 @@ mod tests {
             fs::read_to_string(cwd.join(STAGE_ROOT).join(".gitignore")).unwrap(),
             "*\n"
         );
+    }
+
+    #[test]
+    fn extensions_are_copied_while_they_fit_and_never_sink_the_login() {
+        let (_d, home, cwd) = fixture();
+        let big = home.join(".azure/cliextensions/huge");
+        fs::create_dir_all(&big).unwrap();
+        let file = fs::File::create(big.join("blob.bin")).unwrap();
+        file.set_len(MAX_EXTENSION_BYTES + 1).unwrap();
+        let staged = stage_azure(&home, &cwd).unwrap();
+        assert!(staged.root.join("msal_token_cache.json").is_file());
+        assert!(staged.root.join("cliextensions/x/ext.py").is_file());
+        assert!(!staged.root.join("cliextensions/huge").exists());
+    }
+
+    #[test]
+    fn a_folder_with_no_sign_in_is_refused_and_says_why_beside_where_the_copy_would_be() {
+        let (_d, home, cwd) = fixture();
+        fs::remove_file(home.join(".azure").join(PROFILE)).unwrap();
+        let mut readable = std::collections::BTreeMap::new();
+        readable.insert("claude".to_string(), vec![home.join(".azure")]);
+        assert!(take_azure(&mut readable, &home, &cwd).is_none());
+        assert!(!cwd.join(STAGE_ROOT).join("azure").exists());
+        let note = fs::read_to_string(cwd.join(STAGE_ROOT).join(FAILED_NOTE)).unwrap();
+        assert!(note.contains(PROFILE), "{note}");
     }
 
     #[test]
