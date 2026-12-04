@@ -778,6 +778,40 @@ pub fn build_packet(
     }
 }
 
+/// One whole note, read the way a packet reads a source (moved notes found by name, freshness
+/// and provenance filled in) but with no excerpt chosen: the entry's `excerpt` is empty and the
+/// caller gets the full text to page through. `Err` is the gap a packet would have recorded.
+/// Chat references are never read here: the `allowed_threads` list is empty, so they are denied.
+pub fn read_note_whole(
+    vault: &VaultClient,
+    db: Option<&Database>,
+    path: &str,
+    now: DateTime<Utc>,
+) -> std::result::Result<(PacketEntry, String), PacketGap> {
+    let mut cand = Candidate {
+        path: path.to_string(),
+        via: "read".to_string(),
+        relevance: "read directly".to_string(),
+    };
+    let note = read_or_locate(vault, db, &mut cand, &[])?;
+    let provenance = lookup_provenance(vault, db, &cand.path);
+    let entry = build_entry(
+        &note,
+        &cand,
+        "S1".to_string(),
+        String::new(),
+        &ContextNeed::default(),
+        now,
+        provenance,
+    );
+    Ok((entry, note.content))
+}
+
+/// True when `excerpt` shows every word of `content`, so a reader is not told to look further.
+pub fn excerpt_is_whole(excerpt: &str, content: &str) -> bool {
+    excerpt.split_whitespace().eq(content.split_whitespace())
+}
+
 /// A chat message cited as evidence (`chat:<thread>/<message>`, written by a fold), read as a
 /// note so a packet can carry what the owner actually said. `None` for any other path, when the
 /// message is gone, or when its thread is not one of `allowed`.
