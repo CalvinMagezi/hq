@@ -45,7 +45,7 @@ pub struct RateLimiter {
 
 impl RateLimiter {
     /// Counts the call and says whether it may run. A refused call is not counted twice.
-    fn admit(&self, key: &str, now: DateTime<Utc>) -> bool {
+    pub(super) fn admit(&self, key: &str, now: DateTime<Utc>) -> bool {
         let mut windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
         let w = windows.entry(key.to_string()).or_default();
         let fresh = w
@@ -64,7 +64,7 @@ impl RateLimiter {
         true
     }
 
-    fn charge(&self, key: &str, chars: usize) {
+    pub(super) fn charge(&self, key: &str, chars: usize) {
         let mut windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(w) = windows.get_mut(key) {
             w.chars += chars;

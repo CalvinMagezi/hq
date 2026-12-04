@@ -21,8 +21,8 @@ use crate::harness_session::caller_session;
 use crate::registry::HqTool;
 
 const CATEGORY: &str = "context";
-const REFUSAL_NOTE: &str = "no context was read; these tools serve only a running HQ session that holds a task with readable folders";
-const NO_SESSION: &str = "this call did not come from a proven HQ session";
+pub(super) const REFUSAL_NOTE: &str = "no context was read; these tools serve only a running HQ session that holds a task with readable folders";
+pub(super) const NO_SESSION: &str = "this call did not come from a proven HQ session";
 
 #[derive(Clone, Copy)]
 enum Kind {
@@ -35,10 +35,10 @@ enum Kind {
 }
 
 /// What every tool shares. One rate limiter lives here so the window counts across tools.
-struct Shared {
-    vault: Arc<VaultClient>,
-    db: Arc<Database>,
-    limiter: RateLimiter,
+pub(super) struct Shared {
+    pub(super) vault: Arc<VaultClient>,
+    pub(super) db: Arc<Database>,
+    pub(super) limiter: RateLimiter,
 }
 
 pub struct ContextTool {
@@ -46,7 +46,7 @@ pub struct ContextTool {
     kind: Kind,
 }
 
-/// The six session tools sharing one rate limiter, plus the owner-only trail reader.
+/// The six reading tools and the note writer sharing one rate limiter, plus the owner-only trail reader.
 pub fn create_context_tools(vault: Arc<VaultClient>, db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
     let shared = Arc::new(Shared {
         vault,
@@ -68,9 +68,12 @@ pub fn create_context_tools(vault: Arc<VaultClient>, db: Arc<Database>) -> Vec<B
             kind,
         }) as Box<dyn HqTool>
     })
-    .chain(std::iter::once(Box::new(ContextTrailTool {
-        db: shared.db.clone(),
-    }) as Box<dyn HqTool>))
+    .chain([
+        Box::new(super::write::ContextNoteWriteTool::new(shared.clone())) as Box<dyn HqTool>,
+        Box::new(ContextTrailTool {
+            db: shared.db.clone(),
+        }) as Box<dyn HqTool>,
+    ])
     .collect()
 }
 
@@ -161,7 +164,7 @@ impl ContextTool {
     }
 }
 
-fn unavailable(why: Unavailable) -> Value {
+pub(super) fn unavailable(why: Unavailable) -> Value {
     json!({ "unavailable": why, "message": why.to_string(), "note": REFUSAL_NOTE })
 }
 

@@ -76,3 +76,29 @@ operation, source id, content hash, time). Never note text and never the query, 
 session can fetch the cited sources again and the owner can see what was shown.
 `context_trail` (owner only, not in `SESSION_ALLOWLIST`, and refused when a proven session id is
 attached) reads it by task id. Counts-only audit rows in `context_gateway_audit` are unchanged.
+
+## Phase 5: helpers write notes (`context_note_write`)
+
+A helper reads what its task names and, until this tool, could not put a result back. The rule is
+the smallest that makes "critique this note" work, and it leaves the owner's text alone.
+
+- Scope: the task's `allow_prefixes`, as for reads. A folder entry opens that folder for new notes at
+  any depth. A note entry opens the folder it sits in (that folder only, never a top-of-vault note's
+  "folder") for new notes and is the one note that can take an appended section.
+- `create`: a note that must not exist, `.md`, no hidden path part, no protected folder (`SourceId`).
+  The name is checked under the note's lock, so two helpers cannot both win it. A leading frontmatter
+  block in the body is dropped, never nested. The note carries `hq_helper_task` and `hq_helper_session`.
+- `append`: only to a note the scope names exactly, or one carrying this task's `hq_helper_task`. A
+  dated section is added at the end; the note's text stays and its frontmatter is rewritten as for
+  any append.
+- Never: overwrite, replace, patch a section, delete, write outside the scope, or write for a session
+  the gateway did not attest. The model cannot name a task, session or folder.
+- Bounds: 40,000 characters a call, 12 new notes per task (`MAX_NEW_NOTES_PER_TASK`, counted from the
+  audit table), the shared rate limit.
+- Visible: provenance names the helper as the writer, `context_gateway_audit` and `_trail` get an
+  `note_create` or `note_append` row, and the task thread gets one comment per write.
+
+How a task gets scope: PR 868 marks the notes its text names (`[[link]]`, `*.md`) and its vault
+links; `task_notes::named_folders` adds an existing, unprotected folder at least three levels deep
+named in the text. A scope that exists is never replaced or widened. Not covered: a task whose
+owner wants a helper to rewrite an existing note, which is still the owner's own `vault_*` tools.

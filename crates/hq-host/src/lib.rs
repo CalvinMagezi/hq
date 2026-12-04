@@ -148,7 +148,7 @@ pub use sandbox::{
     VAULT_READONLY_DIRS,
 };
 #[cfg(unix)]
-pub use server::{Limits, Server, StopHandle, agent_socket_path, socket_path};
+pub use server::{Limits, Server, StopHandle, agent_socket_path, set_build_version, socket_path};
 #[cfg(unix)]
 pub use token::{load_or_create as load_or_create_token, token_path};
 #[cfg(unix)]

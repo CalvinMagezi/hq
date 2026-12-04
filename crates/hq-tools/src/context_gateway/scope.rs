@@ -25,7 +25,7 @@ impl SourceId {
         &self.0
     }
 
-    fn is_inside(&self, folder: &SourceId) -> bool {
+    pub(super) fn is_inside(&self, folder: &SourceId) -> bool {
         self.0 == folder.0
             || self
                 .0

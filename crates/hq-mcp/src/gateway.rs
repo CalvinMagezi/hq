@@ -177,6 +177,9 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "context_expand",
     "context_related",
     "context_ask_hq",
+    // The one write into the vault: a new note beside what the task names, or an appended section
+    // to a note it names. Never an overwrite or a delete, and nothing outside the task's notes.
+    "context_note_write",
 ];
 
 /// Build the two MCP `Tool` definitions for the gateway.
@@ -2032,6 +2035,10 @@ mod tests {
         );
         assert!(SESSION_ALLOWLIST.contains(&"task_comment_add"));
         assert!(SESSION_ALLOWLIST.contains(&"context_read"));
+        assert!(
+            SESSION_ALLOWLIST.contains(&"context_note_write"),
+            "a helper must be able to put its result in a note beside the ones its task names"
+        );
         assert!(SESSION_ALLOWLIST.contains(&"harness_session_request_merge"));
         assert!(
             SESSION_ALLOWLIST.contains(&"sandbox_request"),
@@ -2049,6 +2056,7 @@ mod tests {
             "context_orient",
             "context_search",
             "context_read",
+            "context_note_write",
             "sandbox_denials",
             "sandbox_request",
             "report_blocked",

@@ -6,6 +6,7 @@ mod resolver;
 mod retrieval;
 mod scope;
 mod tools;
+mod write;
 
 use chrono::{DateTime, Utc};
 use hq_memory::context_packet::{EntryProvenance, Freshness, PacketGap};
@@ -15,12 +16,14 @@ pub use resolver::DbGrantResolver;
 pub use retrieval::{RATE_MAX_CALLS, RateLimiter, Retriever};
 pub use scope::{PrefixScope, SourceId};
 pub use tools::{ContextTrailTool, create_context_tools};
+pub use write::ContextNoteWriteTool;
 
 pub const DEFAULT_MAX_GRAPH_DEPTH: u8 = 2;
 pub const DEFAULT_MAX_RESULTS: usize = 20;
 pub const DEFAULT_MAX_CHARS: usize = 12_000;
 
-/// What a session may do, as a bit set. Reading is the only cap a fresh grant holds.
+/// What a session may do, as a bit set. `WRITE` adds notes beside what the task names; it never
+/// overwrites or deletes (see `write.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Caps(u8);
 
@@ -28,6 +31,7 @@ impl Caps {
     pub const NONE: Caps = Caps(0);
     pub const READ: Caps = Caps(1);
     pub const TASK_UPDATE: Caps = Caps(4);
+    pub const WRITE: Caps = Caps(2);
     pub const ASK_HQ: Caps = Caps(8);
 
     pub const fn union(self, other: Caps) -> Caps {

@@ -199,6 +199,7 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     if caps.max_agents == 0 || caps.max_starts == 0 {
         bail!("--max-agents and --max-starts must be at least 1");
     }
+    hq_host::set_build_version(super::update::VERSION);
     let host = Arc::new(
         Host::with_detector(state_rules())
             .with_hq_paths(hq_paths())
