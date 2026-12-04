@@ -208,6 +208,7 @@ private fun GoneFold(gone: List<DoneEntry>, open: Boolean, onToggle: () -> Unit,
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(e.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        e.note?.let { Text(stringResource(R.string.inbox_cleared_by_hq, it), style = Small, color = Mts.InkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                         Text(InboxWords.clock(e.createdAt), style = Small, color = Mts.InkMuted)
                     }
                     OutlineButton(stringResource(R.string.inbox_gone_restore), enabled = e.id !in restoring) { actions.onRestore(e) }

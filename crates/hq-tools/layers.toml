@@ -21,6 +21,7 @@ allowed_back_edges = [
 # 1: free of the tangle
 agent_comm = 1
 helper_catalog = 1
+inbox_clear = 1
 write_policy = 1
 note_index = 1
 vault_health = 1

@@ -26,6 +26,7 @@ pub mod harness_sessions_registry;
 pub mod helper_status;
 pub mod host_builds;
 pub mod host_outages;
+pub mod inbox_clear;
 pub mod inbox_prefs;
 pub mod inbox_tidy;
 pub mod lane_quota_alerts;

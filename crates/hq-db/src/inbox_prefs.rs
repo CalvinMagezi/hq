@@ -123,6 +123,23 @@ pub fn audience(source: &str, owner_only: bool, needs_answer: bool) -> Audience 
     }
 }
 
+/// Action-needed items that ask the owner to look, not to decide: approving one would mean
+/// nothing, so they offer only Dismiss. Matched on the dedup key's prefix.
+pub const NOTICE_KEYS: &[&str] = &[
+    "host-unreachable-",
+    "host-lockdown-",
+    "disk-watchdog-",
+    "self-apply-",
+    "bash-sandbox-refusing-",
+    "edge-worker-dispatch-",
+    "subagent-run-",
+];
+
+/// Whether a dedup key is one of the look-only notices ([`NOTICE_KEYS`]).
+pub fn is_notice(dedup_key: Option<&str>) -> bool {
+    dedup_key.is_some_and(|k| NOTICE_KEYS.iter().any(|p| k.starts_with(p)))
+}
+
 /// One silenced topic, or the pause (`topic` is `all`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Silence {

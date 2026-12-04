@@ -4667,6 +4667,7 @@
         <item quantity="other">%1$s helper requests cleared</item>
     </plurals>
     <string name="inbox_no_longer_waiting">No longer waiting</string>
+    <string name="inbox_cleared_by_hq">HQ cleared this: %1$s</string>
     <string name="inbox_restore">Restore</string>
     <string name="inbox_digest_show">Show</string>
     <string name="inbox_digest_hide">Hide</string>

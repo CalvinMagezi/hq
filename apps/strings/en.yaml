@@ -4679,6 +4679,7 @@ helpers_cleared:
   one: "{count} helper request cleared"
   other: "{count} helper requests cleared"
 inbox_no_longer_waiting: "No longer waiting"
+inbox_cleared_by_hq: "HQ cleared this: {note}"
 inbox_restore: "Restore"
 inbox_digest_show: "Show"
 inbox_digest_hide: "Hide"

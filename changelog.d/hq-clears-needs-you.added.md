@@ -1,0 +1,1 @@
+**HQ can clear Needs you for you.** Ask HQ to tidy it and it reviews what waits, clears what is stale, resolved or informational with a one-line reason that Activity shows, and refuses anything you have to decide. Clears can be restored for 30 days.

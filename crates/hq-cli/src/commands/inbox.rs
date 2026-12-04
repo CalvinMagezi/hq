@@ -13,8 +13,9 @@ use hq_db::inbox_tidy::{TidyReport, restore_expired, tidy};
 
 #[derive(Subcommand)]
 pub enum InboxAction {
-    /// Show (default) or apply the tidy: helper requests whose session ended, stopped or went
-    /// quiet, or that are older than `inbox.fleet.ttl_hours`, leave Needs you. Nothing is deleted.
+    /// Show (default) or apply the tidy: requests that can no longer be answered or no longer
+    /// matter leave Needs you (a helper that ended, a task that moved on, a request whose time ran
+    /// out, anything not the owner's to decide after a week). Nothing is deleted.
     Tidy {
         /// Only count what would move (the default)
         #[arg(long, conflicts_with = "apply")]
