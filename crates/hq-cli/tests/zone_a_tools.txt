@@ -4,6 +4,7 @@
 # sandbox_request is itself the gate: it approves under the owner's profile, asks the owner, or refuses.
 # context_note_write is reachable only with a helper's session token and is bounded by its task's notes: it creates a new note (never overwrites) or appends a dated section, so an owner prompt per write would stop an unattended helper at the last step.
 # report_blocked moves only the caller's own task, and only from in progress to blocked, which asks the owner for something.
+# report_done records the caller's own finished report and moves only its own task from in progress to ready for review; harness_session_keep sets one flag that stops HQ closing a finished helper, as harness_session_stop is the opposite flag, and closing is reversible.
 # Add a line only after deciding the tool needs no approval.
 agent_delegate
 agent_message_send
@@ -22,6 +23,7 @@ harness_session_goal
 harness_session_handoff
 harness_session_link
 harness_session_mode
+harness_session_keep
 harness_session_publish
 harness_session_request_merge
 harness_session_resume
@@ -49,6 +51,7 @@ remind_cancel
 remind_create
 remind_update
 report_blocked
+report_done
 sandbox_request
 space_create
 space_update
