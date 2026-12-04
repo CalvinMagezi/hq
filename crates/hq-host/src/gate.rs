@@ -21,7 +21,7 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// machine's agents from anywhere; unlocking has no method at all. The three `host.update_*`
 /// methods let HQ ask the host to update itself: the host pulls and checks the signed release
 /// on its own and nothing the caller sends becomes a file or a command (`crate::update`).
-const ALLOWED: [&str; 39] = [
+const ALLOWED: [&str; 40] = [
     "host.status",
     "host.update_check",
     "host.update_apply",
@@ -37,6 +37,7 @@ const ALLOWED: [&str; 39] = [
     "worktree.remove",
     "worktree.status",
     "worktree.publish",
+    "pr.checks",
     "pr.merge",
     "events.poll",
     "agent.spawn",
@@ -152,6 +153,7 @@ mod tests {
             "worktree.remove",
             "worktree.status",
             "worktree.publish",
+            "pr.checks",
             "pr.merge",
         ] {
             assert!(

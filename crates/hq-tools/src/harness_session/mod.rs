@@ -39,6 +39,7 @@ pub mod mission;
 pub mod narrow;
 mod origin;
 pub mod policy;
+pub mod pr_checks;
 mod preflight;
 pub mod publish;
 pub mod sandbox_access;
