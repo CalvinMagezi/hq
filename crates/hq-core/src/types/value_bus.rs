@@ -145,7 +145,11 @@ pub const FINANCE_NUDGE_SOURCE: &str = "finance_nudge";
 /// The notes check's weekly note and its offer to fix links. They name notes and the words
 /// linked in them, so they are shown on the owner's own devices only.
 pub const VAULT_HEALTH_SOURCE: &str = "vault_health";
+/// Source of the item a scheduled dashboard snapshot leaves: the note's name and where the files
+/// are. Shown on the owner's devices only.
+pub const SUITE_REFRESH_SOURCE: &str = "suite-dashboard-refresh";
 pub const DEVICE_ONLY_SOURCES: &[&str] = &[
+    SUITE_REFRESH_SOURCE,
     VAULT_HEALTH_SOURCE,
     FINANCE_NUDGE_SOURCE,
     DAILY_BRIEF_SOURCE,
