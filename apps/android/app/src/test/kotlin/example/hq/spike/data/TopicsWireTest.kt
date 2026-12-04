@@ -15,8 +15,8 @@ class TopicsWireTest {
             """{"view":"topics","rev":7,"older":"c-old","newer":null,"items":[
               {"kind":"message","item_id":"i1","message":$msg,"topic":{"id":"tp1","tag":"rent","name":"Rent"}},
               {"kind":"card","item_id":"i2","topic":{"id":"tp1","tag":"rent","name":"Rent"},"fold_id":"f1","count":12,"first_message_id":"m2","last_message_id":"m13",
-               "stretches":2,"line":"Landlord replied","needs_owner":true,"running":false,"folded_at":"2026-12-04T11:00:00Z","last_activity_at":"2026-12-04T10:55:00Z"},
-              {"kind":"marker","item_id":"i3","topic":{"id":"tp1","tag":"rent","name":"Rent"},"fold_id":"f0","count":4,"first_message_id":"a","last_message_id":"b","at":"2026-12-03T09:00:00Z"},
+               "stretches":2,"line":"Landlord replied","needs_owner":true,"running":false,"folded_at":"2026-12-04T11:00:00Z","last_activity_at":"2026-12-04T10:55:00Z","first_at":"2026-12-04T09:00:00Z","undo_event":31},
+              {"kind":"marker","item_id":"i3","topic":{"id":"tp1","tag":"rent","name":"Rent"},"fold_id":"f0","count":4,"first_message_id":"a","last_message_id":"b","at":"2026-12-03T09:00:00Z","first_at":"2026-12-03T08:00:00Z"},
               {"kind":"tag_header","item_id":"i4","topic":{"id":"tp2","tag":"taxes","name":"Taxes"},"at":"2026-11-01T09:00:00Z"},
               {"kind":"group","item_id":"i5","count":5,"topics":[{"id":"a","tag":"x","name":"X"},{"id":"b","tag":"y","name":"Y"}],"fold_ids":["f2","f3"],"first_at":"2026-11-01T00:00:00Z","last_at":"2026-11-02T00:00:00Z"}
             ]}""",
@@ -35,7 +35,12 @@ class TopicsWireTest {
         assertTrue(card.needsOwner)
         assertFalse(card.running)
         assertEquals("f1", card.foldId)
-        assertEquals("f0", (v.items[2] as TopicItem.Marker).foldId)
+        assertEquals("2026-12-04T09:00:00Z", card.firstAt)
+        assertEquals(31L, card.undoEvent)
+        val marker = v.items[2] as TopicItem.Marker
+        assertEquals("f0", marker.foldId)
+        assertEquals("2026-12-03T08:00:00Z", marker.firstAt)
+        assertEquals("2026-12-03T09:00:00Z", marker.at)
         assertEquals("taxes", (v.items[3] as TopicItem.TagHeader).topic.tag)
         val group = v.items[4] as TopicItem.Group
         assertEquals(5, group.count)
@@ -67,6 +72,13 @@ class TopicsWireTest {
     @Test fun aBlankCardLineReadsAsNone() {
         val v = TopicsWire.view("""{"view":"topics","items":[{"kind":"card","item_id":"i","topic":{"id":"t","tag":"a","name":"A"},"line":"  "}]}""")
         assertNull((v.items[0] as TopicItem.Card).line)
+    }
+
+    @Test fun aCardWithoutFirstAtOrUndoEventStillReads() {
+        val v = TopicsWire.view("""{"view":"topics","items":[{"kind":"card","item_id":"i","topic":{"id":"t","tag":"a","name":"A"},"undo_event":null}]}""")
+        val c = v.items[0] as TopicItem.Card
+        assertEquals("", c.firstAt)
+        assertNull(c.undoEvent)
     }
 
     @Test fun configReadsTheSwitchAndTheDefaults() {

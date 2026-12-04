@@ -88,11 +88,17 @@ sealed interface TopicItem {
     data class Card(
         override val itemId: String, val topic: TopicRef, val foldId: String, val count: Int, val firstMessageId: String, val lastMessageId: String,
         val stretches: Int, val line: String?, val needsOwner: Boolean, val running: Boolean, val foldedAt: String, val lastActivityAt: String,
+        /** Time of the stretch's first message; empty from a server that does not send it yet. */
+        val firstAt: String = "",
+        /** Present only while the undo route would still accept it: show Undo only when it is set. */
+        val undoEvent: Long? = null,
     ) : TopicItem
 
     /** An earlier folded stretch of a topic, one line at its own time. */
     data class Marker(
         override val itemId: String, val topic: TopicRef, val foldId: String, val count: Int, val firstMessageId: String, val lastMessageId: String, val at: String,
+        /** Time of the stretch's first message ([at] stays the last one's); empty from an older server. */
+        val firstAt: String = "",
     ) : TopicItem
 
     /** Above each stretch of a settled topic, so its messages read under their `#tag`. */
@@ -166,10 +172,11 @@ object TopicsWire {
                     i, t, o.optString("fold_id", ""), o.optInt("count", 0), o.optString("first_message_id", ""), o.optString("last_message_id", ""),
                     o.optInt("stretches", 0), o.optStringOrNull("line")?.takeIf { it.isNotBlank() }, o.optBoolean("needs_owner", false), o.optBoolean("running", false),
                     o.optString("folded_at", ""), o.optString("last_activity_at", ""),
+                    o.optString("first_at", ""), if (o.has("undo_event") && !o.isNull("undo_event")) o.optLong("undo_event") else null,
                 )
             } }
             "marker" -> id?.let { i -> TopicRef.from(o.optJSONObject("topic"))?.let { t ->
-                TopicItem.Marker(i, t, o.optString("fold_id", ""), o.optInt("count", 0), o.optString("first_message_id", ""), o.optString("last_message_id", ""), o.optString("at", ""))
+                TopicItem.Marker(i, t, o.optString("fold_id", ""), o.optInt("count", 0), o.optString("first_message_id", ""), o.optString("last_message_id", ""), o.optString("at", ""), o.optString("first_at", ""))
             } }
             "tag_header" -> id?.let { i -> TopicRef.from(o.optJSONObject("topic"))?.let { TopicItem.TagHeader(i, it, o.optString("at", "")) } }
             "group" -> id?.let { i ->
