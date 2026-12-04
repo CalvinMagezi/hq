@@ -15,7 +15,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::context_gateway::SourceId;
+use hq_vault::rel_path::{INSTRUCTION_FOLDERS, PRIVATE_FOLDERS, RelPath};
 
 /// Notes handed over per task.
 pub(super) const MAX_NOTES: usize = 4;
@@ -28,6 +28,20 @@ static WIKILINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[([^\]\|#]+)(?:[#|][^\]]*)?\]\]").expect("static pattern"));
 static MD_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9_][A-Za-z0-9_\-./]*\.md\b").expect("static pattern"));
+
+/// `raw` as a vault-relative path a helper may be handed, or `None`: the same rule the context
+/// gateway applies to a source (no traversal, no vault root, no private or instruction folder),
+/// repeated here because a launch sits below the gateway in the module layers.
+fn readable_path(raw: &str) -> Option<String> {
+    let path = RelPath::parse(raw).ok()?;
+    if path.is_root()
+        || path.top_in(PRIVATE_FOLDERS).is_some()
+        || path.top_in(INSTRUCTION_FOLDERS).is_some()
+    {
+        return None;
+    }
+    Some(path.normalized())
+}
 
 /// One note the task points at.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,11 +87,8 @@ fn resolve(vault: &Path, notes: &[String], name: &str) -> Option<String> {
         } else {
             format!("{name}.md")
         };
-        let id = SourceId::parse(&direct).ok()?;
-        return vault
-            .join(id.as_str())
-            .is_file()
-            .then(|| id.as_str().into());
+        let rel = readable_path(&direct)?;
+        return vault.join(&rel).is_file().then_some(rel);
     }
     let (file, stem) = stem_or_name(name);
     let mut hits = notes.iter().filter(|rel| {
@@ -89,9 +100,7 @@ fn resolve(vault: &Path, notes: &[String], name: &str) -> Option<String> {
     if hits.next().is_some() {
         return None;
     }
-    SourceId::parse(first)
-        .ok()
-        .map(|id| id.as_str().to_string())
+    readable_path(first)
 }
 
 fn read_inside(vault: &Path, rel: &str) -> Option<String> {
