@@ -108,7 +108,9 @@ pub const MAX_OBSERVED: usize = 10;
 
 const COLS: &str = "id, harness, label, host, agent_name, workspace_id, pane_id, cwd, status, resume_token, mission_id, created_at, updated_at, owner_thread, drive, pm_wake, last_driven_at, last_agent_status, last_seen_at, goal, done_criteria, nudges_sent, last_wake_nudges, no_progress_streak, progress_mark, drive_off_reason, keys_sent, origin, dismissals, last_dismiss_tail, parent_session_id, spawn_depth, purpose, model";
 
+mod resume;
 mod slots;
+pub use resume::{restore_drive_lost_to_exit, restore_lost_drives};
 pub use slots::*;
 
 type ChangeHook = Box<dyn Fn(&str) + Send + Sync>;
@@ -228,14 +230,21 @@ pub fn set_model(conn: &Connection, id: &str, model: &str) -> Result<()> {
 /// Point an existing session at a freshly launched agent (resume) and mark it
 /// running again. The new agent counts its state changes from scratch, so the
 /// alert claim is reset; otherwise its first `done` could lose to the old seq.
+///
+/// A relaunch is a new instruction to the agent (a restart for a sandbox grant, a resume with a
+/// prompt), so the one-wake-per-nudge rule is re-armed: its next finished turn answers that
+/// restart and must reach the chat, not be dropped as an unprompted one. A session that was
+/// driven when it ended comes back driven (see [`restore_drive_lost_to_exit`]).
 pub fn relaunch(conn: &Connection, id: &str, p: &Placement) -> Result<()> {
     conn.execute(
         "UPDATE harness_sessions
          SET host = ?1, agent_name = ?2, workspace_id = ?3, pane_id = ?4,
-             status = 'running', blocked_notified_seq = NULL, updated_at = datetime('now')
+             status = 'running', blocked_notified_seq = NULL, last_wake_nudges = NULL,
+             updated_at = datetime('now')
          WHERE id = ?5",
         params![p.host, p.agent_name, p.workspace_id, p.pane_id, id],
     )?;
+    restore_drive_lost_to_exit(conn, id)?;
     changed(id);
     Ok(())
 }

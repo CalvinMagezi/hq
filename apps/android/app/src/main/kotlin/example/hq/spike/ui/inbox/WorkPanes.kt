@@ -93,8 +93,8 @@ internal fun HelpersPane(sessions: SessionsUi, actions: ChatActions, doors: Work
             Text(stringResource(R.string.sessions_title).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
         }
         item(key = "note") { Text(stringResource(R.string.sessions_drive_note), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
-        if (sessions.sessions.isEmpty()) item(key = "none") { Text(stringResource(R.string.sessions_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
-        items(sessions.sessions, key = { it.id }) { s -> SessionRow(s, busy = s.id in sessions.busy, actions) }
+        if (sessions.live.isEmpty()) item(key = "none") { Text(stringResource(R.string.sessions_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
+        items(sessions.live, key = { it.id }) { s -> SessionRow(s, busy = s.id in sessions.busy, actions) }
         item(key = "doors") { DoorsRow(doors) }
     }
 }

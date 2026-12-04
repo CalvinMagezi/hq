@@ -670,8 +670,17 @@ A session launched or linked from a web chat is watched by that chat (`owner_thr
 `harness_session_watch(session_id)` makes a chat watch any session. The chat header shows
 "Watching N", with each session's task, live agent status and a Drive switch
 (`/api/threads/{id}/sessions`, `/api/harness-sessions/{id}/drive`, `.../unwatch`). On a
-phone the same panel shows under the chat header with 44px controls, and the button counts
-the sessions waiting on an answer.
+phone the same panel shows under the chat header with 44px controls. The phone's eye button counts
+and lists only the sessions that run now (an ended session is history, in the Helpers page), shows
+how many of them wait on an answer, and is hidden at zero.
+
+A driven session that is stopped and resumed (the restart a sandbox grant needs, a host restart, a
+resume by hand) comes back driven: `registry::relaunch` restores Drive when the only reason it went
+off is `SESSION_ENDED`, which `set_status` records only for a session that was driven. A switch the
+owner or a guard turned off carries no such reason and stays off, and so does a goal that no longer
+passes the gate. The supervisor sweep heals any running session left in that state
+(`registry::restore_lost_drives`). A relaunch also re-arms the one-wake-per-nudge rule, because the
+restart is an instruction to the helper and its finished turn must reach the chat.
 
 A session no chat watched starts with Drive on (`agent_host.drive_new_watches`, default true)
 when it passes the goal gate below. A session on a task takes the task as its goal and its

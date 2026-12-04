@@ -1098,3 +1098,133 @@ fn a_worker_in_another_chat_is_not_carried_along_and_workers_hold_no_slot() {
     })
     .unwrap();
 }
+
+fn placement() -> Placement<'static> {
+    Placement {
+        host: "local",
+        agent_name: "hs-d",
+        workspace_id: "w9",
+        pane_id: "w9:p1",
+    }
+}
+
+fn driven_session(c: &Connection) -> Result<()> {
+    add(c, "hs-d", "claude-code")?;
+    set_goal(
+        c,
+        "hs-d",
+        Some("Research the delivery gaps"),
+        Some("A written synthesis exists and the helper says what it did not verify"),
+        ACTOR_HQ,
+    )?;
+    set_owner(c, "hs-d", Some("th-1"))?;
+    assert!(set_drive(c, "hs-d", true)?);
+    Ok(())
+}
+
+#[test]
+fn a_driven_session_that_is_stopped_and_resumed_is_driven_again() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        driven_session(c)?;
+        set_status(c, "hs-d", STATUS_STOPPED)?;
+        let ended = get(c, "hs-d")?.unwrap();
+        assert!(!ended.drive);
+        assert_eq!(ended.drive_off_reason.as_deref(), Some(SESSION_ENDED));
+        set_last_wake_nudges(c, "hs-d", 2)?;
+
+        relaunch(c, "hs-d", &placement())?;
+
+        let back = get(c, "hs-d")?.unwrap();
+        assert_eq!(back.status, STATUS_RUNNING);
+        assert!(
+            back.drive,
+            "a restart must not leave the helper unlistened to"
+        );
+        assert_eq!(back.drive_off_reason, None);
+        assert_eq!(
+            back.last_wake_nudges, None,
+            "the restart is an instruction: its finished turn must wake HQ"
+        );
+        let events = list_events_for(c, "hs-d")?;
+        assert!(events.iter().any(|e| e == EVENT_DRIVE_ON));
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn list_events_for(c: &Connection, id: &str) -> Result<Vec<String>> {
+    let mut stmt =
+        c.prepare("SELECT kind FROM harness_session_events WHERE session_id = ?1 ORDER BY id")?;
+    Ok(stmt
+        .query_map([id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+#[test]
+fn a_session_the_owner_or_a_guard_turned_off_stays_off_when_resumed() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        driven_session(c)?;
+        assert!(set_drive(c, "hs-d", false)?);
+        set_status(c, "hs-d", STATUS_STOPPED)?;
+        relaunch(c, "hs-d", &placement())?;
+        assert!(
+            !get(c, "hs-d")?.unwrap().drive,
+            "the owner's off is respected"
+        );
+
+        assert!(set_drive(c, "hs-d", true)?);
+        stop_drive(c, "hs-d", ACTOR_GUARD, "The nudge budget is used.")?;
+        set_status(c, "hs-d", STATUS_STOPPED)?;
+        relaunch(c, "hs-d", &placement())?;
+        let row = get(c, "hs-d")?.unwrap();
+        assert!(!row.drive, "a guard's stop is not undone by a restart");
+        assert_eq!(
+            row.drive_off_reason.as_deref(),
+            Some("The nudge budget is used.")
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_resumed_session_whose_goal_fails_the_gate_stays_off_and_says_why_once() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        driven_session(c)?;
+        set_status(c, "hs-d", STATUS_STOPPED)?;
+        set_goal(c, "hs-d", Some(""), None, ACTOR_USER)?;
+        relaunch(c, "hs-d", &placement())?;
+        let row = get(c, "hs-d")?.unwrap();
+        assert!(!row.drive);
+        assert_ne!(row.drive_off_reason.as_deref(), Some(SESSION_ENDED));
+        assert!(
+            restore_lost_drives(c)?.is_empty(),
+            "the gap is the reason now, so the sweep does not retry it"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn the_sweep_heals_a_running_session_that_came_back_without_its_drive() {
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        driven_session(c)?;
+        set_status(c, "hs-d", STATUS_STOPPED)?;
+        // A route that marks the session running without going through `relaunch`.
+        c.execute(
+            "UPDATE harness_sessions SET status = 'running' WHERE id = 'hs-d'",
+            [],
+        )?;
+        assert!(!get(c, "hs-d")?.unwrap().drive);
+        assert_eq!(restore_lost_drives(c)?, vec!["hs-d".to_string()]);
+        assert!(get(c, "hs-d")?.unwrap().drive);
+        assert!(restore_lost_drives(c)?.is_empty(), "nothing left to heal");
+        Ok(())
+    })
+    .unwrap();
+}

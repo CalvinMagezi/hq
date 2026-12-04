@@ -46,7 +46,7 @@ private val SheetTop = 152.dp
 private val ScrimColor = Color.Black.copy(alpha = 0.62f)
 private val TouchTarget = 48.dp
 
-/** The chat header's button: how many agents this chat watches, and how many of them wait on an answer. */
+/** The chat header's button: how many agents of this chat run now, and how many of them wait on an answer. */
 @Composable
 fun SessionsButton(sessions: SessionsUi, onClick: () -> Unit) {
     val label = if (sessions.waiting > 0) stringResource(R.string.sessions_button_label_waiting, sessions.count, sessions.waiting)
@@ -77,11 +77,11 @@ fun SessionsSheet(sessions: SessionsUi, actions: ChatActions) {
                 }
             }
             Text(stringResource(R.string.sessions_drive_note), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            if (sessions.sessions.isEmpty()) {
+            if (sessions.live.isEmpty()) {
                 Text(stringResource(R.string.sessions_empty), style = HqType.Body, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
             } else {
                 LazyColumn(Modifier.fillMaxWidth()) {
-                    items(sessions.sessions, key = { it.id }) { s -> SessionRow(s, busy = s.id in sessions.busy, actions) }
+                    items(sessions.live, key = { it.id }) { s -> SessionRow(s, busy = s.id in sessions.busy, actions) }
                 }
             }
         }
