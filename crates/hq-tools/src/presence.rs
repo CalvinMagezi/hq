@@ -9,6 +9,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, TimeDelta, Utc};
 use hq_core::presence::{Activity, Recent, Snapshot, Turns};
+use hq_core::redact::redact_secrets;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::{self as sessions, StartedByHq};
 use hq_db::subagent_runs::{self as runs, RunRow};
@@ -24,14 +25,33 @@ const ENDED_WINDOW_SECS: i64 = 120;
 const NEW_SESSION_SECS: i64 = 120;
 const MAX_HELPERS: usize = 40;
 const MAX_TITLE_CHARS: usize = 90;
-/// Dedup key prefixes of the requests only the owner can answer.
-const APPROVAL_PREFIXES: &[&str] = &[
-    "owner-approval:",
-    "connector:",
-    "merge-approval:",
-    "folder-grant:",
-    "sandbox-grant:",
-    "publish-grant:",
+/// The last results kept for a poller, and how far back they are looked for.
+const FINISHED_KEPT: usize = 3;
+const FINISHED_WINDOW_SECS: i64 = 24 * 60 * 60;
+const MAX_ACTION_CHARS: usize = 40;
+const SHELL_TOOL: &str = "bash";
+/// Programs whose second word names an action. Any other word after a program may be data.
+const SUBCOMMAND_PROGRAMS: &[&str] = &[
+    "git",
+    "gh",
+    "cargo",
+    "npm",
+    "bun",
+    "pnpm",
+    "docker",
+    "kubectl",
+    "terraform",
+    "az",
+    "brew",
+];
+/// Dedup key prefixes of the requests only the owner can answer, and what each is called.
+const APPROVAL_PREFIXES: &[(&str, &str)] = &[
+    ("owner-approval:", "approve an action"),
+    ("connector:", "approve a connector"),
+    ("merge-approval:", "approve a merge"),
+    ("folder-grant:", "allow a folder"),
+    ("sandbox-grant:", "allow more access"),
+    ("publish-grant:", "allow publishing"),
 ];
 /// A running session the supervisor has not reached for this long says nothing about now.
 const SEEN_STALE_SECS: i64 = 300;
@@ -59,7 +79,7 @@ struct Helper {
     #[serde(skip_serializing_if = "Option::is_none")]
     label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    cwd: Option<String>,
+    cwd_name: Option<String>,
     state: State,
     started_at: Option<String>,
     ended_at: Option<String>,
@@ -108,7 +128,7 @@ fn from_run(run: RunRow, titles: bool) -> Helper {
         state: run_state(&run),
         title: titles.then(|| title_of(&run.goal)).flatten(),
         label: None,
-        cwd: None,
+        cwd_name: None,
         id: run.run_id,
         kind: "subagent",
         harness: None,
@@ -130,6 +150,11 @@ fn age_secs(text: &str, now: DateTime<Utc>) -> Option<i64> {
     stored(text).map(|at| (now - at).num_seconds())
 }
 
+fn ended_state(status: &str, kind: &str, detail: Option<&str>) -> State {
+    let failed = status == sessions::STATUS_ORPHANED || (kind == "exited" && exit_failed(detail));
+    if failed { State::Failed } else { State::Done }
+}
+
 /// The state and end time, or `None` for a session with nothing to show.
 fn session_state(entry: &StartedByHq, now: DateTime<Utc>) -> Option<(State, Option<String>)> {
     let row = &entry.row;
@@ -139,9 +164,7 @@ fn session_state(entry: &StartedByHq, now: DateTime<Utc>) -> Option<(State, Opti
         .filter(|(at, ..)| age_secs(at, now).is_some_and(|a| a <= ENDED_WINDOW_SECS));
     if row.status != sessions::STATUS_RUNNING {
         let (at, kind, detail) = ended?;
-        let failed = row.status == sessions::STATUS_ORPHANED
-            || (kind == "exited" && exit_failed(detail.as_deref()));
-        let state = if failed { State::Failed } else { State::Done };
+        let state = ended_state(&row.status, kind, detail.as_deref());
         return Some((state, Some(at.clone())));
     }
     let new = age_secs(&row.created_at, now).is_some_and(|a| a < NEW_SESSION_SECS);
@@ -167,7 +190,7 @@ fn from_session(entry: StartedByHq, titles: bool, now: DateTime<Utc>) -> Option<
     Some(Helper {
         title: titles.then(|| title_of(heading)).flatten(),
         label: titles.then(|| title_of(&row.label)).flatten(),
-        cwd: titles.then(|| folder_of(&row.cwd)).flatten(),
+        cwd_name: titles.then(|| folder_of(&row.cwd)).flatten(),
         id: row.id,
         kind: "session",
         harness: Some(row.harness),
@@ -207,13 +230,114 @@ fn done_since(db: &Database, since: &str) -> Result<i64> {
     db.with_conn(|c| t::count_completed_since(c, since))
 }
 
-/// The inbox id of the request that has waited longest for the owner.
-fn oldest_approval(db: &Database) -> Result<Option<String>> {
+/// A word that can only name a program or an action: no paths, values or punctuation.
+fn plain_word(word: &str) -> bool {
+    word.starts_with(|c: char| c.is_ascii_lowercase())
+        && word
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c == '-' || c == '_')
+}
+
+/// The program a shell command runs and, for a few programs, its action. Never its arguments.
+fn command_action(command: &str) -> Option<String> {
+    let mut words = command.split_whitespace();
+    let program = words.next()?.rsplit('/').next().filter(|w| plain_word(w))?;
+    let action = words
+        .next()
+        .filter(|w| SUBCOMMAND_PROGRAMS.contains(&program) && plain_word(w));
+    Some(match action {
+        Some(action) => format!("{program} {action}"),
+        None => program.to_string(),
+    })
+}
+
+fn action_title(db: &Database, item_id: &str, fallback: &str) -> Result<String> {
+    let line = match hq_db::owner_approvals::call_of(db, item_id)? {
+        Some((tool, args, _)) if tool == SHELL_TOOL => {
+            args["command"].as_str().and_then(command_action)
+        }
+        Some((tool, ..)) => Some(tool.replace('_', " ")),
+        None => None,
+    };
+    let line = redact_secrets(line.as_deref().unwrap_or(fallback));
+    Ok(line.chars().take(MAX_ACTION_CHARS).collect())
+}
+
+/// The request that has waited longest for the owner.
+fn oldest_approval(db: &Database, titles: bool) -> Result<Option<Value>> {
     let mut waiting = Vec::new();
-    for prefix in APPROVAL_PREFIXES {
-        waiting.extend(hq_db::value_items::oldest_waiting_with_prefix(db, prefix)?);
+    for (prefix, name) in APPROVAL_PREFIXES {
+        let oldest = hq_db::value_items::oldest_waiting_with_prefix(db, prefix)?;
+        waiting.extend(oldest.map(|(at, id)| (at, id, *name)));
     }
-    Ok(waiting.into_iter().min().map(|(_, id)| id))
+    let Some((at, id, name)) = waiting.into_iter().min() else {
+        return Ok(None);
+    };
+    let since = DateTime::parse_from_rfc3339(&at)
+        .ok()
+        .map(|t| instant(t.with_timezone(&Utc)));
+    let mut approval = json!({ "inbox_id": id, "since": since });
+    if titles {
+        approval["title"] = json!(action_title(db, &id, name)?);
+    }
+    Ok(Some(approval))
+}
+
+#[derive(Debug, Serialize)]
+struct Finished {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<String>,
+    state: State,
+    ended_at: String,
+}
+
+fn finished_run(run: &RunRow, titles: bool) -> Option<Finished> {
+    Some(Finished {
+        title: titles.then(|| title_of(&run.goal)).flatten(),
+        state: run_state(run),
+        ended_at: from_unix(run.settled_at?)?,
+    })
+}
+
+fn finished_session(entry: &StartedByHq, titles: bool) -> Option<Finished> {
+    let (at, kind, detail) = entry.ended.as_ref()?;
+    let row = &entry.row;
+    let busy = matches!(
+        row.last_agent_status.as_deref(),
+        Some("working" | "blocked")
+    );
+    if row.status == sessions::STATUS_RUNNING && busy {
+        return None;
+    }
+    let heading = row.goal.as_deref().unwrap_or(&row.label);
+    Some(Finished {
+        title: titles.then(|| title_of(heading)).flatten(),
+        state: ended_state(&row.status, kind, detail.as_deref()),
+        ended_at: instant(stored(at)?),
+    })
+}
+
+/// The latest results, newest first.
+fn finished(db: &Database, titles: bool, now: DateTime<Utc>) -> Result<Vec<Finished>> {
+    let since = now.timestamp() - FINISHED_WINDOW_SECS;
+    let (run_rows, session_rows) = db.with_conn(|c| {
+        Ok((
+            runs::list_open_or_settled_since(c, since)?,
+            sessions::list_started_by_hq(c, FINISHED_WINDOW_SECS)?,
+        ))
+    })?;
+    let mut all: Vec<Finished> = run_rows
+        .iter()
+        .filter_map(|r| finished_run(r, titles))
+        .chain(
+            session_rows
+                .iter()
+                .filter_map(|e| finished_session(e, titles)),
+        )
+        .collect();
+    all.sort_by(|a, b| b.ended_at.cmp(&a.ended_at));
+    all.truncate(FINISHED_KEPT);
+    Ok(all)
 }
 
 fn turn_value(snapshot: Option<Snapshot>, recent: Vec<Recent>, waiting: bool) -> Value {
@@ -253,13 +377,14 @@ impl PresenceTool {
         let mut listed = helpers(&self.db, titles, now)?;
         let omitted = listed.len().saturating_sub(MAX_HELPERS);
         listed.truncate(MAX_HELPERS);
-        let approval = oldest_approval(&self.db)?;
+        let approval = oldest_approval(&self.db, titles)?;
         let recent = self
             .turns
             .recent(now, TimeDelta::seconds(ENDED_WINDOW_SECS));
         let mut body = json!({
             "turn": turn_value(self.turns.snapshot(), recent, approval.is_some()),
-            "approval": approval.map(|id| json!({ "inbox_id": id })),
+            "approval": approval,
+            "finished": finished(&self.db, titles, now)?,
             "helpers": listed,
             "helpers_omitted": omitted,
             "done_today": done_since(&self.db, since)?,
@@ -278,14 +403,14 @@ impl HqTool for PresenceTool {
         "hq_presence"
     }
     fn description(&self) -> &str {
-        "Whether HQ is busy with a chat turn and what kind of thing it is doing, the helpers it has at work (sub-agent runs and sessions HQ started, ended ones for two minutes) and how many tasks were completed. Small and cheap to poll. Turns are seen only by the process that runs them (the web app or daemon), not by a separate stdio server."
+        "Whether HQ is busy with a chat turn and what kind of thing it is doing, the helpers it has at work (sub-agent runs and sessions HQ started, ended ones for two minutes) the request waiting on the owner, the last three results and how many tasks were completed. Small and cheap to poll. Turns are seen only by the process that runs them (the web app or daemon), not by a separate stdio server."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
                 "since": { "type": "string", "description": "Count tasks completed since this time, such as the caller's midnight in RFC 3339. Default: midnight UTC." },
-                "title": { "type": "boolean", "description": "Also return each helper's one-line title (at most 90 characters), and a session's label and folder name. Default false." }
+                "title": { "type": "boolean", "description": "Also return one-line titles for helpers and results (at most 90 characters), a session's label and folder name, and a short name for the waiting action. Default false." }
             }
         })
     }

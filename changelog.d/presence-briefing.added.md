@@ -1,0 +1,1 @@
+**A presence screen can brief you.** `hq_presence` now says since when the oldest request has waited and, when titles are asked for, names it in a few words (such as "git push", never its arguments). It also lists the last three results. A session's folder name moved from `cwd` to `cwd_name`.

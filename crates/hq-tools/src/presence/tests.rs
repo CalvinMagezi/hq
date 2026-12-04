@@ -210,7 +210,7 @@ fn a_session_the_supervisor_lost_sight_of_is_not_shown_as_working() {
 }
 
 #[test]
-fn the_oldest_waiting_approval_is_named_by_id_only() {
+fn the_oldest_waiting_approval_is_named_without_its_text() {
     use hq_core::types::{ValueItem, ValueKind};
     let db = db();
     let ask = |key: &str, hours_ago: i64| {
@@ -224,7 +224,9 @@ fn the_oldest_waiting_approval_is_named_by_id_only() {
     let old = ask("publish-grant:old", 2);
     ask("note:older-but-not-an-approval", 3);
     let reply = tool(&db).reply(&json!({}), Utc::now()).unwrap();
-    assert_eq!(reply["approval"], json!({ "inbox_id": old }));
+    assert_eq!(reply["approval"]["inbox_id"], old);
+    assert!(reply["approval"]["since"].is_string());
+    assert!(reply["approval"].get("title").is_none());
     assert_eq!(reply["turn"]["activity"], "waiting_approval");
     assert!(!reply.to_string().contains("secret"));
 }
@@ -236,8 +238,68 @@ fn a_session_gives_its_label_and_folder_name_only_when_titles_are_asked_for() {
     let tool = tool(&db);
     let bare = tool.reply(&json!({}), Utc::now()).unwrap();
     assert!(bare["helpers"][0].get("label").is_none());
-    assert!(bare["helpers"][0].get("cwd").is_none());
+    assert!(bare["helpers"][0].get("cwd_name").is_none());
     let full = tool.reply(&json!({"title": true}), Utc::now()).unwrap();
     assert_eq!(full["helpers"][0]["label"], "worker");
-    assert_eq!(full["helpers"][0]["cwd"], "tmp");
+    assert_eq!(full["helpers"][0]["cwd_name"], "tmp");
+}
+
+#[test]
+fn a_waiting_command_is_named_by_program_and_action_only() {
+    use hq_core::types::{ValueItem, ValueKind};
+    for (command, expected) in [
+        ("git push https://user:hunter2@example.com main", "git push"),
+        ("/usr/bin/curl -H hunter2 example.com", "curl"),
+        ("echo hunter", "echo"),
+        ("TOKEN=hunter2 git push", "approve an action"),
+    ] {
+        let db = db();
+        let item = ValueItem::new("t", ValueKind::ActionNeeded, "t", "b")
+            .with_dedup_key("owner-approval:web:t1:bash:ab");
+        hq_db::value_items::insert(&db, &item).unwrap();
+        hq_db::owner_approvals::record(&db, &item.id, "bash", &json!({ "command": command }))
+            .unwrap();
+        let reply = tool(&db)
+            .reply(&json!({"title": true}), Utc::now())
+            .unwrap();
+        assert_eq!(reply["approval"]["title"], expected, "{command}");
+        assert!(!reply.to_string().contains("hunter"));
+    }
+}
+
+#[test]
+fn the_last_three_results_stay_listed_after_their_helpers_leave() {
+    let db = db();
+    for n in 0..4 {
+        add_run(&db, &format!("r{n}"));
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE subagent_runs SET exec_status = 'completed', settled_at = ?1
+                 WHERE run_id = ?2",
+                (Utc::now().timestamp() - 600 + n, format!("r{n}")),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+    add_session(&db, "boom", sessions::ORIGIN_ASK, None, "working");
+    db.with_conn(|c| {
+        sessions::set_status(c, "boom", sessions::STATUS_EXITED)?;
+        sessions::record_event(
+            c,
+            "boom",
+            "exited",
+            "supervisor",
+            Some(r#"{"exit_code":2}"#),
+        )
+    })
+    .unwrap();
+    let reply = tool(&db).reply(&json!({}), Utc::now()).unwrap();
+    let results = reply["finished"].as_array().unwrap();
+    let states: Vec<_> = results
+        .iter()
+        .map(|r| r["state"].as_str().unwrap())
+        .collect();
+    assert_eq!(states, ["failed", "done", "done"]);
+    assert!(results[0].get("title").is_none());
 }
