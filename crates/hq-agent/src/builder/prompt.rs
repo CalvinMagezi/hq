@@ -13,7 +13,6 @@ pub(super) struct PromptInputs<'a> {
     pub(super) vault_path: &'a Path,
     pub(super) shared_db: Option<Arc<hq_db::Database>>,
     pub(super) preset: crate::tool_policy::Preset,
-    pub(super) tool_count: usize,
     pub(super) tool_notes: Option<&'a str>,
     pub(super) weak_catalog: Option<&'a str>,
     /// Capabilities the model may offer (`hq_tools::capabilities::prompt_block`). Built from the
@@ -81,7 +80,6 @@ impl SessionBuilder {
                 self.harness_instructions.as_deref(),
                 inputs.preset,
                 self.working_dir.as_deref(),
-                inputs.tool_count,
                 DerivedPromptBlocks {
                     machine_block: machine_block.as_deref(),
                     tool_notes: inputs.tool_notes,
@@ -148,6 +146,7 @@ impl SessionBuilder {
                     if self.config.context_fold.stable_prompt {
                         let (stable, volatile) = split_volatile(&blocks);
                         session.set_turn_context(volatile);
+                        session.set_catalog_in_note(true);
                         stable
                     } else {
                         blocks_to_system_prompt(&blocks)
@@ -517,7 +516,6 @@ pub(super) fn build_harness_block(
     caller_instructions: Option<&str>,
     preset: crate::tool_policy::Preset,
     working_dir: Option<&std::path::Path>,
-    tool_count: usize,
     derived: DerivedPromptBlocks<'_>,
 ) -> String {
     let DerivedPromptBlocks {
@@ -529,8 +527,9 @@ pub(super) fn build_harness_block(
     } = derived;
     let mut parts = Vec::new();
     parts.push(format!(
-        "## Environment\n\n- Platform: {}\n- Date: {}\n- Tools: {} available\n- Model routing: HQ harness with multi-provider LLM router\n",
-        std::env::consts::OS, chrono::Local::now().format("%Y-%m-%d"), tool_count,
+        "## Environment\n\n- Platform: {}\n- Date: {}\n- Model routing: HQ harness with multi-provider LLM router\n",
+        std::env::consts::OS,
+        chrono::Local::now().format("%Y-%m-%d"),
     ));
     if let Some(wd) = working_dir {
         parts.push(format!("- Working directory: {}\n", wd.display()));

@@ -1162,6 +1162,12 @@ impl HqTool for VaultImportTool {
         "vault_import"
     }
 
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Turn a PDF, Word, Excel or PowerPoint file into a searchable note. Import keep scan photo OCR",
+        )
+    }
+
     fn description(&self) -> &str {
         "Convert files that are inside the vault (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, HTML, \
          XML, CSV, text, scanned pages and photos by OCR) into Markdown notes. Give one `path`, a list of \

@@ -676,6 +676,27 @@ impl Conn {
                     .map_err(|e| body(e.code(), e.message()))?;
                 Ok(json!(report))
             }
+            // Runs one command the owner approved, with this computer's own logins. HQ's chat asks
+            // for it only after the owner approved the exact command, folder and computer.
+            "host.exec" => {
+                let p: ExecParams = parse(&params)?;
+                if let Some(lock) = self.host.lockdown_status() {
+                    return Err(body(
+                        "locked_down",
+                        format!(
+                            "this host is locked down ({}); nothing runs until it is unlocked there",
+                            lock.reason
+                        ),
+                    ));
+                }
+                let req = crate::exec::Request {
+                    argv: &p.argv,
+                    cwd: &p.cwd,
+                    timeout_secs: p.timeout_secs,
+                };
+                let report = crate::exec::run(&req).map_err(|e| body(e.code(), e.message()))?;
+                Ok(json!(report))
+            }
             "pr.merge" => {
                 let p: PrMergeParams = parse(&params)?;
                 let root = self.workspace_root()?;
@@ -1074,6 +1095,15 @@ struct WorktreePublishParams {
 struct PrChecksParams {
     repo: String,
     number: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExecParams {
+    argv: Vec<String>,
+    cwd: String,
+    #[serde(default)]
+    timeout_secs: Option<u64>,
 }
 
 #[derive(Deserialize)]

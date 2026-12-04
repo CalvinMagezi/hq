@@ -30,3 +30,10 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   prompt or the tool list (the cached prefix). Keep it that way; a hint that depended on what the
   person had used would break `docs/security/ADOPTION_DATA.md`. Shown and followed hints are
   counted in `hq_db::tool_routing`.
+- **The front of a chat request stays put.** A provider's cache reads tool schemas, then the
+  system message, then the history, so the first byte that differs from the last request costs the
+  whole history behind it. Keep what depends on who is behind the turn (typed, helper-driven,
+  ask) or on what changed since the last turn out of the system message: the tool count was removed
+  for that, and with `context_fold.stable_prompt` the memories, concept matches and the deferred-tool
+  list ride in the turn note (without it they still sit at the end of the system message). `crates/hq-agent/src/builder/cache_prefix_tests.rs` builds two turns and
+  compares the fronts; add a case there when a new line enters the system message.

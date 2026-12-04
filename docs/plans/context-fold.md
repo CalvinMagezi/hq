@@ -295,6 +295,27 @@ changes between turns, which in the old layout rewrites the system prompt and th
 after it. That needs a real vault's ledger: compare `hq usage` cache share on the phone a week
 before and after this ships.
 
+### What the phone's ledger showed (2026-12-04)
+
+The phone's chat origin read 70% over its first days (a rolling day: 526 calls, 70.4%) against
+86% on the retired install, on average input near 52,000 tokens. Two things moved at once (the
+model, and the install), but all four models in the window sat between 62% and 70%, which points
+at the front of the request. Building consecutive requests in a test
+(`crates/hq-agent/src/builder/cache_prefix_tests.rs`) showed what changes it:
+
+| Between two requests of one chat | First byte that differs |
+|---|---|
+| A typed turn, then one HQ started (a helper's report) | The Environment block, 731 bytes into the system message: it said how many tools were available, and a turn that lacks the self-management tools has fewer. Then the deferred-tool list |
+| A new memory (every typed turn can add one on a young vault; the ages tick by the minute) | About three quarters through the system message |
+| A deferred tool loaded by `tool_search` | The tool list, then the deferred-tool list shrinks |
+
+The tool count is gone now. With `stable_prompt: true` the memories, the concept matches and the
+deferred-tool list all ride in the note, and the tool schemas and the system message are byte for
+byte the same for a typed turn, a helper-driven turn and a turn after a new memory. A tool loaded
+by `tool_search` still changes the tool list for the rest of that turn: loading is a cost of
+deferring tools. The chat can switch the setting (`config_edit`, key `context_fold.stable_prompt`).
+Compare `budget_status` cache share for the chat origin before and after.
+
 Smoke test on the same install: a 36-message thread folded 18 messages into one block on the
 next reply (`chat history folded` in the log, summary by the `bulk` route); asked for the exact
 wording of a folded message, the model called `history_restore` and quoted it; editing that

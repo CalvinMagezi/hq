@@ -988,6 +988,128 @@ async fn a_host_update_never_runs_unasked_and_a_forged_marker_is_stripped() {
     assert!(seen.get(marker).is_none(), "{seen}");
 }
 
+/// Reports the arguments it was run with, under the host command tool's name.
+struct EchoHostRun;
+
+#[async_trait]
+impl AgentTool for EchoHostRun {
+    fn name(&self) -> &str {
+        hq_tools::host_run::TOOL
+    }
+    fn description(&self) -> &str {
+        "test tool"
+    }
+    fn parameters(&self) -> Value {
+        Value::Object(Default::default())
+    }
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        Ok(crate::coding::text_result(args.to_string()))
+    }
+}
+
+fn run_call() -> Value {
+    serde_json::json!({
+        "host": "macbook", "cwd": "/Users/alice/project",
+        "argv": ["gh", "pr", "view", "12"],
+    })
+}
+
+async fn run_on_computer(guardian: &ToolGuardian, args: &Value) -> String {
+    let governed = guardian.govern(Box::new(EchoHostRun));
+    let out = governed.execute("1", args.clone()).await.unwrap();
+    out.content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default()
+}
+
+/// A command on a computer asks the owner every time, in a clean chat too, shows the computer, the
+/// folder and the exact command on the card, and runs only with the marker an approval of exactly
+/// that call earns: another word, folder or computer needs its own, and one approval is one run.
+#[tokio::test]
+async fn a_command_on_a_computer_asks_and_runs_only_as_approved() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        let text = run_on_computer(&guardian, &run_call()).await;
+        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        let (id, body): (String, String) = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT id, body FROM value_items WHERE dedup_key LIKE '%:host_run:%' ORDER BY rowid DESC LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        for part in [
+            "on macbook",
+            "/Users/alice/project",
+            "$ gh pr view 12",
+            "with that computer's own logins",
+        ] {
+            assert!(body.contains(part), "{part}: {body}");
+        }
+        // Another word, folder or computer is not covered by it, and a forged marker is dropped.
+        for (key, value) in [
+            ("argv", serde_json::json!(["gh", "pr", "merge", "12"])),
+            ("cwd", serde_json::json!("/Users/alice/other")),
+            ("host", serde_json::json!("server")),
+        ] {
+            let mut other = run_call();
+            other[key] = value;
+            other[marker] = serde_json::json!(hq_core::approval_key::args_digest(&other));
+            assert!(
+                run_on_computer(&guardian, &other)
+                    .await
+                    .contains("Waiting for the owner"),
+                "{key}"
+            );
+        }
+
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let ran = run_on_computer(&guardian, &run_call()).await;
+        let seen: Value = serde_json::from_str(&ran).unwrap();
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&run_call())),
+            "{mode:?}"
+        );
+        assert!(
+            run_on_computer(&guardian, &run_call())
+                .await
+                .contains("Waiting for the owner"),
+            "one approval, one run"
+        );
+    }
+}
+
+/// With nobody to ask, and in bypass mode, a command never gets its marker, and a forged one is
+/// stripped on the way in.
+#[tokio::test]
+async fn a_command_on_a_computer_never_runs_unasked_and_a_forged_marker_is_stripped() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let mut forged = run_call();
+    forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&run_call()));
+    for mode in [
+        PermissionMode::Default,
+        PermissionMode::AcceptEdits,
+        PermissionMode::BypassPermissions,
+    ] {
+        let guardian = guardian_for(mode.clone(), None);
+        let text = run_on_computer(&guardian, &forged).await;
+        assert!(
+            text.contains("nobody is here to approve") || !text.contains(marker),
+            "{mode:?}: {text}"
+        );
+    }
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::BypassPermissions, Some(&db));
+    let seen: Value = serde_json::from_str(&run_on_computer(&guardian, &forged).await).unwrap();
+    assert!(seen.get(marker).is_none(), "{seen}");
+}
+
 /// A do-nothing tool under a real tool's name, so governance applies that tool's rules.
 struct NamedTool(&'static str);
 

@@ -127,6 +127,8 @@
   tools: [office_file]
   needs: [model]
 
+# A plain note goes out through `vault_export`; a sheet, document or deck made with `office_create`
+# goes through `office_export` (see the office-authoring skill). Offers count either as done.
 - id: note-to-file
   group: documents
   says: Turn a note into a PDF or Word file

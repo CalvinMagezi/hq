@@ -1,0 +1,131 @@
+//! What a chat turn sends in front of the conversation, and whether two turns of the same chat
+//! send the same bytes there. A provider's prompt cache reads a request's leading bytes (tools,
+//! then the system prompt, then the history), so the first byte that differs from the last
+//! request costs the whole history behind it.
+
+use super::*;
+
+/// The leading part of a request as a provider caches it: tool schemas, then the system message.
+async fn front_of(session: &crate::session::AgentSession) -> String {
+    let request = session.next_request().await;
+    let tools = serde_json::to_string(&request.tools).unwrap();
+    let system: String = request
+        .messages
+        .iter()
+        .filter(|m| m.role == hq_core::types::MessageRole::System)
+        .map(|m| m.content.as_str())
+        .collect();
+    format!("{tools}\n{system}")
+}
+
+fn shared_prefix(a: &str, b: &str) -> usize {
+    a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count()
+}
+
+fn phone_config(dir: &std::path::Path) -> HqConfig {
+    let mut config = HqConfig {
+        openrouter_api_key: Some("test-key-no-network".to_string()),
+        vault_path: dir.to_path_buf(),
+        ..Default::default()
+    };
+    config.relay.model = Some("relay".to_string());
+    config.profile = hq_core::config::Profile::Mobile;
+    config
+}
+
+async fn build(
+    config: &HqConfig,
+    tweak: impl FnOnce(SessionBuilder) -> SessionBuilder,
+) -> crate::session::AgentSession {
+    let builder = SessionBuilder::from_config(config)
+        .working_dir(config.vault_path.clone())
+        .session_config(SessionConfig {
+            model: "relay".to_string(),
+            ..SessionConfig::default()
+        })
+        .session_profile(SessionProfile::Standard)
+        .harness_instructions(crate::session_presets::chat_harness_instructions(
+            &config.vault_path,
+        ));
+    tweak(builder)
+        .build()
+        .await
+        .expect("builds without a network")
+}
+
+fn remember(db: &hq_db::Database, summary: &str, importance: f64) {
+    hq_memory::store_memory(
+        db,
+        &hq_memory::StoreMemoryParams {
+            source: "chat-turn",
+            harness: "web",
+            raw_text: "",
+            summary,
+            entities: &[],
+            topics: &[],
+            importance,
+            user_id: None,
+        },
+    )
+    .unwrap();
+}
+
+fn vault() -> (tempfile::TempDir, hq_db::Database) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("_system")).unwrap();
+    std::fs::create_dir_all(dir.path().join("_data")).unwrap();
+    let db = hq_db::Database::open(&dir.path().join("_data/vault.db")).unwrap();
+    (dir, db)
+}
+
+/// With `context_fold.stable_prompt` on, what changes between turns of one chat is not in front
+/// of the history: a new memory, a helper-driven turn in place of a typed one, and the list of
+/// deferred tools all leave the tool schemas and the system message byte for byte as they were.
+#[tokio::test]
+async fn a_stable_front_survives_a_new_memory_and_a_helper_driven_turn() {
+    let (dir, db) = vault();
+    for (i, text) in ["likes rooibos", "lives in Kampala", "works on HQ"]
+        .iter()
+        .enumerate()
+    {
+        remember(&db, text, 0.9 - i as f64 * 0.05);
+    }
+    let mut config = phone_config(dir.path());
+    config.context_fold.stable_prompt = true;
+
+    let typed = front_of(&build(&config, |b| b).await).await;
+    remember(&db, "just said: call Amina tomorrow", 0.95);
+    let typed_after_a_memory = front_of(&build(&config, |b| b).await).await;
+    let helper_driven = front_of(&build(&config, |b| b.unattended(true)).await).await;
+
+    assert_eq!(typed, typed_after_a_memory, "a new memory moved the front");
+    assert_eq!(typed, helper_driven, "a helper-driven turn moved the front");
+    assert!(
+        !typed.contains("## Deferred Tools") && !typed.contains("just said"),
+        "the front still carries what changes"
+    );
+}
+
+/// The old layout keeps the memories and the tool list in the system message, so they can still
+/// change it; but the count of tools, which differs between a typed and a helper-driven turn,
+/// is gone from the start of it, so the two turns share everything up to the tool list.
+#[tokio::test]
+async fn the_default_layout_no_longer_changes_at_the_top_for_a_helper_driven_turn() {
+    let (dir, db) = vault();
+    remember(&db, "likes rooibos", 0.9);
+    let config = phone_config(dir.path());
+
+    let typed = front_of(&build(&config, |b| b).await).await;
+    let helper_driven = front_of(&build(&config, |b| b.unattended(true)).await).await;
+
+    let list = typed
+        .find("## Deferred Tools")
+        .expect("a phone defers tools");
+    assert!(
+        shared_prefix(&typed, &helper_driven) >= list,
+        "the two turns differ before the deferred tool list, at byte {} of {}",
+        shared_prefix(&typed, &helper_driven),
+        typed.len()
+    );
+    assert!(!typed.contains(" available\n"), "the tool count is back");
+}
