@@ -146,6 +146,9 @@ fn cards(folds: &BTreeMap<String, FoldInfo>) -> BTreeMap<String, String> {
     best.into_iter().map(|(t, f)| (t, f.id.clone())).collect()
 }
 
+/// A scanned message with its place, its topic id and the fold hiding it.
+type Row = (StoredMessage, Pos, Option<String>, Option<String>);
+
 struct Scan<'a> {
     conn: &'a Connection,
     thread_id: &'a str,
@@ -183,7 +186,7 @@ impl Scan<'_> {
         inclusive: bool,
         backwards: bool,
         size: i64,
-    ) -> Result<Vec<(StoredMessage, Pos, Option<String>, Option<String>)>> {
+    ) -> Result<Vec<Row>> {
         let cmp = match (backwards, inclusive) {
             (true, true) => "<=",
             (true, false) => "<",

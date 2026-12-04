@@ -46,6 +46,7 @@ impl Actor {
 pub enum ActionError {
     UnknownTopic,
     UnknownMessage,
+    UnknownEvent,
     BadName,
     BadMessages,
     BadTarget,
@@ -62,6 +63,7 @@ impl ActionError {
         match self {
             Self::UnknownTopic => "unknown_topic",
             Self::UnknownMessage => "unknown_message",
+            Self::UnknownEvent => "unknown_event",
             Self::BadName => "bad_name",
             Self::BadMessages => "bad_messages",
             Self::BadTarget => "bad_target",
@@ -205,13 +207,16 @@ fn main_chat(conn: &Connection) -> Result<String> {
     Ok(crate::chat::main_thread(conn)?.thread_id)
 }
 
+/// A checked message: its id and the topic it is in now.
+type Checked = (String, Option<String>);
+
 /// The messages, checked: in the main chat, on the record, no repeats. Returns them with their
 /// current topic (if any) and the time of the newest.
 fn check_messages(
     conn: &Connection,
     thread_id: &str,
     ids: &[String],
-) -> Result<(Vec<(String, Option<String>)>, String)> {
+) -> Result<(Vec<Checked>, String)> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     let mut newest = String::new();
@@ -417,7 +422,7 @@ pub fn rename(conn: &Connection, topic: &str, name: &str, ctx: Ctx<'_>) -> Resul
         let event = record(conn, &t.thread_id, "rename", ctx, &topic_ids, &detail)?;
         Ok(Outcome {
             event_id: Some(event),
-            topics: live_topics(conn, &[t.id.clone()])?,
+            topics: live_topics(conn, std::slice::from_ref(&t.id))?,
             fold_id: None,
             replay: false,
         })
@@ -463,7 +468,7 @@ pub fn merge(conn: &Connection, from: &str, into: &str, ctx: Ctx<'_>) -> Result<
         let event = record(conn, &from.thread_id, "merge", ctx, &topic_ids, &detail)?;
         Ok(Outcome {
             event_id: Some(event),
-            topics: live_topics(conn, &[into.id.clone()])?,
+            topics: live_topics(conn, std::slice::from_ref(&into.id))?,
             fold_id: None,
             replay: false,
         })
@@ -580,7 +585,7 @@ pub fn keep_open(conn: &Connection, topic: &str, keep: bool, ctx: Ctx<'_>) -> Re
         let event = record(conn, &t.thread_id, "keep_open", ctx, &scope.topics, &detail)?;
         Ok(Outcome {
             event_id: Some(event),
-            topics: live_topics(conn, &[t.id.clone()])?,
+            topics: live_topics(conn, std::slice::from_ref(&t.id))?,
             fold_id: None,
             replay: false,
         })
@@ -658,7 +663,7 @@ pub fn bring_back(conn: &Connection, topic: &str, ctx: Ctx<'_>) -> Result<Outcom
         )?;
         Ok(Outcome {
             event_id: Some(event),
-            topics: live_topics(conn, &[t.id.clone()])?,
+            topics: live_topics(conn, std::slice::from_ref(&t.id))?,
             fold_id: None,
             replay: false,
         })
@@ -678,7 +683,7 @@ pub fn undo(conn: &Connection, event_id: i64, ctx: Ctx<'_>) -> Result<Outcome> {
         )
         .optional()?;
     let Some((thread_id, topic_ids, detail, undone)) = found else {
-        return Err(ActionError::UnknownTopic);
+        return Err(ActionError::UnknownEvent);
     };
     if undone.is_some() {
         return Err(ActionError::AlreadyUndone);

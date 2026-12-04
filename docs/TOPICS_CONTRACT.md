@@ -220,11 +220,19 @@ type Target = { topic: { id: string } } | { new: { name: string } } | "loose";
 ```
 
 Messages must all be in the main chat, and not off the record (an off-the-record message is never
-grouped): otherwise 422 `bad_messages`.
+grouped): otherwise 422 `bad_messages`. A fold applies to the messages a topic already has as well:
+ones that belong to another topic are folded with that topic, one fold per topic, and `fold_id`
+is the target topic's.
 
-Errors: 404 `unknown_topic` or `unknown_message`; 409 `topics_off`; 409 `changed` for an undo when
-a later action touched the same topics (nothing was changed); 409 `already_undone`; 422 `bad_name`
-(empty, or over 80 characters); 422 `bad_messages`; 422 `same_topic`.
+A merged topic's tag, and any tag a topic had before a rename, keep resolving wherever a route
+takes a topic id or tag. Removing or merging a topic never deletes a message. Removing the topic of
+an initiative means that initiative does not get a topic again by itself.
+
+Errors: 404 `unknown_topic`, `unknown_message` or `unknown_event`; 409 `topics_off`; 409 `changed`
+for an undo when a later action touched the same topics (nothing was changed); 409 `already_undone`;
+409 `not_settled` (bring back on a topic that is not settled); 422 `bad_name` (empty, or over 80
+characters); 422 `bad_messages` (a message is not in the main chat, is off the record, or is not in
+the topic it is moved from); 422 `bad_target` (`loose` for a fold); 422 `same_topic`.
 
 A new topic made from `{ new: { name } }` gets a tag derived from the name (lowercase words joined
 with `-`, suffixed `-2`, `-3` when taken). Names the owner types are the only names; HQ-made names

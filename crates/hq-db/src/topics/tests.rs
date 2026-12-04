@@ -453,8 +453,14 @@ fn work_on_an_initiative_opens_its_topic_and_a_rule_never_overwrites_the_owner()
     assert_eq!(row.initiative_id.as_deref(), Some("in-1"));
 
     // The owner moves one of them elsewhere; a later backfill does not undo that.
-    let other =
-        actions::move_messages(&conn, &topic.id, &[a.clone()], &new("Elsewhere"), owner()).unwrap();
+    let other = actions::move_messages(
+        &conn,
+        &topic.id,
+        std::slice::from_ref(&a),
+        &new("Elsewhere"),
+        owner(),
+    )
+    .unwrap();
     initiative::backfill(&conn).unwrap();
     assert_eq!(
         store::topic_of_message(&conn, &a).unwrap().unwrap().id,
