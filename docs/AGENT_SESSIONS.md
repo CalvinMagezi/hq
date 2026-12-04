@@ -1159,6 +1159,51 @@ agent_host:
     allow_domains: ["login.microsoftonline.com", "management.azure.com"]
 ```
 
+## Starting a helper unsandboxed (`sandbox: "off"` and `"none"`)
+
+When a helper keeps stopping at sandbox walls (a cloud CLI login, git on a worktree and the files your
+git config includes, a tool cache), a chat can ask you to start it with its sandbox lifted instead of
+approving the walls one by one. `harness_session_spawn` takes `sandbox` and `sandbox_reason`:
+
+| `sandbox` | What the helper gets | Still walled |
+|---|---|---|
+| (left out) or `on` | The normal sandbox for the chat and the config | |
+| `off` | The open profile with the saved logins visible (`~/.azure`, `~/.aws`, `~/.kube`, `~/.config/gh`, `~/.ssh`, `.npmrc`, `.netrc`, `.git-credentials`): your whole filesystem, any network host, `az`, `gh` and git as in your terminal. Wins over a narrowed (strict) session | HQ's own tokens, `~/.hq`, the vault database, the config file, other agents' logins and other processes' environments |
+| `none` | No sandbox at all (the host's `mode: none`) | Nothing: HQ's tokens, `~/.hq` and the vault database are readable too |
+
+**Every start is asked.** The call is in the always-ask class: your chat shows an approval card in every
+permission mode but bypass, even in a clean chat, on the web and on your phone. The card shows the agent,
+computer, folder, task, command policy and the chat's stated reason, what the helper can reach and what
+stays walled, how long it lasts, and for `none` a louder text naming the vault database and HQ's tokens.
+A chat that read outside text asks too, and the card says so first; its helper is still only told the
+task's stored text. The approval is bound to the exact arguments, covers one start, is spent by it and
+lasts 24 hours unspent (`docs/security/OWNER_APPROVAL.md`).
+
+**Never without you.** Drive and follow-up turns, `/watch`, a helper's own `harness_session_spawn` or
+`agent_delegate`, a team, a claude.ai connector, the handoff key and a Telegram or Discord guest cannot
+start one, and bypass mode cannot either: the tool starts nothing without a marker that only the
+governance layer sets after it spent an approval of exactly that call (`_hq_native_sandbox_off`, dropped
+from anything a model or an MCP caller sends). No standing rule, profile or starter covers it.
+
+**One session, then it ends.** The approval is recorded on the session (`unsandboxed_approved` event,
+with the approval digest, the chat, harness, computer, folder, task, reason and expiry) and read again at
+every start of that session, so a resume or a sandbox-access restart keeps it. It lasts
+`agent_host.unsandboxed.hours` (4) for `off` and `full_hours` (1) for `none`, at most 24, and after that or
+when the owner turns the switch off, the next start of the session is sandboxed again (`unsandboxed_ended`
+event). A helper it starts is never covered; it gets its normal sandbox, and `strict` still passes down.
+`agent_host.unsandboxed.enabled: false` refuses both levels before any card is shown, and
+`full_enabled: false` refuses `none`.
+
+**What it does not change.** A command policy is required (`policy: none` is refused with it, `builder` is
+the default) and a harness must be named (not `auto`, and no fallback to another agent). The helper starts
+in a git worktree of its own on an `hq/` branch unless the caller names one, and the start fails rather
+than edit a folder in place when it is not a repository. A worktree is a copy, not a wall: the helper can
+still write anywhere you can. A prod deploy, a delete, spending and printing a secret stay with the command
+policy and your own ask. A change a helper makes to a login it can see (`az account set`) is a change to
+yours.
+
+**Seeing it and taking it back.** While an approval is in force the sessions list, the detail and a chat's helper panel carry `unsandboxed: {level, since, expires_at}` and show a red badge with the time left (`UNSANDBOXED`, or `NO WALLS AT ALL` for the second level). The helper's inspector has a button, `POST /api/harness-sessions/{id}/revoke-unsandboxed` and `hq sessions revoke-unsandboxed <id|all>` do the same: because a sandbox cannot be applied to a running process, taking it back stops the session, which stays resumable and resumes sandboxed. The session supervisor does it for approvals that ran out or whose switch (`enabled`, `full_enabled`) was turned off, records `unsandboxed_ended` with the reason and leaves an inbox note. A stop that fails keeps the approval, so the next sweep tries again. The phone badge is Android work and is not built yet.
+
 ## Publishing a helper's work (`harness_session_publish`)
 
 A sandboxed helper that committed work in its own worktree used to stop at "policy denies

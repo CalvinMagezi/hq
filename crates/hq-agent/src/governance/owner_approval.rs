@@ -416,8 +416,14 @@ impl OwnerApproval {
                  be approved. Split it into smaller calls."
             ));
         }
-        let note = hq_tools::approval_note::for_call(tool, &held)
+        // A chat that read outside text says so first on a card that widens a helper's reach.
+        let taint = (because.tainted
+            && tool == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
+            && hq_tools::harness_session::unsandboxed::requested(&held))
+        .then(|| hq_tools::harness_session::unsandboxed::TAINT_NOTE.to_string());
+        let note = taint
             .into_iter()
+            .chain(hq_tools::approval_note::for_call(tool, &held))
             .chain(stored.map(hq_tools::approval_note::stored_note))
             .map(|n| format!("{n}\n\n"))
             .collect::<String>();

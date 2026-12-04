@@ -49,6 +49,12 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
         return hq_tools::helper_setup::describe(args)
             .map(|_| "would install coding helpers and open their sign-in on a computer".into());
     }
+    // Starting a helper with its sandbox off is never silent, in a clean chat too.
+    if tool == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
+        && hq_tools::harness_session::unsandboxed::requested(args)
+    {
+        return Some("would start a coding agent with its sandbox off".into());
+    }
     hq_tools::device_actions::always_ask_reason(tool, args)
 }
 

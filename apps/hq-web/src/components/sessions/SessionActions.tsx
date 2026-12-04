@@ -2,7 +2,7 @@ import { Dialog } from '../ui/Dialog'
 import { t } from '~/strings'
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Archive, ArchiveRestore, Check, Eye, Loader2, Pencil, Play, Square, X } from 'lucide-react'
+import { Archive, ArchiveRestore, Check, Eye, Loader2, Pencil, Play, ShieldOff, Square, X } from 'lucide-react'
 import { useThreadStore } from '~/store/threadStore'
 import { refreshThreads } from '~/lib/threadApi'
 import { globalSessionsApi, type HarnessSession } from '~/lib/sessionsApi'
@@ -129,6 +129,23 @@ export function StopButton({ session: s, action }: ActionProps) {
         />
       )}
     </>
+  )
+}
+
+/** Takes back the owner's approval for a helper started with its sandbox off. It stops the helper: a sandbox cannot be applied to a running process. No confirmation, since it only makes things safer. */
+export function RevokeUnsandboxedButton({ session: s, action }: ActionProps) {
+  const helper = s.label || s.id
+  return (
+    <button
+      type="button"
+      disabled={action.busy}
+      title={t('helpers_revoke_unsandboxed_hint')}
+      onClick={() => void action.run(() => globalSessionsApi.revokeUnsandboxed(s.id), t('helpers_revoke_unsandboxed_failed', { helper }))}
+      className="a-btn quiet danger"
+    >
+      <ShieldOff className="a-ic" aria-hidden="true" />
+      {t('helpers_revoke_unsandboxed', { helper })}
+    </button>
   )
 }
 

@@ -5464,3 +5464,73 @@ mod team_watch {
         assert_eq!((w.owner_thread, w.drive), (None, false));
     }
 }
+
+/// A resume keeps what the session was approved for until it runs out or is ended, a new session
+/// and a helper started by an approved one start with nothing, and an ended approval stays ended.
+#[test]
+fn a_resume_keeps_an_unsandboxed_approval_until_it_ends_and_a_child_never_has_it() {
+    use super::unsandboxed::{self, Grant, Where};
+    use crate::agent_host::Lift;
+    let db = Arc::new(Database::open_memory().unwrap());
+    for id in ["hs-a", "hs-child", "hs-late"] {
+        db.with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id,
+                    harness: "claude-code",
+                    label: "w",
+                    cwd: "/t",
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "local",
+                        agent_name: id,
+                        workspace_id: "w",
+                        pane_id: "p",
+                    },
+                    purpose: None,
+                },
+            )
+        })
+        .unwrap();
+    }
+    let at = Where {
+        harness: "claude-code",
+        host: "local",
+        cwd: "/t",
+        task: None,
+    };
+    let grant = |level, lifetime_secs| Grant {
+        level,
+        approval: "d".into(),
+        reason: "r".into(),
+        asked_by: None,
+        lifetime_secs,
+    };
+    unsandboxed::record_approved(&db, "hs-a", &grant(Lift::Full, 3600), &at).unwrap();
+    assert_eq!(
+        super::launch::still_unsandboxed(&db, "hs-a"),
+        Some(Lift::Full)
+    );
+    assert_eq!(
+        super::launch::still_unsandboxed(&db, "hs-child"),
+        None,
+        "not inherited"
+    );
+    // Ended by the owner: the next resume is sandboxed, and stays so.
+    assert!(unsandboxed::end(&db, "hs-a", "revoked").unwrap());
+    assert_eq!(super::launch::still_unsandboxed(&db, "hs-a"), None);
+    // One that ran out is ended by the resume that notices.
+    unsandboxed::record_approved(&db, "hs-late", &grant(Lift::Wide, -5), &at).unwrap();
+    assert_eq!(super::launch::still_unsandboxed(&db, "hs-late"), None);
+    let kinds: Vec<String> = db
+        .with_conn(|c| registry::list_events(c, "hs-late", 10))
+        .unwrap()
+        .into_iter()
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        [unsandboxed::EVENT_APPROVED, unsandboxed::EVENT_ENDED]
+    );
+}

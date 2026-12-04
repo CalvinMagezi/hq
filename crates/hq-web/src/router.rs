@@ -630,6 +630,10 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             post(workbench_api::stop_handler),
         )
         .route(
+            "/api/harness-sessions/{id}/revoke-unsandboxed",
+            post(workbench_api::revoke_unsandboxed_handler),
+        )
+        .route(
             "/api/harness-sessions/{id}/resume",
             post(workbench_api::resume_handler),
         )

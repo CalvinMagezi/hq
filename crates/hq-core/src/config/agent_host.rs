@@ -98,6 +98,10 @@ pub struct AgentHostConfig {
     #[serde(default = "default_stall_minutes")]
     pub stall_minutes: u64,
 
+    /// Starting a helper with its sandbox off, after you approve that exact start in your chat.
+    #[serde(default)]
+    pub unsandboxed: super::UnsandboxedConfig,
+
     /// Minutes a helper that a chat drives may wait at a prompt before you are told. HQ gets
     /// that long to answer the prompt itself, and asks you in your inbox when the answer is
     /// yours to give. 0 tells you about every prompt at once. At most 120.
@@ -909,6 +913,7 @@ impl Default for AgentHostConfig {
             driver_checkin_minutes: default_driver_checkin_minutes(),
             driver_grace_minutes: default_driver_grace_minutes(),
             stall_minutes: default_stall_minutes(),
+            unsandboxed: Default::default(),
             drive_new_watches: default_drive_new_watches(),
             drive_team_workers: default_drive_team_workers(),
             drive_after_untrusted_reads: default_drive_after_untrusted_reads(),

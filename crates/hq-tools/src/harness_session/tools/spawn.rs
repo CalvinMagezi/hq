@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use super::registry;
 use crate::harness_session::WatchingChat;
+use crate::harness_session::unsandboxed;
 use crate::registry::HqTool;
 use crate::util::{arg_str, arg_str_list};
 
@@ -229,6 +230,8 @@ impl HqTool for HarnessSessionSpawnTool {
                 "goal": { "type": "string", "description": "What the session should accomplish. A session on a task takes the task as its goal and its acceptance criteria (or a standard definition of done) when you give none, and a session with no task takes your first message, so HQ drives it either way. Give both for a tighter bar." },
                 "done_criteria": { "type": "string", "description": "Observable conditions that show the goal is met, e.g. a named test passing." },
                 "drive": { "type": "boolean", "description": "Web chat only. Omit to follow the default (a session no chat watched starts with Drive on, when its goal and definition of done pass the drive gate); false starts the watch with Drive off, or stops driving a session this chat already drives." },
+                "sandbox": { "type": "string", "enum": ["on", "off", "none"], "description": "Leave it out for the normal sandbox. \"off\" asks the owner to start this helper without its sandbox (it can then use the owner's saved logins such as az, gh and ssh, and any network host; HQ's own files stay walled). \"none\" is a second, wider level with no sandbox at all, which also lets the helper read HQ's own tokens, ~/.hq and the vault database; use it only when the owner asked for it or \"off\" failed because the work needs those, and say so in sandbox_reason. Use either only when the work is blocked by the sandbox and a sandbox_request would not do, never on your own initiative for a task that can run sandboxed. It always waits for the owner's approval of exactly this call, which only the owner's own chat can get: Drive, a watch, a helper, a team or a connector cannot, and a helper this one starts is sandboxed as usual. It needs harness (not auto), sandbox_reason and a command policy, runs in a git worktree of its own unless you name one, and ends after a few hours." },
+                "sandbox_reason": { "type": "string", "description": "With sandbox off: one plain line (at most 300 characters) saying what the helper needs that its sandbox blocks. The owner reads it on the approval card as your words." },
                 "from_session": { "type": "string", "description": "Set this to your own HQ session id (the HQ_SESSION_ID environment variable) when you run inside a session HQ launched. The new session then joins your team as your worker: it gets a sub-task under your task, runs in your folder and host, reports back to you when it finishes, stops when you stop, and counts against the team's limits. cwd, host and task_id are then ignored." }
             },
             "required": []
@@ -237,7 +240,57 @@ impl HqTool for HarnessSessionSpawnTool {
     fn category(&self) -> &str {
         "harness"
     }
+    async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
+        // Before any card: a start that could never run is not put to the owner.
+        let cfg = crate::harness_session::agent_host_config();
+        match unsandboxed::refusal(args, &cfg, self.family_guest.is_some()) {
+            Some(message) => hq_core::types::ValidationResult::Err {
+                message,
+                error_code: 0,
+                behavior: hq_core::types::ValidationBehavior::Block,
+            },
+            None => hq_core::types::ValidationResult::ok(),
+        }
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
+        if !unsandboxed::requested(&args) {
+            return self.start(args).await;
+        }
+        // The same refusals again, for a caller that did not pass through `validate`, and the
+        // approval itself: nothing starts unsandboxed on a model's say-so.
+        let cfg = hq_core::config::HqConfig::load()?;
+        if let Some(why) = unsandboxed::refusal(&args, &cfg.agent_host, self.family_guest.is_some())
+        {
+            anyhow::bail!(why);
+        }
+        if !unsandboxed::authorised(&args) {
+            anyhow::bail!(
+                "Starting a helper without its sandbox needs the owner's approval of exactly this call, which only the owner's own chat in its normal permission mode can get. Nothing started. Start it with its sandbox, or ask the owner."
+            );
+        }
+        let args_word = arg_str(&args, unsandboxed::ARG).trim().to_ascii_lowercase();
+        let level = unsandboxed::level(&args).unwrap_or(crate::agent_host::Lift::Wide);
+        let grant = unsandboxed::Grant {
+            approval: hq_core::approval_key::args_digest(&args),
+            reason: arg_str(&args, unsandboxed::REASON_ARG).trim().to_string(),
+            asked_by: self.chat.as_ref().map(|c| c.thread.clone()),
+            lifetime_secs: match level {
+                crate::agent_host::Lift::Wide => cfg.agent_host.unsandboxed.lifetime_secs(),
+                crate::agent_host::Lift::Full => cfg.agent_host.unsandboxed.full_lifetime_secs(),
+            },
+            level,
+        };
+        let lifetime = grant.lifetime_secs;
+        let mut report = unsandboxed::scoped(grant, self.start(args)).await?;
+        report["sandbox"] = json!(args_word);
+        report["unsandboxed_for_secs"] = json!(lifetime);
+        Ok(report)
+    }
+}
+
+impl HarnessSessionSpawnTool {
+    /// Everything a start does once it is allowed to run.
+    async fn start(&self, args: Value) -> Result<Value> {
         if let Some(from) = crate::harness_session::delegating_session(&args) {
             // Only an agent inside a session delegates; a chat or a guest starting
             // sessions keeps its own checks and caps below.
@@ -301,7 +354,16 @@ impl HqTool for HarnessSessionSpawnTool {
             observe = crate::harness_session::team::writers(&self.db, root);
         }
         crate::harness_session::subscribe::check_spawn_observe(&self.db, &args, &observe)?;
-        let worktree = crate::harness_session::checkout::parse_worktree(&args)?;
+        let off = unsandboxed::requested(&args);
+        // An unsandboxed helper works in a copy of the repository unless the caller named one.
+        // If the folder is not a repository the start fails rather than editing it in place.
+        let worktree = match crate::harness_session::checkout::parse_worktree(&args)? {
+            None if off => Some(crate::agent_host::WorktreeBase::Branch {
+                name: unsandboxed::default_branch(),
+                from: None,
+            }),
+            other => other,
+        };
         let owns = crate::harness_session::checkout::parse_owns(&args)?;
         let policy = crate::harness_session::policy::parse(&args);
         let model = arg_str(&args, "model");
@@ -416,7 +478,9 @@ impl HqTool for HarnessSessionSpawnTool {
         let mut fell_back = plan
             .skipped_reason()
             .map(|why| json!({ "from": harness, "to": first_lane, "reason": why }));
-        if let Err(first) = &report
+        // The owner approved this agent; another lane's start would not be what they saw.
+        if !off
+            && let Err(first) = &report
             && crate::harness_session::fallback::lane_unavailable(&first.to_string())
         {
             let why = match plan.skipped_reason() {
@@ -634,6 +698,109 @@ mod tests {
             .to_string();
         assert!(!err.contains("is not one of them"), "{err}");
         assert!(err.contains("home or root directory"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod unsandboxed_tests {
+    use super::*;
+    use hq_core::types::ValidationResult;
+
+    fn tool() -> HarnessSessionSpawnTool {
+        HarnessSessionSpawnTool {
+            db: Arc::new(Database::open_memory().unwrap()),
+            chat: None,
+            family_guest: None,
+        }
+    }
+
+    fn off() -> Value {
+        // The root folder is refused after every unsandboxed gate and before any host is asked,
+        // so a call that passes them never launches anything on the machine running the test.
+        json!({
+            "harness": "claude-code", "cwd": "/", "sandbox": "off",
+            "sandbox_reason": "az needs my saved login",
+        })
+    }
+
+    fn approved(mut args: Value) -> Value {
+        args[unsandboxed::MARKER_ARG] = json!(hq_core::approval_key::args_digest(&args));
+        args
+    }
+
+    async fn error_of(args: Value) -> String {
+        tool().execute(args).await.unwrap_err().to_string()
+    }
+
+    #[tokio::test]
+    async fn nothing_starts_without_the_approval_marker_for_exactly_these_arguments() {
+        let err = error_of(off()).await;
+        assert!(err.contains("needs the owner's approval"), "{err}");
+        let mut forged = off();
+        forged[unsandboxed::MARKER_ARG] = json!("0".repeat(64));
+        assert!(
+            error_of(forged)
+                .await
+                .contains("needs the owner's approval")
+        );
+        // An approval of another call does not carry over to a changed one.
+        let mut moved = approved(off());
+        moved["cwd"] = json!("/work/other");
+        assert!(error_of(moved).await.contains("needs the owner's approval"));
+        // With its own approval it passes every gate and stops later, at the folder check.
+        let err = error_of(approved(off())).await;
+        assert!(err.contains("home or root directory"), "{err}");
+        // A none level is a separate call: the off approval does not cover it.
+        let mut none = approved(off());
+        none["sandbox"] = json!("none");
+        assert!(error_of(none).await.contains("needs the owner's approval"));
+    }
+
+    #[tokio::test]
+    async fn a_marker_never_lets_a_helper_a_team_a_connector_or_a_guest_ask_for_it() {
+        for key in [
+            "from_session",
+            "_hq_caller_session",
+            "_hq_connector",
+            "_hq_handoff_scope",
+            "team",
+        ] {
+            let mut a = off();
+            a[key] = json!("x");
+            let err = error_of(approved(a)).await;
+            assert!(err.contains("normal sandbox"), "{key}: {err}");
+        }
+        let mut guest = tool();
+        guest.family_guest = Some(crate::family_guest::FamilyGuestContext {
+            name: "Bob".into(),
+            origin_channel_id: 1,
+            owner_name: "Owner".into(),
+            allowed_harnesses: vec![],
+        });
+        let err = guest
+            .execute(approved(off()))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("Only the owner"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn validation_refuses_before_any_card_what_could_never_run() {
+        let ok = |a: Value| async move { tool().validate(&a).await == ValidationResult::ok() };
+        assert!(ok(json!({"harness": "claude-code"})).await);
+        assert!(ok(json!({"harness": "claude-code", "sandbox": "on"})).await);
+        assert!(ok(off()).await);
+        let mut a = off();
+        a.as_object_mut().unwrap().remove("sandbox_reason");
+        assert!(!ok(a).await);
+        let mut a = off();
+        a["harness"] = json!("auto");
+        assert!(!ok(a).await);
+        let mut a = off();
+        a["policy"] = json!("none");
+        assert!(!ok(a).await);
+        assert!(!ok(json!({"harness": "codex", "sandbox": "maybe"})).await);
     }
 }
 

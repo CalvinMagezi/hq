@@ -207,6 +207,7 @@ fn a_remote_native_host_works_through_the_gate() {
         acp_argv: None,
         acp_model: None,
         strict: false,
+        unsandboxed: None,
         grants: Default::default(),
     };
     assert!(b.launch(&req).unwrap().ready);

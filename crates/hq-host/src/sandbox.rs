@@ -1712,6 +1712,95 @@ mod tests {
         }
     }
 
+    /// What an owner-approved `sandbox: "off"` start sends (`agent_host::sandbox::unsandboxed_plan`):
+    /// the open profile with the credential stores visible. It must carry the work that the
+    /// strict profile blocked (`az`, git on a worktree and its include files, tool caches) and
+    /// still wall off HQ itself.
+    #[test]
+    fn the_owner_approved_off_level_runs_az_git_and_caches_and_still_walls_off_hq() {
+        let f = fixture();
+        let claude = f.claude();
+        let spec: SandboxSpec = serde_json::from_value(serde_json::json!({
+            "mode": "process", "profile": "open", "hide_credentials": false
+        }))
+        .unwrap();
+        for bwrap in [true, false] {
+            let s = policy(&spec, &f.target(&claude, bwrap), None, None).unwrap();
+            let hidden = hidden_dirs(&s);
+            let guarded = |p: &Path| {
+                hidden.contains(&p)
+                    || s.masked_files.iter().any(|m| m == p)
+                    || s.readonly_files.iter().any(|m| m == p)
+                    || s.readonly_subpaths.iter().any(|m| p.starts_with(m))
+            };
+            // Everything is readable and writable except the listed guards, with the machine's own
+            // network, so a login's hosts and a provider registry need no allowlist.
+            assert!(s.open_filesystem && s.read_restrictions.is_empty());
+            assert_eq!(s.network, Network::Full);
+            // az: its config folder (az.sess, the token cache, azureProfile.json, config) is
+            // neither hidden nor read-only, so it starts and refreshes its token as in a terminal.
+            for file in [
+                ".azure",
+                ".azure/az.sess",
+                ".azure/msal_token_cache.json",
+                ".azure/azureProfile.json",
+                ".azure/config",
+            ] {
+                assert!(!guarded(&f.home.join(file)), "{file} must be usable");
+            }
+            // Other cloud and registry logins, and the plain-text token files, are visible.
+            for dir in [".ssh", ".aws", ".kube", ".config/gh", ".docker", ".gnupg"] {
+                assert!(!guarded(&f.home.join(dir)), "{dir} visible");
+            }
+            for file in [".npmrc", ".netrc", ".git-credentials"] {
+                assert!(!guarded(&f.home.join(file)), "{file} visible");
+            }
+            // git: the owner's config and the files it includes are readable, and a worktree's
+            // main repository (outside the working directory) is writable, as are its objects,
+            // refs and worktree records.
+            for file in [".gitconfig", ".gitconfig-work", ".config/git/ignore"] {
+                assert!(
+                    !hidden.contains(&f.home.join(file).as_path())
+                        && !s.masked_files.contains(&f.home.join(file)),
+                    "{file} readable"
+                );
+            }
+            let main_repo = f.root.join("main-checkout");
+            for sub in [
+                ".git",
+                ".git/objects",
+                ".git/refs/heads",
+                ".git/worktrees/hs-1",
+                ".git/index",
+            ] {
+                assert!(!guarded(&main_repo.join(sub)), "{sub} writable");
+            }
+            // Tool caches and state.
+            for dir in [
+                ".cache",
+                ".npm",
+                ".cargo",
+                ".terraform.d",
+                ".terraform.d/plugin-cache",
+                ".local/share",
+                ".config/az",
+                ".kube/cache",
+            ] {
+                assert!(!guarded(&f.home.join(dir)), "{dir} writable");
+            }
+            // HQ itself stays walled, as does every other agent's login.
+            for dir in [".hq", ".claude-work", ".codex", ".gemini"] {
+                assert!(hidden.contains(&f.home.join(dir).as_path()), "{dir} hidden");
+            }
+            assert!(hidden.contains(&f.vault.join("_data").as_path()));
+            assert!(hidden.contains(&f.run_dir.as_path()));
+            for file in ["config.yaml", "mcp.env"] {
+                assert!(s.masked_files.contains(&f.config_dir.join(file)), "{file}");
+            }
+            assert!(s.hide_other_processes);
+        }
+    }
+
     #[test]
     fn the_vault_database_and_the_config_are_walled_off_under_both_profiles() {
         let f = fixture();

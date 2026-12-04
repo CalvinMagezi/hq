@@ -47,6 +47,9 @@ pub struct NativeBackend {
     sandbox: Option<Value>,
     /// The strict plan and the folders that get it instead of `sandbox` (`strict_paths`).
     strict: Option<(Vec<String>, Value)>,
+    /// The plans of a start the owner approved with the sandbox lifted: wide, then full. They win
+    /// over `strict`.
+    lift: Option<(Value, Value)>,
     /// Sent with every `agent.spawn`: the host stops an agent idle this long.
     idle_ttl_secs: Option<u64>,
 }
@@ -159,6 +162,7 @@ impl NativeBackend {
             command_timeout: DEFAULT_COMMAND_TIMEOUT,
             sandbox: None,
             strict: None,
+            lift: None,
             idle_ttl_secs: None,
         }
     }
@@ -180,16 +184,23 @@ impl NativeBackend {
         self
     }
 
-    /// The sandbox request for a launch in `cwd`.
-    fn sandbox_for(
-        &self,
-        cwd: &str,
-        force_strict: bool,
-        grants: &hq_core::grants::SandboxDelta,
-        kind: &str,
-    ) -> Option<Value> {
-        let plan = match &self.strict {
-            Some((paths, plan)) if force_strict || super::sandbox::is_strict_path(paths, cwd) => {
+    /// The plans an owner-approved start gets in place of every other, by how far it lifts.
+    pub fn with_lift_plans(mut self, wide: Value, full: Value) -> Self {
+        self.lift = Some((wide, full));
+        self
+    }
+
+    /// The sandbox request for a launch in `cwd`. An approved unsandboxed start takes the
+    /// unsandboxed plan whatever the default or `strict_paths` say.
+    fn sandbox_for(&self, req: &LaunchRequest) -> Option<Value> {
+        let (cwd, kind) = (req.cwd.as_str(), req.kind.as_str());
+        let (force_strict, grants) = (req.strict, &req.grants);
+        let plan = match (&self.lift, req.unsandboxed, &self.strict) {
+            (Some((wide, _)), Some(super::Lift::Wide), _) => Some(wide.clone()),
+            (Some((_, full)), Some(super::Lift::Full), _) => Some(full.clone()),
+            (_, _, Some((paths, plan)))
+                if force_strict || super::sandbox::is_strict_path(paths, cwd) =>
+            {
                 Some(plan.clone())
             }
             _ => self.sandbox.clone(),
@@ -327,12 +338,7 @@ impl NativeBackend {
     /// Starts an agent over ACP. The host completes the handshake and opens the session before
     /// it answers, so a started agent is ready: there is no screen to wait for.
     fn launch_acp(&self, req: &LaunchRequest, argv: &[String]) -> Result<Launched, AgentHostError> {
-        let params = acp_spawn_params(
-            req,
-            argv,
-            &self.sandbox_for(&req.cwd, req.strict, &req.grants, &req.kind),
-            self.idle_ttl_secs,
-        );
+        let params = acp_spawn_params(req, argv, &self.sandbox_for(req), self.idle_ttl_secs);
         let within = req.start_timeout + self.command_timeout;
         self.call_within("agent.spawn", params, within)
             .map_err(|e| older_host_hint(e, self.name().to_string()))?;
@@ -691,7 +697,7 @@ impl HostBackend for NativeBackend {
         let params = json!({
             "name": req.name, "argv": argv_for(req), "cwd": req.cwd,
             "agent": req.kind, "resume_argv": resume, "env": env,
-            "sandbox": self.sandbox_for(&req.cwd, req.strict, &req.grants, &req.kind),
+            "sandbox": self.sandbox_for(req),
             "idle_ttl_secs": self.idle_ttl_secs,
         });
         let spawned = self.call("agent.spawn", params)?;
@@ -1104,7 +1110,41 @@ mod tests {
             acp_argv: None,
             acp_model: None,
             strict: false,
+            unsandboxed: None,
             grants: Default::default(),
+        }
+    }
+
+    #[test]
+    fn an_approved_lift_picks_its_plan_over_strict_and_default_and_nothing_else_does() {
+        use serde_json::json;
+        let backend = NativeBackend::new(std::env::temp_dir())
+            .with_sandbox(json!({ "profile": "open" }))
+            .with_strict_paths(vec!["/work/*".into()], json!({ "profile": "strict" }))
+            .with_lift_plans(
+                json!({ "profile": "open", "hide_credentials": false }),
+                json!({ "mode": "none" }),
+            );
+        let at = |cwd: &str, strict: bool, lift: Option<crate::agent_host::Lift>| {
+            let mut r = req("claude", None);
+            r.cwd = cwd.into();
+            r.strict = strict;
+            r.unsandboxed = lift;
+            backend.sandbox_for(&r).unwrap()
+        };
+        use crate::agent_host::Lift;
+        assert_eq!(at("/tmp/a", false, None)["profile"], "open");
+        assert_eq!(at("/work/a", false, None)["profile"], "strict");
+        assert_eq!(at("/tmp/a", true, None)["profile"], "strict");
+        // The approval beats a narrowed session and a strict folder, and only for this level.
+        for strict in [false, true] {
+            let wide = at("/work/a", strict, Some(Lift::Wide));
+            assert_eq!(wide["hide_credentials"], false);
+            assert_eq!(wide["profile"], "open");
+            assert_eq!(
+                at("/work/a", strict, Some(Lift::Full)),
+                json!({ "mode": "none" })
+            );
         }
     }
 

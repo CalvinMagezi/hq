@@ -290,6 +290,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     .await;
     // After the sweep, so a slow host here never delays an alert.
     apply_sandbox_answers(db).await;
+    end_unsandboxed(db, config).await;
     swept
 }
 
@@ -303,6 +304,54 @@ async fn apply_sandbox_answers(db: &Database) {
     if let Err(e) = applied.map_err(anyhow::Error::from).and_then(|r| r) {
         tracing::warn!(error = %e, "session-supervisor: sandbox access answers not applied");
     }
+}
+
+/// Ends the approvals that ran out or were switched off in the config. A session still running is
+/// stopped (a sandbox cannot be applied to a live process); it stays resumable and comes back
+/// sandboxed, and the owner is told. A failure is logged and never costs the sweep.
+async fn end_unsandboxed(db: &Database, config: &HqConfig) {
+    let db = Arc::new(db.clone());
+    let cfg = config.agent_host.clone();
+    let swept = tokio::task::spawn_blocking(move || {
+        let now = chrono::Utc::now().timestamp();
+        let ended = hq_tools::harness_session::unsandboxed::sweep(&db, &cfg, now);
+        for e in ended.iter().filter(|e| e.stopped) {
+            tell_unsandboxed_ended(&db, e);
+        }
+        ended.len()
+    })
+    .await;
+    match swept {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(count = n, "session-supervisor: unsandboxed approvals ended"),
+        Err(e) => tracing::warn!(error = %e, "session-supervisor: unsandboxed sweep failed"),
+    }
+}
+
+fn tell_unsandboxed_ended(db: &Database, e: &hq_tools::harness_session::unsandboxed::Ended) {
+    let why = match e.why.as_str() {
+        "disabled" => "the setting that allows it was switched off",
+        _ => "its time ran out",
+    };
+    let row = db
+        .with_conn(|c| registry::get(c, &e.session))
+        .ok()
+        .flatten();
+    let label = row
+        .as_ref()
+        .map_or_else(|| e.session.clone(), alerts::session_label);
+    let item = ValueItem::new(
+        "session-supervisor",
+        ValueKind::Fyi,
+        format!("Helper '{label}' was stopped: its sandbox-off approval ended"),
+        format!(
+            "Session {} was running with its sandbox off, and {why}, so HQ stopped it. It stays resumable and resumes with its sandbox on. Start it unsandboxed again only if you need to, which asks you again.",
+            e.session
+        ),
+    )
+    .with_dedup_key(format!("unsandboxed-ended:{}:{}", e.session, e.why))
+    .with_link(alerts::session_page(&e.session));
+    let _ = hq_db::value_items::emit(db, &item);
 }
 
 /// How one sweep treats its hosts.

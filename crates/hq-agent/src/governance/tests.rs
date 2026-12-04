@@ -713,6 +713,151 @@ async fn a_calendar_change_always_asks_the_owner_and_never_runs_unasked() {
     }
 }
 
+/// Reports the arguments it was run with, under the spawn tool's name.
+struct EchoSpawn;
+
+#[async_trait]
+impl AgentTool for EchoSpawn {
+    fn name(&self) -> &str {
+        "harness_session_spawn"
+    }
+    fn description(&self) -> &str {
+        "test tool"
+    }
+    fn parameters(&self) -> Value {
+        Value::Object(Default::default())
+    }
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        Ok(crate::coding::text_result(args.to_string()))
+    }
+}
+
+fn off_call() -> Value {
+    serde_json::json!({
+        "harness": "claude-code", "cwd": "/work/app", "task_id": "FR-1",
+        "sandbox": "off", "sandbox_reason": "az needs my saved login",
+    })
+}
+
+async fn run_spawn(guardian: &ToolGuardian, args: &Value) -> String {
+    let governed = guardian.govern(Box::new(EchoSpawn));
+    let out = governed.execute("1", args.clone()).await.unwrap();
+    out.content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default()
+}
+
+fn guardian_for(mode: PermissionMode, db: Option<&Arc<hq_db::Database>>) -> ToolGuardian {
+    let mut guardian =
+        ToolGuardian::new(vec![std::env::temp_dir()], SecurityProfile::Guarded, mode);
+    if let Some(db) = db {
+        guardian.set_owner_approval(Some(OwnerApproval::new(db.clone(), "web:t1")));
+    }
+    guardian
+}
+
+fn spawn_request(db: &hq_db::Database) -> String {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT id FROM value_items WHERE dedup_key LIKE '%:harness_session_spawn:%' ORDER BY rowid DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )?)
+    })
+    .unwrap()
+}
+
+/// A start with the sandbox off asks the owner every time, in a clean chat too and in every mode
+/// but bypass, shows what it does, and runs only with the marker an approval of exactly it earns.
+#[tokio::test]
+async fn an_unsandboxed_start_asks_in_a_clean_chat_and_runs_only_on_its_own_approval() {
+    let marker = hq_tools::harness_session::unsandboxed::MARKER_ARG;
+    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        // The same start with its normal sandbox is not asked about, and carries no marker.
+        let plain = serde_json::json!({"harness": "claude-code", "cwd": "/work/app"});
+        let ran = run_spawn(&guardian, &plain).await;
+        assert!(
+            !ran.contains("Waiting") && !ran.contains(marker),
+            "{mode:?}: {ran}"
+        );
+
+        let text = run_spawn(&guardian, &off_call()).await;
+        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        let id = spawn_request(&db);
+        let body: String = db
+            .with_conn(|c| {
+                Ok(
+                    c.query_row("SELECT body FROM value_items WHERE id = ?1", [&id], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
+            .unwrap();
+        for part in [
+            "sandbox OFF",
+            "/work/app",
+            "FR-1",
+            "az needs my saved login",
+            "stay walled off",
+        ] {
+            assert!(body.contains(part), "{part}: {body}");
+        }
+        // A different call is not covered by it, and a forged marker is dropped, not honoured.
+        let mut other = off_call();
+        other["cwd"] = serde_json::json!("/work/other");
+        other[marker] = serde_json::json!(hq_core::approval_key::args_digest(&other));
+        assert!(
+            run_spawn(&guardian, &other)
+                .await
+                .contains("Waiting for the owner")
+        );
+
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let ran = run_spawn(&guardian, &off_call()).await;
+        let seen: Value = serde_json::from_str(&ran).unwrap();
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&off_call())),
+            "{mode:?}"
+        );
+        // One approval, one start.
+        assert!(
+            run_spawn(&guardian, &off_call())
+                .await
+                .contains("Waiting for the owner")
+        );
+    }
+}
+
+/// With nobody to ask (Drive, a watch, a follow-up turn) and in bypass mode, an unsandboxed start
+/// never gets its marker: the tool refuses it, and a forged marker is stripped on the way in.
+#[tokio::test]
+async fn an_unsandboxed_start_never_runs_unasked_and_a_forged_marker_is_stripped() {
+    let marker = hq_tools::harness_session::unsandboxed::MARKER_ARG;
+    let mut forged = off_call();
+    forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&off_call()));
+    for mode in [
+        PermissionMode::Default,
+        PermissionMode::AcceptEdits,
+        PermissionMode::BypassPermissions,
+    ] {
+        let guardian = guardian_for(mode.clone(), None);
+        let text = run_spawn(&guardian, &forged).await;
+        assert!(
+            text.contains("nobody is here to approve"),
+            "{mode:?}: {text}"
+        );
+    }
+    // Bypass mode with a chat that could ask does not ask, so nothing earns the marker either.
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::BypassPermissions, Some(&db));
+    let seen: Value = serde_json::from_str(&run_spawn(&guardian, &forged).await).unwrap();
+    assert!(seen.get(marker).is_none(), "{seen}");
+}
+
 /// A do-nothing tool under a real tool's name, so governance applies that tool's rules.
 struct NamedTool(&'static str);
 

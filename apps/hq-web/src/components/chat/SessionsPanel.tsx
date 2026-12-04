@@ -11,7 +11,7 @@ import { t, tn } from '~/strings'
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
 import { Dialog } from '../ui/Dialog'
 import { globalSessionsApi, type WatchedSession } from '~/lib/sessionsApi'
-import { HelperPill } from '../sessions/SessionRow'
+import { HelperPill, UnsandboxedBadge } from '../sessions/SessionRow'
 import { chatFoldersKey, fetchChatFolders, revokeChatFolder } from '~/lib/chatFolders'
 
 // What the registry records as the answerer when HQ itself says yes toward the goal.
@@ -241,6 +241,7 @@ function StatusLine({ session: s }: { session: WatchedSession }) {
   return (
     <>
       <HelperPill session={s} />
+      <UnsandboxedBadge session={s} />
       <span className="a-body-sm a-muted">{facts.filter(Boolean).join(' · ')}</span>
     </>
   )
