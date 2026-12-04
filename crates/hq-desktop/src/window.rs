@@ -192,6 +192,10 @@ mod tests {
             ("hq://chat", "/chat"),
             ("hq://inbox", "/inbox"),
             ("hq://inbox/appr_1-X", "/inbox/appr_1-X"),
+            (
+                "hq://inbox/1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+                "/inbox/1b4e28ba-2fa1-41d2-883f-0016d3cca427",
+            ),
         ] {
             assert_eq!(link_path(link).as_deref(), Some(path), "{link}");
         }
