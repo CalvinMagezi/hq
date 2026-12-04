@@ -72,6 +72,8 @@ data class StoredMessage(
     val source: String? = null,
     val clientId: String? = null,
     val offer: Offer? = null,
+    /** The answers this card offers as buttons (`meta.quick_replies`), chosen on HQ; a tap sends that text as the reply to this card. */
+    val quickReplies: List<String> = emptyList(),
     /** Files this reply made, which the server checked against the vault (`meta.files`). */
     val files: List<ReplyFile> = emptyList(),
     /** The owner's marks, set by the server from the app and never by the model: the message this one answers, when it was starred, and off the record. */
@@ -97,6 +99,7 @@ data class StoredMessage(
                 source = meta?.optString("source", "")?.ifBlank { null },
                 clientId = meta?.optString("client_id", "")?.ifBlank { null },
                 offer = Offer.from(meta?.optJSONObject("offer")),
+                quickReplies = quickRepliesFrom(meta?.optJSONArray("quick_replies")),
                 files = ReplyFile.listFrom(meta?.optJSONArray("files")),
                 replyTo = o.optStringOrNull("reply_to"),
                 starredAt = o.optStringOrNull("starred_at"),
@@ -104,6 +107,12 @@ data class StoredMessage(
             )
         }
     }
+}
+
+/** The short, non-empty strings of `meta.quick_replies`, at most three; anything else is dropped, so a bad row shows no buttons. */
+fun quickRepliesFrom(a: JSONArray?): List<String> {
+    if (a == null) return emptyList()
+    return (0 until a.length()).mapNotNull { i -> (a.opt(i) as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 80 } }.take(3)
 }
 
 /** A note's text as saved, front matter included. [truncated] when hq cut a very long note. */

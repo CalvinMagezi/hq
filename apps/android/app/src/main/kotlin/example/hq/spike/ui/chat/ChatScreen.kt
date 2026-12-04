@@ -95,7 +95,6 @@ fun ChatScreen(
                 if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.weight(1f)) else Box(Modifier.weight(1f))
                 if (state.sessions.count > 0) SessionsButton(state.sessions, actions.onOpenSessions)
             }
-            DrivingStrip(state.sessions, actions.onOpenSessions)
             away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (state.messages.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
@@ -267,7 +266,8 @@ private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, 
                 refused = m.refused,
             )
         } else {
-            ReplyBubble(m, blocks, onUsed = if (saved) actions.onUsed else null)
+            val quick = remember(state.messages, m) { if (saved) QuickReplies.stateOf(state.messages, m) else null }
+            ReplyBubble(m, blocks, onUsed = if (saved) actions.onUsed else null, quick = quick, onQuickReply = actions.onQuickReply, onQuickOther = actions.onQuickOther)
         }
     }
 }

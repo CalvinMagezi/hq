@@ -208,6 +208,7 @@ impl SessionBuilder {
             )
         {
             soul_with_user.push_str(WEB_CHART_GUIDANCE);
+            soul_with_user.push_str(QUICK_REPLY_GUIDANCE);
         }
 
         // Opt-in: tell the model when a budget is nearly used up.
@@ -448,6 +449,14 @@ const WEB_CHART_GUIDANCE: &str = "\n\nThe web app draws charts. To chart data, p
 in the reply, whose body is one JSON object: {\"type\": \"line\"|\"bar\"|\"pie\"|\"donut\", \"title\": string, \
 \"labels\": [string], \"series\": [{\"name\": string, \"values\": [number]}]} with one value per label. \
 Use it instead of ASCII bars or Mermaid, and still state the key numbers in the text.";
+
+/// The apps turn one last line of a reply into tap buttons, so the owner does not type an answer.
+const QUICK_REPLY_GUIDANCE: &str = "\n\nWhen your reply ends by asking the owner to choose or confirm something, end it with one \
+last line `Quick replies: <answer> | <answer>` (two or three short, concrete answers, each under 60 characters, \
+written as the owner would say them, such as `Yes, restart it | No, leave it as it is`). The apps show them as buttons \
+and send the tapped text as the owner's reply. Leave the line out when the question is open-ended, and always for \
+anything that approves access, uses a credential, spends money, deletes or overwrites something, or goes to production: \
+those go through an approval, never a button.";
 
 pub(super) const MACHINE_PROFILE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(6 * 3600);

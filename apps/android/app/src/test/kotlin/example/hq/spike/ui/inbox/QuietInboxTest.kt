@@ -99,6 +99,16 @@ class QuietInboxTest {
         assertFalse(lists.done.single { it.id == "d" }.expired)
     }
 
+    @Test fun aRequestHqClearedShowsHqsReasonAndATidiedOneShowsNone() {
+        val lists = inboxLists(emptyList(), listOf(
+            item("h", 30, state = "expired", expired = "hq_cleared:hq_judged: the PR it asked about merged"),
+            item("t", 20, state = "expired", expired = "auto_tidy:stale"),
+        ))
+        assertEquals("the PR it asked about merged", lists.done.single { it.id == "h" }.note)
+        assertEquals(null, lists.done.single { it.id == "t" }.note)
+        assertEquals(null, InboxWords.clearedNote(null))
+    }
+
     @Test fun twoUpdatesForOneEventFoldIntoOneRow() {
         val a = InboxWords.card(item("u1", 3, title = "Helper finished", body = "Done.", kind = "fyi"))
         val b = InboxWords.card(item("u2", 3, title = "Helper finished", body = "Done.", kind = "fyi"))

@@ -5,8 +5,9 @@ use hq_db::Database;
 use hq_tool_api::registry::{HqTool, ToolRegistry};
 use hq_tools::{
     a2a, agent_comm, agents, ask, background_turns, brand, budget_status, convert, github,
-    harness_session, notify, prose_lint, self_update, session_search, shortcuts, skill_manage_tool,
-    skills, slash_commands, subagent_runs, system_info, task_lifecycle_settings, tasks,
+    harness_session, inbox_clear, notify, prose_lint, self_update, session_search, shortcuts,
+    skill_manage_tool, skills, slash_commands, subagent_runs, system_info, task_lifecycle_settings,
+    tasks,
 };
 use hq_tools_coding::coding;
 use hq_tools_web::{imagegen, remote_mcp, web};
@@ -129,6 +130,7 @@ pub fn create_default_registry(
     tools.extend(system_info::create_system_info_tools(vault_path.clone()));
     tools.extend(budget_status::create_budget_status_tools(db.clone()));
     tools.extend(notify::create_notify_tools(db.clone(), config));
+    tools.extend(inbox_clear::create_inbox_clear_tools(db.clone(), config));
     // MCP callers hold an owner's key and have no chat, so a reminder from here has no thread.
     tools.extend(hq_tools::reminders::tools::create_remind_tools(
         db.clone(),

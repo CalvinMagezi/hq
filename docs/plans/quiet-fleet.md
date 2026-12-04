@@ -45,7 +45,31 @@ only they can decide were lost among them.
    process, and the daily task starts 30 minutes after the daemon. A day's digest expires after 2
    days. A restored item is never tidied again.
 6. **Restore.** `hq_db::inbox_tidy::restore_expired(db, since)` and `hq inbox restore --since 1d`
-   bring items back (30 days at most).
+   bring items back (30 days at most). One item comes back with Restore in Activity
+   (`POST /api/notifications/{id}/restore`, `restore_expired_item`).
+7. **Everything else that asks for an answer** is judged by `hq_db::inbox_clear::judge`, the one
+   rule the tidy and HQ's `inbox_clear` tool share:
+   * `request_expired`: its own `expires_at` passed (an approval nothing can accept any more). The
+     queue only expired `pending` and `routed` rows, so a card the phone had shown (`delivered`)
+     kept counting forever;
+   * `session_ended`, now for every key about a session (`session-stalled-`,
+     `session-error-screen-`, `session-reported-blocked-` were not recognised before, so an owner-only
+     report from a helper that had since ended was never retired);
+   * `task_settled`: `task-review-<id>` or `task-exception-<id>` whose task is finished (a review: no
+     longer waiting for review), shelved, archived or gone;
+   * `stale_notice`: a look-only notice (`NOTICE_KEYS`) older than 3 days;
+   * `stale`: any request that is not the owner's to decide, older than 7 days.
+   Never cleared by age: owner-only items, proposals, exact-call approvals (`owner_approvals`),
+   sources that ask for a sign-in, the connector, access, helper setup, a publish or merge,
+   spending (`budget`) or a skill change, a helper's exit that left its task blocked, and an item
+   the owner restored.
+8. **HQ clears at the owner's chat.** The `inbox_clear` tool (`hq-tools/src/inbox_clear.rs`):
+   `review` lists what waits with a verdict, `clear` takes ids and a one-line note, `sweep` is the
+   same rules over everything (a dry run unless `dry_run=false`), `restore` undoes. A clear stores
+   `expired_reason = hq_cleared:<rule>: <note>`, which Activity shows under "No longer waiting". HQ
+   may clear a young request that is not the owner's (`hq_judged`); a protected one is refused. The
+   tool is closed to helpers and to background turns. The first daily tidy after an update is the
+   one-off sweep of the backlog.
 
 ## Surfaces
 

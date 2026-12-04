@@ -275,6 +275,11 @@ object InboxWords {
         }
     }
 
+    private val CLEARED_BY_HQ = Regex("^hq_cleared:[a-z_]+: (.+)$", RegexOption.DOT_MATCHES_ALL)
+
+    /** HQ's own words for why it cleared a request (`hq_cleared:<rule>: <note>`); null when the tidy or the owner moved it. */
+    fun clearedNote(reason: String?): String? = reason?.let { CLEARED_BY_HQ.matchEntire(it)?.groupValues?.get(1)?.trim() }
+
     /** 14:02, in the phone's own time zone, for the end of an update row. */
     fun clock(createdAt: String, zone: ZoneId = ZoneId.systemDefault()): String =
         parse(createdAt)?.atZone(zone)?.toLocalTime()?.format(DateTimeFormatter.ofPattern("HH:mm")).orEmpty()

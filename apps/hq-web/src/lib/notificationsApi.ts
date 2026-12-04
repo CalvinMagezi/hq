@@ -71,6 +71,14 @@ export interface NotificationItem {
   owner_only?: boolean
   /** Who it is from: `you`, `helpers` or `system`. Absent from an older HQ. */
   source_group?: string
+  /** Why it left Needs you by itself: `auto_tidy:<rule>`, or `hq_cleared:<rule>: <HQ's note>` when HQ cleared it. */
+  expired_reason?: string
+}
+
+/** HQ's own words for why it cleared an item, or null for an item the tidy or the owner moved. */
+export function clearedNote(reason: string | undefined): string | null {
+  const m = /^hq_cleared:[a-z_]+: (.+)$/s.exec(reason ?? '')
+  return m ? m[1].trim() : null
 }
 
 /**

@@ -193,18 +193,6 @@ const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind, v.title, v
      FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
      LEFT JOIN owner_approvals o ON o.item_id = v.id";
 
-/// Action-needed items that ask the owner to look, not to decide: approving one would mean
-/// nothing, so they offer only Dismiss. Matched on the dedup key's prefix.
-const NOTICE_KEYS: &[&str] = &[
-    "host-unreachable-",
-    "host-lockdown-",
-    "disk-watchdog-",
-    "self-apply-",
-    "bash-sandbox-refusing-",
-    "edge-worker-dispatch-",
-    "subagent-run-",
-];
-
 /// A pending action-needed item counts toward Needs you only when someone must decide it.
 fn needs_a_human(n: &NotificationItem) -> bool {
     n.owner_only || !n.notice
@@ -239,7 +227,7 @@ fn owner_wording(
 }
 
 pub(crate) fn is_notice(dedup_key: Option<&str>) -> bool {
-    dedup_key.is_some_and(|k| NOTICE_KEYS.iter().any(|p| k.starts_with(p)))
+    hq_db::inbox_prefs::is_notice(dedup_key)
 }
 
 fn state_where(state_filter: Option<&str>) -> &'static str {
@@ -726,7 +714,17 @@ pub(crate) async fn restore_notification_handler(
         return ApiError::bad_request("unrecognized notification ID format").into_response();
     };
     let window = crate::threads_api::UNDO_WINDOW_SECS;
-    match hq_db::value_items::restore_dismissed(&state.db, val_id, window) {
+    // A request HQ stopped waiting on (the tidy, or HQ at the owner's chat) comes back from
+    // Activity within 30 days; a cleared update comes back within the undo window.
+    let restored =
+        hq_db::value_items::restore_dismissed(&state.db, val_id, window).and_then(|back| {
+            if back {
+                Ok(true)
+            } else {
+                hq_db::inbox_tidy::restore_expired_item(&state.db, val_id)
+            }
+        });
+    match restored {
         Ok(true) => {
             if let Err(e) = crate::reminder_actions::undo_dismiss(
                 &state.db,

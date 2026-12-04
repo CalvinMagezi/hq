@@ -437,6 +437,18 @@ export function ChatView({ active, threadId }: Props) {
     focusInput()
   }
 
+  /** A quick-reply button sends its text as the reply to its card, or fills the composer on that card when the socket is busy or down. */
+  const pickQuickReply = (card: ThreadMessage, text: string) => {
+    if (!activeThreadId) return
+    if (connected && !liveTurn) {
+      sendChat(activeThreadId, text, [], undefined, { replyTo: card.messageId })
+      return
+    }
+    setReplyTo(card)
+    draft.setText(text)
+    focusInput()
+  }
+
   /** A next step sends its request, or fills the composer when the socket is busy or down. */
   const pickNextStep = (prompt: string) => {
     if (!activeThreadId) return
@@ -650,6 +662,11 @@ export function ChatView({ active, threadId }: Props) {
           focusInput()
         }}
         onStar={starMessage}
+        onQuickReply={pickQuickReply}
+        onQuickOther={(card) => {
+          setReplyTo(card)
+          focusInput()
+        }}
       />
 
       {!liveTurn && runningHelpersCount > 0 && (

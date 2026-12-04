@@ -9,7 +9,10 @@
 //! * a helper request (`session-supervisor`, `session_chat`) whose session ended, was stopped,
 //!   is gone from the registry, or has been unreachable for over an hour, or that is older than
 //!   `ttl_hours`;
-//! * a helper "finished" notice older than 24 hours, which the day's fleet digest already counts.
+//! * a helper "finished" notice older than 24 hours, which the day's fleet digest already counts;
+//! * everything else that asks for an answer is judged by [`crate::inbox_clear::judge`]: a request
+//!   whose time ran out, whose helper is gone, whose task has moved on, a look-only notice after
+//!   three days, or any request that is not the owner's to decide after a week.
 //!
 //! An owner-only helper item expires only when its session is gone or ended, never by age or by
 //! silence, and an item the owner restored is never tidied a second time. A session counts as
@@ -29,6 +32,9 @@ use crate::Database;
 
 /// Prefix of `expired_reason` for everything this module expires.
 pub const REASON_PREFIX: &str = "auto_tidy";
+/// Prefix of `expired_reason` when HQ cleared the item at the owner's chat (`inbox_clear`): the
+/// reason reads `hq_cleared:<rule>: <note>`, the note being HQ's own words.
+pub const HQ_REASON_PREFIX: &str = "hq_cleared";
 /// How long a tidied item stays restorable.
 pub const RESTORE_WINDOW_DAYS: i64 = 30;
 /// A day's fleet digest older than this is expired; yesterday's counts are history.
@@ -66,6 +72,16 @@ pub enum Rule {
     OlderThanTtl,
     FoldedIntoDigest,
     DigestOld,
+    /// The request's own time ran out, so nothing can answer it any more.
+    RequestExpired,
+    /// The task it is about was finished, shelved, archived or removed.
+    TaskSettled,
+    /// A look-only notice nobody acted on for days.
+    StaleNotice,
+    /// A request that is not the owner's to decide, waiting a week.
+    Stale,
+    /// HQ named it and gave a reason (`inbox_clear`).
+    HqJudged,
 }
 
 impl Rule {
@@ -77,10 +93,19 @@ impl Rule {
             Rule::OlderThanTtl => "older_than_ttl",
             Rule::FoldedIntoDigest => "folded_into_digest",
             Rule::DigestOld => "digest_old",
+            Rule::RequestExpired => "request_expired",
+            Rule::TaskSettled => "task_settled",
+            Rule::StaleNotice => "stale_notice",
+            Rule::Stale => "stale",
+            Rule::HqJudged => "hq_judged",
         }
     }
-    fn reason(self) -> String {
-        format!("{REASON_PREFIX}:{}", self.as_str())
+    /// What `expired_reason` holds: the rule, and HQ's note when HQ cleared it.
+    pub(crate) fn reason(self, note: Option<&str>) -> String {
+        match note {
+            None => format!("{REASON_PREFIX}:{}", self.as_str()),
+            Some(n) => format!("{HQ_REASON_PREFIX}:{}: {n}", self.as_str()),
+        }
     }
 }
 
@@ -100,17 +125,26 @@ pub struct TidyReport {
     pub groups: Vec<TidyGroup>,
 }
 
-struct Candidate {
-    id: String,
-    source: String,
-    kind: String,
-    dedup_key: Option<String>,
-    created_at: DateTime<Utc>,
-    owner_only: bool,
+pub(crate) struct Candidate {
+    pub(crate) id: String,
+    pub(crate) source: String,
+    pub(crate) kind: String,
+    pub(crate) dedup_key: Option<String>,
+    pub(crate) created_at: DateTime<Utc>,
+    pub(crate) owner_only: bool,
+    /// When the request itself stops being answerable.
+    pub(crate) expires_at: Option<DateTime<Utc>>,
+    /// The owner is asked to approve an exact call (`owner_approvals`).
+    pub(crate) approval: bool,
+    /// The helper session a dialog alert is about, when the item is one.
+    pub(crate) dialog_session: Option<String>,
+    /// The owner restored it once: nothing but the owner moves it again.
+    pub(crate) restored: bool,
+    pub(crate) title: String,
 }
 
 /// What the registry says about a session an item is about.
-enum Session {
+pub(crate) enum Session {
     Gone,
     Ended,
     Unreachable,
@@ -119,16 +153,30 @@ enum Session {
 
 /// The session id inside a helper item's dedup key, or `None` for a key that is not about one
 /// session (host notices and the like are left alone).
-fn session_of(key: &str) -> Option<&str> {
-    if let Some(rest) = key.strip_prefix("session-blocked-") {
-        return rest.rsplit_once('-').map(|(id, _)| id);
+pub(crate) fn session_of(key: &str) -> Option<&str> {
+    // These end in a number: the dialog or the stall they are about.
+    for p in ["session-blocked-", "session-stalled-"] {
+        if let Some(rest) = key.strip_prefix(p) {
+            return rest.rsplit_once('-').map(|(id, _)| id);
+        }
     }
-    ["session-finished-", "session-exit-", "session-dismiss-cap-"]
-        .iter()
-        .find_map(|p| key.strip_prefix(p))
+    [
+        "session-finished-",
+        "session-exit-",
+        "session-dismiss-cap-",
+        "session-error-screen-",
+        "session-reported-blocked-",
+    ]
+    .iter()
+    .find_map(|p| key.strip_prefix(p))
 }
 
-fn session_state(conn: &Connection, id: &str, now: DateTime<Utc>, swept: bool) -> Result<Session> {
+pub(crate) fn session_state(
+    conn: &Connection,
+    id: &str,
+    now: DateTime<Utc>,
+    swept: bool,
+) -> Result<Session> {
     let row: Option<(String, Option<String>)> = conn
         .query_row(
             "SELECT status, last_seen_at FROM harness_sessions WHERE id = ?1",
@@ -154,7 +202,28 @@ fn session_state(conn: &Connection, id: &str, now: DateTime<Utc>, swept: bool) -
     })
 }
 
-fn decide(
+/// The rule that moves `c` out of Needs you, or `None` when it stays. The helper rules come
+/// first; what they leave is judged by [`crate::inbox_clear::judge`].
+pub(crate) fn decide(
+    conn: &Connection,
+    c: &Candidate,
+    now: DateTime<Utc>,
+    cfg: &FleetInboxConfig,
+    swept: bool,
+) -> Result<Option<Rule>> {
+    if let Some(rule) = decide_fleet(conn, c, now, cfg, swept)? {
+        return Ok(Some(rule));
+    }
+    if c.source == hq_core::types::FLEET_DIGEST_SOURCE {
+        return Ok(None);
+    }
+    Ok(match crate::inbox_clear::judge(conn, c, now, swept)? {
+        crate::inbox_clear::Verdict::Clear(rule) => Some(rule),
+        crate::inbox_clear::Verdict::Keep(_) => None,
+    })
+}
+
+fn decide_fleet(
     conn: &Connection,
     c: &Candidate,
     now: DateTime<Utc>,
@@ -202,28 +271,54 @@ fn decide(
     Ok((age > cfg.ttl()).then_some(Rule::OlderThanTtl))
 }
 
-fn waiting_candidates(conn: &Connection) -> Result<Vec<Candidate>> {
+/// The columns [`candidate_of`] reads, over `value_items v`.
+pub(crate) const CANDIDATE_COLUMNS: &str = "v.id, v.source_task, v.kind, v.dedup_key, v.created_at, v.owner_only, \
+     v.expires_at, EXISTS(SELECT 1 FROM owner_approvals o WHERE o.item_id = v.id), \
+     (SELECT d.session_id FROM dialog_alerts d WHERE d.item_id = v.id), v.restored_at IS NOT NULL, v.title";
+
+pub(crate) fn candidate_of(r: &rusqlite::Row) -> rusqlite::Result<Candidate> {
+    let when = |s: String| s.parse::<DateTime<Utc>>().ok();
+    Ok(Candidate {
+        id: r.get(0)?,
+        source: r.get(1)?,
+        kind: r.get(2)?,
+        dedup_key: r.get(3)?,
+        created_at: when(r.get::<_, String>(4)?).unwrap_or_else(Utc::now),
+        owner_only: r.get::<_, i64>(5)? != 0,
+        expires_at: r.get::<_, Option<String>>(6)?.and_then(when),
+        approval: r.get::<_, i64>(7)? != 0,
+        dialog_session: r.get(8)?,
+        restored: r.get(9)?,
+        title: r.get(10)?,
+    })
+}
+
+pub(crate) fn waiting_candidates(conn: &Connection) -> Result<Vec<Candidate>> {
     let sql = format!(
-        "SELECT id, source_task, kind, dedup_key, created_at, owner_only FROM value_items
-         WHERE {WAITING} AND restored_at IS NULL AND cleared_at IS NULL"
+        "SELECT {CANDIDATE_COLUMNS} FROM value_items v
+         WHERE v.state IN ('pending','routed','delivered') AND v.restored_at IS NULL AND v.cleared_at IS NULL"
     );
     let rows = conn
         .prepare(&sql)?
-        .query_map([], |r| {
-            Ok(Candidate {
-                id: r.get(0)?,
-                source: r.get(1)?,
-                kind: r.get(2)?,
-                dedup_key: r.get(3)?,
-                created_at: r
-                    .get::<_, String>(4)?
-                    .parse::<DateTime<Utc>>()
-                    .unwrap_or_else(|_| Utc::now()),
-                owner_only: r.get::<_, i64>(5)? != 0,
-            })
-        })?
+        .query_map([], candidate_of)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows)
+}
+
+/// Moves one waiting item to `expired` with `reason`. False when it was no longer waiting.
+pub(crate) fn expire(
+    conn: &Connection,
+    id: &str,
+    reason: &str,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    Ok(conn.execute(
+        &format!(
+            "UPDATE value_items SET state = 'expired', expired_reason = ?2, expired_at = ?3
+             WHERE id = ?1 AND {WAITING}"
+        ),
+        params![id, reason, now.to_rfc3339()],
+    )? > 0)
 }
 
 /// Moves what has stopped waiting out of Needs you. With `dry_run` it only counts. The report
@@ -237,6 +332,18 @@ pub fn tidy(
     tidy_with(db, now, cfg, dry_run, supervisor_swept())
 }
 
+/// [`tidy`] at HQ's own word: the same rules, but each item's `expired_reason` carries `note`
+/// (`hq_cleared:<rule>: <note>`), so Activity says who cleared it and why. The `inbox_clear` tool's sweep.
+pub fn sweep(
+    db: &Database,
+    now: DateTime<Utc>,
+    cfg: &FleetInboxConfig,
+    dry_run: bool,
+    note: &str,
+) -> Result<TidyReport> {
+    run(db, now, cfg, dry_run, supervisor_swept(), Some(note))
+}
+
 /// [`tidy`] with the supervisor's sweep state given, for callers that know it better.
 pub fn tidy_with(
     db: &Database,
@@ -244,6 +351,17 @@ pub fn tidy_with(
     cfg: &FleetInboxConfig,
     dry_run: bool,
     swept: bool,
+) -> Result<TidyReport> {
+    run(db, now, cfg, dry_run, swept, None)
+}
+
+fn run(
+    db: &Database,
+    now: DateTime<Utc>,
+    cfg: &FleetInboxConfig,
+    dry_run: bool,
+    swept: bool,
+    note: Option<&str>,
 ) -> Result<TidyReport> {
     db.with_conn(|conn| {
         let mut chosen = Vec::new();
@@ -255,13 +373,7 @@ pub fn tidy_with(
         let mut counts: BTreeMap<(String, String, Rule), usize> = BTreeMap::new();
         for (c, rule) in &chosen {
             if !dry_run {
-                conn.execute(
-                    &format!(
-                        "UPDATE value_items SET state = 'expired', expired_reason = ?2, expired_at = ?3
-                         WHERE id = ?1 AND {WAITING}"
-                    ),
-                    params![c.id, rule.reason(), now.to_rfc3339()],
-                )?;
+                expire(conn, &c.id, &rule.reason(note), now)?;
             }
             *counts
                 .entry((c.source.clone(), c.kind.clone(), *rule))
@@ -293,9 +405,27 @@ pub fn restore_expired(db: &Database, since: DateTime<Utc>) -> Result<usize> {
         Ok(c.execute(
             "UPDATE value_items SET state = 'delivered', expired_reason = NULL, expired_at = NULL,
                     restored_at = ?2
-             WHERE state = 'expired' AND expired_reason LIKE 'auto_tidy%' AND expired_at >= ?1",
+             WHERE state = 'expired' AND (expired_reason LIKE 'auto_tidy%' OR expired_reason LIKE 'hq_cleared%')
+               AND expired_at >= ?1",
             params![from.to_rfc3339(), now.to_rfc3339()],
         )?)
+    })
+}
+
+/// Brings back one item the tidy or HQ cleared, within [`RESTORE_WINDOW_DAYS`]. False when it is
+/// another kind of expiry, older, or not an item this module moved.
+pub fn restore_expired_item(db: &Database, id: &str) -> Result<bool> {
+    let now = Utc::now();
+    let floor = now - Duration::days(RESTORE_WINDOW_DAYS);
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE value_items SET state = 'delivered', expired_reason = NULL, expired_at = NULL,
+                    restored_at = ?3
+             WHERE id = ?1 AND state = 'expired'
+               AND (expired_reason LIKE 'auto_tidy%' OR expired_reason LIKE 'hq_cleared%')
+               AND expired_at >= ?2",
+            params![id, floor.to_rfc3339(), now.to_rfc3339()],
+        )? > 0)
     })
 }
 
@@ -414,7 +544,7 @@ mod tests {
             "session-supervisor",
             ValueKind::ActionNeeded,
             "host-unreachable-box",
-            90,
+            30,
             false,
         );
 
