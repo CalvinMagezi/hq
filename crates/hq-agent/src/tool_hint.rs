@@ -193,4 +193,26 @@ mod tests {
             hint_line("send an email to Anna", &catalog())
         );
     }
+
+    #[test]
+    fn turning_on_task_housekeeping_points_at_the_settings_tool() {
+        use hq_tool_api::registry::HqTool;
+        let settings = hq_tools::task_lifecycle_settings::TaskLifecycleSetTool;
+        let mut deferred = catalog();
+        deferred.push(("task_stale".into(), "Tasks that look abandoned".into()));
+        deferred.push((
+            settings.name().to_string(),
+            settings.effective_hint().into_owned(),
+        ));
+        for message in [
+            "Could you turn on task housekeeping?",
+            "turn on task housekeeping",
+        ] {
+            let tools = likely_tools(message, &deferred);
+            assert!(
+                tools.iter().any(|t| t == "task_lifecycle_set"),
+                "{message}: {tools:?}"
+            );
+        }
+    }
 }

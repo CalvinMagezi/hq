@@ -72,7 +72,7 @@ impl HqTool for TaskStaleTool {
         "In-progress tasks that look abandoned: nobody holds a lease and nothing has been written, \
          commented or heartbeated for the stale window (tasks.stale_after_hours, default 72). Each comes \
          with a suggested action and why. Nothing is changed: decide per task, then release, block (with a \
-         reason), close or claim it."
+         reason), close or claim it. To have HQ do this every day by itself, use task_lifecycle_set."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -108,7 +108,17 @@ impl HqTool for TaskStaleTool {
                 })
                 .collect::<Result<Vec<Value>>>()
         })?;
-        Ok(json!({ "stale_after_hours": hours, "count": proposals.len(), "tasks": proposals }))
+        let mut out =
+            json!({ "stale_after_hours": hours, "count": proposals.len(), "tasks": proposals });
+        if self.settings.stale_pass != hq_core::config::StalePassMode::Apply {
+            // The one-off sweep is not the daily job: say where that switch is, so "turn on task
+            // housekeeping" does not end at "I can only run it once".
+            out["recurring"] = json!(
+                "HQ can run this pass daily by itself: task_lifecycle_set with stale_pass=apply. \
+                 The owner approves that change in chat."
+            );
+        }
+        Ok(out)
     }
 }
 
