@@ -71,6 +71,12 @@ pub struct DaemonConfig {
     #[serde(default = "default_true")]
     pub adoption_digest: bool,
 
+    /// A daily vault note, `HQ/Scorecard.md`, of counts that say whether HQ is getting better:
+    /// cache share, helper prompts that reached the owner, stale Needs you items and more.
+    /// Counts only, read from local records; never chat text, never a model, nothing sent.
+    #[serde(default = "default_true")]
+    pub scorecard: bool,
+
     /// A weekly inbox item when there is no backup or the newest one is more than two days old.
     /// Looks at the backup folder only; says nothing while a recent backup exists.
     #[serde(default = "default_true")]
@@ -179,6 +185,7 @@ impl Default for DaemonConfig {
             link_capture: true,
             tool_failure_digest: true,
             adoption_digest: true,
+            scorecard: true,
             backup_digest: true,
             finance_nudge: true,
             helper_setup_offer: true,
