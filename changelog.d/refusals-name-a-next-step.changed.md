@@ -1,0 +1,1 @@
+**Refusals say what to do next.** When HQ turns a request down (a command the policy blocks, a private web address, a folder outside the allowed ones, a message to a session on another task, a protected branch), the message now ends with what to do: ask the owner, use another tool, or change a named setting. A check in CI now fails when a new refusal lacks a next step.

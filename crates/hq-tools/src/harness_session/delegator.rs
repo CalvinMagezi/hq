@@ -32,6 +32,8 @@ pub(crate) async fn delegate_from_spawn(
 ) -> Result<Value> {
     match DELEGATOR.get() {
         Some(delegate) => delegate(db, from, args.clone()).await,
-        None => bail!("a session cannot delegate here: agent delegation is not installed"),
+        None => bail!(
+            "a session cannot delegate here: agent delegation is not installed; ask the owner to start the helper from chat"
+        ),
     }
 }

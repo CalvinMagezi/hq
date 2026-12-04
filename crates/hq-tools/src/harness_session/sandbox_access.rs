@@ -107,7 +107,9 @@ fn plan(grant: &Grant, action: &str, starter: Option<&str>) -> Result<Plan> {
     let scope = match action {
         ALLOW_TASK => match grant.task_id.as_deref() {
             Some(t) if !t.is_empty() => format!("{}{t}", store::TASK_SCOPE),
-            _ => bail!("this request is not on a task, so it cannot be allowed for one"),
+            _ => bail!(
+                "this request is not on a task, so it cannot be allowed for one; ask the owner to answer it once"
+            ),
         },
         ALLOW_REPO | ALLOW_STARTER => {
             if grant.repo.trim().is_empty() {

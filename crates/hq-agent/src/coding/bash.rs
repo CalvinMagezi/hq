@@ -137,7 +137,10 @@ impl AgentTool for BashTool {
 
         if let Err(e) = crate::bash_policy::validate_command(command) {
             warn!(command = %hq_core::redact::loggable_command(command), error = %e, "bash command blocked by policy");
-            return Ok(text_result(format!("Command rejected: {}", e)));
+            return Ok(text_result(format!(
+                "Command rejected: {e}. If the owner needs it run, ask them; on a connected \
+                 computer `host_run` shows the owner the exact command to approve."
+            )));
         }
 
         let mut process = match self.build_process(command, confined_roots(&args)) {
