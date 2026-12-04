@@ -1,0 +1,486 @@
+//! The list a client draws: messages, with each fold shown as one card or marker, paged by visible
+//! items (`docs/TOPICS_CONTRACT.md`, section 3).
+//!
+//! A fold hides exactly its member messages. Its card (the topic's latest fold) or marker (an earlier
+//! one) stands where its newest member stood, so the rule "show a fold's item at its last member and
+//! skip its other members" gives the same list whichever way a client pages. A cursor is the place of
+//! the last item sent in that direction, as the message's time and row, so it stays valid when
+//! messages change around it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::Result;
+use rusqlite::{Connection, params};
+
+use super::store::{self, TopicRow};
+use super::wire::{CONTRACT_VERSION, Item, MessagesView, TopicRef, ViewKind};
+use crate::chat::{STORED_COLUMNS, StoredMessage, stored_row};
+
+/// The most items a page may hold.
+pub const MAX_ITEMS: usize = 200;
+/// The page size when a client sends none.
+pub const DEFAULT_ITEMS: usize = 40;
+
+/// Where in the chat: a message's time and row, which is the order the chat is read in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pos {
+    created_at: String,
+    rowid: i64,
+}
+
+impl Pos {
+    pub fn encode(&self) -> String {
+        format!("c1:{}:{}", self.rowid, self.created_at)
+    }
+
+    pub fn decode(raw: &str) -> Option<Self> {
+        let rest = raw.strip_prefix("c1:")?;
+        let (rowid, created_at) = rest.split_once(':')?;
+        Some(Self {
+            created_at: created_at.to_string(),
+            rowid: rowid.parse().ok()?,
+        })
+    }
+}
+
+/// Which page.
+#[derive(Debug, Clone)]
+pub enum Dir {
+    /// The newest items.
+    Newest,
+    /// Older than a cursor.
+    Before(Pos),
+    /// Newer than a cursor.
+    After(Pos),
+    /// The page holding the item that shows this message.
+    Around(String),
+}
+
+/// What the list is of.
+#[derive(Debug, Clone)]
+pub enum Mode {
+    /// Every message as a message: topics off, or not the main chat.
+    Flat,
+    /// The main chat with folds drawn as cards and markers.
+    Topics,
+    /// One topic's own messages, folded or not.
+    Topic(String),
+}
+
+#[derive(Debug, Clone)]
+struct FoldInfo {
+    id: String,
+    topic_id: String,
+    folded_at: String,
+    count: i64,
+    first_message_id: String,
+    last_message_id: String,
+    last: Pos,
+}
+
+/// Live folds of the chat, by id.
+fn folds(conn: &Connection, thread_id: &str) -> Result<BTreeMap<String, FoldInfo>> {
+    let mut stmt = conn.prepare(
+        "WITH mem AS (
+            SELECT fm.fold_id, m.message_id, m.created_at, m.rowid AS rid, f.topic_id, f.folded_at,
+                   ROW_NUMBER() OVER (PARTITION BY fm.fold_id ORDER BY m.created_at DESC, m.rowid DESC) AS rn_last,
+                   ROW_NUMBER() OVER (PARTITION BY fm.fold_id ORDER BY m.created_at ASC, m.rowid ASC) AS rn_first,
+                   COUNT(*) OVER (PARTITION BY fm.fold_id) AS cnt
+              FROM topic_fold_messages fm
+              JOIN topic_folds f ON f.id = fm.fold_id AND f.undone_at IS NULL AND f.thread_id = ?1
+              JOIN chat_messages m ON m.message_id = fm.message_id)
+         SELECT fold_id, message_id, created_at, rid, topic_id, folded_at, cnt, rn_last, rn_first
+           FROM mem WHERE rn_last = 1 OR rn_first = 1",
+    )?;
+    let mut out: BTreeMap<String, FoldInfo> = BTreeMap::new();
+    let rows = stmt.query_map(params![thread_id], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, String>(4)?,
+            r.get::<_, String>(5)?,
+            r.get::<_, i64>(6)?,
+            r.get::<_, i64>(7)?,
+            r.get::<_, i64>(8)?,
+        ))
+    })?;
+    for row in rows {
+        let (fold, message, created_at, rowid, topic_id, folded_at, count, rn_last, rn_first) =
+            row?;
+        let e = out.entry(fold.clone()).or_insert_with(|| FoldInfo {
+            id: fold,
+            topic_id,
+            folded_at,
+            count,
+            first_message_id: String::new(),
+            last_message_id: String::new(),
+            last: Pos {
+                created_at: String::new(),
+                rowid: 0,
+            },
+        });
+        if rn_first == 1 {
+            e.first_message_id = message.clone();
+        }
+        if rn_last == 1 {
+            e.last_message_id = message;
+            e.last = Pos { created_at, rowid };
+        }
+    }
+    Ok(out)
+}
+
+/// The fold that is each topic's card: its newest.
+fn cards(folds: &BTreeMap<String, FoldInfo>) -> BTreeMap<String, String> {
+    let mut best: BTreeMap<String, &FoldInfo> = BTreeMap::new();
+    for f in folds.values() {
+        let better = best.get(&f.topic_id).is_none_or(|b| {
+            (&f.last.created_at, f.last.rowid) > (&b.last.created_at, b.last.rowid)
+        });
+        if better {
+            best.insert(f.topic_id.clone(), f);
+        }
+    }
+    best.into_iter().map(|(t, f)| (t, f.id.clone())).collect()
+}
+
+struct Scan<'a> {
+    conn: &'a Connection,
+    thread_id: &'a str,
+    mode: &'a Mode,
+    folds: BTreeMap<String, FoldInfo>,
+    cards: BTreeMap<String, String>,
+    topics: BTreeMap<String, Option<TopicRow>>,
+}
+
+fn qualified_columns() -> String {
+    STORED_COLUMNS
+        .split(", ")
+        .map(|c| format!("m.{c}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl Scan<'_> {
+    fn topic(&mut self, id: &str) -> Result<Option<TopicRow>> {
+        if !self.topics.contains_key(id) {
+            let t = store::get(self.conn, id)?;
+            self.topics.insert(id.to_string(), t);
+        }
+        Ok(self.topics[id].clone())
+    }
+
+    fn topic_ref(&mut self, id: &str) -> Result<Option<TopicRef>> {
+        Ok(self.topic(id)?.map(|t| t.as_ref()))
+    }
+
+    /// A chunk of messages beyond `from` in the direction, nearest first.
+    fn chunk(
+        &self,
+        from: Option<&Pos>,
+        inclusive: bool,
+        backwards: bool,
+        size: i64,
+    ) -> Result<Vec<(StoredMessage, Pos, Option<String>, Option<String>)>> {
+        let cmp = match (backwards, inclusive) {
+            (true, true) => "<=",
+            (true, false) => "<",
+            (false, true) => ">=",
+            (false, false) => ">",
+        };
+        let order = if backwards { "DESC" } else { "ASC" };
+        let only_topic = match self.mode {
+            Mode::Topic(_) => {
+                "AND EXISTS (SELECT 1 FROM topic_messages t WHERE t.message_id = m.message_id AND t.topic_id = ?5)"
+            }
+            _ => "AND (?5 IS NULL OR 1)",
+        };
+        let topic_id = match self.mode {
+            Mode::Topic(id) => Some(id.clone()),
+            _ => None,
+        };
+        let sql = format!(
+            "SELECT {cols}, m.rowid,
+                    (SELECT tm.topic_id FROM topic_messages tm WHERE tm.message_id = m.message_id),
+                    (SELECT fm.fold_id FROM topic_fold_messages fm JOIN topic_folds f ON f.id = fm.fold_id
+                      WHERE fm.message_id = m.message_id AND f.undone_at IS NULL LIMIT 1)
+               FROM chat_messages m
+              WHERE m.thread_id = ?1 AND (?2 IS NULL OR (m.created_at, m.rowid) {cmp} (?2, ?3)) {only_topic}
+              ORDER BY m.created_at {order}, m.rowid {order} LIMIT ?4",
+            cols = qualified_columns(),
+        );
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(
+            params![
+                self.thread_id,
+                from.map(|p| p.created_at.as_str()),
+                from.map(|p| p.rowid),
+                size,
+                topic_id
+            ],
+            |r| {
+                let msg = stored_row(r)?;
+                let rowid: i64 = r.get(10)?;
+                let pos = Pos {
+                    created_at: msg.message.created_at.clone(),
+                    rowid,
+                };
+                Ok((msg, pos, r.get(11)?, r.get(12)?))
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Up to `want` items beyond `from`, in reading order of the scan (nearest first).
+    fn items(
+        &mut self,
+        from: Option<&Pos>,
+        inclusive: bool,
+        backwards: bool,
+        want: usize,
+    ) -> Result<Vec<(Pos, Item)>> {
+        let mut out: Vec<(Pos, Item)> = Vec::new();
+        let mut cursor = from.cloned();
+        let mut first = true;
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        loop {
+            let size = (want.max(20) * 3) as i64;
+            let rows = self.chunk(cursor.as_ref(), inclusive && first, backwards, size)?;
+            first = false;
+            let full = rows.len() as i64 == size;
+            let Some(last) = rows.last().map(|r| r.1.clone()) else {
+                break;
+            };
+            for (msg, pos, topic_id, fold_id) in rows {
+                if !seen.insert(msg.message.message_id.clone()) {
+                    continue;
+                }
+                let item = self.item(msg, topic_id, fold_id, &pos)?;
+                if let Some(item) = item {
+                    out.push((pos, item));
+                    if out.len() >= want {
+                        return Ok(out);
+                    }
+                }
+            }
+            if !full {
+                break;
+            }
+            cursor = Some(last);
+        }
+        Ok(out)
+    }
+
+    /// The item a message becomes, or `None` when it is hidden behind a fold shown elsewhere.
+    fn item(
+        &mut self,
+        msg: StoredMessage,
+        topic_id: Option<String>,
+        fold_id: Option<String>,
+        _pos: &Pos,
+    ) -> Result<Option<Item>> {
+        if matches!(self.mode, Mode::Topics)
+            && let Some(fold) = fold_id.as_deref().and_then(|f| self.folds.get(f)).cloned()
+        {
+            if fold.last_message_id != msg.message.message_id {
+                return Ok(None);
+            }
+            let Some(topic) = self.topic_ref(&fold.topic_id)? else {
+                return Ok(None);
+            };
+            let is_card = self.cards.get(&fold.topic_id) == Some(&fold.id);
+            if !is_card {
+                return Ok(Some(Item::Marker {
+                    item_id: format!("marker:{}", fold.id),
+                    topic,
+                    fold_id: fold.id.clone(),
+                    count: fold.count,
+                    first_message_id: fold.first_message_id,
+                    last_message_id: fold.last_message_id,
+                    at: fold.last.created_at,
+                }));
+            }
+            let row = self.topic(&fold.topic_id)?;
+            let (needs_owner, running, last_activity_at) = match &row {
+                Some(t) => (
+                    store::needs_owner(self.conn, t)?,
+                    store::running(self.conn, t)?,
+                    t.last_activity_at.clone(),
+                ),
+                None => (false, false, fold.folded_at.clone()),
+            };
+            let stretches = self
+                .folds
+                .values()
+                .filter(|f| f.topic_id == fold.topic_id && f.id != fold.id)
+                .count() as i64;
+            return Ok(Some(Item::Card {
+                item_id: format!("card:{}", fold.id),
+                topic,
+                fold_id: fold.id.clone(),
+                count: fold.count,
+                first_message_id: fold.first_message_id,
+                last_message_id: fold.last_message_id,
+                stretches,
+                line: None,
+                needs_owner,
+                running,
+                folded_at: fold.folded_at,
+                last_activity_at,
+            }));
+        }
+        let topic = match (&self.mode, topic_id) {
+            (Mode::Flat, _) => None,
+            (_, Some(id)) => self.topic_ref(&id)?,
+            _ => None,
+        };
+        Ok(Some(Item::Message {
+            item_id: format!("m:{}", msg.message.message_id),
+            message: Box::new(msg),
+            topic,
+        }))
+    }
+
+    fn any_beyond(&self, from: &Pos, backwards: bool) -> Result<bool> {
+        Ok(!self.chunk(Some(from), false, backwards, 1)?.is_empty())
+    }
+}
+
+/// One page of the list.
+pub fn page(
+    conn: &Connection,
+    thread_id: &str,
+    mode: &Mode,
+    dir: &Dir,
+    limit: usize,
+) -> Result<MessagesView> {
+    let limit = limit.clamp(1, MAX_ITEMS);
+    let (folds, cards) = match mode {
+        Mode::Topics => {
+            let f = folds(conn, thread_id)?;
+            let c = cards(&f);
+            (f, c)
+        }
+        _ => (BTreeMap::new(), BTreeMap::new()),
+    };
+    let mut scan = Scan {
+        conn,
+        thread_id,
+        mode,
+        folds,
+        cards,
+        topics: BTreeMap::new(),
+    };
+    let mut items: Vec<(Pos, Item)> = match dir {
+        Dir::Newest => {
+            let mut v = scan.items(None, true, true, limit)?;
+            v.reverse();
+            v
+        }
+        Dir::Before(p) => {
+            let mut v = scan.items(Some(p), false, true, limit)?;
+            v.reverse();
+            v
+        }
+        Dir::After(p) => scan.items(Some(p), false, false, limit)?,
+        Dir::Around(message_id) => {
+            let anchor = anchor_of(
+                conn,
+                thread_id,
+                message_id,
+                &scan.folds,
+                matches!(mode, Mode::Topics),
+            )?;
+            match anchor {
+                None => Vec::new(),
+                Some(p) => {
+                    let mut back = scan.items(Some(&p), true, true, limit / 2 + 1)?;
+                    back.reverse();
+                    let fwd = scan.items(Some(&p), false, false, limit / 2)?;
+                    back.extend(fwd);
+                    back
+                }
+            }
+        }
+    };
+    items.truncate(MAX_ITEMS * 2);
+    let older = match items.first() {
+        Some((p, _)) if scan.any_beyond(p, true)? => Some(p.encode()),
+        _ => None,
+    };
+    let newer = match items.last() {
+        Some((p, _)) if scan.any_beyond(p, false)? => Some(p.encode()),
+        _ => None,
+    };
+    let any_fold = !scan.folds.is_empty();
+    Ok(MessagesView {
+        contract: CONTRACT_VERSION,
+        view: if matches!(mode, Mode::Flat) || (matches!(mode, Mode::Topics) && !any_fold) {
+            ViewKind::Flat
+        } else {
+            ViewKind::Topics
+        },
+        rev: store::rev(conn)?,
+        items: items.into_iter().map(|(_, i)| i).collect(),
+        older,
+        newer,
+    })
+}
+
+/// Where the item showing `message_id` stands: the message, or the last member of its fold.
+fn anchor_of(
+    conn: &Connection,
+    thread_id: &str,
+    message_id: &str,
+    folds: &BTreeMap<String, FoldInfo>,
+    topics: bool,
+) -> Result<Option<Pos>> {
+    use rusqlite::OptionalExtension;
+    let row: Option<(String, i64, Option<String>)> = conn
+        .query_row(
+            "SELECT m.created_at, m.rowid,
+                    (SELECT fm.fold_id FROM topic_fold_messages fm JOIN topic_folds f ON f.id = fm.fold_id
+                      WHERE fm.message_id = m.message_id AND f.undone_at IS NULL LIMIT 1)
+               FROM chat_messages m WHERE m.thread_id = ?1 AND m.message_id = ?2",
+            params![thread_id, message_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    Ok(row.map(|(created_at, rowid, fold)| {
+        match fold
+            .as_deref()
+            .and_then(|f| folds.get(f))
+            .filter(|_| topics)
+        {
+            Some(f) => f.last.clone(),
+            None => Pos { created_at, rowid },
+        }
+    }))
+}
+
+/// What a deep link to a message should open (`GET /api/topics/locate`).
+pub fn locate(conn: &Connection, message_id: &str) -> Result<super::wire::Placement> {
+    use rusqlite::OptionalExtension;
+    let topic = store::topic_of_message(conn, message_id)?;
+    let fold_id: Option<String> = conn
+        .query_row(
+            "SELECT fm.fold_id FROM topic_fold_messages fm JOIN topic_folds f ON f.id = fm.fold_id
+              WHERE fm.message_id = ?1 AND f.undone_at IS NULL LIMIT 1",
+            params![message_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let settled = match &topic {
+        Some(t) => {
+            store::get(conn, &t.id)?.is_some_and(|t| t.state == super::wire::TopicState::Settled)
+        }
+        None => false,
+    };
+    Ok(super::wire::Placement {
+        topic,
+        fold_id,
+        settled,
+    })
+}
