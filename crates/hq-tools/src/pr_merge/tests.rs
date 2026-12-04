@@ -322,7 +322,7 @@ fn the_repository_of_a_helpers_worktree_names_the_host_that_has_its_login() {
                 id: "hs-site",
                 harness: "claude-code",
                 label: "",
-                cwd: "/Users/x/HQ/worktrees/Site.Example.io/hs-site",
+                cwd: "/srv/hq/worktrees/Site.Example.io/hs-site",
                 mission_id: None,
                 placement: registry::Placement {
                     host: "laptop",
