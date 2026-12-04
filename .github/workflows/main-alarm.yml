@@ -1,0 +1,84 @@
+name: Main alarm
+
+# A red build on main used to go unseen: the Android build job failed on main without anyone being
+# told, because nothing ties a push-to-main run to a person (pull request checks do). Every 15
+# minutes this looks at the newest finished run of each watched workflow on main. If it failed, it
+# opens one `main-red` issue for that workflow (or notes the newer failing run on the open one); if it
+# passed and an issue is open, it closes it. So a red main shows up in the owner's GitHub
+# notifications and in the issue list instead of in a run nobody opens. Making a check required is a
+# repository setting (branch protection); this works without it.
+#
+# It polls instead of reacting to `workflow_run`, which runs with a write token on content a fork or
+# a branch can influence and which zizmor rejects. Cancelled and skipped runs say nothing about main
+# and are passed over.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: main-alarm
+  cancel-in-progress: false
+
+jobs:
+  alarm:
+    name: Tell someone when main is red
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # list the watched workflows' runs
+      issues: write # open, comment on and close the alarm issues
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      WATCHED: "android.yml android-app.yml ci.yml release.yml windows-lite.yml"
+    steps:
+      - name: Open, update or close an issue per watched workflow
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$REPO/labels" -f name=main-red -f color=b60205 \
+            -f description="A workflow failed on main" >/dev/null 2>&1 || true
+          issues=$(gh api "repos/$REPO/issues?state=open&labels=main-red&per_page=100")
+          for file in $WATCHED; do
+            # The newest run that actually finished one way or the other.
+            run=$(gh api "repos/$REPO/actions/workflows/$file/runs?branch=main&status=completed&per_page=20" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0] // empty')
+            if [ -z "$run" ]; then
+              echo "$file: no finished run on main yet."
+              continue
+            fi
+            name=$(jq -r '.name' <<<"$run")
+            conclusion=$(jq -r '.conclusion' <<<"$run")
+            url=$(jq -r '.html_url' <<<"$run")
+            id=$(jq -r '.id' <<<"$run")
+            short=$(jq -r '.head_sha[0:7]' <<<"$run")
+            title="main is red: $name"
+            number=$(jq -r --arg t "$title" '[.[] | select(.title == $t)][0].number // empty' <<<"$issues")
+            if [ "$conclusion" = "failure" ]; then
+              if [ -z "$number" ]; then
+                gh api -X POST "repos/$REPO/issues" -f title="$title" -f "labels[]=main-red" \
+                  -f body="The **$name** workflow failed on main at \`$short\`: $url
+
+          This issue closes itself when the workflow next passes on main." >/dev/null
+                echo "$file: opened an issue for run $id."
+              elif ! { jq -r --arg t "$title" '.[] | select(.title == $t) | .body' <<<"$issues"; \
+                       gh api "repos/$REPO/issues/$number/comments?per_page=100" --jq '.[].body'; } | grep -q "$id"; then
+                gh api -X POST "repos/$REPO/issues/$number/comments" \
+                  -f body="Still failing on \`$short\` (run $id): $url" >/dev/null
+                echo "$file: noted run $id on #$number."
+              else
+                echo "$file: #$number already knows run $id."
+              fi
+            elif [ -n "$number" ]; then
+              gh api -X POST "repos/$REPO/issues/$number/comments" \
+                -f body="Passing again on \`$short\`: $url. Closing." >/dev/null
+              gh api -X PATCH "repos/$REPO/issues/$number" -f state=closed -f state_reason=completed >/dev/null
+              echo "$file: closed #$number."
+            else
+              echo "$file: green."
+            fi
+          done
