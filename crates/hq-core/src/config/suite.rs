@@ -41,11 +41,30 @@ pub struct DashboardRefreshConfig {
     /// 20 are used.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Spreadsheet, document and slide notes to export on the same schedule, each as one file
+    /// type (`xlsx`, `csv`, `docx`, `pptx` or `pdf`) into `Exports/<yyyy-mm>/`. Empty by default.
+    /// At most 20 are used. Only the owner's config says which notes: nothing a chat, a model or
+    /// a tool argument says adds one.
+    #[serde(default)]
+    pub files: Vec<RefreshFile>,
 }
 
-/// Fewest minutes between two runs, and most notes one run takes.
+/// One entry of `suite.dashboard_refresh.files`: a note and the file type to make of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshFile {
+    /// Vault-relative path of the note, such as `Notebooks/Weekly tasks.md`.
+    pub note: String,
+    /// `xlsx`, `csv`, `docx`, `pptx` or `pdf`. Which of them a note can be exported as depends on
+    /// its kind; a note that cannot is named in the run's inbox item.
+    pub format: String,
+}
+
+/// Fewest minutes between two runs, and most notes (and most files) one run takes.
 pub const DASHBOARD_REFRESH_MIN_MINUTES: u32 = 10;
 pub const DASHBOARD_REFRESH_MAX_NOTES: usize = 20;
+pub const DASHBOARD_REFRESH_MAX_FILES: usize = 20;
+/// The file types a scheduled export may make.
+pub const DASHBOARD_REFRESH_FORMATS: &[&str] = &["xlsx", "csv", "docx", "pptx", "pdf"];
 
 fn default_refresh_every_minutes() -> u32 {
     1440
@@ -57,6 +76,7 @@ impl Default for DashboardRefreshConfig {
             enabled: false,
             every_minutes: default_refresh_every_minutes(),
             notes: Vec::new(),
+            files: Vec::new(),
         }
     }
 }
