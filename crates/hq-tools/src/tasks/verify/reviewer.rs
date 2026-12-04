@@ -84,6 +84,16 @@ pub trait Reviewer: Send + Sync {
     fn waits_on_lanes(&self) -> bool {
         false
     }
+    /// The model family behind a reply's `model`, which decides whether two reviews are two
+    /// opinions.
+    fn family(&self, model: &str) -> String {
+        family_of(model)
+    }
+    /// Most time one task may spend asking this reviewer, so one task cannot keep starting reviews
+    /// and starve the queue. `None` for a reviewer whose calls are bounded by their own timeout.
+    fn time_budget(&self) -> Option<Duration> {
+        None
+    }
 }
 
 /// The model family behind a model id, so two reviewers can be told apart from one reviewer

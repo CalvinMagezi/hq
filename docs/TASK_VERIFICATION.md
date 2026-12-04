@@ -184,6 +184,7 @@ tasks:
 | `briefing_hour_utc` | unset | UTC hour to post the briefing once a day; unset builds it on demand only |
 | `reviewer_monthly_ceiling_usd` | unset | Spend allowed on reviewer calls this month; unset means no model |
 | `reviewer_helpers` | `false` | Review with a helper session HQ starts on a coding-agent lane with quota left, not a model priced in USD. No ceiling is needed or applied; see "Reviews by a helper" |
+| `reviewer_lane_families` | `{}` | Model family of a lane HQ does not know, for the two-family rule of tier 2 helper reviews |
 | `reviewer_models` | `premium` alias | Reviewers; tier 2 needs two different families |
 | `reviewer_timeout_secs` | `120` | One reviewer call |
 | `shadow_e2_sample` | `50` | Reviews run in shadow mode to price the rest |
@@ -204,10 +205,15 @@ limit.
 
 - **Which lane.** The owner's `agent_host.routing.review` order, minus every lane that is over its
   quota line, at its live cap, not installed, or without HQ tools connected (it could not report).
-  A lane that did not work on the task is asked before one that did. A tier 2 task needs two lanes
-  of different model families.
-- **What the helper may do.** It starts as a `review` session under the read-only `reviewer`
-  command policy, on no task, so it cannot edit, publish or merge and never moves the task. It is
+  A lane with no HQ tools endpoint (`agent_host.agent_mcp_url`, or a paired machine's own
+  forward) is left out too. A lane that did not work on the task is asked before one that did. A
+  tier 2 task needs two lanes of different model families: `claude-code` is anthropic, `codex`
+  openai and `antigravity` google, and every other lane counts as one unknown family unless
+  `reviewer_lane_families` names it (`cursor: anthropic`).
+- **What the helper may do.** It starts as a `review` session under the `verifier` command
+  policy (read verbs and `git show`, `diff`, `log` and `status`; everything else is denied, not put
+  to you), on no task. It cannot commit, build, run a script, push, publish or merge, and never
+  moves the task. The `reviewer` policy other review sessions use is unchanged. It is
   always a new session, never the worker's. The evidence it reads is fenced as data, as for any
   reviewer, and its verdict is checked as strictly (every criterion, cited observations).
 - **How it answers.** Through the `report_review` HQ tool. The verdict is filed under the session
@@ -217,8 +223,11 @@ limit.
   that gave no verdict in time) the task waits, with the reason on its wait, and is retried. It is
   never passed, and the owner is not notified: a wait on a lane is HQ's to retry.
 - **Timing.** A review takes minutes. The `verify-dispatch` tick returns at once and the pass runs
-  detached, so nothing else in the daemon waits on it. `reviewer_timeout_secs` applies, with a
-  five minute floor for a helper.
+  detached, so nothing else in the daemon waits on it. One helper review is cut off after five
+  minutes (`reviewer_timeout_secs` does not apply), a task may start at most two before it waits,
+  and the wait is stored before the first starts, so a cut-off pass or a restart does not begin
+  another a minute later. At the start of a pass, review sessions an earlier pass left running are
+  stopped.
 - Canaries and audits apply as for a model reviewer. When both `reviewer_helpers` and a ceiling are
   set, helpers are used.
 

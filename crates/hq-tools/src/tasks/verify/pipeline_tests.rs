@@ -2830,4 +2830,81 @@ mod helper_reviews {
             .await;
         assert!(completed(&done), "{done:?}");
     }
+
+    #[tokio::test]
+    async fn two_lanes_of_unknown_models_are_one_family_unless_the_owner_names_them() {
+        let w = helper_world(merged_pr_github(SKIP_DIFF));
+        let ok = w
+            .answer(
+                "pass",
+                &["pr_state", "required_checks"],
+                &[("skipped_test", true)],
+            )
+            .await;
+        let lanes = || vec![open("cursor"), open("opencode")];
+        let runner = ScriptedRunner::new(vec![
+            ("cursor", Ok(ok.clone())),
+            ("opencode", Ok(ok.clone())),
+        ]);
+        let done = w.verify_with(&reviewer(lanes(), &runner)).await;
+        assert!(
+            matches!(&done, Finished::Deferred { waiting_for: WaitingFor::Verifier, reason, .. } if reason.contains("another lane")),
+            "two multi-model lanes are not two opinions: {done:?}"
+        );
+        let declared = std::collections::BTreeMap::from([
+            ("cursor".to_string(), "anthropic".to_string()),
+            ("opencode".to_string(), "openai".to_string()),
+        ]);
+        let runner = ScriptedRunner::new(vec![("cursor", Ok(ok.clone())), ("opencode", Ok(ok))]);
+        let done = w
+            .verify_with(&reviewer(lanes(), &runner).with_families(declared))
+            .await;
+        assert!(
+            matches!(
+                &done,
+                Finished::Recorded {
+                    moved: Moved::Held,
+                    ..
+                }
+            ),
+            "{done:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_wait_is_stored_before_a_helper_starts_and_a_task_spends_a_bounded_time() {
+        let w = helper_world(merged_pr_github(CLEAN_DIFF));
+        let seen = Arc::new(Mutex::new(None));
+        // A runner that looks at the task's wait while it is "running".
+        struct Peek(Arc<Mutex<Option<String>>>, Arc<Database>);
+        #[async_trait::async_trait]
+        impl crate::tasks::verify::helper_reviewer::Runner for Peek {
+            async fn run(
+                &self,
+                _lane: &str,
+                _prompt: &str,
+                _t: Duration,
+            ) -> anyhow::Result<crate::harness_session::review_run::Ran> {
+                let wait = self.1.with_conn(|c| t::current_wait(c, "tk-1"))?;
+                *self.0.lock().unwrap() = wait.map(|w| w.reason);
+                anyhow::bail!("gave no verdict")
+            }
+        }
+        let db = Arc::new(w.db.clone());
+        let helper = HelperReviewer::new(
+            Ok(vec![open("claude-code")]),
+            Arc::new(Peek(seen.clone(), db)),
+            Duration::from_secs(300),
+        );
+        assert_eq!(
+            crate::tasks::verify::reviewer::Reviewer::time_budget(&helper),
+            Some(Duration::from_secs(600)),
+            "two reviews at most, then the task waits"
+        );
+        let _ = w.verify_with(&helper).await;
+        assert_eq!(
+            seen.lock().unwrap().as_deref(),
+            Some("a helper review is running")
+        );
+    }
 }

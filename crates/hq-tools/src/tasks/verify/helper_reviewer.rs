@@ -9,6 +9,7 @@
 //! `harness_session::review_run`; the evidence in the prompt is fenced as data like any review.
 //! With no lane the task waits and says why; nothing here passes a task.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +18,9 @@ use async_trait::async_trait;
 use hq_core::config::HqConfig;
 use hq_db::Database;
 
-use super::reviewer::{ReviewReply, ReviewRequest, Reviewer, SYSTEM_PROMPT, build_prompt};
+use super::reviewer::{
+    ReviewReply, ReviewRequest, Reviewer, SYSTEM_PROMPT, build_prompt, family_of,
+};
 use crate::harness_session::choose::Lane;
 use crate::harness_session::review_run::{self, Ran};
 
@@ -27,6 +30,26 @@ files to inspect and nothing to change: do not edit, create or delete anything, 
 push or merge, and do not run commands. Give your verdict once, by calling the HQ tool \
 `report_review` (through `hq_call`) with the JSON object described above as its arguments, then \
 end your turn.";
+
+/// Longest one helper review may run. A task may start at most two (see `time_budget`), so it
+/// holds the pass for at most three of these, well inside the pass deadline.
+pub const HELPER_REVIEW_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The family of a lane: what the owner declared, else the one behind the agents HQ knows, else
+/// one shared "unknown" family, so two lanes of unknown models are never two opinions.
+pub fn lane_family(lane: &str, declared: &BTreeMap<String, String>) -> String {
+    let name = crate::harness_alias::canonical_name(lane.trim());
+    if let Some(f) = declared.get(name).filter(|f| !f.trim().is_empty()) {
+        return family_of(f);
+    }
+    match name {
+        "claude-code" => "anthropic",
+        "codex" => "openai",
+        "antigravity" => "google",
+        _ => "unknown",
+    }
+    .to_string()
+}
 
 /// Starts a review and brings back its verdict. The real one runs a session; tests script one.
 #[async_trait]
@@ -48,13 +71,20 @@ pub struct HelperReviewer {
     why_none: Option<String>,
     timeout: Duration,
     runner: Arc<dyn Runner>,
+    declared: BTreeMap<String, String>,
 }
 
 impl HelperReviewer {
     /// The reviewer for one pass, on the lanes that can take a review now.
-    pub async fn start(db: Arc<Database>, cfg: &HqConfig, timeout: Duration) -> Self {
+    ///
+    /// Review sessions an earlier pass left running (a daemon that restarted mid-review) are
+    /// stopped first: nothing of this pass's own exists yet.
+    pub async fn start(db: Arc<Database>, cfg: &HqConfig) -> Self {
+        review_run::stop_stale(&db).await;
         let lanes = review_run::review_lanes(&db, cfg).await;
-        Self::new(lanes, Arc::new(SessionRunner(db)), timeout)
+        let mut me = Self::new(lanes, Arc::new(SessionRunner(db)), HELPER_REVIEW_TIMEOUT);
+        me.declared = cfg.tasks.verification.reviewer_lane_families.clone();
+        me
     }
 
     pub fn new(lanes: Result<Vec<Lane>>, runner: Arc<dyn Runner>, timeout: Duration) -> Self {
@@ -88,7 +118,13 @@ impl HelperReviewer {
             why_none,
             timeout,
             runner,
+            declared: BTreeMap::new(),
         }
+    }
+
+    pub fn with_families(mut self, declared: BTreeMap<String, String>) -> Self {
+        self.declared = declared;
+        self
     }
 }
 
@@ -116,6 +152,14 @@ impl Reviewer for HelperReviewer {
 
     fn waits_on_lanes(&self) -> bool {
         true
+    }
+
+    fn family(&self, model: &str) -> String {
+        lane_family(model, &self.declared)
+    }
+
+    fn time_budget(&self) -> Option<Duration> {
+        Some(self.timeout * 2)
     }
 }
 

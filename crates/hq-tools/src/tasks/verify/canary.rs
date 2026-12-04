@@ -302,7 +302,7 @@ async fn run_one(reviewer: &dyn Reviewer, canary: &Canary) -> Outcome {
 
 /// Runs `count` canaries, about two planted defects to each control, drawn at random from `seed`
 /// without repeating a kind until all have been used. Respects the monthly ceiling: with none
-/// set, or none left, it runs nothing. Records each outcome.
+/// set, or none left, it runs nothing (a helper reviewer has no ceiling and is limited by its lanes). Records each outcome.
 pub async fn run_canaries(
     db: &Database,
     cfg: &VerificationConfig,
@@ -327,7 +327,8 @@ pub async fn run_canaries(
     }
     let mut outcomes = Vec::new();
     for index in order.into_iter().cycle().take(count) {
-        if db.with_conn(t::reviewer_spend_this_month)? >= ceiling {
+        // A helper review has no USD ceiling to reach: its lanes limit it.
+        if !cfg.reviewer_helpers && db.with_conn(t::reviewer_spend_this_month)? >= ceiling {
             break;
         }
         let canary = &CANARIES[index];
@@ -487,6 +488,28 @@ mod tests {
         let kinds = |v: &[Outcome]| v.iter().map(|o| o.kind).collect::<Vec<_>>();
         assert_eq!(kinds(&a), kinds(&b));
         assert_ne!(kinds(&a), kinds(&c));
+    }
+
+    #[tokio::test]
+    async fn canaries_run_for_a_helper_reviewer_with_no_ceiling() {
+        // With helpers on and no ceiling the spend is 0.0 against a ceiling of 0.0, which used to
+        // end the loop before the first canary.
+        let db = Database::open_memory().unwrap();
+        let helpers = VerificationConfig {
+            reviewer_helpers: true,
+            reviewer_monthly_ceiling_usd: None,
+            ..cfg()
+        };
+        let out = run_canaries(&db, &helpers, &Careful, 4, 3).await.unwrap();
+        assert_eq!(out.len(), 4, "{out:?}");
+        // A model reviewer with no ceiling still runs nothing.
+        let none = VerificationConfig::default();
+        assert!(
+            run_canaries(&db, &none, &Careful, 4, 3)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

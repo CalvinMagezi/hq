@@ -20,6 +20,10 @@ use std::path::{Component, Path, PathBuf};
 pub const BUILDER: &str = "builder";
 /// The built-in policy for a session whose purpose is `review`.
 pub const REVIEWER: &str = "reviewer";
+/// The built-in policy for a verification review helper: read verbs and `git show`, `diff`, `log`
+/// and `status` only. Unlike `reviewer` it extends nothing, so it cannot commit, build, run a
+/// script or push, and a command it does not list is denied outright, not put to the owner.
+pub const VERIFIER: &str = "verifier";
 /// The built-in policy for infrastructure work: the builder's, plus the read and plan verbs of
 /// `terraform`, `az`, `gh` and `kubectl`. Writing verbs are never listed, so each goes to the owner
 /// as a dialog; the few that must not even be asked (secret dumps, a login, an apply) are denied.
@@ -203,6 +207,47 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
         deny_remove: list(&["git push"]),
         ..Default::default()
     };
+    // A verification reviewer reads evidence HQ put in its prompt and may look at a tree, nothing more.
+    let verifier = PolicyConfig {
+        allow: list(&[
+            "ls",
+            "cat",
+            "head",
+            "tail",
+            "wc",
+            "grep",
+            "rg",
+            "pwd",
+            "stat",
+            "tree",
+            "diff",
+            "git status",
+            "git diff",
+            "git log",
+            "git show",
+        ]),
+        deny: list(&[
+            "git push",
+            "git commit",
+            "git add",
+            "git checkout",
+            "git switch",
+            "git reset",
+            "git clean",
+            "git restore",
+            "git stash",
+            "git merge",
+            "git rebase",
+            "git apply",
+            "rm",
+            "mv",
+            "cp",
+            "env",
+            "printenv",
+        ]),
+        otherwise: Some(Otherwise::Deny),
+        ..Default::default()
+    };
     // Plan-only infrastructure work. Unlisted verbs escalate, so a create or an update still reaches
     // the owner; what is denied is what a helper has no business asking for at all. The patterns
     // name leading words only, so `kubectl get` is narrowed to the kinds that hold no secrets, and
@@ -283,6 +328,7 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
     BTreeMap::from([
         (BUILDER.into(), builder),
         (REVIEWER.into(), reviewer),
+        (VERIFIER.into(), verifier),
         (CLOUD_PLAN.into(), cloud_plan),
     ])
 }
@@ -1208,6 +1254,39 @@ mod tests {
     }
 
     #[test]
+    fn a_verifier_reads_and_nothing_else() {
+        let v = policy(VERIFIER);
+        for read in [
+            "git diff HEAD~1",
+            "git show abc123",
+            "git log -3",
+            "ls -la",
+            "cat notes.txt",
+        ] {
+            assert_eq!(decide(&v, read), "allow", "{read}");
+        }
+        for write in [
+            "git commit -m x",
+            "git push origin main",
+            "git checkout --detach abc123",
+            "cargo build",
+            "make test",
+            "npm run build",
+            "./scripts/anything.sh",
+            "rm -rf target",
+            "echo x > file",
+        ] {
+            assert_eq!(decide(&v, write), "deny", "{write}");
+        }
+        // The reviewer policy other sessions use is not narrowed by it.
+        assert_eq!(
+            decide(&policy(REVIEWER), "git push origin abc123:refs/heads/team"),
+            "allow"
+        );
+        assert!(v.no_wider_than(&policy(BUILDER)));
+    }
+
+    #[test]
     fn a_reviewer_may_push_a_commit_but_never_by_force() {
         let r = policy(REVIEWER);
         assert_eq!(
@@ -1277,7 +1356,7 @@ mod tests {
         assert!(
             resolve("nope", &configured)
                 .unwrap_err()
-                .contains("builder, cloud-plan, loop, reviewer, strict")
+                .contains("builder, cloud-plan, loop, reviewer, strict, verifier")
         );
         assert_eq!(resolve(NONE, &configured).unwrap(), None);
         let bad = BTreeMap::from([(

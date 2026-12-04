@@ -22,9 +22,6 @@ use std::time::Duration;
 /// How long one pass may run before the rest of the queue is left to the next one.
 const PASS_DEADLINE: Duration = Duration::from_secs(20 * 60);
 
-/// Least time a helper review may take before it is given up on: a session starts, reads and answers.
-const HELPER_REVIEW_MIN: Duration = Duration::from_secs(300);
-
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
 /// Clears the running flag when a pass ends however it ends.
@@ -80,10 +77,7 @@ async fn reviewer_for(db: &Database, config: &HqConfig) -> Box<dyn Reviewer> {
     let cfg = &config.tasks.verification;
     let timeout = Duration::from_secs(cfg.reviewer_timeout_secs.max(5));
     if cfg.reviewer_helpers {
-        // A review is a whole session, which takes minutes, so the model call's two minutes
-        // would cut every one short.
-        let timeout = timeout.max(HELPER_REVIEW_MIN);
-        Box::new(HelperReviewer::start(Arc::new(db.clone()), config, timeout).await)
+        Box::new(HelperReviewer::start(Arc::new(db.clone()), config).await)
     } else if cfg.reviewer_enabled() {
         Box::new(LlmReviewer::new(
             Arc::new(hq_llm::router::LlmRouter::from_env()),

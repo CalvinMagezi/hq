@@ -31,9 +31,7 @@ use super::contract::{Contract, contract_of};
 use super::observation::ObservationLog;
 use super::probe::{ProbePolicy, probe_url};
 use super::remote::GitHubRead;
-use super::reviewer::{
-    Answer, Judgement, ReviewRequest, ReviewTask, Reviewer, family_of, parse_answer,
-};
+use super::reviewer::{Answer, Judgement, ReviewRequest, ReviewTask, Reviewer, parse_answer};
 
 /// Pull requests read per task; a task with more is a task that should have been split.
 const MAX_PRS: usize = 3;
@@ -688,8 +686,40 @@ pub async fn review(
     if models.is_empty() {
         unusable = reviewer.unavailable();
     }
+    // A review by a helper takes minutes. The wait is stored before the first one starts, so a
+    // pass that is cut off or a daemon that restarts mid-review does not begin another a minute
+    // later; the verdict or the deferral that follows replaces it.
+    if reviewer.waits_on_lanes() && !models.is_empty() {
+        let id = ev.task.id.clone();
+        let stored = env.db.with_conn(move |c| {
+            t::record_wait(
+                c,
+                &id,
+                t::WAIT_VERIFIER,
+                "a helper review is running",
+                REVIEWER_RETRY_SECS,
+                chrono::Utc::now().timestamp(),
+            )
+            .map(|_| ())
+        });
+        if let Err(e) = stored {
+            return Resolution::defer(
+                format!("the wait for a helper review could not be stored ({e})"),
+                WaitingFor::Verifier,
+                REVIEWER_RETRY_SECS,
+            );
+        }
+    }
+    let started = std::time::Instant::now();
     for model in models.into_iter().take(MAX_REVIEW_CALLS) {
         if families.len() >= need_families {
+            break;
+        }
+        if reviewer
+            .time_budget()
+            .is_some_and(|b| started.elapsed() >= b)
+        {
+            unusable.get_or_insert_with(|| "this task used its time for reviews".to_string());
             break;
         }
         let reply = match reviewer.review(&request(&model)).await {
@@ -699,7 +729,7 @@ pub async fn review(
                 continue;
             }
         };
-        let family = family_of(&reply.model);
+        let family = reviewer.family(&reply.model);
         if families.contains(&family) {
             // The same family again is the same opinion, not a second one.
             continue;
