@@ -5,7 +5,7 @@
 //! `gh` runs from the HQ folder with `--repo`, so no repository configuration is read.
 
 use crate::worktree::WorktreeError;
-use hq_core::merge_check::{PrFacts, facts_from_view, judge};
+use hq_core::merge_check::{PrChecks, PrFacts, checks_from_view, facts_from_view, judge};
 use hq_core::publish_check::repo_slug_of_url;
 use serde::Serialize;
 use std::path::Path;
@@ -41,6 +41,37 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
     Err(WorktreeError::Refused(why.into()))
 }
 
+/// [`checks_with`] with the host's own `gh`.
+pub fn checks(root: &Path, repo: &str, number: u64) -> Result<PrChecks, WorktreeError> {
+    checks_with(
+        root,
+        repo,
+        number,
+        hq_sandbox::trusted_program("gh").as_deref(),
+    )
+}
+
+/// Reads the check status of `<repo>#<number>` using the host's own `gh` login.
+pub fn checks_with(
+    root: &Path,
+    repo: &str,
+    number: u64,
+    gh: Option<&Path>,
+) -> Result<PrChecks, WorktreeError> {
+    check_repo_and_number(repo, number)?;
+    let Some(gh) = gh else {
+        return Err(WorktreeError::Step(
+            "gh_missing",
+            "the GitHub CLI (gh) is not installed on the host".into(),
+        ));
+    };
+    let run = Gh { gh, root };
+    run.require_login()?;
+    let n = number.to_string();
+    let view = run.output(&["pr", "view", &n, "--repo", repo, "--json", VIEW_FIELDS])?;
+    checks_from_view(repo, &view).map_err(|e| WorktreeError::Step("gh_failed", e))
+}
+
 /// [`merge_with`] with the host's own `gh`.
 pub fn merge(root: &Path, req: &Request) -> Result<Report, WorktreeError> {
     merge_with(root, req, hq_sandbox::trusted_program("gh").as_deref())
@@ -74,11 +105,16 @@ pub fn merge_with(root: &Path, req: &Request, gh: Option<&Path>) -> Result<Repor
     Ok(report)
 }
 
-fn check_request(req: &Request) -> Result<(), WorktreeError> {
-    let plain = repo_slug_of_url(req.repo).is_some_and(|s| s.eq_ignore_ascii_case(req.repo));
-    if !plain || req.number == 0 {
+fn check_repo_and_number(repo: &str, number: u64) -> Result<(), WorktreeError> {
+    let plain = repo_slug_of_url(repo).is_some_and(|s| s.eq_ignore_ascii_case(repo));
+    if !plain || number == 0 {
         return refuse("the pull request must be named as <owner>/<repo> and a number");
     }
+    Ok(())
+}
+
+fn check_request(req: &Request) -> Result<(), WorktreeError> {
+    check_repo_and_number(req.repo, req.number)?;
     let bad_sha = req.approved_sha.is_some_and(|s| {
         !SHA_LENGTHS.contains(&s.len()) || !s.chars().all(|c| c.is_ascii_hexdigit())
     });
@@ -384,5 +420,33 @@ mod tests {
             assert!(merge_with(f.dir.path(), &req, Some(&f.gh)).is_err());
         }
         assert!(f.calls().is_empty());
+    }
+
+    #[test]
+    fn checks_reports_overall_and_individual_check_states_without_merging() {
+        let pending = r#",{"name":"lint","status":"IN_PROGRESS","conclusion":""}"#;
+        let f = fixture(&view(SHA, pending));
+        let got = checks_with(f.dir.path(), "acme/widgets", 7, Some(&f.gh)).unwrap();
+        assert_eq!(got.overall, "pending");
+        assert_eq!(got.checks.len(), 2);
+        assert_eq!(got.checks[0].name, "ci");
+        assert_eq!(
+            got.checks[0].state,
+            hq_core::merge_check::CheckState::Passed
+        );
+        assert_eq!(got.checks[1].name, "lint");
+        assert_eq!(
+            got.checks[1].state,
+            hq_core::merge_check::CheckState::Pending
+        );
+        assert!(!f.calls().contains("pr merge"), "{}", f.calls());
+
+        let red = r#",{"name":"test","status":"COMPLETED","conclusion":"FAILURE"}"#;
+        let f2 = fixture(&view(SHA, red));
+        let got2 = checks_with(f2.dir.path(), "acme/widgets", 7, Some(&f2.gh)).unwrap();
+        assert_eq!(got2.overall, "failed");
+
+        assert!(checks_with(f2.dir.path(), "bad-repo", 7, Some(&f2.gh)).is_err());
+        assert!(checks_with(f2.dir.path(), "acme/widgets", 0, Some(&f2.gh)).is_err());
     }
 }

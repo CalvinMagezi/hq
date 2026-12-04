@@ -42,6 +42,21 @@ cwd = '(?i)\bcd\s+"?(?P<cwd>[^"\s;&|]+)'
 answer = "arrows"
 decline = ["esc"]
 
+# Startup "Confirm folder trust" box: sits above the "Getting started" card, so
+# several non-empty lines appear below its footer.
+[dialogs.trust]
+kind = "trust"
+top = '^╭'
+footer = '(?i)enter to select'
+footer_slack = 14
+question = '(?i)^\s*do you trust\b'
+command_block = ['^\s+╭', '^\s+╰']
+option = '^\s*(?:❯\s*)?(?P<num>\d+)\.\s+(?P<label>\S.*)$'
+selected = '^\s*❯'
+remember = '(?i)don.t ask again|\bremember\b|\balways\b'
+answer = "arrows"
+decline = ["esc"]
+
 # "Copilot needs information." The question, then one option per line, the
 # cursor on one of them. ctrl+d declines and lets the turn go on; esc ends it.
 [dialogs.ask_user]
@@ -54,6 +69,17 @@ selected = '^ ❯'
 typed = '(?i)type your answer'
 answer = "arrows"
 decline = ["ctrl+d"]
+
+[[rules]]
+id = "trust_folder"
+state = "blocked"
+priority = 990
+region = "bottom_non_empty_lines(30)"
+visible_blocker = true
+# Startup "Confirm folder trust" box sits above the "Getting started" card.
+contains = ["Confirm folder trust", "enter to select", "esc to cancel"]
+line_regex = ['^\s*│?\s*(?:❯\s*)?\d+\.\s+\S']
+dialog = "trust"
 
 [[rules]]
 id = "approval_dialog"

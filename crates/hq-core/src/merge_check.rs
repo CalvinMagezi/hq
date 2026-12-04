@@ -3,23 +3,42 @@
 //! and run the same in the tool, the host and the tests.
 
 use crate::publish_check::{is_protected_branch, repo_slug_of_url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Why a pull request is never merged, for the config's `never_merge` list.
 pub const NEVER_MERGE_REASON: &str =
     "this repository's rule is to open pull requests and never merge them";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CheckState {
     Passed,
     Pending,
     Failed,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
     pub name: String,
     pub state: CheckState,
+}
+
+/// Check status of a pull request, read by the host with its own `gh` login.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrChecks {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub state: String,
+    pub is_draft: bool,
+    pub base: String,
+    pub head_ref: String,
+    pub head_sha: String,
+    pub mergeable: String,
+    /// `"passed"`, `"pending"`, `"failed"`, or `"none"` when no checks have reported yet.
+    pub overall: String,
+    pub checks: Vec<Check>,
 }
 
 /// Everything the rules read, gathered by the host from `gh`.
@@ -200,6 +219,36 @@ impl RawCheck {
         };
         Check { name, state }
     }
+}
+
+/// `gh pr view --json ...` as structured check status for a helper's own pull request.
+pub fn checks_from_view(repo: &str, view_json: &str) -> Result<PrChecks, String> {
+    let raw: RawView = serde_json::from_str(view_json)
+        .map_err(|e| format!("could not read the pull request from gh: {e}"))?;
+    let checks: Vec<Check> = raw.rollup.into_iter().map(RawCheck::into_check).collect();
+    let overall = if checks.is_empty() {
+        "none"
+    } else if checks.iter().any(|c| c.state == CheckState::Failed) {
+        "failed"
+    } else if checks.iter().any(|c| c.state == CheckState::Pending) {
+        "pending"
+    } else {
+        "passed"
+    };
+    Ok(PrChecks {
+        repo: repo.to_string(),
+        number: raw.number,
+        title: raw.title,
+        url: raw.url,
+        state: raw.state.to_ascii_uppercase(),
+        is_draft: raw.is_draft,
+        base: raw.base,
+        head_ref: raw.head_ref,
+        head_sha: raw.head_sha,
+        mergeable: raw.mergeable.to_ascii_uppercase(),
+        overall: overall.to_string(),
+        checks,
+    })
 }
 
 /// `gh pr view --json ...` plus what the other two `gh` calls found, as facts for [`judge`].

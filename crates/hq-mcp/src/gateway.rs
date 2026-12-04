@@ -166,6 +166,7 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "agent_delegate",
     "team_roster",
     "harness_session_publish",
+    "harness_session_pr_checks",
     "harness_session_request_merge",
     "sandbox_request",
     "sandbox_denials",
@@ -2038,6 +2039,7 @@ mod tests {
             "context_search",
             "harness_session_events",
             "harness_session_logs",
+            "harness_session_pr_checks",
             "harness_session_publish",
             "harness_session_request_merge",
             "harness_session_status",
@@ -2124,6 +2126,9 @@ mod tests {
             "sandbox_request",
             "report_blocked",
             "report_done",
+            "harness_session_publish",
+            "harness_session_pr_checks",
+            "harness_session_request_merge",
         ] {
             assert!(text.contains(tool), "{tool}");
             assert!(
