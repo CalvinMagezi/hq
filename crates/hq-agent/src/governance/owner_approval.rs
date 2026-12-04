@@ -39,6 +39,8 @@ const ZONE_B_TOOLS: &[&str] = &[
     "host_send",
     "agent_send_message",
     "google_workspace",
+    // Merges pull requests. Only `merge` asks (`needs_owner`); reading them asks nobody.
+    "pr_merge",
 ];
 
 /// Zone C tools: they change HQ itself. A watch fires unattended on an interval with no owner to

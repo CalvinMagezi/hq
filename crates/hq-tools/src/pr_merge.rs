@@ -413,7 +413,7 @@ impl HqTool for PrMergeTool {
     }
 
     fn description(&self) -> &str {
-        "Merge pull requests for the owner (\"merge the PRs\"), on any repository, through a computer's own GitHub login. Two steps. First action check with prs: [\"<owner>/<repo>#<n>\" or the pull request address, ...]: HQ reads each one and reports which are ready (open, not a draft, mergeable, every check passed) and which are not and why; nothing merges. Then action merge with prs: [{pr, sha}] for the ready ones, using the sha check reported: the owner gets ONE approval card listing every pull request with its branch, commit and passing checks, and HQ squash-merges them only after they approve. Never merges by itself, never forces. Say what a refusal means in plain words. Optional host: the computer to use (default: the one that worked on that repository)."
+        "Merge pull requests the owner names. Two steps. First action check with prs: [\"<owner>/<repo>#<n>\" or the pull request address, ...]: HQ reads each one and reports which are ready (open, not a draft, mergeable, every check passed) and which are not and why; nothing merges. Then action merge with prs: [{pr, sha}] for the ready ones, using the sha check reported: the owner gets ONE approval card listing every pull request with its branch, commit and passing checks, and HQ squash-merges them only after they approve. Never merges by itself, never forces. Say what a refusal means in plain words. Optional host: the computer to use (default: the one that worked on that repository)."
     }
 
     fn parameters(&self) -> Value {
