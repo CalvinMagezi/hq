@@ -6,6 +6,7 @@ const item = (id: string, at: string, extra: Partial<NotificationItem['metadata'
   id, kind: 'action_needed', category: 'x', title: id, description: '', state, created_at: at, metadata: extra, actions: [],
 })
 const helper = (id: string) => item(id, '2026-11-17T10:00:00Z', { extra: { source_task: 'session-supervisor' } })
+const handled = (id: string): NotificationItem => ({ ...helper(id), owner_only: false, source_group: 'helpers' })
 
 describe('which item opens by itself', () => {
   test('a sign-in first, then the oldest waiting request', () => {
@@ -20,10 +21,19 @@ describe('which item opens by itself', () => {
 })
 
 describe('helpers in the list', () => {
-  test('their requests fold together and the owner own stay', () => {
-    const { mine, helpers } = splitHelpers([helper('h1'), item('m', '2026-11-17T09:00:00Z'), helper('h2')])
+  test('requests their own sessions answer fold together and the owner own stay', () => {
+    const { mine, helpers } = splitHelpers([handled('h1'), item('m', '2026-11-17T09:00:00Z'), handled('h2')])
     expect(helpers.map((n) => n.id)).toEqual(['h1', 'h2'])
     expect(mine.map((n) => n.id)).toEqual(['m'])
+  })
+  test('a helper block only the owner can decide stays with the owner own', () => {
+    const must: NotificationItem = { ...helper('must'), owner_only: true, source_group: 'you' }
+    const { mine, helpers } = splitHelpers([must, handled('h1')])
+    expect(mine.map((n) => n.id)).toEqual(['must'])
+    expect(helpers.map((n) => n.id)).toEqual(['h1'])
+  })
+  test('an HQ that sends no owner flag folds nothing away', () => {
+    expect(splitHelpers([helper('h1')]).helpers).toEqual([])
   })
   test('three helper updates in a day become one digest, two stay rows', () => {
     expect(digestOf([helper('1'), helper('2')]).helpers).toEqual([])

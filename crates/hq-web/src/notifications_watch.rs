@@ -80,6 +80,7 @@ pub(crate) fn spawn_notifications_watcher(state: Arc<WsState>) {
                         "type": "notification:badge_count",
                         "unread_count": res.unread_count,
                         "pending_approvals_count": res.pending_approvals_count,
+                        "unread_updates_count": res.unread_updates_count,
                     })
                     .to_string(),
                 );

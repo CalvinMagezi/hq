@@ -231,14 +231,28 @@ describe('keeping the inbox: read, Done, silence', () => {
 })
 
 describe('the Inbox on a wide screen', () => {
-  const helperAsk = item({ id: 'h1', metadata: { dialog: { session_id: 's', seq: 1, kind: 'q', question: null, command: null, options: [], approve: null, answered: false } } })
-  test('requests from helpers fold into one closed row under the owner own', async () => {
-    const html = await view({ items: [approval, helperAsk], needsCount: 2 })
+  const dialog = { session_id: 's', seq: 1, kind: 'q', question: null, command: null, options: [], approve: null, answered: false }
+  const helperAsk = item({ id: 'h1', owner_only: false, source_group: 'helpers', metadata: { dialog } })
+  test('requests a helper own session answers fold into one closed row under the owner own', async () => {
+    const html = await view({ items: [approval, helperAsk], needsCount: 1 })
     expect(html).toContain('From helpers · 1')
+    expect(html).toContain(t('inbox_helpers_fold_line'))
     expect(html).toContain('aria-expanded="false"')
     // The folded request is not drawn as a card until the row is opened.
     expect(html.match(/hq-inbox-list/g)).toHaveLength(1)
     expect(html).not.toContain('Helper wants')
+  })
+  test('a helper block only the owner can decide stays with the owner own, not in the row', async () => {
+    const mustAnswer = item({ id: 'h2', owner_only: true, source_group: 'you', metadata: { dialog } })
+    const html = await view({ items: [mustAnswer, helperAsk], needsCount: 1, checkedAt: new Date() })
+    expect(html).toContain('From helpers · 1')
+    expect(html).not.toContain('From helpers · 2')
+    expect(html).not.toContain('all caught up')
+  })
+  test('with only helper requests waiting, Needs you says the owner is caught up', async () => {
+    const html = await view({ items: [helperAsk], needsCount: 0, checkedAt: new Date() })
+    expect(html).toContain('all caught up')
+    expect(html).toContain('From helpers · 1')
   })
   test('three helper updates in a day are one digest row', async () => {
     const helperUpdate = (id: string) => item({ id, kind: 'value_item', actions: ['dismiss'], title: `Helper ${id}`, metadata: { extra: { source_task: 'session-supervisor' } } })
@@ -263,13 +277,12 @@ describe('the Inbox on a wide screen', () => {
 })
 
 describe('the catch-up card', () => {
-  test('appears over the list with Clear old and a way to see only what needs the person', async () => {
-    const html = await view({ items: [approval], needsCount: 8, pile: { waiting: 8, old: 5, rest: 3 }, onClearOld: () => undefined, onToggleNeeds: () => undefined })
-    expect(html).toContain('8 are waiting.')
-    expect(html).toContain('5 are from helpers that already finished or stopped')
-    expect(html).toContain('They are cleared, not allowed.')
-    expect(html).toContain('Clear old')
-    expect(html).toContain('Show the 3 that need you')
+  test('waits inside the closed helpers row, never above the owner own requests', async () => {
+    const helperAsk = item({ id: 'h1', owner_only: false, source_group: 'helpers' })
+    const html = await view({ items: [approval, helperAsk], needsCount: 1, pile: { waiting: 8, old: 5, rest: 3 }, onClearOld: () => undefined })
+    expect(html).toContain('From helpers · 1')
+    expect(html).not.toContain('Clear old')
+    expect(html).not.toContain('Show the 3 that need you')
   })
   test('is not drawn without a pile, and Done lists what was cleared with Restore', async () => {
     expect(await view({ items: [approval] })).not.toContain('Clear old')

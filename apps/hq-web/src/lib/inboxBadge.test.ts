@@ -28,3 +28,12 @@ test('badge follows the store count the desktop indicator reads', () => {
   setNotificationCounts(150, 1)
   expect(inboxBadge(useHQStore.getState().unreadNotificationsCount)?.label).toBe('99+')
 })
+
+test('Activity counts the unread updates the server names, or what is left after the requests from an older HQ', () => {
+  const { setNotificationCounts } = useHQStore.getState()
+  setNotificationCounts(282, 2, 18)
+  expect(useHQStore.getState().unreadUpdatesCount).toBe(18)
+  setNotificationCounts(5, 2)
+  expect(useHQStore.getState().unreadUpdatesCount).toBe(3)
+  setNotificationCounts(0, 0)
+})

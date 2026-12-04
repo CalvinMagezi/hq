@@ -57,6 +57,13 @@ only they can decide were lost among them.
   `needs_you_helpers` and `expired_count`. Nothing existing changed.
 * Migration 125 adds `value_items.owner_only`, `expired_reason`, `expired_at`, `restored_at`.
 
+## Counting (web and phone)
+
+`pending_approvals_count` and `needs_you_owner_only` are the same number: waiting decisions that are
+not a helper's own traffic. A helper request (`source_group` `helpers`) that is not `owner_only` is
+counted in `needs_you_helpers` and listed in the "From helpers" row, never in the badge, the header
+pill or the Needs you tab. The list cut keeps every counted request however many newer items there are.
+
 ## Not in this change
 
 The catch-up card, the helper group row, the digest row, the badge switch and the Settings page

@@ -305,7 +305,10 @@ fn counts_split_owner_only_decisions_from_helper_requests_and_list_the_tidied() 
     let res = aggregate_notifications(&db, None, None, 50, true).unwrap();
     assert_eq!(res.needs_you_owner_only, 1);
     assert_eq!(res.needs_you_helpers, 2);
-    assert_eq!(res.pending_approvals_count, 3, "the old count is unchanged");
+    assert_eq!(
+        res.pending_approvals_count, 1,
+        "a helper's request its own session answers is listed, not counted"
+    );
     assert_eq!(res.expired_count, 1);
     let tidied = res
         .notifications
@@ -1029,7 +1032,11 @@ async fn a_silenced_topic_is_listed_but_not_counted_and_hq_is_never_silenced() {
     let res = unsilence_handler(State(state.clone()), AxumPath("helpers".into())).await;
     assert_eq!(res.status(), 200);
     let list = aggregate_notifications(&state.db, Some("pending"), None, 50, true).unwrap();
-    assert_eq!(list.pending_approvals_count, 2);
+    assert_eq!(
+        list.pending_approvals_count, 1,
+        "a helper request its own session answers is never counted, silenced or not"
+    );
+    assert_eq!(list.needs_you_helpers, 1);
 }
 
 #[test]
@@ -1053,8 +1060,66 @@ fn a_background_task_notice_does_not_count_as_needs_you() {
     let res = aggregate_notifications(&db, None, None, 50, true).unwrap();
     assert_eq!(res.notifications.len(), 3, "the notice is still listed");
     assert_eq!(res.pending_approvals_count, 2);
-    assert_eq!(res.needs_you_owner_only, 1);
-    assert_eq!(res.needs_you_helpers, 1);
+    assert_eq!(res.needs_you_owner_only, 2);
+    assert_eq!(res.needs_you_helpers, 0);
+}
+
+/// 190 helper requests pile up behind one real decision: only the decision counts, and it stays on
+/// the list however many newer helper items and updates there are.
+#[test]
+fn a_crowd_of_helper_requests_neither_counts_nor_hides_the_real_decision() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = hq_db::Database::open_memory().unwrap();
+    let mut sign_in = ValueItem::new("device-sign-in", ValueKind::ActionNeeded, "t", "b")
+        .with_dedup_key("sign-in-1")
+        .owner_only(true);
+    sign_in.created_at -= chrono::Duration::days(3);
+    hq_db::value_items::insert(&db, &sign_in).unwrap();
+    // A sandbox-off style approval is not a helper's own traffic: it counts.
+    let mut grant = ValueItem::new("sandbox-grants", ValueKind::ActionNeeded, "t", "b")
+        .with_dedup_key("sandbox-request-1");
+    grant.created_at -= chrono::Duration::days(2);
+    hq_db::value_items::insert(&db, &grant).unwrap();
+    for n in 0..190 {
+        let item = ValueItem::new("session-supervisor", ValueKind::ActionNeeded, "t", "b")
+            .with_dedup_key(format!("session-blocked-hs-{n}-1"))
+            .owner_only(false);
+        hq_db::value_items::insert(&db, &item).unwrap();
+    }
+    for n in 0..30 {
+        let fyi = ValueItem::new("daily_brief", ValueKind::Fyi, "t", "b")
+            .with_dedup_key(format!("brief-{n}"));
+        hq_db::value_items::insert(&db, &fyi).unwrap();
+    }
+
+    let res = aggregate_notifications(&db, Some("pending"), None, 50, false).unwrap();
+    assert_eq!(res.pending_approvals_count, 2);
+    assert_eq!(res.needs_you_owner_only, 2);
+    assert_eq!(res.needs_you_helpers, 190);
+    assert_eq!(res.notifications.len(), 50);
+    for id in [&sign_in.id, &grant.id] {
+        assert!(
+            res.notifications
+                .iter()
+                .any(|n| n.id == format!("val_{id}")),
+            "an old request that counts is never cut from the list"
+        );
+    }
+}
+
+/// A helper block the runtime flagged owner-only (it would lose work, or a policy escalated it)
+/// is the owner's: it counts like any other decision.
+#[test]
+fn an_owner_only_helper_block_still_counts() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = hq_db::Database::open_memory().unwrap();
+    let blocked = ValueItem::new("session-supervisor", ValueKind::ActionNeeded, "t", "b")
+        .with_dedup_key("session-blocked-hs-1-1")
+        .owner_only(true);
+    hq_db::value_items::insert(&db, &blocked).unwrap();
+    let res = aggregate_notifications(&db, Some("pending"), None, 50, false).unwrap();
+    assert_eq!(res.pending_approvals_count, 1);
+    assert_eq!(res.needs_you_helpers, 0);
 }
 
 #[tokio::test]

@@ -11,7 +11,6 @@ import { fetchTasksClient, type TaskItem } from '~/lib/tasksApi'
 import { helperStatusLabel, type ChatHelperRun, type ChatHelperStatus } from '~/lib/subagentHelpers'
 import { useHQStore } from '~/store/hqStore'
 import { useVaultNoteStore } from '~/store/vaultNoteStore'
-import { unreadUpdates } from '~/lib/inboxView'
 import type { InboxTab } from '~/lib/notificationsApi'
 import type { PaneState, PaneTab } from '~/lib/workPane'
 
@@ -35,8 +34,7 @@ interface Props {
 /** The pane beside a chat: what needs the person, what happened, the tasks in progress, and the helpers this chat watches. */
 export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Props) {
   const needs = useHQStore((s) => s.pendingApprovalsCount)
-  const unread = useHQStore((s) => unreadUpdates(s.unreadNotificationsCount, s.pendingApprovalsCount))
-  const count = (id: PaneTab) => (id === 'needs' ? needs : id === 'activity' ? unread : 0)
+  const unread = useHQStore((s) => s.unreadUpdatesCount)
   return (
     <>
       <div className="a-pane-head hq-pane-head">
@@ -51,7 +49,11 @@ export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Pr
               aria-controls="hq-pane-panel"
               tabIndex={pane.tab === tab.id ? 0 : -1}
               className="hq-pane-tab"
-              onClick={() => onTab(tab.id)}
+              onClick={(e) => {
+                onTab(tab.id)
+                // Four tabs do not always fit beside the close button; the one chosen is never left out of sight.
+                e.currentTarget.scrollIntoView?.({ inline: 'nearest', block: 'nearest' })
+              }}
               onKeyDown={(e) => {
                 const at = TABS.findIndex((x) => x.id === pane.tab)
                 const next = e.key === 'ArrowRight' ? at + 1 : e.key === 'ArrowLeft' ? at - 1 : null
@@ -63,7 +65,9 @@ export function WorkPane({ pane, onTab, onClose, chatHelpers = [], helpers }: Pr
               }}
             >
               {t(tab.label)}
-              {count(tab.id) > 0 && <em className="a-count">{count(tab.id)}</em>}
+              {/* Only Needs you carries a number; Activity has a quiet dot while something is unread, as the Inbox page does. */}
+              {tab.id === 'needs' && needs > 0 && <em className="a-count">{needs}</em>}
+              {tab.id === 'activity' && unread > 0 && <span className="a-dot hq-tab-dot" role="img" aria-label={t('inbox_updates_unread')} />}
             </button>
           ))}
         </div>

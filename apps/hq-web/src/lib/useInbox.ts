@@ -18,6 +18,7 @@ import {
   forgetTrustedSite,
   clearableUpdateIds,
   inInboxTab,
+  isFleetHandled,
   type InboxTab,
   type NotificationItem,
   type NotificationState,
@@ -86,6 +87,7 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
   const setNotifications = useHQStore((s) => s.setNotifications)
   const unreadCount = useHQStore((s) => s.unreadNotificationsCount)
   const pendingApprovalsCount = useHQStore((s) => s.pendingApprovalsCount)
+  const unreadUpdatesCount = useHQStore((s) => s.unreadUpdatesCount)
   const setNotificationCounts = useHQStore((s) => s.setNotificationCounts)
   const updateNotificationState = useHQStore((s) => s.updateNotificationState)
   const markRead = useHQStore((s) => s.markNotificationRead)
@@ -101,7 +103,7 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
       if (seq !== loadSeq.current) return
       setNotifications(res.notifications)
       // The Done list has nothing pending in it, so its counts would zero the badge.
-      if (!done) setNotificationCounts(res.unread_count, res.pending_approvals_count)
+      if (!done) setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count)
       setCheckedAt(new Date())
     } catch (e) {
       console.error('Failed to load notifications:', e)
@@ -249,17 +251,14 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
     writeLater(back)
   }
 
-  // The catch-up card: past five waiting requests, the ones from helpers that are done can be cleared together.
+  // The catch-up card sits in the helpers' row: past five waiting helper requests, the ones whose helper is done can be cleared together.
   const helperSessions = useQuery({ queryKey: ['search', 'helpers'], queryFn: () => globalSessionsApi.list({}), enabled: tab === 'pending', staleTime: 30_000, retry: false })
-  const [onlyNeeds, setOnlyNeeds] = useState(false)
   const [clearing, setClearing] = useState(false)
-  const waitingRequests = notifications.filter((n) => inInboxTab(n, 'pending') && n.state === 'pending')
+  const waitingHelperRequests = notifications.filter((n) => inInboxTab(n, 'pending') && n.state === 'pending' && isFleetHandled(n))
   // Without an answer about the helpers nothing is called old, so nothing is offered for clearing by mistake.
-  const stale = useMemo(() => (helperSessions.data ? staleRequests(waitingRequests, helperSessions.data) : []), [waitingRequests, helperSessions.data])
-  const pile = tab === 'pending' ? pileOf(waitingRequests, stale) : null
-  // "Show the ones that need you" sets the old ones aside without clearing them.
-  const staleIds = useMemo(() => new Set(stale.map((n) => n.id)), [stale])
-  const items = onlyNeeds && pile ? rest.filter((n) => !staleIds.has(n.id)) : rest
+  const stale = useMemo(() => (helperSessions.data ? staleRequests(waitingHelperRequests, helperSessions.data) : []), [waitingHelperRequests, helperSessions.data])
+  const pile = tab === 'pending' ? pileOf(waitingHelperRequests, stale) : null
+  const items = rest
   const clearOld = async () => {
     setClearing(true)
     try {
@@ -294,11 +293,8 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
       .then(() => toastNotice(t('inbox_site_removed')))
       .catch(failed)
 
-  // The server's unread count covers every waiting item; Updates is what is left after the requests.
-  const updatesCount =
-    tab === 'resolved'
-      ? Math.max(0, unreadCount - pendingApprovalsCount)
-      : notifications.filter((n) => inInboxTab(n, 'all')).length
+  // Updates counts what is unread, whichever tab is open.
+  const updatesCount = tab === 'resolved' ? unreadUpdatesCount : notifications.filter((n) => inInboxTab(n, 'all')).length
   const canClearAll = tab === 'all' && unreadCount > 0 && clearableUpdateIds(notifications).length > 0
 
   const view: InboxViewProps = {
@@ -323,8 +319,6 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
     pile,
     pileBusy: clearing,
     onClearOld: () => void clearOld(),
-    onlyNeeds,
-    onToggleNeeds: () => setOnlyNeeds((v) => !v),
     cleared: tab === 'resolved' ? clearedDialogs(notifications) : undefined,
     onRestore: (ids) => void restoreGone(ids),
     onLater: sendLater,

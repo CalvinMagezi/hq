@@ -142,9 +142,11 @@ pub(crate) struct NotificationsResponse {
     pub(crate) pending_approvals_count: usize,
     /// Updates that arrived since the owner last read them, silenced topics left out.
     pub(crate) unread_updates_count: usize,
-    /// Waiting decisions only the owner can make; what the phone badge counts.
+    /// Waiting decisions for the owner themselves: the same number as `pending_approvals_count`,
+    /// kept under this name for the phone badge.
     pub(crate) needs_you_owner_only: usize,
-    /// Waiting requests from helpers that the owner's agents are handling.
+    /// Waiting requests from helpers that their own parent, chat or policy answers. They are
+    /// listed, never counted as Needs you.
     pub(crate) needs_you_helpers: usize,
     /// Items the tidy moved out of Needs you that can still be restored.
     pub(crate) expired_count: usize,
@@ -203,6 +205,14 @@ const NOTICE_KEYS: &[&str] = &[
 /// A pending action-needed item counts toward Needs you only when someone must decide it.
 fn needs_a_human(n: &NotificationItem) -> bool {
     n.owner_only || !n.notice
+}
+
+/// A request from a helper session that is not marked owner-only: the session's parent, driving
+/// chat, task lead or command policy answers it (`session_supervisor::alerts`, `FleetQuiet`), and
+/// it reaches the owner only as a decision the runtime flagged owner-only. It is listed under
+/// helpers, but it never counts toward Needs you.
+fn fleet_handled(n: &NotificationItem) -> bool {
+    n.source_group == "helpers" && !n.owner_only
 }
 
 /// A sub-agent run's alert is read in plain words whatever text the row was stored with: rows
@@ -481,22 +491,21 @@ pub(crate) fn aggregate_notifications(
     }
 
     let pending = || all.iter().filter(|n| n.state == NotificationState::Pending);
-    // The badge: a silenced topic waits in the list without counting.
-    let pending_approvals_count = pending()
-        .filter(|n| n.kind == NotificationKind::ActionNeeded && !n.silenced && needs_a_human(n))
-        .count();
-    let unread_updates_count = pending()
-        .filter(|n| n.kind == NotificationKind::ValueItem && !n.read && !n.silenced)
-        .count();
-    let unread_count = pending().count();
     let waiting_decisions = || {
         pending()
             .filter(|n| n.kind == NotificationKind::ActionNeeded && !n.silenced && needs_a_human(n))
     };
-    let needs_you_owner_only = waiting_decisions().filter(|n| n.owner_only).count();
-    let needs_you_helpers = waiting_decisions().filter(|n| !n.owner_only).count();
+    // The badge: a silenced topic waits in the list without counting, and so does a helper's
+    // request that its own session answers.
+    let pending_approvals_count = waiting_decisions().filter(|n| !fleet_handled(n)).count();
+    let unread_updates_count = pending()
+        .filter(|n| n.kind == NotificationKind::ValueItem && !n.read && !n.silenced)
+        .count();
+    let unread_count = pending().count();
+    let needs_you_owner_only = pending_approvals_count;
+    let needs_you_helpers = waiting_decisions().filter(|n| fleet_handled(n)).count();
     let expired_count = restorable_expired_count(db)?;
-    all.truncate(limit);
+    keep_requests_in_cut(&mut all, limit);
     // Counts above never read the per-card facts, so only the rows returned pay for them.
     let all = enrich_items(db, all)?;
 
@@ -509,6 +518,27 @@ pub(crate) fn aggregate_notifications(
         needs_you_helpers,
         expired_count,
     })
+}
+
+/// Cuts the newest-first list to `limit`, but never drops a request the owner has to answer: a
+/// crowd of newer updates and helper traffic must not push it off the list while it still counts.
+fn keep_requests_in_cut(all: &mut Vec<NotificationItem>, limit: usize) {
+    let counts = |n: &NotificationItem| {
+        n.state == NotificationState::Pending
+            && n.kind == NotificationKind::ActionNeeded
+            && !n.silenced
+            && needs_a_human(n)
+            && !fleet_handled(n)
+    };
+    let mut room = limit.saturating_sub(all.iter().filter(|n| counts(n)).count());
+    all.retain(|n| {
+        if counts(n) {
+            return true;
+        }
+        let keep = room > 0;
+        room = room.saturating_sub(1);
+        keep
+    });
 }
 
 /// Items the tidy expired within the restore window and the owner has not cleared.
@@ -1010,6 +1040,7 @@ fn announce_inbox(state: &WsState) {
                 "type": "notification:badge_count",
                 "unread_count": res.unread_count,
                 "pending_approvals_count": res.pending_approvals_count,
+                        "unread_updates_count": res.unread_updates_count,
                 "unread_updates_count": res.unread_updates_count,
             })
             .to_string(),
