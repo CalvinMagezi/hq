@@ -16,6 +16,8 @@ import { RememberedChip } from './RememberedChip'
 import { madeNotes, type MadeNote } from '~/lib/replySources'
 import { ThinkingPanel } from './ThinkingPanel'
 import { IdText } from './IdChip'
+import { FromChips } from './FromChips'
+import type { TopicRef } from '~/lib/topicRef'
 import { shortId } from '~/lib/idChips'
 import type { NoticeMeta } from '~/lib/workStamp'
 import { MessageAttachments } from './AttachmentChips'
@@ -56,6 +58,8 @@ interface DisplayMessage {
   offRecord?: boolean
   /** An owner-facing line: drawn as one quiet line, with no footers or actions. */
   notice?: NoticeMeta
+  /** Topics this reply drew on. */
+  fromTopics?: TopicRef[]
 }
 
 /** The message a reply answers, as its bubble quotes it. `null` text: it is no longer loaded here. */
@@ -163,6 +167,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       {made.map((n) => (
         <MadeCard key={n.path} note={n} onOpen={(note) => onOpenMade?.(note)} />
       ))}
+      {!isUser && !live && message.fromTopics && <FromChips topics={message.fromTopics} />}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
       {!isUser && !live && quick && onQuickPick && onQuickOther && <QuickReplies state={quick} onPick={onQuickPick} onOther={onQuickOther} />}
 

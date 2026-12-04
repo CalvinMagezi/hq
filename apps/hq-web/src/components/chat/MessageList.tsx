@@ -13,7 +13,10 @@ import { isMcpLocked } from './mcpLock'
 import type { MadeNote } from '~/lib/replySources'
 import { quickState } from '~/lib/quickReplies'
 import { buildRows } from '~/lib/workRows'
+import { feedRows, lookupMessages, type Feed, type FeedRow, type LoadOlder } from '~/lib/topicsFeed'
 import { WorkRow } from './WorkRow'
+import { DayLabel, topicRow } from './TopicRows'
+import { useTopicsUi } from './TopicsContext'
 
 // Start fetching the previous page a little before the very top is reached.
 const LOAD_OLDER_MARGIN = '400px 0px 0px 0px'
@@ -59,6 +62,8 @@ interface Props {
   onQuickOther?: (card: ThreadMessage) => void
   /** What HQ knows of the helper behind a work row: its name, and whether it is working now. */
   workInfo?: (sessionId: string | undefined) => { name?: string; running: boolean }
+  /** The main chat drawn by topics: cards and markers in place of folded messages. Absent, the flat list is drawn. */
+  topics?: { feed: Feed; tail: ThreadMessage[]; olderAvailable: boolean; loadOlder: LoadOlder }
 }
 
 /** The quoted line for a message that answers another, from the messages loaded here. */
@@ -69,19 +74,23 @@ export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined
 }
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
-export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo }: Props) {
+export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo, topics }: Props) {
   const liveTurn = useLiveTurn(threadId)
   const { connected } = useWS()
   const unansweredKey = connected ? 'fail_finish_reply_no_reply' : 'fail_finish_reply_unreachable'
-  const olderAvailable = useThreadStore((s) => (threadId ? s.olderAvailable[threadId] ?? false : false))
+  const flatOlderAvailable = useThreadStore((s) => (threadId ? s.olderAvailable[threadId] ?? false : false))
+  const olderAvailable = topics ? topics.olderAvailable : flatOlderAvailable
+  const ui = useTopicsUi()
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   // Helper chatter is one row per piece of work; everything else stays a bubble.
-  const rows = useMemo(() => buildRows(messages), [messages])
+  const rows: FeedRow[] = useMemo(() => (topics ? feedRows(topics.feed.items, topics.tail) : buildRows(messages)), [messages, topics])
+  // Replies quote, and cards of questions look up, the messages that are on screen.
+  const lookup = useMemo(() => (topics ? lookupMessages(topics.feed.items, topics.tail) : messages), [messages, topics])
   const activity = `${messages.length}:${liveTurn?.content.length ?? 0}:${liveTurn?.toolSteps.length ?? 0}`
   const { atBottom, hasUnseen, scrollToBottom } = useStickToBottom(scrollRef, contentRef, threadId, activity)
-  const olderPage = useOlderPages(threadId, olderAvailable, scrollRef, sentinelRef, messages[0]?.messageId)
+  const olderPage = useOlderPages(threadId, olderAvailable, scrollRef, sentinelRef, topics ? topics.feed.items[0]?.itemId : messages[0]?.messageId, topics?.loadOlder)
 
   useEffect(() => {
     if (followSignal > 0) scrollToBottom()
@@ -109,13 +118,15 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
             </div>
           )}
 
-          {messages.length === 0 && !liveTurn && <StartScreen onPick={onPick} />}
+          {messages.length === 0 && !topics && !liveTurn && <StartScreen onPick={onPick} />}
 
           {rows.map((row) => {
             if (row.kind === 'work') {
               const info = workInfo?.(row.sessionId)
               return <WorkRow key={row.id} id={row.id} messages={row.messages} name={info?.name} running={info?.running ?? false} />
             }
+            if (row.kind === 'day') return <DayLabel key={row.id} at={row.at} />
+            if (row.kind === 'topic') return topicRow(row.item, ui.openTopic)
             const { message: m, index: i } = row
             return (
             <StreamErrorBoundary key={m.messageId} plainText={m.content} resetKey={m.content}>
@@ -139,16 +150,17 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                 starred: m.starred,
                 offRecord: m.offRecord,
                 notice: m.notice,
+                fromTopics: m.fromTopics,
               }}
-              quoted={quotedFor(messages, m.replyTo)}
-              quick={isSaved(m) ? quickState(messages, m) : null}
+              quoted={quotedFor(lookup, m.replyTo)}
+              quick={isSaved(m) ? quickState(lookup, m) : null}
               onQuickPick={onQuickReply ? (text) => onQuickReply(m, text) : undefined}
               onQuickOther={onQuickOther ? () => onQuickOther(m) : undefined}
               onReply={onReply && isSaved(m) && !m.driver ? () => onReply(m) : undefined}
               onStar={onStar && isSaved(m) && !m.offRecord ? () => onStar(m) : undefined}
               onOpenUsed={onOpenUsed && m.role === 'assistant' ? () => onOpenUsed(m) : undefined}
               onOpenMade={onOpenMade}
-              onEdit={m.role === 'user' && !liveTurn && isSaved(m) && !isMcpLocked(messages, i) ? () => onEdit(m) : undefined}
+              onEdit={m.role === 'user' && !liveTurn && isSaved(m) && !isMcpLocked(lookup, i) ? () => onEdit(m) : undefined}
               onRegenerate={canRegenerate && m === last ? onRegenerate : undefined}
               onSave={onSave && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onSave(m) : undefined}
               onMakeTask={onMakeTask && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onMakeTask(m) : undefined}
@@ -199,6 +211,7 @@ function useOlderPages(
   scrollRef: React.RefObject<HTMLDivElement | null>,
   sentinelRef: React.RefObject<HTMLDivElement | null>,
   firstId: string | undefined,
+  loadOverride?: LoadOlder,
 ) {
   const [loading, setLoading] = useState(false)
   const before = useRef<{ height: number; top: number } | null>(null)
@@ -209,7 +222,8 @@ function useOlderPages(
     before.current = { height: el.scrollHeight, top: el.scrollTop }
     setLoading(true)
     try {
-      await loadOlderMessages(threadId)
+      if (loadOverride) await loadOverride()
+      else await loadOlderMessages(threadId)
     } catch (err) {
       console.warn('MessageList: failed to load earlier messages', err)
       before.current = null
