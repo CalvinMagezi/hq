@@ -17,6 +17,7 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-chat-detail{position:relative;display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .hq-chat-drop{position:absolute;inset:8px;z-index:30;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;border:2px dashed var(--line);border-radius:var(--radius-md);background:var(--surface-100);pointer-events:none}
 .hq-block{display:block}
+.hq-comp[hidden]{display:none}
 .hq-comp{position:relative;flex:none;display:flex;flex-direction:column}
 /* The field draws the focus ring (`.a-comp-field:focus-within`), so the box inside it does not. */
 .hq-comp .a-comp-field textarea:focus-visible{outline:none}
@@ -281,3 +282,26 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-topic-wait{display:flex;flex-direction:column;gap:4px}
 .hq-topic-mid{display:flex;flex-direction:column;gap:12px}
 .hq-topic-state{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:24px 0}
+
+/* Topics: picking messages to fold or move (T-Phone-Fold). The whole row is one checkbox; what is inside cannot be tapped. */
+.hq-pick{position:relative;display:flex;align-items:stretch;gap:8px;border-radius:var(--radius-md,12px)}
+.hq-pick.is-on{background:color-mix(in srgb,var(--brand-blue,#2b6cb0) 10%,transparent)}
+.hq-pick.is-off{opacity:.45}
+.hq-pick-hit{position:absolute;inset:0;z-index:1;display:flex;align-items:center;justify-content:flex-start;min-height:44px;padding:0 0 0 4px;background:transparent;border:0;cursor:pointer;border-radius:inherit}
+.hq-pick-hit:focus-visible{outline:2px solid var(--focus-ring,currentColor);outline-offset:-2px}
+.hq-pick-box{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:6px;border:2px solid var(--line-strong,var(--line));background:var(--surface-000);color:var(--ink)}
+.hq-pick.is-on .hq-pick-box{background:var(--brand-blue,#2b6cb0);border-color:var(--brand-blue,#2b6cb0);color:#fff}
+.hq-pick-body{flex:1;min-width:0;padding-left:36px;pointer-events:none;display:flex;flex-direction:column;gap:inherit}
+
+.hq-foldbar{flex:none;display:flex;flex-direction:column;gap:8px;padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface-000)}
+.hq-foldbar-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hq-foldbar-row{display:flex;align-items:flex-end;gap:8px}
+.hq-foldbar-name{flex:1;min-width:0}
+.hq-foldbar-go{align-self:stretch;min-height:44px}
+.hq-topic-picker{display:flex;flex-direction:column;gap:4px;max-height:60vh;overflow:auto}
+.hq-fix{display:flex;flex-direction:column;gap:4px}
+.hq-fix-form{display:flex;flex-direction:column;gap:12px;padding:8px 0}
+.hq-fix-actions{display:flex;justify-content:flex-end;gap:8px}
+.hq-fix-danger b{color:var(--danger)}
+.hq-away-fold{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;min-height:44px}
+.hq-pick .hq-msg-actions{display:none}

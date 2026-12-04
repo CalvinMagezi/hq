@@ -60,6 +60,8 @@ export type TopicItem =
       lastActivityAt: string
       /** When the stretch began. Not in contract version 1, so absent today: the card then shows only when it ended. */
       firstAt?: string
+      /** The event that undoes the fold that made this card. Not in contract version 1, so absent today: the fold line then has no Undo. */
+      undoEvent?: number
     }
   | { kind: 'marker'; itemId: string; topic: TopicRef; foldId: string; count: number; firstMessageId: string; lastMessageId: string; at: string }
   | { kind: 'tag_header'; itemId: string; topic: TopicRef; at: string }
@@ -144,6 +146,7 @@ export function parseItem(raw: unknown): TopicItem | null {
         foldedAt: str(r.folded_at) ?? '',
         lastActivityAt: str(r.last_activity_at) ?? '',
         firstAt: str(r.first_at),
+        undoEvent: typeof r.undo_event === 'number' ? r.undo_event : undefined,
       }
     }
     case 'marker': {

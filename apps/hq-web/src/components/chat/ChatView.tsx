@@ -38,6 +38,8 @@ import { FOCUS_DELAY_MS, type Editing } from './chatViewTypes'
 import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
 import { TopicsUiContext } from './TopicsContext'
+import { FoldBar } from './FoldPicker'
+import { lookupMessages } from '~/lib/topicsFeed'
 import { useTopicsChat } from './useTopicsChat'
 import { TopicPane } from './TopicPane'
 import { newestSaved } from './useTopicsFeed'
@@ -82,7 +84,6 @@ export function ChatView({ active, threadId }: Props) {
   const modelName = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data
   // The reply whose "What HQ used" sheet is open.
   const [usedFor, setUsedFor] = useState<ThreadMessage | null>(null)
-  const { card: awayCard, clear: clearAway } = useAwayCard()
   // The Shelf, opened from the toast that follows a star.
   const [shelfOpen, setShelfOpen] = useState(false)
   const [followSignal, setFollowSignal] = useState(0)
@@ -125,6 +126,7 @@ export function ChatView({ active, threadId }: Props) {
   const mainThreadId = threads.find((x) => x.main)?.threadId ?? null
   // Topics: the main chat drawn as cards and messages, when the owner has them on and the server speaks the contract.
   const topics = useTopicsChat(active, activeThreadId, !!activeThreadId && activeThreadId === mainThreadId, messages)
+  const { card: awayCard, clear: clearAway, foldsUndone } = useAwayCard(topics.list?.feed.items)
 
   const { sendChat, handleSend, startEdit, regenerate, handleStop, editLast } = useChatSend({
     activeThreadId,
@@ -252,6 +254,10 @@ export function ChatView({ active, threadId }: Props) {
           view={awayCard}
           onSeeAll={() => activeThreadId && panes().showTab(activeThreadId, 'activity')}
           onClear={clearAway}
+          onFoldsUndone={() => {
+            foldsUndone()
+            void topics.refresh()
+          }}
         />
       )}
       <DrivingStrip sessions={watched.sessions} onOpen={() => activeThreadId && panes().showTab(activeThreadId, 'helpers')} />
@@ -337,6 +343,10 @@ export function ChatView({ active, threadId }: Props) {
         </div>
       )}
 
+      {topics.fold.active && (
+        <FoldBar picking={topics.fold} messages={topics.list ? lookupMessages(topics.list.feed.items, topics.list.tail) : messages} onDone={() => void topics.refresh()} />
+      )}
+      {!topics.fold.active && (
       <ChatComposer
         ref={inputRef}
         value={input}
@@ -357,6 +367,7 @@ export function ChatView({ active, threadId }: Props) {
         connected={connected}
         hasKeptFiles={(editing?.attachments.length ?? 0) > 0}
       />
+      )}
     </div>
   )
 
@@ -374,6 +385,7 @@ export function ChatView({ active, threadId }: Props) {
       outbox={outboxChat}
       latestSaved={newestSaved(messages)}
       onClose={topics.close}
+      onOpen={topics.open}
     />
   ) : undefined
   const side = activeThreadId ? (

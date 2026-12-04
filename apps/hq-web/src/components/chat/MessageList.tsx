@@ -17,6 +17,9 @@ import { feedRows, lookupMessages, type Feed, type FeedRow, type LoadOlder } fro
 import { WorkRow } from './WorkRow'
 import { DayLabel, topicRow } from './TopicRows'
 import { useTopicsUi } from './TopicsContext'
+import { PickRow } from './FoldPicker'
+import { NOT_PICKING } from './usePicking'
+import { pickable } from '~/lib/topicPick'
 
 // Start fetching the previous page a little before the very top is reached.
 const LOAD_OLDER_MARGIN = '400px 0px 0px 0px'
@@ -130,6 +133,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
             const { message: m, index: i } = row
             return (
             <StreamErrorBoundary key={m.messageId} plainText={m.content} resetKey={m.content}>
+            <PickRow id={m.messageId} picking={ui.fold ?? NOT_PICKING} pickable={pickable(m)}>
             <ChatBubble
               key={m.messageId}
               message={{
@@ -164,7 +168,9 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
               onRegenerate={canRegenerate && m === last ? onRegenerate : undefined}
               onSave={onSave && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onSave(m) : undefined}
               onMakeTask={onMakeTask && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onMakeTask(m) : undefined}
+              onFold={ui.fold && pickable(m) ? () => ui.fold?.start(m.messageId) : undefined}
             />
+            </PickRow>
             </StreamErrorBoundary>
             )
           })}

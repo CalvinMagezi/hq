@@ -45,21 +45,21 @@ Rules this list holds to:
 | [x] T-CARD-3 | T-Phone-Main | Card with a running helper: running state in label | `TopicCard` | `topicRows.test.tsx` |
 | [x] T-CARD-4 | T-Phone-Away | Card opens the topic (pane on wide, full view on narrow); 44 px target; colour never the only signal | `TopicCard` | `topicRows.test.tsx` |
 | [x] T-MARK-1 | T-Gaps | Earlier stretch of a folded topic: one-line marker at its own time | `TopicMarker` | `topicRows.test.tsx` |
-| T-FOLD-1 | T-Phone-Away, T-Web-Main | Fold line "Away 1 h 04 min. Folded into 3 topics." with Undo, merged with "While you were away" into one return surface | `AwayCard` (extended), `lib/awayCard.ts` | `awayCard.test.ts` |
-| T-FOLD-2 | T-Web-Main | Undo on the fold line undoes every fold of that return | `AwayCard`, `useTopicActions` | `topicActions.test.ts` |
-| T-HAND-1 | T-Phone-Fold | Fold by hand: a message action starts selection mode with checkboxes | `FoldPicker`, `MessageSheet` | `foldPicker.test.tsx` |
-| T-HAND-2 | T-Phone-Fold | Sheet "Fold N messages": tap to add or remove, topic name field, Fold | `FoldPicker` | `foldPicker.test.tsx` |
-| T-HAND-3 | T-Phone-Fold | "Add to a topic" picks an existing topic (picker lists via `GET /api/topics`) | `FoldPicker` | `foldPicker.test.tsx` |
-| T-HAND-4 | contract | Errors: `bad_name`, `bad_messages`, `topics_off` shown in words | `FoldPicker` | `foldPicker.test.tsx` |
-| T-FIX-1 | T-Phone-Fix | "Fix this topic" sheet lists Rename, Merge, Move out, Keep open, Remove | `TopicFixSheet` | `topicFix.test.tsx` |
-| T-FIX-2 | T-Phone-Fix | Rename (the #tag keeps working) | `TopicFixSheet` | `topicFix.test.tsx` |
-| T-FIX-3 | T-Phone-Fix | Merge into another topic (picker) | `TopicFixSheet` | `topicFix.test.tsx` |
-| T-FIX-4 | T-Phone-Fix | Move messages out (pick them, to a topic or loose) | `TopicFixSheet`, `FoldPicker` | `topicFix.test.tsx` |
-| T-FIX-5 | T-Phone-Fix | Keep open toggle ("Never folds or settles") | `TopicFixSheet` | `topicFix.test.tsx` |
-| T-FIX-6 | T-Phone-Fix | Remove the topic ("Messages stay in the chat"), asks once | `TopicFixSheet` | `topicFix.test.tsx` |
-| T-FIX-7 | T-Life, contract | Undo for each fix from the toast; "changed" and "already_undone" explained | `useTopicActions`, `TopicUndoToast` | `topicActions.test.ts` |
-| T-SUG-1 | T-Phone-Suggest | HQ suggests a fold: "New subject. Fold "X" (12 messages) into a topic?" with Fold and Not now | `FoldSuggestion` | `foldSuggestion.test.tsx` |
-| T-SUG-2 | T-Phone-Suggest | Not now remembers per topic on this device and does not ask again | `FoldSuggestion`, `lib/topicSuggest.ts` | `topicSuggest.test.ts` |
+| [x] T-FOLD-1 | T-Phone-Away, T-Web-Main | Fold line "Away 1 h 04 min. Folded into 3 topics." with Undo, merged with "While you were away" into one return surface. Undo shows only when the cards carry `undo_event` (not in contract v1: see `docs/techdebt/topics-web-wire-gaps.md`); browser check: line and Undo seen with mocked events | `AwayCard` (extended), `lib/awayCard.ts` | `awayCard.test.ts` |
+| [x] T-FOLD-2 | T-Web-Main | Undo on the fold line undoes every fold of that return | `AwayCard`, `useTopicActions` | `topicActions.test.ts` |
+| [x] T-HAND-1 | T-Phone-Fold | Fold by hand: a message action starts selection mode with checkboxes | `FoldPicker`, `MessageSheet` | `foldPicker.test.tsx` |
+| [x] T-HAND-2 | T-Phone-Fold | Sheet "Fold N messages": tap to add or remove, topic name field, Fold | `FoldPicker` | `foldPicker.test.tsx` |
+| [x] T-HAND-3 | T-Phone-Fold | "Add to a topic" picks an existing topic (picker lists via `GET /api/topics`) | `FoldPicker` | `foldPicker.test.tsx` |
+| [x] T-HAND-4 | contract | Errors: `bad_name`, `bad_messages`, `topics_off` shown in words | `FoldPicker` | `foldPicker.test.tsx` |
+| [x] T-FIX-1 | T-Phone-Fix | "Fix this topic" sheet lists Rename, Merge, Move out, Keep open, Remove | `TopicFixSheet` | `topicFix.test.tsx` |
+| [x] T-FIX-2 | T-Phone-Fix | Rename (the #tag keeps working) | `TopicFixSheet` | `topicFix.test.tsx` |
+| [x] T-FIX-3 | T-Phone-Fix | Merge into another topic (picker) | `TopicFixSheet` | `topicFix.test.tsx` |
+| [x] T-FIX-4 | T-Phone-Fix | Move messages out (pick them, to a topic or loose) | `TopicFixSheet`, `FoldPicker` | `topicFix.test.tsx` |
+| [x] T-FIX-5 | T-Phone-Fix | Keep open toggle ("Never folds or settles") | `TopicFixSheet` | `topicFix.test.tsx` |
+| [x] T-FIX-6 | T-Phone-Fix | Remove the topic ("Messages stay in the chat"), asks once | `TopicFixSheet` | `topicFix.test.tsx` |
+| [x] T-FIX-7 | T-Life, contract | Undo for each fix from the toast; "changed" and "already_undone" explained | `useTopicActions`, `TopicUndoToast` | `topicActions.test.ts` |
+| [~] T-SUG-1 | T-Phone-Suggest | HQ suggests a fold: "New subject. Fold "X" (12 messages) into a topic?" with Fold and Not now. Component built and tested; nothing on the wire carries the offer yet (R6), so nothing draws it | `FoldSuggestion` | `foldSuggestion.test.tsx` |
+| [x] T-SUG-2 | T-Phone-Suggest | Not now remembers per topic on this device and does not ask again | `FoldSuggestion`, `lib/topicSuggest.ts` | `topicSuggest.test.ts` |
 
 ## R3 Find and open
 
@@ -90,7 +90,7 @@ Rules this list holds to:
 | T-SET-3 | T-Phone-Search | Bring back on a settled topic | `useTopicActions` | `topicActions.test.ts` |
 | [x] T-SCALE-1 | T-Phone-Scale | Neighbouring quiet cards collapse to "N topics" with the names, day labels | `TopicGroupRow` | `topicRows.test.tsx` |
 | [x] T-SCALE-2 | T-Phone-Scale | A card that needs you is never inside a group | server (contract); web draws what it gets | `topicRows.test.tsx` |
-| [~] T-SCALE-3 | T-Phone-Scale | A tap on a group opens its topics (list of up to three; the item names no more, so the rest are found by search). Row built, list sheet comes with the pane PR | `TopicGroupRow` | `topicRows.test.tsx` |
+| [x] T-SCALE-3 | T-Phone-Scale | A tap on a group opens its topics (list of up to three; the item names no more, so the rest are found by search). Row opens a sheet listing those topics, with the search note when there are more | `TopicGroupRow` | `topicRows.test.tsx` |
 | [x] T-LINE-1 | T-Phone-Away | Card line from `line`, absent before R4 | `TopicCard` | `topicRows.test.tsx` |
 
 ## Cross-cutting

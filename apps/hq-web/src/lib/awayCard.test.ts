@@ -60,3 +60,54 @@ test('when the person left is kept on the device and read back', () => {
   store.set('hq-away-seen', 'garbled')
   expect(readLeftAt()).toBeNull()
 })
+
+import { awayCardView, awayFolds, awayTime, foldLine } from './awayCard'
+import type { TopicItem } from './topicsApi'
+
+const card = (id: string, foldedAt: number, undoEvent?: number): TopicItem => ({
+  kind: 'card',
+  itemId: `card-${id}`,
+  topic: { id, tag: id, name: id },
+  foldId: `f-${id}`,
+  count: 3,
+  firstMessageId: '',
+  lastMessageId: '',
+  stretches: 0,
+  needsOwner: false,
+  running: false,
+  foldedAt: new Date(foldedAt).toISOString(),
+  lastActivityAt: new Date(foldedAt).toISOString(),
+  undoEvent,
+})
+
+test('the fold line counts the topics folded since the person left, once each', () => {
+  const items = [card('a', LEFT + 1000, 4), card('b', LEFT + 2000, 5), card('b', LEFT + 3000, 5), card('old', LEFT - HOUR, 1)]
+  const f = awayFolds(items, LEFT, NOW)
+  expect(f).toMatchObject({ topics: 2, undoEvents: [4, 5], undoable: true })
+  expect(foldLine(f!)).toBe('Away 4 h 00 min. Folded into 2 topics.')
+})
+
+test('no fold line on a first visit, a short absence, or when nothing folded', () => {
+  expect(awayFolds([card('a', LEFT + 1000)], null, NOW)).toBeNull()
+  expect(awayFolds([card('a', LEFT + 1000)], LEFT, LEFT + AWAY_MIN_MS - 1)).toBeNull()
+  expect(awayFolds([card('old', LEFT - HOUR)], LEFT, NOW)).toBeNull()
+})
+
+test('without the events that made the folds there is a line and no Undo', () => {
+  const f = awayFolds([card('a', LEFT + 1000), card('b', LEFT + 2000, 5)], LEFT, NOW)
+  expect(f).toMatchObject({ topics: 2, undoable: false })
+  expect(awayFolds([card('a', LEFT + 1000)], LEFT, NOW)?.undoable).toBe(false)
+})
+
+test('the time away is hours and minutes, or minutes alone under an hour', () => {
+  expect(awayTime(64 * 60_000)).toBe('1 h 04 min')
+  expect(awayTime(45 * 60_000)).toBe('45 min')
+})
+
+test('one card carries either, both, or nothing', () => {
+  const folds = awayFolds([card('a', LEFT + 1000, 4)], LEFT, NOW)
+  expect(awayCardView(null, null, LEFT)).toBeNull()
+  expect(awayCardView(null, folds, LEFT)).toMatchObject({ since: LEFT, rows: [], folds: { topics: 1 } })
+  const rows = awayView([item('a', LEFT + 1000)], LEFT, NOW)
+  expect(awayCardView(rows, folds, LEFT)?.rows).toHaveLength(1)
+})
