@@ -74,6 +74,13 @@ From HQ's own chat, a `/watch`, or any MCP client (`hq_call` with `notify_owner`
 - `link` opens a page of the web app on tap: a path such as `/tasks`,
   `/notifications` or `/chat?thread=<id>`. Full URLs are refused, and the service worker
   refuses any other origin too, so a notification can never send you off-site.
+- `file` hands over a finished export: a path from the vault root such as
+  `Exports/2026-12/report.xlsx` (a spreadsheet, document, slides, PDF, CSV or an image, at most
+  50 MB, outside HQ's own `_` and `.` folders; anything else is refused). The inbox item shows an
+  open or download button, on the web and on the phone. The push never names the file (see
+  "What a push says"), and a tap opens the item inside the app rather than the file's address:
+  a browser navigation sends no `Authorization` header, so `/api/vault-asset` would answer 401.
+  The app fetches the file with its own sign-in.
 - `dedup_key` drops a repeat while an item with the same key is still in the inbox, or
   after you dismissed it. Put the date or version in it for events that recur.
 - It never goes to a chat. Telegram and Discord carry chat only, never notifications.
@@ -115,6 +122,9 @@ lock, so anyone holding the device could press one.
   stuck at a prompt: "A helper is stuck" and "Open HQ to see which one."
 - A new sign-in: "A new sign-in to your HQ" and "Open HQ to see it."
 - An update, such as `notify_owner`: its title, with no body.
+- An item that hands over a file: "A file is ready" and "Open HQ to get it.", whatever its title
+  and `details` say, because a title or file name can name a client or a figure. A tap opens that
+  item's page in the app.
 - With `details` on for a subscription, the body is the item's own first line, at most 120
   characters, never a command.
 

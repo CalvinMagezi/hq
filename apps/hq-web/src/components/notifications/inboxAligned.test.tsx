@@ -187,6 +187,25 @@ describe('the open item', () => {
   })
 })
 
+describe('an item that hands over a file', () => {
+  const wait = (n: NotificationItem) => inRouter(() => createElement(NotificationDetail, { notification: n, onAction: async () => undefined, onAnswered: () => undefined, loadingAction: null }))
+  const withFile = item({
+    id: 'f1',
+    kind: 'value_item',
+    title: 'Weekly sheet is ready',
+    actions: ['dismiss'],
+    metadata: { artifact_path: 'Exports/2026-12/week.xlsx' },
+  })
+
+  test('the open item offers the file by name, and an item without one does not', async () => {
+    const html = await wait(withFile)
+    expect(html).toContain('data-testid="inbox-file"')
+    expect(html).toContain('week.xlsx')
+    expect(html).not.toContain('/api/vault-asset')
+    expect(await wait(hqUpdate)).not.toContain('data-testid="inbox-file"')
+  })
+})
+
 describe('the files this item owns', () => {
   const dir = join(root, 'src', 'components', 'notifications')
   const files = [...readdirSync(dir).filter((f) => !f.includes('.test.')).map((f) => join(dir, f)), join(root, 'src', 'routes', 'inbox.tsx')]

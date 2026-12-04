@@ -39,6 +39,16 @@ class InboxWordsTest {
         assertNull(InboxWords.card(answered).openLabel)
     }
 
+    @Test fun anItemThatHandsOverAFileKeepsItsPathAndShowsOnlyItsName() {
+        val plain = item("Weekly sheet is ready", "Totals inside.", actions = listOf("dismiss"), source = "agent_notify", kind = "fyi")
+        assertNull(InboxWords.card(plain).file)
+        assertNull(InboxWords.card(plain).fileName)
+        val withFile = InboxWords.card(plain.copy(file = "Exports/2026-12/week.xlsx"))
+        assertEquals("Exports/2026-12/week.xlsx", withFile.file)
+        assertEquals("week.xlsx", withFile.fileName)
+        assertNull(InboxWords.card(plain.copy(file = "Exports/")).fileName)
+    }
+
     @Test fun aHelperAtAPromptBecomesOneOkAndNamesTheSession() {
         val c = InboxWords.card(item("Harness session 'claude in hq-oss' is waiting for you", blocked, source = "session-supervisor"))
         assertEquals(CardKind.HelperAsks, c.kind)
