@@ -11,7 +11,7 @@ name: Main alarm
 # the environment, and only runs on main are looked at.
 on:
   workflow_run:
-    workflows: ["Android", "Android app", "CI", "Release"]
+    workflows: ["Android", "Android app", "CI", "Release", "Windows Lite"]
     types: [completed]
     branches: [main]
 
