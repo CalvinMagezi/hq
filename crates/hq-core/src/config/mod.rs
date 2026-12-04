@@ -32,6 +32,7 @@ mod skills;
 mod stack;
 mod suite;
 mod tasks;
+mod topics;
 mod unsandboxed;
 mod usage_ledger;
 mod vault_watch;
@@ -100,6 +101,7 @@ pub use tasks::{
     MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, StalePassMode,
     TasksConfig, VerificationConfig, VerificationMode,
 };
+pub use topics::TopicsConfig;
 pub use unsandboxed::UnsandboxedConfig;
 pub use usage_ledger::UsageLedgerConfig;
 pub use vault_watch::{VaultWatchConfig, VaultWatchMode};
@@ -311,6 +313,10 @@ pub struct HqConfig {
     /// Reminders the owner set: quiet hours for follow-ups and the limits on how many exist.
     #[serde(default)]
     pub reminders: RemindersConfig,
+
+    /// Topics in the main chat. Off by default (`docs/TOPICS_CONTRACT.md`).
+    #[serde(default)]
+    pub topics: TopicsConfig,
 
     /// How quiet the Inbox is about helper sessions (`inbox.fleet`).
     #[serde(default)]
@@ -564,6 +570,7 @@ impl Default for HqConfig {
             self_update: SelfUpdateConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
             reminders: RemindersConfig::default(),
+            topics: TopicsConfig::default(),
             inbox: InboxConfig::default(),
             backup: BackupConfig::default(),
             vault_watch: VaultWatchConfig::default(),

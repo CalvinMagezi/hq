@@ -15,6 +15,7 @@
 
 pub mod actions;
 pub mod cascade;
+pub mod detail;
 pub mod initiative;
 mod snapshot;
 pub mod store;
