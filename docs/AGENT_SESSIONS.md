@@ -1305,6 +1305,11 @@ After the pull request is open, `harness_session_request_merge` asks the owner t
 every check is green; it is off by default (`agent_host.publish.merge.enabled`) and never merges
 without the owner's yes. See "Merging a green pull request" in `docs/security/PUBLISH.md`.
 
+The owner can also just say "merge the PRs" in the main chat. HQ's `pr_merge` tool reads the pull
+requests and asks once, on one card, for all of them; it works whether or not
+`agent_host.publish.merge.enabled` is on. See "Merging from the owner's chat" in
+`docs/security/PUBLISH.md`.
+
 ## General-purpose agents
 
 Setting one up, everyday use and removal are in [PERSONAL_AGENTS.md](PERSONAL_AGENTS.md).

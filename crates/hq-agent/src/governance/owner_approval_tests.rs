@@ -616,3 +616,121 @@ fn listing_the_models_or_the_settings_asks_nobody_but_changing_them_does() {
         assert!(needs_owner(tool, "config", &json!({"name": "x"})), "{tool}");
     }
 }
+
+fn read_pull_request(repo: &str, title: &str) -> hq_tools::agent_host::MergeOutcome {
+    hq_tools::agent_host::MergeOutcome {
+        repo: repo.into(),
+        number: 3,
+        title: title.into(),
+        url: format!("https://example.com/{repo}/pull/3"),
+        head_sha: "0123456789abcdef0123456789abcdef01234567".into(),
+        base: "main".into(),
+        head_ref: "feat/x".into(),
+        checks: vec!["ci".into(), "lint".into()],
+        merged: false,
+    }
+}
+
+fn merge_call(repo: &str) -> Value {
+    json!({
+        "action": "merge",
+        "prs": [{"pr": format!("{repo}#3"), "sha": "0123456789abcdef0123456789abcdef01234567"}],
+    })
+}
+
+fn card_body(db: &Database, id: &str) -> String {
+    db.with_conn(|c| {
+        Ok(
+            c.query_row("SELECT body FROM value_items WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })?,
+        )
+    })
+    .unwrap()
+}
+
+fn items_for(db: &Database, tool: &str) -> i64 {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT COUNT(*) FROM value_items WHERE dedup_key LIKE ?1",
+            [format!("{KEY_PREFIX}:web:t1:{tool}:%")],
+            |r| r.get(0),
+        )?)
+    })
+    .unwrap()
+}
+
+#[test]
+fn only_merging_pull_requests_asks_the_owner_and_checking_asks_nobody() {
+    assert!(needs_owner("pr_merge", "harness", &merge_call("acme/w")));
+    assert!(!needs_owner(
+        "pr_merge",
+        "harness",
+        &json!({"action": "check", "prs": ["acme/w#3"]})
+    ));
+}
+
+#[tokio::test]
+async fn a_merge_nobody_checked_is_refused_without_asking_the_owner() {
+    let (db, approval) = approval();
+    let said = approval
+        .check("pr_merge", &merge_call("acme/never-checked"))
+        .await
+        .expect("refused");
+    assert!(said.contains("action check first"), "{said}");
+    assert_eq!(
+        items_for(&db, "pr_merge"),
+        0,
+        "nothing was put in the inbox"
+    );
+}
+
+#[tokio::test]
+async fn one_card_names_every_pull_request_with_its_commit_and_passing_checks() {
+    let (db, approval) = approval();
+    let repo = "acme/one-card";
+    hq_tools::pr_merge::remember(&read_pull_request(repo, "Add the thing"), Some("laptop"));
+    let args = merge_call(repo);
+    assert!(
+        approval
+            .check("pr_merge", &args)
+            .await
+            .unwrap()
+            .contains("Waiting for the owner")
+    );
+    assert_eq!(items_for(&db, "pr_merge"), 1);
+    let body = card_body(&db, &request_id(&db, "pr_merge"));
+    for want in [
+        "acme/one-card#3",
+        "Add the thing",
+        "feat/x",
+        "0123456789abcdef0123456789abcdef01234567",
+        "checks passed: ci, lint",
+        "skipped, not merged",
+    ] {
+        assert!(body.contains(want), "{want} in {body}");
+    }
+
+    // The yes runs the call once, with the same commit and the same read.
+    assert!(value_items::approve_by_id(&db, &request_id(&db, "pr_merge")).unwrap());
+    assert!(approval.check("pr_merge", &args).await.is_none());
+}
+
+#[tokio::test]
+async fn reading_the_pull_request_again_after_the_yes_asks_again() {
+    let (db, approval) = approval();
+    let repo = "acme/read-again";
+    hq_tools::pr_merge::remember(&read_pull_request(repo, "First title"), None);
+    let args = merge_call(repo);
+    approval.check("pr_merge", &args).await;
+    assert!(value_items::approve_by_id(&db, &request_id(&db, "pr_merge")).unwrap());
+    // Something about the pull request changed before the call came back.
+    hq_tools::pr_merge::remember(&read_pull_request(repo, "A different title"), None);
+    let said = approval.check("pr_merge", &args).await.expect("stopped");
+    assert!(said.contains("Waiting for the owner"), "{said}");
+    assert_eq!(
+        items_for(&db, "pr_merge"),
+        2,
+        "a second card, for what HQ read now"
+    );
+}

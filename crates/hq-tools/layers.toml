@@ -77,6 +77,7 @@ helper_setup = 14
 host_builds = 15
 host_overview = 15
 host_update = 15
+pr_merge = 15
 skill_edit = 15
 skill_manage_tool = 16
 vault_reorg = 17
