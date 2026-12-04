@@ -2045,6 +2045,7 @@ mod tests {
             "harness_session_unsubscribe",
             "harness_session_wait",
             "report_blocked",
+            "report_done",
             "sandbox_denials",
             "sandbox_request",
             "task_comment_add",
