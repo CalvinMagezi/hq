@@ -8,7 +8,7 @@ use axum::extract::{
 };
 use axum::response::IntoResponse;
 use futures::{SinkExt, StreamExt};
-use hq_core::types::{ChatMessage as AgentMsg, MessageRole, SessionEvent};
+use hq_core::types::SessionEvent;
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -681,14 +681,15 @@ fn stored_text(req: &ChatRequest) -> String {
 }
 
 /// A thread's history as the model sees it, and its taint: its fold blocks (`hq_agent::fold`), then the
-/// messages after the newest block. With folding off, the newest messages only.
+/// messages after the newest block. With folding off, the newest messages only. The relays build
+/// theirs with the same function (`hq_agent::fold::history_from`), so the two cannot drift.
 fn thread_history(
     db: &hq_db::Database,
     thread_id: &str,
     fold: &hq_core::config::ContextFoldConfig,
 ) -> ThreadHistory {
     let view = hq_agent::fold::load_view(db, thread_id, fold);
-    history_from(db, thread_id, view)
+    hq_agent::fold::history_from(db, thread_id, view)
 }
 
 /// [`thread_history`] for the owner's message about to be saved, sent on or off the record: an
@@ -700,67 +701,7 @@ fn thread_history_before(
     off_record: bool,
 ) -> ThreadHistory {
     let view = hq_agent::fold::load_view_before(db, thread_id, fold, off_record);
-    history_from(db, thread_id, view)
-}
-
-fn history_from(
-    db: &hq_db::Database,
-    thread_id: &str,
-    view: anyhow::Result<hq_agent::fold::ThreadView>,
-) -> ThreadHistory {
-    let view = view
-        .inspect_err(|e| tracing::warn!(thread_id, "could not load chat history: {e:#}"))
-        .unwrap_or_default();
-    // From the same view the model is sent, so a fold landing in between cannot hide a reply.
-    let taint = hq_agent::fold::view_taint(&view, legacy_thread_taint(db, thread_id));
-    let shown: std::collections::HashMap<String, String> = view
-        .tail
-        .iter()
-        .map(|m| (m.message.message_id.clone(), m.message.content.clone()))
-        .collect();
-    let tail = view.tail.into_iter().map(|stored| {
-        let (m, meta) = (stored.message, stored.meta);
-        let mut text = chat_uploads::history_text(&m.content);
-        // A reply-to quotes only what is itself in view, so a quote never brings back a message
-        // that left it (an ended off-the-record stretch, or one folded away).
-        if let Some(quoted) = stored.marks.reply_to.as_ref().and_then(|id| shown.get(id)) {
-            text = quote_prefix(quoted, &text);
-        }
-        let content = match (m.role.as_str(), ask::mcp_caller(meta.as_ref())) {
-            ("user", Some(caller)) => ask::untrusted_question(&caller, &text),
-            _ => text,
-        };
-        AgentMsg {
-            image_parts: Vec::new(),
-            role: if m.role == "user" {
-                MessageRole::User
-            } else {
-                MessageRole::Assistant
-            },
-            content,
-            tool_calls: Vec::new(),
-            tool_call_id: None,
-            reasoning_content: None,
-        }
-    });
-    let messages = hq_agent::fold::block_messages(&view.blocks)
-        .into_iter()
-        .chain(tail)
-        .collect();
-    ThreadHistory { messages, taint }
-}
-
-/// Most characters of a quoted message the model is shown with a reply.
-const QUOTE_CHARS: usize = 300;
-
-/// The owner's words with the message they answered quoted in front.
-fn quote_prefix(quoted: &str, text: &str) -> String {
-    let quoted = chat_uploads::history_text(quoted);
-    let mut short: String = quoted.trim().chars().take(QUOTE_CHARS).collect();
-    if quoted.trim().chars().count() > QUOTE_CHARS {
-        short.push_str("...");
-    }
-    format!("[Replying to: \"{short}\"]\n{text}")
+    hq_agent::fold::history_from(db, thread_id, view)
 }
 
 /// The turn's text for the model, with the message it answers quoted. The quote is dropped when
@@ -777,31 +718,14 @@ fn with_quote(state: &WsState, thread_id: Option<&str>, req: &ChatRequest) -> St
         .flatten();
     match quoted {
         Some(q) if !q.marks.off_record || req.off_record => {
-            quote_prefix(&q.message.content, &req.text)
+            hq_agent::fold::quote_prefix(&q.message.content, &req.text)
         }
         _ => req.text.clone(),
     }
 }
 
-/// The thread-wide mark older builds wrote (`hq_db::thread_taint`), which `view_taint` still
-/// honours while a reply saved before replies were stamped is in view. `Err` when unreadable.
-fn legacy_thread_taint(db: &hq_db::Database, thread_id: &str) -> Result<Option<String>, ()> {
-    db.with_conn(|conn| hq_db::thread_taint::source(conn, thread_id))
-        .map_err(|e| {
-            tracing::warn!(
-                thread_id,
-                "thread taint unreadable; treating it as tainted: {e:#}"
-            )
-        })
-}
-
 /// What a turn is sent from its thread's past, and the taint that past puts in the model's view.
-#[derive(Default)]
-pub(super) struct ThreadHistory {
-    pub(super) messages: Vec<AgentMsg>,
-    /// The source a turn starts tainted with (`hq_agent::fold::view_taint`), if any.
-    pub(super) taint: Option<String>,
-}
+pub(super) type ThreadHistory = hq_agent::fold::History;
 
 /// The fold settings for a turn, read fresh so an edit applies without a restart.
 fn fold_config(state: &WsState) -> hq_core::config::ContextFoldConfig {
@@ -1507,6 +1431,75 @@ mod tests {
             ClientMsg::Stop { thread_id: Some(_) }
         ));
         assert!(matches!(parse(r#"{"type":"ping"}"#), ClientMsg::Other));
+    }
+
+    #[test]
+    fn the_web_builds_the_same_history_the_relays_do_from_the_golden_chat() {
+        let state = test_state();
+        let (main, expected) = seed_golden(&state.db);
+        let h = thread_history(&state.db, &main, &Default::default());
+        assert_eq!(role_and_text(&h.messages), expected);
+        assert_eq!(
+            h.taint.as_deref(),
+            Some(hq_agent::fold::UNTRUSTED_QUESTION_SOURCE)
+        );
+    }
+
+    /// Seeds the golden chat (`hq_agent::fold`'s `history_golden.json`) into the main thread and
+    /// returns what every surface must build from it.
+    fn seed_golden(db: &hq_db::Database) -> (String, Vec<(String, String)>) {
+        let golden: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../hq-agent/src/fold/history_golden.json"
+        ))
+        .unwrap();
+        let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
+        let mut ids: Vec<String> = Vec::new();
+        for m in golden["messages"].as_array().unwrap() {
+            let reply_to = m["reply_to"].as_u64().map(|i| ids[i as usize].clone());
+            let saved = db
+                .with_conn(|c| {
+                    hq_db::chat::add_message_marked(
+                        c,
+                        &main,
+                        m["role"].as_str().unwrap(),
+                        m["content"].as_str().unwrap(),
+                        m.get("meta"),
+                        Some("web"),
+                        &hq_db::chat::Marks {
+                            reply_to: reply_to.clone(),
+                            off_record: false,
+                            starred_at: None,
+                        },
+                    )
+                })
+                .unwrap();
+            ids.push(saved.message_id);
+        }
+        let expected = golden["expected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["role"].as_str().unwrap().to_string(),
+                    m["content"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        (main, expected)
+    }
+
+    fn role_and_text(messages: &[hq_core::types::ChatMessage]) -> Vec<(String, String)> {
+        messages
+            .iter()
+            .map(|m| {
+                let role = match m.role {
+                    hq_core::types::MessageRole::User => "user",
+                    _ => "assistant",
+                };
+                (role.to_string(), m.content.clone())
+            })
+            .collect()
     }
 
     #[test]
