@@ -1,0 +1,106 @@
+package example.hq.spike.ui.chat
+
+import android.net.Uri
+import example.hq.spike.ui.chat.blocks.Attachment
+import example.hq.spike.ui.chat.blocks.Block
+import example.hq.spike.ui.chat.blocks.ChartSpec
+
+/** Everything the chat screen can ask for. A plain bag of functions, so the screen can also be drawn from a fixed state. */
+class ChatActions(
+    val onDraft: (String) -> Unit = {},
+    val onSend: () -> Unit = {},
+    val onRetrySend: (String) -> Unit = {},
+    /** Removes a message still waiting on the phone to be sent. */
+    val onRemoveQueued: (String) -> Unit = {},
+    val onFollowUp: (String) -> Unit = {},
+    /** A quick-reply button on a card: the card's id and the text to send as the reply to it. */
+    val onQuickReply: (String, String) -> Unit = { _, _ -> },
+    /** Something else on a card: the field opens on that card. */
+    val onQuickOther: (String) -> Unit = {},
+    /** A tap on what HQ says is pending sends its request; the cross and the tick tell HQ and hide it. */
+    val onNowPick: (NowSuggestion) -> Unit = {},
+    val onNowAnswer: (NowSuggestion, String) -> Unit = { _, _ -> },
+    val onStop: () -> Unit = {},
+    val onRetry: () -> Unit = {},
+    /** The way back to the main chat from an earlier one. */
+    val onBackToMain: () -> Unit = {},
+    val onOpenChats: () -> Unit = {},
+    val onCloseChats: () -> Unit = {},
+    val onNewChat: () -> Unit = {},
+    val onOpenChat: (String) -> Unit = {},
+    val onSearchChats: (String) -> Unit = {},
+    val onArchive: (String) -> Unit = {},
+    val onUndo: () -> Unit = {},
+    val onDismissNotice: () -> Unit = {},
+    val onNotice: (String) -> Unit = {},
+    val onOpenNote: (String) -> Unit = {},
+    val onCloseNote: () -> Unit = {},
+    val onAskAboutNote: (String) -> Unit = {},
+    val onOpenChart: (ChartSpec) -> Unit = {},
+    val onOpenTable: (Block.Table) -> Unit = {},
+    val onClosePage: () -> Unit = {},
+    val onOpenFile: (Attachment) -> Unit = {},
+    val onExportFile: (Attachment, String) -> Unit = { _, _ -> },
+    val onRemoveContext: (ContextRef) -> Unit = {},
+    val onOpenAdd: () -> Unit = {},
+    val onCloseAdd: () -> Unit = {},
+    val onPickKind: (ContextRef.Kind) -> Unit = {},
+    val onPickerQuery: (String) -> Unit = {},
+    val onClosePicker: () -> Unit = {},
+    val onChoose: (ContextRef) -> Unit = {},
+    val onFiles: (List<Uri>) -> Unit = {},
+    val onRetryFile: (String) -> Unit = {},
+    val onRemoveFile: (String) -> Unit = {},
+    val onLongPress: (String) -> Unit = {},
+    val onCloseSheet: () -> Unit = {},
+    val onSelectText: (String) -> Unit = {},
+    val onRegenerate: (String) -> Unit = {},
+    val onEditResend: (String) -> Unit = {},
+    val onCancelEdit: () -> Unit = {},
+    val onLoadOlder: () -> Unit = {},
+    /** The bottom of an old place was reached: the next stretch is added. */
+    val onLoadNewer: () -> Unit = {},
+    /** Back to the newest messages after a search result opened an old place. */
+    val onToLatest: () -> Unit = {},
+    val onSlash: (String) -> Unit = {},
+    val onNoteMenu: (Boolean) -> Unit = {},
+    val onTogglePin: () -> Unit = {},
+    val onExport: () -> Unit = {},
+    val onExportFormat: (ExportFormat) -> Unit = {},
+    val onExportClose: () -> Unit = {},
+    val onExportAgain: () -> Unit = {},
+    /** Answers the offer in the slot above the composer: the reply's id, and Yes, Not now or Later. */
+    val onOffer: (String, OfferAnswer) -> Unit = { _, _ -> },
+    val onScheduleOffer: (String, Long) -> Unit = { _, _ -> },
+    /** "Fewer like this" and "Never show this" on a pill, by HQ's capability id. */
+    val onFewer: (String) -> Unit = {},
+    val onNever: (String) -> Unit = {},
+    /** Pins or unpins a chat in the chats sheet; the pins live on this phone only. */
+    val onPinChat: (String) -> Unit = {},
+    val onOpenSessions: () -> Unit = {},
+    val onCloseSessions: () -> Unit = {},
+    /** Reads the watched agents once, without opening the sheet: the Helpers pane in Needs you asks for it when it shows. */
+    val onRefreshSessions: () -> Unit = {},
+    /** Turns Drive on or off for a watched session, by its id. */
+    val onSessionDrive: (String, Boolean) -> Unit = { _, _ -> },
+    val onStopWatching: (String) -> Unit = {},
+    val onLocalOfferAnswer: (LocalOfferKind, Boolean) -> Unit = { _, _ -> },
+    /** Swipe or Reply on a message: the next send answers it. */
+    val onReply: (String) -> Unit = {},
+    val onCancelReply: () -> Unit = {},
+    val onToggleOffRecord: () -> Unit = {},
+    /** Stars a message for the Shelf, or takes the star off, by its id. */
+    val onStar: (String) -> Unit = {},
+    /** "This message" sheet: keep the message as a note in the Vault, or start a task from it. */
+    val onSaveToVault: (String) -> Unit = {},
+    val onMakeTask: (String) -> Unit = {},
+    /** Opens or closes the "What HQ used" sheet of a reply, by its id. */
+    val onUsed: (String) -> Unit = {},
+    val onCloseUsed: () -> Unit = {},
+    /** The Shelf: the starred messages, in the Vault. */
+    val onOpenShelf: () -> Unit = {},
+    /** A web page HQ read, opened in the browser. */
+    val onOpenLink: (String) -> Unit = {},
+    /** A question typed on a note's page: the note's path and title, then the words. It goes to the thread in use. */
+    val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
+)
