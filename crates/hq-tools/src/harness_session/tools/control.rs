@@ -163,10 +163,7 @@ impl HqTool for HarnessSessionKeepTool {
         "harness_session_keep"
     }
     fn description(&self) -> &str {
-        "Leave a finished helper open on purpose. HQ pings you a few times about a helper that is done and idle, then closes it after a grace period; this stops both until the helper works again or is stopped. Use it only when you are waiting on the owner for the helper's next step or expect to send it more work; otherwise close it with harness_session_stop (its output and resume token are kept)."
-    }
-    fn search_hint(&self) -> Option<&str> {
-        Some("Leave a finished helper open")
+        "Keep a helper open. HQ pings you a few times about a helper that is done and idle, then closes it after a grace period; this stops both until the helper works again or is stopped. Use it only when you are waiting on the owner for the helper's next step or expect to send it more work; otherwise close it with harness_session_stop (its output and resume token are kept)."
     }
     fn parameters(&self) -> Value {
         json!({

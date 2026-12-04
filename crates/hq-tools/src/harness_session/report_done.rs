@@ -87,11 +87,7 @@ impl HqTool for ReportDoneTool {
     }
 
     fn description(&self) -> &str {
-        "Say you are finished. Call it once, as your last step, after your result is saved: a short summary of what you did and `artifacts`, the vault paths or files you produced (or the task comment you left it in). HQ then reads it and closes you, so do not wait for further instructions. If something you meant to save could not be saved (a refused note, a failed task comment), list it in `not_saved` and HQ treats you as blocked, not done."
-    }
-
-    fn search_hint(&self) -> Option<&str> {
-        Some("Say you are finished and where your output is")
+        "Say you are done. Call it once, as your last step, after your result is saved: a short summary of what you did and `artifacts`, the vault paths or files you produced (or the task comment you left it in). HQ then reads it and closes you, so do not wait for further instructions. If something you meant to save could not be saved (a refused note, a failed task comment), list it in `not_saved` and HQ treats you as blocked, not done."
     }
 
     fn parameters(&self) -> Value {
