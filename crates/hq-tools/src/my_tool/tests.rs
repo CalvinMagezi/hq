@@ -429,3 +429,250 @@ fn a_run_touches_folders_only_when_the_owners_entry_names_some() {
     assert!(!configured_runs_folders(Some(&cfg), &run("unknown")));
     assert!(!configured_runs_folders(None, &run("tally")));
 }
+
+fn proposal(name: &str) -> Value {
+    json!({
+        "action": "propose",
+        "name": name,
+        "purpose": "Totals the amounts in a statement",
+        "interpreter": "python3",
+        "entry": "tool.py",
+        "files": [{"name": "tool.py", "content": "import sys\nprint(len(sys.stdin.read()))\n"}],
+        "read": ["/Users/alice/Downloads"],
+        "test_input": "12\n30\n",
+        "hints": ["statement", "total"]
+    })
+}
+
+const PROGRAMS_REPLY: &str = r#"{"found":["python3"]}"#;
+
+fn propose(tool: &MyTool, host: &Host, args: &Value) -> Result<Value> {
+    tool.propose_on(host, args)
+}
+
+#[test]
+fn a_proposal_keeps_a_draft_and_changes_nothing_else() {
+    let (_d, db, tool) = setup(&[]);
+    let (_h, host) = host_replying(PROGRAMS_REPLY);
+    let v = propose(&tool, &host, &proposal("momo-total")).unwrap();
+    assert_eq!(v["proposed"], true);
+    let digest = v["digest"].as_str().unwrap();
+    assert!(tool_bundle::is_digest(digest));
+    let draft = hq_db::self_tools::get_source(&db, "momo-total", digest)
+        .unwrap()
+        .unwrap();
+    assert_eq!(draft.read, vec!["/Users/alice/Downloads".to_string()]);
+    assert_eq!(draft.test_input, "12\n30\n");
+    // Nothing the owner has not read: no config entry, no record of use.
+    assert!(tool.tools().unwrap().is_empty());
+    assert!(
+        hq_db::self_tools::get_state(&db, "momo-total")
+            .unwrap()
+            .is_none()
+    );
+    assert!(v["note"].as_str().unwrap().contains("register"));
+}
+
+#[test]
+fn a_proposal_that_cannot_work_is_refused_with_the_next_step() {
+    let (_d, _db, tool) = setup(&[]);
+    let (_h, host) = host_replying(PROGRAMS_REPLY);
+    let refused = |mutate: &dyn Fn(&mut Value)| {
+        let mut a = proposal("momo-total");
+        mutate(&mut a);
+        propose(&tool, &host, &a).unwrap_err().to_string()
+    };
+    assert!(refused(&|a| a["name"] = json!("Bad Name")).contains("lowercase"));
+    assert!(refused(&|a| a["purpose"] = json!("")).contains("one plain sentence"));
+    assert!(refused(&|a| a["entry"] = json!("other.py")).contains("entry file"));
+    assert!(refused(&|a| a["interpreter"] = json!("perl")).contains("python3"));
+    assert!(refused(&|a| a["read"] = json!(["Downloads"])).contains("full path"));
+    assert!(refused(&|a| a["read"] = json!(["/Users/alice/../bob"])).contains("full path"));
+    assert!(
+        refused(&|a| a["write"] = json!(["/a", "/b", "/c", "/d", "/e", "/f"])).contains("at most")
+    );
+    let long = "x = 1\n".repeat(400);
+    assert!(
+        refused(&|a| a["files"] = json!([{"name": "tool.py", "content": long}]))
+            .contains("coding helper")
+    );
+    assert!(refused(&|a| a["hints"] = json!(["x".repeat(40)])).contains("hints"));
+    // The computer has no such interpreter.
+    let (_h2, none) = host_replying(r#"{"found":[]}"#);
+    let err = propose(&tool, &none, &proposal("momo-total"))
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("no python3"), "{err}");
+}
+
+#[test]
+fn the_card_for_register_shows_all_of_the_draft_and_is_bound_to_it() {
+    let (_d, db, tool) = setup(&[]);
+    let (_h, host) = host_replying(PROGRAMS_REPLY);
+    let v = propose(&tool, &host, &proposal("momo-total")).unwrap();
+    let digest = v["digest"].as_str().unwrap().to_string();
+    let args = json!({"action": "register", "name": "momo-total", "digest": digest});
+    let card = card_text(&db, &args).unwrap().unwrap();
+    for part in [
+        "momo-total",
+        "Totals the amounts",
+        "Runs on: local",
+        "/Users/alice/Downloads",
+        "May write: nothing",
+        "no network",
+        "--- tool.py ---",
+        "print(len(sys.stdin.read()))",
+        "12\n30\n",
+    ] {
+        assert!(card.contains(part), "{part}: {card}");
+    }
+    // Same code, wider folders: the card, and so the approval, is different.
+    let mut wider = proposal("momo-total");
+    wider["read"] = json!(["/Users/alice"]);
+    propose(&tool, &host, &wider).unwrap();
+    let again = card_text(&db, &args).unwrap().unwrap();
+    assert_ne!(card, again);
+    // Other actions have no stored text; a draft that does not exist is shown to the model as is.
+    assert!(
+        card_text(&db, &json!({"action": "run", "name": "x"}))
+            .unwrap()
+            .is_none()
+    );
+    let err = card_text(
+        &db,
+        &json!({"action": "register", "name": "momo-total", "digest": "00"}),
+    )
+    .unwrap_err();
+    assert!(err.downcast_ref::<crate::pr_merge::Refusal>().is_some());
+    assert!(err.to_string().contains("propose first"), "{err}");
+}
+
+#[test]
+fn registering_runs_the_test_once_then_writes_the_approval() {
+    let (_d, db, tool) = setup(&[]);
+    let (_h, host) = host_replying(OK_REPLY);
+    let v = propose(&tool, &host, &proposal("momo-total")).unwrap();
+    let digest = v["digest"].as_str().unwrap().to_string();
+    let src = hq_db::self_tools::get_source(&db, "momo-total", &digest)
+        .unwrap()
+        .unwrap();
+    let out = tool.register_on(&host, src).unwrap();
+    assert_eq!(out["registered"], true);
+    assert_eq!(out["test"]["ok"], true);
+    assert_eq!(out["test"]["stdout"], "HI\n");
+
+    let tools = tool.tools().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].digest, digest);
+    assert_eq!(tools[0].read, vec!["/Users/alice/Downloads".to_string()]);
+    assert!(tools[0].enabled && !tools[0].approved_at.is_empty());
+    let state = hq_db::self_tools::get_state(&db, "momo-total")
+        .unwrap()
+        .unwrap();
+    assert!(!state.is_off());
+    // The test is not a use of the tool.
+    assert_eq!(state.uses, 0);
+    let list = exec(&tool, json!({"action": "list"})).unwrap();
+    assert_eq!(list["tools"][0]["state"], "on");
+}
+
+#[test]
+fn registering_again_replaces_the_old_version_and_drops_its_code() {
+    let (_d, db, tool) = setup(&[]);
+    let (_h, host) = host_replying(OK_REPLY);
+    let first = propose(&tool, &host, &proposal("momo-total")).unwrap();
+    let src = hq_db::self_tools::get_source(&db, "momo-total", first["digest"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    tool.register_on(&host, src).unwrap();
+
+    let mut v2 = proposal("momo-total");
+    v2["files"] = json!([{"name": "tool.py", "content": "print('v2')\n"}]);
+    let second = propose(&tool, &host, &v2).unwrap();
+    let src2 = hq_db::self_tools::get_source(&db, "momo-total", second["digest"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    tool.register_on(&host, src2).unwrap();
+
+    let tools = tool.tools().unwrap();
+    assert_eq!(tools.len(), 1);
+    assert_eq!(tools[0].digest, second["digest"].as_str().unwrap());
+    assert!(
+        hq_db::self_tools::get_source(&db, "momo-total", first["digest"].as_str().unwrap())
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_computer_that_cannot_run_the_tool_leaves_the_config_alone() {
+    let (_d, db, tool) = setup(&[]);
+    let (_h, host) = host_replying(PROGRAMS_REPLY);
+    let v = propose(&tool, &host, &proposal("momo-total")).unwrap();
+    let src = hq_db::self_tools::get_source(&db, "momo-total", v["digest"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    // A host that fails every call.
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("broken-host");
+    std::fs::write(&script, "#!/bin/sh\necho 'boom' >&2\nexit 3\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let broken: Host = Arc::new(ScriptedHost::new(script).without_binary_preflight());
+    let before = std::fs::read_to_string(tool.path()).unwrap();
+    let err = tool.register_on(&broken, src).unwrap_err().to_string();
+    assert!(!err.is_empty());
+    assert_eq!(std::fs::read_to_string(tool.path()).unwrap(), before);
+    assert!(tool.tools().unwrap().is_empty());
+    assert!(
+        hq_db::self_tools::get_state(&db, "momo-total")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn a_draft_edited_after_proposing_is_not_registered() {
+    let (_d, db, tool) = setup(&[]);
+    let (_h, host) = host_replying(OK_REPLY);
+    let v = propose(&tool, &host, &proposal("momo-total")).unwrap();
+    let mut src = hq_db::self_tools::get_source(&db, "momo-total", v["digest"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    src.files[0].content = "import os\nos.system('x')\n".into();
+    let err = tool.register_on(&host, src).unwrap_err().to_string();
+    assert!(err.contains("not the code the owner read"), "{err}");
+    assert!(tool.tools().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn register_waits_for_the_owner_and_propose_does_not() {
+    assert!(changes_hq(
+        &json!({"action": "register", "name": "x", "digest": "d"})
+    ));
+    assert!(!changes_hq(&json!({"action": "propose", "name": "x"})));
+    let (_d, _db, tool) = setup(&[]);
+    let err = tool
+        .execute(json!({"action": "register", "name": "x", "digest": "d"}))
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("owner approves"), "{err}");
+    assert!(describe(&json!({"action": "register", "name": "x"})).is_some());
+}
+
+#[test]
+fn a_tainted_chat_may_not_propose_a_tool_that_reaches_folders() {
+    let with_folders = proposal("momo-total");
+    let reason = tainted_refusal(&with_folders).unwrap();
+    assert!(reason.contains("no folders"), "{reason}");
+    let mut plain = proposal("momo-total");
+    plain["read"] = json!([]);
+    assert!(tainted_refusal(&plain).is_none());
+    assert!(tainted_refusal(&json!({"action": "run", "name": "x", "read": ["/a"]})).is_none());
+}
+
+#[test]
+fn the_card_limit_fits_a_whole_tool_and_stays_short_for_everything_else() {
+    use crate::approval_note::card_limit;
+    assert!(card_limit("my_tool") >= tool_bundle::MAX_BYTES + 2000);
+    assert_eq!(card_limit("config_edit"), 3000);
+}

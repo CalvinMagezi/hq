@@ -33,7 +33,6 @@ const APPROVAL_POLL: Duration = if cfg!(test) {
 };
 /// Arguments longer than this are not shown in a chat message, so such a call is refused
 /// rather than approved from a cut view.
-pub(crate) const MAX_APPROVAL_ARGS_CHARS: usize = 3000;
 pub(crate) const SOURCE: &str = "mcp-connector";
 /// Approval requests one grant may have waiting at once, so a hijacked conversation cannot
 /// flood the owner's chat.
@@ -362,7 +361,7 @@ fn ask_owner(
     }
     let shown = serde_json::to_string_pretty(&call.args).unwrap_or_default();
     let stored_chars = stored.map_or(0, |s| s.chars().count());
-    if shown.chars().count() + stored_chars > MAX_APPROVAL_ARGS_CHARS {
+    if shown.chars().count() + stored_chars > hq_tools::approval_note::card_limit(&call.tool) {
         return Err(Stop {
             outcome: "refused",
             is_error: true,

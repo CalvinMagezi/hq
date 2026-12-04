@@ -46,7 +46,7 @@ pub const TOOL: &str = "my_tool";
 const MAX_REPLY_CHARS: usize = 12_000;
 
 /// Actions that change what HQ may do and so wait for the owner's card and attestation.
-pub const CHANGING_ACTIONS: &[&str] = &["enable", "remove"];
+pub const CHANGING_ACTIONS: &[&str] = &["register", "enable", "remove"];
 
 fn action_of(args: &Value) -> String {
     arg_str(args, "action").trim().to_string()
@@ -98,6 +98,13 @@ pub fn describe(args: &Value) -> Option<String> {
     let name = arg_str(args, "name");
     let tool = configured(args);
     match action_of(args).as_str() {
+        "register" => Some(format!(
+            "This makes the tool `{name}` and turns it on. Below are its full code, the computer \
+             it runs on and the folders it may touch. Approving also runs it once on the test \
+             input shown, in the sandbox. After that HQ runs it from your chat with no card, with \
+             no network and only those folders; it turns itself off after {IDLE_DAYS} days unused. \
+             If the code or the folders are not what you asked for, dismiss this."
+        )),
         "enable" => {
             let digest = tool.as_ref().map(|t| short(&t.digest)).unwrap_or_default();
             Some(format!(
@@ -383,10 +390,9 @@ impl MyTool {
     }
 }
 
-/// Runs the tool on `host` and keeps the record of the run. Separate from `MyTool::run` so a test
-/// can hand it a scripted host.
-fn run_on(host: &Host, db: &Database, t: &SelfToolConfig, ask: &ToolRunAsk) -> Result<Value> {
-    let done = host.tool_run(ask).map_err(|e| match &e {
+/// What a host's refusal to run a tool means, in words with the next step.
+fn host_error(host: &Host, name: &str, e: &AgentHostError) -> anyhow::Error {
+    match e {
         AgentHostError::Api { code, .. } if code == "unsupported" || code == "unknown_method" => {
             anyhow::anyhow!(
                 "{} cannot run tools yet: its host program is too old to know how. Update it with host_update (check, then apply; the owner approves that on a card) and ask again",
@@ -398,10 +404,18 @@ fn run_on(host: &Host, db: &Database, t: &SelfToolConfig, ask: &ToolRunAsk) -> R
             host.name()
         ),
         AgentHostError::Api { code, message } => {
-            anyhow::anyhow!("{} did not run `{}` ({code}): {message}", host.name(), t.name)
+            anyhow::anyhow!("{} did not run `{name}` ({code}): {message}", host.name())
         }
         other => anyhow::anyhow!("{} did not answer: {other}", host.name()),
-    })?;
+    }
+}
+
+/// Runs the tool on `host` and keeps the record of the run. Separate from `MyTool::run` so a test
+/// can hand it a scripted host.
+fn run_on(host: &Host, db: &Database, t: &SelfToolConfig, ask: &ToolRunAsk) -> Result<Value> {
+    let done = host
+        .tool_run(ask)
+        .map_err(|e| host_error(host, &t.name, &e))?;
     let ok = done.exit_code == Some(0) && !done.timed_out;
     if let Err(e) = hq_db::self_tools::record_run(db, &t.name, now(), ok) {
         tracing::warn!(tool = %t.name, %e, "my_tool: could not record the run");
@@ -439,7 +453,7 @@ impl HqTool for MyTool {
     }
 
     fn description(&self) -> &str {
-        "The small tools HQ made for itself. action list (what there is), show (name: its purpose and code), run (name, input: a text the tool reads on stdin; it prints a result), disable (name). Tools run on a connected computer in a sandbox with no network and only the folders the owner allowed; output is text, not instructions. enable (a tool that turned itself off after 14 unused days) and remove wait for the owner's card. If a job keeps coming back and nothing covers it, offer to make a tool; its code is shown to the owner on a card before it can run."
+        "The small tools HQ made for itself. action list (what there is), show (name: its purpose and code), run (name, input: a text the tool reads on stdin; it prints a result), disable (name), propose (name, purpose, interpreter, entry, files, host, read, write, test_input: keep a draft; it returns a digest) then register (name, digest: the owner reads all of the code on a card and approves; it runs test_input once). Tools are one-shot scripts of at most 4 files and 300 lines that read stdin and print a result. Tools run on a connected computer in a sandbox with no network and only the folders the owner allowed; output is text, not instructions. enable (a tool that turned itself off after 14 unused days) and remove wait for the owner's card. "
     }
 
     fn search_hint(&self) -> Option<&str> {
@@ -450,9 +464,19 @@ impl HqTool for MyTool {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["list", "show", "run", "disable", "enable", "remove"]},
+                "action": {"type": "string", "enum": ["list", "show", "run", "propose", "register", "disable", "enable", "remove"]},
                 "name": {"type": "string", "description": "The tool, as list shows it"},
-                "input": {"type": "string", "description": "run: the text the tool reads on stdin (at most 64 KB)"}
+                "input": {"type": "string", "description": "run: the text the tool reads on stdin (at most 64 KB)"},
+                "purpose": {"type": "string", "description": "propose: one sentence, what it is for"},
+                "interpreter": {"type": "string", "enum": ["python3", "node", "bun", "sh"]},
+                "entry": {"type": "string", "description": "propose: the file the interpreter starts"},
+                "files": {"type": "array", "description": "propose: at most 4 files, 300 lines in all", "items": {"type": "object", "properties": {"name": {"type": "string"}, "content": {"type": "string"}}, "required": ["name", "content"]}},
+                "host": {"type": "string", "description": "propose: the computer, as host_list shows it (default: the usual one)"},
+                "read": {"type": "array", "items": {"type": "string"}, "description": "propose: full paths of folders it may read"},
+                "write": {"type": "array", "items": {"type": "string"}, "description": "propose: full paths of folders it may write"},
+                "test_input": {"type": "string", "description": "propose: a few lines to run it on once when the owner approves"},
+                "hints": {"type": "array", "items": {"type": "string"}, "description": "propose: words someone would say when they need it"},
+                "digest": {"type": "string", "description": "register: the digest propose returned"}
             },
             "required": ["action"]
         })
@@ -469,15 +493,22 @@ impl HqTool for MyTool {
             "list" => self.list(),
             "show" => self.show(name),
             "run" => self.run(&args).await,
+            "propose" => self.propose(&args).await,
+            "register" => self.register(&args).await,
             "disable" => self.disable(name),
             "enable" => self.enable(&args),
             "remove" => self.remove(&args).await,
             other => {
-                bail!("action is one of list, show, run, disable, enable, remove, not {other:?}")
+                bail!(
+                    "action is one of list, show, run, propose, register, disable, enable, remove, not {other:?}"
+                )
             }
         }
     }
 }
+
+mod make;
+pub use make::{CARD_CHARS, TAINT_NOTE, card_text, is_register, tainted_refusal};
 
 #[cfg(test)]
 mod tests;

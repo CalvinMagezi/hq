@@ -188,6 +188,9 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
                 )
             })
         }
+        // Making a tool that reaches folders, in a chat that read outside text, is refused by
+        // code: the owner would read the code, but the model can ask for less.
+        hq_tools::my_tool::TOOL => hq_tools::my_tool::tainted_refusal(args),
         "web_search" => {
             let chars = args.get("query").and_then(Value::as_str)?.chars().count();
             (chars > MAX_QUERY_CHARS).then(|| {
