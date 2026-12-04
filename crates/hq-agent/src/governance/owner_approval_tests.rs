@@ -561,3 +561,34 @@ async fn a_tainted_chat_asking_for_an_unsandboxed_helper_says_so_first_and_names
     let body = body_of(request_id(&db, "harness_session_spawn"));
     assert!(!body.contains("read text from outside HQ"), "{body}");
 }
+
+/// The self-management table and the approval zones say the same thing: every tool the table says
+/// changes HQ waits for the owner's card, either by name (zone C) or by its arguments.
+#[test]
+fn every_change_in_the_self_management_table_asks_the_owner() {
+    use hq_core::self_management::{Class, TOOLS};
+    // Tools whose card depends on the arguments, with a call that changes something.
+    let by_arguments = [
+        ("host_update", json!({"action": "apply", "host": "mac"})),
+        ("helper_setup", json!({"action": "install"})),
+    ];
+    for entry in TOOLS.iter().filter(|e| e.class == Class::Change) {
+        let asks = if let Some((_, args)) = by_arguments.iter().find(|(t, _)| *t == entry.tool) {
+            // These two also ask through `always_ask_reason`, whatever `needs_owner` says.
+            needs_owner(entry.tool, "", args)
+                || super::super::tainted_calls::always_ask_reason(entry.tool, args).is_some()
+        } else {
+            needs_owner(entry.tool, "", &json!({"action": "set", "model": "x"}))
+        };
+        // `model_switch` is the one change that does not ask yet; the next change adds its card.
+        if entry.tool == "model_switch" {
+            assert!(!asks, "model_switch now asks: remove this exception");
+            continue;
+        }
+        assert!(
+            asks,
+            "{} is in the table but does not ask the owner",
+            entry.tool
+        );
+    }
+}

@@ -106,7 +106,8 @@ impl AskTurn {
         policy(self.mode).1
     }
 
-    /// Every ask loses the config tool: an asker must not rewrite HQ's settings.
+    /// Every ask loses the tools that change HQ itself (`hq_core::self_management`): an asker must
+    /// not rewrite HQ's settings, switch its model or update it.
     ///
     /// A read-only connector ask loses the handoff list and every tool a connector may call only
     /// once the owner approves it (`CONNECTOR_CONFIRM_TOOLS`): owner approval is off in ask
@@ -132,11 +133,14 @@ impl AskTurn {
         };
         scoped
             .into_iter()
-            .chain([
-                "config_manage".to_string(),
-                "hq_coder".to_string(),
-                hq_tools::task_lifecycle_settings::TOOL.to_string(),
-            ])
+            .chain(
+                // An ask turn is not the owner typing: it loses every tool that changes HQ itself
+                // (one table), and the coder tool.
+                hq_core::self_management::withheld_names(hq_core::self_management::Provenance::Ask)
+                    .into_iter()
+                    .map(String::from)
+                    .chain(["hq_coder".to_string()]),
+            )
             .collect()
     }
 }
@@ -475,11 +479,11 @@ mod tests {
         ] {
             assert_eq!(
                 turn(scope, mode).denied_tool_prefixes(),
-                vec![
-                    "config_manage".to_string(),
-                    "hq_coder".to_string(),
-                    hq_tools::task_lifecycle_settings::TOOL.to_string()
-                ]
+                hq_core::self_management::withheld_names(hq_core::self_management::Provenance::Ask)
+                    .into_iter()
+                    .map(String::from)
+                    .chain(["hq_coder".to_string()])
+                    .collect::<Vec<_>>()
             );
         }
     }

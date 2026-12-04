@@ -748,12 +748,14 @@ async fn governed_tools_preserve_deferral_and_category() {
 }
 
 /// End-to-end proof that `configure_native_hq_builder` — the actual function
-/// `run_native_hq` calls for both the Telegram relay and the HTTP proxy —
-/// applies the Weak profile for the exact failing message from the incident,
-/// and leaves calendar/quick-reasoning/coding messages on the full tool set
-/// (so the fix doesn't silently break non-vault Telegram requests).
+/// `run_native_hq` calls for both the Telegram relay and the HTTP proxy — keeps the request small
+/// for the exact failing message from the Task 6 incident ("Remember the code word plum42.",
+/// which overran a 12,000 tokens-per-minute limit) **without taking a tool away**. The schemas
+/// of the non-core tools are deferred behind `tool_search`; the old `SessionProfile::Weak`
+/// downgrade removed them, and a word like "note" cost the owner's chat its helper, host, task
+/// and settings tools.
 #[tokio::test]
-async fn configure_native_hq_builder_gates_tool_count_by_task_type() {
+async fn a_vault_shaped_message_defers_schemas_but_keeps_every_tool() {
     let dir = std::env::temp_dir().join(format!(
         "hq-native-hq-gate-test-{}",
         std::time::SystemTime::now()
@@ -773,7 +775,13 @@ async fn configure_native_hq_builder_gates_tool_count_by_task_type() {
         let config = config.clone();
         let dir = dir.clone();
         async move {
-            let builder = SessionBuilder::from_config(&config).working_dir(dir);
+            // A typed turn: `model_switch` needs a live user turn to be listed at all.
+            let builder = SessionBuilder::from_config(&config)
+                .working_dir(dir)
+                .session_config(SessionConfig {
+                    is_live_user_turn: true,
+                    ..SessionConfig::default()
+                });
             let builder = crate::native_hq::configure_native_hq_builder(
                 builder,
                 &config,
@@ -787,19 +795,54 @@ async fn configure_native_hq_builder_gates_tool_count_by_task_type() {
     let vault_session = build_for_prompt("Remember the code word plum42.").await;
     let calendar_session = build_for_prompt("What's on my calendar tomorrow?").await;
 
+    let (vault_names, calendar_names) = (
+        vault_session.tool_names().await,
+        calendar_session.tool_names().await,
+    );
+    assert_eq!(
+        vault_names, calendar_names,
+        "the words of a message must never change which tools the chat has"
+    );
+    for kept in [
+        "harness_session_spawn",
+        "host_list",
+        "task_create",
+        "model_switch",
+        "task_lifecycle_set",
+        "skill_manage",
+    ] {
+        assert!(
+            vault_names.iter().any(|n| n == kept),
+            "a vault-shaped message lost {kept}"
+        );
+    }
+
+    let vault_sent = vault_session.active_tool_definitions().await.len();
+    let calendar_sent = calendar_session.active_tool_definitions().await.len();
     assert!(
-        vault_session.tool_count() <= 15,
-        "TaskType::Vault prompt should get the Weak tool tier — got {} tools",
-        vault_session.tool_count()
+        vault_sent <= 40,
+        "a vault-shaped message should ship only the core schemas — sent {vault_sent}"
     );
     assert!(
-        calendar_session.tool_count() > vault_session.tool_count() * 2,
-        "a non-vault message (calendar lookup) must keep the full tool set so \
-         this fix doesn't regress everyday Telegram functionality — vault={} \
-         calendar={}",
-        vault_session.tool_count(),
-        calendar_session.tool_count()
+        calendar_sent > vault_sent,
+        "a non-vault message keeps the full schemas: vault={vault_sent} calendar={calendar_sent}"
     );
+    let deferred = vault_session.deferred_tool_catalog().await;
+    for tool in [
+        "harness_session_spawn",
+        "task_lifecycle_set",
+        "model_switch",
+    ] {
+        assert!(
+            deferred.iter().any(|(n, _)| n == tool)
+                || vault_session
+                    .active_tool_definitions()
+                    .await
+                    .iter()
+                    .any(|d| d.name == tool),
+            "{tool} is neither sent nor findable through tool_search"
+        );
+    }
 }
 
 /// Task 6 review finding 2: `task_classifier::classify_task` checks

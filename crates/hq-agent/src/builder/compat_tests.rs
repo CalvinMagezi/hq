@@ -86,6 +86,15 @@ pub(super) async fn tool_names_for(role: SessionRole) -> Vec<String> {
 }
 
 async fn chat_session(role: SessionRole, mode: PermissionMode) -> crate::session::AgentSession {
+    chat_session_with(role, mode, |b| b).await
+}
+
+/// A chat session for `role`, with the builder adjusted first (an unattended turn, an ask).
+async fn chat_session_with(
+    role: SessionRole,
+    mode: PermissionMode,
+    adjust: impl FnOnce(SessionBuilder) -> SessionBuilder,
+) -> crate::session::AgentSession {
     let vault = tempfile::TempDir::new().unwrap();
     let config = HqConfig {
         openrouter_api_key: Some("test-key-no-network".to_string()),
@@ -93,7 +102,7 @@ async fn chat_session(role: SessionRole, mode: PermissionMode) -> crate::session
         ..HqConfig::default()
     };
     let cwd = vault.path().to_path_buf();
-    SessionBuilder::from_config(&config)
+    adjust(SessionBuilder::from_config(&config))
         .role(role)
         .permission_mode(mode)
         .working_dir(cwd.clone())
@@ -480,4 +489,84 @@ async fn every_advertised_tool_is_in_the_native_catalogue() {
         "advertised but not in the native session catalogue: {missing:?}. Register them in \
          hq_tool_catalog, or add them to NOT_IN_NATIVE_CATALOGUE with a reason. Have: {names:?}"
     );
+}
+
+/// What changes HQ itself and that HQ's own chat lists today. Whether a turn has them depends on
+/// who is behind it (`hq_core::self_management`), never on the role.
+const SELF_MANAGEMENT_IN_CHAT: &[&str] = &[
+    "model_switch",
+    "task_lifecycle_set",
+    "skill_manage",
+    "slash_command_manage",
+    "watch_create",
+    "host_add",
+    "host_update",
+    "helper_setup",
+];
+
+/// Fails before the role stopped removing `task_lifecycle_set`: the owner's own typed chat in lead
+/// mode could not set a task setting, and HQ could not say why.
+#[tokio::test]
+async fn the_owners_typed_chat_lists_the_self_management_tools_in_either_role() {
+    for role in [SessionRole::Implementor, SessionRole::Orchestrator] {
+        let names = tool_names_for(role).await;
+        for tool in SELF_MANAGEMENT_IN_CHAT {
+            assert!(
+                names.iter().any(|n| n == tool),
+                "{role:?}: the owner's typed chat lost {tool}: {names:?}"
+            );
+        }
+    }
+}
+
+/// An automated turn and an outside question are not the owner typing: neither lists a tool that
+/// changes HQ, and the table is the one place that says which.
+#[tokio::test]
+async fn an_automated_turn_and_an_ask_list_no_tool_that_changes_hq() {
+    use hq_core::self_management::{Provenance, withheld_names};
+    for (provenance, session) in [
+        (
+            Provenance::Automated,
+            chat_session_with(SessionRole::Implementor, PermissionMode::Default, |b| {
+                b.unattended(true)
+            })
+            .await,
+        ),
+        (
+            Provenance::Ask,
+            chat_session_with(SessionRole::Implementor, PermissionMode::Default, |b| {
+                b.ask_turn(true)
+            })
+            .await,
+        ),
+    ] {
+        let names = session.tool_names().await;
+        let withheld = withheld_names(provenance);
+        assert!(withheld.contains(&"task_lifecycle_set"), "{provenance:?}");
+        for tool in withheld {
+            assert!(
+                !names.iter().any(|n| n == tool),
+                "{provenance:?} still lists {tool}"
+            );
+        }
+        // Everything else is untouched: the turn still has its helpers, tasks and notes.
+        for tool in ["harness_session_spawn", "task_create", "vault_search"] {
+            assert!(
+                names.iter().any(|n| n == tool),
+                "{provenance:?} lost {tool}"
+            );
+        }
+    }
+}
+
+/// Every self-management tool the chat lists is in the table, so a new one cannot be added
+/// without saying who may have it.
+#[test]
+fn every_self_management_tool_in_chat_has_a_row() {
+    for tool in SELF_MANAGEMENT_IN_CHAT {
+        assert!(
+            hq_core::self_management::entry(tool).is_some(),
+            "{tool} has no row in hq_core::self_management::TOOLS"
+        );
+    }
 }

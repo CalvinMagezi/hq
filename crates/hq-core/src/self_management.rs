@@ -1,0 +1,258 @@
+//! Which tools change HQ itself, and which kinds of turn may have them.
+//!
+//! This is the one place that says it. The tool list of a chat turn, the per-turn denials of the
+//! web server, the owner approval zones and the connector's confirm list all read it or are
+//! checked against it by a test, so a new self-management tool cannot be added to one list and
+//! forgotten in another.
+//!
+//! The rule is about provenance, never about a role or about the words of a message: a tool
+//! that changes HQ is listed only on a turn the owner typed. A turn that is automated, answers
+//! an outside question, belongs to a helper or belongs to a guest does not have it, and says so
+//! (see [`withheld_note`]). On the owner's own typed turn a change still waits for the owner's
+//! approval card; that part lives in `hq_agent::governance`.
+
+/// Who is behind a turn. Set by the runtime, never by the model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Provenance {
+    /// The owner typed (or spoke) this turn in their own chat.
+    #[default]
+    OwnerTyped,
+    /// HQ started the turn itself: a driver or follow-up turn, a watch, a daemon task.
+    Automated,
+    /// A question another program asked HQ (`hq_ask`, the connector).
+    Ask,
+    /// A helper HQ started from a chat.
+    SubAgent,
+    /// A guest or a restricted audience, not the owner.
+    Guest,
+}
+
+impl Provenance {
+    /// Why a tool is withheld on this kind of turn, in words for the model.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Provenance::OwnerTyped => "the owner typed this turn",
+            Provenance::Automated => "this is an automated turn",
+            Provenance::Ask => "this turn answers a question from outside the chat",
+            Provenance::SubAgent => "this is a helper's turn",
+            Provenance::Guest => "this chat is not the owner's",
+        }
+    }
+}
+
+/// What a tool does to HQ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Class {
+    /// Reads HQ's own settings or catalogue. Never asks the owner.
+    Read,
+    /// Changes how HQ behaves, what it runs on, or what it may do. Waits for the owner's card.
+    Change,
+}
+
+/// One tool that changes or reveals HQ itself.
+#[derive(Debug, Clone, Copy)]
+pub struct Entry {
+    pub tool: &'static str,
+    pub class: Class,
+    /// Turns on which the tool is not listed, whatever the model asks for.
+    pub withheld_on: &'static [Provenance],
+    /// Whether HQ's own chat has the tool at all. A tool only the MCP server offers is still in the
+    /// table, so the same rule covers the calls the connector and spawned sessions make.
+    pub in_chat: bool,
+    /// Where the owner gets it instead, in a few words.
+    pub instead: &'static str,
+}
+
+use Provenance::{Ask, Automated, Guest, SubAgent};
+
+/// Every provenance but the owner's own typed turn.
+const NOT_TYPED: &[Provenance] = &[Automated, Ask, SubAgent, Guest];
+
+/// Every tool that changes HQ itself, or reads the part of it only the owner sees.
+pub const TOOLS: &[Entry] = &[
+    Entry {
+        tool: "model_switch",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to switch the model",
+    },
+    Entry {
+        tool: "copilot_models",
+        class: Class::Read,
+        withheld_on: &[Guest],
+        in_chat: true,
+        instead: "ask in the main chat which models are available",
+    },
+    Entry {
+        tool: "task_lifecycle_set",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to change how tasks are closed",
+    },
+    Entry {
+        tool: "config_manage",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: false,
+        instead: "ask in the main chat to change a setting",
+    },
+    Entry {
+        tool: "host_add",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to add a computer",
+    },
+    Entry {
+        tool: "self_update_install",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to update HQ",
+    },
+    Entry {
+        tool: "self_update_rollback",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to roll HQ back",
+    },
+    Entry {
+        tool: "host_update",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to update a computer's host",
+    },
+    Entry {
+        tool: "helper_setup",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to set up a coding helper",
+    },
+    // These three stay listed on an automated turn so the model can say why a call was refused;
+    // governance refuses the call itself there (`unasked_denial_for`).
+    Entry {
+        tool: "skill_manage",
+        class: Class::Change,
+        withheld_on: &[],
+        in_chat: true,
+        instead: "ask in the main chat to change a skill",
+    },
+    Entry {
+        tool: "slash_command_manage",
+        class: Class::Change,
+        withheld_on: &[],
+        in_chat: true,
+        instead: "ask in the main chat to change a command",
+    },
+    Entry {
+        tool: "watch_create",
+        class: Class::Change,
+        withheld_on: &[],
+        in_chat: true,
+        instead: "ask in the main chat to set up a watch",
+    },
+];
+
+/// The entry for `tool`, if it changes or reveals HQ itself.
+pub fn entry(tool: &str) -> Option<&'static Entry> {
+    TOOLS.iter().find(|e| e.tool == tool)
+}
+
+/// Whether `tool` is withheld on a turn with this provenance.
+pub fn is_withheld(tool: &str, on: Provenance) -> bool {
+    entry(tool).is_some_and(|e| e.withheld_on.contains(&on))
+}
+
+/// The tools withheld on a turn with this provenance, for a per-turn deny list.
+pub fn withheld_names(on: Provenance) -> Vec<&'static str> {
+    TOOLS
+        .iter()
+        .filter(|e| e.withheld_on.contains(&on))
+        .map(|e| e.tool)
+        .collect()
+}
+
+/// One line for the model's per-turn note naming what this turn does not have and where the owner
+/// gets it instead, or `None` when nothing is withheld. Built from this table and the kind of
+/// turn alone: nothing about what the owner has used or asked for, so it is no adoption data.
+pub fn withheld_note(on: Provenance) -> Option<String> {
+    let names: Vec<&str> = TOOLS
+        .iter()
+        .filter(|e| e.in_chat && e.class == Class::Change && e.withheld_on.contains(&on))
+        .map(|e| e.tool)
+        .collect();
+    if names.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Not available on this turn ({}): {}. They change HQ itself, so only the owner's own typed \
+         turn has them. If one is needed, say what and why in your reply; the owner can ask for it \
+         in the main chat.",
+        on.reason(),
+        names.join(", ")
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_owners_typed_turn_withholds_nothing() {
+        assert!(withheld_names(Provenance::OwnerTyped).is_empty());
+        assert!(withheld_note(Provenance::OwnerTyped).is_none());
+        for e in TOOLS {
+            assert!(
+                !e.withheld_on.contains(&Provenance::OwnerTyped),
+                "{}",
+                e.tool
+            );
+        }
+    }
+
+    #[test]
+    fn every_change_tool_that_asks_is_withheld_from_a_turn_nobody_typed() {
+        for e in TOOLS.iter().filter(|e| e.class == Class::Change) {
+            if e.withheld_on.is_empty() {
+                continue;
+            }
+            for p in [
+                Provenance::Automated,
+                Provenance::Ask,
+                Provenance::SubAgent,
+                Provenance::Guest,
+            ] {
+                assert!(e.withheld_on.contains(&p), "{} on {p:?}", e.tool);
+            }
+        }
+    }
+
+    #[test]
+    fn names_are_unique_and_the_note_names_only_what_the_chat_has() {
+        let mut seen = std::collections::HashSet::new();
+        for e in TOOLS {
+            assert!(seen.insert(e.tool), "duplicate {}", e.tool);
+        }
+        let note = withheld_note(Provenance::Automated).unwrap();
+        assert!(note.contains("task_lifecycle_set") && note.contains("model_switch"));
+        assert!(
+            !note.contains("config_manage"),
+            "MCP-only tools stay out of the note"
+        );
+        assert!(note.contains("automated turn"));
+    }
+
+    #[test]
+    fn lookups_follow_the_table() {
+        assert!(is_withheld("task_lifecycle_set", Provenance::Ask));
+        assert!(!is_withheld("task_lifecycle_set", Provenance::OwnerTyped));
+        assert!(!is_withheld("vault_search", Provenance::Ask));
+        assert!(withheld_names(Provenance::Guest).contains(&"copilot_models"));
+        assert!(!withheld_names(Provenance::Automated).contains(&"copilot_models"));
+    }
+}
