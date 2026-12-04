@@ -1107,7 +1107,12 @@ pub(crate) async fn spawn_on(
     // Before anything is launched: a replacement would start without the access the task's
     // existing session holds.
     if let Some(task) = &mission_id {
-        super::grant_guard::check_spawn(db, task, chrono::Utc::now().timestamp())?;
+        super::grant_guard::check_spawn(
+            db,
+            task,
+            purpose == Purpose::Code,
+            chrono::Utc::now().timestamp(),
+        )?;
     }
     // What the session is for and when it is done, so HQ can drive it without anyone filling
     // in a form. Typed text always wins; see `origin::goal_for`.

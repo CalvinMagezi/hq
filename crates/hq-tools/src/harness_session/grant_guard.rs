@@ -12,17 +12,11 @@ use hq_db::sandbox_grants as store;
 /// Sessions of a task that could still be resumed, and what each holds.
 struct Holder {
     id: String,
-    label: String,
     pending: usize,
     approved: usize,
 }
 
 fn describe(h: &Holder) -> String {
-    let name = if h.label.is_empty() {
-        h.id.clone()
-    } else {
-        format!("{} ({})", h.label, h.id)
-    };
     let mut parts = Vec::new();
     if h.pending > 0 {
         parts.push(format!("{} waiting for the owner", h.pending));
@@ -30,7 +24,7 @@ fn describe(h: &Holder) -> String {
     if h.approved > 0 {
         parts.push(format!("{} approved", h.approved));
     }
-    format!("{name}: {}", parts.join(", "))
+    format!("{}: {}", h.id, parts.join(", "))
 }
 
 fn counts(db: &Database, row: &registry::HarnessSessionRow, now: i64) -> Option<Holder> {
@@ -41,38 +35,42 @@ fn counts(db: &Database, row: &registry::HarnessSessionRow, now: i64) -> Option<
     let pending = held.iter().filter(|g| g.state == store::PENDING).count();
     Some(Holder {
         id: row.id.clone(),
-        label: row.label.clone(),
         pending,
         approved: held.len() - pending,
     })
 }
 
-/// The task's sessions that hold sandbox access: running ones, and stopped ones, which resume
-/// with it. Exited and orphaned sessions are gone, and their access with them.
-fn holders(db: &Database, task: &str, now: i64) -> Vec<Holder> {
+/// Sessions of the task that are still owed access: running, and either a request is waiting
+/// or an approved grant has not been applied by a restart yet. A stopped or finished session is
+/// not owed anything: a grant already applied and used is spent for a replacement either way.
+fn owed(db: &Database, task: &str, now: i64) -> Vec<Holder> {
     let rows = db
         .with_conn(|c| registry::list_for_mission(c, task))
         .unwrap_or_default();
     rows.iter()
-        .filter(|r| r.status == registry::STATUS_RUNNING || r.status == registry::STATUS_STOPPED)
+        .filter(|r| r.status == registry::STATUS_RUNNING)
         .filter_map(|r| counts(db, r, now))
+        .filter(|h| h.pending > 0 || store::restart_due(db, &h.id).unwrap_or(false))
         .collect()
 }
 
-/// Refuses a new session on a task whose existing session holds sandbox access, and names it.
+/// Refuses a new code session on a task whose running session is still owed sandbox access, and
+/// names it. Reviews, monitors and research sessions replace nobody, so they are never refused.
 /// `task` is the resolved task id the new session would work on.
-pub(super) fn check_spawn(db: &Database, task: &str, now: i64) -> Result<()> {
-    let held = holders(db, task, now);
+pub(super) fn check_spawn(db: &Database, task: &str, writes_code: bool, now: i64) -> Result<()> {
+    if !writes_code {
+        return Ok(());
+    }
+    let held = owed(db, task, now);
     if held.is_empty() {
         return Ok(());
     }
     let list = held.iter().map(describe).collect::<Vec<_>>().join("; ");
     bail!(
-        "not started: a session already on this task holds sandbox access that applies to it alone ({list}). \
+        "not started: a session already on this task is waiting on sandbox access that applies to it alone ({list}). \
 A new session would start without that access, hit the same wall and ask again. \
 HQ restarts the session itself once the access is approved and it is idle, so wait for it (harness_session_status, harness_session_wait). \
-If it is stopped, bring it back with harness_session_resume; do not replace it. \
-If the owner declined the access, or you really mean to start over, revoke it first with `hq grants revoke` and then spawn again."
+To start over anyway, stop that session first: stopping it ends the wait."
     )
 }
 
@@ -137,7 +135,7 @@ mod tests {
                 host: "local",
                 repo: "/repo",
                 capability: "egress",
-                resource: "registry.example.com",
+                resource: &format!("{state}.example.com"),
                 delta: &delta,
                 state,
                 decided_by: store::BY_OWNER,
@@ -151,41 +149,76 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_is_refused_while_the_tasks_session_holds_access() {
-        for state in [store::PENDING, store::ACTIVE] {
+    fn a_new_code_session_is_refused_while_access_is_still_owed() {
+        // A request waiting for the owner.
+        let db = Database::open_memory().unwrap();
+        session(&db, "hs-1", "t1");
+        grant(&db, "hs-1", store::PENDING);
+        let err = check_spawn(&db, "t1", true, 200).unwrap_err().to_string();
+        assert!(err.contains("hs-1"), "{err}");
+        assert!(
+            !crate::harness_session::fallback::lane_unavailable(&err),
+            "the refusal must not look like an unavailable lane: {err}"
+        );
+        // Another task is unaffected.
+        check_spawn(&db, "t2", true, 200).unwrap();
+        // Approved and not yet applied by a restart (filing an active grant sets restart_due).
+        let db = Database::open_memory().unwrap();
+        session(&db, "hs-1", "t1");
+        grant(&db, "hs-1", store::ACTIVE);
+        assert!(check_spawn(&db, "t1", true, 200).is_err());
+    }
+
+    #[test]
+    fn an_applied_grant_no_longer_blocks_a_spawn() {
+        let db = Database::open_memory().unwrap();
+        session(&db, "hs-1", "t1");
+        grant(&db, "hs-1", store::ACTIVE);
+        store::clear_restart_due(&db, "hs-1").unwrap();
+        check_spawn(&db, "t1", true, 200).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_or_finished_holder_never_blocks_a_spawn() {
+        for status in [
+            registry::STATUS_STOPPED,
+            registry::STATUS_EXITED,
+            registry::STATUS_ORPHANED,
+        ] {
             let db = Database::open_memory().unwrap();
             session(&db, "hs-1", "t1");
-            grant(&db, "hs-1", state);
-            let err = check_spawn(&db, "t1", 200).unwrap_err().to_string();
-            assert!(err.contains("hs-1"), "{err}");
-            assert!(err.contains("harness_session_resume"), "{err}");
-            // Another task is unaffected.
-            check_spawn(&db, "t2", 200).unwrap();
+            grant(&db, "hs-1", store::PENDING);
+            grant(&db, "hs-1", store::ACTIVE);
+            db.with_conn(|c| registry::set_status(c, "hs-1", status))
+                .unwrap();
+            check_spawn(&db, "t1", true, 200).unwrap();
         }
     }
 
     #[test]
-    fn nothing_is_refused_without_a_live_grant_or_a_live_session() {
+    fn a_review_monitor_or_research_session_is_never_refused() {
         let db = Database::open_memory().unwrap();
         session(&db, "hs-1", "t1");
-        check_spawn(&db, "t1", 200).unwrap();
-        grant(&db, "hs-1", store::ACTIVE);
-        // Expired grant: nothing left to lose.
-        check_spawn(&db, "t1", 20_000).unwrap();
-        // The session is gone: so is its access.
-        db.with_conn(|c| registry::set_status(c, "hs-1", registry::STATUS_EXITED))
-            .unwrap();
-        check_spawn(&db, "t1", 200).unwrap();
+        grant(&db, "hs-1", store::PENDING);
+        assert!(check_spawn(&db, "t1", true, 200).is_err());
+        check_spawn(&db, "t1", false, 200).unwrap();
     }
 
     #[test]
-    fn a_stopped_session_still_holds_its_access_and_resumes_with_it() {
+    fn an_expired_request_blocks_nothing() {
+        let db = Database::open_memory().unwrap();
+        session(&db, "hs-1", "t1");
+        grant(&db, "hs-1", store::PENDING);
+        check_spawn(&db, "t1", true, 20_000).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_session_still_gets_the_resume_note() {
         let db = Database::open_memory().unwrap();
         session(&db, "hs-1", "t1");
         grant(&db, "hs-1", store::ACTIVE);
         db.with_conn(|c| registry::set_status(c, "hs-1", registry::STATUS_STOPPED))
             .unwrap();
-        assert!(check_spawn(&db, "t1", 200).is_err());
         assert!(stop_note(&db, "hs-1", 200).unwrap().contains("resume"));
     }
 
