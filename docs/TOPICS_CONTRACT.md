@@ -1,3 +1,10 @@
+---
+audience: build
+order: 40
+summary: "The versioned wire contract for Topics: work stamp, mixed list, actions, sync, edit guard."
+updated: 2026-12-04
+---
+
 # Topics: the client contract (version 1)
 
 What the server sends and accepts for Topics, so the web and Android apps can be built against it
