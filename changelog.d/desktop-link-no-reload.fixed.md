@@ -1,0 +1,1 @@
+**A link no longer reloads the desktop window.** Opening `hq://chat`, a notice or a card while HQ's window is open now moves within the page, and does nothing but bring it forward when it is already there. A reply in progress stays on screen.
