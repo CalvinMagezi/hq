@@ -428,6 +428,22 @@ pub fn pending_for_session(db: &Database, session_id: &str, now: i64) -> Result<
     })
 }
 
+/// What this one session holds that no other session gets: its requests still waiting and its
+/// grants in force. A grant belongs to the session that asked, so a replacement session starts
+/// without any of it.
+pub fn held_by_session(db: &Database, session_id: &str, now: i64) -> Result<Vec<Grant>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&format!(
+            "SELECT {COLUMNS} FROM sandbox_grants
+             WHERE session_id = ?1 AND state IN (?2, ?3) AND capability <> ?4
+               AND (expires_at IS NULL OR expires_at > ?5)
+             ORDER BY requested_at, rowid"
+        ))?;
+        let rows = stmt.query_map(params![session_id, PENDING, ACTIVE, PROFILE, now], row)?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
 /// Requests this session made, newest first.
 pub fn for_session(db: &Database, session_id: &str, limit: usize) -> Result<Vec<Grant>> {
     db.with_conn(|c| {
