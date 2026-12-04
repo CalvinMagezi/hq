@@ -13,6 +13,7 @@ use hq_memory::context_packet::{
 use hq_memory::graph_paths::{self, GraphOutcome, GraphPath, GraphQuery};
 use hq_vault::VaultClient;
 
+use super::read_window::{self, READ_MAX_CHARS};
 use super::{
     ContextEntry, ContextOp, ContextResult, GrantResolver, PrefixScope, ScopeCheck, SessionGrant,
     SourceId, Unavailable,
@@ -23,6 +24,8 @@ pub const RATE_MAX_CALLS: u32 = 30;
 pub const RATE_MAX_CHARS: usize = 200_000;
 /// Below this a source cannot hold a useful excerpt, so it is reported instead of squeezed.
 const MIN_SHARE_CHARS: usize = 80;
+/// Smallest page one `context_read` returns, whatever the caller asked for.
+const READ_MIN_CALL: usize = 500;
 const SEARCH_OVERFETCH: usize = 3;
 const ORIENT_BUDGET_CHARS: usize = 2_000;
 pub const ASK_MAX_QUESTION_CHARS: usize = 500;
@@ -151,15 +154,7 @@ impl<'a> Retriever<'a> {
                 self.expand(grant, &scope, from, *depth, &mut sink);
                 (String::new(), grant.scope.max_results)
             }
-            ContextOp::Read { id, .. } => {
-                // `section` is not honoured yet: excerpts are chosen by the packet builder.
-                sink.add(
-                    grant,
-                    &scope,
-                    vec![candidate(id.as_str(), "read", "read directly")],
-                );
-                (String::new(), 1)
-            }
+            ContextOp::Read { .. } => return self.read(grant, op, now),
             ContextOp::Related { id } => {
                 self.expand(grant, &scope, std::slice::from_ref(id), 1, &mut sink);
                 (String::new(), grant.scope.max_results)
@@ -178,7 +173,6 @@ impl<'a> Retriever<'a> {
             }
         };
         let budget = match op {
-            ContextOp::Read { max_chars, .. } => (*max_chars).min(total),
             ContextOp::Orient => ORIENT_BUDGET_CHARS.min(total),
             ContextOp::AskHq { .. } => ASK_BUDGET_CHARS.min(total),
             _ => total,
@@ -311,10 +305,20 @@ impl<'a> Retriever<'a> {
                 // A moved note is found by name, so the path it landed on is checked again.
                 match SourceId::parse(&entry.path) {
                     Ok(id) if PrefixScope.permits(grant, &id) => {
-                        if self.larger_than(&entry.path, share) {
+                        let (partial, total) = self.coverage(&entry.path, &entry.excerpt);
+                        if partial {
                             over += 1;
                         }
-                        entries.push(to_entry(entry, &cand));
+                        let mut shown = to_entry(entry, &cand);
+                        shown.partial = partial;
+                        shown.total_chars = total;
+                        if partial {
+                            shown.notice = Some(format!(
+                                "PARTIAL: an excerpt of {} of this note's {total} characters, chosen for your query. Call context_read with this id to read the whole note a page at a time.",
+                                shown.excerpt.chars().count()
+                            ));
+                        }
+                        entries.push(shown);
                     }
                     _ => denied += 1,
                 }
@@ -339,10 +343,97 @@ impl<'a> Retriever<'a> {
         }
     }
 
-    /// An excerpt of a note bigger than its share is a shortened view, and the reader is told.
-    fn larger_than(&self, path: &str, share: usize) -> bool {
-        std::fs::metadata(self.vault.vault_path().join(path))
-            .is_ok_and(|m| m.len() as usize > share)
+    /// One page of one note, from the note's own text. Scope is checked before anything is read,
+    /// and again on the path a moved note landed on. Nothing here widens what a grant opens.
+    fn read(&self, grant: &SessionGrant, op: &ContextOp, now: DateTime<Utc>) -> ContextResult {
+        let ContextOp::Read {
+            id,
+            section,
+            max_chars,
+            offset,
+        } = op
+        else {
+            return refused(0, GapKind::Missing, "not a read");
+        };
+        let page_chars = (*max_chars).clamp(READ_MIN_CALL, READ_MAX_CHARS);
+        let mut gaps = Vec::new();
+        if !PrefixScope.permits(grant, id) {
+            gaps.push(gap(
+                GapKind::Denied { count: 1 },
+                "sources outside this task's scope were left out",
+            ));
+            return ContextResult {
+                entries: Vec::new(),
+                gaps,
+                budget_chars: page_chars,
+            };
+        }
+        let (entry, content) = match hq_memory::context_packet::read_note_whole(
+            self.vault,
+            Some(self.db),
+            id.as_str(),
+            now,
+        ) {
+            Ok(found) => found,
+            Err(g) => {
+                return ContextResult {
+                    entries: Vec::new(),
+                    gaps: vec![g],
+                    budget_chars: page_chars,
+                };
+            }
+        };
+        if !SourceId::parse(&entry.path).is_ok_and(|moved| PrefixScope.permits(grant, &moved)) {
+            gaps.push(gap(
+                GapKind::Denied { count: 1 },
+                "sources outside this task's scope were left out",
+            ));
+            return ContextResult {
+                entries: Vec::new(),
+                gaps,
+                budget_chars: page_chars,
+            };
+        }
+        let page = read_window::page(&content, section.as_deref(), *offset, page_chars);
+        if let Some(wanted) = &page.missing_section {
+            gaps.push(gap(
+                GapKind::NoMatch,
+                &format!("no heading matches \"{wanted}\"; the headings are listed"),
+            ));
+        }
+        if !page.window.whole_note {
+            gaps.push(gap(GapKind::OverBudget, &page.window.notice));
+        }
+        let window = page.window;
+        let cand = candidate(&entry.path, "read", "read directly");
+        let mut out = to_entry(
+            PacketEntry {
+                excerpt: page.text,
+                ..entry
+            },
+            &cand,
+        );
+        out.partial = !window.whole_note;
+        out.total_chars = window.total_chars;
+        out.notice = Some(window.notice.clone());
+        out.window = Some(window);
+        ContextResult {
+            entries: vec![out],
+            gaps,
+            budget_chars: page_chars,
+        }
+    }
+
+    /// What an excerpt of `path` leaves out: `(partial, characters in the whole note)`. A note
+    /// that cannot be measured is called partial, never whole.
+    fn coverage(&self, path: &str, excerpt: &str) -> (bool, usize) {
+        match self.vault.read_note(path) {
+            Ok(note) => (
+                !hq_memory::context_packet::excerpt_is_whole(excerpt, &note.content),
+                note.content.chars().count(),
+            ),
+            Err(_) => (true, 0),
+        }
     }
 
     fn audit(
@@ -473,6 +564,10 @@ fn to_entry(e: PacketEntry, cand: &Candidate) -> ContextEntry {
         id: e.path,
         title: e.title,
         excerpt: e.excerpt,
+        partial: false,
+        total_chars: 0,
+        notice: None,
+        window: None,
         why: e.relevance,
         graph_path,
         freshness: e.freshness,
@@ -587,6 +682,7 @@ mod tests {
             id: SourceId::parse(path).unwrap(),
             section: None,
             max_chars: 4000,
+            offset: 0,
         }
     }
 
@@ -643,6 +739,155 @@ mod tests {
         assert_eq!(denied(&r), 1);
         let dump = serde_json::to_string(&r).unwrap();
         assert!(!dump.contains(SECRET) && !dump.contains("Plan") && !dump.contains("Closed"));
+    }
+
+    fn big_note(f: &Fixture, rel: &str) -> String {
+        let mut body = String::from("## Steps\n\n");
+        for i in 0..600 {
+            body.push_str(&format!("step {i}: do the thing carefully\n"));
+        }
+        body.push_str("\n## Settled findings\n\nthe final word is zebra\n");
+        f.note(rel, &body);
+        std::fs::read_to_string(f.dir.path().join(rel)).unwrap()
+    }
+
+    fn read_at(path: &str, max: usize, offset: usize, section: Option<&str>) -> ContextOp {
+        ContextOp::Read {
+            id: SourceId::parse(path).unwrap(),
+            section: section.map(str::to_string),
+            max_chars: max,
+            offset,
+        }
+    }
+
+    #[test]
+    fn a_long_note_is_read_whole_by_following_next_offset() {
+        let f = fixture();
+        let rel = format!("{IN_DIR}/Long.md");
+        big_note(&f, &rel);
+        let g = grant(12_000);
+        let mut got = String::new();
+        let mut at = 0;
+        let mut calls = 0;
+        let mut total;
+        loop {
+            let r = f.run(&g, &read_at(&rel, 4_000, at, None)).unwrap();
+            let e = &r.entries[0];
+            let w = e
+                .window
+                .as_ref()
+                .expect("a read always says what it covered");
+            assert!(e.partial || w.whole_note);
+            assert_eq!(e.total_chars, w.total_chars);
+            got.push_str(&e.excerpt);
+            total = w.total_chars;
+            calls += 1;
+            match w.next_offset {
+                Some(n) => {
+                    assert!(e.notice.as_deref().unwrap().starts_with("PARTIAL"));
+                    assert!(r.gaps.iter().any(|g| g.kind == GapKind::OverBudget));
+                    at = n;
+                }
+                None => break,
+            }
+        }
+        assert!(calls > 1);
+        assert!(got.contains("zebra"), "the last section must be reachable");
+        assert!(got.contains("step 0:"));
+        assert_eq!(
+            got.chars().count(),
+            total,
+            "the pages add up to the whole note"
+        );
+    }
+
+    #[test]
+    fn a_short_note_read_is_complete_with_no_gap() {
+        let f = fixture();
+        let rel = format!("{IN_DIR}/Short.md");
+        f.note(&rel, "## One\n\nsmall body");
+        let r = f
+            .run(&grant(12_000), &read_at(&rel, 20_000, 0, None))
+            .unwrap();
+        let e = &r.entries[0];
+        assert!(!e.partial);
+        assert!(e.window.as_ref().unwrap().whole_note);
+        assert!(e.notice.as_deref().unwrap().starts_with("COMPLETE"));
+        assert!(e.excerpt.contains("small body"));
+        assert!(r.gaps.is_empty());
+    }
+
+    #[test]
+    fn a_section_read_lists_headings_and_returns_that_part() {
+        let f = fixture();
+        let rel = format!("{IN_DIR}/Long.md");
+        big_note(&f, &rel);
+        let r = f
+            .run(
+                &grant(12_000),
+                &read_at(&rel, 20_000, 0, Some("Settled findings")),
+            )
+            .unwrap();
+        let e = &r.entries[0];
+        assert!(e.excerpt.contains("zebra") && !e.excerpt.contains("step 3:"));
+        let w = e.window.as_ref().unwrap();
+        assert!(w.headings.iter().any(|h| h.title == "Steps"));
+        assert!(e.partial, "a section is not the whole note");
+        let miss = f
+            .run(&grant(12_000), &read_at(&rel, 20_000, 0, Some("Nope")))
+            .unwrap();
+        assert!(miss.entries[0].excerpt.is_empty());
+        assert!(miss.gaps.iter().any(|g| g.kind == GapKind::NoMatch));
+    }
+
+    #[test]
+    fn paging_does_not_widen_scope() {
+        let f = fixture();
+        let out = format!("{OUT_DIR}/Plan.md");
+        f.note(&out, SECRET);
+        let r = f
+            .run(&grant(12_000), &read_at(&out, 20_000, 0, Some("anything")))
+            .unwrap();
+        assert!(r.entries.is_empty());
+        assert_eq!(denied(&r), 1);
+        let dump = serde_json::to_string(&r).unwrap();
+        assert!(!dump.contains(SECRET) && !dump.contains("Plan") && !dump.contains("Closed"));
+        let sibling = "Notebooks/Projects/OpenElse/Near.md";
+        f.note(sibling, SECRET);
+        let r = f
+            .run(&grant(12_000), &read_at(sibling, 20_000, 0, None))
+            .unwrap();
+        assert!(r.entries.is_empty());
+        assert_eq!(denied(&r), 1);
+    }
+
+    #[test]
+    fn a_search_excerpt_of_a_long_note_says_it_is_partial() {
+        let f = fixture();
+        let rel = format!("{IN_DIR}/Long.md");
+        big_note(&f, &rel);
+        f.note(
+            &format!("{IN_DIR}/Tiny.md"),
+            "carefully tiny\n\ncarefully small",
+        );
+        let op = ContextOp::Search {
+            query: "carefully".into(),
+            limit: 10,
+        };
+        let r = f.run(&grant(12_000), &op).unwrap();
+        let long = r.entries.iter().find(|e| e.id == rel).unwrap();
+        assert!(long.partial);
+        assert!(long.total_chars > long.excerpt.chars().count());
+        assert!(long.notice.as_deref().unwrap().contains("context_read"));
+        let tiny = r
+            .entries
+            .iter()
+            .find(|e| e.id.ends_with("Tiny.md"))
+            .unwrap();
+        // The note's title line does not match the query, so even a tiny note's excerpt leaves it
+        // out: partial is judged on the words shown, not on the size of the note.
+        assert!(tiny.partial);
+        assert!(tiny.excerpt.contains("carefully small"));
     }
 
     #[test]

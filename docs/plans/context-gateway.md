@@ -46,7 +46,7 @@ and checked against the grant before it is read, including each edge of a graph 
 cut at its first out-of-scope edge and its text names only the kept nodes. The excerpt budget is
 split per source and what does not fit is an `OverBudget` gap. Calls are rate limited per grant
 (`RATE_MAX_CALLS`, `RATE_MAX_CHARS` per `RATE_WINDOW_SECS`, in memory) and every call writes one
-`context_gateway_audit` row with counts only. `Read.section` is not honoured yet.
+`context_gateway_audit` row with counts only. `Read.section` is honoured (see Phase 6).
 
 ## Not yet built
 
@@ -102,3 +102,26 @@ How a task gets scope: PR 868 marks the notes its text names (`[[link]]`, `*.md`
 links; `task_notes::named_folders` adds an existing, unprotected folder at least three levels deep
 named in the text. A scope that exists is never replaced or widened. Not covered: a task whose
 owner wants a helper to rewrite an existing note, which is still the owner's own `vault_*` tools.
+
+## Phase 6: whole-note reads (`context_read` pages)
+
+Before this, `context_read` went through the packet builder, which keeps at most 1,200 characters per
+source (`EXCERPT_CHARS_CAP`, a few paragraphs chosen by query terms; with no query, the first ones that
+fit), and `section` was ignored. The 12,000 in `DEFAULT_MAX_CHARS` is the total budget a multi-source
+call splits, not what a read returned. The brief copies at most 12,000 characters of each named note
+(`task_notes::MAX_NOTE_CHARS`), and its "the rest is readable through `context_read`" was not true.
+
+Now a read returns the note's own text, a page at a time (`read_window.rs`):
+
+- `max_chars` (default 20,000, clamped to 500..40,000) and `offset` (characters, the previous result's
+  `window.next_offset`). A page ends on a line break when one is near. Offsets count characters.
+- `section` (a heading title, whole title first then a part of it) limits the read to that heading's
+  section, up to the next heading of the same or higher level. No match reads nothing and lists headings.
+- Every entry carries `partial`, `total_chars`, `notice` and, for a read, `window`
+  (`from`, `to`, `whole_note`, `next_offset`, `headings` with offsets and lengths). The notice says
+  COMPLETE or PARTIAL in words; a partial read also adds an `OverBudget` gap.
+- Search, expand, related and ask excerpts are still short, but an entry whose excerpt does not show
+  every word of its note is `partial` and points at `context_read`.
+- Unchanged: the grant resolves from the attested session only; scope is checked before the read and
+  again on a moved note's new path; a denied read leaks no name; the rate limit (30 calls and 200,000
+  characters a minute) and the audit and trail rows apply to every page.
