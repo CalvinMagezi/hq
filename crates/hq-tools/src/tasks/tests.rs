@@ -26,6 +26,153 @@ fn factory_returns_thirty_five_tools() {
     assert_eq!(tools().len(), 35);
 }
 
+/// The task tools ride in every phone request, so their descriptions are short. Short must not
+/// mean the instruction went missing: each of these says something the model has no other way to
+/// learn, and every parameter a call may pass is still in the schema.
+#[test]
+fn the_trimmed_task_schemas_keep_their_instructions_and_every_parameter() {
+    let all = tools();
+    let get = |name: &str| all.iter().find(|t| t.name() == name).unwrap();
+    let must_say: &[(&str, &[&str])] = &[
+        (
+            "task_create",
+            &[
+                "Acceptance",
+                "task_create_many",
+                "assignees",
+                "tags",
+                "similar open tasks",
+            ],
+        ),
+        (
+            "task_update",
+            &[
+                "expected_status",
+                "claim-safe",
+                "null clears",
+                "soft",
+                "unblocked",
+            ],
+        ),
+        (
+            "task_list",
+            &[
+                "has_more",
+                "offset",
+                "include_description",
+                "task_get",
+                "tag",
+            ],
+        ),
+        ("task_next", &["resume", "include_unassigned", "task_claim"]),
+    ];
+    for (name, phrases) in must_say {
+        let description = get(name).description().to_string();
+        for phrase in *phrases {
+            assert!(
+                description.contains(phrase),
+                "{name}'s description no longer says \"{phrase}\": {description}"
+            );
+        }
+    }
+    let must_have: &[(&str, &[&str])] = &[
+        (
+            "task_create",
+            &[
+                "title",
+                "description",
+                "initiative_id",
+                "space_id",
+                "folder",
+                "initiative",
+                "priority",
+                "due_date",
+                "start_date",
+                "estimate_minutes",
+                "long_horizon",
+                "links",
+                "parent_id",
+                "depends_on",
+                "assignees",
+                "tags",
+                "created_by",
+                "lease",
+                "external_id",
+            ],
+        ),
+        (
+            "task_update",
+            &[
+                "id",
+                "title",
+                "description",
+                "status",
+                "priority",
+                "due_date",
+                "start_date",
+                "estimate_minutes",
+                "blocked_reason",
+                "waiting_on",
+                "long_horizon",
+                "parent_id",
+                "add_depends_on",
+                "remove_depends_on",
+                "tags",
+                "assignees",
+                "expected_status",
+                "lease",
+                "actor",
+            ],
+        ),
+        (
+            "task_list",
+            &[
+                "space_id",
+                "initiative_id",
+                "status",
+                "tag",
+                "priority",
+                "parent_id",
+                "top_level_only",
+                "include_description",
+                "assignee",
+                "search",
+                "updated_since",
+                "sort",
+                "archived",
+                "shelf",
+                "stale",
+                "limit",
+                "offset",
+            ],
+        ),
+        (
+            "task_next",
+            &[
+                "actor",
+                "assignee",
+                "include_unassigned",
+                "initiative_id",
+                "tag",
+                "harness",
+                "session_ref",
+                "host",
+                "cwd",
+                "branch",
+            ],
+        ),
+    ];
+    for (name, params) in must_have {
+        let schema = get(name).parameters();
+        for param in *params {
+            assert!(
+                schema["properties"].get(*param).is_some(),
+                "{name} lost its `{param}` parameter"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_activity_view_is_among_them_and_reads_only() {
     let all = tools();

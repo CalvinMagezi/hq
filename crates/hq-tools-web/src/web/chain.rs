@@ -288,16 +288,16 @@ pub fn web_search_parameters() -> Value {
             },
             "max_results": {
                 "type": "integer",
-                "description": "Maximum number of results (default 5, max 20). Domain filters can return fewer."
+                "description": "Default 5, max 20; domain filters can return fewer"
             },
             "page": {
                 "type": "integer",
-                "description": "1-based results page (default 1). Use next_page from a previous response. Some engines serve only page 1, and Brave serves pages 1-10."
+                "description": "1-based page (default 1); use next_page from the last reply. Some engines serve only page 1."
             },
             "freshness": {
                 "type": "string",
                 "enum": ["day", "week", "month", "year"],
-                "description": "Only results from the last day/week/month/year"
+                "description": "Only results from the last day, week, month or year"
             },
             "language": {
                 "type": "string",
@@ -305,17 +305,17 @@ pub fn web_search_parameters() -> Value {
             },
             "country": {
                 "type": "string",
-                "description": "2-letter country code, e.g. \"US\". SearxNG and DuckDuckGo need language as well."
+                "description": "2-letter country code, e.g. \"US\"; SearxNG and DuckDuckGo need language too"
             },
             "category": {
                 "type": "string",
                 "enum": ["general", "news", "science", "images", "code"],
-                "description": "Result category. images lists freely licensed images with their direct URL; code searches GitHub, Stack Overflow and package registries. Brave supports general and news only."
+                "description": "images lists freely licensed images with direct URLs; code searches GitHub, Stack Overflow and package registries. Brave: general and news only."
             },
             "include_domains": {
                 "type": "array",
                 "items": { "type": "string" },
-                "description": "Only results from these domains (and their subdomains), e.g. [\"docs.rs\"]. Max 10."
+                "description": "Only these domains and subdomains, max 10"
             },
             "exclude_domains": {
                 "type": "array",

@@ -529,19 +529,18 @@ impl HqTool for TaskNextTool {
         "task_next"
     }
     fn description(&self) -> &str {
-        "Get your next task and start it in one step. Work an earlier session left in progress (nobody \
-         holds it, quiet past the lease ttl) comes first, with where it left off; then the most urgent \
-         open task assigned to you (then soonest due, then oldest) that nothing blocks. Claims it like \
-         task_claim, so two agents asking at once never get the same one. Replies with the lease, the \
-         task and `resume`, or task null when there is nothing to start. Set include_unassigned to also \
-         take tasks nobody is assigned to."
+        "Get your next task and start it in one step. Work an earlier session left in progress \
+         comes first, with where it left off; then the most urgent open task assigned to you that \
+         nothing blocks. Claims it like task_claim, so two agents never get the same one. Replies with \
+         the lease, the task and `resume`, or task null when there is nothing to start. \
+         include_unassigned also takes tasks nobody is assigned to."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
                 "actor": { "type": "string", "description": "Your name, for example your agent name" },
-                "assignee": { "type": "string", "description": "Whose queue to take from. Defaults to your actor name, and names you if actor is left out." },
+                "assignee": { "type": "string", "description": "Whose queue to take from; defaults to actor" },
                 "include_unassigned": { "type": "boolean", "default": false },
                 "initiative_id": { "type": "string", "description": "Only from this initiative" },
                 "tag": { "type": "string", "description": "Only tasks with this topical tag" },
