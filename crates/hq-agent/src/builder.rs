@@ -100,6 +100,7 @@ pub const ORCHESTRATOR_REMOVED_TOOLS: &[&str] = &[
     "git_pr",
     "github_write",
     "config_manage",
+    "task_lifecycle_set",
 ];
 
 /// Tools that survive the `SessionProfile` filter regardless of their

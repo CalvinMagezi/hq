@@ -141,7 +141,8 @@ impl HqTool for TaskShelveCompletedTool {
          lists show current work. Only finished tasks go: open work, a task with an open sub-task \
          and a task someone holds are never touched. It is a dry run unless you pass \
          dry_run=false, and the reply lists the shelved ids so task_unshelve can undo it. \
-         Agents lose nothing: shelved tasks stay in the queue, the graph and dependencies."
+         Agents lose nothing: shelved tasks stay in the queue, the graph and dependencies. This is one \
+         sweep; the daily stale pass and automatic completion are switched on with task_lifecycle_set."
     }
     fn parameters(&self) -> Value {
         json!({

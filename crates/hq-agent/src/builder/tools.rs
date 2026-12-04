@@ -268,6 +268,15 @@ impl SessionBuilder {
             hq_tools::slash_commands::SlashCommandManageTool::new(vault_path.to_path_buf()),
         ));
 
+        // The owner's own chat can switch on how HQ closes tasks. The tool writes only after the
+        // owner approves that exact call (governance hands it the secret), so a sub-agent or an
+        // unattended turn gets nothing from it; they do not even list it.
+        if self.reads_owner_history() && self.subagent_depth == 0 {
+            tools.push(Box::new(
+                hq_tools::task_lifecycle_settings::TaskLifecycleSetTool,
+            ));
+        }
+
         // GitHub without a shell: reads for every session, and github_write for the
         // repositories the owner listed (an orchestrator loses it with the other writers).
         tools.extend(hq_tools::github::create_github_tools(

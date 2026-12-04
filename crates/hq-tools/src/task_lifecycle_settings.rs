@@ -298,9 +298,14 @@ impl HqTool for TaskLifecycleSetTool {
     }
 
     fn description(&self) -> &str {
-        "Read or change how HQ closes tasks on its own: the daily stale pass (off, report, apply) \
-         and completion verification (mode, tiers, the local pass for merged green code). Sets \
-         only those keys. A change waits for the owner's approval in chat; reading does not."
+        "Turn task housekeeping on or off, or read it. Task housekeeping is HQ closing tasks on its \
+         own: the daily stale pass (off, report, apply) and completion verification (mode, tiers, \
+         the local pass for merged green code). Sets only those keys. A change waits for the \
+         owner's approval in chat; reading does not."
+    }
+
+    fn search_hint(&self) -> Option<&str> {
+        Some("turn on task housekeeping: daily stale task pass, auto-complete finished tasks")
     }
 
     fn parameters(&self) -> Value {

@@ -1218,3 +1218,37 @@ mod taint_hook {
         let _ = std::fs::remove_dir_all(dir);
     }
 }
+
+/// The owner's own chat can offer the task settings switch; a sub-agent never lists it.
+#[tokio::test]
+async fn only_the_owners_own_top_level_chat_lists_the_task_settings_tool() {
+    let tool = hq_tools::task_lifecycle_settings::TOOL;
+    let own = build_measurement_session(SessionProfile::Standard)
+        .await
+        .tool_names()
+        .await;
+    assert!(own.iter().any(|n| n == tool), "{own:?}");
+
+    let dir = std::env::temp_dir().join(format!("hq-builder-settings-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = HqConfig {
+        openrouter_api_key: Some("test-key-no-network".to_string()),
+        vault_path: dir.clone(),
+        local_only: false,
+        ..Default::default()
+    };
+    let child = SessionBuilder::from_config(&config)
+        .working_dir(dir)
+        .session_config(SessionConfig {
+            model: "relay".to_string(),
+            ..SessionConfig::default()
+        })
+        .session_profile(SessionProfile::Standard)
+        .subagent_depth(1)
+        .build()
+        .await
+        .unwrap()
+        .tool_names()
+        .await;
+    assert!(!child.iter().any(|n| n == tool), "{child:?}");
+}
