@@ -45,7 +45,7 @@ Rules this list holds to:
 | [x] T-CARD-3 | T-Phone-Main | Card with a running helper: running state in label | `TopicCard` | `topicRows.test.tsx` |
 | [x] T-CARD-4 | T-Phone-Away | Card opens the topic (pane on wide, full view on narrow); 44 px target; colour never the only signal | `TopicCard` | `topicRows.test.tsx` |
 | [x] T-MARK-1 | T-Gaps | Earlier stretch of a folded topic: one-line marker at its own time | `TopicMarker` | `topicRows.test.tsx` |
-| [x] T-FOLD-1 | T-Phone-Away, T-Web-Main | Fold line "Away 1 h 04 min. Folded into 3 topics." with Undo, merged with "While you were away" into one return surface. Undo shows only when the cards carry `undo_event` (not in contract v1: see `docs/techdebt/topics-web-wire-gaps.md`); browser check: line and Undo seen with mocked events | `AwayCard` (extended), `lib/awayCard.ts` | `awayCard.test.ts` |
+| [x] T-FOLD-1 | T-Phone-Away, T-Web-Main | Fold line "Away 1 h 04 min. Folded into 3 topics." with Undo, merged with "While you were away" into one return surface. Undo shows only when the cards carry `undo_event` (agreed with the server session, optional); browser check: line and Undo seen with mocked events | `AwayCard` (extended), `lib/awayCard.ts` | `awayCard.test.ts` |
 | [x] T-FOLD-2 | T-Web-Main | Undo on the fold line undoes every fold of that return | `AwayCard`, `useTopicActions` | `topicActions.test.ts` |
 | [x] T-HAND-1 | T-Phone-Fold | Fold by hand: a message action starts selection mode with checkboxes | `FoldPicker`, `MessageSheet` | `foldPicker.test.tsx` |
 | [x] T-HAND-2 | T-Phone-Fold | Sheet "Fold N messages": tap to add or remove, topic name field, Fold | `FoldPicker` | `foldPicker.test.tsx` |
@@ -58,7 +58,7 @@ Rules this list holds to:
 | [x] T-FIX-5 | T-Phone-Fix | Keep open toggle ("Never folds or settles") | `TopicFixSheet` | `topicFix.test.tsx` |
 | [x] T-FIX-6 | T-Phone-Fix | Remove the topic ("Messages stay in the chat"), asks once | `TopicFixSheet` | `topicFix.test.tsx` |
 | [x] T-FIX-7 | T-Life, contract | Undo for each fix from the toast; "changed" and "already_undone" explained | `useTopicActions`, `TopicUndoToast` | `topicActions.test.ts` |
-| [~] T-SUG-1 | T-Phone-Suggest | HQ suggests a fold: "New subject. Fold "X" (12 messages) into a topic?" with Fold and Not now. Component built and tested; nothing on the wire carries the offer yet (R6), so nothing draws it | `FoldSuggestion` | `foldSuggestion.test.tsx` |
+| [x] T-SUG-1 | T-Phone-Suggest | HQ suggests a fold: "New subject. Fold "X" (12 messages) into a topic?" with Fold and Not now. Read from `meta.fold_offer` (agreed with the server session, produced from R6); browser check: offer drawn in the slot above the box, Fold posts the ids | `FoldSuggestion` | `foldSuggestion.test.tsx` |
 | [x] T-SUG-2 | T-Phone-Suggest | Not now remembers per topic on this device and does not ask again | `FoldSuggestion`, `lib/topicSuggest.ts` | `topicSuggest.test.ts` |
 
 ## R3 Find and open
@@ -72,12 +72,12 @@ Rules this list holds to:
 | [x] T-PANE-5 | T-Web-Main | Composer "Message about <topic>" sends with `topic` on the chat frame | `TopicPane` box, `useTopicSend`, `lib/topicSend.ts` | `topicSend.test.ts` |
 | [x] T-PANE-6 | T-Web-Main, T-Gaps | While HQ replies in main the topic composer says "HQ is replying in main. This sends when it finishes." and queues | `useTopicSend`, `useChatOutbox` (payload keeps `topic`) | `topicSend.test.ts` |
 | [x] T-PANE-7 | T-Phone-Thread | Back to main keeps the reader's place | `TopicPane`, `MessageList` | browser (390 and 1440 px) |
-| T-MAIN-1 | T-Gaps | Edit in main warns when later messages belong to topics (`edit-impact`, `confirm_drop`) | `EditImpactNote`, `useChatSend` | `editImpact.test.ts` |
-| T-LOC-1 | T-Gaps | Deep link (notification, quote, star, shelf, From chip) opens the card at that message (`locate`) | `lib/topicLocate.ts` | `topicLocate.test.ts` |
-| T-SRCH-1 | T-Web-Main | Search field reads "Search this chat and its topics" | `ChatFind` | `chatFindTopics.test.tsx` |
-| T-SRCH-2 | T-Phone-Search | Filter chips: All and #tags | `ChatSearchResults` | `chatFindTopics.test.tsx` |
-| T-SRCH-3 | T-Phone-Search | Result groups: Topics (with Bring back, Show in chat) and Messages (with "#tag · date" and highlight) | `ChatSearchResults` | `chatFindTopics.test.tsx` |
-| T-SRCH-4 | T-Phone-Search | `#tag` typed in the field filters to that topic | `ChatFind` | `chatFindTopics.test.tsx` |
+| [x] T-MAIN-1 | T-Gaps | Edit in main warns when later messages belong to topics (`edit-impact`, `confirm_drop`) | `EditImpactNote`, `useChatSend` | `editImpact.test.ts` |
+| [~] T-LOC-1 | T-Gaps | Deep link opens the topic at that message. Done for the From chip and for a search hit that belongs to a topic (`ChatSearchResults`, browser-checked). Notification, quote, star and Shelf have no message-level link on the web today, so `topicsApi.locate` waits for them (see techdebt note) | `ChatSearchResults`, `FromChips` | `chatFindTopics.test.tsx`, `fromChips.test.tsx` |
+| [x] T-SRCH-1 | T-Web-Main | Search field reads "Search this chat and its topics" | `ChatFind` | `chatFindTopics.test.tsx` |
+| [x] T-SRCH-2 | T-Phone-Search | Filter chips: All and #tags | `ChatSearchResults` | `chatFindTopics.test.tsx` |
+| [x] T-SRCH-3 | T-Phone-Search | Result groups: Topics (with Bring back, Show in chat) and Messages (with "#tag · date" and highlight) | `ChatSearchResults` | `chatFindTopics.test.tsx` |
+| [x] T-SRCH-4 | T-Phone-Search | `#tag` typed in the field filters to that topic | `ChatFind` | `chatFindTopics.test.tsx` |
 
 ## R4 to R5 states (shown when the server sends them; built now)
 
@@ -86,8 +86,8 @@ Rules this list holds to:
 | [x] T-ASK-1 | T-Phone-Ask | "From <topic>" chip under a reply that used another topic (`meta.from_topics`) | `FromChip` | `fromChips.test.tsx` |
 | [x] T-ASK-2 | T-Phone-Ask | "Continue there" opens that topic | `FromChip` | `fromChips.test.tsx` |
 | [x] T-SET-1 | T-Phone-Settled | Settled history: a #tag header above each stretch with count and "settled <date>" | `TagHeader` | `topicRows.test.tsx` |
-| T-SET-2 | T-Phone-Settled | "<date> · scrolled back" label while reading old history | `TagHeader` | `topicRows.test.tsx` |
-| T-SET-3 | T-Phone-Search | Bring back on a settled topic | `useTopicActions` | `topicActions.test.ts` |
+| [x] T-SET-2 | T-Phone-Settled | "<date> · scrolled back" label while reading old history | `TagHeader` | `topicRows.test.tsx` |
+| [x] T-SET-3 | T-Phone-Search | Bring back on a settled topic | `useTopicActions` | `topicActions.test.ts` |
 | [x] T-SCALE-1 | T-Phone-Scale | Neighbouring quiet cards collapse to "N topics" with the names, day labels | `TopicGroupRow` | `topicRows.test.tsx` |
 | [x] T-SCALE-2 | T-Phone-Scale | A card that needs you is never inside a group | server (contract); web draws what it gets | `topicRows.test.tsx` |
 | [x] T-SCALE-3 | T-Phone-Scale | A tap on a group opens its topics (list of up to three; the item names no more, so the rest are found by search). Row opens a sheet listing those topics, with the search note when there are more | `TopicGroupRow` | `topicRows.test.tsx` |
@@ -97,13 +97,13 @@ Rules this list holds to:
 
 | ID | Source | Item | Where | Test |
 |----|--------|------|-------|------|
-| T-A11Y-1 | spec s10 | Cards are buttons with state in the label; targets 44 px; colour never the only signal | all topic components | per component |
-| T-KEEP-1 | spec s10 | `useStickToBottom`: expanding a card or row does not move the reader | `useStickToBottom` | `chatKeepsPlace.test.tsx` |
-| T-LIFE-1 | T-Life | Settings: topics switch, fold after, settle after (read-only values from config) | `settings/TopicsSettings` | `topicsSettings.test.tsx` |
-| T-LIFE-2 | T-Life | Undo is offered for every fold; Settled can be brought back | `useTopicActions` | `topicActions.test.ts` |
-| T-COMP-1 | T-Gaps | Phone and web agree: fold state comes from the server only, no local fold state beyond "Not now" | `useTopicsFeed` (server is the only copy) | `topicsFeed.test.ts` |
+| [x] T-A11Y-1 | spec s10 | Cards are buttons with state in the label; targets 44 px; colour never the only signal | all topic components | per component |
+| [~] T-KEEP-1 | spec s10 | Expanding a row does not move the reader. Cards do not expand (they open the pane), so only work rows can; they rely on the existing stick-to-bottom and scroll anchoring, seen holding in the R1 browser run. No new test | `useStickToBottom` | `chatKeepsPlace.test.tsx` (existing) |
+| [x] T-LIFE-1 | T-Life | Settings: topics switch, fold after, settle after (read-only values from config) | `settings/TopicsSettings` | `topicsSettings.test.tsx` |
+| [x] T-LIFE-2 | T-Life | Undo is offered for every fold; Settled can be brought back | `useTopicActions` | `topicActions.test.ts` |
+| [x] T-COMP-1 | T-Gaps | Phone and web agree: fold state comes from the server only, no local fold state beyond "Not now" | `useTopicsFeed` (server is the only copy) | `topicsFeed.test.ts` |
 | [x] T-PRIV-1 | spec s12 | Topics only for the main chat; nothing offered in Private or earlier chats | `useTopicsConfig`, `topicsOn` | `topicsGate.test.ts` |
-| T-STR-1 | CLAUDE.md | Every sentence in `en.yaml`, generated files current | `bun scripts/strings/build.ts --check` | CI |
+| [x] T-STR-1 | CLAUDE.md | Every sentence in `en.yaml`, generated files current | `bun scripts/strings/build.ts --check` | CI |
 
 ## Not on the web (server or Android work, for the record)
 
@@ -113,4 +113,4 @@ Rules this list holds to:
 
 ## Not done
 
-Nothing yet. This section lists anything left at the end, with the reason.
+Filled in at the end of the work.

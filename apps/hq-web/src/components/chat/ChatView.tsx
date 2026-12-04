@@ -39,6 +39,9 @@ import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
 import { TopicsUiContext } from './TopicsContext'
 import { FoldBar } from './FoldPicker'
+import { EditImpactNote } from './EditImpactNote'
+import { FoldSuggestion } from './FoldSuggestion'
+import { useEditGuard } from './useEditGuard'
 import { lookupMessages } from '~/lib/topicsFeed'
 import { useTopicsChat } from './useTopicsChat'
 import { TopicPane } from './TopicPane'
@@ -128,6 +131,7 @@ export function ChatView({ active, threadId }: Props) {
   const topics = useTopicsChat(active, activeThreadId, !!activeThreadId && activeThreadId === mainThreadId, messages)
   const { card: awayCard, clear: clearAway, foldsUndone } = useAwayCard(topics.list?.feed.items)
 
+  const guard = useEditGuard(topics.on, activeThreadId)
   const { sendChat, handleSend, startEdit, regenerate, handleStop, editLast } = useChatSend({
     activeThreadId,
     mainThreadId,
@@ -146,6 +150,7 @@ export function ChatView({ active, threadId }: Props) {
     offRecord,
     setFollowSignal,
     focusInput,
+    guard,
   })
   const { answerOfferOn, pickQuickReply, pickNextStep, scheduleOfferOn } = useChatPicks({
     activeThreadId,
@@ -187,6 +192,8 @@ export function ChatView({ active, threadId }: Props) {
   ) : (
     slotSteps
   )
+  // HQ's offer to fold messages into a topic (only with topics on): it takes the slot while it is the newest thing said.
+  const slotFold = topics.on && !liveTurn && last?.foldOffer ? <FoldSuggestion key={last.messageId} offer={last.foldOffer} onDone={() => void topics.refresh()} /> : null
   // Nothing else wants the slot and the person is not typing or waiting on a reply: what is pending, if anything.
   const slotNow = (
     <NowStrip idle={!liveTurn && connected && input.trim().length === 0 && !stepsOn} onPick={pickNextStep} />
@@ -300,7 +307,7 @@ export function ChatView({ active, threadId }: Props) {
         sessionIds={watched.sessions.map((s) => s.id)}
         waiting={waitingForOwner}
         onKeepGoing={() => void handleSend(t('chat_keep_going'))}
-        otherwise={slotOffer ?? slotNow}
+        otherwise={slotFold ?? slotOffer ?? slotNow}
       />
 
       <OutboxGroup
@@ -323,6 +330,7 @@ export function ChatView({ active, threadId }: Props) {
         </div>
       )}
 
+      {guard.drop && <EditImpactNote drop={guard.drop} onCancel={guard.cancel} />}
       {editing && (
         <div className="a-stale">
           <PencilLine className="a-ic sm" aria-hidden="true" />

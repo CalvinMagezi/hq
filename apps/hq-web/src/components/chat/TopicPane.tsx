@@ -13,6 +13,8 @@ import type { TopicRef } from '~/lib/topicsApi'
 import { pickable } from '~/lib/topicPick'
 import type { OpenedTopic } from './useTopicsChat'
 import { MoveBar, PickRow } from './FoldPicker'
+import { runAction } from '~/lib/topicActions'
+import { topicsApi } from '~/lib/topicsApi'
 import { TopicFixSheet } from './TopicFixSheet'
 import { usePicking } from './usePicking'
 import { useTopicView } from './useTopicView'
@@ -96,6 +98,15 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
           <b className="a-body-sm-b">{topic.name}</b>
           <span className="a-cap a-muted">{tn('topic_head_meta', count)}</span>
         </div>
+        {view.detail?.topic.state === 'settled' && (
+          <button
+            type="button"
+            className="a-btn secondary compact"
+            onClick={() => void runAction(() => topicsApi.bringBack(topic.id), () => t('topic_done_bring_back', { name: topic.name })).then((out) => out.ok && void view.retry())}
+          >
+            {t('topic_search_bring_back')}
+          </button>
+        )}
         {view.detail && (
           <button type="button" className="a-ib sm" aria-label={t('topic_fix_action')} aria-haspopup="dialog" onClick={() => setFixing(true)}>
             <Settings2 className="a-ic sm" aria-hidden="true" />

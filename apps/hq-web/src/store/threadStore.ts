@@ -94,6 +94,8 @@ export interface ThreadMessage {
   notice?: NoticeMeta
   /** Topics this reply drew on: drawn as "From <topic>" chips. */
   fromTopics?: TopicRef[]
+  /** HQ's offer to fold messages into a topic, on the message that makes it. */
+  foldOffer?: { name: string; messageIds: string[] }
 }
 
 /** A reply still streaming in one chat. Every chat has its own, so several run at once. */

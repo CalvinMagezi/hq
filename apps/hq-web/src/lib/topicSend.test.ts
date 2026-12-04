@@ -30,3 +30,16 @@ describe('From chips data', () => {
     expect(m.fromTopics).toEqual([REF.laptop])
   })
 })
+
+import { toFoldOffer } from './threadApi'
+
+describe('HQ offers to fold', () => {
+  test('an offer needs a name and messages, and nothing else counts', () => {
+    expect(toFoldOffer({ name: ' Supplier quote ', message_ids: ['a', 'b', 7, ''] })).toEqual({ name: 'Supplier quote', messageIds: ['a', 'b'] })
+    expect(toFoldOffer({ name: '', message_ids: ['a'] })).toBeUndefined()
+    expect(toFoldOffer({ name: 'x'.repeat(81), message_ids: ['a'] })).toBeUndefined()
+    expect(toFoldOffer({ name: 'A', message_ids: [] })).toBeUndefined()
+    expect(toFoldOffer(null)).toBeUndefined()
+    expect(toFoldOffer('offer')).toBeUndefined()
+  })
+})

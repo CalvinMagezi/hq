@@ -5633,4 +5633,44 @@
     </plurals>
     <string name="topic_away_hm">%1$s h %2$s min</string>
     <string name="topic_away_m">%1$s min</string>
+    <string name="topic_search_placeholder">Search this chat and its topics</string>
+    <string name="topic_search_topics">Topics</string>
+    <string name="topic_search_all">All</string>
+    <string name="topic_search_settled">Settled %1$s · %2$s</string>
+    <string name="topic_search_active">Active %1$s · %2$s</string>
+    <string name="topic_search_bring_back">Bring back</string>
+    <string name="topic_search_show">Show in chat</string>
+    <string name="topic_search_hit">#%1$s · %2$s</string>
+    <string name="topic_set_title">Topics</string>
+    <string name="topic_set_switch">Group the chat into topics</string>
+    <string name="topic_set_switch_line">Old work folds into cards and settles by date. No message moves or is deleted.</string>
+    <string name="topic_set_fold_after">Fold after</string>
+    <string name="topic_set_fold_after_line">With nothing from you on any device</string>
+    <string name="topic_set_settle_after">Settle after</string>
+    <string name="topic_set_settle_after_line">Quiet, with nothing waiting on you</string>
+    <string name="topic_set_note">Every fold can be undone, and a settled topic can be brought back.</string>
+    <string name="topic_set_failed">Couldn\'t change this. Try again.</string>
+    <plurals name="topic_duration_minutes">
+        <item quantity="one">%1$s minute</item>
+        <item quantity="other">%1$s minutes</item>
+    </plurals>
+    <plurals name="topic_duration_hours">
+        <item quantity="one">%1$s hour</item>
+        <item quantity="other">%1$s hours</item>
+    </plurals>
+    <plurals name="topic_duration_days">
+        <item quantity="one">%1$s day</item>
+        <item quantity="other">%1$s days</item>
+    </plurals>
+    <plurals name="topic_edit_drop_line">
+        <item quantity="one">This also removes %1$s later message that belongs to %2$s.</item>
+        <item quantity="other">This also removes %1$s later messages that belong to %2$s.</item>
+    </plurals>
+    <string name="topic_edit_drop_go">Go ahead</string>
+    <string name="topic_edit_drop_keep">Keep it as it is</string>
+    <string name="topic_edit_blocked">Edit and regenerate are off for messages that belong to a topic.</string>
+    <string name="topic_edit_drops">Later messages belong to topics, so nothing was sent. Edit again to confirm.</string>
+    <string name="topic_and">and</string>
+    <string name="topic_edit_drop_topics">topics</string>
+    <string name="topic_scrolled_back">%1$s · scrolled back</string>
 </resources>

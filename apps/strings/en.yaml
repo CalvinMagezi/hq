@@ -5645,3 +5645,45 @@ topic_away_folded:
   other: "Folded into {n} topics."
 topic_away_hm: "{h} h {m} min"
 topic_away_m: "{m} min"
+
+# Topics: search (T-Phone-Search)
+topic_search_placeholder: "Search this chat and its topics"
+topic_search_topics: "Topics"
+topic_search_all: "All"
+topic_search_settled: "Settled {date} · {messages}"
+topic_search_active: "Active {date} · {messages}"
+topic_search_bring_back: "Bring back"
+topic_search_show: "Show in chat"
+topic_search_hit: "#{tag} · {date}"
+
+# Topics: settings (T-Life)
+topic_set_title: "Topics"
+topic_set_switch: "Group the chat into topics"
+topic_set_switch_line: "Old work folds into cards and settles by date. No message moves or is deleted."
+topic_set_fold_after: "Fold after"
+topic_set_fold_after_line: "With nothing from you on any device"
+topic_set_settle_after: "Settle after"
+topic_set_settle_after_line: "Quiet, with nothing waiting on you"
+topic_set_note: "Every fold can be undone, and a settled topic can be brought back."
+topic_set_failed: "Couldn't change this. Try again."
+topic_duration_minutes:
+  one: "{n} minute"
+  other: "{n} minutes"
+topic_duration_hours:
+  one: "{n} hour"
+  other: "{n} hours"
+topic_duration_days:
+  one: "{n} day"
+  other: "{n} days"
+
+# Topics: the edit guard (T-Gaps)
+topic_edit_drop_line:
+  one: "This also removes {n} later message that belongs to {topics}."
+  other: "This also removes {n} later messages that belong to {topics}."
+topic_edit_drop_go: "Go ahead"
+topic_edit_drop_keep: "Keep it as it is"
+topic_edit_blocked: "Edit and regenerate are off for messages that belong to a topic."
+topic_edit_drops: "Later messages belong to topics, so nothing was sent. Edit again to confirm."
+topic_and: "and"
+topic_edit_drop_topics: "topics"
+topic_scrolled_back: "{date} · scrolled back"

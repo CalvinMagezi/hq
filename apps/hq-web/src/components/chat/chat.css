@@ -305,3 +305,5 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-fix-danger b{color:var(--danger)}
 .hq-away-fold{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;min-height:44px}
 .hq-pick .hq-msg-actions{display:none}
+.hq-find-topic{display:flex;flex-direction:column;gap:8px;padding:12px 0;border-bottom:1px solid var(--line)}
+.hq-scrolled{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:2;padding:4px 12px;border-radius:999px;background:var(--surface-100);border:1px solid var(--line);pointer-events:none}

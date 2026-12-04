@@ -18,6 +18,7 @@ import { WorkRow } from './WorkRow'
 import { DayLabel, topicRow } from './TopicRows'
 import { useTopicsUi } from './TopicsContext'
 import { PickRow } from './FoldPicker'
+import { ScrolledBack } from './ScrolledBack'
 import { NOT_PICKING } from './usePicking'
 import { pickable } from '~/lib/topicPick'
 
@@ -109,6 +110,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
   return (
     <div className="hq-thread-box">
       <div className="hq-thread-view">
+      {topics && <ScrolledBack scrollRef={scrollRef} enabled />}
       <div ref={scrollRef} className="hq-thread-scroll">
         <div ref={contentRef} className="a-wrap a-thread hq-thread">
           <div ref={sentinelRef} />
@@ -131,6 +133,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
             if (row.kind === 'day') return <DayLabel key={row.id} at={row.at} />
             if (row.kind === 'topic') return topicRow(row.item, ui.openTopic)
             const { message: m, index: i } = row
+            const inTopic = row.topic !== undefined
             return (
             <StreamErrorBoundary key={m.messageId} plainText={m.content} resetKey={m.content}>
             <PickRow id={m.messageId} picking={ui.fold ?? NOT_PICKING} pickable={pickable(m)}>
@@ -164,8 +167,8 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
               onStar={onStar && isSaved(m) && !m.offRecord ? () => onStar(m) : undefined}
               onOpenUsed={onOpenUsed && m.role === 'assistant' ? () => onOpenUsed(m) : undefined}
               onOpenMade={onOpenMade}
-              onEdit={m.role === 'user' && !liveTurn && isSaved(m) && !isMcpLocked(lookup, i) ? () => onEdit(m) : undefined}
-              onRegenerate={canRegenerate && m === last ? onRegenerate : undefined}
+              onEdit={m.role === 'user' && !liveTurn && isSaved(m) && !inTopic && !isMcpLocked(lookup, i) ? () => onEdit(m) : undefined}
+              onRegenerate={canRegenerate && m === last && !inTopic ? onRegenerate : undefined}
               onSave={onSave && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onSave(m) : undefined}
               onMakeTask={onMakeTask && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onMakeTask(m) : undefined}
               onFold={ui.fold && pickable(m) ? () => ui.fold?.start(m.messageId) : undefined}

@@ -22,6 +22,7 @@ export function TopicCard({ item, onOpen }: { item: CardItem } & Open) {
       className={`hq-tcard${item.needsOwner ? ' is-warn' : ''}`}
       aria-label={t('topic_card_label', { name: item.topic.name, state, line, when })}
       data-topic-card={item.topic.id}
+      data-at={Date.parse(item.lastActivityAt) || undefined}
       onClick={() => onOpen(item.topic, { messageId: item.firstMessageId || undefined })}
     >
       <span className="hq-tcard-head">
@@ -112,7 +113,7 @@ export function TopicGroupRow({ item, onOpen }: { item: GroupItem } & Open) {
 export function TagHeader({ item, onOpen }: { item: HeaderItem } & Open) {
   const date = new Date(item.at).toLocaleDateString([], { day: 'numeric', month: 'long' })
   return (
-    <div className="hq-tagrow">
+    <div className="hq-tagrow" data-at={Date.parse(item.at) || undefined}>
       <button
         type="button"
         className="hq-tag"

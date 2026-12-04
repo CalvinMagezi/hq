@@ -10,6 +10,7 @@ import { ToolCallBlock } from './ToolCallBlock'
 import { LiveLine } from './LiveLine'
 import { FileCard, MadeCard } from './ReplyExtras'
 import { MessageSheet } from './MessageSheet'
+import { useTopicsUi } from './TopicsContext'
 import { mergeHandlers, useLongPress } from './useLongPress'
 import { hasWhatUsed } from '~/lib/whatUsed'
 import { RememberedChip } from './RememberedChip'
@@ -113,6 +114,8 @@ interface Props {
 export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther }: Props) {
   const [copied, setCopied] = useState(false)
   const [sheet, setSheet] = useState(false)
+  // With topics on, each bubble says when it was said, so the "scrolled back" label can read the date at the top.
+  const topicsOn = useTopicsUi().enabled
   // A touch screen has no hover: a held message opens its sheet, and swiping it to the right still replies.
   const swipe = mergeHandlers(useSwipeToReply(live ? undefined : onReply), useLongPress(live ? undefined : () => setSheet(true)))
   const isUser = message.role === 'user'
@@ -138,7 +141,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
   }
 
   return (
-    <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg${message.offRecord ? ' hq-off-record' : ''}`} {...swipe}>
+    <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg${message.offRecord ? ' hq-off-record' : ''}`} {...swipe} {...(topicsOn ? { 'data-at': message.timestamp } : {})}>
       {message.offRecord && (
         <span className="a-cap a-muted hq-msg-label">
           <EyeOff className="a-ic xs" aria-hidden="true" /> {t('chat_off_record_label')}
