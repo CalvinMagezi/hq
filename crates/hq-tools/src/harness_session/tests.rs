@@ -5650,3 +5650,19 @@ fn a_resume_keeps_an_unsandboxed_approval_until_it_ends_and_a_child_never_has_it
         [unsandboxed::EVENT_APPROVED, unsandboxed::EVENT_ENDED]
     );
 }
+
+#[tokio::test]
+async fn a_connector_cannot_read_the_owners_skills_through_a_helper() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let err = tool(&db, None, "harness_session_spawn")
+        .execute(json!({
+            "harness": "claude-code",
+            "cwd": "/srv/x",
+            "skills": ["gws-docs-workflow"],
+            CONNECTOR_ARG: "Claude",
+        }))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("only the owner's own chat"), "{err}");
+}

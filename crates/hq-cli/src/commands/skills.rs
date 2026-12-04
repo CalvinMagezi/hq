@@ -74,7 +74,7 @@ async fn run_with_output(
         SkillsAction::Approve { name } => approve_skill(&skills_dir, &name, output).await,
         SkillsAction::Reject { name } => reject_skill(&skills_dir, &name).await,
         SkillsAction::Delete { name } => delete_skill(&skills_dir, &name).await,
-        SkillsAction::Validate => validate_skills(&skills_dir, output).await,
+        SkillsAction::Validate => validate_skills(config, &skills_dir, output).await,
         SkillsAction::Revert { name } => {
             validate_name(&name)?;
             let path = hq_tools::skill_audit::revert_skill(&skills_dir, &name)?;
@@ -195,11 +195,32 @@ fn set_managed(skills_dir: &Path, name: &str, managed: bool, output: &mut dyn Wr
     Ok(())
 }
 
+/// Every issue with the skills: what can never fire, and, for a skill that names the computer its
+/// programs live on (`requires.host`), whether that computer has them. Asking a computer is the
+/// only slow part and happens only for such skills.
+pub fn all_skill_issues(config: &HqConfig, skills_dir: &Path) -> Vec<hq_tools::skills::SkillIssue> {
+    let mut issues = hq_tools::skills::validate_skills(skills_dir);
+    issues.extend(hq_tools::skills::host_bin_issues(
+        skills_dir,
+        &config.agent_host.default_host,
+        |host, bins| {
+            hq_tools::agent_host::host(Some(host))
+                .ok()?
+                .installed_programs(bins)
+        },
+    ));
+    issues
+}
+
 /// Report every skill whose configuration means it can never fire.
-async fn validate_skills(skills_dir: &Path, output: &mut dyn Write) -> Result<()> {
+async fn validate_skills(
+    config: &HqConfig,
+    skills_dir: &Path,
+    output: &mut dyn Write,
+) -> Result<()> {
     use hq_tools::skills::Severity;
 
-    let issues = hq_tools::skills::validate_skills(skills_dir);
+    let issues = all_skill_issues(config, skills_dir);
     let live = hq_tools::skills::list_skills(skills_dir);
     let errors = issues
         .iter()

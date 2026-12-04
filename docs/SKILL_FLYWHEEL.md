@@ -183,6 +183,14 @@ It prints what it would delete and changes nothing until `--yes` is added. A pur
 skill or date is refused. Roll-up months that lie entirely inside a date range go with it.
 Skills, their versions and `_audit.jsonl` are never touched.
 
+## Programs a skill needs
+
+`requires.bins` lists programs the skill shells out to. Without more, `hq skills validate` looks for them on the machine HQ runs on and calls a missing one an error, which is wrong for a skill about a tool on the owner's laptop when HQ runs on a phone. `requires.host: <name>` (a host as `host_list` shows it, or `default`) moves the check to that computer: validation and saving no longer look at HQ's own PATH, and `hq skills validate` and `hq doctor` ask that computer through `installed_programs`. A program it lacks, or a computer that does not answer, is a warning. `skill_model::validate::host_bin_issues` is the pure part; `all_skill_issues` in `hq-cli` wires it to the hosts.
+
+Two more things follow from `requires.host`. A skill that names a computer is left out of a chat's catalog and auto-load while that computer is not connected (`SkillHintIndex::build_for_hosts`, fed from the host-build table in `builder/prompt.rs`; `default` stands for any connected computer), so a phone chat with no laptop pays nothing for laptop skills, and `load_skill` by name still works. And a helper cannot load skills (the vault's `skills` folder is read-only to it, `load_skill` is not among its tools), so `harness_session_spawn` takes `skills: [names]` (at most 3, 6,000 characters each, the owner's own chat only) and puts their text after the prompt (`skill_model::helper_brief`). Nothing about the helper's sandbox changes.
+
+`learn-a-tool` is the shipped procedure for adding such a skill: find the program on a computer with `host_run`'s read-only looks (no card), draft a skill with `requires.host`, a `Verified:` line and a `Do not:` list, try it, save it with `skill_manage`. It is `bundleOnly`, so it has no catalog line; `host_run`'s description points at it.
+
 ## Skills HQ ships
 
 Some skills come with HQ itself (`crates/hq-tools/assets/skills/`, listed in `BUILTIN_SKILLS` in

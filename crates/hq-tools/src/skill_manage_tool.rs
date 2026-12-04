@@ -113,6 +113,7 @@ impl SkillManageTool {
                 next_skills: Vec::new(),
                 bundle_only: false,
                 requires_bins: Vec::new(),
+                requires_host: None,
                 context_need: None,
                 provenance: SkillProvenance::default(),
                 content: content.to_string(),
