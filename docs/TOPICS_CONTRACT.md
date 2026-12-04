@@ -124,10 +124,10 @@ type TopicRef = { id: string; tag: string; name: string };   // tag has no '#'
 type Item =
   | { kind: "message"; item_id: string; message: StoredMessage; topic?: TopicRef }
   | { kind: "card"; item_id: string; topic: TopicRef; fold_id: string; count: number;
-      first_message_id: string; last_message_id: string; stretches: number; line?: string;
-      needs_owner: boolean; running: boolean; folded_at: string; last_activity_at: string }
+      first_message_id: string; last_message_id: string; first_at: string; undo_event?: number;
+      stretches: number; line?: string; needs_owner: boolean; running: boolean; folded_at: string; last_activity_at: string }
   | { kind: "marker"; item_id: string; topic: TopicRef; fold_id: string; count: number;
-      first_message_id: string; last_message_id: string; at: string }
+      first_message_id: string; last_message_id: string; first_at: string; at: string }
   | { kind: "tag_header"; item_id: string; topic: TopicRef; at: string }
   | { kind: "group"; item_id: string; count: number; topics: TopicRef[]; fold_ids: string[];
       first_at: string; last_at: string };
@@ -139,8 +139,11 @@ type Item =
 * `card`: a folded topic's latest stretch. `count` messages are hidden behind it. `stretches` is
   how many earlier stretches the topic has (each one a `marker` at its own time). `needs_owner`
   and `running` drive the card's state; a card that needs the owner is never inside a `group`.
-  `line` is one line of where the topic stands and is absent until R4.
-* `marker`: an earlier folded stretch, one line at its own time.
+  `line` is one line of where the topic stands and is absent until R4. `first_at` is when the
+  stretch's first message was written. `undo_event` is the event that made the fold, present only
+  while `POST /api/topics/events/{id}/undo` would still be accepted: draw "Undo" when it is there
+  and not otherwise (a later action on the topic, or the undo itself, removes it).
+* `marker`: an earlier folded stretch, one line at its own time (`first_at` to `at`).
 * `tag_header`: above each stretch of a settled topic (R5), so its messages read under `#tag`.
 * `group`: neighbouring quiet cards collapsed into one "N topics" row (R5). `topics` is at most
   three, newest first; `fold_ids` is all of them.
@@ -285,5 +288,12 @@ the response gains a `topics: Topic[]` group beside `matters`. Unknown to older 
 * `meta.from_topics: TopicRef[]` on an assistant reply that used another topic: draw a "From
   <name>" chip, and offer "Continue there" (open that topic).
 * `line` on cards, `summary` on topic pages, `related` on topic pages.
+* `meta.fold_offer` (R6): an assistant message that offers to fold a new subject carries
+  `{ name: string, message_ids: string[] }` in its meta. `name` is HQ's proposed topic name (1 to
+  80 characters, shown as text and never trusted as anything else), `message_ids` are main-chat
+  messages on the record, oldest first. The client draws "New subject. Fold "name" (N messages)
+  into a topic?" with Fold and Not now. Fold calls `POST /api/topics/fold` with
+  `into: {new: {name}}` and those ids. "Not now" is remembered on the device per name; the server
+  does not track it. Optional and ignored by clients that do not know it.
 
 Do not rely on them before the release that lists them.

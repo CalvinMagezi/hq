@@ -671,6 +671,47 @@ pub fn bring_back(conn: &Connection, topic: &str, ctx: Ctx<'_>) -> Result<Outcom
 }
 
 /// Undoes one event, if no later event touched the same topics.
+/// Whether a later live action touched any of these topics, so Undo of `event_id` would be refused.
+fn changed_since(
+    conn: &Connection,
+    event_id: i64,
+    touched: &BTreeSet<String>,
+) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(
+        "SELECT topic_ids FROM topic_events WHERE id > ?1 AND undone_at IS NULL AND action <> 'undo'",
+    )?;
+    let rows = stmt.query_map(params![event_id], |r| r.get::<_, String>(0))?;
+    for other in rows {
+        let ids: Vec<String> = serde_json::from_str(&other?).unwrap_or_default();
+        if ids.iter().any(|i| touched.contains(i)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The newest fold event of a topic that Undo can still take back, for the card the client draws.
+pub fn fold_undo_event(conn: &Connection, topic_id: &str) -> anyhow::Result<Option<i64>> {
+    let events: Vec<(i64, String)> = conn
+        .prepare(
+            "SELECT id, topic_ids FROM topic_events
+              WHERE action = 'fold' AND undone_at IS NULL AND topic_ids LIKE ?1
+              ORDER BY id DESC LIMIT 1",
+        )?
+        .query_map(params![format!("%\"{topic_id}\"%")], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let Some((id, topic_ids)) = events.into_iter().next() else {
+        return Ok(None);
+    };
+    let touched: BTreeSet<String> = serde_json::from_str::<Vec<String>>(&topic_ids)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    Ok((!changed_since(conn, id, &touched)?).then_some(id))
+}
+
 pub fn undo(conn: &Connection, event_id: i64, ctx: Ctx<'_>) -> Result<Outcome> {
     if let Some(done) = replay(conn, ctx.op)? {
         return Ok(done);
@@ -692,18 +733,8 @@ pub fn undo(conn: &Connection, event_id: i64, ctx: Ctx<'_>) -> Result<Outcome> {
         .unwrap_or_default()
         .into_iter()
         .collect();
-    let later: Vec<String> = {
-        let mut stmt = conn.prepare(
-            "SELECT topic_ids FROM topic_events WHERE id > ?1 AND undone_at IS NULL AND action <> 'undo'",
-        )?;
-        let rows = stmt.query_map(params![event_id], |r| r.get::<_, String>(0))?;
-        rows.collect::<rusqlite::Result<_>>()?
-    };
-    for other in later {
-        let ids: Vec<String> = serde_json::from_str(&other).unwrap_or_default();
-        if ids.iter().any(|i| touched.contains(i)) {
-            return Err(ActionError::Changed);
-        }
+    if changed_since(conn, event_id, &touched)? {
+        return Err(ActionError::Changed);
     }
     let detail: Detail = serde_json::from_str(&detail)?;
     atomically(conn, || {
