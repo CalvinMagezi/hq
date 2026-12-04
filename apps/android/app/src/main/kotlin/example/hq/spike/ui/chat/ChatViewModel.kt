@@ -269,8 +269,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     refreshNow()
                     maybeOfferMessaging(threadMatches = true, stopped = event.stopped)
                 }
-                maybeNotifyReply(event)
             }
+            // HQ decided this reply is worth an alert: it heard that no device shows the chat, folded a burst, and ignored helper turns.
+            is ChatEvent.ReplyNotice -> showReplyNotice(event)
             // A turn_end may be among the frames that were lost, so the running state is checked as after a reconnect.
             is ChatEvent.Lagged -> viewModelScope.launch { reconcile() }
             // HQ already had a message that waited here: its saved copy is read in its place.
@@ -1112,18 +1113,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun maybeNotifyReply(event: ChatEvent.TurnEnd) {
-        val threadId = event.threadId ?: return
-        if (!shouldNotifyReply(AppVisibility.visible, AppVisibility.inChat, _state.value.threadId, threadId, event.stopped, event.waitingForOwner)) return
+    private fun showReplyNotice(event: ChatEvent.ReplyNotice) {
+        // HQ already checked; this only covers the moment between its decision and the owner opening the chat.
+        if (!shouldShowReplyNotice(AppVisibility.visible, AppVisibility.inChat)) return
         val app = getApplication<Application>()
         if (!hasNotificationPermission(app)) return
-        val words = NoticeWords.answered(app)
-        if (!AlertPoster.detailsNow(app)) {
-            postReplyNotice(app, threadId, words.title, words.body)
+        val link = event.threadId ?: _state.value.threadId
+        val words = NoticeWords.replied(app, event.count, event.needs)
+        val channel = if (event.needs) AlertPoster.NEEDS else AlertPoster.UPDATES
+        // A burst or a question says only that: the preview of one reply would be a guess about which one mattered.
+        if (event.needs || event.count > 1 || link == null || !AlertPoster.detailsNow(app)) {
+            postReplyNotice(app, link, channel, words.title, words.body)
             return
         }
         viewModelScope.launch {
-            postReplyNotice(app, threadId, words.title, replyPreview(threadId) ?: words.body)
+            postReplyNotice(app, link, channel, words.title, replyPreview(link) ?: words.body)
         }
     }
 
@@ -1137,10 +1141,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return raw?.trim()?.take(REPLY_PREVIEW_CHARS)?.ifBlank { null }
     }
 
-    private fun postReplyNotice(c: Context, threadId: String, title: String, body: String) {
-        val tap = AlertPoster.open(c, "hq://chat/$threadId", counted = true)
-        val notice = AlertPoster.simpleNotice(c, AlertPoster.UPDATES, title, body, tap)
-        c.getSystemService(NotificationManager::class.java)?.notify(AlertPoster.notificationId("$REPLY_NOTICE_PREFIX$threadId"), notice)
+    private fun postReplyNotice(c: Context, threadId: String?, channel: String, title: String, body: String) {
+        val tap = AlertPoster.open(c, if (threadId == null) "hq://chat" else "hq://chat/$threadId", counted = true)
+        val notice = AlertPoster.simpleNotice(c, channel, title, body, tap)
+        // One id for every reply notice: the newest takes the place of the last, so the shade never fills up.
+        c.getSystemService(NotificationManager::class.java)?.notify(AlertPoster.notificationId(REPLY_NOTICE_PREFIX), notice)
     }
 
     private fun hasNotificationPermission(c: Context): Boolean =
@@ -1237,19 +1242,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-/** True when a finished reply should post a local notification instead of being silently read in place. */
-internal fun shouldNotifyReply(
-    appVisible: Boolean,
-    inChatPlace: Boolean,
-    openThreadId: String?,
-    replyThreadId: String?,
-    stopped: Boolean,
-    waitingForOwner: Boolean = false,
-): Boolean =
-    replyThreadId != null &&
-        !stopped &&
-        !waitingForOwner &&
-        (!appVisible || !inChatPlace || replyThreadId != openThreadId)
+/** HQ's reply notice is shown unless the owner opened the chat since HQ decided to send it. */
+internal fun shouldShowReplyNotice(appVisible: Boolean, inChatPlace: Boolean): Boolean = !(appVisible && inChatPlace)
 
 /** [text] added after what is already typed, or alone when the field is empty; typing is never replaced. */
 internal fun draftWith(now: String, text: String): String = if (now.isBlank()) text else now.trimEnd() + "\n\n" + text

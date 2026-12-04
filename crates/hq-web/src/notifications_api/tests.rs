@@ -325,6 +325,67 @@ fn counts_split_owner_only_decisions_from_helper_requests_and_list_the_tidied() 
 }
 
 #[test]
+fn the_phone_is_told_which_items_may_alert_and_it_is_the_rule_web_push_uses() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = hq_db::Database::open_memory().unwrap();
+    let put = |source: &str, kind: ValueKind, key: &str, owner_only: bool| {
+        let item = ValueItem::new(source, kind, "t", "b")
+            .with_dedup_key(key)
+            .owner_only(owner_only);
+        hq_db::value_items::insert(&db, &item).unwrap();
+        item.id
+    };
+    let fleet = put(
+        "session-supervisor",
+        ValueKind::ActionNeeded,
+        "session-blocked-a-1",
+        false,
+    );
+    let escalated = put(
+        "session-supervisor",
+        ValueKind::ActionNeeded,
+        "session-blocked-b-1",
+        true,
+    );
+    let own = put(
+        "owner-approval",
+        ValueKind::ActionNeeded,
+        "owner-approval:web:t:x",
+        false,
+    );
+    let notice = put(
+        "disk-watchdog",
+        ValueKind::ActionNeeded,
+        "disk-watchdog-root",
+        false,
+    );
+    let digest = put("daily_brief", ValueKind::Fyi, "daily-1", false);
+    let agent = put(
+        hq_tools::notify::NOTIFY_SOURCE,
+        ValueKind::Fyi,
+        "agent-1",
+        false,
+    );
+    let res = aggregate_notifications(&db, Some("pending"), None, 50, true).unwrap();
+    let alert = |id: &str| {
+        res.notifications
+            .iter()
+            .find(|n| n.id == format!("val_{id}"))
+            .unwrap()
+            .alert
+    };
+    assert!(
+        !alert(&fleet),
+        "a helper request its fleet answers never buzzes"
+    );
+    assert!(alert(&escalated));
+    assert!(alert(&own));
+    assert!(!alert(&notice));
+    assert!(!alert(&digest));
+    assert!(alert(&agent));
+}
+
+#[test]
 fn a_notice_to_look_at_offers_only_dismiss() {
     let db = hq_db::Database::open_memory().unwrap();
     let item = hq_core::types::ValueItem::new(

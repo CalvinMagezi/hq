@@ -149,9 +149,50 @@ opened on it.
   A connection error means the server cannot reach the push service.
 - **Nothing arrives on iPhone:** HQ must be opened from the Home Screen, and
   `web_push.subject` must be set to a real `mailto:` or `https:` address.
-- **Chat replies:** a finished chat reply still alerts only while the page is running
-  (`apps/hq-web/src/lib/replyAlerts.ts`). Ask HQ to `notify_owner` when a long job is done
-  if you want it on a closed phone.
+- **Chat replies:** a reply to you reaches a closed browser through Web Push, and the phone app
+  through its own notice, as one "HQ replied" (see "What notifies you"). If nothing arrives, check
+  that the Updates switch is on for that browser and that no other device was showing the chat.
+
+## What notifies you
+
+One rule, so a busy HQ stays quiet. The owner hears from HQ, not from helpers.
+
+| What | Alerts? |
+|------|---------|
+| A reply to what you typed or said in the main chat | Yes, once, when no device of yours is showing the chat |
+| HQ ends a turn with "Needs you:" (a helper stuck that HQ cannot answer, a question) | Yes, as a need |
+| A decision only you can make (a sign-in, a connector, an approval from a chat turn, a helper block the policy escalated or that nobody else answers) | Yes |
+| A task or HQ's own approval that is not a dismiss-only notice | Yes |
+| `notify_owner` from your own agents, a due reminder, a reminder you set | Yes |
+| A helper's finished turn, exit or progress; HQ's turns that only steer a helper | No, chat history only |
+| A helper request its own chat, parent or policy answers (the Inbox's "From helpers") | No, until it is escalated |
+| `notify_owner` called by a helper session | No: it lands with the helpers' own traffic |
+| Tips, digests, upkeep notes, dismiss-only notices | No, they wait in the Inbox |
+
+This is the same set that counts toward Needs you (`docs/plans/quiet-fleet.md`, "Counting"):
+`hq_web::web_push::alerts_owner` decides both, and `GET /api/notifications` tells the phone with
+each item's `alert` field, so the phone posts a notice only for those.
+
+### How a burst folds
+
+`crates/hq-web/src/reply_notice.rs` is the one place that decides about replies.
+
+- Each device that shows the chat sends `{"type":"presence","client":<random id>,"looking":true}`
+  on the socket, again every 20 seconds while it does, and `looking:false` when it stops. HQ believes
+  a device for 45 seconds, so a closed lid or a killed app stops counting by itself. Any device
+  looking means nothing alerts anywhere: the reply is in front of you.
+- Otherwise the replies of a 15 second window fold into one notice, and notices come at most once a
+  minute, so replies that arrive meanwhile join the next one: "HQ replied (3)", or "HQ needs you (2)"
+  when one of them asks you something.
+- The notice has fixed words, never the reply. It goes out as a `reply_notice` frame on the socket
+  (the phone app and an open page show it) and as one Web Push per browser. Both use the same tag, and
+  the push carries a `Topic` so a push service holds only the newest for a device that is offline, for
+  one hour at most. Quiet hours drop it: the reply is in the chat.
+- The turn_end frame says which kind of turn ended (`for_owner`, `needs_owner`); a turn HQ runs for a
+  helper, an `hq_ask` from another agent, and a notice about a helper are never `for_owner`.
+
+No setting was added. The Updates switch on a browser (and the phone's Updates channel) controls the
+reply notice, and Needs you controls the "needs you" one.
 
 ## Who a push is for
 

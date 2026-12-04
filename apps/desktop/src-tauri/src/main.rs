@@ -105,7 +105,6 @@ fn main() {
                     let _ = renamed_handle.emit_to(CONTROL, "claude-entries-moved", changed);
                 }
             });
-            tauri::async_runtime::spawn(watch_for_blocked(for_setup.clone()));
             tauri::async_runtime::spawn(async move { launch.on_launch().await });
             // A plain kill (SIGTERM, ctrl-c) closes what the app opened too.
             let (handle, desktop, phase) = (
@@ -211,34 +210,6 @@ async fn close_then_exit(app: tauri::AppHandle, desktop: Arc<Desktop>, phase: Ar
         let _ = tauri::async_runtime::spawn(close_all(desktop)).await;
         phase.store(CLOSED, Ordering::SeqCst);
         app.exit(0);
-    }
-}
-
-/// How often helpers are looked at for one that has just stopped for the person's OK.
-const BLOCKED_POLL: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// Posts one system notice when a helper newly needs the person's OK.
-async fn watch_for_blocked(desktop: Arc<Desktop>) {
-    let mut seen = std::collections::HashSet::new();
-    let mut first = true;
-    loop {
-        let view = desktop.agents().await;
-        if view.reachable {
-            if !first {
-                for agent in hq_desktop::notice::newly_blocked(&seen, &view.agents) {
-                    #[cfg(target_os = "macos")]
-                    {
-                        let n = hq_desktop::notice::notice_for(agent);
-                        native::post_notice(&n.title, &n.body);
-                    }
-                    #[cfg(not(target_os = "macos"))]
-                    let _ = agent;
-                }
-            }
-            seen = hq_desktop::notice::blocked_names(&view.agents);
-            first = false;
-        }
-        tokio::time::sleep(BLOCKED_POLL).await;
     }
 }
 

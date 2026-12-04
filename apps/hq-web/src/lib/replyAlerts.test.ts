@@ -3,10 +3,20 @@ import { replyAlert } from './replyAlerts'
 
 describe('replyAlert', () => {
   test('says only that HQ answered, never the reply', () => {
-    const { title, options } = replyAlert('t1')
+    const { title, options } = replyAlert()
     expect(title).toBe('HQ answered')
     expect(options.body).toBe('Tap to read.')
-    expect(options.tag).toBe('hq-chat-t1')
+    expect(options.tag).toBe('hq-chat-reply')
     expect(JSON.stringify({ title, options })).not.toContain('secret plan')
+  })
+
+  test('a burst is one line with a count, and a question is told apart from news', () => {
+    expect(replyAlert(3).title).toBe('HQ answered (3)')
+    const need = replyAlert(2, true)
+    expect(need.title).toBe('HQ needs you (2)')
+    expect(need.options.tag).toBe('hq-chat-needs')
+    expect(need.options.data.kind).toBe('needs')
+    // The server's push uses these tags, so a browser that gets both shows one.
+    expect(replyAlert().options.data.url).toBe('/chat')
   })
 })

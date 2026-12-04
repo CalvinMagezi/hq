@@ -43,6 +43,13 @@ object NoticeWords {
     /** "HQ answered": the words for an answer that is ready, never the reply itself. */
     fun answered(c: Context): Words = Words(c.getString(R.string.notice_answered_title), c.getString(R.string.notice_answered_body))
 
+    /** The words for [count] replies that came while nobody looked: a question is told apart from news, a burst carries its count. */
+    fun replied(c: Context, count: Int, needs: Boolean): Words {
+        val title = c.getString(if (needs) R.string.notice_reply_needs_title else R.string.notice_answered_title)
+        val body = c.getString(if (needs) R.string.notice_reply_needs_body else R.string.notice_answered_body)
+        return Words(if (count > 1) c.getString(R.string.notice_reply_count, title, count.toString()) else title, body)
+    }
+
     /** The words a lock screen shows for owners who hide sensitive content. */
     fun publicWords(c: Context, needs: Boolean): Words =
         if (needs) Words(c.getString(R.string.notice_public_needs_title), c.getString(R.string.notice_public_needs_body))

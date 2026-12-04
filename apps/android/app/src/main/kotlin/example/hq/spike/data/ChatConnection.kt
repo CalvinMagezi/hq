@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import okhttp3.Response
+import example.hq.spike.update.AppVisibility
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import example.hq.spike.ui.chat.blocks.Attachment
@@ -32,6 +33,7 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
 
     init {
         scope.launch { keepConnected() }
+        scope.launch { keepPresence() }
         // Unlocking or locking the app tells the open socket at once: a Private chat's frames reach it only while unlocked.
         AppLock.onTokenChange { write(AppLock.unlockFrame()) }
     }
@@ -46,6 +48,24 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
     fun resume(threadId: String): Boolean = write(JSONObject().put("type", "resume").put("thread_id", threadId))
 
     private fun write(frame: JSONObject): Boolean = socket?.send(frame.toString()) ?: false
+
+    /**
+     * Tells HQ whether this phone shows the chat, so a reply the owner reads here does not also buzz the laptop, and the other way
+     * round. A change goes out at once and a phone that keeps looking repeats it, because HQ believes a device for 45 seconds.
+     */
+    private suspend fun keepPresence() {
+        var last = false
+        var sentAt = 0L
+        while (true) {
+            val looking = AppVisibility.visible && AppVisibility.inChat
+            val now = System.currentTimeMillis()
+            if ((looking != last || (looking && now - sentAt >= HEARTBEAT_MS)) && write(presenceFrame(looking))) {
+                last = looking
+                sentAt = now
+            }
+            delay(PRESENCE_WATCH_MS)
+        }
+    }
 
     /** Set when the current attempt got as far as an open socket, so a later drop retries quickly instead of at the longest wait. */
     @Volatile private var opened = false
@@ -112,6 +132,15 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
             .apply { replaceFrom?.let { put("replace_from", it) }; source?.let { put("source", it) } }
             .apply { marks.replyTo?.let { put("reply_to", it) }; if (marks.offRecord) put("off_record", true) }
 
+        /** One id for this run of the app; never shown, never stored. */
+        private val CLIENT_ID = "android-" + java.util.UUID.randomUUID().toString().take(8)
+
+        /** The presence frame: this phone shows the chat, or stopped. It names the device, never the chat. */
+        fun presenceFrame(looking: Boolean, client: String = CLIENT_ID): JSONObject =
+            JSONObject().put("type", "presence").put("client", client).put("looking", looking)
+
+        private const val HEARTBEAT_MS = 20_000L
+        private const val PRESENCE_WATCH_MS = 3_000L
         private const val EVENT_BUFFER = 512
         private const val MIN_WAIT_MS = 1_000L
         private const val MAX_WAIT_MS = 15_000L

@@ -6,6 +6,8 @@ import { handleChatEvent } from '~/lib/chatEvents'
 import { addSocketBytes } from '~/lib/dataUsage'
 import { socketUrl } from '../lib/hqAuth'
 import { onUnlockChange, unlockFrame } from '~/lib/unlockToken'
+import { alertReplyNotice, chatOnScreen } from '~/lib/replyAlerts'
+import { startPresence } from '~/lib/presence'
 
 type MessageHandler = (msg: Record<string, unknown>) => void
 
@@ -134,6 +136,11 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
             if (id) useHQStore.getState().removeTask(id)
           }
 
+          // HQ decided this reply is worth an alert (it heard that no device shows the chat).
+          if (msg.type === 'reply_notice' && !chatOnScreen(useHQStore.getState().globalChatOpen)) {
+            void alertReplyNotice(Number(msg.count) || 1, msg.needs === true)
+          }
+
           if (msg.type === 'system:notice') {
             const message = msg.message as string | undefined
             if (message) useHQStore.getState().setSystemNotice(message)
@@ -169,9 +176,20 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(unlockFrame()))
     })
 
+    // This device shows the chat when the page is in front and on the chat (or its overlay).
+    const stopPresence = startPresence(
+      (frame) => {
+        if (ws?.readyState !== WebSocket.OPEN) return false
+        sendCounted(ws, frame)
+        return true
+      },
+      () => chatOnScreen(useHQStore.getState().globalChatOpen),
+    )
+
     void connect()
     return () => {
       disposed = true
+      stopPresence()
       offUnlock()
       window.removeEventListener('online', reconnectNow)
       document.removeEventListener('visibilitychange', reconnectNow)

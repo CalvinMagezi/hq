@@ -1,7 +1,10 @@
-// Opt-in alerts for a reply that finishes while HQ is not on screen. They only
-// fire while the page is still running (a background tab, Android). Inbox items
-// and notify_owner reach a closed or suspended app through Web Push instead
-// (lib/webPush.ts, docs/WEB_PUSH.md).
+// The page's half of "HQ replied". The server decides when a reply is worth an alert (it hears
+// from every device whether the chat is on screen, folds a burst into one notice, and ignores
+// helper turns) and sends a `reply_notice` frame; this shows it while the page is still running
+// (a background tab). A closed or suspended app gets the same notice through Web Push
+// (lib/webPush.ts, docs/WEB_PUSH.md), under the same tag, so one browser shows one.
+
+import { t } from '../strings'
 
 const PREF_KEY = 'hq.chat.replyAlerts'
 const SOUND_URL = '/notification.wav'
@@ -26,23 +29,26 @@ export function chatOnScreen(overlayOpen: boolean) {
   return overlayOpen || window.location.pathname.startsWith('/chat')
 }
 
-/** A finished reply's alert. Fixed words: the reply's text is content and never leaves the page. */
-export function replyAlert(threadId: string): { title: string; options: NotificationOptions } {
+/** The alert for `count` replies HQ gave while nobody looked. Fixed words: the reply's text is
+ * content and never leaves the page. The tags match the server's push, so a push and this page's
+ * own notice replace each other. */
+export function replyAlert(count = 1, needs = false): { title: string; options: NotificationOptions } {
+  const base = t(needs ? 'notice_reply_needs_title' : 'notice_answered_title')
   return {
-    title: 'HQ answered',
+    title: count > 1 ? t('notice_reply_count', { title: base, n: count }) : base,
     options: {
-      body: 'Tap to read.',
+      body: t(needs ? 'notice_reply_needs_body' : 'notice_answered_body'),
       icon: ICON_URL,
-      tag: `hq-chat-${threadId}`,
-      data: { url: `/chat/${encodeURIComponent(threadId)}`, kind: 'updates', at: Date.now() },
+      tag: needs ? 'hq-chat-needs' : 'hq-chat-reply',
+      data: { url: '/chat', kind: needs ? 'needs' : 'updates', at: Date.now() },
     },
   }
 }
 
 /** Sound plus a system notification that opens the chat. Android only allows the service-worker kind. */
-export async function alertReplyDone(threadId: string) {
+export async function alertReplyNotice(count = 1, needs = false) {
   if (!alertsEnabled()) return
-  const { title, options } = replyAlert(threadId)
+  const { title, options } = replyAlert(count, needs)
   new Audio(SOUND_URL).play().catch(() => {})
   try {
     const reg = await navigator.serviceWorker?.getRegistration()

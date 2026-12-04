@@ -129,6 +129,9 @@ pub(crate) struct NotificationItem {
     /// `owner` or `agent` (`hq_db::inbox_prefs::audience`): what decides the default list, the
     /// badge and push.
     pub(crate) audience: &'static str,
+    /// Whether it may buzz a device at all (`web_push::alerts_owner`): the phone posts a notice
+    /// only for these. An item that does not stays in the Inbox, and counts where it counted before.
+    pub(crate) alert: bool,
     /// Why it left Needs you by itself (`auto_tidy:<rule>`), for the Done list's "No longer
     /// waiting". Absent for every other item.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -235,7 +238,7 @@ fn owner_wording(
     }
 }
 
-fn is_notice(dedup_key: Option<&str>) -> bool {
+pub(crate) fn is_notice(dedup_key: Option<&str>) -> bool {
     dedup_key.is_some_and(|k| NOTICE_KEYS.iter().any(|p| k.starts_with(p)))
 }
 
@@ -374,6 +377,13 @@ fn notification_from_row(row: &rusqlite::Row) -> rusqlite::Result<NotificationIt
             hq_db::inbox_prefs::Audience::Owner => "owner",
             hq_db::inbox_prefs::Audience::Agent => "agent",
         },
+        alert: crate::web_push::alerts_owner(
+            &source_for_group,
+            owner_only,
+            needs_answer,
+            dedup_key.as_deref(),
+            false,
+        ),
         expired_reason: row.get(23)?,
     })
 }

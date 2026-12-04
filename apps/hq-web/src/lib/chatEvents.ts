@@ -3,7 +3,7 @@ import { useHelperRunsStore } from '~/store/helperRunsStore'
 import { useThreadStore } from '~/store/threadStore'
 import { isHelperRun, type HelperRunState } from './helperRunsApi'
 import { loadMessages, parseToolArgs, refreshThreads, toRecordedVia, toThreadMessage, type ApiMessage } from './threadApi'
-import { alertReplyDone, chatOnScreen } from './replyAlerts'
+import { chatOnScreen } from './replyAlerts'
 import { restoreDraft } from '~/components/chat/draftStore'
 import { noteLocked } from './unlockToken'
 
@@ -241,7 +241,8 @@ export function rejectSend(tid: string, clientId: string | undefined, reason: st
   useHQStore.getState().setSystemNotice(reason)
 }
 
-/** Saves the reply into the chat, and counts and announces it when nobody is looking. */
+/** Saves the reply into the chat, and counts it when nobody is looking. Whether it also alerts is
+ * the server's call (a `reply_notice` frame): only a reply to the owner does, never a helper's turn. */
 function finishTurn(tid: string, messageId: string | undefined, stopped: boolean) {
   const hq = useHQStore.getState()
   const seen = chatOnScreen(hq.globalChatOpen)
@@ -251,5 +252,4 @@ function finishTurn(tid: string, messageId: string | undefined, stopped: boolean
   void loadMessages(tid).catch(() => {})
   if (seen || reply === null || stopped) return
   hq.bumpChatUnread()
-  void alertReplyDone(tid)
 }
