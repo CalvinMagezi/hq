@@ -70,6 +70,20 @@ pub async fn run_verify_dispatch(
     Ok(())
 }
 
+/// The reviewer for one pass. The router is built only when the owner set a monthly ceiling;
+/// without one nothing here can reach a model (the gate defers first, and this one refuses).
+fn reviewer_for(cfg: &hq_core::config::VerificationConfig) -> Box<dyn Reviewer> {
+    if cfg.reviewer_enabled() {
+        Box::new(LlmReviewer::new(
+            Arc::new(hq_llm::router::LlmRouter::from_env()),
+            cfg.reviewers(),
+            Duration::from_secs(cfg.reviewer_timeout_secs.max(5)),
+        ))
+    } else {
+        Box::new(NoReviewer)
+    }
+}
+
 async fn pass(vault_path: &Path, db: &Database, config: &HqConfig) -> Result<DispatchReport> {
     let cfg = &config.tasks.verification;
     let gh = GhCli;
@@ -80,16 +94,7 @@ async fn pass(vault_path: &Path, db: &Database, config: &HqConfig) -> Result<Dis
         cfg,
         route_tags: config.tasks.route_tags,
     };
-    // The router is built only when a model may be called at all.
-    let reviewer: Box<dyn Reviewer> = if cfg.reviewer_enabled() {
-        Box::new(LlmReviewer::new(
-            Arc::new(hq_llm::router::LlmRouter::from_env()),
-            cfg.reviewers(),
-            Duration::from_secs(cfg.reviewer_timeout_secs.max(5)),
-        ))
-    } else {
-        Box::new(NoReviewer)
-    };
+    let reviewer = reviewer_for(cfg);
     let report = dispatch(&env, reviewer.as_ref()).await?;
     // The live queue comes first; sweeps use what is left of the pass.
     match advance_sweeps(
@@ -146,4 +151,23 @@ fn log(report: &DispatchReport) {
         voided = report.voided,
         "verify-dispatch: pass done"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hq_core::config::VerificationConfig;
+
+    #[test]
+    fn with_no_ceiling_the_reviewer_has_no_model_to_call() {
+        for ceiling in [None, Some(0.0), Some(-1.0)] {
+            let cfg = VerificationConfig {
+                mode: VerificationMode::Shadow,
+                reviewer_monthly_ceiling_usd: ceiling,
+                reviewer_models: vec!["premium".into()],
+                ..VerificationConfig::default()
+            };
+            assert!(reviewer_for(&cfg).models().is_empty(), "{ceiling:?}");
+        }
+    }
 }

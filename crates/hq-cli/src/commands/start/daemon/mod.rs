@@ -301,12 +301,13 @@ const MOBILE_REMOVED_DAEMON_TASKS: &[&str] = &["disk-watchdog"];
 /// The tasks a mobile instance also skips while its data saver is on: the ones that call a model
 /// or a mail API on a timer, which a metered connection should only pay for when asked. Inbox
 /// triage stays with the local embedder, which tags notes on the device without any network.
-const MOBILE_DATA_SAVER_REMOVED_DAEMON_TASKS: &[&str] = &[
-    "memory-consolidation",
-    "inbox-triage",
-    "email-poll",
-    "verify-dispatch",
-];
+///
+/// `verify-dispatch` is not here on purpose. It reads the config on every tick and does nothing
+/// while `tasks.verification.mode` is `off`, so the owner switching verification on (from the
+/// chat, with no restart) takes effect on the phone too. It calls a model only when the owner set
+/// `reviewer_monthly_ceiling_usd`; without it, it reads GitHub for evidence and records verdicts.
+const MOBILE_DATA_SAVER_REMOVED_DAEMON_TASKS: &[&str] =
+    &["memory-consolidation", "inbox-triage", "email-poll"];
 
 /// The tasks the scheduler runs for `config`.
 fn scheduled_tasks(config: &HqConfig) -> Vec<DaemonTask> {
@@ -1007,6 +1008,27 @@ mod lite_tests {
         }
         // The keyword index is local and keeps following edits either way.
         assert!(saving.contains(&"embeddings"));
+    }
+
+    /// A phone on the data saver cannot run a command, so switching verification on from the chat
+    /// must be enough: the task is scheduled, and the reload that carries the new mode is accepted.
+    #[test]
+    fn verification_runs_on_a_data_saver_phone_once_the_owner_switches_it_on() {
+        for provider in [EmbeddingProvider::Local, EmbeddingProvider::Remote] {
+            let mut off = mobile(true);
+            off.daemon.embedding_provider = provider;
+            assert!(names(&off).contains(&"verify-dispatch"), "{provider:?}");
+            let mut shadow = off.clone();
+            shadow.tasks.verification.mode = hq_core::config::VerificationMode::Shadow;
+            let accepted = accept_reload(&off, shadow, &no_env).expect("a mode change reloads");
+            assert_eq!(
+                accepted.tasks.verification.mode,
+                hq_core::config::VerificationMode::Shadow
+            );
+            let mut back = accepted.clone();
+            back.tasks.verification.mode = hq_core::config::VerificationMode::Off;
+            assert!(accept_reload(&accepted, back, &no_env).is_ok());
+        }
     }
 
     #[test]
