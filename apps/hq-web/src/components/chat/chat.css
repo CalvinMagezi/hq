@@ -242,3 +242,22 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 /* A table opened on its own fills the screen, so a wide one is read by scrolling inside it, not cut off. */
 dialog.hq-sheet.a-sheet.hq-table-full{inset:0;left:0;top:0;right:0;bottom:0;transform:none;width:100vw;max-width:100vw;height:100dvh;max-height:100dvh;border-radius:0;border:0;padding-top:16px}
 dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(100dvh - 96px)}
+
+/* Topics: cards, markers, groups and tag headers (boards T-Phone-Away, T-Phone-Scale, T-Phone-Settled). */
+.hq-tcard{display:flex;flex-direction:column;align-items:stretch;gap:4px;width:100%;flex:none;min-height:44px;padding:10px 14px;text-align:left;color:var(--ink);border:1px solid var(--hairline);border-radius:12px;background:var(--surface-100)}
+.hq-tcard:hover{background:var(--surface-200)}
+.hq-tcard.is-warn{border-color:var(--warn)}
+.hq-tcard-head{display:flex;align-items:center;gap:8px;min-width:0}
+.hq-tcard-name{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-tcard-state{flex:none;display:inline-flex;align-items:center;gap:6px;color:var(--ink-muted)}
+.hq-tcard-state.is-warn{color:var(--warn)}
+.hq-tcard-line{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-tmark{display:flex;align-items:center;gap:8px;min-height:44px;padding:0 4px;color:var(--ink-muted);text-align:left}
+.hq-tmark:hover{color:var(--ink)}
+.hq-tgroup{display:flex;align-items:center;gap:10px;width:100%;flex:none;min-height:52px;padding:6px 14px;text-align:left;color:var(--ink);border:1px solid var(--hairline);border-radius:12px}
+.hq-tgroup:hover{background:var(--surface-100)}
+.hq-tgroup-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column}
+.hq-tgroup-names{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-tagrow{display:flex;align-items:center;gap:8px;flex:none;border-top:1px solid var(--hairline);padding-top:8px}
+.hq-tag{display:inline-flex;align-items:center;min-height:44px;padding:0 6px;font:700 12px/20px var(--font-sans);color:var(--text-blue)}
+.hq-daylabel{align-self:center}

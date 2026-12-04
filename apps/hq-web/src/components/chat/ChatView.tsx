@@ -37,6 +37,8 @@ import { fetchSettings } from '~/lib/settingsApi'
 import { FOCUS_DELAY_MS, type Editing } from './chatViewTypes'
 import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
+import { TopicsUiContext } from './TopicsContext'
+import { useTopicsChat } from './useTopicsChat'
 import { useChatOpen } from './useChatOpen'
 import { useChatPane } from './useChatPane'
 import { useChatSend } from './useChatSend'
@@ -119,6 +121,8 @@ export function ChatView({ active, threadId }: Props) {
   }
 
   const mainThreadId = threads.find((x) => x.main)?.threadId ?? null
+  // Topics: the main chat drawn as cards and messages, when the owner has them on and the server speaks the contract.
+  const topics = useTopicsChat(active, activeThreadId, !!activeThreadId && activeThreadId === mainThreadId, messages)
 
   const { sendChat, handleSend, startEdit, regenerate, handleStop, editLast } = useChatSend({
     activeThreadId,
@@ -269,6 +273,7 @@ export function ChatView({ active, threadId }: Props) {
         onStar={starMessage}
         onQuickReply={pickQuickReply}
         workInfo={(id) => sessionWorkInfo(watched.sessions, id)}
+        topics={topics.list}
         onQuickOther={(card) => {
           setReplyTo(card)
           focusInput()
@@ -373,7 +378,7 @@ export function ChatView({ active, threadId }: Props) {
   ) : undefined
 
   return (
-    <>
+    <TopicsUiContext.Provider value={topics.ui}>
       <Panes
         detail={detail}
         detailLabel={title}
@@ -386,6 +391,6 @@ export function ChatView({ active, threadId }: Props) {
       {findOpen && <ChatFind onClose={() => setFindOpen(false)} onOpenChat={openThread} />}
       {shelfOpen && <ShelfSheet initialTab="saved" onClose={() => setShelfOpen(false)} onOpenChat={(id) => { setShelfOpen(false); openThread(id) }} />}
       {usedFor && <WhatHqUsed steps={usedFor.toolSteps ?? []} credits={usedFor.stepCredits} onClose={() => setUsedFor(null)} />}
-    </>
+    </TopicsUiContext.Provider>
   )
 }

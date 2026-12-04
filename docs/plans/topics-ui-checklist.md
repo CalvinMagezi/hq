@@ -36,15 +36,15 @@ Rules this list holds to:
 
 | ID | Board | State or interaction | Component | Test |
 |----|-------|----------------------|-----------|------|
-| T-OFF-1 | T-Gaps | Topics off or old server: flat chat unchanged, no topic UI anywhere | `useTopicsConfig` | `topicsConfig.test.ts` |
-| T-API-1 | contract | Wire types, config probe, `view=topics` fetch, item paging by cursor, actions with `client_op_id`, undo | `lib/topicsApi.ts` | `topicsApi.test.ts` |
-| T-API-2 | contract | Unknown item kinds and fields are skipped, never an error | `lib/topicsApi.ts` | `topicsApi.test.ts` |
-| T-API-3 | contract rule 4 | A drawn list never reorders under the reader: refetch on `topics:sync` and on reconnect, keep place by `item_id`, ignore frames with a `rev` not newer | `store/topicsStore.ts` | `topicsStore.test.ts` |
-| T-CARD-1 | T-Phone-Away, T-Web-Main | Folded topic card: name, line, time span, message count, tag; a button | `TopicCard` | `topicCard.test.tsx` |
-| T-CARD-2 | T-Phone-Away | Card that needs you: warn dot and border, state in the accessible label | `TopicCard` | `topicCard.test.tsx` |
-| T-CARD-3 | T-Phone-Main | Card with a running helper: running state in label | `TopicCard` | `topicCard.test.tsx` |
-| T-CARD-4 | T-Phone-Away | Card opens the topic (pane on wide, full view on narrow); 44 px target; colour never the only signal | `TopicCard` | `topicCard.test.tsx` |
-| T-MARK-1 | T-Gaps | Earlier stretch of a folded topic: one-line marker at its own time | `TopicMarker` | `topicItems.test.tsx` |
+| [x] T-OFF-1 | T-Gaps | Topics off or old server: flat chat unchanged, no topic UI anywhere | `useTopicsConfig`, `topicsOn` | `topicsGate.test.ts` |
+| [x] T-API-1 | contract | Wire types, config probe, `view=topics` fetch, item paging by cursor, actions with `client_op_id`, undo | `lib/topicsApi.ts` | `topicsApi.test.ts` |
+| [x] T-API-2 | contract | Unknown item kinds and fields are skipped, never an error | `lib/topicsApi.ts` | `topicsApi.test.ts` |
+| [x] T-API-3 | contract rule 4 | A drawn list never reorders under the reader: refetch on `topics:sync` and on reconnect, keep place by `item_id`, ignore frames with a `rev` not newer | `lib/topicsFeed.ts`, `useTopicsFeed` (no store: the feed is the only copy, refetched on sync) | `topicsFeed.test.ts` |
+| [x] T-CARD-1 | T-Phone-Away, T-Web-Main | Folded topic card: name, line, time span, message count, tag; a button | `TopicCard` | `topicRows.test.tsx` |
+| [x] T-CARD-2 | T-Phone-Away | Card that needs you: warn dot and border, state in the accessible label | `TopicCard` | `topicRows.test.tsx` |
+| [x] T-CARD-3 | T-Phone-Main | Card with a running helper: running state in label | `TopicCard` | `topicRows.test.tsx` |
+| T-CARD-4 | T-Phone-Away | Card opens the topic (pane on wide, full view on narrow); 44 px target; colour never the only signal | `TopicCard` | `topicRows.test.tsx` |
+| [x] T-MARK-1 | T-Gaps | Earlier stretch of a folded topic: one-line marker at its own time | `TopicMarker` | `topicRows.test.tsx` |
 | T-FOLD-1 | T-Phone-Away, T-Web-Main | Fold line "Away 1 h 04 min. Folded into 3 topics." with Undo, merged with "While you were away" into one return surface | `AwayCard` (extended), `lib/awayCard.ts` | `awayCard.test.ts` |
 | T-FOLD-2 | T-Web-Main | Undo on the fold line undoes every fold of that return | `AwayCard`, `useTopicActions` | `topicActions.test.ts` |
 | T-HAND-1 | T-Phone-Fold | Fold by hand: a message action starts selection mode with checkboxes | `FoldPicker`, `MessageSheet` | `foldPicker.test.tsx` |
@@ -85,13 +85,13 @@ Rules this list holds to:
 |----|-------|----------------------|-----------|------|
 | T-ASK-1 | T-Phone-Ask | "From <topic>" chip under a reply that used another topic (`meta.from_topics`) | `FromChip` | `fromChip.test.tsx` |
 | T-ASK-2 | T-Phone-Ask | "Continue there" opens that topic | `FromChip` | `fromChip.test.tsx` |
-| T-SET-1 | T-Phone-Settled | Settled history: a #tag header above each stretch with count and "settled <date>" | `TagHeader` | `topicItems.test.tsx` |
-| T-SET-2 | T-Phone-Settled | "<date> · scrolled back" label while reading old history | `TagHeader` | `topicItems.test.tsx` |
+| [x] T-SET-1 | T-Phone-Settled | Settled history: a #tag header above each stretch with count and "settled <date>" | `TagHeader` | `topicRows.test.tsx` |
+| T-SET-2 | T-Phone-Settled | "<date> · scrolled back" label while reading old history | `TagHeader` | `topicRows.test.tsx` |
 | T-SET-3 | T-Phone-Search | Bring back on a settled topic | `useTopicActions` | `topicActions.test.ts` |
-| T-SCALE-1 | T-Phone-Scale | Neighbouring quiet cards collapse to "N topics" with the names, day labels | `TopicGroupRow` | `topicItems.test.tsx` |
-| T-SCALE-2 | T-Phone-Scale | A card that needs you is never inside a group | server (contract); web draws what it gets | `topicItems.test.tsx` |
-| T-SCALE-3 | T-Phone-Scale | A tap on a group opens its topics (list of up to three, then the rest) | `TopicGroupRow` | `topicItems.test.tsx` |
-| T-LINE-1 | T-Phone-Away | Card line from `line`, absent before R4 | `TopicCard` | `topicCard.test.tsx` |
+| [x] T-SCALE-1 | T-Phone-Scale | Neighbouring quiet cards collapse to "N topics" with the names, day labels | `TopicGroupRow` | `topicRows.test.tsx` |
+| [x] T-SCALE-2 | T-Phone-Scale | A card that needs you is never inside a group | server (contract); web draws what it gets | `topicRows.test.tsx` |
+| [~] T-SCALE-3 | T-Phone-Scale | A tap on a group opens its topics (list of up to three; the item names no more, so the rest are found by search). Row built, list sheet comes with the pane PR | `TopicGroupRow` | `topicRows.test.tsx` |
+| [x] T-LINE-1 | T-Phone-Away | Card line from `line`, absent before R4 | `TopicCard` | `topicRows.test.tsx` |
 
 ## Cross-cutting
 
@@ -101,8 +101,8 @@ Rules this list holds to:
 | T-KEEP-1 | spec s10 | `useStickToBottom`: expanding a card or row does not move the reader | `useStickToBottom` | `chatKeepsPlace.test.tsx` |
 | T-LIFE-1 | T-Life | Settings: topics switch, fold after, settle after (read-only values from config) | `settings/TopicsSettings` | `topicsSettings.test.tsx` |
 | T-LIFE-2 | T-Life | Undo is offered for every fold; Settled can be brought back | `useTopicActions` | `topicActions.test.ts` |
-| T-COMP-1 | T-Gaps | Phone and web agree: fold state comes from the server only, no local fold state beyond "Not now" | `topicsStore` | `topicsStore.test.ts` |
-| T-PRIV-1 | spec s12 | Topics only for the main chat; nothing offered in Private or earlier chats | `useTopicsConfig` | `topicsConfig.test.ts` |
+| T-COMP-1 | T-Gaps | Phone and web agree: fold state comes from the server only, no local fold state beyond "Not now" | `useTopicsFeed` (server is the only copy) | `topicsFeed.test.ts` |
+| [x] T-PRIV-1 | spec s12 | Topics only for the main chat; nothing offered in Private or earlier chats | `useTopicsConfig`, `topicsOn` | `topicsGate.test.ts` |
 | T-STR-1 | CLAUDE.md | Every sentence in `en.yaml`, generated files current | `bun scripts/strings/build.ts --check` | CI |
 
 ## Not on the web (server or Android work, for the record)
