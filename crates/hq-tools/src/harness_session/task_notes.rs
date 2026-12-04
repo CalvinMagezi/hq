@@ -388,7 +388,7 @@ mod tests {
             "see ../../Notebooks/Projects/Tai/",
             "see ~/Documents/Notebooks/Projects/Tai/",
             "see https://example.com/Notebooks/Projects/Tai/",
-            "see /Users/x/Notebooks/Projects/Tai/",
+            "see /srv/data/Notebooks/Projects/Tai/",
         ] {
             assert!(named_folders(dir.path(), text).is_empty(), "{text}");
         }
