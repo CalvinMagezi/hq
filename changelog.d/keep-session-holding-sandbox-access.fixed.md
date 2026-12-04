@@ -1,0 +1,1 @@
+A helper that asked for sandbox access is no longer replaced by a fresh session that has none: starting a session on a task whose session holds a waiting or approved request is refused with that session named, stopping it says to resume it instead, and the blocked note and the chat's guidance say to wait for HQ's restart.

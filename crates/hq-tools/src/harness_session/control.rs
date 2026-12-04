@@ -1141,6 +1141,11 @@ pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
     if let Some(task) = record_on_task(db, session_id, mission::Event::Stopped) {
         report["task"] = task;
     }
+    if let Some(note) =
+        super::grant_guard::stop_note(db, session_id, chrono::Utc::now().timestamp())
+    {
+        report["sandbox_access"] = json!(note);
+    }
     Ok(report)
 }
 
