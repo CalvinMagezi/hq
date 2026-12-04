@@ -14,6 +14,8 @@ data class WatchedSession(
     val drive: Boolean,
     val pendingWake: Boolean,
     val taskDisplayId: String?,
+    /** Set while the owner's approval to run this agent with its sandbox off is in force. */
+    val unsandboxed: HqClient.Unsandboxed? = null,
 ) {
     /** Waiting on someone: blocked at a prompt, or woken and not yet handled. */
     val needsAnswer: Boolean get() = running && (agentStatus == "blocked" || pendingWake)
@@ -28,6 +30,7 @@ data class WatchedSession(
             drive = o.optBoolean("drive", false),
             pendingWake = !o.isNull("pending_wake") && o.has("pending_wake"),
             taskDisplayId = o.optJSONObject("task")?.optStringOrNull("display_id"),
+            unsandboxed = unsandboxedOf(o.optJSONObject("unsandboxed")),
         )
     }
 }

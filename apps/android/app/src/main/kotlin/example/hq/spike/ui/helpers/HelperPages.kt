@@ -127,6 +127,7 @@ private fun HelperPageView(card: HelperCard, open: HelperOpen, ui: HelpersUi, ac
     Column(Modifier.page()) {
         PageBar(card.title, statusOf(example.hq.spike.ui.shell.rememberWords(), card), actions.onClose) { IconAction(HqIcons.MoreVertical, stringResource(R.string.tasks_more), iconSize = 24.dp) { actions.onMenu(true) } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            card.unsandboxed?.let { Text(HelperWords.unsandboxedBadge(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.BodySmBold, color = Mts.DangerText) }
             if (card.state == HelperState.NeedsOk && card.ask != null) AskBanner(card, actions.onSeeAsk)
             RightNow(card, open, ui)
             if (running && card.state != HelperState.Offline) {
@@ -344,6 +345,7 @@ private fun MenuSheet(card: HelperCard, actions: HelpersActions) {
     SheetFrame({ actions.onMenu(false) }, top = null) {
         ActionRow(HqIcons.Edit, stringResource(R.string.helpers_rename), null, { actions.onRename(card.title) })
         ActionRow(HqIcons.Chat, stringResource(R.string.helpers_follow_in_chat), stringResource(R.string.helpers_follow_in_chat_hint), actions.onFollow)
+        if (running && card.unsandboxed != null) ActionRow(HqIcons.Pause, stringResource(R.string.helpers_revoke_unsandboxed, card.agent), stringResource(R.string.helpers_revoke_unsandboxed_hint), actions.onRevokeUnsandboxed, tint = Mts.DangerText)
         if (running) ActionRow(HqIcons.Pause, stringResource(R.string.chat_stop), stringResource(R.string.helpers_stop_hint), { actions.onAskStop(true) }, tint = Mts.Ink)
     }
 }

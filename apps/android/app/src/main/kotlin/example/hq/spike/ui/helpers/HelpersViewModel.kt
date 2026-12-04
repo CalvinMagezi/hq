@@ -28,6 +28,7 @@ import example.hq.spike.data.sendSessionKeys
 import example.hq.spike.data.helpers
 import example.hq.spike.data.helperScreen
 import example.hq.spike.data.sendHelperText
+import example.hq.spike.data.revokeUnsandboxed
 import example.hq.spike.data.stopHelper
 import example.hq.spike.data.followHelper
 import example.hq.spike.data.renameHelper
@@ -178,6 +179,7 @@ class HelpersActions(
     val onTechnical: (Boolean) -> Unit = {},
     val onAskStop: (Boolean) -> Unit = {},
     val onStop: () -> Unit = {},
+    val onRevokeUnsandboxed: () -> Unit = {},
     val onRename: (String?) -> Unit = {},
     val onFollow: () -> Unit = {},
     val onFollowedHandled: () -> Unit = {},
@@ -250,6 +252,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onTechnical = { t -> editOpen { it.copy(technical = t, menu = false) } },
         onAskStop = { a -> editOpen { it.copy(confirmStop = a, menu = false, stopping = false, stopError = null) } },
         onStop = ::stop,
+        onRevokeUnsandboxed = ::revokeUnsandboxed,
         onRename = { r -> editOpen { it.copy(rename = r?.let(HelperWords::typedLabel), menu = false) } },
         onSaveRename = ::saveRename,
         onFollow = ::follow,
@@ -640,6 +643,25 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
                 refresh()
             } catch (e: HqUnavailable) {
                 editFor(id) { it.copy(stopping = false, stopError = res.getString(R.string.fail_stop_helper_no_reply, agent)) }
+            }
+        }
+    }
+
+    /** Takes back the approval a helper runs under with its sandbox off. It stops the helper, so it needs no second question: it only makes things safer. */
+    private fun revokeUnsandboxed() {
+        val id = _state.value.open?.id ?: return
+        if (_state.value.open?.stopping == true) return
+        val agent = _state.value.openCard?.agent ?: ""
+        val res = getApplication<Application>().resources
+        editFor(id) { it.copy(stopping = true, stopError = null, menu = false) }
+        viewModelScope.launch {
+            try {
+                client.revokeUnsandboxed(id)
+                closeIfOpen(id)
+                say(res.getString(R.string.helpers_revoke_unsandboxed_done, agent))
+                refresh()
+            } catch (e: HqUnavailable) {
+                editFor(id) { it.copy(stopping = false, error = res.getString(R.string.helpers_revoke_unsandboxed_failed, agent)) }
             }
         }
     }
