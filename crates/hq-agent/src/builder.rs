@@ -24,6 +24,9 @@ pub(crate) mod prompt;
 mod provider;
 mod tools;
 
+#[cfg(test)]
+use prompt::*;
+
 /// The model provider a session built from `config` talks to, with no ledger attached, for
 /// one-off checks such as `hq doctor`'s live model probe.
 pub fn provider_for(config: &HqConfig) -> Result<Arc<dyn LlmProvider>> {
