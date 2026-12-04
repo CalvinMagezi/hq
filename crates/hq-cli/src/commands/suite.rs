@@ -123,7 +123,11 @@ pub enum SuiteCommand {
     },
     /// Check that a Word file survives the suite: read it, render it, read the render, compare
     Check { file: PathBuf },
-    /// What the suite holds, in words; with --tidy also removes what nothing needs
+    /// What the suite holds, in words, and what `Exports/` and uploads hold beside it; with --tidy
+    /// also removes what nothing needs
+    ///
+    /// The second part only reports (folders, exact duplicates, dashboard snapshots beyond the
+    /// newest 7 per note) and never removes anything, with or without --tidy.
     ///
     /// Tidying removes pictures no note links to, marks notes whose original the trash has
     /// cleaned up, and, when `suite.budget_mb` is set and passed, clears temporary files and then
@@ -272,7 +276,7 @@ pub async fn run(config: &HqConfig, command: SuiteCommand) -> Result<()> {
                     }
                 );
             }
-            println!("{}", governor::storage_text(vault, c.budget_mb));
+            println!("{}", governor::storage_overview_text(vault, c.budget_mb));
             Ok(())
         }
         SuiteCommand::Prune { apply, keep } => prune(config, apply, keep),

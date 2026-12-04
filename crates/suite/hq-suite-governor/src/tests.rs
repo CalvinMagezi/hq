@@ -4,6 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use hq_suite_shrink::ShrinkError;
 use hq_suite_store::journal::{JOURNAL_VERSION, MediaPlan};
+use hq_suite_store::trash;
 
 use super::*;
 
@@ -336,4 +337,49 @@ fn the_report_is_in_plain_words() {
     let text = describe(&r, Some(4 * 1024 * 1024));
     assert!(text.contains("5.0 MB of pictures"), "{text}");
     assert!(text.contains("over the 4.0 MB"), "{text}");
+}
+
+#[test]
+fn a_link_in_the_original_path_is_not_taken_for_a_missing_file() {
+    let (d, p) = setup();
+    fs::write(d.path().join(NOTE), note_text("trash", &[])).unwrap();
+    Journal::new(&p)
+        .create(&job("sj-a", Step::Done, "2026-01-01", vec![]))
+        .unwrap();
+    // The day folder cannot be read as a plain path (here it is a link), so nobody can say the
+    // original is gone. The note must keep promising it, and the pass must say it skipped.
+    let elsewhere = tempfile::tempdir().unwrap();
+    fs::create_dir_all(d.path().join("_trash")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(elsewhere.path(), d.path().join("_trash/2026-01-01")).unwrap();
+    #[cfg(unix)]
+    {
+        let out = run(&p, &Settings::default());
+        assert_eq!(out.marked_gone, 0);
+        assert_eq!(state_of(&d), "trash");
+        assert!(out.skipped.contains(&UNCHECKED));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_trash_folder_does_not_mark_a_note_gone() {
+    let (d, p) = setup();
+    fs::write(d.path().join(NOTE), note_text("trash", &[])).unwrap();
+    Journal::new(&p)
+        .create(&job("sj-a", Step::Done, "2026-01-01", vec![]))
+        .unwrap();
+    let day = d.path().join("_trash/2026-01-01");
+    fs::create_dir_all(&day).unwrap();
+    fs::set_permissions(&day, fs::Permissions::from_mode(0o000)).unwrap();
+    let out = run(&p, &Settings::default());
+    let readable = fs::read_dir(&day).is_ok();
+    fs::set_permissions(&day, fs::Permissions::from_mode(0o755)).unwrap();
+    if readable {
+        // Running as a user that ignores file modes (root): the error cannot be provoked here.
+        return;
+    }
+    assert_eq!(out.marked_gone, 0);
+    assert_eq!(state_of(&d), "trash");
+    assert!(out.skipped.contains(&UNCHECKED));
 }

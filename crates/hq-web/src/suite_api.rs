@@ -34,6 +34,7 @@ pub(crate) fn routes() -> Router<Arc<WsState>> {
         .route("/api/suite/sinks", get(sinks_handler))
         .route("/api/suite/sinks/peer", post(sink_peer_handler))
         .route("/api/suite/sinks/check", post(sink_check_handler))
+        .route("/api/suite/storage", get(storage_handler))
         .route("/api/suite/media", get(media_handler))
         .route("/api/suite/sheet", get(sheet_handler))
         .route("/api/suite/tile", get(tile_handler))
@@ -409,6 +410,19 @@ pub(crate) async fn tile_handler(
     Ok(Json(view))
 }
 
+/// What the suite holds and what sits beside it (`Exports/`, uploads), with duplicates and surplus
+/// snapshots. Read only.
+pub(crate) async fn storage_handler(
+    State(state): State<Arc<WsState>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let vault = state.vault_path.clone();
+    let budget_mb = state.hq_config.as_ref().and_then(|c| c.suite.budget_mb);
+    let report =
+        blocking(move || hq_suite_adapter::governor::storage_overview_json(&vault, budget_mb))
+            .await?;
+    Ok(Json(report))
+}
+
 pub(crate) async fn sinks_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -582,6 +596,30 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_storage_report_counts_exports_and_uploads_and_removes_nothing() {
+        let vault = tempfile::TempDir::new().unwrap();
+        for rel in [
+            "Exports/2026-11/a.pdf",
+            "_media/2026-11-01/p.png",
+            "_media/web/p-copy.png",
+        ] {
+            let path = vault.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, [7u8; 64]).unwrap();
+        }
+        let state = Arc::new(WsState::new(vault.path().to_path_buf(), None));
+        let v = body_json(storage_handler(State(state)).await.ok().unwrap()).await;
+        assert_eq!(v["exports_bytes"], 64);
+        assert_eq!(v["chat_upload_bytes"], 64);
+        assert_eq!(v["web_upload_bytes"], 64);
+        // All three files are identical, so two copies are extra.
+        assert_eq!(v["duplicate_bytes"], 128);
+        assert_eq!(v["duplicates"][0]["files"].as_array().unwrap().len(), 3);
+        assert!(v["text"].as_str().unwrap().contains("Nothing was removed."));
+        assert!(vault.path().join("_media/web/p-copy.png").exists());
     }
 
     #[tokio::test]
