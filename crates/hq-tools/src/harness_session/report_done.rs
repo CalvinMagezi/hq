@@ -129,7 +129,7 @@ impl HqTool for ReportDoneTool {
                     "I finished but could not save: {}",
                     told.not_saved.join("; ")
                 );
-                let note = block_note("files", &reason)?;
+                let note = block_note("files", &reason, &[])?;
                 let link = record_block(&db, &session, &note)?;
                 return Ok(json!({
                     "recorded": "blocked",
