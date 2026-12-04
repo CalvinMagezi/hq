@@ -80,7 +80,7 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       # Restored after the disk cleanup above: the cached target directory is large.
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: release-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -171,7 +171,7 @@ jobs:
         run: |
           bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: release-build-${{ matrix.platform }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -230,7 +230,7 @@ jobs:
           if command -v sha256sum > /dev/null; then sum=$(sha256sum target/release/hq); else sum=$(shasum -a 256 target/release/hq); fi
           echo "sha256_${PLATFORM//-/_}=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hq-bin-${{ matrix.platform }}
           path: target/release/hq
@@ -272,7 +272,7 @@ jobs:
           tree=$(find . -mindepth 1 -name '.*' -prune -o -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
           echo "tree_sha256=${tree%% *}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-dist
           path: apps/hq-web/dist/client
@@ -345,12 +345,12 @@ jobs:
           echo "Carrying: $platforms"
           [ -z "$missing" ] || echo "Left out:$missing"
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: hq-bin-*
           path: hq-bins
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
           path: web-dist
@@ -414,7 +414,7 @@ jobs:
           sum=$(sha256sum dist-release/manifest.json)
           echo "manifest_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dist
           path: dist-release
@@ -459,7 +459,7 @@ jobs:
           dir=$(bash scripts/release/install-tools.sh "$RUNNER_TEMP/tools")
           echo "$dir" >> "$GITHUB_PATH"
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist-release
@@ -581,12 +581,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: hq-android-arm64
           path: android-in/hq
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-dist
           path: android-in/web
@@ -650,7 +650,7 @@ jobs:
           sum=$(sha256sum android-out/agent-hq-android.apk)
           echo "apk_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-apk
           path: android-out/agent-hq-android.apk
@@ -700,7 +700,7 @@ jobs:
           dir=$(bash scripts/release/install-tools.sh "$RUNNER_TEMP/tools")
           echo "$dir" >> "$GITHUB_PATH"
 
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: android-apk
           path: android-out

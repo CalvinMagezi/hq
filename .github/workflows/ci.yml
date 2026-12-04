@@ -81,7 +81,7 @@ jobs:
         run: |
           bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN" --component clippy
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: ci-rust-lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -128,7 +128,7 @@ jobs:
         run: |
           bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: ci-rust-test
           # Both shards build the same thing, so one of them saves.
@@ -138,7 +138,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: nextest
 
@@ -202,7 +202,7 @@ jobs:
         run: |
           bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: ci-rust-macos
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -237,7 +237,7 @@ jobs:
         shell: bash
         run: bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: ci-rust-windows
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -390,7 +390,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-audit,cargo-deny
       - run: cargo audit
