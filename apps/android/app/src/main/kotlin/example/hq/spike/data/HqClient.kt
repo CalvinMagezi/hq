@@ -252,7 +252,12 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val archived: Boolean,
         /** The dialog HQ raised an alert for, if the helper waits on one; the server answers it, the screen is not parsed. */
         val decision: HelperDecision? = null,
+        /** Set while the owner's approval to run this helper with its sandbox off is in force. */
+        val unsandboxed: Unsandboxed? = null,
     )
+
+    /** The approval a helper was started under with its sandbox off. [level] is "off" (saved logins visible, HQ walled) or "none" (nothing walled); [expiresAt] is unix seconds. */
+    data class Unsandboxed(val level: String, val expiresAt: Long)
 
     data class HelperOption(val id: Int, val label: String, val remember: Boolean, val typed: Boolean)
 
@@ -590,7 +595,14 @@ internal fun helperRows(text: String): List<HqClient.HelperRow> = JSONObject(tex
         if (o.isNull("alive") || !o.has("alive")) null else o.optBoolean("alive"),
         o.optBoolean("reachable", true), o.optStringOrNull("detail"), o.optBoolean("archived", false),
         helperDecision(o.optJSONObject("decision")),
+        unsandboxedOf(o.optJSONObject("unsandboxed")),
     )
+}
+
+/** The badge data of a helper, or null when absent or unreadable: a record without an end is never shown as an approval that lasts. */
+internal fun unsandboxedOf(u: JSONObject?): HqClient.Unsandboxed? {
+    if (u == null || !u.has("expires_at") || u.isNull("expires_at")) return null
+    return HqClient.Unsandboxed(if (u.optString("level") == "none") "none" else "off", u.optLong("expires_at"))
 }
 
 /** The open dialog of a helper, or null when absent or unreadable (the screen path then stays in use). */

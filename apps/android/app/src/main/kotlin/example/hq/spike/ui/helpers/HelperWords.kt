@@ -47,6 +47,8 @@ data class HelperCard(
     val folder: String = "",
     /** For HQ's own work: the repository, what it has spent and what it runs on. */
     val job: HqClient.EdgeJob? = null,
+    /** Set while the helper runs with its sandbox off under the owner's approval. */
+    val unsandboxed: HqClient.Unsandboxed? = null,
 ) {
     /** HQ's own work on this phone, which is told apart from a coding helper. */
     val own: Boolean get() = id.startsWith(HelperWords.EDGE_PREFIX)
@@ -366,6 +368,16 @@ object HelperWords {
 
     fun ifNotNow(w: Words): String = w.s(R.string.helpers_if_not_now)
 
+    /** Whole minutes left of an approval, at least 1 while it is in force. */
+    fun minutesLeft(u: HqClient.Unsandboxed, nowSecs: Long): Long = maxOf(1L, (u.expiresAt - nowSecs + 59) / 60)
+
+    /** "UNSANDBOXED · 3 h 12 min left", or the louder wording for the level with nothing walled. */
+    fun unsandboxedBadge(w: Words, u: HqClient.Unsandboxed, nowSecs: Long = System.currentTimeMillis() / 1000): String {
+        val mins = minutesLeft(u, nowSecs)
+        val left = if (mins >= 60) w.s(R.string.helpers_left_hours, mins / 60, mins % 60) else w.s(R.string.helpers_left_min, mins)
+        return w.s(if (u.level == "none") R.string.helpers_unsandboxed_none else R.string.helpers_unsandboxed, left)
+    }
+
     fun card(w: Words, row: HelperRow, ask: BlockedPrompt?, now: LocalDateTime, lastWords: String? = null): HelperCard {
         val state = state(row)
         val agent = agentName(w, row.harness)
@@ -380,7 +392,7 @@ object HelperWords {
             HelperState.Stopped -> w.s(R.string.helpers_line_stopped, ago(w, lastSeen(row), now)).trim()
         }
         val time = if (state == HelperState.Working || state == HelperState.NeedsOk) span(w, row.createdAt, now).orEmpty() else ago(w, lastSeen(row), now)
-        return HelperCard(row.id, title(w, row), agent, where, state, line, time, ask.takeIf { state == HelperState.NeedsOk }, row.id, isGeneric(row), folderOf(row.cwd))
+        return HelperCard(row.id, title(w, row), agent, where, state, line, time, ask.takeIf { state == HelperState.NeedsOk }, row.id, isGeneric(row), folderOf(row.cwd), unsandboxed = row.unsandboxed)
     }
 
     /** A run of HQ's own edge worker on this phone, as a card beside the other helpers. Its id starts with [EDGE_PREFIX]. */

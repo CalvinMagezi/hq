@@ -548,4 +548,20 @@ class HelperWordsTest {
         assertEquals(listOf(Attached("me/new", "me/new")), HelperWords.repoChoices("me/new", listOf("o/a")))
         assertEquals(emptyList<Attached>(), HelperWords.repoChoices("not a repo", listOf("o/a")))
     }
+    @Test fun aHelperStartedWithItsSandboxOffShowsABadgeWithTheTimeLeft() {
+        val rows = example.hq.spike.data.helperRows(
+            """{"sessions":[
+                {"id":"h1","harness":"claude-code","status":"running","agent_status":"working","unsandboxed":{"level":"off","since":1000,"expires_at":12520}},
+                {"id":"h2","harness":"claude-code","status":"running","agent_status":"working","unsandboxed":{"level":"none","since":1000,"expires_at":1030}},
+                {"id":"h3","harness":"claude-code","status":"running","agent_status":"working","unsandboxed":{"level":"off","since":1000}},
+                {"id":"h4","harness":"claude-code","status":"running","agent_status":"working"}]}""",
+        )
+        val now = 1000L
+        assertEquals("UNSANDBOXED · 3 h 12 min left", HelperWords.unsandboxedBadge(w, rows[0].unsandboxed!!, now))
+        assertEquals("NO WALLS AT ALL · 1 min left", HelperWords.unsandboxedBadge(w, rows[1].unsandboxed!!, now))
+        assertNull("a record without an end is never an approval that lasts", rows[2].unsandboxed)
+        assertNull(rows[3].unsandboxed)
+        assertEquals(rows[0].unsandboxed, HelperWords.card(w, rows[0], null, now = LocalDateTime.of(2026, 10, 21, 12, 0, 0)).unsandboxed)
+        assertNull(HelperWords.card(w, rows[3], null, now = LocalDateTime.of(2026, 10, 21, 12, 0, 0)).unsandboxed)
+    }
 }

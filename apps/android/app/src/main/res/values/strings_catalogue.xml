@@ -1482,6 +1482,7 @@
     <string name="helpers_revoke_unsandboxed">Take back and stop %1$s</string>
     <string name="helpers_revoke_unsandboxed_hint">Stops it. It stays resumable, and a resume is sandboxed.</string>
     <string name="helpers_revoke_unsandboxed_failed">Couldn\'t take the approval back from %1$s.</string>
+    <string name="helpers_revoke_unsandboxed_done">Took back the approval and stopped %1$s.</string>
     <string name="doc_title">HQ</string>
     <string name="document_title">%1$s · HQ</string>
     <string name="place_notes">Vault</string>

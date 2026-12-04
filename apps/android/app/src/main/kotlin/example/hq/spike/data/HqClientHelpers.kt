@@ -44,6 +44,11 @@ suspend fun HqClient.stopHelper(id: String) {
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/stop").post(HqClient.EMPTY_JSON).build()) { }
 }
 
+/** Takes back the approval a helper was started under with its sandbox off. It stops the helper, which stays resumable and resumes sandboxed. */
+suspend fun HqClient.revokeUnsandboxed(id: String) {
+    send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/revoke-unsandboxed").post(HqClient.EMPTY_JSON).build()) { }
+}
+
 /** Opens the chat that follows this helper, making one if no chat does yet; returns that chat's id. Asking again returns the same chat. */
 suspend fun HqClient.followHelper(id: String): String =
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/adopt").post(HqClient.EMPTY_JSON).build()) { JSONObject(it).optString("thread_id") }

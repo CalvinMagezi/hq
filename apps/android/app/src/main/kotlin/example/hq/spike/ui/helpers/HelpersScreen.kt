@@ -142,6 +142,7 @@ private fun HelperCardView(c: HelperCard, actions: HelpersActions) {
             StatePill(c.state, c.own)
         }
         Text(listOf(stringResource(R.string.helpers_agent_where, c.agent, c.where), c.time).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
+        c.unsandboxed?.let { Text(HelperWords.unsandboxedBadge(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.NavLabel, color = Mts.DangerText) }
         Text(c.line, style = HqType.BodySm, color = Mts.Ink)
         c.job?.let { Text(HelperWords.jobLine(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.BodySm, color = Mts.InkMuted) }
         if (c.state == HelperState.Working) WorkingBar()

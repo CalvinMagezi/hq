@@ -100,6 +100,7 @@ internal fun SessionRow(s: WatchedSession, busy: Boolean, actions: ChatActions) 
         Column(Modifier.weight(1f)) {
             Text(name, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(line, style = HqType.BodySm, color = if (s.needsAnswer) Mts.BrandBlue else Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            s.unsandboxed?.let { Text(example.hq.spike.ui.helpers.HelperWords.unsandboxedBadge(example.hq.spike.ui.shell.rememberWords(), it), style = HqType.BodySm, color = Mts.DangerText, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             Text(
                 stringResource(R.string.sessions_stop_watching), style = HqType.BodySm, color = Mts.InkMuted,
                 modifier = Modifier.heightIn(min = TouchTarget).clickable(enabled = !busy, role = Role.Button, onClick = { actions.onStopWatching(s.id) })

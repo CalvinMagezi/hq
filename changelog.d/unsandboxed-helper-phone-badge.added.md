@@ -1,0 +1,1 @@
+**The phone shows the red badge for a helper started with its sandbox off, and can take the approval back.** The badge, with the time left, is on the helper card, the helper page and a chat's helper list. The helper's menu has "Take back and stop", which stops it; it stays resumable and resumes sandboxed.
