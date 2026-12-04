@@ -9,6 +9,11 @@
 //! or path in the title or description, resolved inside the vault, never under a protected folder, at most a few
 //! notes and a bounded amount of text. The text goes in the brief as reference material, and the
 //! same paths (exactly those, not their folders) become the task's read scope when it had none.
+//!
+//! A task that names a *folder* ("the notes in `Notebooks/Projects/Software-Factories/`") opens that
+//! folder, if it exists in the vault, is not protected and sits at least three levels down, so a
+//! whole top-level bucket such as `Notebooks/Projects` is never opened by one word in a task. The
+//! folder is the read scope and the place the helper may add notes (`context_note_write`).
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -17,6 +22,10 @@ use regex::Regex;
 
 use hq_vault::rel_path::{INSTRUCTION_FOLDERS, PRIVATE_FOLDERS, RelPath};
 
+/// Folders a task may open by naming them.
+pub(super) const MAX_FOLDERS: usize = 3;
+/// A named folder has to be at least this deep: `Notebooks/Projects/Name`, never `Notebooks/Projects`.
+const MIN_FOLDER_DEPTH: usize = 3;
 /// Notes handed over per task.
 pub(super) const MAX_NOTES: usize = 4;
 /// Characters of one note in the brief; the rest stays readable through `context_read`.
@@ -26,6 +35,9 @@ pub(super) const MAX_TOTAL_CHARS: usize = 30_000;
 
 static WIKILINK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\[\[([^\]\|#]+)(?:[#|][^\]]*)?\]\]").expect("static pattern"));
+static FOLDER_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*(?:/[A-Za-z0-9_.\-]+){2,}/?").expect("static pattern")
+});
 static MD_NAME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9_][A-Za-z0-9_\-./]*\.md\b").expect("static pattern"));
 
@@ -103,6 +115,45 @@ fn resolve(vault: &Path, notes: &[String], name: &str) -> Option<String> {
     readable_path(first)
 }
 
+/// The folders of the vault that `task_text` names, in order of first mention, each as a
+/// vault-relative path. A name that is a note, does not exist, climbs out of the vault, reaches a
+/// protected folder or is too shallow is left out.
+pub(super) fn named_folders(vault: &Path, task_text: &str) -> Vec<String> {
+    let Ok(root) = vault.canonicalize() else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for m in FOLDER_PATH.find_iter(task_text) {
+        if out.len() >= MAX_FOLDERS {
+            break;
+        }
+        let raw = m.as_str().trim_end_matches(['.', '/']);
+        // Part of a longer path, a url or a file name is not a folder the owner named.
+        let before = task_text[..m.start()].chars().next_back();
+        if before.is_some_and(|c| matches!(c, '/' | '~' | ':' | '.') || c.is_alphanumeric()) {
+            continue;
+        }
+        let Some(rel) = readable_path(raw) else {
+            continue;
+        };
+        if rel.split('/').count() < MIN_FOLDER_DEPTH
+            || rel.split('/').any(|part| part.starts_with('.'))
+            || out.contains(&rel)
+        {
+            continue;
+        }
+        let inside = vault
+            .join(&rel)
+            .canonicalize()
+            .ok()
+            .filter(|real| real.is_dir() && real.starts_with(&root));
+        if inside.is_some() {
+            out.push(rel);
+        }
+    }
+    out
+}
+
 fn read_inside(vault: &Path, rel: &str) -> Option<String> {
     let abs = vault.join(rel);
     let real = abs.canonicalize().ok()?;
@@ -177,13 +228,38 @@ pub(super) fn section(notes: &[TaskNote]) -> String {
     out
 }
 
-/// Marks `task_id` readable through the context gateway for exactly these notes, only when the
-/// task has no scope yet: a scope the owner or another path set is never replaced or widened.
-pub(super) fn mark_scope(db: &hq_db::Database, task_id: &str, notes: &[TaskNote]) {
-    if notes.is_empty() {
+/// The brief's line about the folders the task opened, empty when there are none.
+pub(super) fn folders_section(folders: &[String]) -> String {
+    if folders.is_empty() {
+        return String::new();
+    }
+    let list = folders
+        .iter()
+        .map(|f| format!("`{f}/`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "\n\n## Vault folders your task opens\nYou may read the notes in {list} with `context_orient`, `context_search` and `context_read`, \
+         and add a new note there with `context_note_write`. Notes outside them are not open to you.\n"
+    )
+}
+
+/// Marks `task_id` readable through the context gateway for exactly these notes and folders, only
+/// when the task has no scope yet: a scope the owner or another path set is never replaced or widened.
+pub(super) fn mark_scope(
+    db: &hq_db::Database,
+    task_id: &str,
+    notes: &[TaskNote],
+    folders: &[String],
+) {
+    if notes.is_empty() && folders.is_empty() {
         return;
     }
-    let paths: Vec<String> = notes.iter().map(|n| n.path.clone()).collect();
+    let paths: Vec<String> = notes
+        .iter()
+        .map(|n| n.path.clone())
+        .chain(folders.iter().cloned())
+        .collect();
     let result = db.with_conn(|c| {
         if hq_db::context_grants::allow_prefixes(c, task_id)?.is_some() {
             return Ok(());
@@ -287,6 +363,107 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_the_task_names_is_opened_and_only_when_it_is_deep_enough() {
+        let dir = vault();
+        let found = named_folders(
+            dir.path(),
+            "Critique the notes in Notebooks/Projects/Tai/ and Notebooks/Projects (all of it).",
+        );
+        assert_eq!(found, ["Notebooks/Projects/Tai"]);
+        // Without the trailing slash, in prose, with a full stop after it.
+        assert_eq!(
+            named_folders(dir.path(), "Read Notebooks/Projects/Tai."),
+            ["Notebooks/Projects/Tai"]
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_missing_protected_a_note_or_part_of_a_longer_path_is_not_opened() {
+        let dir = vault();
+        std::fs::create_dir_all(dir.path().join("skills/deep/er")).unwrap();
+        for text in [
+            "see Notebooks/Projects/Nowhere/",
+            "see skills/deep/er/",
+            "see Notebooks/Projects/Tai/Other.md",
+            "see ../../Notebooks/Projects/Tai/",
+            "see ~/Documents/Notebooks/Projects/Tai/",
+            "see https://example.com/Notebooks/Projects/Tai/",
+            "see /Users/x/Notebooks/Projects/Tai/",
+        ] {
+            assert!(named_folders(dir.path(), text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_folder_that_leaves_the_vault_through_a_symlink_is_not_opened() {
+        #[cfg(unix)]
+        {
+            let dir = vault();
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::create_dir_all(outside.path().join("a/b")).unwrap();
+            std::os::unix::fs::symlink(
+                outside.path().join("a"),
+                dir.path().join("Notebooks/Projects/Escape"),
+            )
+            .unwrap();
+            assert!(named_folders(dir.path(), "see Notebooks/Projects/Escape/b/").is_empty());
+        }
+    }
+
+    #[test]
+    fn at_most_three_folders_open_and_the_brief_names_them() {
+        let dir = vault();
+        for n in ["A", "B", "C", "D"] {
+            std::fs::create_dir_all(dir.path().join(format!("Notebooks/Projects/{n}/x"))).unwrap();
+        }
+        let found = named_folders(
+            dir.path(),
+            "Notebooks/Projects/A/x Notebooks/Projects/B/x Notebooks/Projects/C/x Notebooks/Projects/D/x",
+        );
+        assert_eq!(found.len(), MAX_FOLDERS);
+        let text = folders_section(&found);
+        assert!(text.contains("context_note_write") && text.contains("Notebooks/Projects/A/x/"));
+        assert_eq!(folders_section(&[]), "");
+    }
+
+    #[test]
+    fn named_folders_become_the_read_scope_together_with_the_named_notes() {
+        use hq_db::tasks::{self, NewTask};
+        let db = hq_db::Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            tasks::create_initiative(c, "in-1", "personal", None, "Demo", "demo", "DEMO")?;
+            tasks::create_task(
+                c,
+                "t-1",
+                "in-1",
+                &NewTask {
+                    title: "x",
+                    created_by: "test",
+                    ..Default::default()
+                },
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let note = TaskNote {
+            path: "Notebooks/A.md".into(),
+            body: String::new(),
+            truncated: false,
+        };
+        mark_scope(&db, "t-1", &[note], &["Notebooks/Projects/Tai".to_string()]);
+        let stored = db
+            .with_conn(|c| hq_db::context_grants::allow_prefixes(c, "t-1"))
+            .unwrap();
+        assert_eq!(
+            stored,
+            Some(vec![
+                "Notebooks/A.md".to_string(),
+                "Notebooks/Projects/Tai".to_string()
+            ])
+        );
+    }
+
+    #[test]
     fn a_long_note_is_cut_and_says_how_to_read_the_rest() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Notebooks/Big.md");
@@ -339,8 +516,8 @@ mod tests {
             body: String::new(),
             truncated: false,
         };
-        mark_scope(&db, "t-1", &[note("Notebooks/A.md")]);
-        mark_scope(&db, "t-1", &[note("Notebooks/B.md")]);
+        mark_scope(&db, "t-1", &[note("Notebooks/A.md")], &[]);
+        mark_scope(&db, "t-1", &[note("Notebooks/B.md")], &[]);
         let stored = db
             .with_conn(|c| hq_db::context_grants::allow_prefixes(c, "t-1"))
             .unwrap();

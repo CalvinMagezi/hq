@@ -355,6 +355,7 @@ mod tests {
             "vault_patch_section",
             "vault_import",
             "vault_reindex",
+            "context_note_write",
             "hq_ask",
         ] {
             let tool = registry

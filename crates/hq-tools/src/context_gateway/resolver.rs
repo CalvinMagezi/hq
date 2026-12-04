@@ -87,8 +87,9 @@ fn resolve_with(
             max_results: DEFAULT_MAX_RESULTS,
             max_chars: DEFAULT_MAX_CHARS,
         },
-        // Asking HQ only searches the same folders, so it rides with read.
-        caps: Caps::READ.union(Caps::ASK_HQ),
+        // Asking HQ only searches the same folders, so it rides with read. Writing is narrower
+        // than it sounds: new notes beside what the task names, and appends (see `write.rs`).
+        caps: Caps::READ.union(Caps::ASK_HQ).union(Caps::WRITE),
         expires_at,
     })
 }

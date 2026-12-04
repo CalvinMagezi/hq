@@ -544,21 +544,15 @@ fn launch_prompt(db: &Arc<Database>, l: &Launch<'_>) -> Result<(Option<String>, 
     // The caller's own words are dropped here, and it has to be told so: until it was, a chat
     // that wrote a long brief saw a launch that looked fine and a helper that knew only a title.
     let dropped = own.as_deref().is_some_and(|p| !p.trim().is_empty());
-    Ok((
-        Some(super::narrow::brief(
-            task,
-            &goal,
-            &super::task_notes::section(&notes),
-        )),
-        dropped,
-    ))
+    Ok((Some(super::narrow::brief(task, &goal, &notes)), dropped))
 }
 
-/// The vault notes the task's own text names, with the task opened to read exactly those through
-/// `context_read`. Nothing found, or no readable vault, is an empty list: a brief only gains.
-fn task_notes_for(db: &Arc<Database>, task: &str, goal: &str) -> Vec<super::task_notes::TaskNote> {
+/// The vault notes and folders the task's own text names, with the task opened to read exactly
+/// those through `context_read`; the result is the part of the brief that carries them. Nothing
+/// found, or no readable vault, is an empty string: a brief only gains.
+fn task_notes_for(db: &Arc<Database>, task: &str, goal: &str) -> String {
     let Ok(cfg) = hq_core::config::HqConfig::load() else {
-        return Vec::new();
+        return String::new();
     };
     let linked: Vec<String> = db
         .with_conn(|c| hq_db::tasks::list_task_links(c, task))
@@ -571,8 +565,13 @@ fn task_notes_for(db: &Arc<Database>, task: &str, goal: &str) -> Vec<super::task
         })
         .unwrap_or_default();
     let notes = super::task_notes::referenced(&cfg.vault_path, &linked, goal);
-    super::task_notes::mark_scope(db, task, &notes);
-    notes
+    let folders = super::task_notes::named_folders(&cfg.vault_path, goal);
+    super::task_notes::mark_scope(db, task, &notes, &folders);
+    format!(
+        "{}{}",
+        super::task_notes::section(&notes),
+        super::task_notes::folders_section(&folders)
+    )
 }
 
 async fn launch_with(

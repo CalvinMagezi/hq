@@ -44,7 +44,7 @@ fn note_to_json(note: &hq_core::types::Note) -> Value {
     })
 }
 
-fn sync_note_index_and_cache(
+pub(crate) fn sync_note_index_and_cache(
     db: Option<&Arc<Database>>,
     path: &str,
     content: &str,
