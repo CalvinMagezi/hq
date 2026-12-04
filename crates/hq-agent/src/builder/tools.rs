@@ -227,6 +227,13 @@ impl SessionBuilder {
                     vault_path.to_path_buf(),
                     Some(&self.config),
                 ));
+                // Clearing what no longer needs the owner: the tool refuses a launched helper and
+                // a background turn itself, and a restricted audience never reaches this block.
+                // It was registered over MCP only, so the owner's own chat could not call it.
+                tools.extend(hq_tools::inbox_clear::create_inbox_clear_tools(
+                    db.clone(),
+                    Some(&self.config),
+                ));
                 // Reminders ring the owner's phone, so only the owner's own sessions set them.
                 let origin = self
                     .identity
