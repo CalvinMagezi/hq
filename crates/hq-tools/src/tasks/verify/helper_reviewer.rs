@@ -68,6 +68,8 @@ impl Runner for SessionRunner {
 
 pub struct HelperReviewer {
     lanes: Vec<String>,
+    /// Lanes that are set up: the usable ones and those only out of quota for now.
+    pool: Vec<String>,
     why_none: Option<String>,
     timeout: Duration,
     runner: Arc<dyn Runner>,
@@ -88,9 +90,20 @@ impl HelperReviewer {
     }
 
     pub fn new(lanes: Result<Vec<Lane>>, runner: Arc<dyn Runner>, timeout: Duration) -> Self {
+        let mut pool: Vec<String> = Vec::new();
         let (usable, why_none) = match lanes {
             Err(e) => (Vec::new(), Some(format!("{e:#}"))),
             Ok(lanes) => {
+                pool = lanes
+                    .iter()
+                    .filter(|l| {
+                        // A full or spent lane comes back on its own; anything else does not.
+                        l.unusable
+                            .as_ref()
+                            .is_none_or(|w| w.contains("quota") || w.contains("live cap"))
+                    })
+                    .map(|l| l.name.clone())
+                    .collect();
                 let skipped: Vec<String> = lanes
                     .iter()
                     .filter_map(|l| l.unusable.as_ref().map(|w| format!("{} ({w})", l.name)))
@@ -115,6 +128,7 @@ impl HelperReviewer {
         };
         Self {
             lanes: usable,
+            pool,
             why_none,
             timeout,
             runner,
@@ -144,6 +158,10 @@ impl Reviewer for HelperReviewer {
             text: ran.verdict,
             model: ran.harness,
         })
+    }
+
+    fn lane_pool(&self) -> Vec<String> {
+        self.pool.clone()
     }
 
     fn unavailable(&self) -> Option<String> {

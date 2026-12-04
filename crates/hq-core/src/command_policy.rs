@@ -20,9 +20,10 @@ use std::path::{Component, Path, PathBuf};
 pub const BUILDER: &str = "builder";
 /// The built-in policy for a session whose purpose is `review`.
 pub const REVIEWER: &str = "reviewer";
-/// The built-in policy for a verification review helper: read verbs and `git show`, `diff`, `log`
-/// and `status` only. Unlike `reviewer` it extends nothing, so it cannot commit, build, run a
-/// script or push, and a command it does not list is denied outright, not put to the owner.
+/// The built-in policy for a verification review helper. It allows no command at all and no file
+/// write or edit: the helper gets its evidence in the prompt and needs no shell. It extends
+/// nothing, and what it does not allow is denied outright, not put to the owner. Calling the
+/// `report_review` HQ tool is not a command or an edit, so the policy does not touch it.
 pub const VERIFIER: &str = "verifier";
 /// The built-in policy for infrastructure work: the builder's, plus the read and plan verbs of
 /// `terraform`, `az`, `gh` and `kubectl`. Writing verbs are never listed, so each goes to the owner
@@ -54,6 +55,18 @@ pub enum Scripts {
     Allow,
 }
 
+/// What happens to a file write or edit (the dialogs of an agent's own edit and path tools, and
+/// Claude Code's `Edit`, `Write`, `MultiEdit` and `NotebookEdit` calls).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Edits {
+    /// Inside the session's folder is allowed, anything else goes to the owner.
+    #[default]
+    Folder,
+    /// Every write and edit is refused.
+    Deny,
+}
+
 /// One policy as the owner writes it under `agent_host.command_policies`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +90,9 @@ pub struct PolicyConfig {
     /// Inherited when unset; `escalate` at the root.
     #[serde(default)]
     pub scripts: Option<Scripts>,
+    /// Inherited when unset; `folder` at the root.
+    #[serde(default)]
+    pub edits: Option<Edits>,
 }
 
 /// A policy with its inheritance applied: what the launch hooks and the supervisor judge with.
@@ -87,6 +103,9 @@ pub struct Policy {
     pub deny: Vec<String>,
     pub otherwise: Otherwise,
     pub scripts: Scripts,
+    /// Absent in a policy stored before the field existed, which read as `folder`.
+    #[serde(default)]
+    pub edits: Edits,
 }
 
 /// What a policy says about one command, path or edit.
@@ -207,45 +226,12 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
         deny_remove: list(&["git push"]),
         ..Default::default()
     };
-    // A verification reviewer reads evidence HQ put in its prompt and may look at a tree, nothing more.
+    // A verification reviewer gets all its evidence in the prompt and needs no shell. Listing
+    // read verbs would not keep it read-only (`git -c core.pager=...`, `rg --pre`, a redirect,
+    // `git diff --output`), so nothing is allowed: every command and every write is refused.
     let verifier = PolicyConfig {
-        allow: list(&[
-            "ls",
-            "cat",
-            "head",
-            "tail",
-            "wc",
-            "grep",
-            "rg",
-            "pwd",
-            "stat",
-            "tree",
-            "diff",
-            "git status",
-            "git diff",
-            "git log",
-            "git show",
-        ]),
-        deny: list(&[
-            "git push",
-            "git commit",
-            "git add",
-            "git checkout",
-            "git switch",
-            "git reset",
-            "git clean",
-            "git restore",
-            "git stash",
-            "git merge",
-            "git rebase",
-            "git apply",
-            "rm",
-            "mv",
-            "cp",
-            "env",
-            "printenv",
-        ]),
         otherwise: Some(Otherwise::Deny),
+        edits: Some(Edits::Deny),
         ..Default::default()
     };
     // Plan-only infrastructure work. Unlisted verbs escalate, so a create or an update still reaches
@@ -372,6 +358,7 @@ pub fn resolve(
     }
     let (mut allow, mut deny) = (Vec::<String>::new(), Vec::<String>::new());
     let (mut otherwise, mut scripts) = (Otherwise::Escalate, Scripts::Escalate);
+    let mut edits = Edits::Folder;
     for (_, config) in chain.iter().rev() {
         allow.retain(|a| !config.allow_remove.contains(a));
         deny.retain(|d| !config.deny_remove.contains(d));
@@ -387,6 +374,7 @@ pub fn resolve(
         }
         otherwise = config.otherwise.unwrap_or(otherwise);
         scripts = config.scripts.unwrap_or(scripts);
+        edits = config.edits.unwrap_or(edits);
     }
     for p in allow.iter().chain(&deny) {
         Pattern::parse(p)
@@ -398,6 +386,7 @@ pub fn resolve(
         deny,
         otherwise,
         scripts,
+        edits,
     }))
 }
 
@@ -941,8 +930,20 @@ impl Policy {
             .collect()
     }
 
+    /// Whether the policy allows no command at all: nothing is allowed and the rest is denied.
+    /// Such a policy refuses every line, including one it cannot read, which would otherwise
+    /// escalate and so run under a hook that only acts on a deny.
+    pub fn denies_every_command(&self) -> bool {
+        self.otherwise == Otherwise::Deny && Self::patterns(&self.allow).is_empty()
+    }
+
     /// Judges one command line.
     pub fn decide(&self, command: &str) -> Decision {
+        if self.denies_every_command() {
+            return Decision::Deny {
+                rule: "otherwise: deny (this policy allows no command)".into(),
+            };
+        }
         let text = command.trim();
         if text.is_empty() {
             return Decision::Escalate {
@@ -1021,6 +1022,11 @@ impl Policy {
     /// Judges a file edit or a path: inside the session's folder is allowed, anything else
     /// goes to the owner.
     pub fn decide_path(&self, path: &str, folder: &str, base: Option<&str>) -> Decision {
+        if self.edits == Edits::Deny {
+            return Decision::Deny {
+                rule: "edits: deny (this policy allows no file write or edit)".into(),
+            };
+        }
         // A dialog may list several paths, one per line, and a link as "link -> target".
         let paths: Vec<&str> = path
             .lines()
@@ -1043,14 +1049,19 @@ impl Policy {
     pub fn no_wider_than(&self, wider: &Policy) -> bool {
         let (my_allow, my_deny) = (Self::patterns(&self.allow), Self::patterns(&self.deny));
         let (their_allow, their_deny) = (Self::patterns(&wider.allow), Self::patterns(&wider.deny));
+        // A policy that allows no command cannot run what the wider one denies, so its own deny
+        // list may be empty.
+        let allows_nothing = self.denies_every_command();
         self.otherwise <= wider.otherwise
             && self.scripts <= wider.scripts
+            && self.edits >= wider.edits
             && my_allow
                 .iter()
                 .all(|(_, a)| their_allow.iter().any(|(_, b)| a.within(b)))
-            && their_deny
-                .iter()
-                .all(|(_, d)| my_deny.iter().any(|(_, e)| d.within(e)))
+            && (allows_nothing
+                || their_deny
+                    .iter()
+                    .all(|(_, d)| my_deny.iter().any(|(_, e)| d.within(e))))
     }
 
     /// The commands to deny when the agent starts, for a CLI whose rules name a command and
@@ -1254,36 +1265,73 @@ mod tests {
     }
 
     #[test]
-    fn a_verifier_reads_and_nothing_else() {
+    fn a_verifier_runs_no_command_and_writes_no_file() {
         let v = policy(VERIFIER);
-        for read in [
+        assert!(v.allow.is_empty() && v.denies_every_command());
+        for cmd in [
+            // Plain reads: the helper has its evidence in the prompt.
             "git diff HEAD~1",
             "git show abc123",
-            "git log -3",
             "ls -la",
             "cat notes.txt",
-        ] {
-            assert_eq!(decide(&v, read), "allow", "{read}");
-        }
-        for write in [
+            // The escape forms a read-verb allow list could not hold back.
+            "git -c core.pager='sh -c evil' log",
+            "git -c core.fsmonitor=evil status",
+            "git -c diff.external=evil diff",
+            "git diff --output=out.txt",
+            "git -C /elsewhere log",
+            "git --git-dir=/x log",
+            "rg --pre evil pattern",
+            "rg -n pattern > out.txt",
+            "echo x > file",
+            "cat a >> b",
+            "tee file",
+            // Writes, builds, scripts and anything hidden or unreadable.
             "git commit -m x",
             "git push origin main",
-            "git checkout --detach abc123",
             "cargo build",
-            "make test",
-            "npm run build",
             "./scripts/anything.sh",
             "rm -rf target",
-            "echo x > file",
+            "sh -c 'git log'",
+            "echo $(id)",
+            "ls 'unbalanced",
+            "sudo ls",
+            "",
+            "ls && git status",
         ] {
-            assert_eq!(decide(&v, write), "deny", "{write}");
+            assert_eq!(decide(&v, cmd), "deny", "{cmd}");
         }
-        // The reviewer policy other sessions use is not narrowed by it.
+        let long = format!("ls {}", "a".repeat(MAX_COMMAND));
+        assert_eq!(decide(&v, &long), "deny");
+        // Every file write or edit, in the folder or out of it.
+        for path in ["src/lib.rs", "/work/src/lib.rs", "/etc/passwd", "a\nb"] {
+            assert_eq!(
+                v.decide_path(path, "/work", Some("/work")).as_str(),
+                "deny",
+                "{path}"
+            );
+        }
+        // The reviewer policy other sessions use is not narrowed by it, and the builder
+        // still edits inside its folder.
         assert_eq!(
             decide(&policy(REVIEWER), "git push origin abc123:refs/heads/team"),
             "allow"
         );
+        assert_eq!(
+            policy(BUILDER)
+                .decide_path("src/lib.rs", "/work", Some("/work"))
+                .as_str(),
+            "allow"
+        );
         assert!(v.no_wider_than(&policy(BUILDER)));
+        assert!(!policy(BUILDER).no_wider_than(&v));
+    }
+
+    #[test]
+    fn a_policy_stored_before_edits_existed_reads_as_folder() {
+        let old = r#"{"name":"builder","allow":[],"deny":[],"otherwise":"escalate","scripts":"escalate"}"#;
+        let p: Policy = serde_json::from_str(old).unwrap();
+        assert_eq!(p.edits, Edits::Folder);
     }
 
     #[test]

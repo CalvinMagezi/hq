@@ -686,27 +686,23 @@ pub async fn review(
     if models.is_empty() {
         unusable = reviewer.unavailable();
     }
-    // A review by a helper takes minutes. The wait is stored before the first one starts, so a
-    // pass that is cut off or a daemon that restarts mid-review does not begin another a minute
-    // later; the verdict or the deferral that follows replaces it.
-    if reviewer.waits_on_lanes() && !models.is_empty() {
-        let id = ev.task.id.clone();
-        let stored = env.db.with_conn(move |c| {
-            t::record_wait(
-                c,
-                &id,
-                t::WAIT_VERIFIER,
-                "a helper review is running",
-                REVIEWER_RETRY_SECS,
-                chrono::Utc::now().timestamp(),
-            )
-            .map(|_| ())
-        });
-        if let Err(e) = stored {
+    // A task whose set-up lanes can never give the families it needs is a matter for the owner,
+    // not a lane that will have quota again.
+    if reviewer.waits_on_lanes() && need_families > 1 {
+        let pool: std::collections::BTreeSet<String> = reviewer
+            .lane_pool()
+            .iter()
+            .map(|m| reviewer.family(m))
+            .collect();
+        if pool.len() < need_families {
             return Resolution::defer(
-                format!("the wait for a helper review could not be stored ({e})"),
-                WaitingFor::Verifier,
-                REVIEWER_RETRY_SECS,
+                format!(
+                    "a tier {} task needs reviews from {need_families} model families, but the lanes that are set up give only {} (declare a lane's family in tasks.verification.reviewer_lane_families, or set up a lane of another family)",
+                    ev.tier,
+                    pool.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+                WaitingFor::Owner,
+                REVIEWER_RETRY_SECS * 6,
             );
         }
     }
@@ -721,6 +717,11 @@ pub async fn review(
         {
             unusable.get_or_insert_with(|| "this task used its time for reviews".to_string());
             break;
+        }
+        // A lane of a family already counted would only repeat that opinion, and it would use
+        // a lane's quota to do it.
+        if reviewer.waits_on_lanes() && families.contains(&reviewer.family(&model)) {
+            continue;
         }
         let reply = match reviewer.review(&request(&model)).await {
             Ok(r) => r,
@@ -1303,7 +1304,47 @@ pub async fn verify_task_as(
             "shadow mode: the reviewer sample is used up, so only the machine evidence was recorded",
             WaitingFor::Verifier,
         ),
-        Gate::NeedsReview { level } => review(env, &mut ev, level, reviewer).await,
+        Gate::NeedsReview { level } => match store_review_wait(env, &ev, reviewer, disposition) {
+            Some(deferred) => deferred,
+            None => review(env, &mut ev, level, reviewer).await,
+        },
     };
     finish_as(env, &ev, resolution, disposition).await
+}
+
+/// A review by a helper takes minutes. On the dispatch path (`Act`) the wait is stored before the
+/// first one starts, so a pass that is cut off or a daemon that restarts mid-review does not begin
+/// another a minute later; the verdict or the deferral that follows replaces it. A sweep records
+/// and a second opinion asks again about a task that already waits for the owner, so neither
+/// stores one: it would overwrite the wait that is really there. `Some` is a deferral when the
+/// wait could not be stored.
+fn store_review_wait(
+    env: &Env<'_>,
+    ev: &Evidence,
+    reviewer: &dyn Reviewer,
+    disposition: Disposition,
+) -> Option<Resolution> {
+    if disposition != Disposition::Act || !reviewer.waits_on_lanes() || reviewer.models().is_empty()
+    {
+        return None;
+    }
+    let id = ev.task.id.clone();
+    let stored = env.db.with_conn(move |c| {
+        t::record_wait(
+            c,
+            &id,
+            t::WAIT_VERIFIER,
+            "a helper review is running",
+            REVIEWER_RETRY_SECS,
+            chrono::Utc::now().timestamp(),
+        )
+        .map(|_| ())
+    });
+    stored.err().map(|e| {
+        Resolution::defer(
+            format!("the wait for a helper review could not be stored ({e})"),
+            WaitingFor::Verifier,
+            REVIEWER_RETRY_SECS,
+        )
+    })
 }

@@ -84,6 +84,11 @@ pub trait Reviewer: Send + Sync {
     fn waits_on_lanes(&self) -> bool {
         false
     }
+    /// Every model it could ask once its lanes have quota again: the ones set up, whether or not
+    /// they can take a review now. A reviewer whose models do not change returns `models`.
+    fn lane_pool(&self) -> Vec<String> {
+        self.models()
+    }
     /// The model family behind a reply's `model`, which decides whether two reviews are two
     /// opinions.
     fn family(&self, model: &str) -> String {

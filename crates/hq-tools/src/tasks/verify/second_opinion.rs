@@ -36,6 +36,9 @@ impl Reviewer for Excluding<'_> {
     fn unavailable(&self) -> Option<String> {
         self.inner.unavailable()
     }
+    fn lane_pool(&self) -> Vec<String> {
+        self.inner.lane_pool()
+    }
     fn waits_on_lanes(&self) -> bool {
         self.inner.waits_on_lanes()
     }

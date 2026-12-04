@@ -2848,7 +2848,7 @@ mod helper_reviews {
         ]);
         let done = w.verify_with(&reviewer(lanes(), &runner)).await;
         assert!(
-            matches!(&done, Finished::Deferred { waiting_for: WaitingFor::Verifier, reason, .. } if reason.contains("another lane")),
+            matches!(&done, Finished::Deferred { waiting_for: WaitingFor::Owner, reason, .. } if reason.contains("reviewer_lane_families")),
             "two multi-model lanes are not two opinions: {done:?}"
         );
         let declared = std::collections::BTreeMap::from([
@@ -2906,5 +2906,126 @@ mod helper_reviews {
             seen.lock().unwrap().as_deref(),
             Some("a helper review is running")
         );
+    }
+
+    #[tokio::test]
+    async fn a_review_that_is_not_the_dispatch_keeps_the_owners_wait() {
+        let w = helper_world(merged_pr_github(CLEAN_DIFF));
+        let pass = w
+            .answer("pass", &["pr_state", "required_checks"], &[])
+            .await;
+        let owner_wait = || {
+            w.db.with_conn(|c| {
+                t::record_wait(
+                    c,
+                    "tk-1",
+                    t::WAIT_OWNER,
+                    "escalated: the owner decides",
+                    3600,
+                    chrono::Utc::now().timestamp(),
+                )
+                .map(|_| ())
+            })
+            .unwrap();
+        };
+        let wait_now = || {
+            let wait = w.db.with_conn(|c| t::current_wait(c, "tk-1")).unwrap();
+            let wait = wait.expect("a wait is stored");
+            (wait.waiting_for, wait.reason)
+        };
+        let kept = (
+            t::WAIT_OWNER.to_string(),
+            "escalated: the owner decides".to_string(),
+        );
+        // A second opinion calls `review` directly.
+        owner_wait();
+        let runner = ScriptedRunner::new(vec![("claude-code", Ok(pass.clone()))]);
+        let mut ev = w.evidence().await;
+        let _ = review(
+            &w.env(),
+            &mut ev,
+            "e2",
+            &reviewer(vec![open("claude-code")], &runner),
+        )
+        .await;
+        assert_eq!(runner.lanes_run(), ["claude-code"], "a review did run");
+        assert_eq!(wait_now(), kept, "a second opinion");
+        // A sweep records and moves nothing.
+        let runner = ScriptedRunner::new(vec![("claude-code", Ok(pass))]);
+        let _ = verify_task_as(
+            &w.env(),
+            &reviewer(vec![open("claude-code")], &runner),
+            &get(&w.db),
+            true,
+            Disposition::Record,
+        )
+        .await
+        .unwrap();
+        assert_eq!(runner.lanes_run(), ["claude-code"]);
+        let after = w.db.with_conn(|c| t::current_wait(c, "tk-1")).unwrap();
+        assert!(
+            after.is_none_or(|a| (a.waiting_for, a.reason) == kept),
+            "a sweep"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lane_of_a_family_already_counted_is_skipped() {
+        let w = helper_world(merged_pr_github(SKIP_DIFF));
+        let ok = w
+            .answer(
+                "pass",
+                &["pr_state", "required_checks"],
+                &[("skipped_test", true)],
+            )
+            .await;
+        // `cursor` is declared anthropic, the family of `claude-code`, which has just answered:
+        // it would repeat that opinion, so the lane after it is asked instead.
+        let runner = ScriptedRunner::new(vec![
+            ("claude-code", Ok(ok.clone())),
+            ("cursor", Ok(ok.clone())),
+            ("codex", Ok(ok)),
+        ]);
+        let lanes = vec![open("claude-code"), open("cursor"), open("codex")];
+        let helper = reviewer(lanes, &runner).with_families(
+            [("cursor".to_string(), "anthropic".to_string())]
+                .into_iter()
+                .collect(),
+        );
+        let _ = w.verify_with(&helper).await;
+        assert_eq!(runner.lanes_run(), ["claude-code", "codex"]);
+    }
+
+    #[tokio::test]
+    async fn lanes_that_cannot_give_two_families_defer_to_the_owner_slowly() {
+        let w = helper_world(merged_pr_github(SKIP_DIFF));
+        let ok = w
+            .answer(
+                "pass",
+                &["pr_state", "required_checks"],
+                &[("skipped_test", true)],
+            )
+            .await;
+        // Two set-up lanes of one family (`cursor` and `opencode` are both unknown), one of them
+        // out of quota for now: waiting would never bring a second family.
+        let runner = ScriptedRunner::new(vec![("cursor", Ok(ok))]);
+        let lanes = vec![open("cursor"), shut("opencode", "at its quota block line")];
+        let done = w.verify_with(&reviewer(lanes, &runner)).await;
+        assert!(
+            matches!(
+                &done,
+                Finished::Deferred { waiting_for: WaitingFor::Owner, reason, .. }
+                    if reason.contains("reviewer_lane_families")
+            ),
+            "{done:?}"
+        );
+        assert!(runner.lanes_run().is_empty(), "no lane quota was spent");
+        let wait =
+            w.db.with_conn(|c| t::current_wait(c, "tk-1"))
+                .unwrap()
+                .expect("a wait is stored");
+        assert_eq!(wait.waiting_for, t::WAIT_OWNER);
+        let slow = wait.retry_at - chrono::Utc::now().timestamp();
+        assert!(slow > 1_800 * 5, "the slow retry, not {slow}s");
     }
 }

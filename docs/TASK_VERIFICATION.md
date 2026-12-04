@@ -209,13 +209,27 @@ limit.
   forward) is left out too. A lane that did not work on the task is asked before one that did. A
   tier 2 task needs two lanes of different model families: `claude-code` is anthropic, `codex`
   openai and `antigravity` google, and every other lane counts as one unknown family unless
-  `reviewer_lane_families` names it (`cursor: anthropic`).
+  `reviewer_lane_families` names it (`cursor: anthropic`). A lane of a family already counted is
+  skipped, not asked. When the lanes that are set up (including one only out of quota for now)
+  can never give the families the task needs, it does not retry every half hour: it goes to the
+  owner at the slow retry interval and the wait names `reviewer_lane_families`.
 - **What the helper may do.** It starts as a `review` session under the `verifier` command
-  policy (read verbs and `git show`, `diff`, `log` and `status`; everything else is denied, not put
-  to you), on no task. It cannot commit, build, run a script, push, publish or merge, and never
-  moves the task. The `reviewer` policy other review sessions use is unchanged. It is
-  always a new session, never the worker's. The evidence it reads is fenced as data, as for any
-  reviewer, and its verdict is checked as strictly (every criterion, cited observations).
+  policy, on no task. The policy allows no command at all and no file write or edit: the helper
+  gets all its evidence in the prompt and needs no shell. A list of "safe" read verbs would not
+  hold (`git -c core.pager=...`, `rg --pre`, a redirect, `git diff --output` all run or write
+  something), so there is none. Every shell command is refused, including one HQ cannot read (an
+  unbalanced quote, `sudo`, a command too long to judge), and so is every `Edit`, `Write`,
+  `MultiEdit` and `NotebookEdit` call, which the Claude Code hook refuses and the other agents'
+  dialogs are judged against. The `report_review` HQ tool is not a command or an edit, so it stays
+  open. What the policy does **not** cover: the agent's own read tools (Claude Code's `Read`,
+  `Grep` and `Glob`, and the like) can still read files in its folder, which holds no checkout of
+  the task; other HQ tools it is connected to keep their own limits; and Copilot gets no
+  deny-everything launch flag, so it is held by its dialogs only. The
+  sandbox is what bounds the files and the network, not this policy. The helper cannot commit,
+  build, publish, push or merge, and never moves the task. The `reviewer` policy other review
+  sessions use is unchanged. It is always a new session, never the worker's. The evidence it reads
+  is fenced as data, as for any reviewer, and its verdict is checked as strictly (every criterion,
+  cited observations).
 - **How it answers.** Through the `report_review` HQ tool. The verdict is filed under the session
   the gateway attested for the call, once, and only for a session started for review; a session id
   in the arguments is ignored.
@@ -225,7 +239,7 @@ limit.
 - **Timing.** A review takes minutes. The `verify-dispatch` tick returns at once and the pass runs
   detached, so nothing else in the daemon waits on it. One helper review is cut off after five
   minutes (`reviewer_timeout_secs` does not apply), a task may start at most two before it waits,
-  and the wait is stored before the first starts, so a cut-off pass or a restart does not begin
+  and on the dispatch path the wait is stored before the first starts (a second opinion or a sweep leaves a wait the owner already has alone), so a cut-off pass or a restart does not begin
   another a minute later. At the start of a pass, review sessions an earlier pass left running are
   stopped.
 - Canaries and audits apply as for a model reviewer. When both `reviewer_helpers` and a ceiling are

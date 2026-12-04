@@ -198,7 +198,7 @@ pub async fn run(db: &Arc<Database>, lane: &str, prompt: &str, timeout: Duration
 }
 
 async fn db_read(db: Arc<Database>, id: String) -> Result<Option<String>> {
-    Ok(tokio::task::spawn_blocking(move || db.with_conn(|c| review_verdict_of(c, &id))).await??)
+    tokio::task::spawn_blocking(move || db.with_conn(|c| review_verdict_of(c, &id))).await?
 }
 
 #[cfg(test)]
