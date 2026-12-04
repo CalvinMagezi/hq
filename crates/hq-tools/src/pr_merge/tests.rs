@@ -1,0 +1,343 @@
+use super::*;
+use crate::agent_host::scripted::ScriptedHost;
+use crate::owner_attestation::{APPROVED_ARG, attestation};
+use std::os::unix::fs::PermissionsExt;
+
+const SHA: &str = "0123456789abcdef0123456789abcdef01234567";
+const NEW_SHA: &str = "fedcba9876543210fedcba9876543210fedcba98";
+
+/// A scripted host that answers for any pull request number from `plan_<n>.json`: a read prints
+/// it, a merge prints it as merged, and `error_<n>.json` makes the read fail. Every call is logged.
+struct Fixture {
+    dir: tempfile::TempDir,
+    db: Database,
+    repo: &'static str,
+}
+
+fn plan(repo: &str, n: u64, sha: &str) -> String {
+    format!(
+        r#"{{"repo":"{repo}","number":{n},"title":"Pull {n}","url":"https://example.com/{repo}/pull/{n}","head_sha":"{sha}","base":"main","head_ref":"feat/{n}","checks":["ci","lint"],"merged":false}}"#
+    )
+}
+
+fn fixture(repo: &'static str) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let script = "#!/bin/sh\nd=\"$(dirname \"$0\")\"\necho \"$@\" >> \"$d/calls.log\"\n\
+        n=$(echo \"$*\" | grep -o '\"number\":[0-9]*' | head -1 | cut -d: -f2)\n\
+        if echo \"$*\" | grep -q 'approved_sha\":null'; then\n\
+          if [ -e \"$d/error_$n.json\" ]; then cat \"$d/error_$n.json\" >&2; exit 1; fi\n\
+          cat \"$d/plan_$n.json\"; exit 0; fi\n\
+        if [ -e \"$d/mergefail_$n\" ]; then echo '{\"error\":{\"code\":\"refused\",\"message\":\"head commit changed\"}}' >&2; exit 1; fi\n\
+        sed 's/\"merged\":false/\"merged\":true/' \"$d/plan_$n.json\"\n";
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Fixture {
+        dir,
+        db: Database::open_memory().unwrap(),
+        repo,
+    }
+}
+
+impl Fixture {
+    fn set(&self, n: u64, sha: &str) {
+        std::fs::write(
+            self.dir.path().join(format!("plan_{n}.json")),
+            plan(self.repo, n, sha),
+        )
+        .unwrap();
+    }
+
+    fn fail_read(&self, n: u64, message: &str) {
+        std::fs::write(
+            self.dir.path().join(format!("error_{n}.json")),
+            format!(r#"{{"error":{{"code":"refused","message":"{message}"}}}}"#),
+        )
+        .unwrap();
+    }
+
+    fn fail_merge(&self, n: u64) {
+        std::fs::write(self.dir.path().join(format!("mergefail_{n}")), "").unwrap();
+    }
+
+    fn host(&self) -> Host {
+        Arc::new(
+            ScriptedHost::new(self.dir.path().join("scripted-host")).without_binary_preflight(),
+        )
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join("calls.log")).unwrap_or_default()
+    }
+
+    fn merges(&self) -> usize {
+        self.calls().matches("approved_sha\":\"").count()
+    }
+
+    fn pr(&self, n: u64) -> String {
+        format!("{}#{n}", self.repo)
+    }
+
+    async fn check(&self, cfg: &PublishConfig, ns: &[u64]) -> Value {
+        let reqs: Vec<Req> = ns
+            .iter()
+            .map(|n| Req {
+                repo: self.repo.into(),
+                number: *n,
+                sha: None,
+            })
+            .collect();
+        let host = self.host();
+        let open = move |_: Option<&str>| Ok(host.clone());
+        let mut hosts = Hosts {
+            open: &open,
+            made: HashMap::new(),
+        };
+        check_with(&self.db, cfg, &reqs, None, &mut hosts)
+            .await
+            .unwrap()
+    }
+
+    async fn merge(&self, ns: &[(u64, &str)]) -> Value {
+        let reqs: Vec<Req> = ns
+            .iter()
+            .map(|(n, sha)| Req {
+                repo: self.repo.into(),
+                number: *n,
+                sha: Some(sha.to_string()),
+            })
+            .collect();
+        let host = self.host();
+        let open = move |_: Option<&str>| Ok(host.clone());
+        let mut hosts = Hosts {
+            open: &open,
+            made: HashMap::new(),
+        };
+        merge_with(&reqs, &mut hosts).await.unwrap()
+    }
+}
+
+fn merge_args(repo: &str, prs: &[(u64, &str)]) -> Value {
+    json!({
+        "action": "merge",
+        "prs": prs.iter().map(|(n, sha)| json!({"pr": format!("{repo}#{n}"), "sha": sha})).collect::<Vec<_>>(),
+    })
+}
+
+#[tokio::test]
+async fn check_reports_ready_and_refused_and_merges_nothing() {
+    let f = fixture("acme/check-reports");
+    f.set(3, SHA);
+    f.set(4, SHA);
+    f.fail_read(4, "checks failed: lint");
+    let said = f.check(&PublishConfig::default(), &[3, 4]).await;
+    let ready = said["ready"].as_array().unwrap();
+    assert_eq!(ready.len(), 1);
+    assert_eq!(ready[0]["sha"], SHA);
+    assert_eq!(ready[0]["checks_passed"], json!(["ci", "lint"]));
+    let refused = said["refused"].as_array().unwrap();
+    assert_eq!(refused.len(), 1);
+    let why = refused[0]["why"].as_str().unwrap();
+    assert!(why.contains("checks failed: lint"), "{why}");
+    assert_eq!(f.merges(), 0, "{}", f.calls());
+}
+
+#[tokio::test]
+async fn a_repository_on_never_merge_is_refused_without_asking_the_host() {
+    let f = fixture("acme/never-merge");
+    f.set(1, SHA);
+    let cfg = PublishConfig {
+        never_merge: vec!["ACME/never-merge".into()],
+        ..Default::default()
+    };
+    let said = f.check(&cfg, &[1]).await;
+    assert!(said["ready"].as_array().unwrap().is_empty());
+    let why = said["refused"][0]["why"].as_str().unwrap();
+    assert!(why.contains("never merges"), "{why}");
+    assert!(f.calls().is_empty(), "{}", f.calls());
+}
+
+#[tokio::test]
+async fn the_config_gate_for_helpers_does_not_block_the_owners_chat() {
+    // `merge.enabled` is off and no repository is listed: a check still reads the pull request.
+    let f = fixture("acme/gate-off");
+    f.set(5, SHA);
+    let cfg = PublishConfig::default();
+    assert!(!cfg.merge.enabled && cfg.repos.is_empty());
+    let said = f.check(&cfg, &[5]).await;
+    assert_eq!(said["ready"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn the_card_shows_what_was_read_and_not_what_the_model_says() {
+    let repo = "acme/card-text";
+    let o = |sha: &str| MergeOutcome {
+        repo: repo.into(),
+        number: 3,
+        title: "Fix\nthe thing".into(),
+        url: format!("https://example.com/{repo}/pull/3"),
+        head_sha: sha.into(),
+        base: "main".into(),
+        head_ref: "feat/x".into(),
+        checks: vec!["ci".into(), "lint".into()],
+        merged: false,
+    };
+    let args = merge_args(repo, &[(3, SHA)]);
+    // Never checked: the owner is not asked.
+    let err = card_text(&args).unwrap_err();
+    assert!(err.downcast_ref::<Refusal>().is_some(), "{err}");
+    assert!(err.to_string().contains("action check first"), "{err}");
+
+    remember(&o(SHA), Some("laptop"));
+    let text = card_text(&args).unwrap().unwrap();
+    for want in [
+        "acme/card-text#3",
+        "Fix the thing",
+        "feat/x",
+        SHA,
+        "ci, lint",
+        "pull/3",
+    ] {
+        assert!(text.contains(want), "{want} in {text}");
+    }
+    assert_eq!(card_text(&args).unwrap().unwrap(), text, "stable text");
+
+    // The model names a commit that was not read: refused, not asked.
+    let other = card_text(&merge_args(repo, &[(3, NEW_SHA)])).unwrap_err();
+    assert!(other.to_string().contains("check again"), "{other}");
+
+    // A check reads nothing for the card.
+    assert!(
+        card_text(&json!({"action": "check", "prs": [format!("{repo}#3")]}))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn only_merge_changes_anything_and_names_every_commit() {
+    assert!(!changes_repository(&json!({"action": "check", "prs": []})));
+    assert!(changes_repository(&json!({"action": "merge"})));
+    assert!(describe(&json!({"action": "check"})).is_none());
+    let note = describe(&json!({"action": "merge"})).unwrap();
+    assert!(note.contains("skipped, not merged") && note.contains("Nothing is forced"));
+
+    // merge needs a commit for every pull request, and addresses must parse.
+    let bare = json!({"action": "merge", "prs": ["acme/w#3"]});
+    assert!(requests(&bare).unwrap_err().to_string().contains("commit"));
+    let bad_sha = json!({"action": "merge", "prs": [{"pr": "acme/w#3", "sha": "main"}]});
+    assert!(requests(&bad_sha).is_err());
+    assert!(requests(&json!({"action": "check", "prs": ["nonsense"]})).is_err());
+    assert!(requests(&json!({"action": "check", "prs": []})).is_err());
+    let many: Vec<String> = (1..=11).map(|n| format!("acme/w#{n}")).collect();
+    assert!(requests(&json!({"action": "check", "prs": many})).is_err());
+    // Addresses, and the same pull request twice, are fine.
+    let ok = requests(&json!({
+        "action": "check",
+        "prs": ["https://github.com/acme/w/pull/3", "acme/w#3", "acme/w#4"],
+    }))
+    .unwrap();
+    assert_eq!(ok.len(), 2);
+}
+
+#[tokio::test]
+async fn a_merge_only_happens_for_the_commit_that_was_read_and_approved() {
+    let f = fixture("acme/merge-flow");
+    f.set(3, SHA);
+    f.set(4, SHA);
+    f.check(&PublishConfig::default(), &[3, 4]).await;
+    assert_eq!(f.merges(), 0);
+
+    // #3 merges at the commit the owner saw; #4 is claimed at a commit nobody read.
+    let done = f.merge(&[(3, SHA), (4, NEW_SHA)]).await;
+    assert_eq!(done["merged"].as_array().unwrap().len(), 1);
+    assert_eq!(done["merged"][0]["pr"], f.pr(3));
+    let skipped = done["not_merged"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1);
+    assert!(
+        skipped[0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("different commit")
+    );
+    assert_eq!(f.merges(), 1, "{}", f.calls());
+    assert!(
+        f.calls().contains(&format!("\"approved_sha\":\"{SHA}\"")),
+        "{}",
+        f.calls()
+    );
+
+    // A merge spends what was read: asking again for #3 needs a new check.
+    let again = f.merge(&[(3, SHA)]).await;
+    assert!(again["merged"].as_array().unwrap().is_empty());
+    assert!(
+        again["not_merged"][0]["why"]
+            .as_str()
+            .unwrap()
+            .contains("check first")
+    );
+    assert_eq!(f.merges(), 1);
+}
+
+#[tokio::test]
+async fn a_pull_request_the_host_refuses_is_reported_and_the_rest_still_merge() {
+    let f = fixture("acme/host-refuses");
+    f.set(3, SHA);
+    f.set(4, SHA);
+    f.check(&PublishConfig::default(), &[3, 4]).await;
+    f.fail_merge(3);
+    let done = f.merge(&[(3, SHA), (4, SHA)]).await;
+    assert_eq!(done["merged"].as_array().unwrap().len(), 1);
+    assert_eq!(done["merged"][0]["pr"], f.pr(4));
+    let why = done["not_merged"][0]["why"].as_str().unwrap();
+    assert!(why.contains("head commit changed"), "{why}");
+}
+
+#[tokio::test]
+async fn the_tool_refuses_to_merge_without_the_owners_secret() {
+    let repo = "acme/no-secret";
+    let tool = PrMergeTool::new(Arc::new(Database::open_memory().unwrap()));
+    let args = merge_args(repo, &[(3, SHA)]);
+    let said = tool.execute(args.clone()).await.unwrap_err().to_string();
+    assert!(said.contains("only after the owner approves"), "{said}");
+
+    // A guess at the secret is no better, and nothing in `prs` can carry one.
+    let mut guessed = args.clone();
+    guessed[APPROVED_ARG] = json!("guess");
+    assert!(tool.execute(guessed).await.is_err());
+    let mut smuggled = args;
+    smuggled["prs"][0][APPROVED_ARG] = json!(attestation());
+    let said = tool.execute(smuggled).await.unwrap_err().to_string();
+    assert!(said.contains("only after the owner approves"), "{said}");
+}
+
+#[test]
+fn the_repository_of_a_helpers_worktree_names_the_host_that_has_its_login() {
+    use hq_db::harness_sessions_registry as registry;
+    let db = Database::open_memory().unwrap();
+    db.with_conn(|c| {
+        registry::insert(
+            c,
+            &registry::NewSession {
+                id: "hs-site",
+                harness: "claude-code",
+                label: "",
+                cwd: "/srv/hq/worktrees/Site.Example.io/hs-site",
+                mission_id: None,
+                placement: registry::Placement {
+                    host: "laptop",
+                    agent_name: "hs-site",
+                    workspace_id: "w",
+                    pane_id: "p",
+                },
+                purpose: None,
+            },
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        host_of_repo(&db, "owner/site.example.io").as_deref(),
+        Some("laptop")
+    );
+    assert_eq!(host_of_repo(&db, "owner/other"), None);
+}

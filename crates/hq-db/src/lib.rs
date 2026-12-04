@@ -73,12 +73,14 @@ pub mod thread_taint;
 pub mod tool_failures;
 pub mod tool_routing;
 pub mod tool_usage;
+pub mod topics;
 pub mod usage_ledger;
 pub mod value_items;
 pub mod vault_cache;
 pub mod vault_health;
 pub mod web_auth;
 pub mod wire_time;
+pub mod work_stamp;
 
 pub use pool::Database;
 

@@ -1,0 +1,281 @@
+---
+audience: build
+order: 40
+summary: "The versioned wire contract for Topics: work stamp, mixed list, actions, sync, edit guard."
+updated: 2026-12-04
+---
+
+# Topics: the client contract (version 1)
+
+What the server sends and accepts for Topics, so the web and Android apps can be built against it
+while the server is still being written. The design and the reasons are in the vault note
+`Notebooks/Projects/agent-hq/Topics-Design-and-Build-Spec-2026-12-04.md`; this file is only the
+wire. The Rust types are `crates/hq-db/src/topics/wire.rs`, and tests there pin each JSON shape.
+If this file and those tests disagree, the tests are right and this file is the bug.
+
+A topic is a view over messages of the one main chat. A message is never moved or copied. The word
+in the code and the API is `topic`; `thread` already means a chat (`/api/threads`, `thread_id`).
+
+## Rules for clients
+
+1. **Ignore what you do not know.** Unknown fields, unknown item `kind`s and unknown `work.kind`s
+   are skipped, never an error. Adding an optional field does not raise the contract version.
+2. **Old server.** Ask `GET /api/topics/config` once per connection. A 404 means an old server:
+   show the flat chat and no topic UI. `enabled: false` means the same, with the route present.
+3. **Old app.** An app that never sends `view=topics` gets the flat chat it has today, byte for
+   byte apart from the new `meta.work` field. Turning topics off for the whole install does the same
+   for everyone.
+4. **No jumping.** A drawn list must not reorder under the reader. Refetch on `topics:sync` and on
+   reconnect, and keep the reader's place by `item_id`.
+5. **Every route is behind the app lock and the Private gate** like the chat routes. A topic that
+   reaches into a Private chat does not exist: topics only ever cover the main chat, which cannot
+   be Private.
+6. **Errors** are `{"error": "<code>"}` with the usual status. Codes are stable lowercase words
+   listed under each route.
+
+## Status by release
+
+| Piece | Lands in |
+|-------|----------|
+| `meta.work` on messages, drive-on notice once per session | R1 |
+| `GET /api/topics/config`, `view=topics`, topic routes, actions, `topics:sync`, edit guard, `topic` on the send frame | R2 |
+| Search by `#tag` and topic, topic id on search hits | R3 |
+| `line` on cards, `summary` on a topic, `meta.from_topics` on replies | R4 |
+| Settle, bring back, `group` items, `related` | R5 |
+
+Until a piece lands the route answers 404 (or the field is absent), which is the "old server"
+case above, so a client built against this file works against every server in between.
+
+## 1. The work stamp (R1)
+
+Every message HQ writes about a piece of work carries `meta.work`:
+
+```json
+{ "work": { "session_id": "ses_1", "task_id": "tsk_9", "initiative_id": "ini_3", "kind": "driver_update" } }
+```
+
+* Each id is omitted when unknown. A stamped message has at least one id.
+* `kind` is one of `driver_update` (the `Sent to ...`, `Left ... working`, `finished a turn` lines),
+  `driver_reply` (the reply to a turn the driver started), `drive_on`, `task_done`,
+  `coder_result`, `side` (an offer, reminder, watch or approval line about the work), `other`.
+* **Group by `session_id`, else `task_id`.** Consecutive stamped messages with the same key are one
+  live row (work row). A page boundary can fall inside a run: merge the run across pages.
+* Old rows are backfilled from `meta.driver` and from notice subjects, so the stamp is on history
+  too. Old fields (`meta.driver`, `meta.notice`) stay as they were.
+* A message with `meta.notice` is an owner-facing line, never shown to a model. Draw it without the
+  "What I did / What HQ used" footers.
+* "HQ started driving a session for this chat" is a notice (`notice.kind = "drive_on"`,
+  `notice.subject = <session_id>`) posted once per session; it carries a stamp with
+  `kind: "drive_on"`.
+
+The stamp is written whether topics are on or off. It changes nothing a flat client draws.
+
+## 2. Config (R2)
+
+`GET /api/topics/config`
+
+```json
+{ "contract": 1, "enabled": false, "fold_after_minutes": 60, "settle_after_days": 7 }
+```
+
+`enabled` is the owner's switch (config `topics.enabled`, or the owner's own pref). `PUT
+/api/topics/config` with `{ "enabled": true }` sets the pref and answers the same body; it is an
+owner action and is refused with 403 `owner_only` for any other caller. The other two numbers are
+read-only here.
+
+## 3. The mixed list: `view=topics` (R2)
+
+`GET /api/threads/{thread_id}/messages?view=topics&limit=40&before=<cursor>|after=<cursor>|around=<message_id>`
+
+Without `view=topics` the route is exactly today's flat array, paged by message ids. With it:
+
+```json
+{
+  "contract": 1,
+  "view": "topics",
+  "rev": 42,
+  "items": [ /* oldest first */ ],
+  "older": "c1:...",
+  "newer": null
+}
+```
+
+* `view` is `"topics"` or `"flat"`. The server answers `"flat"` (every item a `message`) when
+  topics are off, the chat is not the main chat, or nothing is folded. Draw whichever comes back.
+* `limit` counts **visible items**, not messages (a card is one item for any number of messages).
+  Default 40, at most 200.
+* `older` and `newer` are opaque cursors. Pass `older` as `before` for the next older page and
+  `newer` as `after` for the next newer page. `null` means there is no more in that direction. With
+  neither parameter the page is the newest items.
+* `around=<message_id>` returns the page that contains the item showing that message, and both
+  cursors: the message itself, or the card or marker that hides it. Use it for deep links. To open
+  a hidden message inside its fold, ask the topic (section 5).
+* `rev` moves on every topic change. A `topics:sync` frame carries the new value; a client holding
+  a smaller one refetches.
+* Items sort by the time of the message they stand for. A card sits at its latest stretch.
+
+### Items
+
+Every item has `kind` and a stable `item_id`. Render by `item_id`.
+
+```ts
+type TopicRef = { id: string; tag: string; name: string };   // tag has no '#'
+
+type Item =
+  | { kind: "message"; item_id: string; message: StoredMessage; topic?: TopicRef }
+  | { kind: "card"; item_id: string; topic: TopicRef; fold_id: string; count: number;
+      first_message_id: string; last_message_id: string; stretches: number; line?: string;
+      needs_owner: boolean; running: boolean; folded_at: string; last_activity_at: string }
+  | { kind: "marker"; item_id: string; topic: TopicRef; fold_id: string; count: number;
+      first_message_id: string; last_message_id: string; at: string }
+  | { kind: "tag_header"; item_id: string; topic: TopicRef; at: string }
+  | { kind: "group"; item_id: string; count: number; topics: TopicRef[]; fold_ids: string[];
+      first_at: string; last_at: string };
+```
+
+* `message`: exactly the object the flat route sends (`message_id`, `role`, `content`,
+  `created_at`, `meta`, marks), nested under `message`. `topic` is set when the message belongs to
+  one (use it for a `#tag` label).
+* `card`: a folded topic's latest stretch. `count` messages are hidden behind it. `stretches` is
+  how many earlier stretches the topic has (each one a `marker` at its own time). `needs_owner`
+  and `running` drive the card's state; a card that needs the owner is never inside a `group`.
+  `line` is one line of where the topic stands and is absent until R4.
+* `marker`: an earlier folded stretch, one line at its own time.
+* `tag_header`: above each stretch of a settled topic (R5), so its messages read under `#tag`.
+* `group`: neighbouring quiet cards collapsed into one "N topics" row (R5). `topics` is at most
+  three, newest first; `fold_ids` is all of them.
+
+Accessibility is the client's: a card is a button with its state in the label, and colour is never
+the only signal.
+
+## 4. A topic's own messages (R2)
+
+`GET /api/topics/{id}/messages?limit=40&before=|after=|around=` answers the same `MessagesView`
+shape with `view: "topics"` and only `message` items, oldest first, covering every stretch of
+the topic, including folded and settled ones. `{id}` is a topic id or any tag the topic has ever
+had. Errors: 404 `unknown_topic`, 409 `topics_off`.
+
+`GET /api/topics/locate?message_id=<id>` says what to open for a deep link (notification, reply
+quote, star, shelf item, "From" chip):
+
+```json
+{ "topic": { "id": "t1", "tag": "website", "name": "Website" }, "fold_id": "f1", "settled": false }
+```
+
+`topic` is absent when the message is loose; `fold_id` is absent when nothing hides it. Open the
+card (`fold_id`) or the topic view at that message, else the message in the main chat.
+
+`GET /api/topics/{id}` is the topic's page:
+
+```ts
+type Topic = TopicRef & {
+  state: "open" | "settled"; kept_open: boolean; initiative_id?: string;
+  created_at: string; last_activity_at: string; settled_at?: string;
+  message_count: number; folded: boolean; needs_owner: boolean; running: boolean;
+};
+type TopicDetail = {
+  topic: Topic; stretches: number;
+  tasks: { id: string; display_id: string; title: string; status: string }[];
+  sessions: { id: string; name: string; state: string }[];
+  pull_requests: string[];
+  related: { topic: TopicRef; kind: string; score: number }[];   // R5
+  summary?: string;                                              // R4
+};
+```
+
+`GET /api/topics?state=open|settled|all&q=<text>&limit=50` lists topics for pickers (merge, move,
+fold into). It is not a screen: topics are for finding and fixing, not a second chat list. It
+answers `{ "topics": Topic[] }`, most recently active first.
+
+## 5. Actions (R2)
+
+All are `POST`, owner only, and answer the same body:
+
+```ts
+type ActionResult = {
+  ok: true; rev: number;
+  undo_event?: number;    // pass to POST /api/topics/events/{id}/undo
+  topics: Topic[];        // the topics the action changed, as they are now
+  fold_id?: string;       // the fold the action made
+};
+```
+
+Any request may carry `client_op_id` (a client-made string, up to 64 characters). Sending the same
+one again returns the first answer and changes nothing, so a retry after a dropped connection is
+safe.
+
+| Route | Body | What it does |
+|-------|------|--------------|
+| `POST /api/topics/fold` | `{ message_ids: string[], into: Target }` | Folds the messages into a topic. Loose ones join `into`; ones already in another topic stay there and are folded with it. |
+| `POST /api/topics/{id}/rename` | `{ name }` | New name. The old tag stays as an alias. |
+| `POST /api/topics/{id}/merge` | `{ into: topicId }` | This topic's messages and folds go to `into`; its tag stays as an alias. |
+| `POST /api/topics/{id}/move` | `{ message_ids, to: Target }` | Moves messages out of this topic. `loose` takes them out of every topic. |
+| `POST /api/topics/{id}/keep-open` | `{ kept_open: boolean }` | Stops it settling (and auto-folding). |
+| `POST /api/topics/{id}/remove` | `{}` | Dissolves the topic. **No message is deleted**: they go back to loose in the main chat. |
+| `POST /api/topics/{id}/bring-back` | `{}` | A settled topic returns as a card at the latest place; its history does not move. |
+| `POST /api/topics/events/{event_id}/undo` | `{}` | Undoes a fold, rename, merge, move or removal. |
+
+```ts
+type Target = { topic: { id: string } } | { new: { name: string } } | "loose";
+```
+
+Messages must all be in the main chat, and not off the record (an off-the-record message is never
+grouped): otherwise 422 `bad_messages`.
+
+Errors: 404 `unknown_topic` or `unknown_message`; 409 `topics_off`; 409 `changed` for an undo when
+a later action touched the same topics (nothing was changed); 409 `already_undone`; 422 `bad_name`
+(empty, or over 80 characters); 422 `bad_messages`; 422 `same_topic`.
+
+A new topic made from `{ new: { name } }` gets a tag derived from the name (lowercase words joined
+with `-`, suffixed `-2`, `-3` when taken). Names the owner types are the only names; HQ-made names
+come with R4.
+
+## 6. Sync (R2)
+
+After any topic change the server broadcasts, like `sessions:sync`:
+
+```json
+{ "type": "topics:sync", "thread_id": "…", "rev": 42, "topic_ids": ["t1"] }
+```
+
+Refetch what you show. A client that reconnects refetches regardless. Every `MessagesView` and
+`ActionResult` carries `rev`, so a frame whose `rev` is not newer than the one a client already
+holds (its own action's echo, for one) needs no refetch.
+
+## 7. Sending from a topic, and edits (R2)
+
+The `chat` frame on the WebSocket gains two optional fields. Old servers ignore them.
+
+```json
+{ "type": "chat", "content": "…", "thread_id": "main-id", "topic": "website", "confirm_drop": false }
+```
+
+* `topic` is a topic id or tag: the message was sent from inside that topic. The server files the
+  message and HQ's reply in that topic. The chat is still the one main chat and the model's history
+  is the same; a topic changes where a message is filed, not what HQ sees.
+* **Edit and regenerate** (`replace_from`) delete every later message in the one chat, across
+  topics. The server guards this:
+  * With `topic` set, or from a message that belongs to a topic, the edit is refused: `chat_rejected`
+    with `reason: "edit_blocked_by_topics"`.
+  * In the main chat, when later messages belong to topics, the first try is refused with
+    `reason: "edit_drops_topic_messages"` and `affected: { messages: n, topics: TopicRef[] }`;
+    sending again with `confirm_drop: true` goes through.
+  * `GET /api/threads/{id}/edit-impact?from=<message_id>` answers `{ messages, topics }` for the
+    same question ahead of time, so the app can warn before the owner sends.
+  * Nothing changes when topics are off.
+
+A queued message (the phone's send queue) keeps its `topic`; if the topic was merged meanwhile,
+the server follows the alias.
+
+## 8. Search (R3, reserved)
+
+`GET /api/threads/search` hits gain `topic?: TopicRef`; the query accepts `#tag` and `topic=<id>`;
+the response gains a `topics: Topic[]` group beside `matters`. Unknown to older servers.
+
+## 9. Reserved fields (R4 and later)
+
+* `meta.from_topics: TopicRef[]` on an assistant reply that used another topic: draw a "From
+  <name>" chip, and offer "Continue there" (open that topic).
+* `line` on cards, `summary` on topic pages, `related` on topic pages.
+
+Do not rely on them before the release that lists them.

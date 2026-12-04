@@ -1,43 +1,27 @@
 package example.hq.spike.ui.chat
 
-import android.Manifest
 import android.app.Application
-import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
-import androidx.core.content.FileProvider
-import java.io.File
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import example.hq.spike.AlertPoster
-import example.hq.spike.NoticeWords
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.messageWindow
 import example.hq.spike.R
-import org.json.JSONException
 import org.json.JSONObject
 import example.hq.spike.data.HqServices
-import example.hq.spike.update.AppVisibility
 import example.hq.spike.ui.shell.ClientRestore
 import example.hq.spike.ui.shell.Undo
 import example.hq.spike.ui.shell.UndoKind
 import example.hq.spike.data.Connection
 import example.hq.spike.data.HqUnavailable
-import example.hq.spike.data.NoteNotFound
 import example.hq.spike.data.SendMarks
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.ui.chat.blocks.Attachment
-import example.hq.spike.ui.chat.blocks.Attachments
-import example.hq.spike.ui.chat.blocks.Block
-import example.hq.spike.ui.chat.blocks.ChartSpec
-import example.hq.spike.ui.chat.blocks.NoteRefs
-import example.hq.spike.ui.chat.blocks.StepCards
 import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -47,112 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import example.hq.spike.data.createNote
 import example.hq.spike.data.note
-import example.hq.spike.data.download
 import example.hq.spike.data.pinned
-import example.hq.spike.data.setPinned
-import example.hq.spike.data.watchedSessions
-import example.hq.spike.data.setSessionDrive
-import example.hq.spike.data.unwatchSession
-
-/** Everything the chat screen can ask for. A plain bag of functions, so the screen can also be drawn from a fixed state. */
-class ChatActions(
-    val onDraft: (String) -> Unit = {},
-    val onSend: () -> Unit = {},
-    val onRetrySend: (String) -> Unit = {},
-    /** Removes a message still waiting on the phone to be sent. */
-    val onRemoveQueued: (String) -> Unit = {},
-    val onFollowUp: (String) -> Unit = {},
-    /** A quick-reply button on a card: the card's id and the text to send as the reply to it. */
-    val onQuickReply: (String, String) -> Unit = { _, _ -> },
-    /** Something else on a card: the field opens on that card. */
-    val onQuickOther: (String) -> Unit = {},
-    /** A tap on what HQ says is pending sends its request; the cross and the tick tell HQ and hide it. */
-    val onNowPick: (NowSuggestion) -> Unit = {},
-    val onNowAnswer: (NowSuggestion, String) -> Unit = { _, _ -> },
-    val onStop: () -> Unit = {},
-    val onRetry: () -> Unit = {},
-    /** The way back to the main chat from an earlier one. */
-    val onBackToMain: () -> Unit = {},
-    val onOpenChats: () -> Unit = {},
-    val onCloseChats: () -> Unit = {},
-    val onNewChat: () -> Unit = {},
-    val onOpenChat: (String) -> Unit = {},
-    val onSearchChats: (String) -> Unit = {},
-    val onArchive: (String) -> Unit = {},
-    val onUndo: () -> Unit = {},
-    val onDismissNotice: () -> Unit = {},
-    val onNotice: (String) -> Unit = {},
-    val onOpenNote: (String) -> Unit = {},
-    val onCloseNote: () -> Unit = {},
-    val onAskAboutNote: (String) -> Unit = {},
-    val onOpenChart: (ChartSpec) -> Unit = {},
-    val onOpenTable: (Block.Table) -> Unit = {},
-    val onClosePage: () -> Unit = {},
-    val onOpenFile: (Attachment) -> Unit = {},
-    val onExportFile: (Attachment, String) -> Unit = { _, _ -> },
-    val onRemoveContext: (ContextRef) -> Unit = {},
-    val onOpenAdd: () -> Unit = {},
-    val onCloseAdd: () -> Unit = {},
-    val onPickKind: (ContextRef.Kind) -> Unit = {},
-    val onPickerQuery: (String) -> Unit = {},
-    val onClosePicker: () -> Unit = {},
-    val onChoose: (ContextRef) -> Unit = {},
-    val onFiles: (List<Uri>) -> Unit = {},
-    val onRetryFile: (String) -> Unit = {},
-    val onRemoveFile: (String) -> Unit = {},
-    val onLongPress: (String) -> Unit = {},
-    val onCloseSheet: () -> Unit = {},
-    val onSelectText: (String) -> Unit = {},
-    val onRegenerate: (String) -> Unit = {},
-    val onEditResend: (String) -> Unit = {},
-    val onCancelEdit: () -> Unit = {},
-    val onLoadOlder: () -> Unit = {},
-    /** The bottom of an old place was reached: the next stretch is added. */
-    val onLoadNewer: () -> Unit = {},
-    /** Back to the newest messages after a search result opened an old place. */
-    val onToLatest: () -> Unit = {},
-    val onSlash: (String) -> Unit = {},
-    val onNoteMenu: (Boolean) -> Unit = {},
-    val onTogglePin: () -> Unit = {},
-    val onExport: () -> Unit = {},
-    val onExportFormat: (ExportFormat) -> Unit = {},
-    val onExportClose: () -> Unit = {},
-    val onExportAgain: () -> Unit = {},
-    /** Answers the offer in the slot above the composer: the reply's id, and Yes, Not now or Later. */
-    val onOffer: (String, OfferAnswer) -> Unit = { _, _ -> },
-    val onScheduleOffer: (String, Long) -> Unit = { _, _ -> },
-    /** "Fewer like this" and "Never show this" on a pill, by HQ's capability id. */
-    val onFewer: (String) -> Unit = {},
-    val onNever: (String) -> Unit = {},
-    /** Pins or unpins a chat in the chats sheet; the pins live on this phone only. */
-    val onPinChat: (String) -> Unit = {},
-    val onOpenSessions: () -> Unit = {},
-    val onCloseSessions: () -> Unit = {},
-    /** Reads the watched agents once, without opening the sheet: the Helpers pane in Needs you asks for it when it shows. */
-    val onRefreshSessions: () -> Unit = {},
-    /** Turns Drive on or off for a watched session, by its id. */
-    val onSessionDrive: (String, Boolean) -> Unit = { _, _ -> },
-    val onStopWatching: (String) -> Unit = {},
-    val onLocalOfferAnswer: (LocalOfferKind, Boolean) -> Unit = { _, _ -> },
-    /** Swipe or Reply on a message: the next send answers it. */
-    val onReply: (String) -> Unit = {},
-    val onCancelReply: () -> Unit = {},
-    val onToggleOffRecord: () -> Unit = {},
-    /** Stars a message for the Shelf, or takes the star off, by its id. */
-    val onStar: (String) -> Unit = {},
-    /** "This message" sheet: keep the message as a note in the Vault, or start a task from it. */
-    val onSaveToVault: (String) -> Unit = {},
-    val onMakeTask: (String) -> Unit = {},
-    /** Opens or closes the "What HQ used" sheet of a reply, by its id. */
-    val onUsed: (String) -> Unit = {},
-    val onCloseUsed: () -> Unit = {},
-    /** The Shelf: the starred messages, in the Vault. */
-    val onOpenShelf: () -> Unit = {},
-    /** A web page HQ read, opened in the browser. */
-    val onOpenLink: (String) -> Unit = {},
-    /** A question typed on a note's page: the note's path and title, then the words. It goes to the thread in use. */
-    val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
-)
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val services = HqServices.get(app)
@@ -172,6 +51,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val sentFiles = mutableMapOf<String, List<PendingFile>>()
     private val composer = ComposerController(app, client, _state, viewModelScope)
     private val exporter = NoteExporter(app, client, viewModelScope)
+    private val sessions = SessionsController(app, client, _state, viewModelScope)
+    private val noteFiles = NoteFileController(app, client, _state, viewModelScope)
+    private val replyNotices = ReplyNotifier(app, client, _state, viewModelScope)
+    private val localOffers = LocalOffers(
+        app, _state,
+        githubConnected = { isGithubConnected() },
+        startResultTimer = { startResultTimer() },
+        onAccepted = { kind -> onLocalOfferAccepted(kind) },
+    )
     private var loadingOlder = false
     private var loadingNewer = false
     private var focusCount = 0
@@ -197,22 +85,22 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onOpenChat = ::openThread, onSearchChats = { q -> _state.update { it.copy(chatSearch = q) } },
         onArchive = ::archive, onUndo = ::noticeAction, onDismissNotice = { commitArchive(); _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
-        onOpenNote = ::openNote, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = ::askAbout,
-        onOpenChart = { spec -> _state.update { it.copy(page = Page.Chart(spec)) } }, onOpenTable = ::openTable,
-        onClosePage = { _state.update { it.copy(page = null) } }, onOpenFile = ::openFile, onExportFile = ::exportFile,
+        onOpenNote = noteFiles::open, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = noteFiles::askAbout,
+        onOpenChart = { spec -> _state.update { it.copy(page = Page.Chart(spec)) } }, onOpenTable = noteFiles::openTable,
+        onClosePage = { _state.update { it.copy(page = null) } }, onOpenFile = noteFiles::openFile, onExportFile = noteFiles::exportFile,
         onRemoveContext = composer::removeContext,
         onOpenAdd = composer::openAdd, onCloseAdd = composer::closeAdd, onPickKind = composer::openPicker, onPickerQuery = composer::queryPicker,
         onClosePicker = composer::closePicker, onChoose = composer::choose, onFiles = composer::addFiles, onRetryFile = composer::retry,
         onRemoveFile = composer::removeFile, onLongPress = { id -> _state.update { it.copy(pressed = id) } },
         onCloseSheet = { _state.update { it.copy(pressed = null) } }, onSelectText = { text -> _state.update { it.copy(pressed = null, page = Page.SelectText(text)) } },
         onRegenerate = ::regenerate, onEditResend = ::editResend, onCancelEdit = { _state.update { s -> s.copy(editing = null, draft = "", files = s.files.filter { it.uri.isNotEmpty() }) } },
-        onNoteMenu = { open -> _state.update { it.copy(noteMenu = open) } }, onTogglePin = ::togglePin,
+        onNoteMenu = { open -> _state.update { it.copy(noteMenu = open) } }, onTogglePin = noteFiles::togglePin,
         onExport = { _state.value.note?.let { n -> _state.update { it.copy(noteMenu = false) }; exporter.choose(n.path, n.title, n.body) } }, onExportFormat = exporter::start, onExportClose = exporter::close, onExportAgain = exporter::again,
         onLoadOlder = ::loadOlder, onLoadNewer = ::loadNewer, onToLatest = { viewModelScope.launch { toLatest() } }, onOffer = ::answerOffer, onScheduleOffer = ::scheduleOffer, onFewer = { id -> tellHq(id, "fewer", R.string.chat_pill_fewer_done) }, onNever = { id -> tellHq(id, "never", R.string.chat_pill_never_done) },
         onPinChat = ::pinChat,
-        onOpenSessions = ::openSessions, onCloseSessions = ::closeSessions, onRefreshSessions = ::refreshSessionsOnce, onSessionDrive = ::setSessionDrive, onStopWatching = ::stopWatching,
+        onOpenSessions = sessions::open, onCloseSessions = sessions::close, onRefreshSessions = sessions::refreshOnce, onSessionDrive = sessions::setDrive, onStopWatching = sessions::stopWatching,
         onSlash = { name -> setDraft(if (name == "/topic") "/topic " else name) },
-        onLocalOfferAnswer = ::answerLocalOffer,
+        onLocalOfferAnswer = localOffers::answer,
         onReply = ::replyTo, onCancelReply = { _state.update { it.copy(replyingTo = null) } },
         onToggleOffRecord = { _state.update { it.copy(offRecord = !it.offRecord) } }, onStar = ::star,
         onSaveToVault = ::saveToVault, onMakeTask = ::makeTask, onUsed = { id -> _state.update { it.copy(pressed = null, used = id) } },
@@ -253,7 +141,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun handle(event: ChatEvent) {
         // Opened part way back from a search result: live frames would land in the middle of old messages, so they wait for the latest.
         if (!heldWhileAway(event)) _state.update { ChatReducer.apply(it, event, pending) }
-        if (CalendarAsk.isCalendarEvent(event)) maybeOfferCalendar()
+        if (CalendarAsk.isCalendarEvent(event)) localOffers.maybeCalendar()
         when (event) {
             // A message that waited on the phone stays in the outbox, which keeps HQ's reason or sends it after the reply.
             is ChatEvent.Rejected -> if (event.clientId in pending && outbox.all().none { it.clientId == event.clientId }) rejectSend(event.clientId!!, event.reason)
@@ -271,16 +159,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     event.threadId?.let { loadMessages(it) }
                     refreshChats()
                     refreshNow()
-                    maybeOfferMessaging(threadMatches = true, stopped = event.stopped)
+                    localOffers.maybeMessaging(threadMatches = true, stopped = event.stopped)
                 }
             }
             // HQ decided this reply is worth an alert: it heard that no device shows the chat, folded a burst, and ignored helper turns.
-            is ChatEvent.ReplyNotice -> showReplyNotice(event)
+            is ChatEvent.ReplyNotice -> replyNotices.show(event)
             // A turn_end may be among the frames that were lost, so the running state is checked as after a reconnect.
             is ChatEvent.Lagged -> viewModelScope.launch { reconcile() }
             // HQ already had a message that waited here: its saved copy is read in its place.
             is ChatEvent.Duplicate -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { loadMessages(id) } }
-            is ChatEvent.SessionsChanged -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { refreshSessions(id) } }
+            is ChatEvent.SessionsChanged -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { sessions.refresh(id) } }
             else -> {}
         }
     }
@@ -376,7 +264,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (fromComposer) drafts.edit().remove(draftKey(s.threadId)).apply()
         if (!services.connection.sendChat(withContext(text, sendContexts), s.threadId, clientId, replaceFrom, sendFiles, marks = marks)) markNotSent(clientId)
-        else if (fromComposer) maybeOfferRepo(text)
+        else if (fromComposer) localOffers.maybeRepo(text)
     }
 
     private fun queue(clientId: String, text: String, files: List<Attachment>, contexts: List<ContextRef>, fromComposer: Boolean) {
@@ -562,7 +450,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             notice?.openNote != null -> {
                 _state.update { it.copy(notice = null) }
-                openNote(notice.openNote)
+                noteFiles.open(notice.openNote)
             }
             else -> undoArchive()
         }
@@ -636,7 +524,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             val row = _state.value.chats.firstOrNull { it.id == threadId }
             val shown = OfferFlow.strip(w.messages.map(::toUi), _state.value.answeredOffers)
-            sessionsPoll?.cancel()
+            sessions.cancelPoll()
             _state.update {
                 it.copy(
                     threadId = threadId, earlier = mainThreadId != null && threadId != mainThreadId, title = row?.title ?: it.title,
@@ -646,7 +534,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             mergeQueued()
-            launch { refreshSessions(threadId) }
+            launch { sessions.refresh(threadId) }
         }
     }
 
@@ -713,7 +601,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (_state.value.threadId != main) openThread(main)
             return
         }
-        sessionsPoll?.cancel()
+        sessions.cancelPoll()
         _state.update {
             ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, chatsOpen = keepSheet && it.chatsOpen, suggestions = it.suggestions, now = it.now, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
         }
@@ -726,7 +614,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false, chatsOpen = false,
                 draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi())
         }
-        sessionsPoll?.cancel()
+        sessions.cancelPoll()
         mergeQueued()
         viewModelScope.launch { loadMessages(id) }
     }
@@ -751,6 +639,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun focusComposer() = _state.update { it.copy(focusDraft = it.focusDraft + 1) }
 
+    fun checkAssistantOffer() = localOffers.checkAssistant()
+
     fun openLinked(id: String) {
         if (_state.value.chats.any { it.id == id }) { openThread(id); return }
         viewModelScope.launch {
@@ -760,7 +650,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun loadMessages(id: String) {
-        viewModelScope.launch { refreshSessions(id) }
+        viewModelScope.launch { sessions.refresh(id) }
         val page = try { client.messages(id) } catch (e: HqUnavailable) {
             // HQ says the chat is gone: its pin goes too. Any other failure keeps everything as it was.
             if (e.status == HTTP_NOT_FOUND) forgetPin(id)
@@ -877,100 +767,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
 
-    /** Fetches the note first and opens the sheet when it is in hand, so a chip can say "Opening…" and a missing note never flashes an empty sheet. */
-    private fun openNote(path: String) {
-        val s = _state.value
-        if (path in s.missingNotes) { _state.update { it.copy(notice = Notice(NOTE_GONE)) }; return }
-        if (s.openingNote != null) return
-        _state.update { it.copy(openingNote = path) }
-        viewModelScope.launch {
-            try {
-                val body = client.note(path)
-                val pinned = try { body.path in client.pinned() } catch (e: HqUnavailable) { false }
-                _state.update { st ->
-                    val writer = st.messages.lastOrNull { m -> StepCards.of(m.tools).written.any { it.path == body.path } }
-                    val age = writer?.let { if (it.createdAt.isBlank()) "just now" else ChatTime.since(it.createdAt) }
-                    val sheet = NoteSheet(body.path, NoteRefs.title(body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, age, pinned)
-                    st.copy(openingNote = null, note = sheet)
-                }
-            } catch (e: NoteNotFound) {
-                _state.update { it.copy(openingNote = null, missingNotes = it.missingNotes + path, notice = Notice(NOTE_GONE)) }
-            } catch (e: HqUnavailable) {
-                _state.update { it.copy(openingNote = null, notice = Notice("Couldn\'t open the note. HQ didn\'t answer in time. Try again.")) }
-            }
-        }
-    }
-
-    private fun togglePin() {
-        val sheet = _state.value.note ?: return
-        val pin = !sheet.pinned
-        _state.update { it.copy(noteMenu = false) }
-        viewModelScope.launch {
-            try {
-                client.setPinned(sheet.path, pin)
-                _state.update { s -> s.copy(note = s.note?.takeIf { it.path == sheet.path }?.copy(pinned = pin) ?: s.note, notice = Notice(if (pin) "Pinned to the top of the Vault" else "Unpinned")) }
-            } catch (e: HqUnavailable) {
-                _state.update { it.copy(notice = Notice("Couldn\'t change the pin. HQ didn\'t answer in time. Try again.")) }
-            }
-        }
-    }
-
-    /** The note joins the next message as a chip; HQ reads only what is attached. */
-    private fun askAbout(path: String) {
-        val item = ContextRef(ContextRef.Kind.Note, path, NoteRefs.title(path))
-        _state.update { it.copy(contexts = if (item in it.contexts) it.contexts else it.contexts + item, note = null) }
-    }
-
-    /** Fetches the file to the app's cache and hands it to whichever app opens that kind of file. */
-    private fun openFile(file: Attachment) {
-        viewModelScope.launch {
-            try {
-                val dest = File(getApplication<Application>().cacheDir, "chat-files/${file.name.replace('/', '_')}")
-                client.download(file.path, dest)
-                val app = getApplication<Application>()
-                val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
-                val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, file.mime.ifBlank { "*/*" })
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                app.startActivity(view)
-            } catch (e: HqUnavailable) {
-                _state.update { it.copy(notice = Notice("Couldn\'t fetch the file. HQ didn\'t answer in time. Try again.")) }
-            } catch (e: ActivityNotFoundException) {
-                _state.update { it.copy(notice = Notice("No app on this phone can open that file.")) }
-            }
-        }
-    }
-
-    /** Makes the file in this format on HQ, fetches it, and hands it to the share sheet (which also saves to Files or Drive). */
-    private fun exportFile(file: Attachment, format: String) {
-        val note = file.note ?: return
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            try {
-                _state.update { it.copy(notice = Notice(app.getString(R.string.chat_file_exporting))) }
-                val made = client.postJson("/api/suite/export", JSONObject().put("path", note).put("format", format))
-                val entry = made.getJSONArray("files").getJSONObject(0)
-                val name = entry.getString("name")
-                val dest = File(app.cacheDir, "chat-files/${name.replace('/', '_')}")
-                client.download(entry.getString("path"), dest)
-                val uri = FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
-                val send = Intent(Intent.ACTION_SEND).setType(entry.optString("mime", "").ifBlank { "*/*" })
-                    .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                app.startActivity(Intent.createChooser(send, name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                _state.update { it.copy(notice = Notice(made.optString("fidelity", ""))) }
-            } catch (e: HqUnavailable) {
-                _state.update { it.copy(notice = Notice(app.getString(R.string.chat_file_export_failed))) }
-            } catch (e: JSONException) {
-                _state.update { it.copy(notice = Notice(app.getString(R.string.chat_file_export_failed))) }
-            }
-        }
-    }
-
-    private fun openTable(table: Block.Table) {
-        val title = _state.value.title
-        val caption = "$title · ${table.rows.size} rows · ${table.headers.size} columns"
-        _state.update { it.copy(page = Page.Table(table, caption)) }
-    }
-
     /**
      * A question typed on a note's page: sent to the thread in use with that note attached, leaving the composer's own draft alone.
      * The message names the note on its first line, so the note's page finds it and its answer in the thread later on.
@@ -983,72 +779,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun startChatWith(items: List<ContextRef>) {
         newChat()
         _state.update { it.copy(contexts = items.take(MAX_ATTACHED)) }
-    }
-
-    private var sessionsPoll: Job? = null
-
-    private suspend fun refreshSessions(threadId: String) {
-        val fresh = try { client.watchedSessions(threadId) } catch (e: HqUnavailable) {
-            // Keep what is shown; only a person looking at the sheet needs to hear it failed.
-            if (_state.value.sessions.open && threadId == _state.value.threadId) notifySessions(R.string.sessions_load_failed)
-            return
-        }
-        _state.update { if (it.threadId != threadId) it else it.copy(sessions = SessionsReducer.loaded(it.sessions, fresh)) }
-    }
-
-    private fun refreshSessionsOnce() {
-        val id = _state.value.threadId ?: return
-        viewModelScope.launch { refreshSessions(id) }
-    }
-
-    private fun notifySessions(text: Int) = _state.update { it.copy(notice = Notice(getApplication<Application>().getString(text))) }
-
-    /** While the sheet is open the list is read again every few seconds, so a status change shows without a sync event. */
-    private fun openSessions() {
-        val id = _state.value.threadId ?: return
-        _state.update { it.copy(sessions = it.sessions.copy(open = true)) }
-        sessionsPoll?.cancel()
-        sessionsPoll = viewModelScope.launch {
-            while (true) {
-                refreshSessions(id)
-                delay(SESSIONS_POLL_MS)
-            }
-        }
-    }
-
-    private fun closeSessions() {
-        sessionsPoll?.cancel()
-        _state.update { it.copy(sessions = it.sessions.copy(open = false)) }
-    }
-
-    private fun setSessionDrive(id: String, drive: Boolean) {
-        val before = _state.value.sessions
-        val was = before.sessions.firstOrNull { it.id == id }?.drive ?: return
-        if (id in before.busy) return
-        _state.update { it.copy(sessions = SessionsReducer.driveRequested(it.sessions, id, drive)) }
-        viewModelScope.launch {
-            try {
-                val saved = client.setSessionDrive(id, drive)
-                _state.update { it.copy(sessions = SessionsReducer.driveSaved(it.sessions, saved)) }
-            } catch (e: HqUnavailable) {
-                _state.update { it.copy(sessions = SessionsReducer.driveFailed(it.sessions, id, was)) }
-                notifySessions(if (e.status == HTTP_CONFLICT) R.string.sessions_drive_refused else R.string.sessions_drive_failed)
-            }
-        }
-    }
-
-    private fun stopWatching(id: String) {
-        if (id in _state.value.sessions.busy) return
-        _state.update { it.copy(sessions = SessionsReducer.stopRequested(it.sessions, id)) }
-        viewModelScope.launch {
-            try {
-                client.unwatchSession(id)
-                _state.update { it.copy(sessions = SessionsReducer.stopped(it.sessions, id)) }
-            } catch (e: HqUnavailable) {
-                _state.update { it.copy(sessions = SessionsReducer.stopFailed(it.sessions, id)) }
-                notifySessions(R.string.sessions_unwatch_failed)
-            }
-        }
     }
 
     private fun backToMain() {
@@ -1128,112 +858,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun showReplyNotice(event: ChatEvent.ReplyNotice) {
-        // HQ already checked; this only covers the moment between its decision and the owner opening the chat.
-        if (!shouldShowReplyNotice(AppVisibility.visible, AppVisibility.inChat)) return
-        val app = getApplication<Application>()
-        if (!hasNotificationPermission(app)) return
-        val link = event.threadId ?: _state.value.threadId
-        val words = NoticeWords.replied(app, event.count, event.needs)
-        val channel = if (event.needs) AlertPoster.NEEDS else AlertPoster.UPDATES
-        // A burst or a question says only that: the preview of one reply would be a guess about which one mattered.
-        if (event.needs || event.count > 1 || link == null || !AlertPoster.detailsNow(app)) {
-            postReplyNotice(app, link, channel, words.title, words.body)
-            return
-        }
-        viewModelScope.launch {
-            postReplyNotice(app, link, channel, words.title, replyPreview(link) ?: words.body)
-        }
-    }
-
-    private suspend fun replyPreview(threadId: String): String? {
-        val local = if (threadId == _state.value.threadId) _state.value.messages.lastOrNull { it.speaker == Speaker.Reply }?.text else null
-        val raw = local ?: try {
-            client.messages(threadId, limit = REPLY_PREVIEW_MESSAGES).lastOrNull { it.role != "user" }?.content
-        } catch (e: HqUnavailable) {
-            null
-        }
-        return raw?.trim()?.take(REPLY_PREVIEW_CHARS)?.ifBlank { null }
-    }
-
-    private fun postReplyNotice(c: Context, threadId: String?, channel: String, title: String, body: String) {
-        val tap = AlertPoster.open(c, if (threadId == null) "hq://chat" else "hq://chat/$threadId", counted = true)
-        val notice = AlertPoster.simpleNotice(c, channel, title, body, tap)
-        // One id for every reply notice: the newest takes the place of the last, so the shade never fills up.
-        c.getSystemService(NotificationManager::class.java)?.notify(AlertPoster.notificationId(REPLY_NOTICE_PREFIX), notice)
-    }
-
-    private fun hasNotificationPermission(c: Context): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-    fun checkAssistantOffer() {
-        val app = getApplication<Application>()
-        val show = LaterAskDecider.shouldOfferAssistantOnResume(
-            hasLocalOffer = _state.value.localOffer != null,
-            voiceTurnDone = LaterAsksPrefs.voiceTurnDone(app),
-            available = example.hq.spike.voice.AssistantRole.available(app),
-            held = example.hq.spike.voice.AssistantRole.held(app),
-            askedBefore = LaterAsksPrefs.wasAsked(app, LocalOfferKind.Assistant),
-        )
-        if (show) _state.update { it.copy(localOffer = LaterAsksPrefs.buildOffer(app, LocalOfferKind.Assistant)) }
-    }
-
-    private fun maybeOfferCalendar() {
-        val app = getApplication<Application>()
-        val show = CalendarAsk.shouldShow(
-            isCalendarRequest = true,
-            hasPermission = example.hq.spike.calendar.AndroidCalendarStore.hasPermission(app),
-            askedBefore = LaterAsksPrefs.wasAsked(app, LocalOfferKind.Calendar),
-        )
-        if (show) _state.update { it.copy(localOffer = LaterAsksPrefs.buildOffer(app, LocalOfferKind.Calendar)) }
-    }
-
-    private fun maybeOfferMessaging(threadMatches: Boolean, stopped: Boolean) {
-        val app = getApplication<Application>()
-        val storedKeys = example.hq.spike.KeyVault.names(app)
-        val hasRelay = TELEGRAM in storedKeys || DISCORD in storedKeys
-        val show = LaterAskDecider.shouldOfferMessagingOnTurnEnd(
-            state = _state.value,
-            hasRelayToken = hasRelay,
-            askedBefore = LaterAsksPrefs.wasAsked(app, LocalOfferKind.Messaging),
-            threadMatches = threadMatches,
-            stopped = stopped,
-        )
-        if (show) _state.update { it.copy(localOffer = LaterAsksPrefs.buildOffer(app, LocalOfferKind.Messaging)) }
-    }
-
-    private fun maybeOfferRepo(text: String) {
-        val app = getApplication<Application>()
-        val show = LaterAskDecider.shouldOfferRepoOnSubmit(
-            fromComposer = true,
-            sendSucceeded = true,
-            text = text,
-            githubConnected = isGithubConnected(),
-            askedBefore = LaterAsksPrefs.wasAsked(app, LocalOfferKind.Repo),
-            hasLocalOffer = _state.value.localOffer != null,
-        )
-        if (show) _state.update { it.copy(localOffer = LaterAsksPrefs.buildOffer(app, LocalOfferKind.Repo)) }
-    }
-
-    private fun answerLocalOffer(kind: LocalOfferKind, accepted: Boolean) {
-        LaterAsksPrefs.markAsked(getApplication(), kind)
-        val showNotNow = !accepted && kind != LocalOfferKind.Calendar
-        _state.update {
-            it.copy(
-                localOffer = null,
-                offerResult = if (showNotNow) OfferResult.NotNow else it.offerResult,
-            )
-        }
-        if (showNotNow) startResultTimer()
-        if (accepted) onLocalOfferAccepted(kind)
-    }
-
     private fun draftKey(threadId: String?) = threadId ?: NEW_CHAT_KEY
 
     private companion object {
-        const val TELEGRAM = "HQ_RELAY__TELEGRAM_TOKEN"
-        const val DISCORD = "HQ_RELAY__DISCORD_TOKEN"
         const val DRAFT_PREFS = "chat_drafts"
         const val PIN_PREFS = "chat_pins"
         const val PIN_KEY = "ids"
@@ -1243,22 +870,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         const val HTTP_LOCKED = 423
         /** Neighbours shown on each side of a search result. */
         const val WINDOW_SPAN = 20
-        const val HTTP_CONFLICT = 409
-        const val SESSIONS_POLL_MS = 5_000L
         const val NEW_CHAT_KEY = "new"
         const val MAX_ATTACHED = 10
-        const val REPLY_PREVIEW_CHARS = 160
-        const val REPLY_PREVIEW_MESSAGES = 10
-        const val REPLY_NOTICE_PREFIX = "reply:"
-        const val NOTE_GONE = "That note is not in your Vault any more"
         const val OFFER_SCHEDULED = "I will bring this back then."
         const val OFFER_NOT_SCHEDULED = "Could not schedule that. Try again."
         const val CHAT_GONE = "That chat is not in your list"
     }
 }
-
-/** HQ's reply notice is shown unless the owner opened the chat since HQ decided to send it. */
-internal fun shouldShowReplyNotice(appVisible: Boolean, inChatPlace: Boolean): Boolean = !(appVisible && inChatPlace)
 
 /** [text] added after what is already typed, or alone when the field is empty; typing is never replaced. */
 internal fun draftWith(now: String, text: String): String = if (now.isBlank()) text else now.trimEnd() + "\n\n" + text

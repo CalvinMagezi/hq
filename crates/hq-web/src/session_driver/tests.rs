@@ -215,6 +215,14 @@ async fn a_watched_session_wake_posts_one_update_into_its_chat() {
         .unwrap()
         .unwrap();
     assert!(row.pm_wake.is_none());
+    // The post says which piece of work it is about, for the app to group it (`hq_db::work_stamp`).
+    let stored = state
+        .db
+        .with_conn(|c| hq_db::chat::get_messages_page(c, &thread, 10, None))
+        .unwrap();
+    let work = &stored[0].meta.as_ref().unwrap()["work"];
+    assert_eq!(work["session_id"], "hs-w");
+    assert_eq!(work["kind"], "driver_update");
 }
 
 #[tokio::test]

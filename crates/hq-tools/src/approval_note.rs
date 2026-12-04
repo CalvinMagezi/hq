@@ -14,6 +14,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
             crate::config_edit::describe_mcp(tool, args)
         }
         "model_switch" => crate::model_control::describe_switch(args),
+        crate::pr_merge::TOOL => crate::pr_merge::describe(args),
         crate::helper_setup::TOOL => crate::helper_setup::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
@@ -36,6 +37,9 @@ pub fn stored_text(
         "harness_session_handoff" => {
             db.with_conn(|c| crate::harness_session::handoff::stored_prompt(c, args))
         }
+        // The pull requests as HQ read them. An error here is a `pr_merge::Refusal`: the call
+        // names something HQ has not checked, so the owner is not asked.
+        crate::pr_merge::TOOL => crate::pr_merge::card_text(args),
         _ => Ok(None),
     }
 }
@@ -54,6 +58,17 @@ pub fn bound_digest(args_digest: &str, stored: Option<&str>) -> String {
             hex::encode(hash.finalize())
         }
     }
+}
+
+/// [`stored_note`] for the tool whose call it belongs to.
+pub fn stored_note_for(tool: &str, stored: &str) -> String {
+    if tool == crate::pr_merge::TOOL {
+        return format!(
+            "The pull requests, as HQ read them from GitHub:\n\n{stored}\n\nIf one changes before \
+             HQ merges it, that one is skipped and not merged."
+        );
+    }
+    stored_note(stored)
 }
 
 /// How the owner reads the stored text in an approval request.

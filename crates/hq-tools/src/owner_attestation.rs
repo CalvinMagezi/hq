@@ -36,4 +36,5 @@ pub const ATTESTED_TOOLS: &[&str] = &[
     "config_edit",
     "remote_mcp_add",
     "remote_mcp_remove",
+    "pr_merge",
 ];
