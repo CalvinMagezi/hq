@@ -987,10 +987,10 @@ async fn prompt_breakdown() {
 /// Every tool schema rides in every request, so the fixed prompt is mostly tools. On a phone
 /// only the daily tools send schemas; this keeps that set (and the catalog that names the rest)
 /// from growing back unnoticed. Measured at 41.6 KB (25.3 KB schemas) against 121.6 KB for the
-/// full catalog, on 2026-11-02. The budget was raised from 45 KB to 46.5 KB on 2026-11-16 after main reached 45.1 KB through the deferred-tool catalog and prompt notes, with the schemas unchanged at 27 KB. Raised to 47 KB on 2026-11-20 for the three office tools, which a phone lists by name in the deferred catalog (46.54 KB) and loads with `tool_search`. Raised to 47.5 KB on 2026-11-30 for the planning block (about 260 bytes), which reached 47.2 KB in CI. Raised to 47.6 KB on 2026-12-04 for the two finished-helper tools (`harness_session_keep`, `report_done`), which sit in the deferred catalog by name and first sentence (47.55 KB). Raised to 47.8 KB on 2026-12-04 for the three settings tools (`config_edit`, `remote_mcp_add`, `remote_mcp_remove`), which a phone lists the same way (47.78 KB).
+/// full catalog, on 2026-11-02. The budget was raised from 45 KB to 46.5 KB on 2026-11-16 after main reached 45.1 KB through the deferred-tool catalog and prompt notes, with the schemas unchanged at 27 KB. Raised to 47 KB on 2026-11-20 for the three office tools, which a phone lists by name in the deferred catalog (46.54 KB) and loads with `tool_search`. Raised to 47.5 KB on 2026-11-30 for the planning block (about 260 bytes), which reached 47.2 KB in CI. Raised to 47.6 KB on 2026-12-04 for the two finished-helper tools (`harness_session_keep`, `report_done`), which sit in the deferred catalog by name and first sentence (47.55 KB). Raised to 47.8 KB on 2026-12-04 for the three settings tools (`config_edit`, `remote_mcp_add`, `remote_mcp_remove`), which a phone lists the same way (47.78 KB). Raised to 47.95 KB on 2026-12-04 for `harness_session_pr_checks`, listed the same way (47.90 KB).
 #[tokio::test]
 async fn a_mobile_turn_sends_a_small_fixed_prompt() {
-    const MOBILE_REQUEST_BUDGET_BYTES: usize = 47_800;
+    const MOBILE_REQUEST_BUDGET_BYTES: usize = 47_950;
     let session = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.profile = hq_core::config::Profile::Mobile;
     })
