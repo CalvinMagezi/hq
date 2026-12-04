@@ -206,7 +206,8 @@ impl HqTool for SkillManageTool {
     }
 
     fn description(&self) -> &str {
-        "Create, edit, or delete skills under the skills directory. \
+        "Create, edit, delete or revert skills under the skills directory. `revert` puts back the \
+         newest archived version (what the owner asks for to undo a skill change HQ made). \
          When governance.skills_write_approval is true, writes stage to `_proposed/` for review."
     }
 
@@ -216,7 +217,7 @@ impl HqTool for SkillManageTool {
             "properties": {
                 "action": {
                     "type": "string",
-                    "enum": ["create", "write_file", "remove_file", "delete"],
+                    "enum": ["create", "write_file", "remove_file", "delete", "revert"],
                     "description": "Operation to perform"
                 },
                 "name": {
@@ -266,6 +267,10 @@ impl HqTool for SkillManageTool {
             "write_file" => self.write_file(name, file, content).await,
             "remove_file" => self.remove_file(name, file).await,
             "delete" => self.delete(name).await,
+            "revert" => {
+                let live = crate::skill_audit::revert_skill(&self.skills_dir, name)?;
+                Ok(json!({ "status": "reverted", "path": live.to_string_lossy() }))
+            }
             _ => bail!("invalid action: {}", action),
         }
     }
@@ -278,6 +283,30 @@ mod tests {
 
     fn tool(tmp: &std::path::Path, approval: bool) -> SkillManageTool {
         SkillManageTool::new(tmp.to_path_buf(), approval)
+    }
+
+    #[tokio::test]
+    async fn revert_puts_back_the_previous_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let t = tool(tmp.path(), false);
+        t.execute(json!({"action": "create", "name": "s", "content": "# One"}))
+            .await
+            .unwrap();
+        t.execute(json!({"action": "write_file", "name": "s", "content": "---\ndescription: \"d\"\n---\n# Two"}))
+            .await
+            .unwrap();
+        let res = t
+            .execute(json!({"action": "revert", "name": "s"}))
+            .await
+            .unwrap();
+        assert_eq!(res["status"], "reverted");
+        let body = std::fs::read_to_string(tmp.path().join("s/SKILL.md")).unwrap();
+        assert!(body.contains("# One"), "{body}");
+        assert!(
+            t.execute(json!({"action": "revert", "name": "never-existed"}))
+                .await
+                .is_err()
+        );
     }
 
     #[tokio::test]

@@ -109,8 +109,11 @@ proposes up to three edits to skills HQ minted or the owner adopted
 `hq_tools::skill_edit`, are scanned for instruction overrides and opaque
 payloads, and are audited in `skills/_audit.jsonl`. `hq skills revert <name>`
 restores the newest archive and `hq skills history <name>` prints the trail.
-`governance.skills_write_approval` (default off) stages every change in
-`skills/_proposed/` for `hq skills approve|reject <name>`.
+A change goes live on its own when `hq_tools::skills::widening` and `security_flags` find nothing
+and its fixtures pass (the session's taint no longer holds it); one that widens a skill waits in
+`skills/_proposed/` as a Needs you request (`hq_agent::skill_review::hold`, source `skill_hold`),
+and `hq skills triage` re-screens what an older version held. `governance.skills_write_approval`
+(default off) stages every change for `hq skills approve|reject <name>` or that request.
 
 Skill evidence and tests: `skill_invocations` records the skill hash, task, purpose and
 outcome of every load (ids and fixed values only, never prompt or document text),

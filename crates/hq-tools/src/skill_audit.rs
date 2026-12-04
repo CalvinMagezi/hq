@@ -104,13 +104,20 @@ pub fn audit_live(
     append_audit(skills_dir, &entry)
 }
 
-/// Every audit line for `name`, oldest first. Malformed lines are skipped.
-pub fn audit_history(skills_dir: &Path, name: &str) -> Vec<AuditEntry> {
+/// Every audit line, oldest first. Malformed lines are skipped.
+pub fn audit_all(skills_dir: &Path) -> Vec<AuditEntry> {
     let Ok(raw) = std::fs::read_to_string(skills_dir.join(AUDIT_FILE)) else {
         return Vec::new();
     };
     raw.lines()
         .filter_map(|l| serde_json::from_str::<AuditEntry>(l).ok())
+        .collect()
+}
+
+/// Every audit line for `name`, oldest first. Malformed lines are skipped.
+pub fn audit_history(skills_dir: &Path, name: &str) -> Vec<AuditEntry> {
+    audit_all(skills_dir)
+        .into_iter()
         .filter(|e| e.name == name)
         .collect()
 }

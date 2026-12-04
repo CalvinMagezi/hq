@@ -539,6 +539,19 @@ pub fn retire(db: &Database, id: &str) -> Result<bool> {
     })
 }
 
+/// Which producer wrote the item `id`, and its dedup key (empty when it has none). `None` when
+/// there is no such item. For an answer that has to act on what the item was about.
+pub fn source_and_key(db: &Database, id: &str) -> Result<Option<(String, String)>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT source_task, COALESCE(dedup_key, '') FROM value_items WHERE id = ?1",
+            params![id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+    })
+}
+
 /// Whether any item, in any state, ever carried `dedup_key`. For a producer that must say a
 /// thing at most once however the owner answered it.
 pub fn any_with_dedup(db: &Database, dedup_key: &str) -> Result<bool> {
