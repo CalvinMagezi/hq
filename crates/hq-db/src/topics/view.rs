@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use rusqlite::{Connection, params};
 
+use super::actions;
 use super::store::{self, TopicRow};
 use super::wire::{CONTRACT_VERSION, Item, MessagesView, TopicRef, ViewKind};
 use crate::chat::{STORED_COLUMNS, StoredMessage, stored_row};
@@ -74,6 +75,8 @@ struct FoldInfo {
     folded_at: String,
     count: i64,
     first_message_id: String,
+    /// When the stretch's first message was written.
+    first_at: String,
     last_message_id: String,
     last: Pos,
 }
@@ -115,6 +118,7 @@ fn folds(conn: &Connection, thread_id: &str) -> Result<BTreeMap<String, FoldInfo
             folded_at,
             count,
             first_message_id: String::new(),
+            first_at: String::new(),
             last_message_id: String::new(),
             last: Pos {
                 created_at: String::new(),
@@ -123,6 +127,7 @@ fn folds(conn: &Connection, thread_id: &str) -> Result<BTreeMap<String, FoldInfo
         });
         if rn_first == 1 {
             e.first_message_id = message.clone();
+            e.first_at = created_at.clone();
         }
         if rn_last == 1 {
             e.last_message_id = message;
@@ -302,6 +307,7 @@ impl Scan<'_> {
                     count: fold.count,
                     first_message_id: fold.first_message_id,
                     last_message_id: fold.last_message_id,
+                    first_at: fold.first_at,
                     at: fold.last.created_at,
                 }));
             }
@@ -326,6 +332,8 @@ impl Scan<'_> {
                 count: fold.count,
                 first_message_id: fold.first_message_id,
                 last_message_id: fold.last_message_id,
+                first_at: fold.first_at,
+                undo_event: actions::fold_undo_event(self.conn, &fold.topic_id)?,
                 stretches,
                 line: None,
                 needs_owner,

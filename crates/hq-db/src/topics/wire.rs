@@ -133,6 +133,13 @@ pub enum Item {
         count: i64,
         first_message_id: String,
         last_message_id: String,
+        /// When the stretch's first message was written.
+        first_at: String,
+        /// The event that made this fold, while Undo would still work: pass it to
+        /// `POST /api/topics/events/{id}/undo` to unfold. Absent once a later action touched the
+        /// topic, so a client offers Undo only when it is there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_event: Option<i64>,
         /// Earlier stretches of the topic, shown as markers.
         stretches: i64,
         /// One line of where it stands. Empty until summaries exist (R4).
@@ -151,6 +158,8 @@ pub enum Item {
         count: i64,
         first_message_id: String,
         last_message_id: String,
+        /// When the stretch's first message was written; `at` is its last.
+        first_at: String,
         at: String,
     },
     /// Above each stretch of a settled topic, so its messages read under their `#tag`.
@@ -401,6 +410,7 @@ mod tests {
             count: 4,
             first_message_id: "m1".into(),
             last_message_id: "m4".into(),
+            first_at: "2026-12-04T09:00:00Z".into(),
             at: "2026-12-04T10:00:00Z".into(),
         };
         let v = serde_json::to_value(&marker).unwrap();
