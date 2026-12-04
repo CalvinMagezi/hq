@@ -14,6 +14,8 @@ data class WatchedSession(
     val drive: Boolean,
     val pendingWake: Boolean,
     val taskDisplayId: String?,
+    /** What the task is about, so the sheet says what the agent is doing, not only the task's number. */
+    val taskTitle: String? = null,
     /** Set while the owner's approval to run this agent with its sandbox off is in force. */
     val unsandboxed: HqClient.Unsandboxed? = null,
     /** "done" (HQ is deciding), "closing" (closes by itself soon), "kept" (left open on purpose), or empty while it works. */
@@ -34,6 +36,7 @@ data class WatchedSession(
             pendingWake = !o.isNull("pending_wake") && o.has("pending_wake") && o.optString("pending_wake") != "finish_ping",
             settle = o.optJSONObject("settle")?.optString("state", "").orEmpty(),
             taskDisplayId = o.optJSONObject("task")?.optStringOrNull("display_id"),
+            taskTitle = o.optJSONObject("task")?.optStringOrNull("title"),
             unsandboxed = unsandboxedOf(o.optJSONObject("unsandboxed")),
         )
     }
