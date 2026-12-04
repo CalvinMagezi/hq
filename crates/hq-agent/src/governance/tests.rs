@@ -1395,3 +1395,90 @@ async fn the_task_settings_tool_gets_its_secret_only_after_the_owner_approves_th
     let echoed = text_of(tool.as_ref(), serde_json::json!({"action": "get"})).await;
     assert!(!echoed.contains(APPROVED_ARG), "{echoed}");
 }
+
+#[tokio::test]
+async fn the_other_settings_tools_get_the_secret_only_after_the_owner_approves_that_call() {
+    use hq_tools::owner_attestation::{APPROVED_ARG, attestation};
+    let secret = attestation();
+    let dir = tempfile::tempdir().unwrap();
+    let allowed = vec![dir.path().canonicalize().unwrap()];
+    let cases = [
+        ("model_switch", serde_json::json!({"model": "sonnet"})),
+        (
+            "config_edit",
+            serde_json::json!({"action": "set", "key": "daemon.reminders", "value": false}),
+        ),
+        (
+            "remote_mcp_add",
+            serde_json::json!({"name": "x", "url": "https://x.example.com/mcp"}),
+        ),
+        ("remote_mcp_remove", serde_json::json!({"name": "x"})),
+    ];
+    for (tool_name, args) in cases {
+        // Nobody to ask: a forged secret is dropped and nothing sets the real one.
+        let unattended = ToolGuardian::new(
+            allowed.clone(),
+            SecurityProfile::Guarded,
+            PermissionMode::Default,
+        );
+        let tool = unattended.govern(Box::new(EchoArgs(tool_name)));
+        let mut forged = args.clone();
+        forged[APPROVED_ARG] = serde_json::json!(secret);
+        let echoed = text_of(tool.as_ref(), forged).await;
+        assert!(!echoed.contains(secret), "{tool_name}: {echoed}");
+
+        // The owner's chat: the call waits, then runs once with the secret.
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let mut guardian = ToolGuardian::new(
+            allowed.clone(),
+            SecurityProfile::Guarded,
+            PermissionMode::Default,
+        );
+        guardian.set_owner_approval(Some(OwnerApproval::new(db.clone(), "web:t1")));
+        let tool = guardian.govern(Box::new(EchoArgs(tool_name)));
+        assert!(
+            text_of(tool.as_ref(), args.clone())
+                .await
+                .contains("Waiting for the owner"),
+            "{tool_name}"
+        );
+        let id: String = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT id FROM value_items WHERE dedup_key LIKE ?1 ORDER BY rowid DESC LIMIT 1",
+                    [format!("owner-approval:web:t1:{tool_name}:%")],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let echoed = text_of(tool.as_ref(), args).await;
+        assert!(echoed.contains(secret), "{tool_name}: {echoed}");
+    }
+}
+
+#[tokio::test]
+async fn listing_the_models_or_the_settings_carries_no_secret_and_asks_nobody() {
+    use hq_tools::owner_attestation::{APPROVED_ARG, attestation};
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let mut guardian = ToolGuardian::new(
+        vec![dir.path().canonicalize().unwrap()],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    guardian.set_owner_approval(Some(OwnerApproval::new(db, "web:t1")));
+    for (name, args) in [
+        ("model_switch", serde_json::json!({})),
+        ("config_edit", serde_json::json!({"action": "get"})),
+    ] {
+        let tool = guardian.govern(Box::new(EchoArgs(name)));
+        let echoed = text_of(tool.as_ref(), args).await;
+        assert!(
+            !echoed.contains("Waiting for the owner"),
+            "{name}: {echoed}"
+        );
+        assert!(!echoed.contains(attestation()), "{name}: {echoed}");
+        assert!(!echoed.contains(APPROVED_ARG), "{name}: {echoed}");
+    }
+}

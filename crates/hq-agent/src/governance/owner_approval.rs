@@ -52,6 +52,12 @@ const ZONE_C_TOOLS: &[&str] = &[
     "watch_create",
     // Changes how HQ closes tasks. Reading it (`get`) is handled in `needs_owner` and asks nobody.
     "task_lifecycle_set",
+    // The model every chat runs on. Listing the chain asks nobody (`needs_owner`).
+    "model_switch",
+    // Settings and remote MCP servers. Reading the settings asks nobody.
+    "config_edit",
+    "remote_mcp_add",
+    "remote_mcp_remove",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
@@ -100,6 +106,15 @@ const KEY_PREFIX: &str = "owner-approval";
 pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == CONFIG_TOOL {
         return args.get("action").and_then(Value::as_str) != Some(CONFIG_READ_ACTION);
+    }
+    if tool == hq_tools::config_edit::CONFIG_TOOL {
+        return hq_tools::config_edit::changes_config(args);
+    }
+    if tool == "model_switch" {
+        return args
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(|m| !m.trim().is_empty());
     }
     if tool == hq_tools::task_lifecycle_settings::TOOL {
         return hq_tools::task_lifecycle_settings::changes_settings(

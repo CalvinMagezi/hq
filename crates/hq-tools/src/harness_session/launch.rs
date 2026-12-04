@@ -1104,6 +1104,16 @@ pub(crate) async fn spawn_on(
         Some(task) => Some(db.with_conn(|c| mission::resolve_task(c, task))?),
         None => None,
     };
+    // Before anything is launched: a replacement would start without the access the task's
+    // existing session holds.
+    if let Some(task) = &mission_id {
+        super::grant_guard::check_spawn(
+            db,
+            task,
+            purpose == Purpose::Code,
+            chrono::Utc::now().timestamp(),
+        )?;
+    }
     // What the session is for and when it is done, so HQ can drive it without anyone filling
     // in a form. Typed text always wins; see `origin::goal_for`.
     let (goal_text, done_text) = db.with_conn(|c| {

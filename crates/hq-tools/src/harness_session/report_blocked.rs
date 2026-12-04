@@ -134,6 +134,10 @@ pub(super) fn record_block(
     note: &str,
 ) -> Result<Option<mission::TaskLink>> {
     let row = super::control::get_row(db, session)?;
+    // The lead reads this note: it must know that stopping or replacing the session loses the
+    // access its own helper asked for.
+    let held = super::grant_guard::blocked_addendum(db, session, chrono::Utc::now().timestamp());
+    let note = &format!("{note}{}", held.unwrap_or_default());
     let link =
         db.with_conn(|c| mission::record_with_note(c, &row, Event::ReportedBlocked, Some(note)))?;
     if link.is_some() {

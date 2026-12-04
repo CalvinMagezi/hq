@@ -267,6 +267,12 @@ impl SessionBuilder {
                 hq_tools::task_lifecycle_settings::TaskLifecycleSetTool,
             ));
         }
+        // Settings and remote MCP servers: the same rule, and the same card for each change.
+        for tool in hq_tools::config_edit::create_config_edit_tools() {
+            if !hq_core::self_management::is_withheld(tool.name(), self.provenance()) {
+                tools.push(tool);
+            }
+        }
 
         // GitHub without a shell: reads for every session, and github_write for the
         // repositories the owner listed (an orchestrator loses it with the other writers).

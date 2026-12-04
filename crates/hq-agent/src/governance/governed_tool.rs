@@ -408,12 +408,12 @@ impl GovernedTool {
         }
         // Only now does the settings tool get the secret that lets it write. No other path sets it.
         if denial.is_none()
-            && tool_name == hq_tools::task_lifecycle_settings::TOOL
+            && hq_tools::owner_attestation::ATTESTED_TOOLS.contains(&tool_name)
             && let Some(map) = args.as_object_mut()
         {
             map.insert(
-                hq_tools::task_lifecycle_settings::APPROVED_ARG.into(),
-                hq_tools::task_lifecycle_settings::attestation().into(),
+                hq_tools::owner_attestation::APPROVED_ARG.into(),
+                hq_tools::owner_attestation::attestation().into(),
             );
         }
         denial
@@ -432,7 +432,7 @@ impl GovernedTool {
             // Only an approval this layer just saw spent may set it (`owner_decision`).
             map.remove(hq_tools::harness_session::unsandboxed::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
-            map.remove(hq_tools::task_lifecycle_settings::APPROVED_ARG);
+            map.remove(hq_tools::owner_attestation::APPROVED_ARG);
         }
 
         if matches!(self.permission_mode, PermissionMode::BypassPermissions) {

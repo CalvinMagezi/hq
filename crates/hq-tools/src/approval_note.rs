@@ -9,6 +9,11 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     match tool {
         #[cfg(unix)]
         "host_add" => crate::agent_host::pairing::describe_add(args),
+        crate::config_edit::CONFIG_TOOL => crate::config_edit::describe_config(args),
+        crate::config_edit::MCP_ADD_TOOL | crate::config_edit::MCP_REMOVE_TOOL => {
+            crate::config_edit::describe_mcp(tool, args)
+        }
+        "model_switch" => crate::model_control::describe_switch(args),
         crate::helper_setup::TOOL => crate::helper_setup::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {

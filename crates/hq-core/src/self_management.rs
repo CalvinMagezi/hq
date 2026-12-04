@@ -99,6 +99,27 @@ pub const TOOLS: &[Entry] = &[
         instead: "ask in the main chat to change a setting",
     },
     Entry {
+        tool: "config_edit",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to change a setting",
+    },
+    Entry {
+        tool: "remote_mcp_add",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to connect an MCP server",
+    },
+    Entry {
+        tool: "remote_mcp_remove",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to remove an MCP server",
+    },
+    Entry {
         tool: "host_add",
         class: Class::Change,
         withheld_on: NOT_TYPED,

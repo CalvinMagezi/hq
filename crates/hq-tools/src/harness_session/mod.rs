@@ -30,6 +30,7 @@ pub mod events;
 mod fallback;
 pub mod fleet;
 mod folder_request;
+mod grant_guard;
 pub mod handoff;
 pub mod helper_guide;
 mod launch;

@@ -306,6 +306,9 @@ const SELF_MANAGEMENT_IN_CHAT: &[&str] = &[
     "host_add",
     "host_update",
     "helper_setup",
+    "config_edit",
+    "remote_mcp_add",
+    "remote_mcp_remove",
 ];
 
 /// The owner's own typed chat lists every one of them. (Before the role was removed, lead mode

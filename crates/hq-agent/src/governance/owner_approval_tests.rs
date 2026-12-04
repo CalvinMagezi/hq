@@ -580,15 +580,39 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
         } else {
             needs_owner(entry.tool, "", &json!({"action": "set", "model": "x"}))
         };
-        // `model_switch` is the one change that does not ask yet; the next change adds its card.
-        if entry.tool == "model_switch" {
-            assert!(!asks, "model_switch now asks: remove this exception");
-            continue;
-        }
         assert!(
             asks,
             "{} is in the table but does not ask the owner",
             entry.tool
         );
+    }
+}
+
+/// Reading through a tool that also changes HQ asks nobody; only the change asks.
+#[test]
+fn listing_the_models_or_the_settings_asks_nobody_but_changing_them_does() {
+    assert!(!needs_owner("model_switch", "config", &json!({})));
+    assert!(!needs_owner(
+        "model_switch",
+        "config",
+        &json!({"model": "  "})
+    ));
+    assert!(needs_owner(
+        "model_switch",
+        "config",
+        &json!({"model": "sonnet"})
+    ));
+    assert!(!needs_owner(
+        "config_edit",
+        "config",
+        &json!({"action": "get"})
+    ));
+    assert!(needs_owner(
+        "config_edit",
+        "config",
+        &json!({"action": "set", "key": "daemon.reminders", "value": false})
+    ));
+    for tool in ["remote_mcp_add", "remote_mcp_remove"] {
+        assert!(needs_owner(tool, "config", &json!({"name": "x"})), "{tool}");
     }
 }
