@@ -1,0 +1,1 @@
+**Switching the model from chat asks first.** A request to switch the model now waits for your approval on a card that names the model, like the other changes to HQ itself. Listing the models asks nobody. `file_edit_batch` also refuses to edit the config file by path and points at the settings tool.

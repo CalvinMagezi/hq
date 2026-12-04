@@ -15,8 +15,6 @@
 //! are, and it is checked by parsing both sides: the new file must equal the old one with only
 //! the asked keys changed, or nothing is written.
 
-use std::sync::OnceLock;
-
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_core::config::{HqConfig, TasksConfig};
@@ -25,20 +23,12 @@ use serde_json::{Value, json};
 use crate::registry::HqTool;
 
 pub const TOOL: &str = "task_lifecycle_set";
-/// The reserved argument the approval layer sets after the owner approves a call.
-pub const APPROVED_ARG: &str = "_hq_owner_approved";
+pub use crate::owner_attestation::{APPROVED_ARG, attestation};
 const READ_ACTION: &str = "get";
 const SET_ACTION: &str = "set";
 
 const STALE_PASS_VALUES: &[&str] = &["off", "report", "apply"];
 const MODE_VALUES: &[&str] = &["off", "shadow", "enforce"];
-
-/// The process-wide secret that marks a call as owner-approved. Random per run, never logged,
-/// never shown to a model.
-pub fn attestation() -> &'static str {
-    static SECRET: OnceLock<String> = OnceLock::new();
-    SECRET.get_or_init(|| format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()))
-}
 
 /// Whether a call to this tool changes anything (so it needs the owner).
 pub fn changes_settings(action: &str) -> bool {
@@ -121,17 +111,23 @@ fn one_of<'a>(v: &'a Value, allowed: &[&str], name: &str) -> Result<&'a str> {
     }
 }
 
-fn indent_of(line: &str) -> usize {
+pub(crate) fn indent_of(line: &str) -> usize {
     line.len() - line.trim_start_matches(' ').len()
 }
 
-fn is_blank_or_comment(line: &str) -> bool {
+pub(crate) fn is_blank_or_comment(line: &str) -> bool {
     let t = line.trim();
     t.is_empty() || t.starts_with('#')
 }
 
 /// The line of `key:` at exactly `indent` within `from..to`.
-fn locate(lines: &[String], from: usize, to: usize, indent: usize, key: &str) -> Option<usize> {
+pub(crate) fn locate(
+    lines: &[String],
+    from: usize,
+    to: usize,
+    indent: usize,
+    key: &str,
+) -> Option<usize> {
     (from..to).find(|&i| {
         let line = &lines[i];
         if is_blank_or_comment(line) || indent_of(line) != indent {
@@ -145,7 +141,7 @@ fn locate(lines: &[String], from: usize, to: usize, indent: usize, key: &str) ->
 }
 
 /// One past the last real line of the block that starts at `i`.
-fn block_end(lines: &[String], i: usize, indent: usize, to: usize) -> usize {
+pub(crate) fn block_end(lines: &[String], i: usize, indent: usize, to: usize) -> usize {
     let mut end = i + 1;
     let mut j = i + 1;
     while j < to {
@@ -215,7 +211,11 @@ fn apply(
     }
 }
 
-fn set_in_value(root: &mut serde_yaml::Value, path: &[&str], value: serde_yaml::Value) -> bool {
+pub(crate) fn set_in_value(
+    root: &mut serde_yaml::Value,
+    path: &[&str],
+    value: serde_yaml::Value,
+) -> bool {
     if root.is_null() {
         *root = serde_yaml::Value::Mapping(Default::default());
     }

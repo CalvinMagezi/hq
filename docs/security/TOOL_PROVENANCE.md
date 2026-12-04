@@ -69,3 +69,37 @@ the table above). `governance.orchestrator_role` is read and ignored; it logs on
   session directory. Other hosts keep their own paths. Paths are compared as written, so a symlink into
   the vault is not caught.
 - `convert_from_markdown`, `vault_export` and `vault_export_pdf` refuse an output path inside `~/.hq` or the vault's private folders.
+
+## Settings and MCP servers from chat
+
+`config_edit` changes a short list of settings (`KEYS` in `crates/hq-tools/src/config_edit.rs`),
+and `remote_mcp_add` and `remote_mcp_remove` add and remove remote MCP servers. All three are in
+the table, so only the owner's typed turn lists them, and each change waits for a card that says
+what changes from and to (the old and new value, or the server's name and URL).
+
+- **Only listed keys.** Nothing under `governance`, no token or key, no origin list, no connector
+  setting, no skill setting and nothing that sends the owner's words to a model is in the list, and
+  a test fails if one is added. Everything else is edited in the file by the owner.
+- **Only the asked keys change.** The edit is line based, so comments stay. The new text is parsed
+  and compared with the old one, loaded as the real config from a side file, and only then swapped
+  in by rename. The old file stays as `config.yaml.bak-<time>` (five newest); if the new file does
+  not load once it is in place, the backup goes back.
+- **No key through a chat.** A server is added without a key, `live_user_turn_only: true`, and an
+  https URL (http only for this machine) that carries no username, password or credential-looking
+  query. A server that needs a key gets it from the owner, in the config file.
+- **The secret.** A change runs only with the per-process secret in `hq_tools::owner_attestation`,
+  which the approval layer sets after the owner approves that exact call. `model_switch` and
+  `task_lifecycle_set` use the same one. A call with no model name or `action: get` asks nobody.
+- **File tools.** `file_edit_batch` refuses the config file and its copies (`hq_core::config::
+  protected::is_config_file`) and points at `config_edit`. A native chat session already refuses
+  them through `always_denied_roots`.
+
+## The full MCP key
+
+A caller with the full MCP key (`AGENTHQ_API_KEY`) is the owner for every tool the gateway lists:
+it can run `bash`, edit files and call `config_manage` with no card, because nothing can tell it
+from the owner. That is a decision, not a gap: guard the key like the owner's own login (a
+root-only env file, never in a repository or a chat). The self-managing tools above are not
+offered through the gateway, and the connector's confirm list (`CONNECTOR_CONFIRM_TOOLS`) still
+asks for a click on the tools it names. The read-only key (`AGENTHQ_SPARK_API_KEY`) has none of
+this.

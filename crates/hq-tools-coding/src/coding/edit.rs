@@ -100,6 +100,13 @@ impl HqTool for BatchEditTool {
                 .unwrap_or(false);
 
             let path = Path::new(file_path);
+            if hq_core::config::protected::is_config_file(path) {
+                return Ok(json!({"error": format!(
+                    "edit[{i}]: {file_path} is HQ's config file. Change settings with config_edit \
+                     (in the owner's chat) or config_manage; they check that the result loads and \
+                     keep a backup."
+                )}));
+            }
             if !path.exists() {
                 return Ok(json!({"error": format!("edit[{}]: file not found: {}", i, file_path)}));
             }
@@ -332,6 +339,22 @@ mod tests {
 
     fn tool() -> BatchEditTool {
         BatchEditTool::new(FileStateCache::new(), FileHistory::new(10, 1024 * 1024))
+    }
+
+    #[tokio::test]
+    async fn the_config_file_is_not_edited_by_path_and_the_error_says_where_to_go() {
+        let config = hq_core::config::HqConfig::config_file_path();
+        let backup = format!("{}.bak-1", config.display());
+        for path in [config.display().to_string(), backup] {
+            let out = tool()
+                .execute(json!({"edits": [{
+                    "file_path": path, "old_string": "a", "new_string": "b"
+                }]}))
+                .await
+                .unwrap();
+            let msg = out["error"].as_str().unwrap_or_default();
+            assert!(msg.contains("config_edit"), "{path}: {out}");
+        }
     }
 
     #[tokio::test]

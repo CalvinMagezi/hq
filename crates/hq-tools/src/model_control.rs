@@ -362,7 +362,8 @@ impl HqTool for ModelSwitchTool {
          message; switching back is the same call with the previous name. The model must already \
          be a declared backend, or a chat model that `copilot_models` lists as enabled: then a backend \
          is declared for it automatically by reusing an existing Copilot backend's endpoint and \
-         credential (the config is backed up first). Only use it when the user asks for a model change."
+         credential (the config is backed up first). Only use it when the user asks for a model change; \
+         a switch waits for the owner's approval."
     }
 
     fn parameters(&self) -> Value {
@@ -401,6 +402,10 @@ impl HqTool for ModelSwitchTool {
                 json!({ "active_model": before, "primary": config.backends.primary, "chain": chain }),
             );
         };
+        // Only after the owner approved this exact call (the approval layer sets the secret).
+        if !crate::owner_attestation::granted(&args) {
+            bail!(crate::owner_attestation::REFUSED);
+        }
         let out = switch_primary(name, None).await?;
         if !out.changed {
             return Ok(
@@ -418,6 +423,21 @@ impl HqTool for ModelSwitchTool {
             "declared_new_backend": out.declared,
         }))
     }
+}
+
+/// What a `model_switch` call would do, for the owner's approval card.
+pub fn describe_switch(args: &Value) -> Option<String> {
+    let name = args.get("model").and_then(Value::as_str)?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let config = HqConfig::load().unwrap_or_default();
+    let before = resolve_session_model(&config);
+    Some(format!(
+        "If approved, it makes `{name}` HQ's primary model for every chat from the next message \
+         (now `{before}`). The config file is backed up first; switching back is the same call with \
+         the previous name."
+    ))
 }
 
 /// What a switch did.
