@@ -11,18 +11,16 @@ import {
   recordFields,
   setCells,
   toTsv,
-  unworked,
   viewOrder,
-  windowsFor,
   type CellBox,
   type CellEdit,
   type ViewSpec,
 } from '~/lib/sheetView'
-import { fetchSheetWindow } from '~/lib/suiteApi'
 import { toastAlert, toastNotice, toastUndo } from '~/lib/toast'
 import { Sheet as BottomSheet } from '../ui/Sheet'
 import { useSuiteOps, type OpResult } from '~/lib/suiteOps'
 import { useDensity } from './useDensity'
+import { useServerValues } from './useServerValues'
 import type { Editor } from './Editor'
 import type { AnchorHint } from '~/lib/commentView'
 
@@ -44,39 +42,6 @@ interface Pos {
   col: number
 }
 const same = (a: Pos | null, b: Pos | null) => !!a && !!b && a.row === b.row && a.col === b.col
-
-/** hq's own answer for the cells the browser's formula reader cannot work out, by `row:col` of the data. */
-function useServerValues(path: string | undefined, index: number, sheet: Sheet | undefined, cells: ReturnType<typeof computeSheet>) {
-  const [values, setValues] = useState<Map<string, { text: string; error: boolean; number: boolean }>>(new Map())
-  const bad = useMemo(() => (sheet ? unworked(sheet, cells) : []), [sheet, cells])
-  const key = useMemo(() => bad.map(([r, c]) => `${r}:${c}:${sheet?.rows[r][c]}`).join('|'), [bad, sheet])
-  useEffect(() => {
-    if (!path || bad.length === 0) {
-      setValues(new Map())
-      return
-    }
-    let live = true
-    void Promise.all(windowsFor(bad).map((w) => fetchSheetWindow(path, index, w.row, w.col).catch(() => null))).then((views) => {
-      if (!live) return
-      const next = new Map<string, { text: string; error: boolean; number: boolean }>()
-      for (const v of views) {
-        v?.rows.forEach((row, i) =>
-          row.forEach((cell, j) => {
-            // The server counts the header as row 0.
-            if (v.row0 + i >= 1) next.set(`${v.row0 + i - 1}:${v.col0 + j}`, { text: cell.text, error: cell.error, number: cell.number })
-          }),
-        )
-      }
-      setValues(next)
-    })
-    return () => {
-      live = false
-    }
-    // `key` stands for the cells in doubt and what is typed in them.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, index, key])
-  return values
-}
 
 export function SheetView({ sheets, editor, onAnchor }: { sheets: Sheet[]; editor: Editor; /** Where the person is, for a comment's default block. */ onAnchor?: (hint: AnchorHint) => void }) {
   const [at, setAt] = useState(0)

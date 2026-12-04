@@ -62,6 +62,42 @@ pub(crate) struct SheetQuery {
     col: Option<u32>,
 }
 
+/// A tile or a plot asked for, with what the page adds to the block (`docs/suite/SHEETS.md`).
+#[derive(Deserialize)]
+pub(crate) struct ShapeQuery {
+    path: String,
+    /// Which `tile` or `plot` block of the note (zero-based, default the first).
+    index: Option<usize>,
+    /// More conditions, joined with the block's own `where` by `and`.
+    #[serde(rename = "where")]
+    where_: Option<String>,
+    /// Replaces the block's `group` (a plot only).
+    group: Option<String>,
+    /// Dropdown choices as a JSON list of `[column, value]` pairs.
+    filters: Option<String>,
+}
+
+impl ShapeQuery {
+    fn narrow(&self) -> Result<hq_suite_adapter::sheets::Narrow, ApiError> {
+        let filters: Vec<(String, String)> = match self.filters.as_deref() {
+            None | Some("") => Vec::new(),
+            Some(text) => serde_json::from_str(text)
+                .map_err(|_| ApiError::bad_request("filters must be a list of [column, value]"))?,
+        };
+        if filters.len() > MAX_FILTERS {
+            return Err(ApiError::bad_request("too many filters"));
+        }
+        Ok(hq_suite_adapter::sheets::Narrow {
+            where_: self.where_.clone().filter(|w| !w.trim().is_empty()),
+            group: self.group.clone().filter(|g| !g.trim().is_empty()),
+            filters,
+        })
+    }
+}
+
+/// Dropdowns a dashboard has (three) with room to spare.
+const MAX_FILTERS: usize = 8;
+
 #[derive(Deserialize)]
 pub(crate) struct CellEdit {
     path: String,
@@ -387,12 +423,14 @@ pub(crate) async fn sheet_cell_handler(
 
 pub(crate) async fn plot_handler(
     State(state): State<Arc<WsState>>,
-    Query(q): Query<SheetQuery>,
+    Query(q): Query<ShapeQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let vault = state.vault_path.clone();
-    let chart =
-        blocking(move || hq_suite_adapter::sheets::plot(&vault, &q.path, q.index.unwrap_or(0)))
-            .await?;
+    let narrow = q.narrow()?;
+    let chart = blocking(move || {
+        hq_suite_adapter::sheets::plot_narrowed(&vault, &q.path, q.index.unwrap_or(0), &narrow)
+    })
+    .await?;
     Ok((
         [(axum::http::header::CONTENT_TYPE, "application/json")],
         chart,
@@ -401,12 +439,14 @@ pub(crate) async fn plot_handler(
 
 pub(crate) async fn tile_handler(
     State(state): State<Arc<WsState>>,
-    Query(q): Query<SheetQuery>,
+    Query(q): Query<ShapeQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
     let vault = state.vault_path.clone();
-    let view =
-        blocking(move || hq_suite_adapter::sheets::tile(&vault, &q.path, q.index.unwrap_or(0)))
-            .await?;
+    let narrow = q.narrow()?;
+    let view = blocking(move || {
+        hq_suite_adapter::sheets::tile_narrowed(&vault, &q.path, q.index.unwrap_or(0), &narrow)
+    })
+    .await?;
     Ok(Json(view))
 }
 
@@ -596,6 +636,37 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_slice(&bytes).unwrap()
+    }
+
+    fn shape(filters: Option<&str>) -> ShapeQuery {
+        ShapeQuery {
+            path: "Notebooks/dash.md".into(),
+            index: None,
+            where_: Some("  ".into()),
+            group: Some("region".into()),
+            filters: filters.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_dashboard_request_carries_its_dropdowns_as_a_json_list() {
+        let n = shape(Some(r#"[["Region","North"],["item","Salt"]]"#))
+            .narrow()
+            .unwrap();
+        assert_eq!(
+            n.filters,
+            [
+                ("Region".into(), "North".into()),
+                ("item".into(), "Salt".into())
+            ]
+        );
+        assert_eq!(n.where_, None, "a blank where is no where");
+        assert_eq!(n.group.as_deref(), Some("region"));
+        assert!(shape(None).narrow().unwrap().filters.is_empty());
+        assert!(shape(Some("not json")).narrow().is_err());
+        assert!(shape(Some(r#"[["a"]]"#)).narrow().is_err());
+        let many = serde_json::to_string(&vec![["a", "b"]; MAX_FILTERS + 1]).unwrap();
+        assert!(shape(Some(&many)).narrow().is_err());
     }
 
     #[tokio::test]

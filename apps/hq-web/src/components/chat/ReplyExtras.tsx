@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight, FileText, Globe, File as FileIcon, FileImage, FileSpreadsheet, Presentation } from 'lucide-react'
 import { downloadVaultFile, getExportFormats, getNote, makeExport } from '~/lib/vaultApi'
 import { readHqmd } from '~/lib/hqmd'
 import { isHtmlPath } from '~/lib/htmlDashboard'
-import { computeSheet, formatValue, readSheet } from '~/lib/sheetCalc'
+import { computeSheet, formatValue, readSheet, type Sheet } from '~/lib/sheetCalc'
+import { useServerValues } from '../suite/useServerValues'
 import { Link } from '@tanstack/react-router'
 import { t } from '~/strings'
 import { useAssetUrl } from '~/lib/useAssetUrl'
@@ -163,7 +164,14 @@ function SheetPreview({ path }: { path: string }) {
   const content = note.data?.content
   const sheet = content ? readHqmd(content).blocks.map(readSheet).find((x) => x !== null) : null
   if (!content || !sheet || readHqmd(content).kind !== 'sheet') return null
-  const cells = computeSheet(sheet)
+  return <PreviewTable path={path} sheet={sheet} />
+}
+
+/** The rows shown. A formula the browser cannot work out is asked of HQ, so the chat shows the number the file will. */
+function PreviewTable({ path, sheet }: { path: string; sheet: Sheet }) {
+  const shown = useMemo(() => ({ ...sheet, rows: sheet.rows.slice(0, PREVIEW_ROWS) }), [sheet])
+  const cells = useMemo(() => computeSheet(shown), [shown])
+  const server = useServerValues(path, 0, shown, cells)
   const total = sheet.totalRows ?? sheet.rows.length
   const more = total > PREVIEW_ROWS
   return (
@@ -181,7 +189,8 @@ function SheetPreview({ path }: { path: string }) {
             <tr key={r}>
               {row.map((raw, c) => {
                 const cell = cells[r]?.[c]
-                return <td key={c}>{cell?.ok ? formatValue(cell.value, sheet.types[c]) : raw}</td>
+                const theirs = !cell?.ok && raw.startsWith('=') ? server.get(`${r}:${c}`) : undefined
+                return <td key={c}>{cell?.ok ? formatValue(cell.value, sheet.types[c]) : theirs && !theirs.error ? theirs.text : raw}</td>
               })}
             </tr>
           ))}

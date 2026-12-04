@@ -5152,6 +5152,9 @@
     <string name="suite_dash_all">All</string>
     <string name="suite_dash_clear">Clear filters</string>
     <string name="suite_dash_view_only">Filters change only what you see here. The dashboard note is not changed.</string>
+    <string name="suite_dash_approximate">Approximate</string>
+    <string name="suite_dash_approximate_why">HQ could not be reached, so this figure was worked out on this device and may differ from the exported file.</string>
+    <string name="suite_dash_working">Working it out</string>
     <string name="suite_tile_delta">since the row before</string>
     <string name="suite_why_groups">That chart would need more than six groups.</string>
     <string name="suite_plot_tap">Tap the chart to read a value.</string>

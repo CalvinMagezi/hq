@@ -363,6 +363,64 @@ fn resolve_columns(
         .collect()
 }
 
+/// What a request adds to a `tile` or `plot` block without writing the note: a dashboard's dropdown
+/// choices, an extra `where`, another `group`. The browser used to work these out on its own; asking
+/// the server instead keeps one engine, so the screen, the chat and the exported file agree.
+#[derive(Debug, Clone, Default)]
+pub struct Narrow {
+    /// More conditions, joined with the block's own `where` by `and` (four in all).
+    pub where_: Option<String>,
+    /// Replaces the block's `group` (a plot only; a tile shows one number).
+    pub group: Option<String>,
+    /// Dropdown choices: (column, value) pairs, each keeping the rows whose column shows the value.
+    /// The column is looked up in the sheet's own first row, and a name the sheet lacks is skipped.
+    pub filters: Vec<(String, String)>,
+}
+
+/// Most header cells looked through to find a dropdown's column.
+const MAX_FILTER_SCAN: u32 = 64;
+
+/// The block's `where` and the request's, parsed together.
+fn all_conditions(block: Option<&str>, extra: Option<&str>) -> Result<Vec<Condition>> {
+    let mut out = Vec::new();
+    for text in [block, extra].into_iter().flatten() {
+        out.extend(parse_where(text)?);
+    }
+    if out.len() > 4 {
+        bail!("a where holds at most 4 conditions");
+    }
+    Ok(out)
+}
+
+/// The columns (zero-based) the dropdown choices name, found in the sheet's first row, each with the
+/// condition it sets. A column the sheet does not have is left out.
+fn view_filters(
+    book: &hq_suite_calc::Workbook,
+    sheet_id: usize,
+    filters: &[(String, String)],
+) -> Vec<(u32, Condition)> {
+    filters
+        .iter()
+        .filter_map(|(name, value)| {
+            let want = name.trim().to_lowercase();
+            (0..MAX_FILTER_SCAN)
+                .find(|c| book.get(sheet_id, *c, 0).to_string().trim().to_lowercase() == want)
+                .map(|c| (c, Condition::shows(name, value)))
+        })
+        .collect()
+}
+
+fn passes_filters(
+    book: &hq_suite_calc::Workbook,
+    sheet_id: usize,
+    row: u32,
+    filters: &[(u32, Condition)],
+) -> bool {
+    filters
+        .iter()
+        .all(|(c, cond)| cond.passes(&book.get(sheet_id, *c, row)))
+}
+
 /// Most labels a line or bar chart takes, and most slices a pie takes (the phone's own limits).
 const MAX_PLOT_LABELS: usize = 50;
 const MAX_SLICES: usize = 12;
@@ -375,10 +433,15 @@ pub const CHART_TYPES: [&str; 7] = ["bar", "line", "pie", "donut", "area", "stac
 /// draw (`docs/CHART_BLOCKS.md`): the range's first row names the columns, `x` gives the labels
 /// and `y` the values below it. Anything that would not draw is said plainly instead.
 pub fn plot(vault: &Path, note: &str, index: usize) -> Result<String> {
+    plot_narrowed(vault, note, index, &Narrow::default())
+}
+
+/// [`plot`] cut further by the request (see [`Narrow`]).
+pub fn plot_narrowed(vault: &Path, note: &str, index: usize, narrow: &Narrow) -> Result<String> {
     let paths = SuitePaths::new(vault);
     let text = std::fs::read_to_string(paths.resolve(note)?)
         .with_context(|| format!("{note} cannot be read"))?;
-    plot_in(Some(vault), &Document::parse(&text), note, index)
+    plot_with(Some(vault), &Document::parse(&text), note, index, narrow)
 }
 
 /// [`plot`] over a note already read, so a block can be tried before it is written. Without the
@@ -389,6 +452,16 @@ pub fn plot_of(doc: &Document, note: &str, index: usize) -> Result<String> {
 
 /// [`plot_of`] that can read a range in another note of the vault.
 pub fn plot_in(vault: Option<&Path>, doc: &Document, note: &str, index: usize) -> Result<String> {
+    plot_with(vault, doc, note, index, &Narrow::default())
+}
+
+fn plot_with(
+    vault: Option<&Path>,
+    doc: &Document,
+    note: &str,
+    index: usize,
+    narrow: &Narrow,
+) -> Result<String> {
     let blocks: Vec<_> = doc.typed_blocks().filter_map(|(_, b)| b.ok()).collect();
     let Some(plot) = blocks.iter().filter(|b| b.ty == BlockType::Plot).nth(index) else {
         bail!("that note has no plot number {}", index + 1);
@@ -421,12 +494,14 @@ pub fn plot_in(vault: Option<&Path>, doc: &Document, note: &str, index: usize) -
         .with_context(|| format!("no column called `{x_name}` in the range's first row"))?;
     let y_col = column_of(&y_name)
         .with_context(|| format!("no column called `{y_name}` in the range's first row"))?;
-    let conditions = match plot.info.get("where") {
-        Some(w) => parse_where(w)?,
-        None => Vec::new(),
-    };
+    let conditions = all_conditions(plot.info.get("where"), narrow.where_.as_deref())?;
     let cond_cols = resolve_columns(&book, sheet_id, &from, header, &conditions)?;
-    let group_name = plot.info.get("group").map(|g| g.trim().to_lowercase());
+    let chosen = view_filters(&book, sheet_id, &narrow.filters);
+    let group_name = narrow
+        .group
+        .as_deref()
+        .or(plot.info.get("group"))
+        .map(|g| g.trim().to_lowercase());
     let group_col = match &group_name {
         Some(name) => Some(
             column_of(name)
@@ -447,7 +522,8 @@ pub fn plot_in(vault: Option<&Path>, doc: &Document, note: &str, index: usize) -
         let passes = conditions
             .iter()
             .zip(&cond_cols)
-            .all(|(cond, c)| cond.passes(&book.get(sheet_id, c - 1, row - 1)));
+            .all(|(cond, c)| cond.passes(&book.get(sheet_id, c - 1, row - 1)))
+            && passes_filters(&book, sheet_id, row - 1, &chosen);
         if !passes {
             continue;
         }
@@ -512,7 +588,10 @@ pub fn plot_in(vault: Option<&Path>, doc: &Document, note: &str, index: usize) -
         MAX_PLOT_LABELS
     };
     if labels.is_empty() {
-        bail!("the range has no rows below its first row");
+        if conditions.is_empty() && chosen.is_empty() {
+            bail!("the range has no rows below its first row");
+        }
+        bail!("no rows pass the where and the filters");
     }
     if labels.len() > limit {
         bail!(
@@ -587,15 +666,30 @@ pub(crate) fn sheet_of_range(
 }
 
 pub fn tile(vault: &Path, note: &str, index: usize) -> Result<TileView> {
+    tile_narrowed(vault, note, index, &Narrow::default())
+}
+
+/// [`tile`] cut further by the request (see [`Narrow`]).
+pub fn tile_narrowed(vault: &Path, note: &str, index: usize, narrow: &Narrow) -> Result<TileView> {
     let paths = SuitePaths::new(vault);
     let text = std::fs::read_to_string(paths.resolve(note)?)
         .with_context(|| format!("{note} cannot be read"))?;
-    tile_in(Some(vault), &Document::parse(&text), note, index)
+    tile_with(Some(vault), &Document::parse(&text), note, index, narrow)
 }
 
 /// [`tile`] over a note already read, so a block can be tried before it is written. A range in
 /// another note is read from `vault`; with `None` it is refused.
 pub fn tile_in(vault: Option<&Path>, doc: &Document, note: &str, index: usize) -> Result<TileView> {
+    tile_with(vault, doc, note, index, &Narrow::default())
+}
+
+fn tile_with(
+    vault: Option<&Path>,
+    doc: &Document,
+    note: &str,
+    index: usize,
+    narrow: &Narrow,
+) -> Result<TileView> {
     let blocks: Vec<_> = doc.typed_blocks().filter_map(|(_, b)| b.ok()).collect();
     let Some(tile) = blocks.iter().filter(|b| b.ty == BlockType::Tile).nth(index) else {
         bail!("that note has no tile number {}", index + 1);
@@ -606,16 +700,24 @@ pub fn tile_in(vault: Option<&Path>, doc: &Document, note: &str, index: usize) -
         book,
         sheet: sheet_id,
     } = source(vault, &blocks, note, &from, "a tile")?;
-    if tile.info.get("group").is_some() {
+    if tile.info.get("group").is_some() || narrow.group.is_some() {
         bail!("a tile shows one number; put group= on a plot to compare groups");
     }
-    let conditions = match tile.info.get("where") {
-        Some(w) => parse_where(w)?,
-        None => Vec::new(),
-    };
+    let conditions = all_conditions(tile.info.get("where"), narrow.where_.as_deref())?;
+    let chosen = view_filters(&book, sheet_id, &narrow.filters);
     let mut numbers = Vec::new();
     if conditions.is_empty() {
-        for r in from.start.row..=from.end.row {
+        // Without a where the whole range is read, the sheet's header row never counted as data
+        // once a dropdown has cut the rows.
+        let first = if chosen.is_empty() {
+            from.start.row
+        } else {
+            from.start.row.max(2)
+        };
+        for r in first..=from.end.row {
+            if !passes_filters(&book, sheet_id, r - 1, &chosen) {
+                continue;
+            }
             for c in from.start.col..=from.end.col {
                 if let Value::Num(n) = book.get(sheet_id, c - 1, r - 1) {
                     numbers.push(n);
@@ -630,7 +732,8 @@ pub fn tile_in(vault: Option<&Path>, doc: &Document, note: &str, index: usize) -
             let passes = conditions
                 .iter()
                 .zip(&cols)
-                .all(|(cond, c)| cond.passes(&book.get(sheet_id, c - 1, r - 1)));
+                .all(|(cond, c)| cond.passes(&book.get(sheet_id, c - 1, r - 1)))
+                && passes_filters(&book, sheet_id, r - 1, &chosen);
             if passes && let Value::Num(n) = book.get(sheet_id, from.end.col - 1, r - 1) {
                 numbers.push(n);
             }
@@ -941,5 +1044,103 @@ mod tests {
         assert!(view(d.path(), "../etc/passwd", 0, 0, 0).is_err());
         assert_eq!(grouped(-1234567.4), "-1,234,567");
         assert_eq!(grouped(999.0), "999");
+    }
+
+    const REGIONS: &str = "# Sales\n\n```sheet name=\"Sales\" types=\"text,text,int,ugx\"\n| region | item  | qty | gross |\n|--------|-------|-----|-------|\n| North  | Sugar | 10  | =ROUND(C2*1050.4,0) |\n| North  | Salt  | 5   | =IF(C3>3,C3*100,0) |\n| South  | Sugar | 20  | =ROUND(C4*1050.4,0) |\n| South  | Salt  | 1   | =IF(C5>3,C5*100,0) |\n```\n\n```tile from=\"D2:D5\" fn=sum label=Gross format=ugx\n```\n\n```tile from=\"A1:D5\" fn=sum where=\"region=North\"\n```\n\n```plot type=bar from=\"A1:D5\" x=item y=gross\n```\n";
+
+    fn narrow(filters: &[(&str, &str)]) -> Narrow {
+        Narrow {
+            filters: filters
+                .iter()
+                .map(|(c, v)| ((*c).to_string(), (*v).to_string()))
+                .collect(),
+            ..Narrow::default()
+        }
+    }
+
+    #[test]
+    fn a_dropdown_choice_narrows_a_tile_with_the_engines_own_numbers() {
+        let d = vault_with(REGIONS);
+        let note = "Notebooks/stock.md";
+        // The formulas use ROUND and IF, which the browser's small calculator cannot work out.
+        let all = tile_narrowed(d.path(), note, 0, &narrow(&[])).unwrap();
+        assert_eq!(all.text, "UGX 32,012");
+        let north = tile_narrowed(d.path(), note, 0, &narrow(&[("Region", "north")])).unwrap();
+        assert_eq!(north.text, "UGX 11,004");
+        assert_eq!(north.cells, 2);
+        // The same cut written into the block gives the same number, so the page and the export agree.
+        let written = tile(d.path(), note, 1).unwrap();
+        assert_eq!(written.text, "11004");
+        // A column the sheet lacks is skipped, as the browser always did.
+        let skipped = tile_narrowed(d.path(), note, 0, &narrow(&[("colour", "red")])).unwrap();
+        assert_eq!(skipped.text, all.text);
+        // A dropdown stacks on the block's own where.
+        let both = tile_narrowed(d.path(), note, 1, &narrow(&[("item", "Salt")])).unwrap();
+        assert_eq!(both.text, "500");
+        assert!(tile_narrowed(d.path(), note, 0, &narrow(&[("item", "Rice")])).is_err());
+    }
+
+    #[test]
+    fn a_request_can_add_a_where_and_a_group() {
+        let d = vault_with(REGIONS);
+        let note = "Notebooks/stock.md";
+        let extra = Narrow {
+            where_: Some("qty>5".into()),
+            ..Narrow::default()
+        };
+        // The block's own where (region=North) and the request's (qty>5) both hold: one row (Sugar).
+        assert_eq!(
+            tile_narrowed(d.path(), note, 1, &extra).unwrap().text,
+            "10504"
+        );
+        // A where names columns in the range's first row, which D2:D5 does not hold.
+        assert!(tile_narrowed(d.path(), note, 0, &extra).is_err());
+        let over_four = Narrow {
+            where_: Some("qty>1 and qty>2 and qty>3 and qty>4".into()),
+            ..Narrow::default()
+        };
+        assert!(
+            tile_narrowed(d.path(), note, 1, &over_four).is_err(),
+            "the block's condition and four more are five"
+        );
+        let grouped = Narrow {
+            group: Some("region".into()),
+            ..Narrow::default()
+        };
+        let chart: serde_json::Value =
+            serde_json::from_str(&plot_narrowed(d.path(), note, 0, &grouped).unwrap()).unwrap();
+        let series = chart["series"].as_array().unwrap();
+        assert_eq!(series.len(), 2);
+        assert_eq!(series[0]["name"], "North");
+        assert_eq!(series[0]["values"], serde_json::json!([10504.0, 500.0]));
+        assert_eq!(series[1]["values"], serde_json::json!([21008.0, 0.0]));
+        assert!(tile_narrowed(d.path(), note, 0, &grouped).is_err());
+    }
+
+    #[test]
+    fn a_dropdown_choice_narrows_a_plot() {
+        let d = vault_with(REGIONS);
+        let chart: serde_json::Value = serde_json::from_str(
+            &plot_narrowed(
+                d.path(),
+                "Notebooks/stock.md",
+                0,
+                &narrow(&[("region", "South")]),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(chart["labels"], serde_json::json!(["Sugar", "Salt"]));
+        assert_eq!(
+            chart["series"][0]["values"],
+            serde_json::json!([21008.0, 0.0])
+        );
+        let none = plot_narrowed(
+            d.path(),
+            "Notebooks/stock.md",
+            0,
+            &narrow(&[("item", "Rice")]),
+        );
+        assert!(none.unwrap_err().to_string().contains("no rows pass"));
     }
 }
