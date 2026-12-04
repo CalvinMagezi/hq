@@ -288,7 +288,12 @@ the response gains a `topics: Topic[]` group beside `matters`. Unknown to older 
 * `meta.from_topics: TopicRef[]` on an assistant reply that used another topic: draw a "From
   <name>" chip, and offer "Continue there" (open that topic).
 * `line` on cards, `summary` on topic pages, `related` on topic pages.
-* `fold_offer` (R6): HQ offering to fold a quiet stretch. The shape is not fixed yet; it will be
-  written here before R6 ships, with the web and Android wire layers agreeing on it first.
+* `meta.fold_offer` (R6): an assistant message that offers to fold a new subject carries
+  `{ name: string, message_ids: string[] }` in its meta. `name` is HQ's proposed topic name (1 to
+  80 characters, shown as text and never trusted as anything else), `message_ids` are main-chat
+  messages on the record, oldest first. The client draws "New subject. Fold "name" (N messages)
+  into a topic?" with Fold and Not now. Fold calls `POST /api/topics/fold` with
+  `into: {new: {name}}` and those ids. "Not now" is remembered on the device per name; the server
+  does not track it. Optional and ignored by clients that do not know it.
 
 Do not rely on them before the release that lists them.
