@@ -291,10 +291,13 @@ impl GovernedTool {
             tool = tool_name,
             "DontAsk mode — denying non-read-only tool"
         );
-        self.notify_denial("DontAsk mode blocked a non-read-only tool");
+        self.notify_denial(
+            "DontAsk mode blocked a non-read-only tool; change the permission mode to allow it",
+        );
         Some(text_result(format!(
             "Tool '{}' requires write access but the current permission mode \
-             (DontAsk) only allows read-only tools.",
+             (DontAsk) only allows read-only tools. Ask the owner to change the permission \
+             mode if this tool is needed.",
             tool_name
         )))
     }

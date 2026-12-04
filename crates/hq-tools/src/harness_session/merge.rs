@@ -109,7 +109,9 @@ enum Gate {
 pub(crate) fn host_refusal(e: AgentHostError) -> anyhow::Error {
     match e {
         AgentHostError::Api { code, message } => {
-            anyhow::anyhow!("merge refused ({code}): {message}")
+            anyhow::anyhow!(
+                "merge refused ({code}): {message}. Fix what it names and try again, or ask the owner."
+            )
         }
         other => anyhow::anyhow!("merge failed: {other}"),
     }
