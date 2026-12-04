@@ -113,4 +113,14 @@ Rules this list holds to:
 
 ## Not done
 
-Filled in at the end of the work.
+Everything above is built. What differs from a board, or has not run against the real thing, and why:
+
+1. **Not run against a live server.** Every state was checked in a real browser (Chromium, 390 and 1280 px) against a mocked API that follows `docs/TOPICS_CONTRACT.md`; the server routes (#907) landed while this was being finished, and a full Rust build is a long run left to CI. First use against the real server may show a field that differs from the contract.
+2. **"3 tasks" in the quiet footer (R1-4).** The message carries no task count, so the footer says "43 steps · sources".
+3. **Tag header text (T-SET-1).** The board draws "52 messages · settled 19 November" under the #tag; the item carries only the topic and the stretch's time, so it reads "From 12 November". Needs `message_count` and `settled_at` on the item.
+4. **Group names (T-SCALE-3).** A group names at most three topics; the sheet lists those three and says the rest are found by search.
+5. **Search match counts (T-SRCH-3).** The board shows "4 matches" on a topic result; the answer carries no per-topic match count, so the row shows its message count.
+6. **Message deep links (T-LOC-1).** Only the From chip and a topic-search hit link to a message; notification, quote, star and Shelf have no message-level link on the web, so `GET /api/topics/locate` is in the client and unused.
+7. **Expanding a row keeps the reader's place (T-KEEP-1).** Held by the existing behaviour and checked in the R1 browser run; no new test.
+8. **Settings page times are read-only**, as the board says.
+9. All of the above except 1 are also in `docs/techdebt/topics-web-wire-gaps.md` where the server could close them.
