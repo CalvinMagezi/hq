@@ -2,6 +2,7 @@
 //! may read, and what comes back. Retrieval, MCP tools and adapters build on it later; this
 //! module only decides identity and scope. See `docs/plans/context-gateway.md`.
 
+mod read_window;
 mod resolver;
 mod retrieval;
 mod scope;
@@ -12,6 +13,7 @@ use chrono::{DateTime, Utc};
 use hq_memory::context_packet::{EntryProvenance, Freshness, PacketGap};
 use serde::{Deserialize, Serialize};
 
+pub use read_window::{Heading, READ_DEFAULT_CHARS, READ_MAX_CHARS, ReadWindow};
 pub use resolver::DbGrantResolver;
 pub use retrieval::{RATE_MAX_CALLS, RateLimiter, Retriever};
 pub use scope::{PrefixScope, SourceId};
@@ -113,8 +115,12 @@ pub enum ContextOp {
     },
     Read {
         id: SourceId,
+        /// A heading to limit the read to (case-insensitive, whole title first, then a part of it).
         section: Option<String>,
+        /// Characters wanted in this page; clamped to `READ_MAX_CHARS`.
         max_chars: usize,
+        /// Character offset to start from; a previous result's `next_offset`.
+        offset: usize,
     },
     Related {
         id: SourceId,
@@ -139,6 +145,18 @@ pub struct ContextEntry {
     pub id: String,
     pub title: String,
     pub excerpt: String,
+    /// True when `excerpt` is not the whole note. Never false for a shortened note.
+    #[serde(default)]
+    pub partial: bool,
+    /// Characters in the whole note (0 when it could not be measured).
+    #[serde(default)]
+    pub total_chars: usize,
+    /// For a partial entry, one sentence saying so and how to read the rest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    /// Set by `context_read`: which characters this is, the outline, and where to read next.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<ReadWindow>,
     /// Why retrieval returned this entry.
     pub why: String,
     pub graph_path: Option<String>,

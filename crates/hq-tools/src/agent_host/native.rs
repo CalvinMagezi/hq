@@ -207,7 +207,21 @@ impl NativeBackend {
             }
             _ => self.sandbox.clone(),
         };
-        plan.map(|p| super::sandbox::extend_plan(p, grants, kind))
+        plan.map(|p| {
+            let p = super::sandbox::extend_plan(p, grants, kind);
+            // The session connection works whatever address this launch was given for it.
+            match &req.mcp {
+                Some(mcp) => super::sandbox::allow_endpoint(p, &mcp.url),
+                None => p,
+            }
+        })
+    }
+
+    /// Whether this launch runs under the strict profile, which is also when the owner's own MCP
+    /// servers and personal instructions are kept from the helper (`hq_host::isolation`).
+    fn is_strict(&self, req: &LaunchRequest) -> bool {
+        self.sandbox_for(req)
+            .is_some_and(|plan| super::sandbox::is_strict(&plan))
     }
 
     pub fn with_launch_bound(mut self, bound: Duration) -> Self {
@@ -355,7 +369,7 @@ impl NativeBackend {
     /// The request with the agent's reporting hooks added, so the host hears
     /// its state and conversation id from the agent itself. The host writes the
     /// settings file on the machine the agent runs on.
-    fn with_hooks(&self, req: &LaunchRequest) -> LaunchRequest {
+    fn with_hooks(&self, req: &LaunchRequest) -> Result<LaunchRequest, AgentHostError> {
         let mut req = req.clone();
         if let Some(mcp) = &req.mcp
             && hq_host::supports_session_mcp(&req.kind)
@@ -366,12 +380,19 @@ impl NativeBackend {
         {
             tracing::warn!(agent = %req.name, error = %e, "could not write the MCP config");
         }
-        let flags = self.hook_flags_with(&req.name, &req.kind, req.policy.as_ref());
+        // A strict helper is kept from the owner's own MCP servers; a lifted one is told it no
+        // longer is (a resume after the owner approved a wider start).
+        let isolate = match (self.is_strict(&req), req.unsandboxed.is_some()) {
+            (true, _) => Some(true),
+            (false, true) => Some(false),
+            (false, false) => None,
+        };
+        let flags = self.hook_flags_checked(&req.name, &req.kind, req.policy.as_ref(), isolate)?;
         req.args.extend(flags.clone());
         if let Some(resume) = req.resume_args.as_mut() {
             resume.extend(flags);
         }
-        req
+        Ok(req)
     }
 
     /// Empty for kinds the host cannot connect or hook, or when it cannot write the file.
@@ -382,18 +403,46 @@ impl NativeBackend {
     /// `hook_flags`, handing the host the command policy to enforce when there is one. Without
     /// it the host keeps the policy it was given at launch, so a restart stays under it.
     fn hook_flags_with(&self, name: &str, kind: &str, policy: Option<&Value>) -> Vec<String> {
-        if !hq_host::supports_session_mcp(kind) {
-            return Vec::new();
+        self.hook_flags_checked(name, kind, policy, None)
+            .unwrap_or_default()
+    }
+
+    /// `hook_flags_with`, saying whether the agent runs isolated (`Some(true)` for a strict
+    /// helper). A kind the host can neither connect nor isolate has nothing to ask. An error is
+    /// returned only when isolation was asked for and the host could not give it, which includes
+    /// a host old enough not to know the question: a strict helper then must not start with the
+    /// owner's own servers loaded, so the launch fails and says to update that host.
+    fn hook_flags_checked(
+        &self,
+        name: &str,
+        kind: &str,
+        policy: Option<&Value>,
+        isolate: Option<bool>,
+    ) -> Result<Vec<String>, AgentHostError> {
+        let wired = hq_host::supports_session_mcp(kind) || hq_host::isolation::has_flags(kind);
+        if !wired {
+            return Ok(Vec::new());
         }
         let mut params = json!({ "name": name, "agent": kind });
         if let Some(policy) = policy {
             params["policy"] = policy.clone();
         }
-        let reply = self.call("agent.hook_flags", params);
-        let flags = reply.ok().and_then(|v| v.get("flags").cloned());
-        flags
+        // Only what is set is sent: a host that predates the field rejects the key.
+        if let Some(on) = isolate {
+            params["isolate"] = json!(on);
+        }
+        let reply = match self.call("agent.hook_flags", params) {
+            Ok(v) => v,
+            Err(e) if isolate == Some(true) => {
+                return Err(isolation_error(kind, e));
+            }
+            Err(_) => return Ok(Vec::new()),
+        };
+        Ok(reply
+            .get("flags")
+            .cloned()
             .and_then(|f| serde_json::from_value(f).ok())
-            .unwrap_or_default()
+            .unwrap_or_default())
     }
 
     /// Whether the agent has drawn something and stopped for a moment. An empty
@@ -438,6 +487,23 @@ impl NativeBackend {
             Err(AgentHostError::Api { code, .. }) if code == "timeout" => Ok(None),
             Err(e) => Err(e),
         }
+    }
+}
+
+/// A strict launch the host could not isolate. A host that predates isolation rejects the
+/// `isolate` field with a bare serde message; say what is wrong and what to do.
+fn isolation_error(kind: &str, error: AgentHostError) -> AgentHostError {
+    let detail = match &error {
+        AgentHostError::Api { code, message } if message.contains("unknown field `isolate`") => {
+            format!("({code}: it predates MCP isolation; update it with host_update)")
+        }
+        other => format!("({other})"),
+    };
+    AgentHostError::Api {
+        code: "isolation_failed".into(),
+        message: format!(
+            "this host could not keep the owner's own MCP servers and connectors from a strict '{kind}' helper {detail}, so it was not started"
+        ),
     }
 }
 
@@ -705,7 +771,7 @@ impl HostBackend for NativeBackend {
                 .chain(args.clone())
                 .collect::<Vec<_>>()
         });
-        let req = &self.with_hooks(req);
+        let req = &self.with_hooks(req)?;
         let params = json!({
             "name": req.name, "argv": argv_for(req), "cwd": req.cwd,
             "agent": req.kind, "resume_argv": resume, "env": env,
@@ -1076,6 +1142,30 @@ impl HostBackend for NativeBackend {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_host_that_predates_isolation_is_named_and_the_launch_says_to_update_it() {
+        let old = AgentHostError::Api {
+            code: "invalid_params".into(),
+            message: "unknown field `isolate`, expected one of `name`, `agent`, `policy`".into(),
+        };
+        let AgentHostError::Api { code, message } = isolation_error("claude", old) else {
+            panic!("an Api error");
+        };
+        assert_eq!(code, "isolation_failed");
+        assert!(
+            message.contains("host_update") && message.contains("was not started"),
+            "{message}"
+        );
+        let other = AgentHostError::Api {
+            code: "isolation_failed".into(),
+            message: "no run directory".into(),
+        };
+        let AgentHostError::Api { message, .. } = isolation_error("codex", other) else {
+            panic!("an Api error");
+        };
+        assert!(message.contains("'codex'") && !message.contains("host_update"));
+    }
+
     use super::*;
 
     #[test]

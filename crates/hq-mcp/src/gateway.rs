@@ -2019,6 +2019,67 @@ mod tests {
         );
     }
 
+    /// Everything a launched helper's own token can call, spelled out. Adding a tool to
+    /// `SESSION_ALLOWLIST` widens what every helper holds, a strict one included, so it fails here
+    /// until whoever adds it has read this list and changed it on purpose.
+    #[test]
+    fn the_whole_of_what_a_helper_can_call_is_pinned() {
+        let mut have: Vec<&str> = SESSION_ALLOWLIST.to_vec();
+        have.sort_unstable();
+        let mut want = vec![
+            "agent_delegate",
+            "agent_message_send",
+            "context_ask_hq",
+            "context_expand",
+            "context_note_write",
+            "context_orient",
+            "context_read",
+            "context_related",
+            "context_search",
+            "harness_session_events",
+            "harness_session_logs",
+            "harness_session_publish",
+            "harness_session_request_merge",
+            "harness_session_status",
+            "harness_session_subscribe",
+            "harness_session_unsubscribe",
+            "harness_session_wait",
+            "report_blocked",
+            "sandbox_denials",
+            "sandbox_request",
+            "task_comment_add",
+            "task_comment_list",
+            "task_get",
+            "task_list",
+            "team_roster",
+        ];
+        want.sort_unstable();
+        assert_eq!(
+            have, want,
+            "a helper's tool list changed: review what it now reaches, then update this list"
+        );
+        // Whatever the list becomes, none of the owner's wider surfaces is on it.
+        for family in [
+            "gws",
+            "browser",
+            "web_",
+            "bash",
+            "shell",
+            "vault_",
+            "config_",
+            "publish_artifact",
+            "artifact",
+            "google",
+        ] {
+            assert!(
+                SESSION_ALLOWLIST
+                    .iter()
+                    .all(|t| !t.starts_with(family) || *t == "harness_session_publish"),
+                "{family}"
+            );
+        }
+    }
+
     #[test]
     fn a_session_token_reaches_task_threads_and_nothing_wider() {
         for denied in [

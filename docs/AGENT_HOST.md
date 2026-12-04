@@ -482,6 +482,33 @@ and the general-purpose agents hermes and openclaw) add the provider's host to
 `agent_host.sandbox.allow_domains`. Only Claude Code is handed an HQ session token and MCP
 configuration; a general-purpose agent is never wired into HQ that way.
 
+#### Your own MCP servers and instructions stay out of a strict helper
+
+The network allowlist is not enough on its own. A coding agent loads every MCP server in your own
+configuration, and a local one runs inside the sandbox and reads whatever the sandbox lets it,
+while a remote one on an allowed host (HQ's own gateway is one) answers with your key. Your
+personal instruction files can also say things a helper must not act on (merge your own pull
+requests). So under the strict profile a helper gets HQ's one session server and nothing else
+(`crates/hq-host/src/isolation.rs`):
+
+| Harness | What the host does | Checked |
+|---------|--------------------|---------|
+| Claude Code | `--strict-mcp-config --no-chrome`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, your `CLAUDE.md` masked | on the real binary: `cargo test -p hq-host --test isolation_real_claude -- --ignored` |
+| Codex | `-c mcp_servers={}` ahead of HQ's own `-c`, your `AGENTS.md` masked | unit tests only; not run against a real Codex |
+| Copilot CLI | your `~/.copilot/mcp-config.json` and instructions masked | unit tests only |
+| Cursor | your `~/.cursor/mcp.json` masked | unit tests only |
+| the rest (Antigravity, opencode, pi, kimi, qwen, hermes, openclaw) | nothing: they have no per-run switch and their settings file also holds the login | n/a |
+
+A masked file reads as empty (bubblewrap) or is refused (Seatbelt). Files that also hold a login
+or trust record (`~/.claude.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`) are never
+masked. The flags are kept with the agent (`mcp/<name>.isolate` in the host directory), so a
+restart applies them again. A launch the chat started after it read outside text is refused for a
+harness in the last row, with the harnesses that can be isolated named; HQ also refuses to start a
+strict helper on a host that predates the `isolate` request, and says to update it. A strict
+helper that has no HQ connection at all is told so in its brief and in the launch report
+(`hq_tools_connected: false`), instead of being told to call tools it does not have. The one list
+of tools a helper's token can call is pinned by a test in `crates/hq-mcp/src/gateway.rs`.
+
 The sandbox policy is kept in `session.json` and applied again on restore.
 `agent.list` shows each agent's mode and profile and `host.status` counts agents running
 with `none`.
@@ -494,8 +521,7 @@ directory that contains your home, the host directory or a secret directory.
 
 What the strict profile does not stop: the agent still reads and writes your project and
 `~/.claude` (outside the read-only files above); on macOS the Keychain stays reachable because Claude Code keeps its
-login there; your own MCP servers, plugins and connectors are refused until you
-allow their hosts; a kernel flaw or an allowed domain is out of scope. On Linux
+login there; a kernel flaw or an allowed domain is out of scope. On Linux
 (including WSL2) `bwrap` has no network of its own, so the agent reaches the proxy
 through a unix socket and a relay inside the sandbox; a path that does not exist
 (a `.mcp.json` the project lacks) cannot be protected there, and each agent gets a

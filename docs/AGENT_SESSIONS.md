@@ -1138,7 +1138,7 @@ Not covered: a helper that goes silent while still showing `working` is the stal
 A helper's token opens a short list of tools (`SESSION_ALLOWLIST` in `crates/hq-mcp/src/gateway.rs`), not
 the catalog, and HQ moves its task itself: ready for review when its turn ends, blocked if it exits or
 stops at an error. So a helper is told, on connect (the MCP instructions of a session token) and in the
-brief of a narrowed start (`HELPER_GUIDE`), to read notes with `context_read`, to comment with
+brief of a narrowed start (`HELPER_GUIDE`), to read notes with `context_read` (a page at a time: every result says whether it is COMPLETE or PARTIAL and where `next_offset` points, and a helper reads until it is null before judging a note, or says in its task comment which parts it did not read), to comment with
 `task_comment_add`, never to call `task_update`, `task_release` or `vault_read`, to ask for access with
 `sandbox_request`, and to say it is stuck with `report_blocked`.
 

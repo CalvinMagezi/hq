@@ -155,25 +155,70 @@ fn session_endpoint(dir: &Path, name: &str) -> Option<(String, String)> {
     Some((url, token))
 }
 
+/// The file that says `name` runs isolated (see [`crate::isolation`]). It lives beside the MCP
+/// config and goes with it, so a restart isolates the agent again without HQ saying so.
+fn isolate_file(dir: &Path, name: &str) -> PathBuf {
+    dir.join(MCP_DIR).join(format!("{name}{ISOLATE_SUFFIX}"))
+}
+
+const ISOLATE_SUFFIX: &str = ".isolate";
+
+/// Marks `name` as isolated or not.
+pub fn set_isolated(dir: &Path, name: &str, on: bool) -> std::io::Result<()> {
+    check_name(name)?;
+    let path = isolate_file(dir, name);
+    if !on {
+        return match fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    token::ensure_dir(&dir.join(MCP_DIR))?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(FILE_MODE)
+        .open(path)
+        .map(|_| ())
+}
+
+/// Whether `name` was marked isolated.
+pub fn is_isolated(dir: &Path, name: &str) -> bool {
+    check_name(name).is_ok() && isolate_file(dir, name).is_file()
+}
+
 /// The launch flags that connect `agent` to HQ as session `name`, when a connection was written
-/// for it: the same flags go on a first start and on every restart.
+/// for it: the same flags go on a first start and on every restart. An isolated agent's flags
+/// that keep out the owner's own servers come first, and apply whether or not a connection was
+/// written: an isolated agent with no HQ connection must have no servers at all.
 pub fn session_mcp_flags(dir: &Path, name: &str, agent: &str) -> Vec<String> {
     use crate::session_mcp::{SessionMcp, codex_flags, session_mcp};
+    let mut flags = if is_isolated(dir, name) {
+        crate::isolation::flags(agent)
+    } else {
+        Vec::new()
+    };
     let Some(how) = session_mcp(agent) else {
-        return Vec::new();
+        return flags;
     };
     let Some(path) = claude_mcp_config_path(dir, name) else {
-        return Vec::new();
+        return flags;
     };
     let path = path.to_string_lossy().into_owned();
     match how {
-        SessionMcp::ClaudeFile => vec!["--mcp-config".to_string(), path],
-        SessionMcp::CopilotFile => vec!["--additional-mcp-config".to_string(), format!("@{path}")],
-        SessionMcp::CodexFlags => session_endpoint(dir, name)
-            .map(|(url, _)| codex_flags(&url))
-            .unwrap_or_default(),
-        SessionMcp::OpenCodeEnv => Vec::new(),
+        SessionMcp::ClaudeFile => flags.extend(["--mcp-config".to_string(), path]),
+        SessionMcp::CopilotFile => {
+            flags.extend(["--additional-mcp-config".to_string(), format!("@{path}")])
+        }
+        SessionMcp::CodexFlags => {
+            if let Some((url, _)) = session_endpoint(dir, name) {
+                flags.extend(codex_flags(&url));
+            }
+        }
+        SessionMcp::OpenCodeEnv => {}
     }
+    flags
 }
 
 /// The variables that connect `agent` to HQ as session `name`, for the kinds that read their
@@ -183,13 +228,18 @@ pub fn session_mcp_env(dir: &Path, name: &str, agent: &str) -> Vec<(String, Stri
     use crate::session_mcp::{
         OPENCODE_CONFIG_ENV, SESSION_TOKEN_ENV, SessionMcp, opencode_config, session_mcp,
     };
+    let mut env = if is_isolated(dir, name) {
+        crate::isolation::env(agent)
+    } else {
+        Vec::new()
+    };
     let Some(how @ (SessionMcp::CodexFlags | SessionMcp::OpenCodeEnv)) = session_mcp(agent) else {
-        return Vec::new();
+        return env;
     };
     let Some((url, token)) = session_endpoint(dir, name) else {
-        return Vec::new();
+        return env;
     };
-    let mut env = vec![(SESSION_TOKEN_ENV.to_string(), token)];
+    env.push((SESSION_TOKEN_ENV.to_string(), token));
     if how == SessionMcp::OpenCodeEnv {
         env.push((OPENCODE_CONFIG_ENV.to_string(), opencode_config(&url)));
     }
@@ -217,6 +267,7 @@ pub fn remove_agent_files(dir: &Path, name: &str) {
         let _ = fs::remove_file(dir.join(folder).join(format!("{name}.json")));
     }
     let _ = fs::remove_file(policy_file(dir, name));
+    let _ = fs::remove_file(isolate_file(dir, name));
 }
 
 /// Deletes every hook and MCP config file whose agent is not in `keep`.
@@ -231,7 +282,9 @@ pub fn sweep_agent_files(dir: &Path, keep: &[String]) {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or_default();
-            let ours = path.extension().is_some_and(|e| e == "json" || e == "tmp");
+            let ours = path
+                .extension()
+                .is_some_and(|e| e == "json" || e == "tmp" || e == "isolate");
             let agent = stem.trim_end_matches(".json").trim_end_matches(".policy");
             if ours && !keep.iter().any(|k| k == agent) {
                 let _ = fs::remove_file(&path);
@@ -340,6 +393,85 @@ mod tests {
         assert_eq!(server["headers"]["Authorization"], "Bearer hqs_abc");
         assert_eq!(claude_mcp_config_path(&dir, "a"), Some(path));
         assert_eq!(claude_mcp_config_path(&dir, "other"), None);
+    }
+
+    #[test]
+    fn an_isolated_claude_loads_only_its_session_server_and_the_flag_survives_a_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        write_mcp_config(dir, "a", "claude", "https://hq.example/mcp", "hqs_abc").unwrap();
+        let plain = session_mcp_flags(dir, "a", "claude");
+        assert_eq!(plain[0], "--mcp-config");
+        assert!(session_mcp_env(dir, "a", "claude").is_empty());
+
+        set_isolated(dir, "a", true).unwrap();
+        let flags = session_mcp_flags(dir, "a", "claude");
+        assert_eq!(&flags[..2], ["--strict-mcp-config", "--no-chrome"]);
+        assert_eq!(flags[2], "--mcp-config");
+        assert_eq!(
+            session_mcp_env(dir, "a", "claude"),
+            [(
+                "ENABLE_CLAUDEAI_MCP_SERVERS".to_string(),
+                "false".to_string()
+            )]
+        );
+        // Asked again with nothing said (a restart), it is still isolated.
+        assert_eq!(session_mcp_flags(dir, "a", "claude"), flags);
+
+        set_isolated(dir, "a", false).unwrap();
+        assert_eq!(session_mcp_flags(dir, "a", "claude"), plain);
+    }
+
+    #[test]
+    fn an_isolated_agent_with_no_hq_connection_still_loads_no_other_server() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        set_isolated(dir, "a", true).unwrap();
+        assert_eq!(
+            session_mcp_flags(dir, "a", "claude"),
+            ["--strict-mcp-config", "--no-chrome"]
+        );
+        assert_eq!(
+            session_mcp_flags(dir, "a", "codex"),
+            ["-c", "mcp_servers={}"]
+        );
+        // A kind with no switch gets nothing, isolated or not.
+        assert!(session_mcp_flags(dir, "a", "agy").is_empty());
+    }
+
+    #[test]
+    fn codex_empties_its_servers_before_the_session_server() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        write_mcp_config(dir, "c", "codex", "https://hq.example/mcp", "hqs_abc").unwrap();
+        set_isolated(dir, "c", true).unwrap();
+        let flags = session_mcp_flags(dir, "c", "codex");
+        assert_eq!(&flags[..2], ["-c", "mcp_servers={}"]);
+        assert!(flags[3].starts_with("mcp_servers.hq-session.url="));
+        assert!(flags.iter().all(|f| !f.contains("hqs_abc")));
+    }
+
+    #[test]
+    fn the_isolation_mark_is_private_and_goes_with_its_agent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for name in ["gone", "keep", "stray"] {
+            set_isolated(dir, name, true).unwrap();
+        }
+        let mode = fs::metadata(dir.join("mcp/keep.isolate"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, FILE_MODE);
+        remove_agent_files(dir, "gone");
+        assert!(!is_isolated(dir, "gone"));
+        sweep_agent_files(dir, &["keep".to_string()]);
+        assert!(is_isolated(dir, "keep") && !is_isolated(dir, "stray"));
+        assert!(set_isolated(dir, "../x", true).is_err());
+        assert!(!is_isolated(dir, "../x"));
+        // Clearing a mark that was never set is not an error.
+        set_isolated(dir, "never", false).unwrap();
     }
 
     #[test]

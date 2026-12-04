@@ -807,7 +807,17 @@ impl Conn {
                         ));
                     }
                 }
-                Ok(json!({ "flags": host.hook_flags_with(&p.name, &p.agent, p.policy.as_ref()) }))
+                let flags = host.hook_flags_for(&p.name, &p.agent, p.policy.as_ref(), p.isolate);
+                if p.isolate == Some(true) && !host.is_isolated(&p.name) {
+                    return Err(body(
+                        "isolation_failed",
+                        "the host could not record that this agent runs without the owner's own MCP servers, so it must not start",
+                    ));
+                }
+                Ok(json!({
+                    "flags": flags,
+                    "isolation": crate::isolation::level(&p.agent).as_str(),
+                }))
             }
             "agent.set_resume" => {
                 let p: SetResumeParams = parse(params)?;
@@ -1142,6 +1152,10 @@ struct HookFlagsParams {
     /// The command policy the agent runs under, enforced by a Claude Code hook.
     #[serde(default)]
     policy: Option<Value>,
+    /// Whether the agent runs without the owner's own MCP servers: `true` for a strict helper,
+    /// `false` to lift it, absent to leave it as it was (a restart).
+    #[serde(default)]
+    isolate: Option<bool>,
 }
 
 /// Largest command policy an agent's hook is given.

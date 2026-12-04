@@ -62,6 +62,8 @@ pub(super) struct TaskNote {
     pub path: String,
     pub body: String,
     pub truncated: bool,
+    /// Characters in the whole note, so the brief can say how much was cut.
+    pub total_chars: usize,
 }
 
 /// What the task's links and text name: linked notes first, then the text's, in order of first
@@ -203,6 +205,7 @@ pub(super) fn referenced(vault: &Path, linked: &[String], task_text: &str) -> Ve
             path,
             body,
             truncated,
+            total_chars: text.chars().count(),
         });
     }
     out
@@ -222,7 +225,13 @@ pub(super) fn section(notes: &[TaskNote]) -> String {
     for n in notes {
         out.push_str(&format!("\n### {}\n{}\n", n.path, n.body.trim_end()));
         if n.truncated {
-            out.push_str("\n[cut here; `context_read` with this path returns the rest]\n");
+            out.push_str(&format!(
+                "\n[CUT HERE: the {shown} characters above are only the start of this note, which has {total}. \
+                 You have NOT seen the rest. Call `context_read` with this path and offset={shown}, and keep going until \
+                 its next_offset is null, before you critique or summarise the note as a whole.]\n",
+                shown = n.body.chars().count(),
+                total = n.total_chars,
+            ));
         }
     }
     out
@@ -449,6 +458,7 @@ mod tests {
             path: "Notebooks/A.md".into(),
             body: String::new(),
             truncated: false,
+            total_chars: 0,
         };
         mark_scope(&db, "t-1", &[note], &["Notebooks/Projects/Tai".to_string()]);
         let stored = db
@@ -472,7 +482,11 @@ mod tests {
         let notes = referenced(dir.path(), &[], "Use Big.md");
         assert!(notes[0].truncated);
         assert_eq!(notes[0].body.chars().count(), MAX_NOTE_CHARS);
-        assert!(section(&notes).contains("context_read"));
+        let brief = section(&notes);
+        assert!(brief.contains("context_read"));
+        assert!(brief.contains("CUT HERE"));
+        assert!(brief.contains(&format!("offset={MAX_NOTE_CHARS}")));
+        assert!(brief.contains(&format!("which has {}", MAX_NOTE_CHARS + 500)));
         assert_eq!(section(&[]), "");
     }
 
@@ -515,6 +529,7 @@ mod tests {
             path: p.into(),
             body: String::new(),
             truncated: false,
+            total_chars: 0,
         };
         mark_scope(&db, "t-1", &[note("Notebooks/A.md")], &[]);
         mark_scope(&db, "t-1", &[note("Notebooks/B.md")], &[]);

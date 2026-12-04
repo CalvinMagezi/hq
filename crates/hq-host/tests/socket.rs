@@ -803,6 +803,67 @@ fn a_removed_agents_files_go_with_it_and_an_old_token_never_works_for_the_next_o
 }
 
 #[test]
+fn a_strict_helper_is_isolated_across_restarts_until_the_owner_lifts_it() {
+    let host = Running::start();
+    let mut op = host.client();
+    let dir = host.run_dir();
+    op.call(
+        "agent.mcp_config",
+        json!({"name": "iso", "agent": "claude", "url": "http://h/mcp", "token": "hqs_x"}),
+    )
+    .unwrap();
+    let flags = |op: &mut Client, extra: Value| -> (Vec<String>, Value) {
+        let mut params = json!({"name": "iso", "agent": "claude"});
+        params
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let reply = op.call("agent.hook_flags", params).unwrap();
+        let flags = serde_json::from_value(reply["flags"].clone()).unwrap();
+        (flags, reply["isolation"].clone())
+    };
+
+    let (plain, _) = flags(&mut op, json!({}));
+    assert!(
+        !plain.contains(&"--strict-mcp-config".to_string()),
+        "{plain:?}"
+    );
+
+    let (strict, level) = flags(&mut op, json!({"isolate": true}));
+    assert_eq!(level, "flags");
+    assert!(
+        strict.contains(&"--strict-mcp-config".to_string()),
+        "{strict:?}"
+    );
+    assert!(strict.contains(&"--no-chrome".to_string()), "{strict:?}");
+    let at = |f: &[String], x: &str| f.iter().position(|a| a == x).unwrap();
+    assert!(at(&strict, "--strict-mcp-config") < at(&strict, "--mcp-config"));
+    assert!(dir.join("mcp/iso.isolate").exists());
+
+    // A restart asks again with nothing said about isolation, and is still isolated.
+    let (again, _) = flags(&mut op, json!({}));
+    assert_eq!(again, strict);
+
+    // A resume the owner widened says so.
+    let (lifted, _) = flags(&mut op, json!({"isolate": false}));
+    assert_eq!(lifted, plain);
+}
+
+#[test]
+fn a_kind_the_host_cannot_isolate_says_so_and_gets_no_flags() {
+    let host = Running::start();
+    let mut op = host.client();
+    let reply = op
+        .call(
+            "agent.hook_flags",
+            json!({"name": "noiso", "agent": "agy", "isolate": true}),
+        )
+        .unwrap();
+    assert_eq!(reply["isolation"], "none");
+    assert_eq!(reply["flags"], json!([]));
+}
+
+#[test]
 fn oversized_mcp_settings_and_too_many_agents_are_refused() {
     let host = Running::start();
     let mut op = host.client();

@@ -904,10 +904,30 @@ impl Host {
         agent: &str,
         policy: Option<&serde_json::Value>,
     ) -> Vec<String> {
+        self.hook_flags_for(name, agent, policy, None)
+    }
+
+    /// `hook_flags_with`, also saying whether the agent runs isolated from the owner's own MCP
+    /// servers (`Some(true)`, the strict helper), is not (`Some(false)`), or unchanged (`None`,
+    /// a restart). The mark is kept with the agent's other files, so every later start applies
+    /// the same flags and variables (`isolation`).
+    pub fn hook_flags_for(
+        &self,
+        name: &str,
+        agent: &str,
+        policy: Option<&serde_json::Value>,
+        isolate: Option<bool>,
+    ) -> Vec<String> {
         let dir = lock(&self.run_dir).clone();
         let (true, Some(dir)) = (valid_name(name), dir) else {
             return Vec::new();
         };
+        if let Some(on) = isolate
+            && let Err(e) = crate::hooks::set_isolated(&dir, name, on)
+        {
+            // The caller checks `is_isolated` and refuses the launch when the mark is missing.
+            eprintln!("hq host: could not mark '{name}' isolated: {e}");
+        }
         // The connection written for this agent goes along, so a restart or a changed resume
         // command keeps the agent connected to HQ. Every kind that can be connected gets this;
         // only Claude Code has hooks.
@@ -943,6 +963,13 @@ impl Host {
                 flags
             }
         }
+    }
+
+    /// Whether `name` was marked isolated from the owner's own MCP servers (`hook_flags_for`).
+    pub fn is_isolated(&self, name: &str) -> bool {
+        lock(&self.run_dir)
+            .as_ref()
+            .is_some_and(|dir| crate::hooks::is_isolated(dir, name))
     }
 
     /// Deletes the hook and MCP config files written for `name`. The MCP file
