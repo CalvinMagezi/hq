@@ -1,0 +1,1 @@
+**A local model delegates through `spawn_subagents`.** The four pre-bound helpers (`call_code_reasoner`, `call_planner_strong`, `call_verifier_cheap`, `call_web_researcher`) are gone. A small local model (Gemma, Phi, Qwen) now gets the same `spawn_subagents` tool as every other model, so there is one way to start delegated work.

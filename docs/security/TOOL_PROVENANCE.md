@@ -40,7 +40,7 @@ and each call that changes things outside the vault and tasks waits for the owne
 prompt tells the chat to hand sizeable code work to a helper with a task, a goal and done
 criteria, and to keep small edits for itself; the owner's approval, not a removed tool, is what
 stops a habit of editing files in chat. A helper HQ starts has no tool that changes HQ itself (see
-the table above). `governance.orchestrator_role` is read and ignored; it logs once when set.
+the table above). `governance.orchestrator_role` no longer exists; a config.yaml that still has it loads and the key is ignored.
 
 ## GitHub reads
 

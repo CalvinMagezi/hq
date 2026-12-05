@@ -411,10 +411,6 @@ async fn a_read_only_preset_denies_mutating_tools_and_keeps_the_reads() {
             "harness_session_spawn",
             serde_json::json!({"harness": "claude-code", "cwd": "/tmp/x"}),
         ),
-        (
-            "call_code_reasoner",
-            serde_json::json!({"task": "write a file"}),
-        ),
     ];
     for (tool, args) in mutating {
         let denied = read_only
@@ -556,7 +552,6 @@ async fn a_handoff_ask_turn_has_none_of_the_tools_the_handoff_key_is_kept_off() 
         "list_dir",
         "git_status",
         "git_diff",
-        "call_web_researcher",
         "system_info",
     ] {
         assert!(
