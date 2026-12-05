@@ -177,3 +177,54 @@
   example: Set up free coding helpers on my laptop
   tools: [helper_setup]
   needs: [model, helpers]
+
+# The chat tools that change HQ or the owner's computers. Most wait for the owner's approval card
+# before they act, so the model offering them is safe: it can suggest, the owner decides.
+- id: clear-needs-you
+  group: tasks
+  says: Clear old items from what needs you
+  example: Clear what no longer needs me
+  tools: [inbox_clear]
+  needs: [model]
+
+- id: run-on-computer
+  group: work
+  says: Run one command on your computer
+  example: Run git status on my laptop
+  tools: [host_run]
+  needs: [model, helpers]
+
+- id: merge-pull-requests
+  group: work
+  says: Merge the pull requests you approve
+  example: Merge my open pull requests
+  tools: [pr_merge]
+  needs: [model, helpers]
+
+- id: update-computer
+  group: work
+  says: Update HQ on a connected computer
+  example: Update HQ on my laptop
+  tools: [host_update]
+  needs: [model, helpers]
+
+- id: change-setting
+  group: work
+  says: Change an HQ setting for you
+  example: Turn off the weekly digest
+  tools: [config_edit]
+  needs: [model]
+
+- id: connect-tool-server
+  group: work
+  says: Connect another tool server
+  example: Connect a remote MCP server
+  tools: [remote_mcp_add]
+  needs: [model]
+
+- id: save-skill
+  group: work
+  says: Save a way of working as a skill
+  example: Save this routine as a skill
+  tools: [skill_manage]
+  needs: [model]

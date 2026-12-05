@@ -5,6 +5,11 @@ use std::sync::Arc;
 
 use hq_mcp::registry::create_default_registry;
 
+/// Tools the owner's own chat has and the MCP registry does not, on purpose: adding an MCP server
+/// changes HQ itself, and `hq_core::self_management` keeps that to a turn the owner is
+/// behind. `every_advertised_tool_is_in_the_native_catalogue` (hq-agent) holds them to the chat.
+const CHAT_ONLY_TOOLS: &[&str] = &["remote_mcp_add"];
+
 #[test]
 fn every_catalog_tool_is_registered() {
     let dir = tempfile::tempdir().unwrap();
@@ -31,7 +36,7 @@ fn every_catalog_tool_is_registered() {
                 "office_edit",
             ];
             let optional = suite_tool.contains(&tool) && !cfg!(feature = "suite");
-            !optional && registry.get(tool).is_none()
+            !optional && !CHAT_ONLY_TOOLS.contains(&tool) && registry.get(tool).is_none()
         })
         .collect();
     assert!(missing.is_empty(), "not registered: {missing:?}");

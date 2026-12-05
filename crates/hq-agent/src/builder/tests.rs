@@ -1195,6 +1195,38 @@ async fn every_capability_the_guidance_promises_is_reachable_on_a_phone() {
     }
 }
 
+/// The one new capability a measurement build cannot register (it needs the database), so the
+/// loop above skips it: its example sentence has to make the hint name the tool, next to what a
+/// phone really defers.
+#[cfg(feature = "suite")]
+#[tokio::test]
+async fn the_clear_needs_you_sentence_points_a_phone_at_its_tool() {
+    let session = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
+    let mut deferred = session.deferred_tool_catalog().await;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    for tool in hq_tools::inbox_clear::create_inbox_clear_tools(db, None) {
+        deferred.push((
+            tool.name().to_string(),
+            hq_tool_api::registry::derive_search_hint(
+                tool.search_hint().unwrap_or_else(|| tool.description()),
+            ),
+        ));
+    }
+    let cap = hq_tools::capabilities::catalog()
+        .iter()
+        .find(|c| c.id == "clear-needs-you")
+        .unwrap();
+    let named = crate::tool_hint::likely_tools(&cap.example, &deferred);
+    assert!(
+        named.contains(&"inbox_clear".to_string()),
+        "\"{}\" names {named:?}",
+        cap.example
+    );
+}
+
 /// The ways a person actually asks (for a file, a person remembered, a project, a helper), not the catalog's own sentences. Each has to make the hint name the tool that does it,
 /// or the model answers in text and says it cannot.
 #[cfg(feature = "suite")]
