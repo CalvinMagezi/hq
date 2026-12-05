@@ -2,7 +2,7 @@ import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState } fr
 import { t } from '~/strings'
 import { EyeOff, Plus, Send, Square, WifiOff, X } from 'lucide-react'
 import { QuoteLine, type Quoted } from './ChatBubble'
-import { SlashCommandPalette, SLASH_COMMANDS, matchingSlashCommands, isSlashInput } from './SlashCommandPalette'
+import { isSlashInput } from './slashInput'
 import { enterSendsMessage, readEnterSends, writeEnterSends } from '~/lib/enterRule'
 import { tooBig } from '~/lib/chatUploads'
 import { ComposerAttachments, type PendingAttachment } from './AttachmentChips'
@@ -41,7 +41,7 @@ interface Props {
   onToggleOffRecord?: () => void
 }
 
-/** Message input with attachments, the slash-command palette and the send/stop button. */
+/** Message input with attachments, and the send/stop button. */
 interface SendInputs {
   connected: boolean
   running: boolean
@@ -106,16 +106,6 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
     hasContent: !!value.trim() || hasReady || hasKeptFiles,
   })
 
-  const pickCommand = (cmd: string) => {
-    const def = SLASH_COMMANDS.find((c) => c.name === cmd)
-    if (def && !def.args) {
-      onChange('')
-      onSend(cmd)
-    } else {
-      onChange(cmd + ' ')
-    }
-  }
-
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (menuOpen) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -162,14 +152,12 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
       onEditLast()
       return
     }
-    const paletteActive = isSlashInput(value) && !value.includes(' ') && matchingSlashCommands(value).length > 0
     const send = enterSendsMessage({
       key: e.key,
       shiftKey: e.shiftKey,
       isComposing: e.nativeEvent.isComposing,
       keyCode: e.keyCode,
       coarse: window.matchMedia(TOUCH_QUERY).matches,
-      paletteActive,
       enterSends,
     })
     if (!send) return
@@ -188,7 +176,6 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
 
   return (
     <div className="hq-comp">
-      {isSlashInput(value) && <SlashCommandPalette input={value} onSelect={pickCommand} />}
       {menuOpen && trigger && <TriggerMenu items={triggerItems} active={at} query={trigger.query} onPick={pickItem} />}
 
       {!connected && !canQueue && (

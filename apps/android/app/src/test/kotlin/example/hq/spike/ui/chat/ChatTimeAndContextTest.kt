@@ -37,10 +37,4 @@ class ChatTimeAndContextTest {
         assertEquals(null, SlashCommands.parse("/shrug"))
         assertEquals(null, SlashCommands.parse("hello /clear"))
     }
-
-    @Test fun thePaletteOffersNothingSinceThereAreNoCommands() {
-        assertEquals(emptyList<Any>(), SlashCommands.matching("/"))
-        assertEquals(emptyList<Any>(), SlashCommands.matching("/to"))
-        assertEquals(emptyList<Any>(), SlashCommands.matching("hello"))
-    }
 }

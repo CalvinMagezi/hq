@@ -2429,7 +2429,6 @@
     <string name="live_step_writing_checked">Checking the writing…</string>
     <string name="live_step_used">Using %1$s…</string>
     <string name="chat_technical_details">Technical details</string>
-    <string name="chat_slash_heading">Commands</string>
     <string name="chat_new_messages">New messages</string>
     <string name="chat_load_earlier">Load earlier messages</string>
     <string name="chat_loading_earlier">Loading earlier messages</string>

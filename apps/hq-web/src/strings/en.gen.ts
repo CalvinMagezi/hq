@@ -1388,7 +1388,6 @@ export const en = {
   live_step_writing_checked: "Checking the writing…",
   live_step_used: "Using {tool}…",
   chat_technical_details: "Technical details",
-  chat_slash_heading: "Commands",
   chat_new_messages: "New messages",
   chat_load_earlier: "Load earlier messages",
   chat_loading_earlier: "Loading earlier messages",

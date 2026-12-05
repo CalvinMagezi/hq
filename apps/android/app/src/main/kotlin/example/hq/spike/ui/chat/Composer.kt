@@ -179,24 +179,6 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
     }
 }
 
-/** The commands offered while the field starts with a slash. It floats over the bottom of the conversation, on the composer's edge. */
-@Composable
-fun SlashPalette(draft: String, onPick: (String) -> Unit, modifier: Modifier = Modifier) {
-    val shown = SlashCommands.matching(draft)
-    if (shown.isEmpty()) return
-    Column(modifier.padding(horizontal = 8.dp).fillMaxWidth().clip(ChipShape).background(Mts.Surface200).border(1.dp, Mts.Line, ChipShape)) {
-        shown.forEach { (name, args, description) ->
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onPick(name) }.padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top,
-            ) {
-                Text(if (args.isEmpty()) name else "$name $args", style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink)
-                Text(description, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.weight(1f))
-            }
-        }
-    }
-}
-
 @Composable
 private fun SendButton(enabled: Boolean, onSend: () -> Unit) {
     Box(
