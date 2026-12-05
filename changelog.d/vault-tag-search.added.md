@@ -1,0 +1,1 @@
+**Search a topic by #tag in the Vault.** Typing `#tag` in search (alone, or followed by words) shows the topic, then its notes, then its messages in one list, with chips to see only the notes, the messages or the topic. A message opens the topic beside the chat at that message. A part-typed tag lists the topics it could mean.

@@ -129,6 +129,12 @@ components. Without chat (Lite), with Topics off or on an old server, none of th
 | [x] V3-12 | V-Rules | Lite, Topics off, old server: no row, no chips, no calls beyond the config probe | `useVaultTopicsOn` | browser (mocked) |
 | [x] V3-13 | V-Rules | Folders we never show (Lite hides HQ's own) never appear through a topic: the web draws only what the server returns | server | server tests (#958, #959) |
 | [x] V3-14 | location bar | The topic page reads "Vault > Topics" in the location bar, not a path | `vaultLocation` | `vaultNav.test.ts` |
+| [x] V3-15 | V-Web-Home | Search line says "Search your Vault, or #tag" with Topics on | `NotesHomeView` | browser |
+| [x] V3-16 | V-Phone-Tag | `#tag` (alone or with words) in the search panel: one Topic card ("3 notes · 52 messages", opens the topic page), then the topic's notes, then its messages; with words, notes whose title or path holds them or that the Vault search finds | `SearchPanel`, `lib/tagSearch.ts` | `tagSearch.test.ts`, browser |
+| [x] V3-17 | V-Phone-Tag | Filter chips All, Vault, Messages, Topic with counts; a new tag starts at All | `SearchPanel` | browser |
+| [x] V3-18 | V-Phone-Tag | A message hit opens the topic beside the main chat at that message (`/chat?topic=&at=`) | `SearchPanel`, `useOpenTopicFromRoute` | browser |
+| [x] V3-19 | V-Phone-Tag | A partly typed tag lists the matching topics; an unknown tag says so; the message search failing still shows the notes; the index still filling says so | `SearchPanel` | browser (mocked) |
+
 
 ## Not on the web (server or Android work, for the record)
 

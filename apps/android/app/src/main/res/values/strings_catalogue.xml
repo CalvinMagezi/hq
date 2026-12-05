@@ -805,6 +805,7 @@
     <string name="notes_write_one_yourself_or">Write one yourself, or ask HQ to write one for you.</string>
     <string name="notes_your_notes_will_show">Your Vault will show up here</string>
     <string name="notes_search_your_notes">Search your Vault</string>
+    <string name="notes_search_your_notes_tag">Search your Vault, or #tag</string>
     <string name="notes_discard_changes">Discard changes</string>
     <string name="notes_keep_editing">Keep editing</string>
     <string name="notes_save_your_changes">Save your changes\?</string>
@@ -2995,6 +2996,7 @@
     <string name="web_reload">Reload</string>
     <string name="search_field_all">Search the Vault, tasks, chats and helpers</string>
     <string name="search_field_notes">Search the Vault</string>
+    <string name="search_field_notes_tag">Search the Vault, or #tag</string>
     <string name="search_field_tasks">Search tasks</string>
     <string name="search_field_chats">Search what was said</string>
     <string name="search_field_helpers">Search helpers</string>
@@ -3005,6 +3007,16 @@
     <string name="search_chip_tasks">Tasks</string>
     <string name="search_chip_chats">Chats</string>
     <string name="search_chip_helpers">Helpers</string>
+    <string name="search_chip_messages">Messages</string>
+    <string name="search_tag_topic">Topic</string>
+    <string name="search_tag_failed">Couldn\'t search that topic.</string>
+    <string name="search_tag_unknown">No topic is tagged #%1$s.</string>
+    <string name="search_tag_nothing">Nothing in #%1$s matches yet.</string>
+    <string name="search_tag_messages_failed">Couldn\'t search the messages. The notes are shown.</string>
+    <plurals name="topic_search_notes">
+        <item quantity="one">%1$s note</item>
+        <item quantity="other">%1$s notes</item>
+    </plurals>
     <string name="search_chip_all_folders">All folders</string>
     <string name="search_chip_in_folder">In %1$s</string>
     <string name="search_chip_in_folder_clear">Clear the folder %1$s</string>
