@@ -299,6 +299,10 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-foldbar-name{flex:1;min-width:0}
 .hq-foldbar-go{align-self:stretch;min-height:44px}
 .hq-topic-picker{display:flex;flex-direction:column;gap:4px;max-height:60vh;overflow:auto}
+.hq-topic-notes{border:1px solid var(--hairline);border-radius:var(--radius-md,12px);padding:8px 12px}
+.hq-topic-notes>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px}
+.hq-topic-new{display:flex;gap:8px;align-items:center;padding-bottom:8px}
+.hq-topic-new .a-input{flex:1 1 auto;min-width:0}
 .hq-fix{display:flex;flex-direction:column;gap:4px}
 .hq-fix-form{display:flex;flex-direction:column;gap:12px;padding:8px 0}
 .hq-fix-actions{display:flex;justify-content:flex-end;gap:8px}

@@ -8,6 +8,7 @@ import { Panes, PaneHead } from '~/components/ui/Panes'
 import { HomeSections } from '~/components/vault/HomeSections'
 import { OpenMattersRow } from '~/components/vault/OpenMattersRow'
 import { VaultHealthCard } from '~/components/vault/VaultHealthCard'
+import { TopicsRow } from '~/components/vault/TopicsRow'
 import { StarredRow } from '~/components/vault/StarredRow'
 import { topFolders } from '~/components/vault/noteRows'
 import { t } from '~/strings'
@@ -34,10 +35,12 @@ interface NotesHomeViewProps {
     intro?: React.ReactNode
     /** The way to the Trash, passed in because it needs the router. */
     trashLink?: React.ReactNode
+    /** The topics worked on lately: a row under the search, shown with chat and Topics on. */
+    topicsRow?: React.ReactNode
 }
 
 /** Notes home: find, the folders to open, a few short rows, a row of pins, what changed lately. */
-export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink }: NotesHomeViewProps) {
+export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, topicsRow }: NotesHomeViewProps) {
     return (
         <Panes
             detailLabel={t('notes_your_notes')}
@@ -57,6 +60,7 @@ export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryR
                             <span>{t('notes_search_your_notes')}</span>
                             <kbd className="a-kbd">{t('search_kbd')}</kbd>
                         </button>
+                        {topicsRow}
                         {folders.length > 0 && (
                             <div className="a-chips" role="group" aria-label={t('notes_folders')}>
                                 {folders.map((f) => (
@@ -95,6 +99,7 @@ function VaultHome() {
             folders={topFolders(tree.data?.tree)}
             onRetryPinned={() => pinnedQuery.refetch()}
             onRetryRecent={() => signalsQuery.refetch()}
+            topicsRow={<TopicsRow />}
             trashLink={
                 <Link to="/notes/trash" className="a-btn compact secondary">
                     <Trash2 className="a-ic" aria-hidden="true" />

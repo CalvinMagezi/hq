@@ -105,6 +105,31 @@ Rules this list holds to:
 | [x] T-PRIV-1 | spec s12 | Topics only for the main chat; nothing offered in Private or earlier chats | `useTopicsConfig`, `topicsOn` | `topicsGate.test.ts` |
 | [x] T-STR-1 | CLAUDE.md | Every sentence in `en.yaml`, generated files current | `bun scripts/strings/build.ts --check` | CI |
 
+## Vault V3 on the web (topics seen from the Vault)
+
+Boards: the "HQ Surfaces" artifact page Vault (`V-Web-Home`, `V-Phone-Area`, `V-Phone-Folder`, `V-Phone-Note`,
+`V-Phone-Tag`, `V-Rules`); behaviour in `docs/TOPICS_CONTRACT.md` section 10 and the vault spec
+`Vault-Navigation-and-Topics-Build-Spec-2026-12-05` section 5. The phone boards are the narrow state of the same
+components. Without chat (Lite), with Topics off or on an old server, none of this draws (`useVaultTopicsOn`).
+
+| ID | Board | State or interaction | Component | Test |
+|----|-------|----------------------|-----------|------|
+| [x] V3-API | contract s10 | Wire: `notes` and `folders` on the topic, `/notes` paging, add, remove, bind, unbind, `POST /api/topics {name}`, `topics` on a note or folder answer; unknown fields and sources skipped | `lib/topicsApi.ts`, `lib/topicRef.ts`, `lib/vaultApi.ts` | `topicsVault.test.tsx` |
+| [x] V3-1 | V-Web-Home | Topics: one row of the open topics, newest first, at most six, each with its age; no list screen | `TopicsRow` | `topicsVault.test.tsx`, browser (1280 px) |
+| [x] V3-2 | V-Web-Home | Line "Quiet ones are found by #tag in search." | `TopicsRow` | `topicsVault.test.tsx` |
+| [x] V3-3 | V-Phone-Area | Topic page from the Vault: name, #tag, messages, last active, where it stands, pull requests, tasks and helpers | `routes/notes/topic.$id.tsx` | browser (1280 px) |
+| [x] V3-4 | V-Phone-Area | Notes list newest first, each with its folder, age and how it came in (added by you, from a task, from a folder); Show more pages the rest | `TopicNotesSection` | `topicsVault.test.tsx`, browser |
+| [x] V3-5 | V-Phone-Area | Add a note by searching the Vault; take a note out (remembered by the server, with Undo) | `TopicNotesSection` | browser |
+| [x] V3-6 | contract s10 | Folders: follow a folder (every note in it and below), stop following | `TopicNotesSection` | browser |
+| [x] V3-7 | V-Phone-Area | "Open in chat" opens the topic beside the main chat (`/chat?topic=<id>`) | `useOpenTopicFromRoute` | browser |
+| [x] V3-8 | V-Phone-Folder | Topic chips on a folder page (bound directly or through a parent) | `TopicChips`, `FolderView` | browser |
+| [x] V3-9 | V-Phone-Note | Topic chips under the note's title line, each opens the topic page | `TopicChips` | browser |
+| [x] V3-10 | V-Phone-Note, contract s10 | "Add to a topic" (note) and "Give this folder a topic" (folder): pick a topic or name a new one (a topic with no messages) | `TopicChips`, `TopicPicker` | browser |
+| [x] V3-11 | V-Phone-Area | Notes and folders section inside the topic pane beside the chat, closed by default | `TopicPane` | browser (1280 px) |
+| [x] V3-12 | V-Rules | Lite, Topics off, old server: no row, no chips, no calls beyond the config probe | `useVaultTopicsOn` | browser (mocked) |
+| [x] V3-13 | V-Rules | Folders we never show (Lite hides HQ's own) never appear through a topic: the web draws only what the server returns | server | server tests (#958, #959) |
+| [x] V3-14 | location bar | The topic page reads "Vault > Topics" in the location bar, not a path | `vaultLocation` | `vaultNav.test.ts` |
+
 ## Not on the web (server or Android work, for the record)
 
 * Fold timing, classifier, unseen-reply guard (`chat_seen`), index at the tail, summaries: server (R4).

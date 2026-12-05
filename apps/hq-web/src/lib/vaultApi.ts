@@ -1,4 +1,5 @@
 import { HqHttpError, hqFetch, hqJson } from './hqAuth'
+import { parseNoteTopics, type TopicRef } from './topicRef'
 import { defaultExtension, extensionFromDisposition, type NoteExportFormat } from './noteExport'
 
 export interface PinnedNote {
@@ -154,13 +155,13 @@ export async function fetchNoteForDrawer(notePath: string): Promise<NoteDetailRe
 
 export async function getNote(
   notePath: string,
-): Promise<{ content: string; isDir: boolean; dirEntries?: DirEntry[]; hash?: string }> {
+): Promise<{ content: string; isDir: boolean; dirEntries?: DirEntry[]; hash?: string; topics: TopicRef[] }> {
   const res = await hqFetch(`/api/note?path=${encodeURIComponent(notePath)}`)
-  if (res.status === 404) return { content: '', isDir: false }
+  if (res.status === 404) return { content: '', isDir: false, topics: [] }
   // Offline or server error: throw so a saved copy of the note stays on screen.
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
   const body = await res.json()
-  return { content: body.content ?? '', isDir: !!body.isDir, dirEntries: body.entries, hash: body.hash }
+  return { content: body.content ?? '', isDir: !!body.isDir, dirEntries: body.entries, hash: body.hash, topics: parseNoteTopics(body.topics) }
 }
 
 /**

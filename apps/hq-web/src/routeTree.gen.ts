@@ -51,6 +51,7 @@ import { Route as NotesSplatRouteImport } from './routes/notes/$'
 import { Route as InboxIdRouteImport } from './routes/inbox/$id'
 import { Route as HelpersIdRouteImport } from './routes/helpers/$id'
 import { Route as ChatIdRouteImport } from './routes/chat/$id'
+import { Route as NotesTopicIdRouteImport } from './routes/notes/topic.$id'
 import { Route as NotesNIdRouteImport } from './routes/notes/n.$id'
 
 const VaultRoute = VaultRouteImport.update({
@@ -263,6 +264,11 @@ const ChatIdRoute = ChatIdRouteImport.update({
   path: '/$id',
   getParentRoute: () => ChatRoute,
 } as any)
+const NotesTopicIdRoute = NotesTopicIdRouteImport.update({
+  id: '/topic/$id',
+  path: '/topic/$id',
+  getParentRoute: () => NotesRoute,
+} as any)
 const NotesNIdRoute = NotesNIdRouteImport.update({
   id: '/n/$id',
   path: '/n/$id',
@@ -313,6 +319,7 @@ export interface FileRoutesByFullPath {
   '/notes/': typeof NotesIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/notes/n/$id': typeof NotesNIdRoute
+  '/notes/topic/$id': typeof NotesTopicIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -356,6 +363,7 @@ export interface FileRoutesByTo {
   '/notes': typeof NotesIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/notes/n/$id': typeof NotesNIdRoute
+  '/notes/topic/$id': typeof NotesTopicIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -402,6 +410,7 @@ export interface FileRoutesById {
   '/notes/': typeof NotesIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/notes/n/$id': typeof NotesNIdRoute
+  '/notes/topic/$id': typeof NotesTopicIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -449,6 +458,7 @@ export interface FileRouteTypes {
     | '/notes/'
     | '/settings/'
     | '/notes/n/$id'
+    | '/notes/topic/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -492,6 +502,7 @@ export interface FileRouteTypes {
     | '/notes'
     | '/settings'
     | '/notes/n/$id'
+    | '/notes/topic/$id'
   id:
     | '__root__'
     | '/'
@@ -537,6 +548,7 @@ export interface FileRouteTypes {
     | '/notes/'
     | '/settings/'
     | '/notes/n/$id'
+    | '/notes/topic/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -853,6 +865,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ChatIdRouteImport
       parentRoute: typeof ChatRoute
     }
+    '/notes/topic/$id': {
+      id: '/notes/topic/$id'
+      path: '/topic/$id'
+      fullPath: '/notes/topic/$id'
+      preLoaderRoute: typeof NotesTopicIdRouteImport
+      parentRoute: typeof NotesRoute
+    }
     '/notes/n/$id': {
       id: '/notes/n/$id'
       path: '/n/$id'
@@ -901,6 +920,7 @@ interface NotesRouteChildren {
   NotesTrashRoute: typeof NotesTrashRoute
   NotesIndexRoute: typeof NotesIndexRoute
   NotesNIdRoute: typeof NotesNIdRoute
+  NotesTopicIdRoute: typeof NotesTopicIdRoute
 }
 
 const NotesRouteChildren: NotesRouteChildren = {
@@ -910,6 +930,7 @@ const NotesRouteChildren: NotesRouteChildren = {
   NotesTrashRoute: NotesTrashRoute,
   NotesIndexRoute: NotesIndexRoute,
   NotesNIdRoute: NotesNIdRoute,
+  NotesTopicIdRoute: NotesTopicIdRoute,
 }
 
 const NotesRouteWithChildren = NotesRoute._addFileChildren(NotesRouteChildren)
