@@ -135,7 +135,8 @@ pub(crate) fn route_sent(
         .as_ref()
         .map(|c| c.topics.route)
         .unwrap_or_default();
-    if mode == hq_core::config::TopicRoute::Off || !enabled(state) {
+    // In `card` mode the turn routes the message itself, since it needs the answer before it starts.
+    if mode != hq_core::config::TopicRoute::Shadow || !enabled(state) {
         return;
     }
     let db = state.db.clone();

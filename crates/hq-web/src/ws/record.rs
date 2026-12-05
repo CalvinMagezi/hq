@@ -73,6 +73,8 @@ pub(super) struct TurnRecord {
     /// The turn's question carried text read off the owner's screen, so the turn starts tainted by
     /// it (see `ScreenShare`). Not saved: the reply's own `taint` stamp is what later turns see.
     screen_taint: Option<String>,
+    /// The owner message this reply answers, so the turn can ask the router about it.
+    user_message: Option<String>,
     /// Topics this reply read (`topic_read`, `history_restore` with a `#tag`), by id, in order. Each
     /// becomes a "From <topic>" chip and a `topic_links` row when the reply is saved.
     from_topics: Vec<String>,
@@ -147,6 +149,15 @@ impl TurnRecord {
     /// Why the turn starts tainted, when its question carried screen text.
     pub(super) fn screen_taint(&self) -> Option<String> {
         self.screen_taint.clone()
+    }
+
+    /// Notes which saved message this reply answers.
+    pub(super) fn set_user_message(&mut self, id: Option<String>) {
+        self.user_message = id;
+    }
+
+    pub(super) fn user_message(&self) -> Option<&str> {
+        self.user_message.as_deref()
     }
 
     /// Files the reply where its question was filed.
