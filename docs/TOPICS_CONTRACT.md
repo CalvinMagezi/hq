@@ -396,7 +396,10 @@ what is there and fetch again later. Items are newest first (`mtime`).
   its notes stay.
 
 The web Vault (`apps/hq-web`) builds the topic row on its home from `GET /api/topics?state=open`
-(newest activity first), and a topic's page from `GET /api/topics/{id}` with the routes above. No
-field was added for either.
+(newest activity first), and a topic's page from `GET /api/topics/{id}` with the routes above. A
+`#tag` typed in its search finds the topic with `GET /api/topics?q=`, takes the notes from
+`GET /api/topics/{id}/notes` (narrowed on the client by any words that follow the tag) and the
+messages from `GET /api/threads/search?q=%23tag...`, which already reads a leading `#tag`. No field
+was added for any of it.
 
 Not in this release: related notes. It is its own change to this section.

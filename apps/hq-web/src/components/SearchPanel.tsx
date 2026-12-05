@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Search, X } from 'lucide-react'
-import { t } from '~/strings'
+import { t, tn } from '~/strings'
 import { useHQStore } from '~/store/hqStore'
 import { useWorkPane } from '~/store/workPaneStore'
 import { useVaultNoteStore } from '~/store/vaultNoteStore'
@@ -44,8 +44,17 @@ import { doActions, matchActions, matchFolders, previewAllowed, previewLines, ty
 import { plainText } from '~/lib/replyText'
 import { useVaultSearch } from './useVaultSearch'
 import { rememberSearch } from '~/lib/searchBack'
+import { parseTagQuery, searchByTag } from '~/lib/tagSearch'
+import { useVaultTopicsOn } from '~/lib/vaultTopics'
+import { shortDateTime } from '~/lib/topicWords'
 
 type Kind = Exclude<SearchScope, 'all'> | 'do'
+/** A `#tag` search groups the topic, its notes and its messages. */
+type TagKind = 'topic' | 'notes' | 'messages'
+type TagFilter = 'all' | TagKind
+const TAG_FILTERS: TagFilter[] = ['all', 'notes', 'messages', 'topic']
+const TAG_CHIP_KEYS = { all: 'search_chip_all', notes: 'search_chip_notes', messages: 'search_chip_messages', topic: 'search_tag_topic' } as const
+const TAG_GROUP_KEYS = { topic: 'search_tag_topic', notes: 'search_chip_notes', messages: 'search_chip_messages' } as const
 
 interface Row {
   id: string
@@ -171,6 +180,22 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
     enabled: !lite && wantsHelpers && debouncedQuery.trim().length > 0,
     staleTime: 10_000,
   })
+
+  // `#tag` makes the field a topic search: the topic, its notes and its messages, grouped.
+  const topicsOn = useVaultTopicsOn()
+  const tagQuery = topicsOn && !lite ? parseTagQuery(query) : null
+  const tagTyped = topicsOn && !lite ? parseTagQuery(debouncedQuery) : null
+  const tagFound = useQuery({
+    queryKey: ['search', 'tag', tagTyped?.tag ?? '', tagTyped?.words ?? ''],
+    queryFn: () => searchByTag(tagTyped!),
+    enabled: tagTyped !== null,
+    staleTime: 10_000,
+    retry: false,
+  })
+  const [tagFilter, setTagFilter] = useState<TagFilter>('all')
+  const tagName = tagQuery?.tag
+  // A new tag starts from the whole result again.
+  useEffect(() => setTagFilter('all'), [tagName])
 
   const taskHits = useMemo(() => (typed && wantsTasks ? matchTasks(tasks, query) : []), [typed, wantsTasks, tasks, query])
   const helperHits = useMemo(
@@ -317,15 +342,52 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
     [noteHits, folderHits, taskHits, chatHits, helperHits, helperRunsQuery.data, typed, wantsHelpers, doRows, navigate, inChat, activeThreadId],
   )
 
+  const tagData = tagQuery ? tagFound.data : undefined
+  const tagRows = useMemo<Record<TagKind, Row[]>>(() => {
+    const out: Record<TagKind, Row[]> = { topic: [], notes: [], messages: [] }
+    if (!tagData) return out
+    const openTopic = (id: string) => () => void navigate({ to: '/notes/topic/$id', params: { id } })
+    const found = tagData.topic ? [tagData.topic] : tagData.candidates
+    out.topic = found.map((x) => ({
+      id: `topic:${x.id}`,
+      title: `#${x.tag}`,
+      sub: tagData.topic ? [x.name, tn('topic_search_notes', tagData.noteTotal), tn('topic_messages', x.messageCount)].join(' · ') : x.name,
+      open: openTopic(x.id),
+      preview: { kind: t('search_tag_topic'), text: x.name },
+    }))
+    out.notes = tagData.notes.map((n) => ({
+      id: `tagnote:${n.path}`,
+      title: n.title || n.path.split('/').pop()?.replace(/\.md$/, '') || n.path,
+      trail: folderTrail(n.path.split('/').slice(0, -1).join('/')),
+      sub: '',
+      open: () => void navigate({ to: '/notes/$', params: { _splat: n.path } }),
+      preview: { kind: t('chat_kind_note'), note: n.path },
+    }))
+    const topicId = tagData.topic?.id
+    out.messages = tagData.messages.map((m) => ({
+      id: `tagmsg:${m.messageId}`,
+      title: t('topic_search_hit', { tag: tagData.topic?.tag ?? '', date: shortDateTime(m.createdAt) }),
+      sub: m.snippet.map((part) => part.text).join(''),
+      open: () => void navigate({ to: '/chat', search: topicId ? { topic: topicId, at: m.messageId } : {} }),
+      preview: { kind: t('search_chip_messages'), text: m.snippet.map((part) => part.text).join('') },
+    }))
+    return out
+  }, [tagData, navigate])
+
   const order: Kind[] = scope === 'all' ? ['notes', 'tasks', 'chats', 'helpers', 'do'] : [scope]
-  const shown = order.map((kind) => ({
-    kind,
-    all: rows[kind],
-    rows: visibleRows(rows[kind], scope !== 'all' || expanded === kind || kind === 'do'),
-  }))
+  const tagOrder: TagKind[] = tagFilter === 'all' ? ['topic', 'notes', 'messages'] : [tagFilter]
+  const shown: { kind: Kind | TagKind; heading: string; all: Row[]; rows: Row[] }[] = tagQuery
+    ? tagOrder.map((kind) => ({ kind, heading: t(TAG_GROUP_KEYS[kind]), all: tagRows[kind], rows: tagRows[kind] }))
+    : order.map((kind) => ({
+        kind,
+        heading: kind === 'do' ? t('search_group_do') : t(CHIP_KEYS[kind]),
+        all: rows[kind],
+        rows: visibleRows(rows[kind], scope !== 'all' || expanded === kind || kind === 'do'),
+      }))
   const flat = shown.flatMap((g) => g.rows)
   const active = !typed && !moved ? -1 : Math.min(selected, Math.max(flat.length - 1, 0))
-  const total = rows.notes.length + rows.tasks.length + rows.chats.length + rows.helpers.length
+  const total = tagQuery ? tagRows.topic.length + tagRows.notes.length + tagRows.messages.length : rows.notes.length + rows.tasks.length + rows.chats.length + rows.helpers.length
+  const tagWorking = tagQuery !== null && (tagFound.isFetching || tagFound.data === undefined) && !tagFound.isError
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
@@ -377,7 +439,9 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
     ? t('search_field_lite')
     : folder
       ? t('search_field_notes_in', { folder: folderLabel(folder) })
-      : t(FIELD_KEYS[scope])
+      : scope === 'notes' && topicsOn
+        ? t('search_field_notes_tag')
+        : t(FIELD_KEYS[scope])
   const savedAt = helpersQuery.dataUpdatedAt ? clock(helpersQuery.dataUpdatedAt) : null
   const countOf = (s: SearchScope) => (s === 'all' ? total : rows[s].length)
   const countKnown = (s: SearchScope) => typed && !(notesFailed && (s === 'notes' || s === 'chats'))
@@ -413,6 +477,16 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
           </button>
         </div>
 
+        {tagQuery ? (
+          <div role="tablist" aria-label={t('search_chips_label')} className="a-chips sr-chips">
+            {TAG_FILTERS.map((f) => (
+              <button key={f} type="button" role="tab" aria-selected={tagFilter === f} className={`a-chip${tagFilter === f ? ' is-on' : ''}`} onClick={() => { setTagFilter(f); setSelected(0) }}>
+                {t(TAG_CHIP_KEYS[f])}
+                {tagData && <em>{f === 'all' ? total : tagRows[f].length}</em>}
+              </button>
+            ))}
+          </div>
+        ) : (
         <div role="tablist" aria-label={t('search_chips_label')} className="a-chips sr-chips">
           {scopes.map((s) => (
             <button key={s} type="button" role="tab" aria-selected={scope === s} className={`a-chip${scope === s ? ' is-on' : ''}`} onClick={() => pickScope(s)}>
@@ -438,6 +512,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
             </>
           )}
         </div>
+        )}
 
         {folder && (
           <p className="sr-note">
@@ -476,7 +551,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
             </div>
           )}
 
-          {notesFailed && (
+          {notesFailed && !tagQuery && (
             <div className="sr-down" role="status">
               <p className="a-warn-t">{searchFailureLine(connection, lite)}</p>
               {!lite && savedAt && <p className="a-muted">{t('search_saved_note', { time: savedAt })}</p>}
@@ -484,14 +559,33 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
             </div>
           )}
 
-          {typed && wantsNotes && notes.isLoading && !notes.failed && (
+          {typed && !tagQuery && wantsNotes && notes.isLoading && !notes.failed && (
             <p className="a-loading sr-pad" role="status">
               <span className="a-spin" aria-hidden="true" />
               {t('search_loading')}
             </p>
           )}
 
-          {typed && !notes.isLoading && total === 0 && !notesFailed && (
+          {tagQuery && tagWorking && (
+            <p className="a-loading sr-pad" role="status">
+              <span className="a-spin" aria-hidden="true" />
+              {t('search_loading')}
+            </p>
+          )}
+          {tagQuery && tagFound.isError && (
+            <p className="a-warn-t sr-pad" role="alert">
+              {t('search_tag_failed')}
+            </p>
+          )}
+          {tagQuery && !tagWorking && !tagFound.isError && tagData && !tagData.topic && tagData.candidates.length === 0 && (
+            <p className="a-body-sm a-muted sr-pad">{t('search_tag_unknown', { tag: tagQuery.tag })}</p>
+          )}
+          {tagQuery && tagData?.topic && tagData.partial && <p className="a-cap a-muted sr-pad">{t('topic_notes_partial')}</p>}
+          {tagQuery && tagData?.messagesFailed && <p className="a-cap a-muted sr-pad">{t('search_tag_messages_failed')}</p>}
+          {tagQuery && !tagWorking && tagData?.topic && total === 1 && tagRows.notes.length === 0 && tagRows.messages.length === 0 && (
+            <p className="a-body-sm a-muted sr-pad">{t('search_tag_nothing', { tag: tagQuery.tag })}</p>
+          )}
+          {typed && !tagQuery && !notes.isLoading && total === 0 && !notesFailed && (
             <div className="a-empty">
               {scope === 'all' ? (
                 <>
@@ -513,7 +607,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
               if (g.kind !== 'do' && !typed) return null
               if (g.all.length === 0) return null
               const offset = shown.slice(0, gi).reduce((n, x) => n + x.rows.length, 0)
-              const heading = g.kind === 'do' ? t('search_group_do') : t(CHIP_KEYS[g.kind])
+              const heading = g.heading
               return (
                 <section key={g.kind} aria-label={t('search_group_label', { kind: heading, n: g.all.length })}>
                   <h3 className="sr-grp">
@@ -551,12 +645,12 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
                       </div>
                     )
                   })}
-                  {g.kind !== 'do' && g.all.length > g.rows.length && (
+                  {!tagQuery && g.kind !== 'do' && g.all.length > g.rows.length && (
                     <button
                       type="button"
                       className="a-btn quiet compact sr-pad"
                       onClick={() => {
-                        if (g.kind === 'do') return
+                        if (g.kind === 'do' || g.kind === 'topic' || g.kind === 'messages') return
                         pickScope(g.kind)
                         setExpanded(g.kind)
                       }}
@@ -564,7 +658,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
                       {t('search_show_all', { n: g.all.length })}
                     </button>
                   )}
-                  {g.kind === 'notes' && !lite && askNotes.length > 0 && (
+                  {!tagQuery && g.kind === 'notes' && !lite && askNotes.length > 0 && (
                     <div className="sr-ask">
                     <button type="button" className="a-btn secondary compact" onClick={ask}>
                       {noteHits.length === 1

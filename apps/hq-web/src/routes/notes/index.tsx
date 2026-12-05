@@ -11,6 +11,7 @@ import { VaultHealthCard } from '~/components/vault/VaultHealthCard'
 import { TopicsRow } from '~/components/vault/TopicsRow'
 import { StarredRow } from '~/components/vault/StarredRow'
 import { topFolders } from '~/components/vault/noteRows'
+import { useVaultTopicsOn } from '~/lib/vaultTopics'
 import { t } from '~/strings'
 import '~/components/vault/notes.css'
 
@@ -37,10 +38,12 @@ interface NotesHomeViewProps {
     trashLink?: React.ReactNode
     /** The topics worked on lately: a row under the search, shown with chat and Topics on. */
     topicsRow?: React.ReactNode
+    /** The search line also names #tag, when topics are on. */
+    tagHint?: boolean
 }
 
 /** Notes home: find, the folders to open, a few short rows, a row of pins, what changed lately. */
-export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, topicsRow }: NotesHomeViewProps) {
+export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, topicsRow, tagHint }: NotesHomeViewProps) {
     return (
         <Panes
             detailLabel={t('notes_your_notes')}
@@ -57,7 +60,7 @@ export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryR
                     <div className="an-home">
                         <button type="button" className="a-input an-findpill" onClick={openSearch}>
                             <Search className="a-ic" aria-hidden="true" />
-                            <span>{t('notes_search_your_notes')}</span>
+                            <span>{t(tagHint ? 'notes_search_your_notes_tag' : 'notes_search_your_notes')}</span>
                             <kbd className="a-kbd">{t('search_kbd')}</kbd>
                         </button>
                         {topicsRow}
@@ -87,6 +90,7 @@ export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryR
 const EMPTY_SIGNALS: VaultSignals = { recent: [], work: [], review: [], activity: [] }
 
 function VaultHome() {
+    const topicsOn = useVaultTopicsOn()
     const signalsQuery = useQuery(vaultSignalsQuery)
     const pinnedQuery = useQuery({ ...pinnedNotesQuery, select: (d) => d.notes })
     const tree = useQuery(noteTreeQuery(NOTEBOOKS))
@@ -100,6 +104,7 @@ function VaultHome() {
             onRetryPinned={() => pinnedQuery.refetch()}
             onRetryRecent={() => signalsQuery.refetch()}
             topicsRow={<TopicsRow />}
+            tagHint={topicsOn}
             trashLink={
                 <Link to="/notes/trash" className="a-btn compact secondary">
                     <Trash2 className="a-ic" aria-hidden="true" />
