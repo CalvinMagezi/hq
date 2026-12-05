@@ -168,8 +168,10 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
     val isReply = message.speaker == Speaker.Reply
     val time = ChatTime.clock(message.createdAt)
     val header = stringResource(R.string.chat_msg_sheet_title) + if (time.isNotEmpty()) " · $time" else ""
-    val canRegenerate = isReply && !state.running && state.messages.lastOrNull()?.id == message.id
-    val canEdit = !isReply && !message.sending && !state.running
+    // Inside a topic page edit and regenerate are off: the server refuses them for a message that belongs to a topic.
+    val inTopic = state.topics.page != null
+    val canRegenerate = isReply && !state.running && !inTopic && state.messages.lastOrNull()?.id == message.id
+    val canEdit = !isReply && !message.sending && !state.running && !inTopic
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = !message.id.startsWith("local-") && !message.sending && !message.queued
     Box(Modifier.fillMaxSize()) {

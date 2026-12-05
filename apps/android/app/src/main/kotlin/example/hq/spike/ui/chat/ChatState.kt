@@ -41,6 +41,8 @@ data class UiMessage(
     val offRecord: Boolean = false,
     /** The piece of work that wrote this message and whether it is an owner-facing notice; the chat groups helper lines by it. */
     val work: WorkMeta = WorkMeta(),
+    /** The topic a waiting message was written in, so it is sent into it and drawn on its page. */
+    val topic: String? = null,
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
@@ -54,7 +56,12 @@ data class UiMessage(
 }
 
 /** The message a search result opened at; [nonce] changes on each open so the same message can be asked for twice. */
-data class Focus(val id: String, val nonce: Int = 0)
+data class Focus(
+    val id: String,
+    val nonce: Int = 0,
+    /** The `item_id` of the card or marker that stands for the message when topics hide it. */
+    val itemId: String? = null,
+)
 
 /** A saved message's marks as the server stored them. */
 data class Marks(val replyTo: String? = null, val starred: Boolean = false, val offRecord: Boolean = false)
@@ -159,7 +166,16 @@ data class ChatUiState(
     val finishedReplyId: String? = null,
     /** Reply id whose follow-up chips were dismissed by typing; keeps them hidden even if the draft is cleared. */
     val dismissedFollowUpId: String? = null,
+    /** Topics: the mixed list of the main chat, and the topic open as a page. Empty and null while topics are off. */
+    val topics: TopicsUi = TopicsUi(),
 ) {
+    /** A message by id, from the chat or from the page of the open topic (which can hold messages the chat's window does not). */
+    fun findMessage(id: String): UiMessage? = messages.firstOrNull { it.id == id } ?: topics.page?.messages?.firstOrNull { it.id == id }
+
+    /** Applies [f] to every message held, in the chat and on the open topic page, so a star shows wherever the message is drawn. */
+    fun mapMessages(f: (UiMessage) -> UiMessage): ChatUiState =
+        copy(messages = messages.map(f), topics = topics.page?.let { p -> topics.copy(page = p.copy(messages = p.messages.map(f))) } ?: topics)
+
     /** The newest message when it is a finished reply carrying an offer that is still open. */
     val offered: UiMessage? get() = messages.lastOrNull()?.takeIf { it.speaker == Speaker.Reply && it.offer != null && live == null && !failed }
 

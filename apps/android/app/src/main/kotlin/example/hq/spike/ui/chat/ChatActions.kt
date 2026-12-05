@@ -103,4 +103,13 @@ class ChatActions(
     val onOpenLink: (String) -> Unit = {},
     /** A question typed on a note's page: the note's path and title, then the words. It goes to the thread in use. */
     val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
+    /** Topics: opens a topic as a page (at a message when one is given), closes it, reads it again after a failure, and pages its messages. */
+    val onOpenTopic: OpenTopic = { _, _ -> },
+    val onCloseTopic: () -> Unit = {},
+    val onRetryTopic: () -> Unit = {},
+    val onTopicOlder: () -> Unit = {},
+    val onTopicNewer: () -> Unit = {},
+    /** A group row's sheet of topics, by the row's item id. */
+    val onOpenGroup: (String) -> Unit = {},
+    val onCloseGroup: () -> Unit = {},
 )
