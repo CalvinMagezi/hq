@@ -5775,6 +5775,7 @@
     <string name="vault_topic_pick_none">No open topics yet. Name one below.</string>
     <string name="vault_topic_new_hint">A new topic\'s name</string>
     <string name="vault_topic_create">Create</string>
+    <string name="vault_topic_create_failed">Couldn\'t make that topic</string>
     <string name="vault_area_notes">Notes</string>
     <string name="vault_area_folders">Folders</string>
     <string name="vault_area_from_chat">From chat</string>

@@ -170,7 +170,7 @@ internal class NotesTopics(
             try {
                 val made = client.createTopic(name.trim()).topics.firstOrNull()
                 if (made == null) {
-                    state.update { s -> s.copy(topicPick = s.topicPick?.copy(busy = false), notice = Notice(app.getString(R.string.topic_err_generic))) }
+                    state.update { s -> s.copy(topicPick = s.topicPick?.copy(busy = false), notice = Notice(app.getString(R.string.vault_topic_create_failed))) }
                     return@launch
                 }
                 state.update { s -> s.copy(topicPick = s.topicPick?.copy(busy = false)) }
