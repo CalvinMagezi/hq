@@ -3237,6 +3237,51 @@ fn a_watch_the_user_already_turned_on_survives_the_cap() {
     );
 }
 
+/// A helper the chat starts watching while a topic is in front of the owner reports into it.
+#[test]
+fn a_watched_session_reports_into_the_topic_it_was_started_from() {
+    use hq_db::topics::{actions, filing, wire::Target, work};
+    let db = Arc::new(Database::open_memory().unwrap());
+    seed_session(&db, "hs-topic");
+    let (thread, topic) = db
+        .with_conn(|c| {
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let old: Vec<String> = (0..2)
+                .map(|i| {
+                    hq_db::chat::add_message(c, &main, "user", &format!("earlier {i}"))
+                        .map(|m| m.message_id)
+                })
+                .collect::<Result<_, _>>()?;
+            let out = actions::fold(
+                c,
+                &old,
+                &Target::New {
+                    name: "Shop site".into(),
+                },
+                actions::Ctx::owner(None),
+            )
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            let topic = out.topics[0].id.clone();
+            let said = hq_db::chat::add_message(c, &main, "user", "have a helper add the page")?;
+            filing::file(c, &said.message_id, &topic, filing::Source::Composer)?;
+            Ok((main, topic))
+        })
+        .unwrap();
+    let watch = NewWatch {
+        thread: &thread,
+        drive: false,
+        opted_out: false,
+    };
+    db.with_conn(|c| start_watch_capped(c, "hs-topic", watch, 10))
+        .unwrap();
+    let stamp = hq_db::topics::wire::WorkStamp {
+        session_id: Some("hs-topic".into()),
+        ..Default::default()
+    };
+    let found = db.with_conn(|c| work::topic_of(c, &stamp)).unwrap();
+    assert_eq!(found.map(|t| t.id), Some(topic));
+}
+
 #[test]
 fn sessions_started_without_a_chat_or_from_an_ask_are_capped_by_origin() {
     let db = Arc::new(Database::open_memory().unwrap());

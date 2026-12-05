@@ -317,6 +317,10 @@ pub fn start_watch_capped(
         registry::set_drive(c, session_id, false)?;
     }
     if found {
+        // Started while a topic was in front of the owner: its updates report into that topic.
+        if let Err(e) = hq_db::topics::work::bind_session(c, session_id, w.thread) {
+            tracing::debug!("topic for a watched session was not noted: {e:#}");
+        }
         // A default-on watch of a session with no usable goal stays observation-only.
         registry::enforce_gate(c, session_id)?;
         // A session the user already turned on keeps running; the cap limits new default-on starts.
