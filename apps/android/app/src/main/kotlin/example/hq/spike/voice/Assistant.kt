@@ -2,9 +2,13 @@ package example.hq.spike.voice
 
 import android.app.KeyguardManager
 import android.content.Context
+import android.app.assist.AssistContent
+import android.app.assist.AssistStructure
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.RemoteException
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
@@ -28,9 +32,9 @@ import kotlinx.coroutines.launch
 class AssistantService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
-        // Android would otherwise copy the text of whatever is on screen (and a screenshot) into this app on every
-        // press. HQ does not use it, so it is never collected.
-        setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+        // The screen's text and a picture of it are never wanted. What the session asks Android for is the app's own
+        // description of the page it shows (its web address), which arrives with the assist data, so that stays on.
+        setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
         example.hq.spike.measure.Counters.get(this).set(example.hq.spike.measure.Counter.AssistantChosen, 1)
         Log.i(TAG, "assistant ready")
     }
@@ -45,15 +49,52 @@ class AssistantSessionService : VoiceInteractionSessionService() {
     override fun onNewSession(args: Bundle?): VoiceInteractionSession = AssistantSession(this)
 }
 
-/** Draws nothing itself: it opens the voice screen, which asks for the unlock first, and steps aside. */
+/**
+ * Draws nothing itself: it opens the voice screen, which asks for the unlock first, and steps aside. When Android offers the
+ * screen it waits a moment for the app's description of it (the web address of a page or video) before opening, so the
+ * question can say what the owner was looking at.
+ */
 class AssistantSession(context: Context) : VoiceInteractionSession(context) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var opened = false
+    private val openAfterWait = Runnable { open() }
+
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         // Locked: nothing opens and the microphone stays off. The owner unlocks and asks again.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return hide()
+        opened = false
+        val offered = showFlags and SHOW_WITH_ASSIST != 0
+        ScreenContexts.begin(off = !offered)
+        if (!offered) return open()
+        handler.postDelayed(openAfterWait, CONTEXT_WAIT_MS)
+    }
+
+    /** The app under the sheet describing what it shows. Only its address and title are read; the screen's own text is never touched. */
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
+        super.onHandleAssist(data, structure, content)
+        ScreenContexts.set(ScreenContexts.read(context, structure?.activityComponent, content?.webUri, content?.structuredData))
+        open()
+    }
+
+    override fun onHide() {
+        handler.removeCallbacks(openAfterWait)
+        super.onHide()
+    }
+
+    private fun open() {
+        if (opened) return
+        opened = true
+        handler.removeCallbacks(openAfterWait)
         val intent = VoiceActivity.intent(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startAssistantActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         hide()
+    }
+
+    private companion object {
+        /** Android sends the assist data within a few hundred milliseconds; this is how long the sheet waits before opening without it. */
+        const val CONTEXT_WAIT_MS = 1_200L
     }
 }
 

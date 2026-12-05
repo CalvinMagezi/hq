@@ -130,6 +130,12 @@ class VoiceSessionTest {
         assertNull(session.state.value.problem)
     }
 
+    @Test fun theChipsXClearsTheChipAtOnce() {
+        session.refuse("x")
+        session.dropScreen()
+        assertNull(session.state.value.screen)
+    }
+
     @Test fun sendAgainWithNothingHeardDoesNothing() {
         session.sendAgain()
         assertEquals(VoicePhase.Idle, session.state.value.phase)

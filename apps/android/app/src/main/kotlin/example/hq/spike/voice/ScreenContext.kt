@@ -1,0 +1,114 @@
+package example.hq.spike.voice
+
+import android.content.ComponentName
+import android.content.Context
+import android.net.Uri
+import org.json.JSONObject
+import java.net.URI
+import java.net.URISyntaxException
+import java.util.Locale
+
+/**
+ * What the app under the sheet says it is showing: one web address, and a title for the chip. Nothing else is read from the
+ * screen (not its text, not a picture), and nothing here is saved: the address goes into the question as one visible line.
+ */
+data class ScreenContext(val address: String, val host: String, val title: String?, val at: Long) {
+    /** The chip's words: the page's own title when the app gave one, else where it is from. */
+    fun chip(): String = title ?: host
+}
+
+/** Which presses give HQ an address, and the shape an address must have. Pure, so a test can pin every rule. */
+object ScreenContextRules {
+    private const val MAX_ADDRESS = 400
+    private const val MAX_TITLE = 100
+
+    /** Packages whose screens are never looked at, however the app answers. Words, so a bank HQ has never heard of is still covered. */
+    private val DENIED_WORDS = listOf(
+        "bank", "wallet", "momo", "money", "pay", "finance", "bitwarden", "keepass", "lastpass", "1password",
+        "agilebits", "dashlane", "authenticator", "proton.android.pass", "launcher", "systemui", "keyguard", "lockscreen",
+    )
+
+    /** Parameter names that make an address a key to something private (a reset link, a signed download). Such an address is not attached. */
+    private val SECRET_PARAMS = listOf("token", "secret", "passw", "auth", "sig", "otp", "session", "access_key", "apikey", "api_key")
+
+    fun denied(pkg: String?, own: String): Boolean {
+        val p = pkg?.lowercase(Locale.ROOT) ?: return false
+        return p == own.lowercase(Locale.ROOT) || DENIED_WORDS.any { it in p }
+    }
+
+    /** The address as it will be sent, or null when it must not be: not http or https, has a login in it, carries a secret, or is too long. */
+    fun cleanAddress(raw: String?): Pair<String, String>? {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty() || text.length > MAX_ADDRESS || text.any { it.isWhitespace() || it.isISOControl() }) return null
+        val uri = try { URI(text) } catch (e: URISyntaxException) { return null }
+        val scheme = uri.scheme?.lowercase(Locale.ROOT)
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.lowercase(Locale.ROOT)?.removePrefix("www.")?.takeIf { it.isNotEmpty() } ?: return null
+        if (uri.rawUserInfo != null) return null
+        val names = uri.rawQuery.orEmpty().split('&').map { it.substringBefore('=').lowercase(Locale.ROOT) }
+        if (names.any { n -> SECRET_PARAMS.any { it in n } }) return null
+        // A fragment is where a single-page app keeps tokens; the page does not need it.
+        val noFragment = text.substringBefore('#')
+        return noFragment to host
+    }
+
+    /** The title from the page's JSON-LD (`name`, else `headline`), short and on one line; null when there is none. */
+    fun title(structuredData: String?): String? {
+        val json = structuredData?.takeIf { it.isNotBlank() } ?: return null
+        val o = try { JSONObject(json) } catch (e: org.json.JSONException) { return null }
+        val raw = o.optString("name").ifBlank { o.optString("headline") }
+        val line = raw.lines().firstOrNull().orEmpty().trim()
+        return line.takeIf { it.isNotEmpty() }?.take(MAX_TITLE)
+    }
+
+    /** Builds the context from what the system handed over, or null when this screen gives HQ nothing it may use. */
+    fun from(pkg: String?, own: String, webUri: String?, structuredData: String?, now: Long): ScreenContext? {
+        if (denied(pkg, own)) return null
+        val (address, host) = cleanAddress(webUri) ?: return null
+        return ScreenContext(address, host, title(structuredData), now)
+    }
+
+    /** The question as it is sent: the owner's words, then one visible line. HQ may fetch the address; the owner reads the same line in the chat. */
+    fun withReference(question: String, ctx: ScreenContext?): String =
+        if (ctx == null) question else "$question\n\n(on my screen: ${ctx.address})"
+}
+
+/** The context of the latest Home hold, in memory only. Each press clears the last one, so an old page can never ride along on a new question. */
+object ScreenContexts {
+    private const val FRESH_MS = 10 * 60_000L
+
+    @Volatile private var current: ScreenContext? = null
+
+    /** Android did not offer the screen to this press (the owner's "use text from screen" switch is off, or the phone has none). */
+    @Volatile var systemOff: Boolean = false
+        private set
+
+    fun begin(off: Boolean) {
+        current = null
+        systemOff = off
+    }
+
+    fun set(ctx: ScreenContext?) {
+        current = ctx
+    }
+
+    fun latest(now: Long = System.currentTimeMillis()): ScreenContext? = current?.takeIf { now - it.at in 0..FRESH_MS }
+
+    /** Reads an assist callback's pieces without keeping any of them. */
+    fun read(context: Context, component: ComponentName?, webUri: Uri?, structuredData: String?): ScreenContext? =
+        ScreenContextRules.from(component?.packageName, context.packageName, webUri?.toString(), structuredData, System.currentTimeMillis())
+}
+
+/** The one-line nudge to turn the Android switch on: shown at most [LIMIT] times, so it never nags. */
+object ScreenHint {
+    private const val PREFS = "voice"
+    private const val KEY = "screen_hint_shown"
+    const val LIMIT = 3
+
+    fun due(c: Context): Boolean = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt(KEY, 0) < LIMIT
+
+    fun markShown(c: Context) {
+        val p = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        p.edit().putInt(KEY, p.getInt(KEY, 0) + 1).apply()
+    }
+}
