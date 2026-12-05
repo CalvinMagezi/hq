@@ -128,6 +128,69 @@ pub(crate) fn file_reply(db: &hq_db::Database, message_id: &str, topic: Option<&
     }
 }
 
+/// Puts the topics a reply read into its meta as `from_topics` (the chips), as the owner sees them.
+/// Nothing is added for a topic that is gone or removed.
+pub(crate) fn add_from_topics(
+    db: &hq_db::Database,
+    meta: &mut Option<serde_json::Value>,
+    topic_ids: &[String],
+) {
+    if topic_ids.is_empty() {
+        return;
+    }
+    let refs = db
+        .with_conn(|c| hq_db::topics::read::from_topics(c, topic_ids))
+        .unwrap_or_default();
+    if refs.is_empty() {
+        return;
+    }
+    let meta = meta.get_or_insert_with(|| serde_json::Value::Object(Default::default()));
+    meta["from_topics"] = serde_json::to_value(refs).unwrap_or_default();
+}
+
+/// Records that a saved reply drew on these topics, so a later release can show related topics.
+pub(crate) fn link_from_topics(
+    db: &hq_db::Database,
+    reply: &hq_db::chat::ChatMessage,
+    topic_ids: &[String],
+) {
+    if topic_ids.is_empty() {
+        return;
+    }
+    if let Err(e) = db
+        .with_conn(|c| hq_db::topics::read::link(c, &reply.message_id, &reply.thread_id, topic_ids))
+    {
+        tracing::warn!("topics: could not link a reply: {e:#}");
+    }
+}
+
+/// The `topics:sync` frame to send once `topic_manage` changed something (its result carries the
+/// event), so every device refetches the cards and headers. `None` for any other tool, a refusal,
+/// or an offer (which is a chat message, not a topic change).
+pub(crate) fn sync_after_tool(
+    db: &hq_db::Database,
+    thread_id: &str,
+    tool: &str,
+    result: &str,
+) -> Option<String> {
+    if tool != hq_tools::topic_manage::TOOL {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(result).ok()?;
+    v.get("event")?.as_i64()?;
+    let topics: Vec<String> = db
+        .with_conn(|c| {
+            let tag = v.get("topic").and_then(|t| t.as_str()).unwrap_or_default();
+            Ok(hq_db::topics::store::resolve(c, tag)?
+                .map(|t| t.id)
+                .into_iter()
+                .collect())
+        })
+        .unwrap_or_default();
+    let rev = db.with_conn(hq_db::topics::store::rev).ok()?;
+    serde_json::to_string(&crate::topics_api::sync_frame(thread_id, rev, topics)).ok()
+}
+
 #[derive(Deserialize)]
 pub(crate) struct ImpactQuery {
     from: String,

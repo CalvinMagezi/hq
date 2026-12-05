@@ -549,6 +549,12 @@ impl GovernedTool {
             return Ok(text_result(refusal));
         }
 
+        // Filing messages into topics, and offering to, is for a clean chat the owner typed in.
+        if let Some(refusal) = super::tainted_calls::topic_refusal(tool_name, &args, &self.taint) {
+            info!(tool = tool_name, "refused by the topic policy");
+            return Ok(text_result(refusal));
+        }
+
         // The web is decided by code, never asked: see `web_refusal`. A site the owner allowed
         // (trusted domains and approvals) still goes through.
         if let Some(refusal) = self.web_refusal(&args) {
@@ -672,7 +678,9 @@ impl AgentTool for GovernedTool {
         // request says is.
         let stays_clean = (tool_name == hq_tools::host_run::TOOL
             && !hq_tools::host_run::output_taints(&args))
-            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args));
+            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args))
+            || (tool_name == hq_tools::topic_read::TOOL
+                && !hq_tools::topic_read::output_taints(&args));
         let mut result = self.execute_governed(id, args).await;
         if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {
             self.taint.mark(tool_name);

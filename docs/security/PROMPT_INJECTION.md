@@ -182,6 +182,48 @@ fetch for the rest of its life; it asks while the reply that read outside text i
 the model. The addresses a chat saw arrive (`hq_db::thread_seen_urls`) are still kept per thread
 for seven days, unchanged.
 
+### The topic index
+
+With Topics on, the main chat's history ends with one short message listing the open topics
+(`hq_agent::fold::topic_index`, built from `hq_db::topics::index`). One line written from outside
+text would taint every turn, so a name gets in only through `hq_db::topics::trust::model_name`: the
+owner's own words, or an initiative none of whose tasks is `origin_tainted`. A name HQ made up never
+gets in, and names are flattened to one plain line (no quotes, brackets or line breaks). The index
+goes into HQ's own turns only, never into a helper's brief. A name never comes from a message body.
+
+Each topic can also carry a model-written summary (`hq_db::topics::summary`). It is `tainted` when any
+message it read was a question from someone other than the owner, a reply written after untrusted
+reading, or about a task marked `origin_tainted`, and it stays tainted until rebuilt. Only the
+line of an untainted, current summary is added to the index; the owner's card and page show every
+summary. A summary is ignored (and deleted on the next pass) as soon as a message leaves its topic
+or is deleted, so it never outlives what it was written from. Secrets are redacted before storage.
+
+HQ opens a topic with `topic_read` (`hq_tools::topic_read`; `history_restore` with a `#tag` is the same
+read). Its default part is the summary, served only when it is current, untainted and the topic's
+name passes `model_name`; that call is the one `topic_read` use that leaves the chat clean
+(`output_taints`, read by `governed_tool` before the call). `part=messages` returns the topic's own
+messages, which are outside text as far as taint goes, so it marks the turn exactly like
+`history_restore`; off-the-record messages and notices are never returned. A model that guesses an
+HQ-named tag gets no name and no summary. The tool is not registered while Topics is off and is not
+in the MCP registry. A reply that read a topic records its id in `topic_links` and shows a
+"From <topic>" chip (`meta.from_topics`, ids resolved at save, never taken from model text).
+
+`topic_manage` (fold, suggest, unfold, settle, bring back) is HQ tidying the owner's topics. It moves
+and deletes no message, and each change is an event with actor `hq` that the owner's Undo reverses.
+`fold`, `suggest` and `settle` are refused by code (`tainted_calls::topic_refusal`, not an approval
+card) once the chat has read outside text or when the turn nobody typed; `unfold` and `bring_back` only
+show more and stay available. A topic HQ makes gets an HQ-made name (never shown to a model) and its
+messages are filed as `classifier`, so a later rule may still move them. A helper or an outside
+caller is refused inside the tool. Settling by the clock (`topics::settle`, no model) skips a topic
+the owner kept open, one with something waiting on them, a running helper or a task in progress.
+
+The classifier (`topics.classify`, off by default) reads loose chat and can only do two things, both
+checked in code and not left to the model: file a message under a tag that was in its prompt, with
+confidence at least 0.85, and post one owner-facing offer (a notice with `meta.fold_offer`) that does
+nothing until the owner taps it. A question from someone other than the owner and a reply written
+after untrusted reading are never sent to it, so neither can be filed nor lend words to a proposed
+name; the name is flattened to plain words and the owner sees it before it becomes a topic.
+
 ## Tests
 
 `crates/hq-agent/src/governance/injection_tests.rs` stubs a `web_fetch` that

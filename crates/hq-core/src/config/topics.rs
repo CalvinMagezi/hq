@@ -10,10 +10,23 @@ pub struct TopicsConfig {
     #[serde(default)]
     pub enabled: bool,
 
-    /// Minutes with nothing from the owner on any device before quiet topics fold by themselves
-    /// (R4; read-only until then).
+    /// Minutes with nothing from the owner on any device before quiet topics fold by themselves.
+    /// Messages the owner has not seen are never folded.
     #[serde(default = "default_fold_after_minutes")]
     pub fold_after_minutes: u32,
+
+    /// Let a model write each quiet topic's running summary (its card line, its page, and the line
+    /// HQ sees in the topic index). The messages go to the provider that `context_fold.model`
+    /// uses, as a chat fold already does. Off keeps every topic summary-free.
+    #[serde(default = "default_summaries")]
+    pub summaries: bool,
+
+    /// Let a model sort loose chat into your topics, and offer a new topic when six or more
+    /// messages clearly form one (`meta.fold_offer`, always your tap). The messages and the names
+    /// of topics HQ may mention go to the provider `context_fold.model` uses. Off until you turn it
+    /// on, because its mistakes are not measured yet.
+    #[serde(default)]
+    pub classify: bool,
 
     /// Quiet days before a topic settles back into the chat (R5; read-only until then).
     #[serde(default = "default_settle_after_days")]
@@ -22,6 +35,10 @@ pub struct TopicsConfig {
 
 fn default_fold_after_minutes() -> u32 {
     60
+}
+
+fn default_summaries() -> bool {
+    true
 }
 
 fn default_settle_after_days() -> u32 {
@@ -33,6 +50,8 @@ impl Default for TopicsConfig {
         Self {
             enabled: false,
             fold_after_minutes: default_fold_after_minutes(),
+            summaries: default_summaries(),
+            classify: false,
             settle_after_days: default_settle_after_days(),
         }
     }
@@ -49,6 +68,7 @@ mod tests {
         assert_eq!((d.fold_after_minutes, d.settle_after_days), (60, 7));
         let parsed: TopicsConfig = serde_yaml::from_str("{}").unwrap();
         assert!(!parsed.enabled);
+        assert!(parsed.summaries && !parsed.classify);
         assert_eq!(parsed.fold_after_minutes, 60);
         let on: TopicsConfig = serde_yaml::from_str("enabled: true").unwrap();
         assert!(on.enabled && on.settle_after_days == 7);

@@ -337,6 +337,17 @@ impl SessionBuilder {
             tools.push(Box::new(hq_tools::spill::ToolOutputReadTool::new(
                 vault_path.to_path_buf(),
             )));
+            // Opens one topic of the main chat, and tidies them when asked. Only while Topics is on, so a phone that never
+            // turned it on pays nothing for it; it is a deferred tool, found by its hint or by
+            // the topic list's own heading.
+            if hq_db::owner_prefs::topics_on(db, self.config.topics.enabled) {
+                tools.push(Box::new(hq_tools::topic_read::TopicReadTool::new(
+                    db.clone(),
+                )));
+                tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(
+                    db.clone(),
+                )));
+            }
         }
 
         // Self-update lifecycle — branch + test + reinstall of HQ's own binary

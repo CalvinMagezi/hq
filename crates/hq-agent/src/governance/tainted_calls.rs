@@ -152,6 +152,19 @@ pub(super) fn identity_refusal(tool: &str, args: &Value, taint: &TaintTracker) -
     })
 }
 
+/// Why folding messages into a topic, suggesting a fold or settling a topic is refused, or `None`.
+/// They file the owner's messages, hide a topic and put HQ's words on their screen, so, like HQ's
+/// identity note, they are refused by code to a chat that has read outside text and to a turn
+/// nobody typed. Unfolding and bringing back only show more, and the owner can undo every change.
+pub(super) fn topic_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    if tool != hq_tools::topic_manage::TOOL || !hq_tools::topic_manage::needs_clean_chat(args) {
+        return None;
+    }
+    (taint.is_tainted() || taint.is_unattended()).then(|| {
+        "Not done: HQ files messages into topics, and offers to, only in a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Say in your reply what you would group, and the owner can ask again.".to_string()
+    })
+}
+
 fn coder_write(args: &Value) -> bool {
     let action = args
         .get("action")
@@ -663,6 +676,32 @@ mod tests {
         }] {
             assert!(identity_refusal(tool, &learn, &refused).is_some());
             assert!(identity_refusal(tool, &json!({ "action": "refresh" }), &refused).is_some());
+        }
+    }
+
+    #[test]
+    fn folding_suggesting_and_settling_need_a_clean_typed_chat_and_the_rest_do_not() {
+        let tool = hq_tools::topic_manage::TOOL;
+        let fold = json!({ "action": "fold", "name": "X", "messages": ["m:aaaa"] });
+        let suggest = json!({ "action": "suggest", "name": "X", "messages": ["m:aaaa"] });
+        assert_eq!(topic_refusal(tool, &fold, &TaintTracker::new()), None);
+        assert_eq!(topic_refusal("vault_write", &fold, &tainted()), None);
+        let unattended = TaintTracker::new();
+        unattended.set_unattended();
+        for refused in [tainted(), unattended] {
+            assert!(topic_refusal(tool, &fold, &refused).is_some());
+            assert!(topic_refusal(tool, &suggest, &refused).is_some());
+            assert!(
+                topic_refusal(tool, &json!({ "action": "settle", "topic": "x" }), &refused)
+                    .is_some()
+            );
+            for action in ["unfold", "bring_back"] {
+                assert_eq!(
+                    topic_refusal(tool, &json!({ "action": action, "topic": "x" }), &refused),
+                    None,
+                    "{action}"
+                );
+            }
         }
     }
 }

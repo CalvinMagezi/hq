@@ -59,9 +59,11 @@ fn refuse(e: ActionError) -> ApiError {
         ActionError::UnknownTopic | ActionError::UnknownMessage | ActionError::UnknownEvent => {
             ApiError::NotFound(code)
         }
-        ActionError::Changed | ActionError::AlreadyUndone | ActionError::NotSettled => {
-            ApiError::Conflict(code)
-        }
+        ActionError::Changed
+        | ActionError::AlreadyUndone
+        | ActionError::NotSettled
+        | ActionError::NotOpen
+        | ActionError::NotFolded => ApiError::Conflict(code),
         ActionError::BadName
         | ActionError::BadMessages
         | ActionError::BadTarget
@@ -71,15 +73,19 @@ fn refuse(e: ActionError) -> ApiError {
 }
 
 /// Tells every device a topic changed so each refetches what it shows.
-fn broadcast_sync(state: &WsState, thread_id: &str, rev: i64, topic_ids: Vec<String>) {
-    let frame = SyncFrame {
+pub(crate) fn broadcast_sync(state: &WsState, thread_id: &str, rev: i64, topic_ids: Vec<String>) {
+    if let Ok(text) = serde_json::to_string(&sync_frame(thread_id, rev, topic_ids)) {
+        state.broadcast(&text);
+    }
+}
+
+/// The `topics:sync` frame.
+pub(crate) fn sync_frame(thread_id: &str, rev: i64, topic_ids: Vec<String>) -> SyncFrame {
+    SyncFrame {
         kind: SYNC_FRAME_TYPE.into(),
         thread_id: thread_id.to_string(),
         rev,
         topic_ids,
-    };
-    if let Ok(text) = serde_json::to_string(&frame) {
-        state.broadcast(&text);
     }
 }
 

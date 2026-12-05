@@ -77,6 +77,8 @@ pub mod task_classifier;
 pub mod task_lifecycle_settings;
 pub mod task_placement;
 pub mod tasks;
+pub mod topic_manage;
+pub mod topic_read;
 pub mod usage_forecast;
 pub mod vault;
 pub mod vault_health;

@@ -15,6 +15,8 @@ const MAX_STEP_RESULT_CHARS: usize = 1_000;
 const MAX_REASONING_CHARS: usize = 20_000;
 /// Most remembered notes one reply records. Recall shows at most five.
 const MAX_RECALLED: usize = 10;
+/// Most topics one reply shows as "From" chips.
+const MAX_FROM_TOPICS: usize = 3;
 /// Longest tool result sent live to the browser; the full result stays in the session.
 pub(super) const LIVE_RESULT_CHARS: usize = 4_000;
 const REDACTED: &str = "[REDACTED]";
@@ -68,6 +70,9 @@ pub(super) struct TurnRecord {
     off_record: bool,
     /// The topic the turn's message was filed in, so its reply is filed there too.
     topic: Option<String>,
+    /// Topics this reply read (`topic_read`, `history_restore` with a `#tag`), by id, in order. Each
+    /// becomes a "From <topic>" chip and a `topic_links` row when the reply is saved.
+    from_topics: Vec<String>,
 }
 
 /// Wall-clock start of a reply (milliseconds since the epoch), taken when its record is made.
@@ -108,6 +113,8 @@ pub(super) struct ReplyToSave {
     pub topic: Option<String>,
     /// The kind of offer the meta carries, to note it as shown once the reply has an id.
     pub offer_kind: Option<&'static str>,
+    /// Topic ids the reply read, to chip and link once it has an id.
+    pub from_topics: Vec<String>,
 }
 
 impl TurnRecord {
@@ -240,6 +247,11 @@ impl TurnRecord {
                 result,
             } => {
                 self.collect_files(tool_name, result);
+                for id in hq_tools::topic_read::topic_ids_in_result(tool_name, result) {
+                    if !self.from_topics.contains(&id) && self.from_topics.len() < MAX_FROM_TOPICS {
+                        self.from_topics.push(id);
+                    }
+                }
                 if let Some(step) = self.steps.iter_mut().find(|s| &s.id == tool_call_id) {
                     step.result = Some(result_preview(result, MAX_STEP_RESULT_CHARS));
                     step.duration_ms = Some(step.started.elapsed().as_millis() as u64);
@@ -328,6 +340,13 @@ impl TurnRecord {
             off_record: self.off_record,
             topic: self.topic.clone(),
             offer_kind,
+            // A reply written inside a topic that only read that same topic has nothing to point at.
+            from_topics: self
+                .from_topics
+                .iter()
+                .filter(|id| self.topic.as_deref() != Some(id.as_str()))
+                .cloned()
+                .collect(),
         })
     }
 

@@ -262,6 +262,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             state
                 .reply_notices
                 .presence(&client, looking, std::time::Instant::now());
+            crate::topic_idle::note_presence(state, looking).await;
         }
         ClientMsg::Other => info!(msg = %text, "ws client message"),
     }
@@ -350,10 +351,12 @@ fn save_reply_message(
     final_text: Option<&str>,
     stopped: bool,
 ) -> Option<hq_db::chat::ChatMessage> {
-    let reply = record
+    let mut reply = record
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take(final_text, stopped)?;
+    let from_topics = std::mem::take(&mut reply.from_topics);
+    crate::topic_send::add_from_topics(db, &mut reply.meta, &from_topics);
     let saved = db
         .with_conn(|conn| {
             hq_db::chat::add_message_marked(
@@ -375,6 +378,7 @@ fn save_reply_message(
         crate::offers_api::record_shown(db, &saved.message_id, kind);
     }
     crate::topic_send::file_reply(db, &saved.message_id, reply.topic.as_deref());
+    crate::topic_send::link_from_topics(db, &saved, &from_topics);
     Some(saved)
 }
 
@@ -1123,6 +1127,18 @@ impl ChatTurn {
             };
             if let Some(msg) = session_event_json(&event, &tid, &runs) {
                 let _ = tx.send(msg);
+            }
+            if let SessionEvent::ToolEnd {
+                tool_name, result, ..
+            } = &event
+                && let Some(frame) = crate::topic_send::sync_after_tool(
+                    &db,
+                    tid.as_deref().unwrap_or_default(),
+                    tool_name,
+                    result,
+                )
+            {
+                let _ = tx.send(frame);
             }
             for msg in helpers::start_messages(&tid, &runs) {
                 let _ = tx.send(msg);

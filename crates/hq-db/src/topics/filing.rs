@@ -17,6 +17,8 @@ pub enum Source {
     Reply,
     /// HQ's reply to a message that was filed in the topic.
     Turn,
+    /// A model sorted it into the topic (`topics.classify`); the owner can move it out.
+    Classifier,
 }
 
 impl Source {
@@ -25,6 +27,7 @@ impl Source {
             Source::Composer => "composer",
             Source::Reply => "reply",
             Source::Turn => "turn",
+            Source::Classifier => "classifier",
         }
     }
 }

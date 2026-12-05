@@ -756,3 +756,19 @@ async fn reading_the_pull_request_again_after_the_yes_asks_again() {
         "a second card, for what HQ read now"
     );
 }
+
+// Tidying topics never waits for the owner: nothing is deleted or moved, each change is an event
+// the owner can undo, and the two actions that put HQ's words on screen are refused by code once
+// the chat read outside text (`tainted_calls::topic_refusal`).
+#[test]
+fn opening_and_tidying_topics_never_waits_for_the_owner() {
+    for tool in ["topic_read", "topic_manage"] {
+        assert_eq!(zone_of(tool), Zone::A, "{tool}");
+        for action in ["fold", "suggest", "unfold", "settle", "bring_back"] {
+            assert!(
+                !needs_owner(tool, "memory", &json!({"action": action, "topic": "x"})),
+                "{tool} {action}"
+            );
+        }
+    }
+}

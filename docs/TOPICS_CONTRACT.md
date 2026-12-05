@@ -40,8 +40,12 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | `meta.work` on messages, drive-on notice once per session | R1 |
 | `GET /api/topics/config`, `view=topics`, topic routes, actions, `topics:sync`, edit guard, `topic` on the send frame | R2 |
 | Search by `#tag` and topic, topic id on search hits | R3 |
-| `line` on cards, `summary` on a topic, `meta.from_topics` on replies | R4 |
-| Settle, bring back, `group` items, `related` | R5 |
+| Quiet topics fold by themselves after `fold_after_minutes` away (`folded_by: idle`, a `job` event, Undo works, `topics:sync` follows); no wire change | R4 |
+| `meta.fold_offer` from the classifier (`topics.classify`, off by default): a notice at the end of the chat, at most one a day; loose messages it is sure of are filed with `source: classifier` | R4 |
+| `line` on cards and `summary` on a topic (a model writes them once a topic has been quiet 15 minutes; they appear on the next fetch, no sync frame) | R4 |
+| `meta.from_topics` on a reply that read a topic with `topic_read` or `history_restore` (at most three, owner-visible names) | R4 |
+| Settle (a topic quiet for `settle_after_days` goes back into the chat under `tag_header` items, its cards and markers go, `topics:sync` follows), bring back, `group` items for neighbouring quiet cards, `related` on a topic page (topics HQ's replies tied together) | R5 |
+| HQ can tidy topics on request (`topic_manage`: fold, suggest, unfold, settle, bring back); every change is an event with actor `hq` that Undo takes back | R6 |
 
 Until a piece lands the route answers 404 (or the field is absent), which is the "old server"
 case above, so a client built against this file works against every server in between.
@@ -140,7 +144,8 @@ type Item =
 * `card`: a folded topic's latest stretch. `count` messages are hidden behind it. `stretches` is
   how many earlier stretches the topic has (each one a `marker` at its own time). `needs_owner`
   and `running` drive the card's state; a card that needs the owner is never inside a `group`.
-  `line` is one line of where the topic stands and is absent until R4. `first_at` is when the
+  `line` is one line of where the topic stands, under 100 characters, absent until a summary exists
+  (and while the summary is out of date: a message left the topic or was deleted). `first_at` is when the
   stretch's first message was written. `undo_event` is the event that made the fold, present only
   while `POST /api/topics/events/{id}/undo` would still be accepted: draw "Undo" when it is there
   and not otherwise (a later action on the topic, or the undo itself, removes it).
@@ -148,8 +153,13 @@ type Item =
 * `tag_header`: above each stretch of a settled topic (R5), so its messages read under `#tag`.
   `message_count` is the topic's messages ("52 messages") and `settled_at` when it settled
   ("settled 19 November"); `settled_at` is absent while the topic is open.
-* `group`: neighbouring quiet cards collapsed into one "N topics" row (R5). `topics` is at most
-  three, newest first; `fold_ids` is all of them.
+* `group`: two or more neighbouring quiet cards (nothing waiting on the owner, no helper running)
+  collapsed into one "N topics" row (R5). `topics` is at most three, newest first; `fold_ids` is all
+  of them; `count` is how many topics; `item_id` is `group:<oldest fold id>`. A page always holds a
+  whole run, so it may be a few items over `limit`, and a group is the same group on every page.
+  A topic that settles loses its card and markers; its messages are plain `message` items and each
+  stretch (a run of its messages with nothing else between) starts with a `tag_header` whose
+  `item_id` is `tag:<first message id>`. The list is `view: "topics"` while any such header exists.
 
 Accessibility is the client's: a card is a button with its state in the label, and colour is never
 the only signal.
@@ -313,7 +323,7 @@ not narrowed by a `topic` filter.
 * `meta.from_topics: TopicRef[]` on an assistant reply that used another topic: draw a "From
   <name>" chip, and offer "Continue there" (open that topic).
 * `line` on cards, `summary` on topic pages, `related` on topic pages.
-* `meta.fold_offer` (R6): an assistant message that offers to fold a new subject carries
+* `meta.fold_offer` (written by the classifier from R4, by a tool in R6): an assistant message that offers to fold a new subject carries
   `{ name: string, message_ids: string[] }` in its meta. `name` is HQ's proposed topic name (1 to
   80 characters, shown as text and never trusted as anything else), `message_ids` are main-chat
   messages on the record, oldest first. The client draws "New subject. Fold "name" (N messages)
