@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.TopicItem
 import example.hq.spike.data.WatchedSession
 import example.hq.spike.data.WorkKind
 import example.hq.spike.ui.chat.blocks.Plain
@@ -17,6 +18,14 @@ sealed interface ChatItem {
     data class Work(val id: String, val groupKey: String, val sessionId: String?, val messages: List<UiMessage>) : ChatItem {
         override val key: String get() = "work:$id"
     }
+
+    /** A card, marker, tag header or group of the topics view (docs/TOPICS_CONTRACT.md section 3); its key is the server's `item_id`. */
+    data class Topic(val item: TopicItem) : ChatItem {
+        override val key: String get() = item.itemId
+    }
+
+    /** "Today", "Monday": above the first card or group of a day. [at] is the time of the item it sits above. */
+    data class Day(override val key: String, val at: String) : ChatItem
 }
 
 /** What a row shows of its helper. */
@@ -94,6 +103,8 @@ object WorkRows {
         when (item) {
             is ChatItem.Bubble -> item.message.id == id
             is ChatItem.Work -> item.messages.any { it.id == id }
+            is ChatItem.Topic -> TopicItems.stands(item.item, id)
+            is ChatItem.Day -> false
         }
     }
 }

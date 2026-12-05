@@ -55,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -98,7 +99,12 @@ fun ChatScreen(
             }
             away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (state.messages.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
+                val topicPage = state.topics.page
+                // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
+                Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
+                }
+                if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
                 SlashPalette(state.draft, actions.onSlash, Modifier.align(Alignment.BottomCenter))
             }
             // Follow-up pills are not drawn here: they sit in the conversation, after the last message, so they never take room from a reply.
@@ -164,14 +170,17 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (Strin
         if (state.sessions.open) SessionsSheet(state.sessions, actions)
         if (state.addOpen) AddSheet(actions, pickers)
         state.picker?.let { PickerSheet(it, actions) }
-        state.pressed?.let { id -> state.messages.firstOrNull { it.id == id }?.let { MessageActionsSheet(state, it, blocks, actions) } }
+        state.pressed?.let { id -> state.findMessage(id)?.let { MessageActionsSheet(state, it, blocks, actions) } }
+        state.topics.groupOpen?.let { id ->
+            (state.topics.items.firstOrNull { it.itemId == id } as? example.hq.spike.data.TopicItem.Group)?.let { TopicGroupSheet(it, actions.onOpenTopic, actions.onCloseGroup) }
+        }
         state.used?.let { id ->
-            state.messages.firstOrNull { it.id == id }?.let { m ->
+            state.findMessage(id)?.let { m ->
                 UsedSheet(ReplyUsages.of(m.tools), onOpenNote = { path -> actions.onCloseUsed(); actions.onOpenNote(path) }, onOpenPage = actions.onOpenLink, onClose = actions.onCloseUsed)
             }
         }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
-        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null
+        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null || state.topics.groupOpen != null
         androidx.compose.runtime.CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides coversBar) {
             state.notice?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }
@@ -195,9 +204,10 @@ private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<Int> = emptyList()) {
     // The list runs from the bottom, so the newest item is first and the failed card sits under a half-written reply.
-    val waitingFirst = remember(state.messages) { state.messages.filter { it.queued }.asReversed() }
-    // Helper lines of one piece of work fold into one row; everything else is a bubble.
-    val newestFirst = remember(state.messages) { WorkRows.build(state.messages.filterNot { it.queued }).asReversed() }
+    // A message waiting for a topic is drawn on that topic's page, not here.
+    val waitingFirst = remember(state.messages) { state.messages.filter { it.queued && it.topic == null }.asReversed() }
+    // Helper lines of one piece of work fold into one row; everything else is a bubble. With topics on, the server's cards and markers stand in the list too.
+    val newestFirst = remember(state.messages, state.topics.items) { TopicItems.build(state.messages.filterNot { it.queued }, state.topics.items).asReversed() }
     val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
     val list = rememberLazyListState()
@@ -208,13 +218,15 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
     var lit by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.focus) {
         val id = state.focus?.id ?: return@LaunchedEffect
-        val at = WorkRows.indexOfMessage(newestFirst, id)
+        // A message a card or marker hides is found by the item that stands for it.
+        val byItem = state.focus.itemId?.let { TopicItems.indexOfItem(newestFirst, it) } ?: -1
+        val at = if (byItem >= 0) byItem else WorkRows.indexOfMessage(newestFirst, id)
         if (at < 0) return@LaunchedEffect
         // A result inside a folded row opens the row, so the message it found is the one on screen.
         (newestFirst[at] as? ChatItem.Work)?.let { opened[it.key] = true }
         // The list runs from the bottom: a negative offset lifts the message off the bottom edge so what came after it shows too.
         list.scrollToItem(waitingFirst.size + at, -list.layoutInfo.viewportSize.height / 3)
-        lit = id
+        lit = (newestFirst[at] as? ChatItem.Topic)?.item?.itemId ?: id
         delay(LIT_MS)
         lit = null
     }
@@ -233,8 +245,9 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
     }
     // The way back to the latest sits in its own row under the list, so it never lies over a message.
     Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
+            Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
             // Follow-up pills come last in the flow, just under the newest reply, and scroll away with it.
@@ -250,8 +263,20 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
                         entry, WorkRows.info(state.sessions.sessions, entry.sessionId), opened[entry.key] == true,
                         { opened[entry.key] = opened[entry.key] != true }, blocks,
                     )
+                    is ChatItem.Topic -> TopicRowView(entry.item, entry.item.itemId == lit, actions.onOpenTopic, actions.onOpenGroup)
+                    is ChatItem.Day -> DayLabelView(entry.at)
                 }
             }
+        }
+        // Reading old history: the day the top of the screen is on, so a long scroll back keeps its bearings.
+        if (state.topics.on) {
+            val backDay by remember(newestFirst) { derivedStateOf {
+                val key = list.layoutInfo.visibleItemsInfo.lastOrNull()?.key
+                newestFirst.firstOrNull { it.key == key }?.let { TopicWords.timeOf(it) }
+            } }
+            val shown = backDay?.takeIf { away && TopicWords.isEarlierDay(it, java.time.Instant.now(), java.time.ZoneId.systemDefault()) }
+            if (shown != null) ScrolledBackLabel(remember(shown) { TopicWords.longDate(shown) }, Modifier.align(Alignment.TopCenter).padding(top = 6.dp))
+        }
         }
         if (state.hasNewer || away) {
             Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
@@ -264,7 +289,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions, lit: Boolean = false) {
+internal fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions, lit: Boolean = false) {
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = !m.id.startsWith("local-") && !m.sending && !m.queued
     Column(

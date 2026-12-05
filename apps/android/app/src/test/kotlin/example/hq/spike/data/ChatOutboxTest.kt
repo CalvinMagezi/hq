@@ -30,6 +30,16 @@ class ChatOutboxTest {
     }
 
     @Test
+    fun theTopicAMessageWasWrittenInsideSurvivesARestart() {
+        val f = File(dir.root, "chat_outbox.json")
+        box(f).add(entry("a").copy(topic = "t1"))
+        box(f).add(entry("b"))
+        val again = box(f).all()
+        assertEquals("t1", again[0].topic)
+        assertNull(again[1].topic)
+    }
+
+    @Test
     fun theHundredAndFirstMessageIsRefusedAndNothingIsDropped() {
         val b = box()
         repeat(ChatOutbox.LIMIT) { assertEquals(ChatOutbox.Added.Ok, b.add(entry("m$it"))) }

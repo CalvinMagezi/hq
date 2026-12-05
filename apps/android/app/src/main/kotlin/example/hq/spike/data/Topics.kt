@@ -101,8 +101,8 @@ sealed interface TopicItem {
         val firstAt: String = "",
     ) : TopicItem
 
-    /** Above each stretch of a settled topic, so its messages read under their `#tag`. */
-    data class TagHeader(override val itemId: String, val topic: TopicRef, val at: String) : TopicItem
+    /** Above each stretch of a settled topic, so its messages read under their `#tag`. [messageCount] is the whole topic's; [settledAt] is null while it is open. */
+    data class TagHeader(override val itemId: String, val topic: TopicRef, val at: String, val messageCount: Int = 0, val settledAt: String? = null) : TopicItem
 
     /** Neighbouring quiet cards collapsed into one "N topics" row; [topics] is at most three, newest first. */
     data class Group(override val itemId: String, val count: Int, val topics: List<TopicRef>, val foldIds: List<String>, val firstAt: String, val lastAt: String) : TopicItem
@@ -113,8 +113,11 @@ data class TopicsView(val flat: Boolean, val rev: Long, val items: List<TopicIte
     val messages: List<StoredMessage> get() = items.filterIsInstance<TopicItem.Msg>().map { it.message }
 }
 
-/** What to open for a deep link to one message. [topic] is null when the message is loose; [foldId] when nothing hides it. */
-data class Placement(val topic: TopicRef?, val foldId: String?, val settled: Boolean)
+/**
+ * What to open for a deep link to one message. [topic] is null when the message is loose; [foldId] when nothing hides it.
+ * [itemId] is the item of the mixed list that stands for the message: `card:<fold>`, `marker:<fold>` or `m:<message id>`.
+ */
+data class Placement(val topic: TopicRef?, val foldId: String?, val settled: Boolean, val threadId: String? = null, val itemId: String? = null)
 
 data class LinkedTask(val id: String, val displayId: String, val title: String, val status: String)
 data class LinkedSession(val id: String, val name: String, val state: String)
@@ -178,7 +181,7 @@ object TopicsWire {
             "marker" -> id?.let { i -> TopicRef.from(o.optJSONObject("topic"))?.let { t ->
                 TopicItem.Marker(i, t, o.optString("fold_id", ""), o.optInt("count", 0), o.optString("first_message_id", ""), o.optString("last_message_id", ""), o.optString("at", ""), o.optString("first_at", ""))
             } }
-            "tag_header" -> id?.let { i -> TopicRef.from(o.optJSONObject("topic"))?.let { TopicItem.TagHeader(i, it, o.optString("at", "")) } }
+            "tag_header" -> id?.let { i -> TopicRef.from(o.optJSONObject("topic"))?.let { TopicItem.TagHeader(i, it, o.optString("at", ""), o.optInt("message_count", 0), o.optStringOrNull("settled_at")) } }
             "group" -> id?.let { i ->
                 TopicItem.Group(i, o.optInt("count", 0), TopicRef.listFrom(o.optJSONArray("topics")), o.optJSONArray("fold_ids").strings(), o.optString("first_at", ""), o.optString("last_at", ""))
             }
@@ -202,7 +205,7 @@ object TopicsWire {
 
     fun placement(body: String): Placement {
         val o = JSONObject(body)
-        return Placement(TopicRef.from(o.optJSONObject("topic")), o.optStringOrNull("fold_id"), o.optBoolean("settled", false))
+        return Placement(TopicRef.from(o.optJSONObject("topic")), o.optStringOrNull("fold_id"), o.optBoolean("settled", false), o.optStringOrNull("thread_id"), o.optStringOrNull("item_id"))
     }
 
     fun detail(body: String): TopicDetail? {

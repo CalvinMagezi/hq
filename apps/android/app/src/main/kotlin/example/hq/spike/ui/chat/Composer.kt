@@ -55,7 +55,7 @@ fun Composer(state: ChatUiState, actions: ChatActions, onVoice: () -> Unit = {})
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (state.files.isNotEmpty()) FileChips(state.files, actions)
-        state.replyingTo?.let { id -> ReplyBar(state.messages.firstOrNull { it.id == id }, actions.onCancelReply) }
+        state.replyingTo?.let { id -> ReplyBar(state.findMessage(id), actions.onCancelReply) }
         if (state.offRecord) OffRecordLine()
         if (state.contexts.isNotEmpty() || state.editing != null) ItemChips(state, actions)
         MessageRow(state, actions, onVoice)
@@ -158,7 +158,7 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
                 .border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner ->
                 Box {
-                    if (state.draft.isEmpty()) Text(stringResource(R.string.chat_message_hq), style = HqType.Body, color = Mts.InkMuted)
+                    if (state.draft.isEmpty()) Text(state.topics.page?.let { stringResource(R.string.topic_composer_label, it.topic.name) } ?: stringResource(R.string.chat_message_hq), style = HqType.Body, color = Mts.InkMuted, maxLines = 1)
                     inner()
                 }
             },

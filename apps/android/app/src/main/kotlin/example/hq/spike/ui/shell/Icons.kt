@@ -22,6 +22,7 @@ private fun outline(name: String, vararg paths: String): ImageVector {
 }
 
 object HqIcons {
+    val Topic = outline("topic", "M6 3v12", "M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0", "M18 9a9 9 0 0 1-9 9")
     val Chat = outline("chat", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
     val ChevronDown = outline("chevron-down", "m6 9 6 6 6-6")
     val ChevronUp = outline("chevron-up", "m18 15-6-6-6 6")

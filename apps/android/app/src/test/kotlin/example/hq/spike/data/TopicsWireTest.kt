@@ -49,6 +49,21 @@ class TopicsWireTest {
         assertEquals(listOf("m1"), v.messages.map { it.id })
     }
 
+    @Test fun aTagHeaderCarriesTheTopicSizeAndWhenItSettled() {
+        val v = TopicsWire.view(
+            """{"view":"topics","rev":1,"items":[
+              {"kind":"tag_header","item_id":"i4","topic":{"id":"tp2","tag":"taxes","name":"Taxes"},"at":"2026-11-01T09:00:00Z","message_count":52,"settled_at":"2026-11-19T10:00:00Z"},
+              {"kind":"tag_header","item_id":"i5","topic":{"id":"tp2","tag":"taxes","name":"Taxes"},"at":"2026-11-01T09:00:00Z"}
+            ]}""",
+        )
+        val first = v.items[0] as TopicItem.TagHeader
+        assertEquals(52, first.messageCount)
+        assertEquals("2026-11-19T10:00:00Z", first.settledAt)
+        val bare = v.items[1] as TopicItem.TagHeader
+        assertEquals(0, bare.messageCount)
+        assertNull(bare.settledAt)
+    }
+
     @Test fun aKindThisAppDoesNotKnowIsSkippedAndTheRestStays() {
         val v = TopicsWire.view(
             """{"view":"topics","rev":1,"items":[
