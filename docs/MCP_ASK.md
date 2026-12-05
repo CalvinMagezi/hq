@@ -102,7 +102,7 @@ Claude). Three rules cut it:
 - A session started from a chat an ask created (not one the owner opened and asked into) never
   starts with Drive on, whether by spawn or handoff, and is capped at
   `agent_host.max_ask_spawned_sessions` running sessions. An ask reply cannot turn Drive on, attach or
-  link sessions, or use `config_manage`. At most `agent_host.max_full_asks` full-mode questions (default
+  link sessions, or use `config_edit`. At most `agent_host.max_full_asks` full-mode questions (default
   2) wait at once.
 - Where the marker is not configured (the client must send header `x-hq-session-id` from
   `HQ_SESSION_ID`; verified with Claude Code, see `docs/AGENT_SESSIONS.md`), the first rule cannot fire and

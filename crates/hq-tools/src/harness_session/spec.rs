@@ -523,7 +523,9 @@ fn check_transport(name: &str, profile: &HarnessProfileConfig) -> Result<()> {
         return Ok(());
     }
     if profile.command.is_some() {
-        bail!("harness profile '{name}': a wrapper command cannot be used over ACP");
+        bail!(
+            "harness profile '{name}': a wrapper command cannot be used over ACP; remove `command` from the profile, or use a pty harness"
+        );
     }
     if profile.args.is_some() {
         bail!("harness profile '{name}': over ACP the terminal `args` do not apply; use acp_args");

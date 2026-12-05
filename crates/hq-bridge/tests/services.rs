@@ -249,6 +249,59 @@ async fn a_forward_reaches_the_named_service_on_a_paired_peer() {
     }
 }
 
+/// When `of` was last seen on `on`'s list, polled because it is written in the background.
+async fn seen_within_a_few_seconds(on: &Machine, of: &Machine) -> Option<i64> {
+    for _ in 0..50 {
+        let seen = peers::get(&on.db, &of.id())
+            .unwrap()
+            .and_then(|p| p.last_seen_at);
+        if seen.is_some() {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    None
+}
+
+#[tokio::test]
+async fn a_service_connection_marks_the_dialing_peer_as_seen_by_the_machine_it_reached() {
+    let (phone, mac) = pair().await;
+    assert_eq!(
+        peers::get(&phone.db, &mac.id())
+            .unwrap()
+            .unwrap()
+            .last_seen_at,
+        None
+    );
+    let conn = with_timeout(mac.bridge.connect_service(&phone.id()))
+        .await
+        .unwrap();
+    with_timeout(open_service(&conn, "web")).await.unwrap();
+    assert!(
+        seen_within_a_few_seconds(&phone, &mac).await.is_some(),
+        "the machine that was reached did not record the connection"
+    );
+}
+
+#[tokio::test]
+async fn dialing_a_peer_marks_it_as_seen_by_the_machine_that_dialed() {
+    let (phone, mac) = pair().await;
+    assert_eq!(
+        peers::get(&mac.db, &phone.id())
+            .unwrap()
+            .unwrap()
+            .last_seen_at,
+        None
+    );
+    let _conn = with_timeout(mac.bridge.connect_service(&phone.id()))
+        .await
+        .unwrap();
+    assert!(
+        seen_within_a_few_seconds(&mac, &phone).await.is_some(),
+        "a successful dial did not record the peer"
+    );
+}
+
 #[tokio::test]
 async fn an_unknown_service_is_refused_by_name() {
     let (phone, mac) = pair().await;

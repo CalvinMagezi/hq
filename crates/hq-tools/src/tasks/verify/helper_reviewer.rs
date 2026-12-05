@@ -108,11 +108,10 @@ impl HelperReviewer {
                     .iter()
                     .filter_map(|l| l.unusable.as_ref().map(|w| format!("{} ({w})", l.name)))
                     .collect();
-                let usable: Vec<String> = lanes
-                    .iter()
-                    .filter(|l| l.unusable.is_none())
-                    .map(|l| l.name.clone())
-                    .collect();
+                let mut open: Vec<&Lane> = lanes.iter().filter(|l| l.unusable.is_none()).collect();
+                // As in `choose::pick`: a lane on course to run out of allowance goes last.
+                open.sort_by_key(|l| l.pressure.is_some());
+                let usable: Vec<String> = open.iter().map(|l| l.name.clone()).collect();
                 let why_none = usable.is_empty().then(|| {
                     format!(
                         "no coding-agent lane can take a review now: {}",
@@ -239,6 +238,7 @@ pub(crate) mod fake {
             name: name.to_string(),
             running: 0,
             unusable: None,
+            pressure: None,
         }
     }
 
@@ -247,6 +247,26 @@ pub(crate) mod fake {
             name: name.to_string(),
             running: 0,
             unusable: Some(why.to_string()),
+            pressure: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn a_lane_running_out_of_allowance_reviews_last() {
+        let pressed = Lane {
+            pressure: Some("week at 40%, heading for 140%".into()),
+            ..fake::open("claude-code")
+        };
+        let reviewer = HelperReviewer::new(
+            Ok(vec![pressed, fake::open("antigravity")]),
+            fake::ScriptedRunner::new(vec![]),
+            HELPER_REVIEW_TIMEOUT,
+        );
+        assert_eq!(reviewer.models(), ["antigravity", "claude-code"]);
     }
 }

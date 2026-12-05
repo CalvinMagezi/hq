@@ -2,14 +2,12 @@
 //! session listing and config. External clients bring their own file and
 //! shell tools; HQ's own session registers its native ones in hq-agent.
 
-pub mod config;
 pub mod edit;
 pub mod file_ops;
 pub mod git;
 pub mod session;
 pub mod todo;
 
-pub use config::ConfigTool;
 pub use edit::BatchEditTool;
 pub use file_ops::ListDirTool;
 pub use git::{GitCommitTool, GitDiffTool, GitLogTool, GitPrTool, GitStatusTool};
@@ -41,7 +39,6 @@ pub fn create_coding_tools() -> Vec<Box<dyn HqTool>> {
         Box::new(GitLogTool),
         Box::new(GitPrTool),
         Box::new(SessionListTool),
-        Box::new(ConfigTool),
     ]
 }
 

@@ -13,6 +13,7 @@ Notes for working under `crates/hq-cli/`, moved out of the root `CLAUDE.md` so a
 | Restart notices | `crates/hq-cli/src/commands/notify_restart.rs` (`hq notify-restart`) |
 | Daemon scheduler | `crates/hq-cli/src/commands/start/daemon/mod.rs` |
 | `hq web` (host the web UI: foreground, `--detach`, `status`, `stop`, `--json`) | `crates/hq-cli/src/commands/web.rs`; shared server setup `build_web_state` and `default_static_dir` in `crates/hq-cli/src/commands/start/mod.rs`. Agents setting HQ up for someone should run `hq web --json` (it detaches) and read `login_url`. |
+| The Scorecard (`hq scorecard [--print]`, daemon task `scorecard` once a day, off with `daemon.scorecard: false`): `HQ/Scorecard.md`, counts only, each measure with the change since its last run (the runs ride in a JSON comment at the end of the note, no table), "not measured" where there is no source | `crates/hq-tools/src/scorecard/` (`sources.rs` one function per measure, `mod.rs` render and history), `crates/hq-cli/src/commands/scorecard.rs`, `tasks_periodic/scorecard.rs`. It reads tool and skill use, so it is adoption data: `crates/hq-tools/tests/adoption_stays_local.rs` guards it. A new measure is one function in `sources.rs` and a test; give it a source or say "not measured". |
 | LLM usage report | `crates/hq-cli/src/commands/usage.rs` (`hq usage`/`cost`/`summary` read hq-db `task_outcomes`) |
 
 ## Rules

@@ -1,4 +1,4 @@
-//! The search index and link graph after a note moves.
+//! The search index, link graph and topic records after a note moves.
 
 use hq_db::Database;
 use hq_vault::VaultClient;
@@ -18,6 +18,8 @@ pub(crate) fn reindex_moved_note(
         let _ = hq_db::search::remove_note(conn, &from);
         // Its links belong to the note, not the old path.
         let _ = hq_db::search::move_graph_links(conn, &from, &to);
+        // So do the topics it is in and the tasks that link it.
+        let _ = hq_db::topics::notes::note_moved(conn, &from, &to);
         if let Some(note) = note {
             let tags = note.tags.join(" ");
             let _ = hq_db::search::index_note(conn, &to, &note.title, &note.content, &tags);

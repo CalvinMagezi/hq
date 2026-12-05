@@ -1,15 +1,17 @@
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Plus, Search, Trash2 } from 'lucide-react'
-import { togglePinNote, type NoteTreeNode, type PinnedNote, type RecentFile, type VaultSignals } from '~/lib/vaultApi'
+import { type NoteTreeNode, type PinnedNote, type RecentFile, type VaultSignals } from '~/lib/vaultApi'
 import { noteTreeQuery, pinnedNotesQuery, vaultSignalsQuery } from '~/lib/queries'
 import { sectionState, type SectionState } from '~/lib/homeSections'
 import { Panes, PaneHead } from '~/components/ui/Panes'
 import { HomeSections } from '~/components/vault/HomeSections'
-import { BriefingCard } from '~/components/tasks/verification/BriefingCard'
+import { OpenMattersRow } from '~/components/vault/OpenMattersRow'
 import { VaultHealthCard } from '~/components/vault/VaultHealthCard'
+import { TopicsRow } from '~/components/vault/TopicsRow'
 import { StarredRow } from '~/components/vault/StarredRow'
 import { topFolders } from '~/components/vault/noteRows'
+import { useVaultTopicsOn } from '~/lib/vaultTopics'
 import { t } from '~/strings'
 import '~/components/vault/notes.css'
 
@@ -28,18 +30,20 @@ interface NotesHomeViewProps {
     pinned: SectionState<PinnedNote>
     recent: SectionState<RecentFile>
     folders: NoteTreeNode[]
-    onKeepPin?: (path: string) => void
-    onNotNow?: (path: string) => void
     onRetryPinned: () => void
     onRetryRecent: () => void
-    /** Extra cards above the sections (the first-run checklist, the briefing). */
+    /** Short rows above the sections (starred messages, note check, open matters). */
     intro?: React.ReactNode
     /** The way to the Trash, passed in because it needs the router. */
     trashLink?: React.ReactNode
+    /** The topics worked on lately: a row under the search, shown with chat and Topics on. */
+    topicsRow?: React.ReactNode
+    /** The search line also names #tag, when topics are on. */
+    tagHint?: boolean
 }
 
-/** Notes home: find, the folders to open, what is pinned, what changed lately. */
-export function NotesHomeView({ pinned, recent, folders, onKeepPin, onNotNow, onRetryPinned, onRetryRecent, intro, trashLink }: NotesHomeViewProps) {
+/** Notes home: find, the folders to open, a few short rows, a row of pins, what changed lately. */
+export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, topicsRow, tagHint }: NotesHomeViewProps) {
     return (
         <Panes
             detailLabel={t('notes_your_notes')}
@@ -56,9 +60,10 @@ export function NotesHomeView({ pinned, recent, folders, onKeepPin, onNotNow, on
                     <div className="an-home">
                         <button type="button" className="a-input an-findpill" onClick={openSearch}>
                             <Search className="a-ic" aria-hidden="true" />
-                            <span>{t('notes_search_your_notes')}</span>
+                            <span>{t(tagHint ? 'notes_search_your_notes_tag' : 'notes_search_your_notes')}</span>
                             <kbd className="a-kbd">{t('search_kbd')}</kbd>
                         </button>
+                        {topicsRow}
                         {folders.length > 0 && (
                             <div className="a-chips" role="group" aria-label={t('notes_folders')}>
                                 {folders.map((f) => (
@@ -72,8 +77,6 @@ export function NotesHomeView({ pinned, recent, folders, onKeepPin, onNotNow, on
                         <HomeSections
                             pinned={pinned}
                             recent={recent}
-                            onKeepPin={onKeepPin}
-                            onNotNow={onNotNow}
                             onRetryPinned={onRetryPinned}
                             onRetryRecent={onRetryRecent}
                         />
@@ -87,6 +90,7 @@ export function NotesHomeView({ pinned, recent, folders, onKeepPin, onNotNow, on
 const EMPTY_SIGNALS: VaultSignals = { recent: [], work: [], review: [], activity: [] }
 
 function VaultHome() {
+    const topicsOn = useVaultTopicsOn()
     const signalsQuery = useQuery(vaultSignalsQuery)
     const pinnedQuery = useQuery({ ...pinnedNotesQuery, select: (d) => d.notes })
     const tree = useQuery(noteTreeQuery(NOTEBOOKS))
@@ -97,10 +101,10 @@ function VaultHome() {
             pinned={sectionState(pinnedQuery)}
             recent={sectionState({ ...signalsQuery, data: signals.recent })}
             folders={topFolders(tree.data?.tree)}
-            onKeepPin={(path) => void togglePinNote(path, true).then(() => pinnedQuery.refetch())}
-            onNotNow={(path) => void togglePinNote(path, false).then(() => pinnedQuery.refetch())}
             onRetryPinned={() => pinnedQuery.refetch()}
             onRetryRecent={() => signalsQuery.refetch()}
+            topicsRow={<TopicsRow />}
+            tagHint={topicsOn}
             trashLink={
                 <Link to="/notes/trash" className="a-btn compact secondary">
                     <Trash2 className="a-ic" aria-hidden="true" />
@@ -110,8 +114,8 @@ function VaultHome() {
             intro={
                 <>
                     <StarredRow />
-                    <BriefingCard variant="home" />
-                    <VaultHealthCard />
+                    <OpenMattersRow />
+                    <VaultHealthCard compact />
                 </>
             }
         />

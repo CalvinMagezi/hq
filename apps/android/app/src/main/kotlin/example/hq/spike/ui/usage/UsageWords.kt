@@ -128,6 +128,7 @@ object UsageWords {
     fun statusWords(w: Words, status: String?): String = when (status) {
         null, "" -> ""
         "ok" -> w.s(R.string.usage_status_ok)
+        "empty" -> w.s(R.string.usage_status_empty)
         "subscription" -> w.s(R.string.usage_status_subscription)
         "no_key" -> w.s(R.string.usage_status_no_key)
         "refused" -> w.s(R.string.usage_status_refused)
@@ -263,6 +264,8 @@ object UsageWords {
         val status = row.text("status").orEmpty()
         return when (status) {
             "local" -> UsageLine(w.s(R.string.usage_line_local), LineTone.Good, ChipTarget.AiService)
+            // The service answered, but it says nothing is left: that is not "Working", whatever number follows.
+            "empty" -> UsageLine(w.s(R.string.usage_line_empty, who), LineTone.Danger, ChipTarget.AiService)
             // The key is missing or the service cannot be read: that is what the owner needs to know, whatever HQ spent today.
             "no_key", "error" -> UsageLine(words(status), LineTone.Warn, ChipTarget.AiService)
             "refused" -> number?.let { UsageLine(it, LineTone.Good, ChipTarget.AiService) } ?: UsageLine(words(status), LineTone.Warn, ChipTarget.AiService)
@@ -313,6 +316,7 @@ object UsageWords {
         val left = leftText(row.obj("provider"))
         val today = todayAmount(row)
         return when {
+            row.text("status") == "empty" && left != null -> BalanceChip("${short(provider)} $left left", "$provider: $left left", ChipTarget.AiService, ChipTone.Exceeded)
             left != null -> BalanceChip("${short(provider)} $left left", "$provider: $left left", ChipTarget.AiService)
             today != null -> BalanceChip("${short(provider)} ${usd(today)} today", "$provider: ${usd(today)} today", ChipTarget.AiService)
             else -> null

@@ -47,6 +47,8 @@ data class InboxCard(
     val toolArgs: String? = null,
     /** The whole site a fetch request can be allowed for. */
     val site: String? = null,
+    /** The kind of command on a computer this chat can be allowed to run there without asking ("git commit"). */
+    val pattern: String? = null,
     /** For an approval from a voice turn: what the owner said, taken off the front of the description. */
     val quote: String? = null,
     /** The chat an approval came from, so Keep going can answer in it. */
@@ -80,7 +82,12 @@ data class InboxCard(
     val sourceTask: String? = null,
     /** HQ read a helper's question in it, so the Helpers chip counts it. */
     val fromHelper: Boolean = false,
+    /** A vault file this item hands over, as a path from the vault root. Opened through [InboxActions.onOpenFile]. */
+    val file: String? = null,
 ) {
+    /** The file's name, for the button. */
+    val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
+
     val ids: List<String> get() = listOf(id) + alsoIds
 
     /** The whole-site offer: with no count from HQ (an older one) as before; with a count, only from the third ask. */
@@ -115,7 +122,7 @@ object InboxWords {
         c.copy(
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
-            openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null,
+            openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
         )
     }
 
@@ -169,7 +176,7 @@ object InboxWords {
                 val (quote, rest) = splitQuote(item.description)
                 val full = Plain.strip(rest.trim())
                 val body = if (full.length > APPROVAL_BODY) full.take(APPROVAL_BODY).trimEnd() + "…" else full
-                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, full.length <= APPROVAL_BODY, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args))
+                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, full.length <= APPROVAL_BODY, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args))
             }
             else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
         }

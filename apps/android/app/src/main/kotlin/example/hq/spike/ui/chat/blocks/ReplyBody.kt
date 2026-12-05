@@ -26,16 +26,22 @@ class BlockActions(
     val onOpenFile: (Attachment) -> Unit = {},
     val onExportFile: (Attachment, String) -> Unit = { _, _ -> },
     val chipState: (String) -> ChipState = { ChipState.Ready },
+    /** A tap on a long session or task id drawn as a short chip; null leaves ids as they are (a note's own text). */
+    val onOpenId: ((String) -> Unit)? = null,
+    /** Opens a topic a reply drew on, and with true puts the cursor in the composer to continue there; null while topics are off, so no chip is drawn. */
+    val onOpenTopic: ((example.hq.spike.data.TopicRef, Boolean) -> Unit)? = null,
+    /** Opens a link the app owns (a Settings page from a settings card). */
+    val onOpenLink: (String) -> Unit = {},
 )
 
 @Composable
 fun BlockView(block: Block, actions: BlockActions) {
     when (block) {
-        is Block.Paragraph -> RichText(block.text, HqType.Body, Mts.Ink, actions.onOpenNote)
-        is Block.Heading -> RichText(block.text, if (block.level <= BIG_HEADING_MAX_LEVEL) HqType.H2 else HqType.BodyBold, Mts.Ink, actions.onOpenNote)
-        is Block.Quote -> QuoteView { RichText(block.text, HqType.Body, Mts.InkMuted, actions.onOpenNote) }
-        is Block.Bullets -> ListView(block.ordered, block.items, actions.onOpenNote)
-        is Block.Checklist -> ChecklistView(block.items, actions.onOpenNote)
+        is Block.Paragraph -> RichText(block.text, HqType.Body, Mts.Ink, actions.onOpenNote, onOpenId = actions.onOpenId)
+        is Block.Heading -> RichText(block.text, if (block.level <= BIG_HEADING_MAX_LEVEL) HqType.H2 else HqType.BodyBold, Mts.Ink, actions.onOpenNote, onOpenId = actions.onOpenId)
+        is Block.Quote -> QuoteView { RichText(block.text, HqType.Body, Mts.InkMuted, actions.onOpenNote, onOpenId = actions.onOpenId) }
+        is Block.Bullets -> ListView(block.ordered, block.items, actions.onOpenNote, actions.onOpenId)
+        is Block.Checklist -> ChecklistView(block.items, actions.onOpenNote, actions.onOpenId)
         is Block.Code -> CodeBlockView(block.lang, block.text, actions.onCopied)
         is Block.ChartBlock -> ChartBlockView(block, actions)
         is Block.Table -> TableBlockView(block) { actions.onOpenTable(block) }

@@ -38,10 +38,12 @@ interface FolderViewProps {
     onNewHere: () => void
     /** Opens the sheet that moves or renames this folder; not given for the Vault's top folder. */
     onMove?: () => void
+    /** The topics the folder is bound to, and the way to bind it to one; not given without chat. */
+    topicChips?: ReactNode
 }
 
 /** A folder: its sub-folders, then its notes A to Z. A long list stops at 25 until "See all". */
-export function FolderView({ dirPath, entries, counts, onNewHere, onMove }: FolderViewProps) {
+export function FolderView({ dirPath, entries, counts, onNewHere, onMove, topicChips }: FolderViewProps) {
     const [all, setAll] = useState(false)
     const folders = entries.filter((e) => e.isDir)
     const notes = entries.filter((e) => !e.isDir).sort((a, b) => a.name.localeCompare(b.name))
@@ -65,6 +67,7 @@ export function FolderView({ dirPath, entries, counts, onNewHere, onMove }: Fold
                     </PaneHead>
                     <div className="an-home">
                         <p className="a-body-sm a-muted">{tn('notes_in_folder_count', entries.length)}</p>
+                        {topicChips}
                         {folders.length > 0 && (
                             <>
                                 <p className="a-grp">

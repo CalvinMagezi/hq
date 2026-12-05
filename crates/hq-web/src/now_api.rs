@@ -13,8 +13,9 @@ use chrono::{DateTime, Duration, Utc};
 use hq_agent::fold::open_matters;
 use hq_db::Database;
 use hq_db::now_suggestions::{self, NowAnswer};
+use hq_db::topics::{quiet, store as topic_store, trust};
 use hq_tools::capabilities::now::{
-    self, BackupGap, Due, KINDS, Matter, Signals, Suggestion, Waiting,
+    self, BackupGap, Due, KINDS, Matter, QuietTopic, Signals, Suggestion, Waiting,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -26,6 +27,35 @@ use crate::error::ApiError;
 const TASKS_READ: usize = 10;
 /// How far back an overdue task still counts.
 const OVERDUE_DAYS: i64 = 14;
+/// Quiet topics read for the ranker, before the ones a model may not be told are dropped.
+const TOPICS_READ: usize = 5;
+
+/// Quiet topics whose name may reach a model: a tap sends the name back as the owner's own words,
+/// so a name that came from outside text (`hq_db::topics::trust`) is never offered. None while
+/// topics are off.
+fn quiet_topics_of(db: &Database, at: DateTime<Utc>, topics_on: bool) -> Vec<QuietTopic> {
+    if !topics_on {
+        return Vec::new();
+    }
+    db.with_conn(|c| {
+        let mut out = Vec::new();
+        for q in quiet::quiet_topics(c, at, TOPICS_READ)? {
+            let Some(row) = topic_store::get(c, &q.id)? else {
+                continue;
+            };
+            if trust::model_name(c, &row)?.is_some() {
+                out.push(QuietTopic {
+                    id: q.id,
+                    name: q.name,
+                    quiet_days: q.quiet_days,
+                });
+            }
+        }
+        Ok(out)
+    })
+    .inspect_err(|e| tracing::warn!("now suggestions: could not read quiet topics: {e}"))
+    .unwrap_or_default()
+}
 
 fn matters_of(db: &Database) -> Vec<Matter> {
     db.with_conn(hq_db::thread_folds::owner_active)
@@ -40,7 +70,12 @@ fn matters_of(db: &Database) -> Vec<Matter> {
         .collect()
 }
 
-fn signals(db: &Database, at: DateTime<Utc>, backup: Option<BackupGap>) -> anyhow::Result<Signals> {
+fn signals(
+    db: &Database,
+    at: DateTime<Utc>,
+    backup: Option<BackupGap>,
+    topics_on: bool,
+) -> anyhow::Result<Signals> {
     let (hour, today) = hq_db::owner_prefs::wall_clock(db, at);
     let (due, waiting) = db.with_conn(|c| {
         Ok((
@@ -71,15 +106,21 @@ fn signals(db: &Database, at: DateTime<Utc>, backup: Option<BackupGap>) -> anyho
                 title: t.title,
             })
             .collect(),
+        topics: quiet_topics_of(db, at, topics_on),
         matters: matters_of(db),
         backup,
     })
 }
 
 /// The suggestions for `at`, with each one noted as shown today. A failure to read means none.
-fn suggestions_now(db: &Database, at: DateTime<Utc>, backup: Option<BackupGap>) -> Vec<Suggestion> {
+fn suggestions_now(
+    db: &Database,
+    at: DateTime<Utc>,
+    backup: Option<BackupGap>,
+    topics_on: bool,
+) -> Vec<Suggestion> {
     let run = || -> anyhow::Result<Vec<Suggestion>> {
-        let s = signals(db, at, backup)?;
+        let s = signals(db, at, backup, topics_on)?;
         let now = at.timestamp();
         let (blocked, muted) = db.with_conn(|c| {
             Ok((
@@ -118,8 +159,9 @@ pub(crate) async fn now_handler(
 ) -> Result<impl IntoResponse, ApiError> {
     let db = state.db.clone();
     let config = state.hq_config.clone();
+    let topics_on = crate::topics_api::enabled(&state);
     let picked = tokio::task::spawn_blocking(move || {
-        suggestions_now(&db, Utc::now(), backup_gap(config.as_deref()))
+        suggestions_now(&db, Utc::now(), backup_gap(config.as_deref()), topics_on)
     })
     .await
     .map_err(ApiError::internal)?;
@@ -163,7 +205,15 @@ pub(crate) async fn answer_handler(
                 &today.to_string(),
                 answer,
                 at.timestamp(),
-            )
+            )?;
+            // Picking a quiet topic up is activity in it, so it is not offered again for being quiet.
+            if answer == NowAnswer::Tapped
+                && body.kind == now::KIND_TOPIC
+                && let Some(id) = body.key.strip_prefix(now::TOPIC_KEY_PREFIX)
+            {
+                quiet::touch(c, id, at)?;
+            }
+            Ok(())
         })
     })
     .await
@@ -236,7 +286,7 @@ mod tests {
     fn no_backup_set_up_shows_in_the_strip_once_noted_and_a_fresh_one_does_not() {
         let (_dir, state) = state();
         let none = backup_gap(Some(&backup_config(false, None)));
-        let picked = suggestions_now(&state.db, morning(), none.clone());
+        let picked = suggestions_now(&state.db, morning(), none.clone(), false);
         assert_eq!(picked.len(), 1);
         assert_eq!(picked[0].kind, now::KIND_BACKUP);
         assert_eq!(picked[0].label, "No backup is set up");
@@ -255,7 +305,7 @@ mod tests {
                 )
             })
             .unwrap();
-        assert!(suggestions_now(&state.db, morning(), none).is_empty());
+        assert!(suggestions_now(&state.db, morning(), none, false).is_empty());
 
         let backups = tempfile::tempdir().unwrap();
         std::fs::write(
@@ -278,18 +328,18 @@ mod tests {
     #[test]
     fn an_idle_instance_with_nothing_pending_says_nothing() {
         let (_dir, state) = state();
-        assert!(suggestions_now(&state.db, morning(), None).is_empty());
+        assert!(suggestions_now(&state.db, morning(), None, false).is_empty());
     }
 
     #[test]
     fn a_due_task_is_suggested_once_noted_and_then_stays_away_after_a_dismissal() {
         let (_dir, state) = state();
         add_task(&state.db, "t1", "Pay rent", "2026-12-03");
-        let first = suggestions_now(&state.db, morning(), None);
+        let first = suggestions_now(&state.db, morning(), None, false);
         assert_eq!(first.len(), 1);
         assert_eq!(first[0].label, "Due today: Pay rent");
         // Asking again the same day shows it again and records nothing more.
-        assert_eq!(suggestions_now(&state.db, morning(), None).len(), 1);
+        assert_eq!(suggestions_now(&state.db, morning(), None, false).len(), 1);
         let rows: i64 = state
             .db
             .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM offer_log", [], |r| r.get(0))?))
@@ -308,14 +358,14 @@ mod tests {
                 )
             })
             .unwrap();
-        assert!(suggestions_now(&state.db, morning(), None).is_empty());
+        assert!(suggestions_now(&state.db, morning(), None, false).is_empty());
     }
 
     #[test]
     fn a_hidden_kind_is_not_suggested_and_a_suggestion_does_not_use_up_offer_pacing() {
         let (_dir, state) = state();
         add_task(&state.db, "t1", "Pay rent", "2026-12-03");
-        suggestions_now(&state.db, morning(), None);
+        suggestions_now(&state.db, morning(), None, false);
         let shown = state
             .db
             .with_conn(|c| hq_db::offers::shown_since(c, 0))
@@ -326,7 +376,93 @@ mod tests {
             .db
             .with_conn(|c| hq_db::offers::set_never(c, now::KIND_DUE, now))
             .unwrap();
-        assert!(suggestions_now(&state.db, morning(), None).is_empty());
+        assert!(suggestions_now(&state.db, morning(), None, false).is_empty());
+    }
+
+    /// A topic of the main chat with four messages, last active on 28 November.
+    fn quiet_topic(db: &Database, name: &str, source: topic_store::NameSource) -> String {
+        db.with_conn(|c| {
+            let thread = hq_db::chat::main_thread(c)?.thread_id;
+            let topic = topic_store::create(c, &thread, name, source, None)?;
+            for i in 0..4 {
+                let m = hq_db::chat::add_message(c, &thread, "user", &format!("note {i}"))?;
+                c.execute(
+                    "INSERT INTO topic_messages (message_id, thread_id, topic_id, source, assigned_at)
+                     VALUES (?1, ?2, ?3, 'owner', '2026-11-28T09:00:00+00:00')",
+                    rusqlite::params![m.message_id, thread, topic.id],
+                )?;
+            }
+            c.execute(
+                "UPDATE topics SET last_activity_at = '2026-11-28T09:00:00+00:00' WHERE id = ?1",
+                rusqlite::params![topic.id],
+            )?;
+            Ok(topic.id)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_quiet_topic_shows_only_with_topics_on_and_only_when_a_model_may_see_its_name() {
+        let (_dir, state) = state();
+        let id = quiet_topic(&state.db, "Fees page", topic_store::NameSource::Owner);
+        quiet_topic(&state.db, "Guessed name", topic_store::NameSource::Hq);
+        assert!(suggestions_now(&state.db, morning(), None, false).is_empty());
+        let picked = suggestions_now(&state.db, morning(), None, true);
+        assert_eq!(
+            picked.len(),
+            1,
+            "an HQ-made name is never offered: {picked:?}"
+        );
+        assert_eq!(picked[0].kind, now::KIND_TOPIC);
+        assert_eq!(picked[0].key, format!("topic:{id}"));
+        assert_eq!(picked[0].label, "Pick up: Fees page");
+    }
+
+    #[tokio::test]
+    async fn tapping_a_topic_suggestion_picks_the_topic_up_so_it_is_not_offered_again() {
+        let (_dir, state) = state();
+        let id = quiet_topic(&state.db, "Fees page", topic_store::NameSource::Owner);
+        let key = format!("topic:{id}");
+        answer_handler(
+            State(state.clone()),
+            Json(AnswerBody {
+                key: key.clone(),
+                kind: now::KIND_TOPIC.into(),
+                answer: "dismissed".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let last = |db: &Database| -> String {
+            db.with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT last_activity_at FROM topics WHERE id = ?1",
+                    [&id],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            last(&state.db),
+            "2026-11-28T09:00:00+00:00",
+            "a dismissal is not activity"
+        );
+        answer_handler(
+            State(state.clone()),
+            Json(AnswerBody {
+                key,
+                kind: now::KIND_TOPIC.into(),
+                answer: "tapped".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(
+            last(&state.db).as_str() > "2026-11-28T09:00:00+00:00",
+            "{}",
+            last(&state.db)
+        );
     }
 
     #[tokio::test]

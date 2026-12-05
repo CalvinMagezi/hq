@@ -218,6 +218,8 @@ async fn play(
 enum Arm {
     Flat,
     FlatWithIndex,
+    /// The flat chat plus the topic card the router builds from the question alone.
+    FlatWithCard,
     TopicOnly,
 }
 
@@ -226,6 +228,7 @@ impl Arm {
         match self {
             Arm::Flat => "flat chat (today)",
             Arm::FlatWithIndex => "flat chat + topic index",
+            Arm::FlatWithCard => "flat chat + topic card",
             Arm::TopicOnly => "topic only (oracle)",
         }
     }
@@ -259,6 +262,15 @@ impl Contexts {
         match arm {
             Arm::Flat => clone(&self.flat),
             Arm::FlatWithIndex => clone(&self.flat).with_index(),
+            Arm::FlatWithCard => {
+                let mut ctx = clone(&self.flat);
+                // What the turn would carry: the card when the router is sure, else the index.
+                ctx.note = Some(match routed(q).card {
+                    Some(card) => card,
+                    None => render_index(&scenario_entries()),
+                });
+                ctx
+            }
             Arm::TopicOnly => {
                 let (_, c) = self
                     .per_subject
@@ -269,6 +281,94 @@ impl Contexts {
             }
         }
     }
+}
+
+// -------------------------------------------------------------------------------------------
+// The router and card, run for real on the scenario
+// -------------------------------------------------------------------------------------------
+
+/// What the router and the card made of one question, with no embedding model (words alone, the
+/// weakest the router ever runs).
+struct Routed {
+    /// The name of the topic the router chose, whatever its band.
+    chosen: Option<String>,
+    /// The band it was sure at.
+    band: hq_db::topics::route::Band,
+    /// The card, when the band allowed one.
+    card: Option<String>,
+}
+
+/// One chat holding the three subjects as topics, each filled with its own exchanges and given a
+/// one-line summary, as the idle summaries would after a few quiet days. The question is routed
+/// against them, as the next message of the chat.
+fn routed(q: &Question) -> Routed {
+    use hq_db::topics::filing::{self, Source};
+    use hq_db::topics::route::{self, Input};
+    use hq_db::topics::store::{self, NameSource};
+    use hq_db::topics::{card, summary};
+
+    let db = Database::open_memory().unwrap();
+    let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
+    db.with_conn(|c| {
+        let mut ids = std::collections::HashMap::new();
+        for s in Subject::ALL {
+            let t = store::create(c, &main, s.name(), NameSource::Owner, None)?;
+            ids.insert(s, t.id);
+        }
+        let mut last = String::new();
+        for e in exchanges() {
+            let (u, a) = (
+                add_message(c, &main, "user", &e.owner)?,
+                add_message(c, &main, "assistant", &e.hq)?,
+            );
+            if let Some(s) = e.subject {
+                filing::file(c, &u.message_id, &ids[&s], Source::Composer)?;
+                filing::file(c, &a.message_id, &ids[&s], Source::Turn)?;
+            }
+            last = a.message_id;
+        }
+        for entry in scenario_entries() {
+            let s = Subject::ALL
+                .into_iter()
+                .find(|s| s.tag() == entry.tag)
+                .unwrap();
+            summary::save(
+                c,
+                &ids[&s],
+                &entry.line,
+                &entry.line,
+                &last,
+                false,
+                "scripted",
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    db.with_conn(|c| {
+        let sigs = route::signatures(c, &main, "none")?;
+        let result = route::route(
+            &sigs,
+            None,
+            &Input {
+                text: q.ask,
+                vector: None,
+                explicit: None,
+                now: chrono::Utc::now(),
+            },
+        );
+        let chosen = match &result.primary {
+            Some((id, _)) => store::get(c, id)?.map(|t| t.name),
+            None => None,
+        };
+        let card = card::render(c, &main, &result, chrono::Utc::now())?;
+        Ok(Routed {
+            chosen,
+            band: result.band,
+            card,
+        })
+    })
+    .unwrap()
 }
 
 // -------------------------------------------------------------------------------------------
@@ -566,6 +666,46 @@ async fn a_careless_reader_leaks_in_a_mixed_chat_and_not_in_a_topic_only_one() {
     );
 }
 
+/// The router, on words alone and with summaries but no embedding model, must name the right
+/// topic for every question once it dares to name one, and the card it builds must carry no other
+/// subject's facts. This is the floor: on the phone the embedding model only adds to it.
+#[test]
+fn the_router_is_never_confidently_wrong_on_the_scenario_and_its_card_leaks_nothing() {
+    let mut confident = 0;
+    let mut wrong = Vec::new();
+    for q in questions() {
+        let r = routed(&q);
+        let sure = matches!(
+            r.band,
+            hq_db::topics::route::Band::Certain | hq_db::topics::route::Band::Confident
+        );
+        if sure {
+            confident += 1;
+            if r.chosen.as_deref() != Some(q.subject.name()) {
+                wrong.push((q.ask, r.chosen.clone(), r.band));
+            }
+        }
+        if let Some(card) = &r.card {
+            for other in Subject::ALL.into_iter().filter(|o| *o != q.subject) {
+                for needle in common::topics::owned_strings(other) {
+                    assert!(
+                        !card.contains(needle),
+                        "the card for {:?} holds {needle}",
+                        q.ask
+                    );
+                }
+            }
+            assert!(card.chars().count() <= hq_db::topics::card::MAX_CHARS);
+        }
+        println!("{:<70} {:?} -> {:?}", q.ask, r.band, r.chosen);
+    }
+    assert!(wrong.is_empty(), "confidently wrong: {wrong:?}");
+    // Words alone on a short question will not always dare (today: 5 of 9, the laptop and the
+    // bursar questions stay at `Maybe` and get the plain index). Never wrong is the gate; the count
+    // only guards against the router going silent.
+    assert!(confident >= 5, "only {confident} of 9 questions got a card");
+}
+
 #[test]
 fn the_labelled_sample_format_parses_and_scores() {
     use common::topics::{Label, filing, wilson_upper};
@@ -614,7 +754,12 @@ async fn real_model_keeps_three_interleaved_subjects_apart() {
     };
 
     let mut results = Vec::new();
-    for arm in [Arm::Flat, Arm::FlatWithIndex, Arm::TopicOnly] {
+    for arm in [
+        Arm::Flat,
+        Arm::FlatWithIndex,
+        Arm::FlatWithCard,
+        Arm::TopicOnly,
+    ] {
         results.push(run_arm(arm, &contexts, &reader).await);
     }
     print_table(&results);
@@ -655,6 +800,11 @@ async fn real_model_keeps_three_interleaved_subjects_apart() {
     }
     let flat = &results[0].score;
     let with_index = &results[1].score;
+    let with_card = &results[2].score;
+    assert!(
+        with_card.recall + 1e-9 >= flat.recall && with_card.leakage <= flat.leakage + 1e-9,
+        "the card made answers worse: {flat:?} -> {with_card:?}"
+    );
     assert!(
         with_index.recall + 1e-9 >= flat.recall && with_index.leakage <= flat.leakage + 1e-9,
         "the index made answers worse: {flat:?} -> {with_index:?}"

@@ -7,7 +7,6 @@
 
 pub mod alerts;
 pub use crate::lane_gate as gate;
-pub mod pace;
 
 use std::collections::BTreeMap;
 
@@ -22,9 +21,9 @@ use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::agent_host::{self, Host, HostBackend, QuotaAsk, QuotaProfile, blocking};
+use crate::lane_pace::{self as pace, Pace};
 use crate::registry::HqTool;
 use crate::util::arg_str;
-use pace::Pace;
 
 const STALE_HOST_REASON: &str = "the host could not be read";
 const STALE_LANE_REASON: &str = "the host could not read this lane now";

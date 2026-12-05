@@ -34,12 +34,57 @@ pub struct Helper {
     pub programs: &'static [&'static str],
     pub installs: &'static [Install],
     /// Starts the sign-in on the computer: it opens the vendor's page in the browser there, or
-    /// prints a link when there is none. Exit status zero means the sign-in worked.
+    /// prints a link when there is none. Exit status zero means the sign-in worked. Empty when the
+    /// helper signs in only inside its own screen (`sign_in_by_hand`): HQ says so and runs nothing.
     pub login: &'static [&'static str],
     pub status: Option<Status>,
 }
 
 pub const CATALOG: &[Helper] = &[
+    Helper {
+        id: "claude-code",
+        title: "Claude Code",
+        blurb: "Coding helper from Anthropic. Signs in with a Claude account.",
+        free_note: "It needs a paid Claude plan or a Console account. Anthropic sets the plans and can change them.",
+        programs: &["claude"],
+        installs: &[
+            Install {
+                needs: &["curl", "bash"],
+                script: "curl -fsSL https://claude.ai/install.sh | bash",
+                label: "Anthropic's own installer (claude.ai/install.sh)",
+            },
+            Install {
+                needs: &["brew"],
+                script: "brew install --cask claude-code",
+                label: "Homebrew (brew install --cask claude-code)",
+            },
+        ],
+        // Its sign-in is a screen inside the program, not a command.
+        login: &[],
+        status: None,
+    },
+    Helper {
+        id: "github-copilot",
+        title: "GitHub Copilot",
+        blurb: "Coding helper from GitHub. Signs in with a GitHub account that has Copilot.",
+        free_note: "A GitHub account with a Copilot plan. GitHub sets what a free plan includes and can change it.",
+        programs: &["copilot"],
+        installs: &[
+            Install {
+                needs: &["curl", "bash"],
+                script: "curl -fsSL https://gh.io/copilot-install | bash",
+                label: "GitHub's own installer (gh.io/copilot-install)",
+            },
+            Install {
+                needs: &["npm"],
+                script: "npm install -g --prefix \"$HOME/.local\" @github/copilot",
+                label: "npm, into your home folder (@github/copilot)",
+            },
+        ],
+        // Its sign-in is the /login command inside the program.
+        login: &[],
+        status: None,
+    },
     Helper {
         id: "cursor",
         title: "Cursor",
@@ -96,6 +141,12 @@ pub const CATALOG: &[Helper] = &[
     },
 ];
 
+/// Whether the helper signs in only inside its own screen, so HQ can tell the owner where but not
+/// do it.
+pub fn sign_in_by_hand(helper: &Helper) -> bool {
+    helper.login.is_empty()
+}
+
 pub fn find(id: &str) -> Option<&'static Helper> {
     CATALOG.iter().find(|h| h.id == id)
 }
@@ -131,7 +182,6 @@ mod tests {
                 );
                 assert!(!i.needs.is_empty(), "{}", h.id);
             }
-            assert!(!h.login.is_empty());
             assert!(!h.free_note.to_lowercase().contains("guarantee"));
         }
     }

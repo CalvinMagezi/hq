@@ -1,4 +1,5 @@
 import { HqHttpError, hqFetch, hqJson } from './hqAuth'
+import { parseNoteTopics, type TopicRef } from './topicRef'
 import { defaultExtension, extensionFromDisposition, type NoteExportFormat } from './noteExport'
 
 export interface PinnedNote {
@@ -9,6 +10,23 @@ export interface PinnedNote {
   updatedAt?: string
   /** The agent that pinned it. Such a pin stays out of HQ's context until the owner keeps it. */
   suggestedBy?: string | null
+  /** HQ loads this pin into every chat. Absent from an HQ that does not report it. */
+  hqReads?: boolean
+}
+
+/** A pin HQ loads into its chat context, in loading order. `listed` is false for one the notes list does not carry (a plan, a map). */
+export interface HqRead {
+  path: string
+  title: string
+  listed: boolean
+}
+
+export interface PinnedList {
+  notes: PinnedNote[]
+  /** Every pin HQ loads. Absent from an HQ that does not report it. */
+  hqReads?: HqRead[]
+  /** The most pins HQ ever loads. */
+  hqReadsCap?: number
 }
 
 export interface NoteTreeNode {
@@ -67,9 +85,9 @@ export function assetUrl(path: string): string {
   return `/api/vault-asset?path=${encodeURIComponent(path)}`
 }
 
-export async function getPinnedNotes(): Promise<{ notes: PinnedNote[] }> {
-  const res = await hqJson<{ notes: Array<PinnedNote & { mtime?: string }> }>('/api/pinned')
-  return { notes: res.notes.map((n) => ({ ...n, updatedAt: n.mtime })) }
+export async function getPinnedNotes(): Promise<PinnedList> {
+  const res = await hqJson<Omit<PinnedList, 'notes'> & { notes: Array<PinnedNote & { mtime?: string }> }>('/api/pinned')
+  return { ...res, notes: res.notes.map((n) => ({ ...n, updatedAt: n.mtime })) }
 }
 
 export function getVaultSignals(): Promise<VaultSignals> {
@@ -137,13 +155,13 @@ export async function fetchNoteForDrawer(notePath: string): Promise<NoteDetailRe
 
 export async function getNote(
   notePath: string,
-): Promise<{ content: string; isDir: boolean; dirEntries?: DirEntry[]; hash?: string }> {
+): Promise<{ content: string; isDir: boolean; dirEntries?: DirEntry[]; hash?: string; topics: TopicRef[] }> {
   const res = await hqFetch(`/api/note?path=${encodeURIComponent(notePath)}`)
-  if (res.status === 404) return { content: '', isDir: false }
+  if (res.status === 404) return { content: '', isDir: false, topics: [] }
   // Offline or server error: throw so a saved copy of the note stays on screen.
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`)
   const body = await res.json()
-  return { content: body.content ?? '', isDir: !!body.isDir, dirEntries: body.entries, hash: body.hash }
+  return { content: body.content ?? '', isDir: !!body.isDir, dirEntries: body.entries, hash: body.hash, topics: parseNoteTopics(body.topics) }
 }
 
 /**

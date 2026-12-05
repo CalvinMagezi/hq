@@ -37,6 +37,16 @@ import { fetchSettings } from '~/lib/settingsApi'
 import { FOCUS_DELAY_MS, type Editing } from './chatViewTypes'
 import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
+import { TopicsUiContext } from './TopicsContext'
+import { FoldBar } from './FoldPicker'
+import { EditImpactNote } from './EditImpactNote'
+import { FoldSuggestion } from './FoldSuggestion'
+import { useEditGuard } from './useEditGuard'
+import { lookupMessages } from '~/lib/topicsFeed'
+import { useTopicsChat } from './useTopicsChat'
+import { useOpenTopicFromRoute } from './useOpenTopicFromRoute'
+import { TopicPane } from './TopicPane'
+import { newestSaved } from './useTopicsFeed'
 import { useChatOpen } from './useChatOpen'
 import { useChatPane } from './useChatPane'
 import { useChatSend } from './useChatSend'
@@ -48,6 +58,8 @@ interface Props {
   active: boolean
   /** The chat an address names (`/chat/:id`); it opens that chat. */
   threadId?: string
+  /** A topic to open beside the chat, from a link in the Vault. */
+  openTopic?: { id: string; at?: string }
 }
 
 /**
@@ -55,7 +67,7 @@ interface Props {
  * The behaviour lives in the hooks beside this file (open, pane, send, picks, actions, away card); this file holds the state
  * they share and the layout.
  */
-export function ChatView({ active, threadId }: Props) {
+export function ChatView({ active, threadId, openTopic }: Props) {
   const chatDraft = useHQStore((s) => s.chatDraft)
   const setChatDraft = useHQStore((s) => s.setChatDraft)
   const threads = useThreadStore((s) => s.threads)
@@ -78,7 +90,6 @@ export function ChatView({ active, threadId }: Props) {
   const modelName = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data
   // The reply whose "What HQ used" sheet is open.
   const [usedFor, setUsedFor] = useState<ThreadMessage | null>(null)
-  const { card: awayCard, clear: clearAway } = useAwayCard()
   // The Shelf, opened from the toast that follows a star.
   const [shelfOpen, setShelfOpen] = useState(false)
   const [followSignal, setFollowSignal] = useState(0)
@@ -119,7 +130,12 @@ export function ChatView({ active, threadId }: Props) {
   }
 
   const mainThreadId = threads.find((x) => x.main)?.threadId ?? null
+  // Topics: the main chat drawn as cards and messages, when the owner has them on and the server speaks the contract.
+  const topics = useTopicsChat(active, activeThreadId, !!activeThreadId && activeThreadId === mainThreadId, messages)
+  useOpenTopicFromRoute(topics.on, openTopic?.id, openTopic?.at, topics.open)
+  const { card: awayCard, clear: clearAway, foldsUndone } = useAwayCard(topics.list?.feed.items)
 
+  const guard = useEditGuard(topics.on, activeThreadId)
   const { sendChat, handleSend, startEdit, regenerate, handleStop, editLast } = useChatSend({
     activeThreadId,
     mainThreadId,
@@ -138,6 +154,7 @@ export function ChatView({ active, threadId }: Props) {
     offRecord,
     setFollowSignal,
     focusInput,
+    guard,
   })
   const { answerOfferOn, pickQuickReply, pickNextStep, scheduleOfferOn } = useChatPicks({
     activeThreadId,
@@ -179,6 +196,8 @@ export function ChatView({ active, threadId }: Props) {
   ) : (
     slotSteps
   )
+  // HQ's offer to fold messages into a topic (only with topics on): it takes the slot while it is the newest thing said.
+  const slotFold = topics.on && !liveTurn && last?.foldOffer ? <FoldSuggestion key={last.messageId} offer={last.foldOffer} onDone={() => void topics.refresh()} /> : null
   // Nothing else wants the slot and the person is not typing or waiting on a reply: what is pending, if anything.
   const slotNow = (
     <NowStrip idle={!liveTurn && connected && input.trim().length === 0 && !stepsOn} onPick={pickNextStep} />
@@ -219,10 +238,10 @@ export function ChatView({ active, threadId }: Props) {
           type="button"
           className="a-ib sm"
           aria-label={t('chat_pane_toggle')}
-          aria-pressed={pane.open}
+          aria-pressed={pane.open || !!topics.opened}
           aria-controls="hq-pane-panel"
           disabled={!activeThreadId}
-          onClick={() => activeThreadId && panes().toggle(activeThreadId)}
+          onClick={() => (topics.opened ? topics.close() : activeThreadId && panes().toggle(activeThreadId))}
         >
           <PanelRight className="a-ic sm" aria-hidden="true" />
         </button>
@@ -246,6 +265,10 @@ export function ChatView({ active, threadId }: Props) {
           view={awayCard}
           onSeeAll={() => activeThreadId && panes().showTab(activeThreadId, 'activity')}
           onClear={clearAway}
+          onFoldsUndone={() => {
+            foldsUndone()
+            void topics.refresh()
+          }}
         />
       )}
       <DrivingStrip sessions={watched.sessions} onOpen={() => activeThreadId && panes().showTab(activeThreadId, 'helpers')} />
@@ -269,6 +292,7 @@ export function ChatView({ active, threadId }: Props) {
         onStar={starMessage}
         onQuickReply={pickQuickReply}
         workInfo={(id) => sessionWorkInfo(watched.sessions, id)}
+        topics={topics.list}
         onQuickOther={(card) => {
           setReplyTo(card)
           focusInput()
@@ -287,7 +311,7 @@ export function ChatView({ active, threadId }: Props) {
         sessionIds={watched.sessions.map((s) => s.id)}
         waiting={waitingForOwner}
         onKeepGoing={() => void handleSend(t('chat_keep_going'))}
-        otherwise={slotOffer ?? slotNow}
+        otherwise={slotFold ?? slotOffer ?? slotNow}
       />
 
       <OutboxGroup
@@ -310,6 +334,7 @@ export function ChatView({ active, threadId }: Props) {
         </div>
       )}
 
+      {guard.drop && <EditImpactNote drop={guard.drop} onCancel={guard.cancel} />}
       {editing && (
         <div className="a-stale">
           <PencilLine className="a-ic sm" aria-hidden="true" />
@@ -330,6 +355,10 @@ export function ChatView({ active, threadId }: Props) {
         </div>
       )}
 
+      {topics.fold.active && (
+        <FoldBar picking={topics.fold} messages={topics.list ? lookupMessages(topics.list.feed.items, topics.list.tail) : messages} onDone={() => void topics.refresh()} />
+      )}
+      {!topics.fold.active && (
       <ChatComposer
         ref={inputRef}
         value={input}
@@ -350,9 +379,27 @@ export function ChatView({ active, threadId }: Props) {
         connected={connected}
         hasKeptFiles={(editing?.attachments.length ?? 0) > 0}
       />
+      )}
     </div>
   )
 
+  // A topic opened from a card, a chip or a search hit takes the side pane; closing it gives the pane back.
+  const topicSide = topics.opened ? (
+    <TopicPane
+      opened={topics.opened}
+      mainThreadId={mainThreadId}
+      stored={messages}
+      sessions={watched.sessions}
+      connected={connected}
+      replying={!!liveTurn}
+      connState={connState}
+      send={send}
+      outbox={outboxChat}
+      latestSaved={newestSaved(messages)}
+      onClose={topics.close}
+      onOpen={topics.open}
+    />
+  ) : undefined
   const side = activeThreadId ? (
     <WorkPane
       pane={pane}
@@ -373,19 +420,19 @@ export function ChatView({ active, threadId }: Props) {
   ) : undefined
 
   return (
-    <>
+    <TopicsUiContext.Provider value={topics.ui}>
       <Panes
         detail={detail}
         detailLabel={title}
-        side={pane.open ? side : undefined}
+        side={topicSide ?? (pane.open ? side : undefined)}
         sideLabel={t('chat_pane_toggle')}
         showDetail
-        sideOpen={pane.open}
+        sideOpen={pane.open || !!topicSide}
         className="hq-chat-panes"
       />
       {findOpen && <ChatFind onClose={() => setFindOpen(false)} onOpenChat={openThread} />}
       {shelfOpen && <ShelfSheet initialTab="saved" onClose={() => setShelfOpen(false)} onOpenChat={(id) => { setShelfOpen(false); openThread(id) }} />}
       {usedFor && <WhatHqUsed steps={usedFor.toolSteps ?? []} credits={usedFor.stepCredits} onClose={() => setUsedFor(null)} />}
-    </>
+    </TopicsUiContext.Provider>
   )
 }

@@ -507,7 +507,7 @@ async fn the_coding_worker_has_only_its_own_tools() {
         "read_file",
         "write_file",
         "task_create",
-        "config_manage",
+        "config_edit",
     ] {
         assert!(!worker.iter().any(|n| n == never), "{never}");
     }
@@ -750,4 +750,19 @@ async fn history_taint_keeps_the_owners_words_and_outsider_taint_does_not() {
     assert!(taint.is_tainted());
     assert!(!taint.owner_named_host("docs.example.com"));
     assert_eq!(seen.lock().unwrap().len(), 1);
+}
+
+/// The turn note carries the card in place of the index, never both, and the index when there is
+/// no card.
+#[test]
+fn a_topic_card_takes_the_place_of_the_index_in_the_turn_note() {
+    let card = Some("card".to_string());
+    let index = Some("index".to_string());
+    assert_eq!(
+        topic_note(card.clone(), index.clone()).as_deref(),
+        Some("card")
+    );
+    assert_eq!(topic_note(None, index).as_deref(), Some("index"));
+    assert_eq!(topic_note(card, None).as_deref(), Some("card"));
+    assert_eq!(topic_note(None, None), None);
 }

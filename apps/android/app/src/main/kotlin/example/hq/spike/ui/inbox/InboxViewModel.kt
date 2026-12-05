@@ -28,6 +28,7 @@ import example.hq.spike.data.markAllRead
 import example.hq.spike.data.markRead
 import example.hq.spike.data.answerDialog
 import example.hq.spike.data.sendSessionKeys
+import example.hq.spike.data.download
 import example.hq.spike.data.helperScreen
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.SandboxGrantProfile
@@ -105,6 +106,7 @@ class InboxActions(
     val onTab: (InboxTab) -> Unit = {},
     val onAllow: (InboxCard) -> Unit = {},
     val onAllowSite: (InboxCard) -> Unit = {},
+    val onAllowPattern: (InboxCard) -> Unit = {},
     val onNotNow: (InboxCard) -> Unit = {},
     val onSandboxGrantAnswer: (InboxCard, SandboxGrantAnswer) -> Unit = { _, _ -> },
     val onDetails: (InboxCard?) -> Unit = {},
@@ -138,6 +140,8 @@ class InboxActions(
     val onClearDone: () -> Unit = {},
     /** Puts back every request HQ stopped waiting on. */
     val onRestoreAll: () -> Unit = {},
+    /** Fetches the file an item hands over and opens it in whichever app handles that kind of file. */
+    val onOpenFile: (InboxCard) -> Unit = {},
 )
 
 class InboxViewModel(app: Application) : AndroidViewModel(app) {
@@ -149,14 +153,14 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     private val bringing = BringBackGuard()
 
     val actions = InboxActions(
-        onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, wholeSite = true) }, onNotNow = { answer(it, allow = false) },
+        onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onNotNow = { answer(it, allow = false) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },
         onBannerNotNow = { NotifAccess.snooze(getApplication()); refreshBanner() },
         onKeepGoing = ::keepGoing, onAllowedDone = { _state.update { it.copy(allowed = null) } },
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
-        onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack,
+        onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
         onReadAll = ::readAll, onRead = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
@@ -285,6 +289,31 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Fetches the item's file to the app's cache with the owner's own sign-in and hands it to the app that opens that kind of file. */
+    private fun openFile(card: InboxCard) {
+        val path = card.file ?: return
+        val name = card.fileName ?: return
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val failed = { _state.update { it.copy(line = InboxLine(app.getString(R.string.chat_file_link_missing))) } }
+            try {
+                val dest = java.io.File(app.cacheDir, "chat-files/${name.replace('/', '_')}")
+                client.download(path, dest)
+                val uri = androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", dest)
+                val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "*/*"
+                app.startActivity(
+                    android.content.Intent(android.content.Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+                actions.onRead(card)
+            } catch (e: HqUnavailable) {
+                failed()
+            } catch (e: android.content.ActivityNotFoundException) {
+                failed()
+            }
+        }
+    }
+
     private fun answerSandboxGrant(card: InboxCard, choice: SandboxGrantAnswer) {
         if (_state.value.answering[card.id] == Answer.Sending) return
         _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
@@ -337,7 +366,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun answer(card: InboxCard, allow: Boolean, wholeSite: Boolean = false) {
+    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) {
         if (_state.value.answering[card.id] == Answer.Sending) return
         _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
         viewModelScope.launch {
@@ -350,7 +379,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     // A helper is answered in its own terminal first, and only if its screen still shows the dialog this card quoted.
                     if (card.kind == CardKind.HelperAsks && card.sessionId != null && !answerHelper(card, if (allow) "enter" else "esc")) return@launch
-                    client.answerNotification(card.id, if (wholeSite) "approve_site" else if (allow) "approve" else "reject")
+                    client.answerNotification(card.id, action ?: if (allow) "approve" else "reject")
                 }
                 val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
                 _state.update {

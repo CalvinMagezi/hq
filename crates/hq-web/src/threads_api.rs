@@ -46,6 +46,11 @@ pub(crate) struct MessagesQuery {
     /// A message id: return the page just newer than it, oldest first. For a chat opened at a
     /// search result, paging down towards the present. Wins over `before` when both are sent.
     pub(crate) after: Option<String>,
+    /// `topics`: answer the mixed list of messages, cards and markers (`docs/TOPICS_CONTRACT.md`)
+    /// instead of the flat array. `before` and `after` are then the opaque cursors it sent.
+    pub(crate) view: Option<String>,
+    /// With `view=topics`: the page holding the item that shows this message.
+    pub(crate) around: Option<String>,
 }
 
 pub(crate) async fn list_threads_handler(
@@ -109,6 +114,15 @@ pub(crate) async fn get_thread_messages_handler(
     Path(thread_id): Path<String>,
     Query(q): Query<MessagesQuery>,
 ) -> Response {
+    if q.view.as_deref() == Some("topics") {
+        let page = crate::topics_api::PageQuery {
+            limit: q.limit.map(|l| l.max(1) as usize),
+            before: q.before.clone(),
+            after: q.after.clone(),
+            around: q.around.clone(),
+        };
+        return crate::topics_api::thread_view(&state, &thread_id, &page).await;
+    }
     let limit = q
         .limit
         .unwrap_or(DEFAULT_MESSAGE_PAGE)
@@ -282,6 +296,11 @@ pub(crate) async fn archive_thread_handler(
                 hq_db::owner_folder_grants::revoke_all(&state.db, &format!("web:{thread_id}"))
             {
                 tracing::warn!(%e, "revoking an archived chat's folder allows failed");
+            }
+            if let Err(e) =
+                hq_db::owner_command_grants::revoke_all(&state.db, &format!("web:{thread_id}"))
+            {
+                tracing::warn!(%e, "revoking an archived chat's command allows failed");
             }
             StatusCode::NO_CONTENT.into_response()
         }

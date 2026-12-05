@@ -199,10 +199,12 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val openLabel: String? = null,
         /** Whether the owner has seen it. Null from an HQ that does not say, which counts every update as unread. */
         val read: Boolean? = null,
+        /** A vault file HQ hands over with this item (`metadata.artifact_path`), such as an export under Exports/. Fetched in the app, never named in a push. */
+        val file: String? = null,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */
-    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null)
+    data class ApprovalFacts(val tool: String, val args: String, val loses: Boolean, val verb: String?, val threadId: String? = null, val site: String? = null, val pattern: String? = null)
 
     /**
      * The dialog a helper's alert is about. [approveLabel] names the one answer a button may give (a plain yes, once),
@@ -359,6 +361,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val review: String? = null,
         val why: String? = null,
         val tags: List<String> = emptyList(),
+        /** HQ loads this pin into every chat (`GET /api/pinned`); false on a list that carries no such mark. */
+        val hqReads: Boolean = false,
     )
 
     internal fun noteItems(array: JSONArray?) = array.objects().map(NoteWire::item)
@@ -367,7 +371,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     data class VaultSignals(val recent: List<NoteItem>, val hasNew: Boolean)
 
     /** One folder's contents: sub-folders with the notes under each, and the notes directly inside. */
-    data class FolderListing(val folders: List<Pair<String, Int>>, val notes: List<String>)
+    data class FolderListing(val folders: List<Pair<String, Int>>, val notes: List<String>, val mtimes: Map<String, String> = emptyMap())
+
+    /** What moving a note did (or, for a dry run, would do): where it went and how many notes link to it. */
+    data class MoveReport(val to: String, val referrers: Int, val rewritten: Int)
 
     /** Full-text matches with a snippet of the text around the match. */
     data class NoteHit(val path: String, val title: String, val notebook: String, val snippet: String)
@@ -580,7 +587,7 @@ internal fun siteApprovals(item: JSONObject, meta: JSONObject?): Int? {
 internal fun approvalFacts(meta: JSONObject?): HqClient.ApprovalFacts? {
     val a = meta?.optJSONObject("approval") ?: return null
     val args = if (a.isNull("args")) "" else a.opt("args")?.let { if (it is String) it else it.toString() }.orEmpty()
-    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null })
+    return HqClient.ApprovalFacts(a.optString("tool", ""), args, a.optBoolean("loses", false), losingVerb(a), a.optString("thread_id", "").ifBlank { null }, if (a.isNull("site")) null else a.optString("site", "").ifBlank { null }, a.optJSONObject("pattern")?.optString("label", "")?.ifBlank { null })
 }
 
 internal fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }

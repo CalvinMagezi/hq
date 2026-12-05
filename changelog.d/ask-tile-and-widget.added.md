@@ -1,0 +1,1 @@
+**Two more ways to ask HQ by voice.** A Quick Settings tile ("Ask HQ") and a home screen widget open the same voice sheet that holding Home opens, for when the Home gesture is awkward or taken by another app. Add the tile from the Quick Settings edit screen and the widget from your launcher's widget list.

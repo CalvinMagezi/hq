@@ -38,7 +38,7 @@ data class SettingsSnapshot(
 )
 
 /** Keys on this phone, Speech model and Connected tools are sections inside Keys, Assistant and Computers; their old names live on in [SettingsRoutes]. */
-enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, Suggests, Reminders, Memory, Access }
+enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, Suggests, Reminders, Memory, Access, Topics }
 
 /** The Settings row that opens the GitHub connection. */
 const val HQ_CODER_ROW = "github"
@@ -46,6 +46,9 @@ const val HQ_CODER_ROW = "github"
 /** The Settings row that opens What HQ suggests; its line is fixed, it needs nothing from HQ to be worded. */
 const val SUGGESTS_ROW = "suggests"
 const val MEMORY_ROW = "memory"
+
+/** The Settings row that opens Topics; its line is fixed, it needs nothing from HQ to be worded. */
+const val TOPICS_ROW = "topics"
 
 /** The Settings rows that open Tasks and Helpers, which are off the bar. */
 const val WORK_TASKS_ROW = "work_tasks"
@@ -240,6 +243,7 @@ object SettingsWords {
         HomeRowSpec(SettingsPage.Devices, "phone", R.string.devices_title),
         HomeRowSpec(SettingsPage.Computers, "computer", R.string.settings_page_computers),
         HomeRowSpec(null, HQ_CODER_ROW, R.string.row_github),
+        HomeRowSpec(SettingsPage.Topics, TOPICS_ROW, R.string.topic_set_title),
     )
 
     val SAFETY_SPECS: List<HomeRowSpec> = listOf(
@@ -326,6 +330,7 @@ object SettingsWords {
                 row(w, CHATS_SPECS[1], devicesStatus(w, snap.devices, missing(w, snap, "devices"))),
                 row(w, CHATS_SPECS[2], computersHome(w, snap.settings, missing(w, snap, "settings"))),
                 row(w, CHATS_SPECS[3], githubStatus(w, snap.github), warn = githubWarns(snap.github)),
+                row(w, CHATS_SPECS[4], w.s(R.string.topic_set_switch)),
             ) + listOfNotNull(server),
             note = claudeViaLaptop(w),
             lead = strip,
@@ -363,7 +368,7 @@ object SettingsWords {
         if (loaded) groups else groups.map { g -> if (g.title == w.s(R.string.settings_group_phone)) g else g.copy(rows = g.rows.map { if (it.page in LOCAL_PAGES || it.key in FIXED_ROWS) it else it.copy(status = w.s(R.string.settings_checking)) }) }
 
     /** Rows whose line never comes from HQ, so it has nothing to check. */
-    private val FIXED_ROWS = setOf(WORK_TASKS_ROW, WORK_HELPERS_ROW, SUGGESTS_ROW, REMINDERS_ROW, MEMORY_ROW)
+    private val FIXED_ROWS = setOf(WORK_TASKS_ROW, WORK_HELPERS_ROW, SUGGESTS_ROW, REMINDERS_ROW, MEMORY_ROW, TOPICS_ROW)
 
     /** Pages whose line comes from this phone, not from HQ. */
     private val LOCAL_PAGES = setOf(SettingsPage.About, SettingsPage.Update, SettingsPage.Technical)
@@ -574,6 +579,7 @@ object SettingsWords {
         val spend = reading.obj("spend") ?: ledger
         val today = UsageWords.todayAmount(row)
         val value = when {
+            row?.optString("status") == "empty" -> w.s(R.string.usage_status_empty)
             left != null -> w.s(R.string.settings_left, left)
             today != null -> w.s(R.string.settings_today_amount, UsageWords.usd(today))
             else -> UsageWords.statusWords(w, row?.optString("status")).ifBlank { w.s(R.string.settings_not_measured) }
@@ -744,13 +750,20 @@ object SettingsWords {
 
     // ------------------------------------------------------------ Other devices
 
-    data class Device(val id: String, val label: String, val line: String, val current: Boolean)
+    /** A sign-in nobody has used for this many days is listed apart, so the ones still in use stand out. */
+    const val STALE_DEVICE_DAYS = 30L
+
+    data class Device(val id: String, val label: String, val line: String, val current: Boolean, val stale: Boolean = false)
 
     fun devices(w: Words, d: JSONObject?, now: Instant = Instant.now(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<Device> = d.arr("devices").items().map {
         val signed = dayOf(time(it, "created_at"), zone)
         val used = time(it, "last_used_at")?.let { u -> " · " + w.s(R.string.settings_used, ago(w, u, now)) }.orEmpty()
-        Device(it.optString("id"), it.text("label") ?: w.s(R.string.settings_a_device), (if (signed.isEmpty()) w.s(R.string.settings_label_signed_in) else w.s(R.string.settings_signed_in_on, signed)) + used, it.optBoolean("current"))
-    }
+        val current = it.optBoolean("current")
+        // Last used when there is one, else the day it signed in: a row never used and old is as idle as one used long ago.
+        val lastSeen = time(it, "last_used_at") ?: time(it, "created_at")
+        val stale = !current && lastSeen != null && java.time.Duration.between(lastSeen, now).toDays() >= STALE_DEVICE_DAYS
+        Device(it.optString("id"), it.text("label") ?: w.s(R.string.settings_a_device), (if (signed.isEmpty()) w.s(R.string.settings_label_signed_in) else w.s(R.string.settings_signed_in_on, signed)) + used, current, stale)
+    }.sortedBy { it.stale }
 
     // ------------------------------------------------------------ Spending limits
 

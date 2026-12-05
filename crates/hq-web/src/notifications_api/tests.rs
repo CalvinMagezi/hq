@@ -1216,6 +1216,7 @@ async fn a_reminders_ping_offers_done_and_snooze_and_moves_the_reminder() {
         reminders::create(
             &state.db,
             &NewReminder {
+                file: None,
                 title,
                 note: None,
                 due_at: now - 10,

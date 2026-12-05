@@ -513,6 +513,64 @@ async fn approving_or_declining_a_request_applies_exactly_what_it_showed() {
     answer_hold(dir.path(), &db, &other.id, Answer::Approve).unwrap();
 }
 
+/// `skill_manage` staging (`governance.skills_write_approval`) raises the same request as a
+/// held review change: the exact text is shown and the phone's Approve and Decline settle it.
+#[tokio::test]
+async fn a_change_staged_by_skill_manage_is_answered_from_the_same_request() {
+    use hq_tool_api::registry::HqTool;
+    let dir = tempfile::tempdir().unwrap();
+    let skills = skills_dir(dir.path());
+    let db =
+        std::sync::Arc::new(hq_db::Database::open(&dir.path().join("_data/vault.db")).unwrap());
+    let tool = hq_tools::skill_manage_tool::SkillManageTool::new(skills.clone(), true)
+        .with_ask(db.clone());
+    let create = |content: &'static str| serde_json::json!({"action": "create", "name": "deploy-notes", "content": content});
+
+    tool.execute(create("Run the deploy checklist first.\n\nThen ship."))
+        .await
+        .unwrap();
+    let asks = notices(dir.path());
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert_eq!(asks[0].source_task, HOLD_SOURCE);
+    assert_eq!(asks[0].kind, ValueKind::ActionNeeded);
+    assert!(
+        asks[0].body.contains("Then ship."),
+        "the text is shown: {}",
+        asks[0].body
+    );
+    assert!(
+        !skills.join("deploy-notes/SKILL.md").exists(),
+        "nothing is live yet"
+    );
+
+    // A second write replaces the first; only the newer request stays.
+    tool.execute(create(
+        "Run the deploy checklist first.\n\nThen ship twice.",
+    ))
+    .await
+    .unwrap();
+    let asks = notices(dir.path());
+    assert_eq!(asks.len(), 1, "{asks:?}");
+    assert!(asks[0].body.contains("ship twice"), "{}", asks[0].body);
+
+    answer_hold(dir.path(), &db, &asks[0].id, Answer::Approve).unwrap();
+    let live = std::fs::read_to_string(skills.join("deploy-notes/SKILL.md")).unwrap();
+    assert!(live.contains("Then ship twice."), "{live}");
+
+    // A staged change that is dropped takes its request with it.
+    tool.execute(serde_json::json!({
+        "action": "write_file", "name": "deploy-notes",
+        "content": "---\ndescription: \"d\"\n---\nChanged."
+    }))
+    .await
+    .unwrap();
+    assert_eq!(notices(dir.path()).len(), 1);
+    tool.execute(serde_json::json!({"action": "delete", "name": "deploy-notes"}))
+        .await
+        .unwrap();
+    assert!(notices(dir.path()).is_empty(), "nothing left to approve");
+}
+
 #[tokio::test]
 async fn egress_credentials_and_addresses_in_a_patch_are_staged() {
     for added in [

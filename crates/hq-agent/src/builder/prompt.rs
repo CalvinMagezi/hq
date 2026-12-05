@@ -43,11 +43,8 @@ impl SessionBuilder {
             // Layers: System (soul) -> UserMessage -> Memory -> Thread -> Injections.
             // Token-budgeted via priority knapsack, with reducer pipeline fallback.
             // A pin an agent wrote is only a suggestion until the owner makes it theirs.
-            let owner_pin = |path: &str, raw: &str| match &inputs.shared_db {
-                Some(db) => db
-                    .with_conn(|c| hq_db::provenance::pin_suggested_by(c, path, raw))
-                    .map_or(true, |by| by.is_none()),
-                None => true,
+            let owner_pin = |path: &str, raw: &str| {
+                hq_db::provenance::pin_is_trusted(inputs.shared_db.as_deref(), path, raw)
             };
             let sys_ctx = hq_vault::system::get_system_context_keeping(vault_path, &owner_pin)
                 .unwrap_or_default();
@@ -160,7 +157,10 @@ impl SessionBuilder {
 
             // Enrich with skill hints
             let skills_dir = hq_core::skills_dir(vault_path);
-            let skill_index = hq_tools::skills::SkillHintIndex::build(&skills_dir);
+            // A skill about a computer costs prompt bytes only in a chat that can reach one.
+            let connected = connected_hosts(&inputs.shared_db);
+            let skill_index =
+                hq_tools::skills::SkillHintIndex::build_for_hosts(&skills_dir, &connected);
             // Catalog only: hint matching needs the user's instruction, which
             // does not exist yet. The session runs the match itself on the
             // first turn (`enrich_with_matching_skills`) — passing an empty
@@ -460,9 +460,6 @@ those go through an approval, never a button.";
 pub(super) const MACHINE_PROFILE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(6 * 3600);
 
-/// Longest per-tool behavioral note admitted into the prompt.
-pub(super) const MAX_BEHAVIORAL_NOTE_CHARS: usize = 280;
-
 /// Ceiling on auto-loaded skill content injected into the system prompt.
 pub(crate) const MAX_SKILL_TOKENS: usize = 3000;
 
@@ -629,4 +626,18 @@ pub(super) fn split_volatile(blocks: &[crate::context::block::ContextBlock]) -> 
 
 pub(super) fn truncate_to_chars(s: &str, max_chars: usize) -> String {
     hq_core::text::truncate_chars_with(s, max_chars, "...")
+}
+
+/// The computers HQ last reached, from the table the host-build check keeps. Empty when there is
+/// no database or nothing has answered yet.
+fn connected_hosts(db: &Option<Arc<hq_db::Database>>) -> Vec<String> {
+    let Some(db) = db else {
+        return Vec::new();
+    };
+    hq_db::host_builds::list(db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| h.reachable)
+        .map(|h| h.host)
+        .collect()
 }

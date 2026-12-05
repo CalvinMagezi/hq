@@ -149,21 +149,117 @@ fn brief(e: &AgentHostError) -> String {
     }
 }
 
-fn host_call(host: &Host, op: UpdateOp, params: &Value) -> Result<Value> {
-    host.update_call(op, params).map_err(|e| match &e {
+fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
+    match e {
         AgentHostError::Api { code, .. } if code == "unsupported" || code == "unknown_method" => {
             anyhow::anyhow!(
                 "{} cannot update itself yet: its host program is too old to know how. Install a release build with host updates there once (install.sh), and it can be updated from chat from then on.",
                 host.name()
             )
         }
-        _ => anyhow::anyhow!("{}", brief(&e)),
+        // `check` turns this into a next step; here it is an error with the host's own reason.
+        AgentHostError::Api { code, message } if code == "update_unavailable" => {
+            anyhow::anyhow!(
+                "{} cannot update itself: {message}. Run host_update with action check: it names the one command HQ can run there (the owner approves it on a card) to move that host to a release build.",
+                host.name()
+            )
+        }
+        _ => anyhow::anyhow!("{}", brief(e)),
+    }
+}
+
+fn host_call(host: &Host, op: UpdateOp, params: &Value) -> Result<Value> {
+    host.update_call(op, params)
+        .map_err(|e| host_error(host, &e))
+}
+
+/// A path that is safe to put on a command line unquoted: no space, quote or shell character.
+fn plain_path(p: &str) -> bool {
+    p.starts_with('/')
+        && p.len() <= 300
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-+".contains(c))
+}
+
+/// The one command that moves a host that cannot update itself (a source build with no release
+/// key, say) onto a release build: the signed installer, over the file it runs from, then a
+/// restart through its service manager. HQ never runs it by itself: it goes to `host_run`, whose
+/// card shows the full command, the folder and the computer, and the owner approves exactly it.
+/// `None` when the host's file is not a plain `.../hq` path, or no restart is known: then HQ says
+/// what is left to do instead.
+fn install_command(host: &str, off: &Value, channel: &str) -> Option<Value> {
+    let exe = off["exe"].as_str()?;
+    let dir = exe.strip_suffix("/hq").filter(|d| !d.is_empty())?;
+    if !plain_path(exe) || !plain_path(dir) {
+        return None;
+    }
+    let restart = if off["service_managed"].as_bool().unwrap_or(false) && exe.starts_with("/Users/")
+    {
+        // Detached, so the answer to this command is not lost with the host it restarts. The label
+        // is the one `hq host install` writes.
+        " && { (sleep 2; launchctl kickstart -k gui/$(id -u)/com.hq.host) >/dev/null 2>&1 & }"
+    } else {
+        ""
+    };
+    let script = format!(
+        "curl -fsSL https://agent-hq.online/install.sh | bash -s -- --channel {channel} --prefix {dir} --no-web{restart}"
+    );
+    Some(json!({
+        "host": host,
+        "cwd": dir,
+        "argv": ["sh", "-c", script],
+        "timeout_secs": 300,
+        "restarts_the_host": !restart.is_empty(),
+    }))
+}
+
+/// What HQ tells the owner when a host cannot update itself: why, and the next step HQ can take
+/// (never "run these commands yourself").
+fn cannot_update_itself(host: &Host, why: &str, off: Option<&Value>) -> Value {
+    let name = host.name();
+    let install = off.and_then(|o| install_command(name, o, "main"));
+    let next = match &install {
+        Some(cmd) => format!(
+            "{name} cannot update itself ({why}). HQ can still bring it to the current release: call host_run with exactly host_run_args below. The owner approves that one command on a card (it downloads the signed release installer, which checks its signature before it replaces the hq file){}. Then call host_update check again to confirm the version.{}",
+            if cmd["restarts_the_host"].as_bool().unwrap_or(false) {
+                " and the host restarts by itself a few seconds later"
+            } else {
+                ""
+            },
+            if cmd["restarts_the_host"].as_bool().unwrap_or(false) {
+                ""
+            } else {
+                " The host must then be restarted: this one was started by hand, so say that plainly to the owner and ask if they want HQ to stop it (they start it again)."
+            }
+        ),
+        None => format!(
+            "{name} cannot update itself ({why}). HQ cannot find a plain path for its hq file, so install a release build over the file it runs from (host_run with the installer https://agent-hq.online/install.sh, which the owner approves on a card), then restart the host."
+        ),
+    };
+    json!({
+        "host": name,
+        "can_update": false,
+        "cannot_because": why,
+        "host_run_args": install,
+        "next": next,
     })
 }
 
 /// What the host says about its build and the channel, shaped for the owner's chat.
 pub fn check(host: &Host) -> Result<Value> {
-    let found = host_call(host, UpdateOp::Check, &json!({}))?;
+    let found = match host.update_call(UpdateOp::Check, &json!({})) {
+        // A host that cannot update itself says why; HQ turns that into a step it can take.
+        Err(AgentHostError::Api { code, message }) if code == "update_unavailable" => {
+            let off = host
+                .update_call(UpdateOp::Status, &json!({}))
+                .ok()
+                .map(|s| s["update_off"].clone())
+                .filter(|o| o.is_object());
+            return Ok(cannot_update_itself(host, &message, off.as_ref()));
+        }
+        Ok(found) => found,
+        Err(e) => return Err(host_error(host, &e)),
+    };
     let version = |side: &str| {
         found[side]
             .get("version")

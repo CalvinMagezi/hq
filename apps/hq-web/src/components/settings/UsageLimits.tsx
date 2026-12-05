@@ -316,8 +316,9 @@ function ProviderCard({ p }: { p: ProviderRow }) {
       {p.status === 'local' && <p className="a-muted">{t('spend_svc_local')}</p>}
       {p.status === 'subscription' && <p className="a-muted">{t('spend_svc_plan')}</p>}
       {p.status === 'ledger_only' && <p className="a-muted a-body-sm">{t('spend_svc_no_report', { week: usd(p.ledger.week), month: usd(p.ledger.month) })}</p>}
-      {p.status === 'ok' && (
+      {(p.status === 'ok' || p.status === 'empty') && (
         <>
+          {p.status === 'empty' && <p className="a-warn-t flex items-center gap-1.5"><AlertCircle className="a-ic" aria-hidden="true" />{t('spend_svc_empty')}</p>}
           <p className="a-muted a-body-sm">{t('spend_svc_says')}</p>
           {r?.balance && <p>{t('spend_svc_balance', { amount: usd(r.balance.amount) })}</p>}
           {r?.limit_remaining !== null && r?.limit_remaining !== undefined && <Fact label={t('spend_svc_key_left')}>{usd(r.limit_remaining)}</Fact>}

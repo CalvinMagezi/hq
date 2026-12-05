@@ -103,4 +103,48 @@ class ChatActions(
     val onOpenLink: (String) -> Unit = {},
     /** A question typed on a note's page: the note's path and title, then the words. It goes to the thread in use. */
     val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
+    /** Topics: opens a topic as a page (at a message when one is given), closes it, reads it again after a failure, and pages its messages. */
+    val onOpenTopic: OpenTopic = { _, _ -> },
+    /** Puts the cursor in the composer: "Continue there" opens a topic and writes into it. */
+    val onFocusComposer: () -> Unit = {},
+    val onCloseTopic: () -> Unit = {},
+    val onRetryTopic: () -> Unit = {},
+    val onTopicOlder: () -> Unit = {},
+    val onTopicNewer: () -> Unit = {},
+    /** A group row's sheet of topics, by the row's item id. */
+    val onOpenGroup: (String) -> Unit = {},
+    val onCloseGroup: () -> Unit = {},
+    /** Undo on the fold line: puts back every fold of this return. */
+    val onUndoFolds: () -> Unit = {},
+    /** Folding, moving and fixing topics by hand, and HQ's fold suggestion. */
+    val topicEdits: TopicEditActions = TopicEditActions(),
+)
+
+/** What the owner can do to topics by hand; see [TopicEdits]. */
+class TopicEditActions(
+    val onStartFold: (String) -> Unit = {},
+    val onToggle: (String) -> Unit = {},
+    val onCancelPick: () -> Unit = {},
+    val onName: (String) -> Unit = {},
+    val onClearInto: () -> Unit = {},
+    val onFold: () -> Unit = {},
+    val onMoveLoose: () -> Unit = {},
+    /** Opens the list of topics for a fold, a move or a merge. */
+    val onChoose: (ChoosePurpose) -> Unit = {},
+    val onCloseChoice: () -> Unit = {},
+    val onQuery: (String) -> Unit = {},
+    val onChoice: (example.hq.spike.data.Topic) -> Unit = {},
+    val onOpenFix: (example.hq.spike.data.TopicRef) -> Unit = {},
+    val onCloseFix: () -> Unit = {},
+    val onFixStep: (FixStep) -> Unit = {},
+    val onFixName: (String) -> Unit = {},
+    val onRename: () -> Unit = {},
+    val onKeepOpen: () -> Unit = {},
+    val onRemove: () -> Unit = {},
+    val onMoveOut: (example.hq.spike.data.TopicRef) -> Unit = {},
+    val onFoldOffer: (example.hq.spike.data.FoldOffer) -> Unit = {},
+    val onDeclineOffer: (example.hq.spike.data.FoldOffer) -> Unit = {},
+    /** The edit that would remove messages kept in topics: send it anyway, or leave things as they are. */
+    val onDropGo: () -> Unit = {},
+    val onDropKeep: () -> Unit = {},
 )

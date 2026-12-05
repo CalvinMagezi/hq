@@ -2,7 +2,7 @@
 audience: build
 order: 40
 summary: "The versioned wire contract for Topics: work stamp, mixed list, actions, sync, edit guard."
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # Topics: the client contract (version 1)
@@ -40,8 +40,13 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | `meta.work` on messages, drive-on notice once per session | R1 |
 | `GET /api/topics/config`, `view=topics`, topic routes, actions, `topics:sync`, edit guard, `topic` on the send frame | R2 |
 | Search by `#tag` and topic, topic id on search hits | R3 |
-| `line` on cards, `summary` on a topic, `meta.from_topics` on replies | R4 |
-| Settle, bring back, `group` items, `related` | R5 |
+| Quiet topics fold by themselves after `fold_after_minutes` away (`folded_by: idle`, a `job` event, Undo works, `topics:sync` follows); no wire change | R4 |
+| `meta.fold_offer` from the classifier (`topics.classify`, off by default): a notice at the end of the chat, at most one a day; loose messages it is sure of are filed with `source: classifier` | R4 |
+| `line` on cards and `summary` on a topic (a model writes them once a topic has been quiet 15 minutes; they appear on the next fetch, no sync frame) | R4 |
+| `meta.from_topics` on a reply that read a topic with `topic_read` or `history_restore` (at most three, owner-visible names) | R4 |
+| Settle (a topic quiet for `settle_after_days` goes back into the chat under `tag_header` items, its cards and markers go, `topics:sync` follows), bring back, `group` items for neighbouring quiet cards, `related` on a topic page (topics HQ's replies tied together) | R5 |
+| HQ can tidy topics on request (`topic_manage`: fold, suggest, unfold, settle, bring back); every change is an event with actor `hq` that Undo takes back | R6 |
+| Notes and folders on a topic: `notes`, `folders` on the topic page, add and remove a note, bind and unbind a folder, `topics` on a note and on a folder (section 10) | V3 |
 
 Until a piece lands the route answers 404 (or the field is absent), which is the "old server"
 case above, so a client built against this file works against every server in between.
@@ -124,11 +129,12 @@ type TopicRef = { id: string; tag: string; name: string };   // tag has no '#'
 type Item =
   | { kind: "message"; item_id: string; message: StoredMessage; topic?: TopicRef }
   | { kind: "card"; item_id: string; topic: TopicRef; fold_id: string; count: number;
-      first_message_id: string; last_message_id: string; stretches: number; line?: string;
-      needs_owner: boolean; running: boolean; folded_at: string; last_activity_at: string }
+      first_message_id: string; last_message_id: string; first_at: string; undo_event?: number;
+      stretches: number; line?: string; needs_owner: boolean; running: boolean; folded_at: string; last_activity_at: string }
   | { kind: "marker"; item_id: string; topic: TopicRef; fold_id: string; count: number;
-      first_message_id: string; last_message_id: string; at: string }
-  | { kind: "tag_header"; item_id: string; topic: TopicRef; at: string }
+      first_message_id: string; last_message_id: string; first_at: string; at: string }
+  | { kind: "tag_header"; item_id: string; topic: TopicRef; at: string;
+      message_count: number; settled_at?: string }
   | { kind: "group"; item_id: string; count: number; topics: TopicRef[]; fold_ids: string[];
       first_at: string; last_at: string };
 ```
@@ -139,11 +145,22 @@ type Item =
 * `card`: a folded topic's latest stretch. `count` messages are hidden behind it. `stretches` is
   how many earlier stretches the topic has (each one a `marker` at its own time). `needs_owner`
   and `running` drive the card's state; a card that needs the owner is never inside a `group`.
-  `line` is one line of where the topic stands and is absent until R4.
-* `marker`: an earlier folded stretch, one line at its own time.
+  `line` is one line of where the topic stands, under 100 characters, absent until a summary exists
+  (and while the summary is out of date: a message left the topic or was deleted). `first_at` is when the
+  stretch's first message was written. `undo_event` is the event that made the fold, present only
+  while `POST /api/topics/events/{id}/undo` would still be accepted: draw "Undo" when it is there
+  and not otherwise (a later action on the topic, or the undo itself, removes it).
+* `marker`: an earlier folded stretch, one line at its own time (`first_at` to `at`).
 * `tag_header`: above each stretch of a settled topic (R5), so its messages read under `#tag`.
-* `group`: neighbouring quiet cards collapsed into one "N topics" row (R5). `topics` is at most
-  three, newest first; `fold_ids` is all of them.
+  `message_count` is the topic's messages ("52 messages") and `settled_at` when it settled
+  ("settled 19 November"); `settled_at` is absent while the topic is open.
+* `group`: two or more neighbouring quiet cards (nothing waiting on the owner, no helper running)
+  collapsed into one "N topics" row (R5). `topics` is at most three, newest first; `fold_ids` is all
+  of them; `count` is how many topics; `item_id` is `group:<oldest fold id>`. A page always holds a
+  whole run, so it may be a few items over `limit`, and a group is the same group on every page.
+  A topic that settles loses its card and markers; its messages are plain `message` items and each
+  stretch (a run of its messages with nothing else between) starts with a `tag_header` whose
+  `item_id` is `tag:<first message id>`. The list is `view: "topics"` while any such header exists.
 
 Accessibility is the client's: a card is a button with its state in the label, and colour is never
 the only signal.
@@ -159,11 +176,16 @@ had. Errors: 404 `unknown_topic`, 409 `topics_off`.
 quote, star, shelf item, "From" chip):
 
 ```json
-{ "topic": { "id": "t1", "tag": "website", "name": "Website" }, "fold_id": "f1", "settled": false }
+{ "thread_id": "main-id", "item_id": "card:f1",
+  "topic": { "id": "t1", "tag": "website", "name": "Website" }, "fold_id": "f1", "settled": false }
 ```
 
-`topic` is absent when the message is loose; `fold_id` is absent when nothing hides it. Open the
-card (`fold_id`) or the topic view at that message, else the message in the main chat.
+`topic` is absent when the message is loose; `fold_id` is absent when nothing hides it. `item_id`
+is the item that stands for the message in the mixed list: `card:<fold_id>` when the topic's
+current card hides it, `marker:<fold_id>` when an earlier stretch does, else `m:<message_id>`.
+To land on it, open the chat with `GET /api/threads/{thread_id}/messages?view=topics&around=<message_id>`
+and scroll to `item_id`; open the card (`fold_id`) or the topic view when the owner taps it. An
+unknown message is 404 `unknown_message`.
 
 `GET /api/topics/{id}` is the topic's page:
 
@@ -275,15 +297,109 @@ The `chat` frame on the WebSocket gains two optional fields. Old servers ignore 
 A queued message (the phone's send queue) keeps its `topic`; if the topic was merged meanwhile,
 the server follows the alias.
 
-## 8. Search (R3, reserved)
+## 8. Search (R3)
 
-`GET /api/threads/search` hits gain `topic?: TopicRef`; the query accepts `#tag` and `topic=<id>`;
-the response gains a `topics: Topic[]` group beside `matters`. Unknown to older servers.
+`GET /api/threads/search` gains, while topics are on (nothing changes while they are off, and a
+`#word` is then just a word):
+
+* `topic=<id or tag>`, and `#tag` anywhere in `q`: only messages filed in that topic (a renamed
+  or merged topic's old tag works). A `#word` that names no topic stays part of the words. A `topic`
+  that names no topic finds nothing rather than everything. A query that is only a `#tag` lists the
+  topic's newest messages (`q` may then be empty when `topic` is given).
+* each message hit gains `topic?: TopicRef`, when it is filed in one.
+* the response gains `topics: TopicHit[]`, beside `matters`, at most 8:
+
+```ts
+type TopicHit = { topic: TopicRef; state: "open" | "settled"; message_count: number;
+                  match_count: number;       // matching messages in the topic; 0 when only its name matched
+                  last_activity_at: string; settled_at?: string };
+```
+
+Most matches first. A topic is listed when it holds matching messages or its name or tag holds
+every word typed. `match_count` counts across the whole topic, not just the hits returned, and is
+not narrowed by a `topic` filter.
 
 ## 9. Reserved fields (R4 and later)
 
 * `meta.from_topics: TopicRef[]` on an assistant reply that used another topic: draw a "From
   <name>" chip, and offer "Continue there" (open that topic).
 * `line` on cards, `summary` on topic pages, `related` on topic pages.
+* `meta.fold_offer` (written by the classifier from R4, by a tool in R6): an assistant message that offers to fold a new subject carries
+  `{ name: string, message_ids: string[] }` in its meta. `name` is HQ's proposed topic name (1 to
+  80 characters, shown as text and never trusted as anything else), `message_ids` are main-chat
+  messages on the record, oldest first. The client draws "New subject. Fold "name" (N messages)
+  into a topic?" with Fold and Not now. Fold calls `POST /api/topics/fold` with
+  `into: {new: {name}}` and those ids. "Not now" is remembered on the device per name; the server
+  does not track it. Optional and ignored by clients that do not know it.
 
 Do not rely on them before the release that lists them.
+
+## 10. Notes and folders (Vault V3)
+
+A topic can hold notes of the vault. This is for the Vault's topic chips and topic page; nothing in
+the chat changes, and a model is never shown a note title or path through a topic (the topic index
+in the prompt is unchanged). All of it is additive, so the contract stays version 1: an old server
+has no `notes`, an old client skips them.
+
+**How a note joins a topic.** Never by guessing from its words. Three ways, and a note may be in
+several topics (unlike a message):
+
+* `task`: a task of the topic's initiative links the note (`task_links` kind `vault_note`). Tasks of
+  topics merged into this one count too.
+* `folder`: the note sits in a folder the owner bound to the topic, or below it.
+* `owner`: the owner added it by hand.
+
+A note that is in by more than one way shows its strongest source, `owner` then `task` then
+`folder`. **An owner's removal is remembered:** a note the owner removed stays out of that topic
+even though its task or folder would bring it back, until the owner adds it again. Editing a note
+never moves a topic's activity or stops it settling, and a settled topic keeps its notes. Merging
+topics carries the owner's notes, removals and bound folders to the topic merged into, and Undo
+restores them. Removing a topic hides its notes with it (they come back on Undo). A moved or
+renamed note keeps its place (the vault's own move updates the topic's record and the tasks'
+links). A note the vault no longer holds is not listed.
+
+```ts
+type TopicNote = { path: string; title: string; mtime: string; source: "task" | "folder" | "owner" };
+type TopicNotes = { items: TopicNote[]; total: number; partial: boolean };
+```
+
+`partial` is true while the vault's note index has not finished its first full pass (a fresh update
+or a rebuilt database): folder and task notes may be missing, and the owner's own are not. Show
+what is there and fetch again later. Items are newest first (`mtime`).
+
+* `GET /api/topics/{id}` gains `notes: TopicNotes` (the first 20) and `folders: string[]` (vault
+  paths such as `Notebooks/Projects/Site`, sorted).
+* `GET /api/topics/{id}/notes?limit=50&offset=0` pages the same list (`limit` at most 200).
+* Actions, owner only, each answering `ActionResult` and each an event Undo takes back:
+
+| Route | Body | What it does |
+|-------|------|--------------|
+| `POST /api/topics/{id}/notes/add` | `{ path }` | The owner puts the note in the topic. Clears an earlier removal. |
+| `POST /api/topics/{id}/notes/remove` | `{ path }` | Takes it out, and remembers that, whichever way it was in. |
+| `POST /api/topics/{id}/folders/bind` | `{ path }` | Every note in the folder and below belongs to the topic. |
+| `POST /api/topics/{id}/folders/unbind` | `{ path }` | Stops that. Notes the owner added stay. |
+
+  A path must be a note (`.md`) or a folder under `Notebooks/` that the Vault shows the caller (a
+  folder must exist to be bound); anything else is 422 `bad_path`. `Notebooks` itself cannot be bound. `notes/add` for a note the vault does not hold is 404 `unknown_note`. Binding a folder
+  already bound, or adding a note already in by hand, changes nothing and still answers ok.
+* `GET /api/note?path=` and the folder listing (`GET /api/note?path=<folder>`) gain
+  `topics: TopicRef[]` while Topics is on (absent otherwise): the topics, open or settled, the note
+  belongs to, or the folder is bound to directly or through a parent folder. The folder listing
+  carries it for the folder itself, not for each entry. At most five, most recently active first.
+  Removed and merged topics are never listed. A note or folder the Vault itself would hide from the
+  caller (Lite hides HQ's own folders) never appears through a topic either.
+* Every one of these routes is behind the app lock and the Private gate, like the rest.
+* New topic for a folder: bind to a topic that exists, or make one first with `POST /api/topics/fold`
+  (`into: { new: { name } }`) from the chat. A topic with no messages (made by `POST /api/topics`
+  with `{ name }`, owner only, answering `ActionResult`) is allowed for this: it is the way to give a
+  folder a subject. It settles like any other after `settle_after_days` of no chat activity, and
+  its notes stay.
+
+The web Vault (`apps/hq-web`) builds the topic row on its home from `GET /api/topics?state=open`
+(newest activity first), and a topic's page from `GET /api/topics/{id}` with the routes above. A
+`#tag` typed in its search finds the topic with `GET /api/topics?q=`, takes the notes from
+`GET /api/topics/{id}/notes` (narrowed on the client by any words that follow the tag) and the
+messages from `GET /api/threads/search?q=%23tag...`, which already reads a leading `#tag`. No field
+was added for any of it.
+
+Not in this release: related notes. It is its own change to this section.

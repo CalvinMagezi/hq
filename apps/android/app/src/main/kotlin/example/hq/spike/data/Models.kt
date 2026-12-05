@@ -74,12 +74,16 @@ data class StoredMessage(
     val offer: Offer? = null,
     /** The answers this card offers as buttons (`meta.quick_replies`), chosen on HQ; a tap sends that text as the reply to this card. */
     val quickReplies: List<String> = emptyList(),
+    /** The settings cards this reply shows (`meta.settings_cards`), by id; the card's rows and values are read from HQ when it is drawn. */
+    val settingsCards: List<String> = emptyList(),
     /** Files this reply made, which the server checked against the vault (`meta.files`). */
     val files: List<ReplyFile> = emptyList(),
     /** The owner's marks, set by the server from the app and never by the model: the message this one answers, when it was starred, and off the record. */
     val replyTo: String? = null,
     val starredAt: String? = null,
     val offRecord: Boolean = false,
+    /** The piece of work that wrote this message, the owner-facing notice mark and a driver's session, for the work rows. */
+    val workMeta: WorkMeta = WorkMeta(),
 ) {
     val spoken: Boolean get() = role == "user" && source == SPOKEN
 
@@ -100,10 +104,12 @@ data class StoredMessage(
                 clientId = meta?.optString("client_id", "")?.ifBlank { null },
                 offer = Offer.from(meta?.optJSONObject("offer")),
                 quickReplies = quickRepliesFrom(meta?.optJSONArray("quick_replies")),
+                settingsCards = example.hq.spike.ui.chat.SettingsCards.idsFrom(meta?.optJSONArray("settings_cards")),
                 files = ReplyFile.listFrom(meta?.optJSONArray("files")),
                 replyTo = o.optStringOrNull("reply_to"),
                 starredAt = o.optStringOrNull("starred_at"),
                 offRecord = o.optBoolean("off_record", false),
+                workMeta = WorkMeta.from(meta),
             )
         }
     }
@@ -119,6 +125,8 @@ fun quickRepliesFrom(a: JSONArray?): List<String> {
 data class NoteBody(
     val path: String, val content: String, val truncated: Boolean, val hash: String? = null,
     val writtenBy: String = WRITTEN_BY_YOU, val review: String? = null, val why: String? = null, val tags: List<String> = emptyList(),
+    /** The topics this note is in (Vault V3); null while Topics is off or on an HQ without them, which is not the same as in none. */
+    val topics: List<TopicRef>? = null,
 )
 
 /** [mainThreadId]: the one chat every app, Telegram and Discord append to; null from an HQ older than that change. */
@@ -183,11 +191,11 @@ internal object NoteWire {
 
     fun item(o: JSONObject): HqClient.NoteItem = HqClient.NoteItem(
         o.getString("path"), o.optString("title", ""), o.optString("preview", ""), o.optString("mtime", ""), o.optBoolean("pinned", false),
-        writtenBy(o), review(o), text(o, "why"), tags(o),
+        writtenBy(o), review(o), text(o, "why"), tags(o), o.optBoolean("hqReads", false),
     )
 
     fun body(o: JSONObject, path: String): NoteBody = NoteBody(
         o.optString("path", path), o.optString("content", ""), o.optBoolean("truncated", false), o.optString("hash", "").ifBlank { null },
-        writtenBy(o), review(o), text(o, "why"), tags(o),
+        writtenBy(o), review(o), text(o, "why"), tags(o), TopicNotesWire.topicsOf(o),
     )
 }

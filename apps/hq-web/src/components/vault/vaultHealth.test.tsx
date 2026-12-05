@@ -89,6 +89,19 @@ describe('VaultHealthCardView', () => {
     expect(renderToStaticMarkup(<VaultHealthCardView health={health(report())} />)).toBe('')
   })
 
+  test('compact is one short row: the count, Fix and Review, without the list of problems', async () => {
+    const h = health(deadReport(12), true, { fix_counts: { a: 3 } as VaultHealth['fix_counts'] })
+    const html = await inRouter(<VaultHealthCardView health={h} compact onFix={() => {}} />)
+    expect(html).toContain('a-set an-shortrow')
+    expect(html).toContain('thing')
+    expect(html).toContain('Fix 3')
+    expect(html).toContain('href="/notes/health"')
+    expect(html).not.toContain('<ul')
+    expect(html).not.toContain('lead to notes that are not there')
+    // Clean notes stay silent in the short form too.
+    expect(renderToStaticMarkup(<VaultHealthCardView health={health(report())} compact />)).toBe('')
+  })
+
   test('notes that are only loose or empty are not a reason to speak up', () => {
     expect(renderToStaticMarkup(<VaultHealthCardView health={health(report({}, {}, { loose: 9, empty: 2 }))} />)).toBe('')
   })

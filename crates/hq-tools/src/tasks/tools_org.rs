@@ -51,6 +51,13 @@ impl HqTool for SpaceCreateTool {
     fn name(&self) -> &str {
         "space_create"
     }
+
+    /// Read by the phone's per-turn hint ranker, which loads this tool on request: the words a person asks with.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Start a project or a new area of work, such as a shop, a business, a school term or a home. Group your tasks into a project",
+        )
+    }
     fn description(&self) -> &str {
         "Create a new Space (a top-level task category, e.g. a new area of life or business)."
     }
@@ -254,6 +261,13 @@ pub(super) struct InitiativeCreateTool {
 impl HqTool for InitiativeCreateTool {
     fn name(&self) -> &str {
         "initiative_create"
+    }
+
+    /// Read by the phone's per-turn hint ranker, which loads this tool on request: the words a person asks with.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Start a project or a goal inside an area of work, with its own tasks. New project, plan, campaign, launch",
+        )
     }
     fn description(&self) -> &str {
         "Create an initiative (a project/work area) within a Space, optionally under a Folder. Tasks \

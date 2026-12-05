@@ -10,19 +10,51 @@
 //!   single transaction that records what it changed, so Undo is exact.
 //! * [`view`]: the mixed list a client draws (messages, cards, markers), paged by visible items.
 //! * [`initiative`]: starting work on an initiative opens its topic.
+//! * [`auto_fold`]: quiet topics fold by themselves once the owner has been away, with no model.
+//! * [`settle`]: a topic quiet for a week goes back into the chat under a `#tag` header.
+//! * [`seen`]: when the owner last had the chat in front of them.
+//! * [`index`]: the short topic list a model is shown each turn.
+//! * [`summary`]: a running summary per topic, for the topic page, the card line and the index.
+//! * [`loose`]: messages that belong to no topic, for the classifier, and the offer to fold a new subject.
+//! * [`read`]: what HQ reads when it opens a topic, and the links a reply keeps to topics it drew on.
+//! * [`notes`] and [`note_actions`]: the vault notes and folders a topic holds (`docs/TOPICS_CONTRACT.md` section 10).
+//! * [`route`]: which topic an owner's message is about, scored on the device with no model.
+//! * [`quiet`]: topics that went quiet with something still open, for the "Now" suggestions.
+//! * [`filing`]: what is sent from inside a topic, and the guard on edits.
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
 //! * [`trust`]: which topic names a model may ever be shown.
 
 pub mod actions;
+pub mod auto_fold;
+pub mod card;
 pub mod cascade;
+pub mod detail;
+pub mod edges;
+pub mod filing;
+pub mod index;
 pub mod initiative;
+pub mod loose;
+pub mod note_actions;
+pub mod note_gate;
+pub mod notes;
+pub mod quiet;
+pub mod read;
+pub mod route;
+pub mod search;
+pub mod seen;
+pub mod settle;
 mod snapshot;
 pub mod store;
+pub mod summary;
 #[cfg(test)]
 pub(crate) mod testkit;
 pub mod trust;
 pub mod view;
 pub mod wire;
 
+#[cfg(test)]
+mod notes_tests;
+#[cfg(test)]
+mod settled_view_tests;
 #[cfg(test)]
 mod tests;

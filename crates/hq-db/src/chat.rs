@@ -688,7 +688,7 @@ pub fn latest_user_off_record(conn: &Connection, thread_id: &str) -> bool {
 }
 
 /// Where a message sits in its thread's order, or None when it is not in that thread.
-fn message_position(
+pub(crate) fn message_position(
     conn: &Connection,
     thread_id: &str,
     message_id: &str,

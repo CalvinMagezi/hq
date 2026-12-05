@@ -1,0 +1,1 @@
+**More refusals say what to do next.** A policy refusal from the chat, a helper or a pairing now ends with the step to take: a setting to change, a tool to use, a retry, or who to ask. The leftover list that the refusal test tolerated is now empty, so a new dead end fails CI.

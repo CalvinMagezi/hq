@@ -6,6 +6,8 @@ import { parseStepCredits } from './stepCredits'
 import { toOffer, type ApiOffer } from './offersApi'
 import { toReplyFiles } from './replyFiles'
 import { toNotice, toWorkStamp } from './workStamp'
+import { parseRef, type TopicRef } from './topicRef'
+import { toSettingsCards } from './settingsCards'
 
 /** A list preview without the attachment marker; a files-only message reads as its file count. */
 function cleanPreview(preview: string | undefined): string | undefined {
@@ -74,10 +76,13 @@ interface ApiMessageMeta {
   offer?: ApiOffer | null
   next_steps?: unknown
   quick_replies?: unknown
+  settings_cards?: unknown
   files?: unknown
   recalled?: unknown
   work?: unknown
   notice?: unknown
+  from_topics?: unknown
+  fold_offer?: unknown
 }
 
 type ApiSource = ApiSourceMeta | string
@@ -169,6 +174,22 @@ export function toRecalled(raw: unknown): number[] | undefined {
   return ids.length > 0 ? ids : undefined
 }
 
+/** The topics a reply drew on (`meta.from_topics`, R4); anything that is not a topic reference is dropped. */
+export function toFromTopics(raw: unknown): TopicRef[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const refs = raw.flatMap((r) => parseRef(r) ?? [])
+  return refs.length > 0 ? refs : undefined
+}
+
+/** HQ's offer to fold messages into a topic (`meta.fold_offer`, R6): a name and the messages. Anything else is not an offer. */
+export function toFoldOffer(raw: unknown): { name: string; messageIds: string[] } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const r = raw as Record<string, unknown>
+  const name = typeof r.name === 'string' ? r.name.trim() : ''
+  const ids = Array.isArray(r.message_ids) ? r.message_ids.filter((x): x is string => typeof x === 'string' && x !== '') : []
+  return name !== '' && name.length <= 80 && ids.length > 0 ? { name, messageIds: ids } : undefined
+}
+
 export function toThreadMessage(m: ApiMessage): ThreadMessage {
   const { text, attachments } = splitAttachments(m.content)
   const steps = m.meta?.tool_steps ?? []
@@ -189,6 +210,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     offer: toOffer(m.meta?.offer),
     nextSteps: toNextSteps(m.meta?.next_steps),
     quickReplies: toQuickReplies(m.meta?.quick_replies),
+    settingsCards: toSettingsCards(m.meta?.settings_cards),
     files: toReplyFiles(m.meta?.files),
     recalled: toRecalled(m.meta?.recalled),
     recordedVia: toRecordedVia(m.recorded_via),
@@ -197,6 +219,8 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     offRecord: m.off_record === true || undefined,
     work: toWorkStamp(m.meta?.work),
     notice: toNotice(m.meta?.notice),
+    fromTopics: toFromTopics(m.meta?.from_topics),
+    foldOffer: toFoldOffer(m.meta?.fold_offer),
   }
 }
 

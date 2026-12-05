@@ -779,7 +779,7 @@ export function VaultShell({ children }: { children?: ReactNode }) {
       <LocationBar
         path={path}
         isFile={isFile}
-        extra={special === 'trash' ? t('notes_trash') : undefined}
+        extra={special === 'trash' ? t('notes_trash') : special === 'topic' ? t('vault_topics_hd') : undefined}
         root={root}
         treeOpen={treeMode === 'sheet' ? sheetOpen : treeOpen}
         treeMode={treeMode}

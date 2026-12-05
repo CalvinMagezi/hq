@@ -1,0 +1,1 @@
+**`hq suite prune` also tidies scheduled exports.** The dated spreadsheet, document, slide and CSV files that `suite.dashboard_refresh.files` writes are kept to the newest 7 of each, like dashboard snapshots. Nothing under 7 days old moves, files go to the trash for 30 days, and a dry run is still the default.

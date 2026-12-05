@@ -541,3 +541,27 @@ fn a_new_build_nobody_confirms_is_replaced_by_the_old_one() {
     assert_eq!(last.outcome, Outcome::RolledBack);
     assert!(last.reason.unwrap().contains("did not confirm"));
 }
+
+#[test]
+fn a_host_that_cannot_update_says_why_and_where_it_runs() {
+    let off = Off {
+        why: "this build has no release key".into(),
+        exe: PathBuf::from("/Users/alice/.local/bin/hq"),
+        service_managed: true,
+    };
+    let said = off.message();
+    for part in [
+        "no release key",
+        "/Users/alice/.local/bin/hq",
+        "service manager",
+        "release build",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    assert_eq!(off.report()["exe"], "/Users/alice/.local/bin/hq");
+    let by_hand = Off {
+        service_managed: false,
+        ..off
+    };
+    assert!(by_hand.message().contains("started by hand"));
+}

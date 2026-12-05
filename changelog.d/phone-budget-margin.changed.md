@@ -1,0 +1,1 @@
+**The phone-size check now leaves a margin instead of a hair's width.** The limit on what each phone message carries was raised for every new tool, which made parallel changes collide on one number. It now sits 4 KB above what the phone sends today, so a tool or two needs no edit and a change that spends the margin says so.

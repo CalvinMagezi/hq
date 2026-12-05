@@ -6,17 +6,14 @@ agents
 brand
 chat
 coding
-config
 context
 creative
 gateway
 git
 github
 memory
-notifications
 quality
 scheduling
 session
-skills
 system
 terminal

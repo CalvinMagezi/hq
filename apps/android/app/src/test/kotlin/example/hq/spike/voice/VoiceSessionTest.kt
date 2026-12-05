@@ -130,6 +130,51 @@ class VoiceSessionTest {
         assertNull(session.state.value.problem)
     }
 
+    @Test fun theChipsXClearsTheChipAtOnce() {
+        session.refuse("x")
+        session.dropScreen()
+        assertNull(session.state.value.screen)
+    }
+
+    private fun sessionWith(box: example.hq.spike.data.ChatOutbox, pumped: () -> Unit) =
+        VoiceSession(app, scope, HqServices.get(app).connection, MutableStateFlow<Connection>(Connection.Connected), handoff, mainChat = { "main" }, outbox = box, pump = pumped)
+
+    @Test fun aQuestionTheChatCannotTakeYetWaitsInTheOutboxAsASpokenOne() {
+        val box = example.hq.spike.data.ChatOutbox(java.io.File.createTempFile("voice-outbox", ".json").also { it.delete() })
+        var pumped = 0
+        val s = sessionWith(box) { pumped++ }
+        assertTrue(s.queueForLater("What is due today?", "main"))
+        val e = box.all().single()
+        assertEquals("main", e.threadId)
+        assertEquals("What is due today?", e.text)
+        assertEquals("voice", e.source)
+        assertTrue(s.state.value.queued)
+        assertEquals(VoicePhase.Idle, s.state.value.phase)
+        assertEquals("main", s.state.value.threadId)
+        assertEquals(1, pumped)
+    }
+
+    @Test fun aFullOutboxLeavesTheQuestionUnqueuedAndTheSheetNotWaiting() {
+        val box = example.hq.spike.data.ChatOutbox(java.io.File.createTempFile("voice-outbox", ".json").also { it.delete() })
+        repeat(example.hq.spike.data.ChatOutbox.LIMIT) { box.add(example.hq.spike.data.ChatOutbox.Entry("m$it", "main", "c", "t", emptyList(), 1L)) }
+        var pumped = 0
+        val s = sessionWith(box) { pumped++ }
+        assertFalse(s.queueForLater("one more", "main"))
+        assertFalse(s.state.value.queued)
+        assertEquals(0, pumped)
+    }
+
+    @Test fun aBusyRefusalIsRememberedSoTheQuestionCanWait() {
+        session.onOutput(TurnOutput.Failed(VoiceTurn.BUSY))
+        assertEquals(say(R.string.voice_fail_busy), session.state.value.problem)
+    }
+
+    @Test fun sendingBlankWordsDoesNothing() {
+        session.send("   ")
+        assertEquals(VoicePhase.Idle, session.state.value.phase)
+        assertEquals("", session.state.value.heard)
+    }
+
     @Test fun sendAgainWithNothingHeardDoesNothing() {
         session.sendAgain()
         assertEquals(VoicePhase.Idle, session.state.value.phase)

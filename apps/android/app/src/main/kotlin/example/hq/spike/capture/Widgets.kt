@@ -28,6 +28,11 @@ class CaptureWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = Widgets.renderAll(c)
 }
 
+/** One tap opens the voice sheet, the same one holding Home opens. */
+class AskWidget : AppWidgetProvider() {
+    override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = Widgets.renderAll(c)
+}
+
 class NeedsYouWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = Widgets.renderAll(c)
 }
@@ -96,6 +101,7 @@ object Widgets {
     fun renderAll(c: Context) {
         val m = AppWidgetManager.getInstance(c)
         for (id in m.getAppWidgetIds(ComponentName(c, CaptureWidget::class.java))) m.updateAppWidget(id, capture(c))
+        for (id in m.getAppWidgetIds(ComponentName(c, AskWidget::class.java))) m.updateAppWidget(id, ask(c))
         for (id in m.getAppWidgetIds(ComponentName(c, NeedsYouWidget::class.java))) m.updateAppWidget(id, needsView(c))
         for (id in m.getAppWidgetIds(ComponentName(c, TasksWidget::class.java))) m.updateAppWidget(id, tasksView(c))
     }
@@ -111,6 +117,13 @@ object Widgets {
         setOnClickPendingIntent(R.id.capture_text, captureIntent(c, 1, CaptureMode.Note))
         setOnClickPendingIntent(R.id.capture_note, captureIntent(c, 2, CaptureMode.Note))
         setOnClickPendingIntent(R.id.capture_task, captureIntent(c, 3, CaptureMode.Task))
+    }
+
+    private fun ask(c: Context) = RemoteViews(c.packageName, R.layout.widget_ask).apply {
+        val open = PendingIntent.getActivity(c, 5, example.hq.spike.voice.VoiceActivity.intent(c).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        setOnClickPendingIntent(R.id.ask_root, open)
+        setOnClickPendingIntent(R.id.ask_mic, open)
+        setOnClickPendingIntent(R.id.ask_text, open)
     }
 
     fun needsView(c: Context): RemoteViews {

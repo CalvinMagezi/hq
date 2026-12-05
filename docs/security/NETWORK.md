@@ -171,7 +171,7 @@ stdin), `status.json` and `events.log`. The model's file tools are denied the wh
 the join text and keeps both directories read-only (`bash_sandbox.rs`), so a `cd` and a relative
 path, which the path check cannot follow, still cannot read a secret or plant a map. No setting
 reaches the directory either: the maps are not in `config.yaml` and so cannot be set through
-`config_manage` or an `HQ_` environment variable. The sandbox covers the directories as they exist:
+`config_edit` or an `HQ_` environment variable. The sandbox covers the directories as they exist:
 a model that makes `~/.hq/tunnel` before the owner has can plant a `maps.toml`, and the first
 `import` of a hub then removes it (SR-N22), because a first hub is a new hub.
 

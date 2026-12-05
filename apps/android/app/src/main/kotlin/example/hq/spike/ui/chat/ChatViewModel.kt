@@ -20,6 +20,9 @@ import example.hq.spike.ui.shell.UndoKind
 import example.hq.spike.data.Connection
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.SendMarks
+import example.hq.spike.data.TopicRef
+import example.hq.spike.data.bringTopicBack
+import example.hq.spike.data.editImpact
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.ui.chat.blocks.Attachment
 import java.util.UUID
@@ -53,6 +56,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val exporter = NoteExporter(app, client, viewModelScope)
     private val sessions = SessionsController(app, client, _state, viewModelScope)
     private val noteFiles = NoteFileController(app, client, _state, viewModelScope)
+    private val topics = TopicsController(client, _state, viewModelScope, { mainThreadId }, ::toUi) { OfferFlow.strip(it, _state.value.answeredOffers) }
+    private val topicActions = TopicActions(app, client, _state, viewModelScope) { topics.refresh() }
+    private val declines = FoldDeclineStore(app.getSharedPreferences(FoldDeclineStore.PREFS, Context.MODE_PRIVATE))
+    private val edits = TopicEdits(app, client, _state, viewModelScope, topicActions, topics, declines)
+    private val awayPrefs = app.getSharedPreferences(AWAY_PREFS, Context.MODE_PRIVATE)
     private val replyNotices = ReplyNotifier(app, client, _state, viewModelScope)
     private val localOffers = LocalOffers(
         app, _state,
@@ -106,9 +114,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onSaveToVault = ::saveToVault, onMakeTask = ::makeTask, onUsed = { id -> _state.update { it.copy(pressed = null, used = id) } },
         onCloseUsed = { _state.update { it.copy(used = null) } }, onOpenShelf = { _state.update { it.copy(notice = null) }; onOpenShelf() }, onOpenLink = ::openLink,
         onAskNote = ::askAboutNote,
+        onOpenTopic = topics::openTopic, onFocusComposer = ::focusComposer, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
+        onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
+        onUndoFolds = topicActions::undoFolds,
+        topicEdits = TopicEditActions(
+            onStartFold = edits::startFold, onToggle = edits::toggle, onCancelPick = edits::cancelPick, onName = edits::setName, onClearInto = edits::clearInto,
+            onFold = edits::fold, onMoveLoose = { edits.move(example.hq.spike.data.TopicTarget.Loose) },
+            onChoose = { purpose ->
+                val t = _state.value.topics
+                edits.choose(purpose, when (purpose) { ChoosePurpose.MoveTo -> t.pick?.from?.id; ChoosePurpose.MergeInto -> t.fix?.ref?.id; ChoosePurpose.FoldInto -> null })
+            },
+            onCloseChoice = edits::closeChoice, onQuery = edits::setQuery, onChoice = edits::choice,
+            onOpenFix = edits::openFix, onCloseFix = edits::closeFix, onFixStep = edits::fixStep, onFixName = edits::fixName,
+            onRename = edits::rename, onKeepOpen = edits::keepOpen, onRemove = edits::remove, onMoveOut = edits::startMove,
+            onFoldOffer = edits::foldOffer, onDeclineOffer = edits::declineOffer, onDropGo = ::dropGo, onDropKeep = ::dropKeep,
+        ),
     )
 
     init {
+        // Subjects already refused on this phone are not offered again.
+        _state.update { it.copy(topics = it.topics.copy(offerGone = declines.all())) }
         viewModelScope.launch { exporter.state.collect { e -> _state.update { it.copy(export = e) } } }
         viewModelScope.launch { services.connection.events.collect { if (!frozen) handle(it) } }
         viewModelScope.launch {
@@ -156,6 +181,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.TurnEnd -> {
                 if (event.threadId == _state.value.threadId) viewModelScope.launch {
                     // The live copy has tool arguments cut at 4000 characters and no ids; the saved one is whole.
+                    // The topic page is read first: the question and the reply are saved by now, and the page keeps them on screen until the chat is read.
+                    topics.refreshPage()
                     event.threadId?.let { loadMessages(it) }
                     refreshChats()
                     refreshNow()
@@ -168,6 +195,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.Lagged -> viewModelScope.launch { reconcile() }
             // HQ already had a message that waited here: its saved copy is read in its place.
             is ChatEvent.Duplicate -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { loadMessages(id) } }
+            is ChatEvent.TopicsSync -> topics.onSync(event)
             is ChatEvent.SessionsChanged -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { sessions.refresh(id) } }
             else -> {}
         }
@@ -219,7 +247,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** [files] and [contexts] default to what is attached now; a retry or a regenerate passes what the question had. */
-    private fun submit(text: String, replaceFrom: String?, files: List<Attachment>? = null, contexts: List<ContextRef>? = null, replyTo: String? = null) {
+    private fun submit(text: String, replaceFrom: String?, files: List<Attachment>? = null, contexts: List<ContextRef>? = null, replyTo: String? = null, confirmed: Boolean = false) {
         val s = _state.value
         // A retry or a regenerate re-asks an old question and must leave what is being typed alone.
         val fromComposer = files == null && contexts == null
@@ -231,15 +259,28 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch { if (toLatest()) submit(text, null, files, contexts, replyTo) }
             return
         }
+        // An edit or a regenerate in the main chat deletes every later message, topics' included: the owner is told first.
+        if (replaceFrom != null && !confirmed && s.topics.on && s.threadId != null && s.threadId == mainThreadId) {
+            val sendNow = files ?: s.files.mapNotNull { it.uploaded }
+            val ctx = contexts ?: s.contexts
+            viewModelScope.launch {
+                val impact = try { client.editImpact(s.threadId, replaceFrom) } catch (e: HqUnavailable) { null }
+                // A failed question sends on: the server's own guard still refuses what would drop topic messages.
+                if (impact != null && impact.messages > 0) _state.update { it.copy(topics = it.topics.copy(drop = EditDrop(impact, replaceFrom, text, sendNow, ctx, fromComposer))) }
+                else submit(text, replaceFrom, files, contexts, replyTo, confirmed = true)
+            }
+            return
+        }
         val clientId = "local-${UUID.randomUUID()}"
         // An edit, a retry or a regenerate keeps the replaced message's marks on the server; a new message takes the composer's.
-        val marks = if (replaceFrom != null) SendMarks() else SendMarks(replyTo ?: s.replyingTo.takeIf { fromComposer }, s.offRecord)
+        // Written on a topic's page, a new message is filed in that topic (and its reply with it).
+        val marks = if (replaceFrom != null) SendMarks(confirmDrop = confirmed && s.topics.on) else SendMarks(replyTo ?: s.replyingTo.takeIf { fromComposer }, s.offRecord, topic = s.topics.page?.topic?.id)
         // Offline, behind a running reply, or behind messages already waiting in this chat: it waits on the phone, in order.
         val waitingHere = outbox.all().any { it.threadId == s.threadId }
         if (replaceFrom == null && (s.offline || s.running || waitingHere)) {
             // The outbox keeps plain words only. An off-the-record message must never go out as an ordinary one, so it stays in the composer.
             if (marks.offRecord) return _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_off_record_waits))) }
-            if (marks.replyTo == null) return queue(clientId, text, sendFiles, sendContexts, fromComposer)
+            if (marks.replyTo == null) return queue(clientId, text, sendFiles, sendContexts, fromComposer, marks.topic)
         }
         if (!s.connected || s.running) return
         pending += clientId
@@ -251,7 +292,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val replaced = replaceFrom?.let { id -> s.messages.firstOrNull { it.id == id } }
         _state.update {
             val sent = it.copy(
-                messages = kept + UiMessage(clientId, Speaker.User, text, sending = true, files = sendFiles, replyTo = marks.replyTo ?: replaced?.replyTo, offRecord = marks.offRecord || replaced?.offRecord == true),
+                messages = kept + UiMessage(clientId, Speaker.User, text, sending = true, files = sendFiles, replyTo = marks.replyTo ?: replaced?.replyTo, offRecord = marks.offRecord || replaced?.offRecord == true, topic = marks.topic),
                 failed = false,
                 editing = null,
                 offerResult = null,
@@ -267,9 +308,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         else if (fromComposer) localOffers.maybeRepo(text)
     }
 
-    private fun queue(clientId: String, text: String, files: List<Attachment>, contexts: List<ContextRef>, fromComposer: Boolean) {
+    private fun queue(clientId: String, text: String, files: List<Attachment>, contexts: List<ContextRef>, fromComposer: Boolean, topic: String? = null) {
         val s = _state.value
-        val entry = ChatOutbox.Entry(clientId, s.threadId, withContext(text, contexts), text, files, System.currentTimeMillis())
+        val entry = ChatOutbox.Entry(clientId, s.threadId, withContext(text, contexts), text, files, System.currentTimeMillis(), topic = topic)
         if (outbox.add(entry) == ChatOutbox.Added.Full) {
             _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_outbox_full))) }
             return
@@ -291,7 +332,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { st ->
             val waiting = outbox.all().filter { it.threadId == st.threadId }.map { e ->
                 pending += e.clientId
-                UiMessage(e.clientId, Speaker.User, e.text, files = e.files, queued = true, refused = e.failure, waited = e.waited(now))
+                UiMessage(e.clientId, Speaker.User, e.text, files = e.files, queued = true, refused = e.failure, waited = e.waited(now), topic = e.topic)
             }
             st.copy(messages = MessageSendState.withQueued(st.messages, waiting, removedQueued))
         }
@@ -310,7 +351,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      */
     private fun quickReply(cardId: String, text: String) {
         val s = _state.value
-        if (s.messages.none { it.id == cardId && !it.id.startsWith("local-") }) return
+        if (s.findMessage(cardId)?.takeIf { !it.id.startsWith("local-") } == null) return
         if (s.connected && !s.running && !s.offline) submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
         else _state.update { it.copy(replyingTo = cardId, draft = text, editing = null, focusDraft = it.focusDraft + 1) }
     }
@@ -355,13 +396,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Marks a rejected send as Not sent and reloads the thread when it had truncated a tail for edit/regenerate. */
     private fun rejectSend(clientId: String, reason: String) {
-        markNotSent(clientId, reason)
+        markNotSent(clientId, TopicWords.rejectionRes(reason)?.let { getApplication<Application>().getString(it) } ?: reason)
         val replaced = sentReplace.remove(clientId)
         val tid = _state.value.threadId
         if (MessageSendState.shouldReloadOnReject(replaced, tid)) {
             viewModelScope.launch { loadMessages(tid!!) }
         }
     }
+
+    /** Go ahead: the held edit is sent again, this time saying the owner saw what it removes. */
+    private fun dropGo() {
+        val d = _state.value.topics.drop ?: return
+        _state.update { it.copy(topics = it.topics.copy(drop = null)) }
+        submit(d.text, d.replaceFrom, d.files.takeIf { !d.fromComposer }, d.contexts.takeIf { !d.fromComposer }, confirmed = true)
+    }
+
+    /** Keep it as it is: nothing was sent and nothing changes. */
+    private fun dropKeep() = _state.update { it.copy(topics = it.topics.copy(drop = null)) }
 
     private fun retrySend(messageId: String) {
         // A waiting message HQ refused, or one held for 24 hours: it goes with the next send, same client id.
@@ -378,7 +429,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val files = sentFiles[messageId]?.mapNotNull { it.uploaded } ?: msg.files
         val replaceFrom = sentReplace[messageId]
         _state.update { it.copy(messages = updated) }
-        val sent = services.connection.sendChat(withContext(msg.text, contexts), s.threadId ?: mainThreadId, messageId, replaceFrom, files, marks = sentMarks[messageId] ?: SendMarks(msg.replyTo, msg.offRecord))
+        val sent = services.connection.sendChat(withContext(msg.text, contexts), s.threadId ?: mainThreadId, messageId, replaceFrom, files, marks = sentMarks[messageId] ?: SendMarks(msg.replyTo, msg.offRecord, topic = msg.topic))
         if (!sent) markNotSent(messageId)
     }
 
@@ -410,7 +461,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The next send answers [id]; the field takes focus. */
     private fun replyTo(id: String) {
-        if (_state.value.messages.none { it.id == id && !it.id.startsWith("local-") }) return
+        if (_state.value.findMessage(id)?.takeIf { !it.id.startsWith("local-") } == null) return
         _state.update { it.copy(pressed = null, replyingTo = id, editing = null, focusDraft = it.focusDraft + 1) }
     }
 
@@ -418,9 +469,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun star(id: String) {
         val s = _state.value
         val tid = s.threadId ?: return
-        val m = s.messages.firstOrNull { it.id == id } ?: return
+        val m = s.findMessage(id) ?: return
         val want = !m.starred
-        fun mark(on: Boolean) = _state.update { st -> st.copy(messages = st.messages.map { if (it.id == id) it.copy(starred = on) else it }) }
+        fun mark(on: Boolean) = _state.update { st -> st.mapMessages { if (it.id == id) it.copy(starred = on) else it } }
         _state.update { it.copy(pressed = null) }
         mark(want)
         viewModelScope.launch {
@@ -446,7 +497,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             notice?.undoStar != null -> {
                 _state.update { it.copy(notice = null) }
                 // Only a message that is still starred is un-starred; one the person already took off is left alone.
-                if (_state.value.messages.firstOrNull { it.id == notice.undoStar }?.starred == true) star(notice.undoStar)
+                if (_state.value.findMessage(notice.undoStar)?.starred == true) star(notice.undoStar)
+            }
+            notice?.undoTopic != null -> {
+                _state.update { it.copy(notice = null) }
+                topicActions.undo(notice.undoTopic)
             }
             notice?.openNote != null -> {
                 _state.update { it.copy(notice = null) }
@@ -458,7 +513,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Keeps a message as a note in the Vault, named from its first heading or sentence; pressing it twice lands on the same note. */
     private fun saveToVault(id: String) {
-        val m = _state.value.messages.firstOrNull { it.id == id } ?: return
+        val m = _state.value.findMessage(id) ?: return
         _state.update { it.copy(pressed = null) }
         val app = getApplication<Application>()
         viewModelScope.launch {
@@ -474,7 +529,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Puts a request to make a task from the message in the field, for the person to read, change and send. */
     private fun makeTask(id: String) {
-        val m = _state.value.messages.firstOrNull { it.id == id } ?: return
+        val m = _state.value.findMessage(id) ?: return
         val app = getApplication<Application>()
         val title = ReplyText.title(m.text).ifBlank { app.getString(R.string.chat_save_default_title) }
         _state.update { it.copy(pressed = null) }
@@ -494,6 +549,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadOlder() {
         val s = _state.value
         val tid = s.threadId ?: return
+        if (topics.feeds(tid)) {
+            if (!s.hasOlder || loadingOlder) return
+            loadingOlder = true
+            viewModelScope.launch { try { topics.loadOlder(tid) } finally { loadingOlder = false } }
+            return
+        }
         val oldest = s.messages.firstOrNull { !it.id.startsWith("local-") } ?: return
         if (!s.hasOlder || loadingOlder) return
         loadingOlder = true
@@ -516,19 +577,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun openAt(threadId: String, messageId: String) {
         viewModelScope.launch {
-            val w = try { client.messageWindow(threadId, messageId, WINDOW_SPAN, WINDOW_SPAN) } catch (e: HqUnavailable) {
+            var around: TopicsAround? = null
+            val w = try {
+                if (topics.feeds(threadId)) { around = topics.around(threadId, messageId); null }
+                else client.messageWindow(threadId, messageId, WINDOW_SPAN, WINDOW_SPAN)
+            } catch (e: HqUnavailable) {
                 // A 423 shows the lock screen on its own (the client does it); a message that was rewound away is gone.
                 val line = if (e.status == HTTP_NOT_FOUND) R.string.chat_result_gone else R.string.chat_result_failed
                 if (e.status != HTTP_LOCKED) _state.update { it.copy(notice = Notice(getApplication<Application>().getString(line))) }
                 return@launch
             }
             val row = _state.value.chats.firstOrNull { it.id == threadId }
-            val shown = OfferFlow.strip(w.messages.map(::toUi), _state.value.answeredOffers)
+            val found = around
+            val stored = found?.view?.messages ?: w?.messages ?: return@launch
+            val shown = OfferFlow.strip(stored.map(::toUi), _state.value.answeredOffers)
             sessions.cancelPoll()
             _state.update {
                 it.copy(
                     threadId = threadId, earlier = mainThreadId != null && threadId != mainThreadId, title = row?.title ?: it.title,
-                    messages = shown, hasOlder = w.hasOlder, hasNewer = w.hasNewer, focus = Focus(messageId, ++focusCount),
+                    messages = shown, hasOlder = if (found != null) found.view.older != null else w?.hasOlder == true, hasNewer = if (found != null) found.view.newer != null else w?.hasNewer == true,
+                    focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null), found) else it.topics,
                     live = null, failed = false, chatsOpen = false, draft = drafts.getString(draftKey(threadId), "").orEmpty(), contexts = emptyList(), files = emptyList(),
                     editing = null, replyingTo = null, offRecord = false, pressed = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(),
                 )
@@ -543,6 +611,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         val tid = s.threadId ?: return
         if (!s.hasNewer || loadingNewer) return
+        if (topics.feeds(tid)) {
+            loadingNewer = true
+            viewModelScope.launch { try { if (topics.loadNewer(tid)) reconcile() } finally { loadingNewer = false } }
+            return
+        }
         val last = s.messages.lastOrNull { !it.id.startsWith("local-") } ?: return
         loadingNewer = true
         viewModelScope.launch {
@@ -570,6 +643,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Back to the newest messages of the open chat. False when HQ did not answer, and nothing changed. */
     private suspend fun toLatest(): Boolean {
         val id = _state.value.threadId ?: return false
+        if (topics.feeds(id)) {
+            if (topics.loadLatest(id, fresh = true) == null) {
+                _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_result_failed))) }
+                return false
+            }
+            _state.update { if (it.threadId != id) it else it.copy(focus = null, scrollToBottom = it.scrollToBottom + 1) }
+            mergeQueued()
+            return true
+        }
         val page = try { client.messages(id) } catch (e: HqUnavailable) {
             _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_result_failed))) }
             return false
@@ -612,7 +694,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
             it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false, chatsOpen = false,
-                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi())
+                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone))
         }
         sessions.cancelPoll()
         mergeQueued()
@@ -623,6 +705,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** The open chat read again (answered offers stay gone, see [OfferFlow.strip]). */
     fun reloadOpen() {
         viewModelScope.launch {
+            // The topics switch may have changed, or HQ may have been updated: ask again before reading.
+            topics.probe(force = true)
             refreshChats()
             _state.value.threadId?.let { loadMessages(it) }
         }
@@ -636,6 +720,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             openThread(threadId)
         }
     }
+
+    /** The app went out of sight: when, kept on this phone only, so the fold line can say how long the owner was away. */
+    fun left() = awayPrefs.edit().putLong(AWAY_LEFT, System.currentTimeMillis()).apply()
+
+    /** The app came to the front. */
+    fun returned() = topicActions.returned(awayPrefs.getLong(AWAY_LEFT, 0L).takeIf { it > 0L }, System.currentTimeMillis())
 
     fun focusComposer() = _state.update { it.copy(focusDraft = it.focusDraft + 1) }
 
@@ -651,6 +741,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private suspend fun loadMessages(id: String) {
         viewModelScope.launch { sessions.refresh(id) }
+        // The main chat is read through the topic list when topics are on: its cards and markers stand where folded stretches were.
+        if (id == mainThreadId) topics.probe()
+        if (topics.feeds(id)) {
+            val shown = topics.loadLatest(id) ?: return
+            shown.mapNotNull { it.clientId }.forEach { cid ->
+                pending -= cid
+                sentContexts.remove(cid); sentFiles.remove(cid); sentReplace.remove(cid)
+            }
+            mergeQueued()
+            return
+        }
         val page = try { client.messages(id) } catch (e: HqUnavailable) {
             // HQ says the chat is gone: its pin goes too. Any other failure keeps everything as it was.
             if (e.status == HTTP_NOT_FOUND) forgetPin(id)
@@ -674,7 +775,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies)
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, work = m.workMeta, settingsCards = m.settingsCards)
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),
@@ -781,6 +882,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(contexts = items.take(MAX_ATTACHED)) }
     }
 
+    /** A topic found in search: the main chat is shown and the topic opens over it. */
+    fun showTopic(ref: TopicRef) {
+        val main = mainThreadId
+        if (main != null && _state.value.threadId != main) openThread(main)
+        topics.openTopic(ref, null)
+    }
+
+    /** A settled topic found in search comes back as a card at the latest place; the line at the bottom says so, with Undo. */
+    fun bringBack(ref: TopicRef) {
+        val main = mainThreadId
+        if (main != null && _state.value.threadId != main) openThread(main)
+        topicActions.act(done = { getApplication<Application>().getString(R.string.topic_done_bring_back, ref.name) }) { op -> client.bringTopicBack(ref.id, op) }
+    }
+
     private fun backToMain() {
         mainThreadId?.let(::openThread)
     }
@@ -815,6 +930,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun refreshChats() {
         val list = try { client.threads() } catch (e: HqUnavailable) { return }
         mainThreadId = list.mainThreadId
+        // The Home-hold sheet needs the main chat's id even when HQ is not answering, so it is kept.
+        list.mainThreadId?.let { example.hq.spike.voice.MainChat.remember(getApplication(), it) }
         val spokenIds = SpokenThreads.all(getApplication())
         val rows = list.threads.map { t ->
             val group = ChatTime.group(t.updatedAt)
@@ -863,6 +980,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val DRAFT_PREFS = "chat_drafts"
         const val PIN_PREFS = "chat_pins"
+        const val AWAY_PREFS = "chat_away"
+        const val AWAY_LEFT = "left_at"
         const val PIN_KEY = "ids"
         const val RESULT_MS = 6_000L
         const val ARCHIVE_UNDO_MS = 8_000L

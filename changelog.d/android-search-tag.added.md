@@ -1,0 +1,1 @@
+**`#tag` search on the phone.** Typing a topic's `#tag` in Search shows that topic first (its notes and messages counted, with a tap to open its page in the Vault) and then its notes. Add words after the tag and only the topic's notes that match them are listed. A tag no topic has searches as plain words.

@@ -543,8 +543,24 @@ would run with the host's reach rather than the agent's. So host git runs with
 `core.fsmonitor=false`, no hooks (`core.hooksPath=/dev/null`, which also stops
 `post-checkout` on `worktree add`), no transport at all (`protocol.allow=never`, so no lazy
 fetch, `core.sshCommand` or remote helper), `log.showSignature=false` (no `gpg.program`), and
-every filter driver the configuration names emptied for that command. The host never asks
-for a diff, so `textconv` and external diff drivers never run.
+every filter driver the configuration names emptied for that command. The only diff the host
+asks for is `git diff-tree --no-ext-diff --no-textconv` between two trees, so `textconv` and
+external diff drivers never run.
+
+#### What a turn changed
+
+For an agent driven over ACP, the host looks at the agent's folder before its first turn and
+after each turn ends (`crates/hq-host/src/turn_changes.rs`). A picture is a tree object of every
+file git does not ignore, made with `git add -A` and `git write-tree` against a private copy of
+the index, so the repository's own index, branch and files are never touched. The difference
+between two pictures is what the turn changed: files with a status and line counts, how far HEAD
+moved, the files the agent said it edited that git shows no change for (`claimed_unchanged`), and
+the files that changed without an edit report (`unreported`). It rides on the pane's `acp.changes`
+and reaches the task comment (`mission::turn_note`) and the session status (`turn.changed`, with
+`outside_owns` when the session owns paths in a shared folder). Counts and paths only; no file
+content leaves the host. The only write into the repository is the objects for new or changed
+files, which git prunes on its own. A folder that is not a repository, a repository git cannot
+read in 20 seconds, and a terminal agent have no record, and HQ falls back to the agent's own list.
 
 The one operation that does use the network is `worktree.publish`, which pushes a branch the
 host has checked and opens its pull request. Its own checks and limits are in
@@ -808,6 +824,15 @@ chat gets no line. A build with a channel number is compared by its commit, then
 build has no order against a release, so it reads "different build". The update tool records the new
 build the moment an update is confirmed, so the line does not call a host behind for ten minutes after.
 
+**A host that cannot update itself.** A build made from source has no release key compiled in (a
+host with `agent_host.update.enabled: false`, or one run as root, cannot either). Such a host answers
+`update_unavailable` with the reason and the file it runs from, and `host.status` carries the same as
+`update_off`. `host_update check` turns that into one `host_run` command: the signed installer
+(`https://agent-hq.online/install.sh --channel main --prefix <dir of that file> --no-web`) and, for a
+host a launchd job runs, a detached restart a few seconds later. It goes through `host_run`, so the
+owner approves that exact command on a card, in a chat that read outside text too (the card says so).
+HQ then checks the version again. A host started by hand gets no restart step, and HQ says so.
+
 **Who may ask.** Only the owner's own chat, in its normal permission mode. `apply` is in the
 always-ask class, so it waits for a card in a clean chat and in a chat that has read outside text,
 never runs in a Drive, watch or follow-up turn with nobody to ask, and never runs in bypass mode.
@@ -854,9 +879,13 @@ build; both read the same checks.
 
 **Limits, said plainly.**
 
+- **Read-only looks need no card.** HQ cannot learn a program on your computer if every `--version` is a question for you, so a fixed list of shapes runs at once: `which <name>`, `<program> --version`, `<program> [sub] --help`, `ls`, `cat` and `head` on files inside the folder (a project folder under the home folder, nothing under `.ssh`, `.aws`, `.env*`, `.git`, key or token names, no `..`, links resolved on that computer first), `git status|log|diff` in their plain forms (git is run with the file watcher, hooks, external diff and text converters switched off), and `gh pr|issue|run|repo|release|workflow view|list|status`, `gh pr checks|diff` and `gh auth status`. The list is shapes matched word for word (`host_run/probe.rs`): a pipe, a redirect, a variable, a flag nobody listed or a path outside the folder is not a look and keeps its card. They run for at most 30 seconds and never on a turn with nobody to ask. `which`, `--version` and `--help` also run once the chat read outside text, since there is one long chat that keeps a web page in view for a dozen turns and they carry nothing out; the ones that read files, history or GitHub ask after that, and after one of them the chat counts as having read outside text. A program's own version or help text does not. An approved look in a chat that read outside text runs, bound to those exact words like any approved command. The owner's Telegram or Discord chat shares the main chat's approvals and allows. Cards unanswered for more than three hours stop counting toward the five-waiting limit. Automatic follow-up turns stay at 48 per day (`collaboration.followups_per_chat_per_day`, off by default); raise it if one chat driving many helpers hits it.
+- `gh pr merge` is refused with a pointer to `pr_merge`.
 - A command is as powerful as the owner who approves it. The card is the control, not an allow list: `rm`, `git push --force` and `gh pr merge` are asked about, not refused. For merging, `pr_merge` is still the better path, because its card shows what GitHub reports for each pull request.
 - The first release with `host.exec` must be installed on the computer once (`host_update`, or `install-hq.sh`): an older host answers `unknown_method`, and the tool says to update it.
-- No "allow this pattern for this session" yet. Every run is a card.
+- **Three kinds, and the card says which** (`host_run/class.rs`). A *read* is a look above: no card. A *workspace* command is one of a short list of shapes that stay inside the project folder: `git add` of paths in the folder or `-A`/`-u`/`.`, `git commit -m '<one line>'`, `git switch`, `git switch -c`, `git checkout -b`, `git branch <name>`, `git stash [push|pop|apply]`, `git fetch` and `git pull --ff-only` with a named remote and branch (never a URL), and building or testing (`cargo build|check|test|clippy|doc|nextest run`, `npm|pnpm|yarn|bun test` or `run build|test|lint|typecheck|check`, `go test|build|vet`, `make <those>`, `pytest`) with plain flags only. It still asks, but the card also offers "Allow `<kind>` here for this chat". Everything else is *sensitive* (`git push`, `rm`, `gh pr merge`, a flag that runs another program, a path outside the folder): the card says why it always asks and never offers an allow.
+- **What an allow is.** One row in `owner_command_grants` per chat, computer, folder and kind (for example `git commit`), valid for 8 hours. The next call of the same kind on the same computer in the same folder runs with no card; the same marker is set, so the host sees no difference. It never covers another folder, another computer, another kind, or a command that was not a workspace shape on its own. Build and test kinds run the project's own code, so their card says to allow them only for a project the owner trusts. An allow still holds after the chat read outside text (the shapes cannot carry a URL or a path outside the folder), but never on a turn with nobody to ask. Archiving the chat revokes its allows. Each use is logged with its class.
+- Answer `approve_pattern` on the approval route records the allow and approves this one run. Web and phone cards show the button when the server's `approval.pattern` is set.
 
 ## A host on another machine
 

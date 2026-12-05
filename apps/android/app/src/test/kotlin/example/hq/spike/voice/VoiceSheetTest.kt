@@ -4,9 +4,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
 import example.hq.spike.download.DlState
 import example.hq.spike.download.Item
 import example.hq.spike.measure.DataPurpose
@@ -76,5 +80,44 @@ class VoiceSheetTest {
         rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Answering, reply = "Hi", threadId = "t1"), DlState.Ready, item, {}, { null }, {}, {}, onOpenChat = { id = it }) } }
         rule.onNodeWithText("Open in chat").performClick()
         assertEquals("t1", id)
+    }
+
+    @Test fun theChipNamesWhatTheQuestionWillMentionAndItsXLeavesItOut() {
+        var dropped = 0
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Idle, screen = "youtube.com"), DlState.Ready, item, {}, { null }, {}, {}, onDropScreen = { dropped++ }) } }
+        rule.onNodeWithText("youtube.com").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Leave the page out of this question").performClick()
+        assertEquals(1, dropped)
+    }
+
+    @Test fun withNoChipThereIsNoXAndWithTheHintThereIsAWayToTheSwitch() {
+        var opened = 0
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Idle, screenHint = true), DlState.Ready, item, {}, { null }, {}, {}, onScreenHint = { opened++ }) } }
+        rule.onAllNodesWithContentDescription("Leave the page out of this question").assertCountEquals(0)
+        rule.onNodeWithText("Open Android settings").performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test fun theHeardWordsWaitInAFieldAndSendGoesOutAsTheyAre() {
+        var sent = ""
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, heard = "Ask about Bit tensor"), DlState.Ready, item, {}, { null }, {}, {}, onSend = { sent = it }) } }
+        rule.onNodeWithText("Check your words").assertIsDisplayed()
+        rule.onNodeWithText("Say again").assertIsDisplayed()
+        rule.onNodeWithText("Send").performClick()
+        assertEquals("Ask about Bit tensor", sent)
+    }
+
+    @Test fun aMisheardNameCanBeFixedBeforeItGoes() {
+        var sent = ""
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, heard = "Ask about Bit tensor"), DlState.Ready, item, {}, { null }, {}, {}, onSend = { sent = it }) } }
+        rule.onNodeWithText("Ask about Bit tensor").performTextReplacement("Ask about Bittensor")
+        rule.onNodeWithText("Send").performClick()
+        assertEquals("Ask about Bittensor", sent)
+    }
+
+    @Test fun anIdleSheetOffersATypedQuestionAndSendIsOffUntilThereIsText() {
+        show(VoicePhase.Idle)
+        rule.onNodeWithText("Or type your question").assertIsDisplayed()
+        rule.onNodeWithText("Send").assertIsNotEnabled()
     }
 }

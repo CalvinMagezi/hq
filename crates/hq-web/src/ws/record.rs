@@ -15,6 +15,17 @@ const MAX_STEP_RESULT_CHARS: usize = 1_000;
 const MAX_REASONING_CHARS: usize = 20_000;
 /// Most remembered notes one reply records. Recall shows at most five.
 const MAX_RECALLED: usize = 10;
+/// Most topics one reply shows as "From" chips.
+const MAX_FROM_TOPICS: usize = 3;
+/// Note tools whose `path` argument says a turn used that note, and how many notes one reply notes.
+const NOTE_TOOLS: &[&str] = &[
+    "vault_read",
+    "vault_read_section",
+    "vault_outline",
+    "vault_write_note",
+    "vault_append_note",
+];
+const MAX_NOTES_SEEN: usize = 8;
 /// Longest tool result sent live to the browser; the full result stays in the session.
 pub(super) const LIVE_RESULT_CHARS: usize = 4_000;
 const REDACTED: &str = "[REDACTED]";
@@ -66,6 +77,24 @@ pub(super) struct TurnRecord {
     via: Option<&'static str>,
     /// The turn's message went off the record, so its reply does too.
     off_record: bool,
+    /// The topic the turn's message was filed in, so its reply is filed there too.
+    topic: Option<String>,
+    /// The turn's question carried text read off the owner's screen, so the turn starts tainted by
+    /// it (see `ScreenShare`). Not saved: the reply's own `taint` stamp is what later turns see.
+    screen_taint: Option<String>,
+    /// The owner message this reply answers, so the turn can ask the router about it.
+    user_message: Option<String>,
+    /// The topic the router was sure this turn was about (`topics.route: card`), so the notes it
+    /// uses are noted as seen with it.
+    focus_topic: Option<String>,
+    /// Vault paths the turn's note tools named while `focus_topic` was set, unchecked.
+    notes_used: Vec<String>,
+    /// Topics this reply read (`topic_read`, `history_restore` with a `#tag`), by id, in order. Each
+    /// becomes a "From <topic>" chip and a `topic_links` row when the reply is saved.
+    from_topics: Vec<String>,
+    /// Settings cards this reply asked for (`settings_show`), by id, in order. Saved as
+    /// `meta.settings_cards`; the app asks the server for each card's rows when it draws it.
+    settings_cards: Vec<String>,
 }
 
 /// Wall-clock start of a reply (milliseconds since the epoch), taken when its record is made.
@@ -102,8 +131,15 @@ pub(super) struct ReplyToSave {
     pub via: Option<&'static str>,
     /// Answers an off-the-record message, so it is off the record too.
     pub off_record: bool,
+    /// The topic the question was filed in.
+    pub topic: Option<String>,
     /// The kind of offer the meta carries, to note it as shown once the reply has an id.
     pub offer_kind: Option<&'static str>,
+    /// Topic ids the reply read, to chip and link once it has an id.
+    pub from_topics: Vec<String>,
+    /// The topic the turn was routed to and the note paths it used there, to note once saved.
+    pub focus_topic: Option<String>,
+    pub notes_used: Vec<String>,
 }
 
 impl TurnRecord {
@@ -123,6 +159,35 @@ impl TurnRecord {
     /// Marks the reply off the record, as its question was.
     pub(super) fn set_off_record(&mut self, off_record: bool) {
         self.off_record = off_record;
+    }
+
+    /// Marks the turn as one that read the owner's screen text.
+    pub(super) fn set_screen_taint(&mut self, source: Option<String>) {
+        self.screen_taint = source;
+    }
+
+    /// Why the turn starts tainted, when its question carried screen text.
+    pub(super) fn screen_taint(&self) -> Option<String> {
+        self.screen_taint.clone()
+    }
+
+    /// Notes the topic the router chose for this turn, so the notes it uses are seen with it.
+    pub(super) fn set_focus_topic(&mut self, topic: Option<String>) {
+        self.focus_topic = topic;
+    }
+
+    /// Notes which saved message this reply answers.
+    pub(super) fn set_user_message(&mut self, id: Option<String>) {
+        self.user_message = id;
+    }
+
+    pub(super) fn user_message(&self) -> Option<&str> {
+        self.user_message.as_deref()
+    }
+
+    /// Files the reply where its question was filed.
+    pub(super) fn set_topic(&mut self, topic: Option<String>) {
+        self.topic = topic;
     }
 
     pub(super) fn with_driver(driver: Value) -> Self {
@@ -207,6 +272,14 @@ impl TurnRecord {
                 tool_call_id,
                 arguments,
             } if self.steps.len() < MAX_STEPS => {
+                if self.focus_topic.is_some()
+                    && self.notes_used.len() < MAX_NOTES_SEEN
+                    && NOTE_TOOLS.contains(&tool_name.as_str())
+                    && let Some(path) = arguments.get("path").and_then(Value::as_str)
+                    && !self.notes_used.iter().any(|p| p == path)
+                {
+                    self.notes_used.push(path.to_string());
+                }
                 self.steps.push(StepRecord {
                     id: tool_call_id.clone(),
                     name: tool_name.clone(),
@@ -231,6 +304,18 @@ impl TurnRecord {
                 result,
             } => {
                 self.collect_files(tool_name, result);
+                for id in hq_tools::topic_read::topic_ids_in_result(tool_name, result) {
+                    if !self.from_topics.contains(&id) && self.from_topics.len() < MAX_FROM_TOPICS {
+                        self.from_topics.push(id);
+                    }
+                }
+                if let Some(card) = hq_tools::settings_show::cards_in_result(
+                    tool_name,
+                    result,
+                    &self.settings_cards,
+                ) {
+                    self.settings_cards.push(card);
+                }
                 if let Some(step) = self.steps.iter_mut().find(|s| &s.id == tool_call_id) {
                     step.result = Some(result_preview(result, MAX_STEP_RESULT_CHARS));
                     step.duration_ms = Some(step.started.elapsed().as_millis() as u64);
@@ -317,7 +402,21 @@ impl TurnRecord {
             meta,
             via: self.via,
             off_record: self.off_record,
+            topic: self.topic.clone(),
             offer_kind,
+            // A reply written inside a topic that only read that same topic has nothing to point at.
+            from_topics: self
+                .from_topics
+                .iter()
+                .filter(|id| self.topic.as_deref() != Some(id.as_str()))
+                .cloned()
+                .collect(),
+            focus_topic: self.focus_topic.clone(),
+            notes_used: self
+                .vault
+                .as_deref()
+                .map(|v| crate::topic_send::vault_notes_for_edges(v, &self.notes_used))
+                .unwrap_or_default(),
         })
     }
 
@@ -342,6 +441,11 @@ impl TurnRecord {
         }
         if !self.recalled.is_empty() {
             meta.insert("recalled".into(), json!(self.recalled));
+        }
+        // A stopped reply was cut short, so a card under it would answer a question it never
+        // finished.
+        if !self.settings_cards.is_empty() && !stopped {
+            meta.insert("settings_cards".into(), json!(self.settings_cards));
         }
         if stopped {
             meta.insert("stopped".into(), Value::Bool(true));
@@ -869,5 +973,51 @@ mod tests {
         rec.observe(&SessionEvent::TextDelta("hi".into()));
         let saved = rec.take(None, false).unwrap();
         assert!(saved.meta.is_none_or(|m| m.get("recalled").is_none()));
+    }
+    fn settings_start(id: &str, tool: &str) -> SessionEvent {
+        SessionEvent::ToolStart {
+            tool_name: tool.into(),
+            tool_call_id: id.into(),
+            arguments: json!({"setting": "model"}),
+        }
+    }
+
+    #[test]
+    fn a_reply_that_showed_a_settings_card_carries_its_id_and_no_values() {
+        let mut rec = TurnRecord::default();
+        rec.observe(&settings_start("c1", "settings_show"));
+        rec.observe(&end_for(
+            "settings_show",
+            "c1",
+            &json!({"settings_card": "model", "note": "x"}).to_string(),
+        ));
+        rec.observe(&SessionEvent::TextDelta("Here it is.".into()));
+        let meta = rec.take(None, false).unwrap().meta.unwrap();
+        assert_eq!(meta["settings_cards"], json!(["model"]));
+    }
+
+    #[test]
+    fn another_tool_naming_a_card_makes_none_and_a_stopped_reply_shows_none() {
+        let mut rec = TurnRecord::default();
+        rec.observe(&settings_start("c1", "web_fetch"));
+        rec.observe(&end_for(
+            "web_fetch",
+            "c1",
+            &json!({"settings_card": "model"}).to_string(),
+        ));
+        rec.observe(&SessionEvent::TextDelta("hi".into()));
+        let meta = rec.take(None, false).unwrap().meta.unwrap();
+        assert!(meta.get("settings_cards").is_none());
+
+        let mut rec = TurnRecord::default();
+        rec.observe(&settings_start("c2", "settings_show"));
+        rec.observe(&end_for(
+            "settings_show",
+            "c2",
+            &json!({"settings_card": "model"}).to_string(),
+        ));
+        rec.observe(&SessionEvent::TextDelta("hi".into()));
+        let meta = rec.take(None, true).unwrap().meta.unwrap();
+        assert!(meta.get("settings_cards").is_none());
     }
 }

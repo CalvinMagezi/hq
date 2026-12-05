@@ -39,6 +39,16 @@ const EXTRA_BIN_DIRS: &[&str] = &[
     "/usr/sbin",
     "/sbin",
 ];
+/// Folders under the home folder where the helpers and tools the owner installs for themselves
+/// land (`claude`, `codex` and `cursor-agent` in `.local/bin`, `bun`, `cargo`, `npm -g`, HQ's own
+/// `bin`). A host started by a service manager has none of them on its PATH.
+const HOME_BIN_DIRS: &[&str] = &[
+    ".local/bin",
+    ".bun/bin",
+    ".cargo/bin",
+    ".npm-global/bin",
+    "bin",
+];
 /// Variables the command inherits from the host. Nothing else does: the host's own environment
 /// can hold tokens of its own.
 const PASS_ENV: &[&str] = &[
@@ -54,7 +64,7 @@ const PASS_ENV: &[&str] = &[
     "SSH_AUTH_SOCK",
 ];
 /// Set for every command so nothing waits for a person at a terminal that is not there.
-const FIXED_ENV: &[(&str, &str)] = &[
+pub(crate) const FIXED_ENV: &[(&str, &str)] = &[
     ("TERM", "dumb"),
     ("NO_COLOR", "1"),
     ("GH_PROMPT_DISABLED", "1"),
@@ -92,20 +102,34 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
 }
 
 /// The directories to look for a program in, and to give the command as its PATH.
-fn search_path() -> OsString {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+pub(crate) fn search_path() -> OsString {
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
-    for extra in EXTRA_BIN_DIRS {
-        let extra = PathBuf::from(extra);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    std::env::join_paths(with_extras(dirs, home.as_deref())).unwrap_or_default()
+}
+
+/// `dirs` and then the folders a service manager's PATH often lacks: the system ones first, so a
+/// program of the owner's own never shadows `git` or `gh`, then the owner's own bin folders.
+fn with_extras(mut dirs: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
+    let homes = home
+        .filter(|h| h.is_absolute())
+        .into_iter()
+        .flat_map(|h| HOME_BIN_DIRS.iter().map(move |d| h.join(d)));
+    for extra in EXTRA_BIN_DIRS.iter().map(PathBuf::from).chain(homes) {
         if !dirs.contains(&extra) {
             dirs.push(extra);
         }
     }
-    std::env::join_paths(dirs).unwrap_or_default()
+    dirs
 }
 
-fn find_program(name: &str, path: &OsString, cwd: &Path) -> Result<PathBuf, WorktreeError> {
+pub(crate) fn find_program(
+    name: &str,
+    path: &OsString,
+    cwd: &Path,
+) -> Result<PathBuf, WorktreeError> {
     if name.contains('/') {
         if !Path::new(name).is_absolute() {
             return refuse(
@@ -216,12 +240,7 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
     cmd.args(&req.argv[1..])
         .current_dir(cwd)
         .env_clear()
-        .env("PATH", &path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // Its own group, so the time limit ends everything it started.
-        .process_group(0);
+        .env("PATH", &path);
     for key in PASS_ENV {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
@@ -230,6 +249,28 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
     for (k, v) in FIXED_ENV {
         cmd.env(k, v);
     }
+    supervise(cmd, None, timeout_of(req), &program)
+}
+
+/// Starts a command whose program, arguments, folder and environment are already set, feeds it
+/// `input` on stdin (nothing when `None`), and waits for it up to `limit`. Its own process group,
+/// so the limit ends everything it started; output capped and scrubbed of secrets. Shared with the
+/// sandboxed run of a self-made tool (`tool_run`).
+pub(crate) fn supervise(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    limit: Duration,
+    program: &Path,
+) -> Result<Report, WorktreeError> {
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    // Its own group, so the time limit ends everything it started.
+    .process_group(0);
     let started = Instant::now();
     let mut child = cmd.spawn().map_err(|e| {
         WorktreeError::Step(
@@ -237,9 +278,16 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
             format!("could not start {}: {e}", program.display()),
         )
     })?;
+    if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+        // A program that never reads its input must not hold this thread: the write runs on its own
+        // and ends when the pipe closes.
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&bytes);
+        });
+    }
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
-    let limit = timeout_of(req);
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {
@@ -291,6 +339,20 @@ mod tests {
 
     fn words(w: &[&str]) -> Vec<String> {
         w.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_owners_own_bin_folders_are_searched_after_the_system_ones() {
+        let dirs = with_extras(vec![], Some(Path::new("/Users/alice")));
+        let at = |p: &str| dirs.iter().position(|d| d == Path::new(p));
+        assert!(at("/Users/alice/.local/bin") > at("/usr/bin"));
+        assert!(at("/usr/bin").is_some() && at("/Users/alice/.cargo/bin").is_some());
+        // No home, or a relative one, adds nothing of the owner's.
+        assert!(with_extras(vec![], None).iter().all(|d| d.starts_with("/")));
+        assert_eq!(
+            with_extras(vec![], Some(Path::new("rel"))),
+            with_extras(vec![], None)
+        );
     }
 
     fn tmp() -> tempfile::TempDir {

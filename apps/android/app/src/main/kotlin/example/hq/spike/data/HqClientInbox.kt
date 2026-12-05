@@ -35,6 +35,7 @@ suspend fun HqClient.notifications(state: String?, limit: Int = 50): HqClient.In
                     if (n.has("owner_only")) n.optBoolean("owner_only") else null, n.optStringOrNull("source_group"), n.optStringOrNull("expired_reason"),
                     siteApprovals(n, meta), openLabel = extra?.optStringOrNull("open_label"),
                     read = if (n.has("read")) n.optBoolean("read") else null,
+                    file = meta?.optStringOrNull("artifact_path"),
                 )
             },
             o.optInt("unread_count", 0), o.optInt("pending_approvals_count", 0),

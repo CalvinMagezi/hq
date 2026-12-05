@@ -133,9 +133,16 @@ pub enum Item {
         count: i64,
         first_message_id: String,
         last_message_id: String,
+        /// When the stretch's first message was written.
+        first_at: String,
+        /// The event that made this fold, while Undo would still work: pass it to
+        /// `POST /api/topics/events/{id}/undo` to unfold. Absent once a later action touched the
+        /// topic, so a client offers Undo only when it is there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        undo_event: Option<i64>,
         /// Earlier stretches of the topic, shown as markers.
         stretches: i64,
-        /// One line of where it stands. Empty until summaries exist (R4).
+        /// One line of where it stands, once the topic has a summary (R4).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<String>,
         needs_owner: bool,
@@ -151,6 +158,8 @@ pub enum Item {
         count: i64,
         first_message_id: String,
         last_message_id: String,
+        /// When the stretch's first message was written; `at` is its last.
+        first_at: String,
         at: String,
     },
     /// Above each stretch of a settled topic, so its messages read under their `#tag`.
@@ -158,6 +167,11 @@ pub enum Item {
         item_id: String,
         topic: TopicRef,
         at: String,
+        /// Messages in the topic ("52 messages").
+        message_count: i64,
+        /// When the topic settled ("settled 19 November"); absent while it is open.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settled_at: Option<String>,
     },
     /// Neighbouring quiet cards collapsed into one "N topics" row (R5).
     Group {
@@ -199,12 +213,32 @@ pub struct MessagesView {
 /// `GET /api/topics/locate?message_id=`: what to open for a deep link to one message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placement {
+    /// The chat the message is in.
+    pub thread_id: String,
+    /// The item that stands for the message in the mixed list (`view=topics`): `card:<fold_id>`,
+    /// `marker:<fold_id>` when an earlier stretch hides it, else `m:<message_id>`. Open the chat
+    /// with `view=topics&around=<message_id>` and scroll to this item.
+    pub item_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<TopicRef>,
     /// The fold that currently hides the message (open that card), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fold_id: Option<String>,
     pub settled: bool,
+}
+
+/// A topic in search results (`GET /api/threads/search`, `topics`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TopicHit {
+    pub topic: TopicRef,
+    pub state: TopicState,
+    /// Messages in the topic.
+    pub message_count: i64,
+    /// Messages in the topic that matched the words typed; 0 when only its name matched.
+    pub match_count: i64,
+    pub last_activity_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<String>,
 }
 
 /// What a topic's page links to.
@@ -218,9 +252,76 @@ pub struct TopicDetail {
     pub pull_requests: Vec<String>,
     /// Related topics (R5). Empty before then.
     pub related: Vec<RelatedTopic>,
-    /// Where it stands, one paragraph (R4). `None` before then.
+    /// Where it stands, once a model has written a summary (R4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// The first notes of the topic (Vault V3). Absent when the server did not look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<TopicNotes>,
+    /// Folders the owner bound to the topic (Vault V3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+}
+
+/// One note of a topic: how it is in, and the file's own time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicNote {
+    pub path: String,
+    pub title: String,
+    pub mtime: String,
+    /// `task`, `folder` or `owner`.
+    pub source: String,
+}
+
+/// A page of a topic's notes (`docs/TOPICS_CONTRACT.md` section 10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicNotes {
+    pub items: Vec<TopicNote>,
+    pub total: usize,
+    /// The note index has not finished its first pass: ask again later.
+    pub partial: bool,
+}
+
+impl From<super::notes::NotesPage> for TopicNotes {
+    fn from(page: super::notes::NotesPage) -> Self {
+        Self {
+            total: page.total,
+            partial: page.partial,
+            items: page
+                .items
+                .into_iter()
+                .map(|n| TopicNote {
+                    mtime: chrono::DateTime::from_timestamp(n.mtime, 0)
+                        .unwrap_or_default()
+                        .to_rfc3339(),
+                    source: match n.source {
+                        super::notes::Source::Owner => "owner",
+                        super::notes::Source::Task => "task",
+                        super::notes::Source::Folder => "folder",
+                    }
+                    .to_string(),
+                    path: n.path,
+                    title: n.title,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// `POST /api/topics/{id}/notes/add`, `notes/remove`, `folders/bind` and `folders/unbind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathRequest {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_op_id: Option<String>,
+}
+
+/// `POST /api/topics`: an empty topic the owner names, to give a folder a subject.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateTopicRequest {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_op_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -401,6 +502,7 @@ mod tests {
             count: 4,
             first_message_id: "m1".into(),
             last_message_id: "m4".into(),
+            first_at: "2026-12-04T09:00:00Z".into(),
             at: "2026-12-04T10:00:00Z".into(),
         };
         let v = serde_json::to_value(&marker).unwrap();
@@ -414,9 +516,13 @@ mod tests {
             item_id: "tag:t1:1".into(),
             topic: tref(),
             at: "2026-12-04T10:00:00Z".into(),
+            message_count: 52,
+            settled_at: Some("2026-11-19T08:00:00Z".into()),
         })
         .unwrap();
         assert_eq!(header["kind"], "tag_header");
+        assert_eq!(header["message_count"], 52);
+        assert_eq!(header["settled_at"], "2026-11-19T08:00:00Z");
 
         let group = serde_json::to_value(Item::Group {
             item_id: "group:f1".into(),
@@ -506,5 +612,30 @@ mod tests {
             serde_json::to_value(view).unwrap(),
             json!({"contract": 1, "view": "flat", "rev": 0, "items": []})
         );
+    }
+
+    #[test]
+    fn a_topics_notes_and_note_requests_have_the_contracts_shape() {
+        let page = super::super::notes::NotesPage {
+            items: vec![super::super::notes::TopicNote {
+                path: "Notebooks/a.md".into(),
+                title: "A".into(),
+                mtime: 60,
+                source: super::super::notes::Source::Task,
+            }],
+            total: 4,
+            partial: true,
+        };
+        assert_eq!(
+            serde_json::to_value(TopicNotes::from(page)).unwrap(),
+            json!({"items": [{"path": "Notebooks/a.md", "title": "A",
+                "mtime": "1970-01-01T00:01:00+00:00", "source": "task"}],
+                "total": 4, "partial": true})
+        );
+        let body: PathRequest = serde_json::from_value(json!({"path": "Notebooks/a.md"})).unwrap();
+        assert_eq!(body.client_op_id, None);
+        let body: CreateTopicRequest =
+            serde_json::from_value(json!({"name": "Site", "client_op_id": "op"})).unwrap();
+        assert_eq!(body.client_op_id.as_deref(), Some("op"));
     }
 }

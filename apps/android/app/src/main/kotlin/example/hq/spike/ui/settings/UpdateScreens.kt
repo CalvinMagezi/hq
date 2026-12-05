@@ -250,7 +250,8 @@ private fun InstallPermissionSheet(onClose: () -> Unit) {
 internal fun MobileData(ui: SettingsUi, actions: SettingsActions) {
     val context = LocalContext.current
     val w = rememberWords()
-    val used = remember { TrafficWatch.look(context); Counters.get(context).snapshot().current }
+    val counted = remember { TrafficWatch.look(context); Counters.get(context).snapshot() }
+    val used = counted.current
     fun mb(c: Counter) = DownloadRules.doneText(used.slot(c, 0))
     Label(stringResource(R.string.dl_set_group))
     Group {
@@ -271,6 +272,8 @@ internal fun MobileData(ui: SettingsUi, actions: SettingsActions) {
         }
     }
     Label(stringResource(R.string.dl_set_data_title))
+    // Zero is right on Wi-Fi, where nothing is spent from the data plan. With counting off it is zero for another reason, so say so.
+    if (!counted.on) Text(stringResource(R.string.dl_set_data_off), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, end = 16.dp, bottom = 4.dp))
     Facts(
         listOf(
             FactRow(stringResource(R.string.dl_set_data_updates), w.s(R.string.dl_mb, mb(Counter.DataAppUpdates))),

@@ -17,7 +17,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** The owner's marks on a message they send: the message it answers, and off the record. The server stores them; the model never sets them. */
-data class SendMarks(val replyTo: String? = null, val offRecord: Boolean = false)
+data class SendMarks(
+    val replyTo: String? = null,
+    val offRecord: Boolean = false,
+    /** The topic (id or tag) the message was sent from inside; HQ files it and its reply there. Old servers ignore it. */
+    val topic: String? = null,
+    /** The owner saw that an edit from main drops messages that belong to topics, and sent it anyway. */
+    val confirmDrop: Boolean = false,
+)
 
 /**
  * One web socket to the local hq that stays up: a fresh single-use ticket for every connection and a
@@ -131,6 +138,7 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
             .put("device", JSONObject().put("tz", zone).put("now_utc", nowUtc.toString()))
             .apply { replaceFrom?.let { put("replace_from", it) }; source?.let { put("source", it) } }
             .apply { marks.replyTo?.let { put("reply_to", it) }; if (marks.offRecord) put("off_record", true) }
+            .apply { marks.topic?.let { put("topic", it) }; if (marks.confirmDrop) put("confirm_drop", true) }
 
         /** One id for this run of the app; never shown, never stored. */
         private val CLIENT_ID = "android-" + java.util.UUID.randomUUID().toString().take(8)

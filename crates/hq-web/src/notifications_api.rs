@@ -79,9 +79,15 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         .map(str::to_string);
     let folder = hq_agent::governance::folder_scope::candidate_folder(&tool, &args, None)
         .map(|p| p.to_string_lossy().into_owned());
+    // A command on a computer that may be allowed for the chat: what kind, so the card can offer it.
+    let pattern = (tool == hq_tools::host_run::TOOL)
+        .then(|| hq_tools::host_run::workspace_kind(&args))
+        .flatten()
+        .map(|k| serde_json::json!({ "label": k.label, "runs_code": k.runs_project_code }));
     Ok(Some(serde_json::json!({
         "scope": scope,
         "folder": folder,
+        "pattern": pattern,
         "tool": tool,
         "args": args,
         "loses": verb.is_some(),
@@ -557,6 +563,8 @@ fn restorable_expired_count(db: &hq_db::Database) -> Result<usize, anyhow::Error
 const ALLOW_SITE_ACTION: &str = "approve_site";
 /// Allow this call and the folder it works in, for this chat (eight hours).
 const ALLOW_FOLDER_ACTION: &str = "approve_folder";
+/// Allow this call and this kind of command on that computer and folder, for this chat (eight hours).
+const ALLOW_PATTERN_ACTION: &str = "approve_pattern";
 /// The action on a Later offer's inbox item that brings the offer back to its chat.
 const OPEN_ACTION: &str = "open";
 /// What the apps write on that action's button.
@@ -614,6 +622,33 @@ fn folder_to_allow(db: &hq_db::Database, val_id: &str) -> Result<(String, String
     Ok((scope.to_string(), folder.to_string_lossy().into_owned()))
 }
 
+/// The chat, computer, folder and kind an "allow this kind here" answer to request `val_id` would
+/// allow, read from the call itself, or the reason it cannot be allowed (only a workspace command can).
+fn pattern_to_allow(
+    db: &hq_db::Database,
+    val_id: &str,
+) -> Result<(String, String, String, String), String> {
+    use hq_agent::governance::approval_scope;
+    let (tool, args, key) = hq_db::owner_approvals::call_of(db, val_id)
+        .map_err(|_| "the request could not be read".to_string())?
+        .ok_or_else(|| "that request is not an approval".to_string())?;
+    let scope =
+        approval_scope(&key).ok_or_else(|| "that request does not belong to a chat".to_string())?;
+    let kind = (tool == hq_tools::host_run::TOOL)
+        .then(|| hq_tools::host_run::workspace_kind(&args))
+        .flatten()
+        .ok_or_else(|| "this command is not one that can be allowed for a chat".to_string())?;
+    let text = |k: &str| {
+        args.get(k)
+            .and_then(|v| v.as_str())
+            .map(|v| v.trim().to_string())
+    };
+    let (host, cwd) = text("host")
+        .zip(text("cwd"))
+        .ok_or_else(|| "this command names no computer and folder".to_string())?;
+    Ok((scope.to_string(), host, cwd, kind.label))
+}
+
 /// The owner approving the first-run offer to set up helpers: the setup starts on the computer
 /// the offer named. Only this route, which needs the owner's sign-in, can give that yes.
 fn note_helper_offer_answer(
@@ -631,11 +666,16 @@ fn note_helper_offer_answer(
             |r| r.get(0),
         )?)
     })?;
-    let Some(host) = key.as_deref().and_then(hq_tools::helper_setup::offer_host) else {
+    let Some(key) = key.as_deref() else {
         return Ok(());
     };
+    let Some(host) = hq_tools::helper_setup::offer_host(key) else {
+        return Ok(());
+    };
+    // Only the helpers the offer named, which the owner saw on the card.
+    let ids = hq_tools::helper_setup::offer_helpers(key);
     let host = hq_tools::agent_host::host(Some(host))?;
-    hq_tools::helper_setup::start(db.clone(), host, "setup", &[])?;
+    hq_tools::helper_setup::start(db.clone(), host, "setup", &ids)?;
     Ok(())
 }
 
@@ -667,9 +707,8 @@ fn note_first_task_answer(
 /// Maps a client action to the value item's engagement.
 pub(crate) fn action_outcome(action: &str) -> Option<&'static str> {
     match action {
-        "approve" | "engage" | OPEN_ACTION | ALLOW_SITE_ACTION | ALLOW_FOLDER_ACTION => {
-            Some("approved")
-        }
+        "approve" | "engage" | OPEN_ACTION | ALLOW_SITE_ACTION | ALLOW_FOLDER_ACTION
+        | ALLOW_PATTERN_ACTION => Some("approved"),
         a if crate::reminder_actions::is_reminder_action(a) => Some("approved"),
         a if hq_tools::harness_session::sandbox_access::is_access_action(a) => Some("approved"),
         "dismiss" | "reject" => Some("dismissed"),
@@ -687,7 +726,12 @@ fn refuse_unanswered_dialog(
 ) -> Result<(), ApiError> {
     if !matches!(
         action,
-        "approve" | "engage" | "reject" | ALLOW_SITE_ACTION | ALLOW_FOLDER_ACTION
+        "approve"
+            | "engage"
+            | "reject"
+            | ALLOW_SITE_ACTION
+            | ALLOW_FOLDER_ACTION
+            | ALLOW_PATTERN_ACTION
     ) && !hq_tools::harness_session::sandbox_access::is_access_action(action)
     {
         return Ok(());
@@ -921,6 +965,14 @@ pub(crate) async fn notification_action_handler(
     } else {
         None
     };
+    let pattern_grant = if body.action == ALLOW_PATTERN_ACTION {
+        match pattern_to_allow(&state.db, val_id) {
+            Ok(grant) => Some(grant),
+            Err(refusal) => return ApiError::bad_request(refusal).into_response(),
+        }
+    } else {
+        None
+    };
     use hq_db::value_items::Answered;
     let answer = record_action(&state.db, val_id, engagement);
     // A repeat of an answer already given must not count as another approval.
@@ -998,6 +1050,18 @@ pub(crate) async fn notification_action_handler(
         {
             warn!(id = %id, error = %e, "recording a folder allow failed");
         }
+        if let Some((scope, host, cwd, kind)) = &pattern_grant
+            && let Err(e) = hq_db::owner_command_grants::grant(
+                &state.db,
+                scope,
+                host,
+                cwd,
+                kind,
+                hq_db::owner_command_grants::DEFAULT_TTL_SECS,
+            )
+        {
+            warn!(id = %id, error = %e, "recording a command allow failed");
+        }
         if let Err(e) = note_helper_offer_answer(&state.db, val_id, engagement) {
             warn!(id = %id, error = %e, "starting the offered helper setup failed");
         }
@@ -1063,7 +1127,7 @@ pub(crate) async fn notification_action_handler(
 }
 
 /// Tells every open tab that the inbox changed, with the counts its badge shows.
-fn announce_inbox(state: &WsState) {
+pub(crate) fn announce_inbox(state: &WsState) {
     state.announce_change(crate::CHANGE_INBOX);
     if let Ok(res) = aggregate_notifications(&state.db, Some("pending"), None, 50, false) {
         state.broadcast(

@@ -40,12 +40,30 @@ object PairingWords {
     /** The battery notice is for a phone that is meant to be reached and that Android is allowed to pause. */
     fun showBatteryNotice(s: BridgeState, ignoringOptimisation: Boolean): Boolean = s.enabled && !ignoringOptimisation
 
+    /** What the pairing page says about the relay. With none, it says what that costs and what to do about it. */
     fun relayLine(relay: String?): String? = when (relay) {
         null, "" -> null
-        "none" -> "No relay: devices reach each other directly or not at all."
-        "default" -> "Using n0's public relays, which are for development and testing."
+        "none" -> NO_RELAY_LINE
         else -> "Using your relay."
     }
+
+    const val NO_RELAY_LINE = "No relay is set, so devices connect directly. Some mobile networks block that. If pairing or reconnecting fails, add your own relay below."
+    const val RELAY_TITLE = "Your own relay"
+    const val RELAY_SET = "Add"
+    const val RELAY_CHANGE = "Change"
+    const val RELAY_SAVE = "Save"
+    const val RELAY_CANCEL = "Cancel"
+    const val RELAY_HELP = "Only if you run a relay yourself. Leave it empty to connect directly."
+    const val RELAY_HINT = "https://relay.example.com"
+    const val RELAY_BAD = "A relay address starts with https:// and has no spaces."
+    const val RELAY_MAX_CHARS = 200
+
+    /** The current choice for the row: "None" or the relay's host. */
+    fun relayValue(relay: String): String = if (relay == "none") "None" else relay.removePrefix("https://").substringBefore('/')
+
+    /** Why a pairing failed. With no relay set, it also says that may be the cause and what the owner can do. */
+    fun joinFailed(why: String, relay: String?): String =
+        if (relay == "none") "$why No relay is set, and some mobile networks block direct connections. Go back and add your own relay." else why
 
     fun countdown(msLeft: Long): String {
         val total = (msLeft.coerceAtLeast(0) + MS_PER_SEC - 1) / MS_PER_SEC

@@ -176,6 +176,10 @@ pub struct AcpFacts {
     /// Why the last turn failed, when it did: `auth`, `billing` or `other`.
     #[serde(default)]
     pub failure: Option<String>,
+    /// What the last turn changed in its folder, read from git by the host and not reported by
+    /// the agent. None for an agent outside a repository, and while a turn runs.
+    #[serde(default)]
+    pub changes: Option<hq_host::TurnChanges>,
 }
 
 /// A dialog an agent waits at, as the host read it off the screen.
@@ -363,6 +367,22 @@ pub struct MergeOutcome {
 pub struct ExecAsk {
     pub argv: Vec<String>,
     pub cwd: String,
+    pub timeout_secs: Option<u64>,
+}
+
+/// One self-made tool for a host to run in its sandbox (`my_tool`). The host recomputes `digest`
+/// from the files and refuses a mismatch, so what runs is what the owner approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ToolRunAsk {
+    pub name: String,
+    pub digest: String,
+    pub interpreter: String,
+    pub entry: String,
+    pub files: Vec<hq_core::tool_bundle::SourceFile>,
+    pub input: String,
+    /// Folders on the host the tool may read and write. Each is checked again on the host.
+    pub read: Vec<String>,
+    pub write: Vec<String>,
     pub timeout_secs: Option<u64>,
 }
 

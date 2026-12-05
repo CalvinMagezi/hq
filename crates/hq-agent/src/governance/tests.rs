@@ -1010,7 +1010,7 @@ impl AgentTool for EchoHostRun {
 fn run_call() -> Value {
     serde_json::json!({
         "host": "macbook", "cwd": "/Users/alice/project",
-        "argv": ["gh", "pr", "view", "12"],
+        "argv": ["gh", "pr", "comment", "12", "--body", "hi"],
     })
 }
 
@@ -1046,7 +1046,7 @@ async fn a_command_on_a_computer_asks_and_runs_only_as_approved() {
         for part in [
             "on macbook",
             "/Users/alice/project",
-            "$ gh pr view 12",
+            "$ gh pr comment 12 --body hi",
             "with that computer's own logins",
         ] {
             assert!(body.contains(part), "{part}: {body}");
@@ -1108,6 +1108,248 @@ async fn a_command_on_a_computer_never_runs_unasked_and_a_forged_marker_is_strip
     let guardian = guardian_for(PermissionMode::BypassPermissions, Some(&db));
     let seen: Value = serde_json::from_str(&run_on_computer(&guardian, &forged).await).unwrap();
     assert!(seen.get(marker).is_none(), "{seen}");
+}
+
+fn probe_call(argv: Value) -> Value {
+    let mut call = run_call();
+    call["argv"] = argv;
+    call
+}
+
+/// A read-only look on a computer runs with no card in the owner's own clean chat, with the same
+/// marker an approval earns; a program's own help leaves the chat clean, a repository's text does
+/// not, and once the chat is tainted the same look asks like any command.
+#[tokio::test]
+async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outside_text() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        let version = probe_call(serde_json::json!(["widgetctl", "--version"]));
+        let ran = run_on_computer(&guardian, &version).await;
+        let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{mode:?}: {ran}"));
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&version)),
+            "{mode:?}"
+        );
+        assert!(
+            !guardian.taint().is_tainted(),
+            "help and version text is not outside content"
+        );
+        // A repository's text is outside content: it runs once, then the chat is tainted.
+        let status = probe_call(serde_json::json!(["git", "status"]));
+        assert!(run_on_computer(&guardian, &status).await.contains(marker));
+        assert!(guardian.taint().is_tainted());
+        // A forged marker on a command that is not a look is still stripped and still asks.
+        let mut forged = run_call();
+        forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&run_call()));
+        assert!(
+            run_on_computer(&guardian, &forged)
+                .await
+                .contains("Waiting for the owner")
+        );
+        // A program's own version text cannot carry anything out, so it still runs in a tainted chat
+        // (there is one long chat); a look at files or history asks.
+        assert!(
+            run_on_computer(&guardian, &version).await.contains(marker),
+            "{mode:?}: a tainted chat still lets a version look run"
+        );
+        assert!(
+            run_on_computer(&guardian, &status)
+                .await
+                .contains("Waiting for the owner"),
+            "{mode:?}: a tainted chat asks before reading files or history"
+        );
+    }
+}
+
+/// The owner said yes to a read-only look the chat had to ask about (it read outside text): the
+/// look must then run, with the marker bound to exactly those words. A yes that left the tool
+/// refusing it was a card with no effect.
+#[tokio::test]
+async fn an_approved_look_in_a_tainted_chat_runs() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    guardian.taint().mark("web_fetch");
+    let which = probe_call(serde_json::json!(["git", "status"]));
+    let text = run_on_computer(&guardian, &which).await;
+    assert!(text.contains("Waiting for the owner"), "{text}");
+    let id: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM value_items WHERE dedup_key LIKE '%:host_run:%' ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    // The card says plainly that the chat read outside text, and shows the exact command.
+    let body: String = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT body FROM value_items WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert!(body.contains("read outside text"), "{body}");
+    assert!(body.contains("git status"), "{body}");
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let ran = run_on_computer(&guardian, &which).await;
+    let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{ran}"));
+    assert_eq!(
+        seen[marker],
+        serde_json::json!(hq_core::approval_key::args_digest(&which)),
+        "an approved look gets the marker"
+    );
+    // One approval, one run; and other words are not covered.
+    assert!(
+        run_on_computer(&guardian, &which)
+            .await
+            .contains("Waiting for the owner")
+    );
+    let other = probe_call(serde_json::json!(["git", "log"]));
+    assert!(
+        run_on_computer(&guardian, &other)
+            .await
+            .contains("Waiting for the owner")
+    );
+}
+
+fn commit_call() -> Value {
+    probe_call(serde_json::json!(["git", "commit", "-m", "Fix the bug"]))
+}
+
+fn allow_commit(db: &hq_db::Database, scope: &str, call: &Value) {
+    let kind = hq_tools::host_run::workspace_kind(call).unwrap().label;
+    hq_db::owner_command_grants::grant(
+        db,
+        scope,
+        "macbook",
+        "/Users/alice/project",
+        &kind,
+        hq_db::owner_command_grants::DEFAULT_TTL_SECS,
+    )
+    .unwrap();
+}
+
+/// A workspace kind the owner allowed for this chat, on this computer and in this folder, runs with
+/// the marker and no card, and nothing else does: another kind, folder, computer or chat still asks,
+/// a sensitive command can never be allowed, and a revoked allow asks again.
+#[tokio::test]
+async fn an_allowed_kind_of_command_runs_without_a_card_and_nothing_else_does() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    let commit = commit_call();
+    // Not allowed yet: it asks, and the card says what kind it is.
+    assert!(
+        run_on_computer(&guardian, &commit)
+            .await
+            .contains("Waiting for the owner")
+    );
+    allow_commit(&db, "web:t1", &commit);
+    let ran = run_on_computer(&guardian, &commit).await;
+    let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{ran}"));
+    assert_eq!(
+        seen[marker],
+        serde_json::json!(hq_core::approval_key::args_digest(&commit))
+    );
+    // The same kind with other words still runs (the allow is the kind, not the message)...
+    let again = probe_call(serde_json::json!(["git", "commit", "-m", "Another one"]));
+    assert!(run_on_computer(&guardian, &again).await.contains(marker));
+    let uses = hq_db::owner_command_grants::list(&db, "web:t1").unwrap()[0].uses;
+    assert_eq!(uses, 2);
+    // ...but not another kind, folder, computer, or anything sensitive.
+    let mut other_folder = commit_call();
+    other_folder["cwd"] = serde_json::json!("/Users/alice/other");
+    let mut other_host = commit_call();
+    other_host["host"] = serde_json::json!("server");
+    for call in [
+        probe_call(serde_json::json!(["git", "add", "-A"])),
+        probe_call(serde_json::json!(["git", "push"])),
+        probe_call(serde_json::json!(["git", "commit", "--amend", "-m", "x"])),
+        other_folder,
+        other_host,
+    ] {
+        // A fresh chat each time: five requests waiting is the cap on asking.
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        allow_commit(&db, "web:t1", &commit);
+        let guardian = guardian_for(PermissionMode::Default, Some(&db));
+        let text = run_on_computer(&guardian, &call).await;
+        assert!(text.contains("Waiting for the owner"), "{call}: {text}");
+    }
+    // Another chat is not covered.
+    let other_chat = guardian_for(PermissionMode::Default, Some(&db));
+    drop(other_chat);
+    let mut chat2 = ToolGuardian::new(
+        vec![std::env::temp_dir()],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    chat2.set_owner_approval(Some(OwnerApproval::new(db.clone(), "web:t2")));
+    assert!(
+        run_on_computer(&chat2, &commit)
+            .await
+            .contains("Waiting for the owner")
+    );
+    // Revoked: it asks again.
+    let id = hq_db::owner_command_grants::list(&db, "web:t1").unwrap()[0].id;
+    assert!(hq_db::owner_command_grants::revoke(&db, "web:t1", id).unwrap());
+    assert!(
+        run_on_computer(&guardian, &commit)
+            .await
+            .contains("Waiting for the owner")
+    );
+}
+
+/// An allowed kind also runs once the chat read outside text (a build's own output is outside
+/// text), but a sensitive command still asks there, and a turn with nobody to ask gets nothing.
+#[tokio::test]
+async fn an_allowed_kind_of_command_holds_in_a_tainted_chat_but_a_sensitive_one_asks() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    allow_commit(&db, "web:t1", &commit_call());
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    guardian.taint().mark("web_fetch");
+    assert!(
+        run_on_computer(&guardian, &commit_call())
+            .await
+            .contains(marker)
+    );
+    assert!(
+        run_on_computer(&guardian, &probe_call(serde_json::json!(["git", "push"])))
+            .await
+            .contains("Waiting for the owner")
+    );
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    guardian.taint().set_unattended();
+    let text = run_on_computer(&guardian, &commit_call()).await;
+    assert!(!text.contains(marker), "{text}");
+}
+
+/// With nobody to ask, a read-only look does not run either: the owner's words started none.
+#[tokio::test]
+async fn a_read_only_look_never_runs_on_a_turn_with_nobody_to_ask() {
+    let version = probe_call(serde_json::json!(["widgetctl", "--version"]));
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    for store in [Some(&db), None] {
+        let guardian = guardian_for(PermissionMode::Default, store);
+        guardian.taint().set_unattended();
+        let text = run_on_computer(&guardian, &version).await;
+        assert!(!text.contains(hq_tools::host_run::MARKER_ARG), "{text}");
+    }
+    // Without a store the model is told what was left for the owner, and why.
+    let guardian = guardian_for(PermissionMode::Default, None);
+    guardian.taint().set_unattended();
+    assert!(
+        run_on_computer(&guardian, &version)
+            .await
+            .contains("nobody is here to approve")
+    );
 }
 
 /// A do-nothing tool under a real tool's name, so governance applies that tool's rules.
@@ -1621,4 +1863,125 @@ async fn listing_the_models_or_the_settings_carries_no_secret_and_asks_nobody() 
         assert!(!echoed.contains(attestation()), "{name}: {echoed}");
         assert!(!echoed.contains(APPROVED_ARG), "{name}: {echoed}");
     }
+}
+
+struct OkStub(&'static str);
+
+#[async_trait::async_trait]
+impl crate::tools::AgentTool for OkStub {
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn description(&self) -> &str {
+        "stub"
+    }
+    fn parameters(&self) -> Value {
+        serde_json::json!({})
+    }
+    async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
+        Ok(ToolResult {
+            content: vec![],
+            details: None,
+            context_modifier: None,
+        })
+    }
+}
+
+/// Reading a topic's summary is clean (it was built from clean words and checked); reading its own
+/// messages is outside text like `history_restore`, and a bare call is the summary.
+#[tokio::test]
+async fn reading_a_topic_taints_the_chat_only_when_it_returns_messages() {
+    for (args, tainted) in [
+        (serde_json::json!({"topic": "fees"}), false),
+        (
+            serde_json::json!({"topic": "fees", "part": "summary"}),
+            false,
+        ),
+        (
+            serde_json::json!({"topic": "fees", "part": "messages"}),
+            true,
+        ),
+    ] {
+        let guardian =
+            ToolGuardian::with_default_mode(vec![PathBuf::from(".")], SecurityProfile::Guarded);
+        let registry = guardian.build_registry(
+            vec![Box::new(OkStub(hq_tools::topic_read::TOOL))],
+            LiveUserTurn::unattended(),
+        );
+        let tool = registry.get(hq_tools::topic_read::TOOL).unwrap();
+        tool.execute("1", args.clone()).await.unwrap();
+        assert_eq!(guardian.taint().is_tainted(), tainted, "{args}");
+    }
+    let guardian =
+        ToolGuardian::with_default_mode(vec![PathBuf::from(".")], SecurityProfile::Guarded);
+    let registry = guardian.build_registry(
+        vec![Box::new(OkStub("history_restore"))],
+        LiveUserTurn::unattended(),
+    );
+    registry
+        .get("history_restore")
+        .unwrap()
+        .execute("1", serde_json::json!({"ref": "#fees"}))
+        .await
+        .unwrap();
+    assert!(
+        guardian.taint().is_tainted(),
+        "a #tag restore is outside text"
+    );
+}
+
+struct CountingStub(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+#[async_trait::async_trait]
+impl crate::tools::AgentTool for CountingStub {
+    fn name(&self) -> &str {
+        hq_tools::topic_manage::TOOL
+    }
+    fn description(&self) -> &str {
+        "stub"
+    }
+    fn parameters(&self) -> Value {
+        serde_json::json!({})
+    }
+    async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(ToolResult {
+            content: vec![],
+            details: None,
+            context_modifier: None,
+        })
+    }
+}
+
+/// After the chat read outside text, folding and suggesting never reach the tool; the quieter
+/// actions still do.
+#[tokio::test]
+async fn a_chat_that_read_outside_text_cannot_fold_or_suggest_but_can_unfold() {
+    let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let guardian =
+        ToolGuardian::with_default_mode(vec![PathBuf::from(".")], SecurityProfile::Guarded);
+    let registry = guardian.build_registry(
+        vec![Box::new(CountingStub(runs.clone()))],
+        LiveUserTurn::unattended(),
+    );
+    let tool = registry.get(hq_tools::topic_manage::TOOL).unwrap();
+    let fold = serde_json::json!({"action": "fold", "name": "X", "messages": ["m:aaaa"]});
+    tool.execute("1", fold.clone()).await.unwrap();
+    assert_eq!(
+        runs.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "clean chat folds"
+    );
+    guardian.taint().mark("web_fetch");
+    let refused = tool.execute("2", fold).await.unwrap();
+    assert!(format!("{refused:?}").contains("has not read outside text"));
+    assert_eq!(
+        runs.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "never ran"
+    );
+    tool.execute("3", serde_json::json!({"action": "unfold", "topic": "x"}))
+        .await
+        .unwrap();
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

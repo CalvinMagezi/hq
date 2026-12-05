@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
-import { Mic, Copy, Check, EyeOff, FilePlus, ListChecks, Pencil, Plug, Reply, RotateCw, Star, Terminal } from 'lucide-react'
+import { Mic, Copy, Check, EyeOff, FilePlus, GitBranch, ListChecks, Pencil, Plug, Reply, RotateCw, Star, Terminal } from 'lucide-react'
 import type { ToolStep } from '~/store/threadStore'
 import type { DriverMeta } from '~/lib/sessionsApi'
 import type { ChatAttachment } from '~/lib/chatUploads'
@@ -10,12 +10,15 @@ import { ToolCallBlock } from './ToolCallBlock'
 import { LiveLine } from './LiveLine'
 import { FileCard, MadeCard } from './ReplyExtras'
 import { MessageSheet } from './MessageSheet'
+import { useTopicsUi } from './TopicsContext'
 import { mergeHandlers, useLongPress } from './useLongPress'
 import { hasWhatUsed } from '~/lib/whatUsed'
 import { RememberedChip } from './RememberedChip'
 import { madeNotes, type MadeNote } from '~/lib/replySources'
 import { ThinkingPanel } from './ThinkingPanel'
 import { IdText } from './IdChip'
+import { FromChips } from './FromChips'
+import type { TopicRef } from '~/lib/topicRef'
 import { shortId } from '~/lib/idChips'
 import type { NoticeMeta } from '~/lib/workStamp'
 import { MessageAttachments } from './AttachmentChips'
@@ -25,6 +28,7 @@ import { MarkdownViewer } from '../MarkdownViewer'
 import { useSwipeToReply } from './useSwipeToReply'
 import { QuickReplies } from './QuickReplies'
 import type { QuickState } from '~/lib/quickReplies'
+import { SettingsCard } from './SettingsCard'
 
 const COPIED_FLASH_MS = 1500
 export const HQ_MARK = '/icons/hq-mark-96.png'
@@ -56,6 +60,10 @@ interface DisplayMessage {
   offRecord?: boolean
   /** An owner-facing line: drawn as one quiet line, with no footers or actions. */
   notice?: NoticeMeta
+  /** Topics this reply drew on. */
+  fromTopics?: TopicRef[]
+  /** Settings cards this reply shows, by id. */
+  settingsCards?: string[]
 }
 
 /** The message a reply answers, as its bubble quotes it. `null` text: it is no longer loaded here. */
@@ -76,6 +84,8 @@ interface Props {
   onSave?: () => void
   /** Offered on HQ's saved replies: start a task from this one. */
   onMakeTask?: () => void
+  /** Starts picking messages to fold into a topic, with this one picked. Absent when topics are off. */
+  onFold?: () => void
   /** Live only: when the turn started, for the seconds on the live line. */
   startedAt?: number
   /** Live only: the live line offers it after ten seconds. */
@@ -104,9 +114,11 @@ interface Props {
  * One chat message. A streaming reply renders through this same layout
  * (thinking, tools, then text), so nothing moves when it becomes a saved message.
  */
-export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther }: Props) {
+export function ChatBubble({ message, live = false, startedAt, onEdit, onRegenerate, onSave, onMakeTask, onFold, onStop, onOpenUsed, onOpenMade, runningHelpers, quoted, onReply, onStar, quick, onQuickPick, onQuickOther }: Props) {
   const [copied, setCopied] = useState(false)
   const [sheet, setSheet] = useState(false)
+  // With topics on, each bubble says when it was said, so the "scrolled back" label can read the date at the top.
+  const topicsOn = useTopicsUi().enabled
   // A touch screen has no hover: a held message opens its sheet, and swiping it to the right still replies.
   const swipe = mergeHandlers(useSwipeToReply(live ? undefined : onReply), useLongPress(live ? undefined : () => setSheet(true)))
   const isUser = message.role === 'user'
@@ -132,7 +144,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
   }
 
   return (
-    <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg${message.offRecord ? ' hq-off-record' : ''}`} {...swipe}>
+    <div className={`${isUser ? 'a-u' : 'a-a'} hq-msg${message.offRecord ? ' hq-off-record' : ''}`} {...swipe} {...(topicsOn ? { 'data-at': message.timestamp } : {})}>
       {message.offRecord && (
         <span className="a-cap a-muted hq-msg-label">
           <EyeOff className="a-ic xs" aria-hidden="true" /> {t('chat_off_record_label')}
@@ -163,7 +175,9 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       {made.map((n) => (
         <MadeCard key={n.path} note={n} onOpen={(note) => onOpenMade?.(note)} />
       ))}
+      {!isUser && !live && message.fromTopics && <FromChips topics={message.fromTopics} />}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
+      {!isUser && !live && message.settingsCards?.map((id) => <SettingsCard key={id} id={id} />)}
       {!isUser && !live && quick && onQuickPick && onQuickOther && <QuickReplies state={quick} onPick={onQuickPick} onOther={onQuickOther} />}
 
       {!live && (
@@ -220,6 +234,11 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
                 <ListChecks className="a-ic xs" aria-hidden="true" />
               </button>
             )}
+            {onFold && (
+              <button type="button" onClick={onFold} className="a-ib sm" title={t('topic_fold_action')} aria-label={t('topic_fold_action')}>
+                <GitBranch className="a-ic xs" aria-hidden="true" />
+              </button>
+            )}
           </span>
         </div>
       )}
@@ -234,6 +253,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
           onSave={message.content ? onSave : undefined}
           onMakeTask={message.content ? onMakeTask : undefined}
           onUsed={usedOpen}
+          onFold={onFold}
         />
       )}
     </div>

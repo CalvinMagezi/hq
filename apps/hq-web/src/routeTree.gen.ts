@@ -45,11 +45,13 @@ import { Route as SettingsBrowserRouteImport } from './routes/settings/browser'
 import { Route as SettingsBackupRouteImport } from './routes/settings/backup'
 import { Route as SettingsAccessRouteImport } from './routes/settings/access'
 import { Route as NotesTrashRouteImport } from './routes/notes/trash'
+import { Route as NotesPinsRouteImport } from './routes/notes/pins'
 import { Route as NotesHealthRouteImport } from './routes/notes/health'
 import { Route as NotesSplatRouteImport } from './routes/notes/$'
 import { Route as InboxIdRouteImport } from './routes/inbox/$id'
 import { Route as HelpersIdRouteImport } from './routes/helpers/$id'
 import { Route as ChatIdRouteImport } from './routes/chat/$id'
+import { Route as NotesTopicIdRouteImport } from './routes/notes/topic.$id'
 import { Route as NotesNIdRouteImport } from './routes/notes/n.$id'
 
 const VaultRoute = VaultRouteImport.update({
@@ -232,6 +234,11 @@ const NotesTrashRoute = NotesTrashRouteImport.update({
   path: '/trash',
   getParentRoute: () => NotesRoute,
 } as any)
+const NotesPinsRoute = NotesPinsRouteImport.update({
+  id: '/pins',
+  path: '/pins',
+  getParentRoute: () => NotesRoute,
+} as any)
 const NotesHealthRoute = NotesHealthRouteImport.update({
   id: '/health',
   path: '/health',
@@ -256,6 +263,11 @@ const ChatIdRoute = ChatIdRouteImport.update({
   id: '/$id',
   path: '/$id',
   getParentRoute: () => ChatRoute,
+} as any)
+const NotesTopicIdRoute = NotesTopicIdRouteImport.update({
+  id: '/topic/$id',
+  path: '/topic/$id',
+  getParentRoute: () => NotesRoute,
 } as any)
 const NotesNIdRoute = NotesNIdRouteImport.update({
   id: '/n/$id',
@@ -284,6 +296,7 @@ export interface FileRoutesByFullPath {
   '/inbox/$id': typeof InboxIdRoute
   '/notes/$': typeof NotesSplatRoute
   '/notes/health': typeof NotesHealthRoute
+  '/notes/pins': typeof NotesPinsRoute
   '/notes/trash': typeof NotesTrashRoute
   '/settings/access': typeof SettingsAccessRoute
   '/settings/backup': typeof SettingsBackupRoute
@@ -306,6 +319,7 @@ export interface FileRoutesByFullPath {
   '/notes/': typeof NotesIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/notes/n/$id': typeof NotesNIdRoute
+  '/notes/topic/$id': typeof NotesTopicIdRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -326,6 +340,7 @@ export interface FileRoutesByTo {
   '/inbox/$id': typeof InboxIdRoute
   '/notes/$': typeof NotesSplatRoute
   '/notes/health': typeof NotesHealthRoute
+  '/notes/pins': typeof NotesPinsRoute
   '/notes/trash': typeof NotesTrashRoute
   '/settings/access': typeof SettingsAccessRoute
   '/settings/backup': typeof SettingsBackupRoute
@@ -348,6 +363,7 @@ export interface FileRoutesByTo {
   '/notes': typeof NotesIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/notes/n/$id': typeof NotesNIdRoute
+  '/notes/topic/$id': typeof NotesTopicIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -371,6 +387,7 @@ export interface FileRoutesById {
   '/inbox/$id': typeof InboxIdRoute
   '/notes/$': typeof NotesSplatRoute
   '/notes/health': typeof NotesHealthRoute
+  '/notes/pins': typeof NotesPinsRoute
   '/notes/trash': typeof NotesTrashRoute
   '/settings/access': typeof SettingsAccessRoute
   '/settings/backup': typeof SettingsBackupRoute
@@ -393,6 +410,7 @@ export interface FileRoutesById {
   '/notes/': typeof NotesIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/notes/n/$id': typeof NotesNIdRoute
+  '/notes/topic/$id': typeof NotesTopicIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -417,6 +435,7 @@ export interface FileRouteTypes {
     | '/inbox/$id'
     | '/notes/$'
     | '/notes/health'
+    | '/notes/pins'
     | '/notes/trash'
     | '/settings/access'
     | '/settings/backup'
@@ -439,6 +458,7 @@ export interface FileRouteTypes {
     | '/notes/'
     | '/settings/'
     | '/notes/n/$id'
+    | '/notes/topic/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -459,6 +479,7 @@ export interface FileRouteTypes {
     | '/inbox/$id'
     | '/notes/$'
     | '/notes/health'
+    | '/notes/pins'
     | '/notes/trash'
     | '/settings/access'
     | '/settings/backup'
@@ -481,6 +502,7 @@ export interface FileRouteTypes {
     | '/notes'
     | '/settings'
     | '/notes/n/$id'
+    | '/notes/topic/$id'
   id:
     | '__root__'
     | '/'
@@ -503,6 +525,7 @@ export interface FileRouteTypes {
     | '/inbox/$id'
     | '/notes/$'
     | '/notes/health'
+    | '/notes/pins'
     | '/notes/trash'
     | '/settings/access'
     | '/settings/backup'
@@ -525,6 +548,7 @@ export interface FileRouteTypes {
     | '/notes/'
     | '/settings/'
     | '/notes/n/$id'
+    | '/notes/topic/$id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -799,6 +823,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NotesTrashRouteImport
       parentRoute: typeof NotesRoute
     }
+    '/notes/pins': {
+      id: '/notes/pins'
+      path: '/pins'
+      fullPath: '/notes/pins'
+      preLoaderRoute: typeof NotesPinsRouteImport
+      parentRoute: typeof NotesRoute
+    }
     '/notes/health': {
       id: '/notes/health'
       path: '/health'
@@ -833,6 +864,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/chat/$id'
       preLoaderRoute: typeof ChatIdRouteImport
       parentRoute: typeof ChatRoute
+    }
+    '/notes/topic/$id': {
+      id: '/notes/topic/$id'
+      path: '/topic/$id'
+      fullPath: '/notes/topic/$id'
+      preLoaderRoute: typeof NotesTopicIdRouteImport
+      parentRoute: typeof NotesRoute
     }
     '/notes/n/$id': {
       id: '/notes/n/$id'
@@ -878,17 +916,21 @@ const InboxRouteWithChildren = InboxRoute._addFileChildren(InboxRouteChildren)
 interface NotesRouteChildren {
   NotesSplatRoute: typeof NotesSplatRoute
   NotesHealthRoute: typeof NotesHealthRoute
+  NotesPinsRoute: typeof NotesPinsRoute
   NotesTrashRoute: typeof NotesTrashRoute
   NotesIndexRoute: typeof NotesIndexRoute
   NotesNIdRoute: typeof NotesNIdRoute
+  NotesTopicIdRoute: typeof NotesTopicIdRoute
 }
 
 const NotesRouteChildren: NotesRouteChildren = {
   NotesSplatRoute: NotesSplatRoute,
   NotesHealthRoute: NotesHealthRoute,
+  NotesPinsRoute: NotesPinsRoute,
   NotesTrashRoute: NotesTrashRoute,
   NotesIndexRoute: NotesIndexRoute,
   NotesNIdRoute: NotesNIdRoute,
+  NotesTopicIdRoute: NotesTopicIdRoute,
 }
 
 const NotesRouteWithChildren = NotesRoute._addFileChildren(NotesRouteChildren)

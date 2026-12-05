@@ -7,11 +7,13 @@
 // only. On other platforms (HQ Lite on Windows) the crate keeps just the small pure helpers other
 // crates call, and the rest is a plain "not available" at their call sites.
 mod names;
+mod turn_record;
 pub use names::check_folder_name;
 pub use session_mcp::{
     OPENCODE_CONFIG_ENV, SESSION_MCP_SERVER, SESSION_TOKEN_ENV, SessionMcp, codex_flags,
     opencode_config, session_mcp, supports_session_mcp,
 };
+pub use turn_record::{ChangedFile, MAX_FILES as MAX_CHANGED_FILES, TurnChanges};
 
 #[cfg(unix)]
 mod acp_pane;
@@ -47,6 +49,8 @@ mod hooks;
 mod host;
 #[cfg(unix)]
 mod host_git;
+#[cfg(unix)]
+mod tool_run;
 /// Git with every program a repository can name pinned off, for code outside any sandbox.
 #[cfg(unix)]
 pub use host_git::{for_push as hardened_git_for_push, hardened as hardened_git};
@@ -85,6 +89,8 @@ mod state;
 mod token;
 #[cfg(unix)]
 mod trust;
+#[cfg(unix)]
+pub mod turn_changes;
 #[cfg(unix)]
 pub mod update;
 #[cfg(unix)]
@@ -159,6 +165,8 @@ pub use server::{
 };
 #[cfg(unix)]
 pub use token::{load_or_create as load_or_create_token, token_path};
+#[cfg(unix)]
+pub use turn_changes::Gauge;
 #[cfg(unix)]
 pub use workspace::{
     describe as describe_workspace, ensure_workspace, list_dirs, make_dir, resolve_inside,

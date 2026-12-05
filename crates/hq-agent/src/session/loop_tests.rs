@@ -2737,6 +2737,55 @@ fn a_cut_tool_output_names_where_its_full_text_is() {
     assert!(full.contains("line 3000"));
 }
 
+/// A deferred tool with a usage note, for the `tool_search` result that now carries it.
+struct NotedTool;
+
+#[async_trait]
+impl crate::tools::AgentTool for NotedTool {
+    fn name(&self) -> &str {
+        "guarded_tool"
+    }
+    fn description(&self) -> &str {
+        "Do the guarded thing"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn behavioral_prompt(&self) -> Option<&str> {
+        Some("Always pass the dry-run flag first.")
+    }
+    async fn execute(&self, _id: &str, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        unreachable!("not called")
+    }
+}
+
+#[tokio::test]
+async fn loading_a_deferred_tool_hands_over_its_usage_note() {
+    let tools: Vec<Box<dyn crate::tools::AgentTool>> = vec![Box::new(NotedTool)];
+    let mut registry = crate::governance::ToolGuardian::with_default_mode(
+        vec![std::env::current_dir().unwrap()],
+        SecurityProfile::Guarded,
+    )
+    .build_registry(tools, crate::governance::LiveUserTurn::unattended());
+    registry.keep_eager_only(Vec::new());
+    assert!(
+        registry.behavioral_block(280).is_empty(),
+        "no note in the system message for a tool that is not loaded"
+    );
+    let agent = AgentSession::new(idle_provider(), registry, SessionConfig::default());
+
+    let result = agent
+        .handle_tool_search(&serde_json::json!({"query": "guarded"}))
+        .await
+        .unwrap();
+    let text: String = result.content.iter().map(|c| c.text.as_str()).collect();
+    assert!(text.contains("guarded_tool"), "{text}");
+    assert!(
+        text.contains("Always pass the dry-run flag first."),
+        "the note arrives with the tool: {text}"
+    );
+}
+
 #[tokio::test]
 async fn a_message_that_needs_a_deferred_tool_gets_one_line_naming_it() {
     let (mut agent, provider, db) = deferred_catalog_session(vec![
@@ -2918,4 +2967,196 @@ async fn the_deferred_tool_list_rides_in_the_note_when_the_system_message_must_s
             assert!(note.is_none(), "{note:?}");
         }
     }
+}
+
+/// What a turn sends, as a provider that caches at one breakpoint reads it: everything up to and
+/// including the message just before the turn note (the rule in `hq-llm`, `block_before_turn_context`).
+fn cached_part(messages: &[ChatMessage]) -> Vec<(MessageRole, String)> {
+    let note = messages
+        .iter()
+        .rposition(|m| {
+            m.role == MessageRole::User
+                && m.content
+                    .starts_with(crate::session::r#loop::TURN_CONTEXT_HEADER)
+        })
+        .expect("the turn has a note");
+    messages[..note]
+        .iter()
+        .map(|m| (m.role.clone(), m.content.clone()))
+        .collect()
+}
+
+fn said(role: MessageRole, text: &str) -> ChatMessage {
+    ChatMessage {
+        image_parts: Vec::new(),
+        role,
+        content: text.to_string(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        reasoning_content: None,
+    }
+}
+
+/// One whole turn of a chat that is rebuilt for every message, as the web and the relays do:
+/// the history, then the turn's own context, then the message. Returns what the model was sent.
+async fn one_web_turn(
+    history: Vec<ChatMessage>,
+    owner_message: &str,
+    lift_index: bool,
+) -> Vec<ChatMessage> {
+    one_web_turn_with(history, owner_message, lift_index, None).await
+}
+
+/// [`one_web_turn`] with a topic card, which takes the index's place in the note.
+async fn one_web_turn_with(
+    mut history: Vec<ChatMessage>,
+    owner_message: &str,
+    lift_index: bool,
+    card: Option<&str>,
+) -> Vec<ChatMessage> {
+    let provider = Arc::new(MockProvider::new(
+        vec![BufferedReply::Complete("ok".to_string())],
+        vec![],
+    ));
+    let mut agent = session(provider.clone(), vec![]);
+    agent.set_system_prompt("stable prompt".into());
+    // What run_native_hq does with the history it is given.
+    let mut context = "The owner's clock: Sat 15:00".to_string();
+    let index = if lift_index {
+        crate::fold::topic_index::take(&mut history)
+    } else {
+        None
+    };
+    if let Some(text) = card.map(str::to_string).or(index) {
+        context = format!("{context}\n{text}");
+    }
+    agent.set_turn_context(context);
+    for m in history {
+        agent.push_message(m);
+    }
+    agent.prompt(owner_message).await.unwrap();
+    provider.requests.lock().unwrap()[0].messages.clone()
+}
+
+/// The topic index in the end of history sits between the newest history message and the cache
+/// breakpoint, and the next turn puts the last exchange where it was. With the index in the turn
+/// note, what the provider caches is a prefix of the next request, as it is with Topics off.
+#[tokio::test]
+async fn the_topic_index_in_the_turn_note_leaves_the_cached_history_a_prefix_of_the_next_turn() {
+    let index = format!(
+        "{}\n- Website (#website): waiting on the quote\n- Fees (#fees)",
+        crate::fold::topic_index::HEADING
+    );
+    let first_history = vec![
+        said(MessageRole::User, "question one"),
+        said(MessageRole::Assistant, "answer one"),
+    ];
+    let next_history = |history: &[ChatMessage]| {
+        let mut h = history.to_vec();
+        h.push(said(MessageRole::User, "question two"));
+        h.push(said(MessageRole::Assistant, "answer two"));
+        h
+    };
+    let with_index = |history: &[ChatMessage]| {
+        let mut h = history.to_vec();
+        h.push(said(MessageRole::User, &index));
+        h
+    };
+
+    // Index lifted into the note: turn two's request starts with everything turn one cached.
+    let one = one_web_turn(with_index(&first_history), "question two", true).await;
+    let two = one_web_turn(
+        with_index(&next_history(&first_history)),
+        "question three",
+        true,
+    )
+    .await;
+    let cached = cached_part(&one);
+    assert!(
+        cached.iter().all(|(_, text)| !text.contains("(#website)")),
+        "the index is not in the cached part: {cached:?}"
+    );
+    let second: Vec<_> = cached_part(&two);
+    assert_eq!(
+        &second[..cached.len()],
+        &cached[..],
+        "{cached:?} {second:?}"
+    );
+    let note = one
+        .iter()
+        .rev()
+        .find(|m| {
+            m.content
+                .starts_with(crate::session::r#loop::TURN_CONTEXT_HEADER)
+        })
+        .unwrap();
+    assert!(
+        note.content
+            .contains("- Website (#website): waiting on the quote")
+    );
+
+    // The old layout, left at the end of history, is caught by the same check.
+    let one = one_web_turn(with_index(&first_history), "question two", false).await;
+    let two = one_web_turn(
+        with_index(&next_history(&first_history)),
+        "question three",
+        false,
+    )
+    .await;
+    let cached = cached_part(&one);
+    let second = cached_part(&two);
+    assert_ne!(
+        &second[..cached.len().min(second.len())],
+        &cached[..],
+        "an index before the breakpoint breaks the cached prefix"
+    );
+}
+
+/// A topic card changes from message to message, the index it replaces does not. Both sit in the
+/// note, so a card for the next message leaves the cached history a prefix of the next request,
+/// and no topic text is in the cached part.
+#[tokio::test]
+async fn a_changing_topic_card_in_the_turn_note_leaves_the_cached_history_a_prefix() {
+    let index = format!(
+        "{}\n- Website (#website)",
+        crate::fold::topic_index::HEADING
+    );
+    let first = vec![
+        said(MessageRole::User, "question one"),
+        said(MessageRole::Assistant, "answer one"),
+    ];
+    let with_index = |history: &[ChatMessage]| {
+        let mut h = history.to_vec();
+        h.push(said(MessageRole::User, &index));
+        h
+    };
+    let mut next = first.clone();
+    next.push(said(MessageRole::User, "question two"));
+    next.push(said(MessageRole::Assistant, "answer two"));
+    let card_one = format!(
+        "{}\nFocus: Website (#website)",
+        hq_db::topics::card::HEADING
+    );
+    let card_two = format!("{}\nFocus: Fees (#fees)", hq_db::topics::card::HEADING);
+    let one = one_web_turn_with(with_index(&first), "question two", true, Some(&card_one)).await;
+    let two = one_web_turn_with(with_index(&next), "question three", true, Some(&card_two)).await;
+    let cached = cached_part(&one);
+    assert!(
+        cached.iter().all(|(_, t)| !t.contains("#website")),
+        "no topic text in the cached part: {cached:?}"
+    );
+    assert_eq!(&cached_part(&two)[..cached.len()], &cached[..]);
+    let note = one
+        .iter()
+        .rev()
+        .find(|m| {
+            m.content
+                .starts_with(crate::session::r#loop::TURN_CONTEXT_HEADER)
+        })
+        .unwrap();
+    assert!(note.content.contains("Focus: Website (#website)"));
+    assert!(
+        !note.content.contains("- Website (#website)"),
+        "the card replaces the index"
+    );
 }

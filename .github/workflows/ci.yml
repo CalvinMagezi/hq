@@ -449,6 +449,8 @@ jobs:
         run: bash scripts/ci/changed-areas-test.sh
       - name: File size ratchet catches a 1,501 line file and leaves tests alone
         run: bash scripts/ci/file-size-test.sh
+      - name: Change-size report separates production code, tests and docs
+        run: bash scripts/ci/pr-size-test.sh
       - name: Changelog fragments are well formed, and the compile script works
         run: |
           bash scripts/changelog-compile.sh --check
@@ -563,6 +565,26 @@ jobs:
 
       - name: zizmor
         run: '"$RUNNER_TEMP/zizmor-venv/bin/zizmor" --offline --no-progress --config .github/zizmor.yml .github/workflows'
+
+  # A report, not a gate (it is not in ci-gate's needs): lines added against removed, so a change
+  # that grows the production code says so where the reviewer reads the run.
+  pr-size:
+    name: Change size
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Lines added and removed
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I scripts/ci/pr-size.py --base "$BASE" --head "$HEAD" >> "$GITHUB_STEP_SUMMARY"
 
   # The one check to require. It passes when every needed job passed or was skipped by the changes
   # job, and fails when any failed or was cancelled (a skipped job alone never fails it).

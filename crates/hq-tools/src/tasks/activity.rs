@@ -14,6 +14,7 @@ use hq_db::harness_sessions_registry::{self as sessions, HarnessSessionRow};
 use hq_db::provenance::{self, Provenance, ReviewState};
 use hq_db::tasks as t;
 use hq_vault::VaultClient;
+use hq_vault::rel_path::PRIVATE_FOLDERS;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,7 +34,6 @@ const SESSION_RUNNING: &str = "running";
 /// Note types that mark a note as a decision or a finding. Only a note that declares one of these
 /// counts; nothing is guessed from its text.
 const DECISION_TYPES: &[&str] = &["decision", "finding"];
-const PRIVATE_FOLDERS: &[&str] = &["_system", "_threads", "_data"];
 
 #[derive(Debug, Clone, Copy)]
 pub struct Options {

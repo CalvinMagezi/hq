@@ -1,0 +1,1 @@
+**The phone sends about 3.5 KB less with every message.** The task tools and `web_search` describe themselves in fewer words. Every parameter is still there and the instructions the model needs (the `Acceptance` section, claim-safe updates, paging) are kept; what went was repetition, since the schema already says what each field is.

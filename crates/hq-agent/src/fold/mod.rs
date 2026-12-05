@@ -15,8 +15,20 @@
 //!   and the thread keeps its raw tail. `history_restore` brings a block's messages back.
 //! - Turn-aligned. A fold ends on a reply and the tail starts on the owner's next message.
 
+pub mod history;
 pub mod open_matters;
 pub mod rules;
+pub mod topic_card;
+pub mod topic_classify;
+pub mod topic_index;
+pub mod topic_resume;
+pub mod topic_route;
+pub mod topic_summary;
+
+pub use history::{
+    ATTACHMENTS_CLOSE, ATTACHMENTS_OPEN, History, history_from, history_of, history_text,
+    mcp_caller, quote_prefix, unreadable_history, untrusted_question, view_messages,
+};
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};

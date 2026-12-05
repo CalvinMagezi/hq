@@ -54,6 +54,8 @@ data class NoteSheet(
     val review: String? = null,
     val why: String? = null,
     val tags: List<String> = emptyList(),
+    /** The topics the note is in (Vault V3), drawn as chips under its path; null while Topics is off, so no chip and no Add to a topic. */
+    val topics: List<example.hq.spike.data.TopicRef>? = null,
 )
 
 enum class ExportGroup(val label: String) { Document("Document"), Picture("Picture"), Tables("Tables in this note") }
@@ -93,4 +95,6 @@ data class Notice(
     val shelf: String? = null,
     /** For a note just saved from a message: the path the action word opens. */
     val openNote: String? = null,
+    /** For a topic change: the event the action word undoes. */
+    val undoTopic: Long? = null,
 )

@@ -15,9 +15,10 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// HQ's own directory under HOME, which no setting reveals.
-const HQ_HOME_DIR: &str = ".hq";
+pub(crate) const HQ_HOME_DIR: &str = ".hq";
 /// Directories under HOME that hold credentials and have no place in an agent.
-const SECRET_HOME_DIRS: &[&str] = &[".ssh", ".gnupg", ".aws", ".kube", ".docker", ".config/gh"];
+pub(crate) const SECRET_HOME_DIRS: &[&str] =
+    &[".ssh", ".gnupg", ".aws", ".kube", ".docker", ".config/gh"];
 /// What an agent may read under HOME. Everything else there is unreadable, so a
 /// token or note the operator keeps in some other directory cannot be read and
 /// sent to an allowed host. Tool installs, shell and git configuration, and the
@@ -63,7 +64,7 @@ const OUTER_READ_SHARED: &[&str] = &["/Users/Shared"];
 /// Other Claude profiles (`~/.claude-<name>`) hold their own logins.
 const OTHER_PROFILE_PREFIX: &str = ".claude-";
 /// Credential files directly under HOME.
-const SECRET_HOME_FILES: &[&str] = &[".netrc", ".npmrc", ".git-credentials"];
+pub(crate) const SECRET_HOME_FILES: &[&str] = &[".netrc", ".npmrc", ".git-credentials"];
 /// Files and directories the operator's own tools run code from later, outside
 /// the sandbox. Writable roots must not let an agent plant anything in them.
 /// Inside the Claude config directory (`~/.claude`, or the profile's `CLAUDE_CONFIG_DIR`).
@@ -110,7 +111,7 @@ const OPEN_READONLY_HOME_DIRS: &[&str] = &[
     "Library/LaunchAgents",
 ];
 /// Ways out of Seatbelt: starting an app outside it, or scheduling one.
-const DENIED_PROGRAMS: &[&str] = &[
+pub(crate) const DENIED_PROGRAMS: &[&str] = &[
     "/usr/bin/open",
     "/usr/bin/osascript",
     "/bin/launchctl",
@@ -118,7 +119,7 @@ const DENIED_PROGRAMS: &[&str] = &[
 ];
 /// The strict profile also denies DNS: names are resolved by its proxy, so a
 /// lookup from inside could only be a way to carry data out.
-const DENIED_SERVICES: &[&str] = &[
+pub(crate) const DENIED_SERVICES: &[&str] = &[
     "com.apple.coreservices.launchservicesd",
     "com.apple.dnssd.service",
 ];
@@ -187,7 +188,7 @@ const HOME_WRITABLE: &[&str] = &[".cache", "Library/Caches"];
 const TMP_ROOTS: &[&str] = &["/tmp", "/var/tmp", "/var/folders", "/dev"];
 /// What bubblewrap gives each agent a private empty copy of instead: the shared
 /// temporary directories, and /run, where the system's own sockets live.
-const PRIVATE_TMP_ROOTS: &[&str] = &["/tmp", "/var/tmp", "/run"];
+pub(crate) const PRIVATE_TMP_ROOTS: &[&str] = &["/tmp", "/var/tmp", "/run"];
 /// Sockets that hand out control of the machine outside every namespace: the
 /// container runtime and the user's systemd manager and session bus. The open
 /// profile shares `/run`, so each is masked (see `control_sockets`). Mirrors
@@ -1246,7 +1247,7 @@ fn make_missing(
 }
 
 #[cfg(target_os = "macos")]
-fn outer_restrictions(allow: &[PathBuf]) -> Vec<ReadRestriction> {
+pub(crate) fn outer_restrictions(allow: &[PathBuf]) -> Vec<ReadRestriction> {
     OUTER_READ_ROOTS
         .iter()
         .filter_map(|root| Path::new(root).canonicalize().ok())
@@ -1264,7 +1265,7 @@ fn outer_restrictions(allow: &[PathBuf]) -> Vec<ReadRestriction> {
 
 /// The bubblewrap backend cannot nest restrictions; it limits HOME only.
 #[cfg(not(target_os = "macos"))]
-fn outer_restrictions(_allow: &[PathBuf]) -> Vec<ReadRestriction> {
+pub(crate) fn outer_restrictions(_allow: &[PathBuf]) -> Vec<ReadRestriction> {
     Vec::new()
 }
 

@@ -189,7 +189,9 @@ class VoiceTurn(
         const val VOICE_CONTEXT = "<hq-context>The owner asked this by voice and reads the answer on a small sheet " +
             "over whatever they were doing. Answer in one to three short sentences of plain text: no markdown, lists, " +
             "tables or code. " +
-            "Use a tool only when the answer needs the owner's own data or an action. " +
+            "Use a tool only when the answer needs the owner's own data, the page named in an \"(on my screen: ...)\" line, or an action. " +
+            "If the owner asks what a video says or is about, load the skill video-transcript first. " +
+            "If the owner asks for something that needs real work (research, several steps, a long job), say in one sentence that you are on it and then do it: the answer will be in the chat. " +
             "If more detail would help, offer it in one sentence instead of giving it.</hq-context>\n\n"
         /** HQ saves the question and says so within milliseconds; this long with no word means it never arrived. */
         const val START_WAIT_MS = 20_000L

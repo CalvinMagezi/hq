@@ -223,8 +223,9 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     let gate_config = plan_gate()?;
     let mut server = Server::bind(&dir, host.clone())
         .with_context(|| format!("starting the host in {}", dir.display()))?;
-    if let Some((support, probation)) = updates {
-        server = server.with_updates(support, probation);
+    match updates {
+        UpdateSetup::On(support, probation) => server = server.with_updates(support, probation),
+        UpdateSetup::Off(off) => server = server.with_updates_off(off),
     }
     let gate = start_gate(gate_config, &dir)?;
     match hq_host::ensure_workspace() {
@@ -266,17 +267,41 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     Ok(())
 }
 
+/// Whether this host can update itself when HQ asks, and if not, why (HQ is told, not only stderr).
+enum UpdateSetup {
+    On(hq_host::update::Support, bool),
+    Off(hq_host::update::Off),
+}
+
 /// What lets this host update itself when HQ asks, and what an update already swapped in has to
-/// do first. `Ok(None)` when it is off, or this build or machine cannot do it (said on stderr).
-/// Exits at once when a new build has been unconfirmed through too many starts: the old build is
-/// put back and the service manager starts it, before anything else of this host runs.
-fn update_support(dir: &std::path::Path) -> Result<Option<(hq_host::update::Support, bool)>> {
+/// do first. When it is off, or this build or machine cannot do it, says why (on stderr and to
+/// HQ through the host). Exits at once when a new build has been unconfirmed through too many
+/// starts: the old build is put back and the service manager starts it, before anything else of
+/// this host runs.
+fn update_support(dir: &std::path::Path) -> Result<UpdateSetup> {
     use hq_host::update::{self, Boot};
+    let managed = update::service_managed(
+        &|k| std::env::var(k).ok(),
+        super::host_install::LAUNCHD_LABEL,
+    );
+    let off = |why: String| {
+        eprintln!("hq host: not able to update itself when asked: {why}");
+        let exe = super::host_update::host_exe()
+            .or_else(|_| std::env::current_exe().map_err(anyhow::Error::from))
+            .unwrap_or_default();
+        UpdateSetup::Off(update::Off {
+            why,
+            exe,
+            service_managed: managed,
+        })
+    };
     let cfg = hq_core::config::HqConfig::load()
         .map(|c| c.agent_host.update)
         .unwrap_or_default();
     if !cfg.enabled {
-        return Ok(None);
+        return Ok(off(
+            "updates are turned off in this host's config (agent_host.update.enabled)".into(),
+        ));
     }
     let running = hq_host::running_build();
     let probation = match update::on_boot(dir, &running, update::MAX_UNCONFIRMED_BOOTS) {
@@ -296,15 +321,8 @@ fn update_support(dir: &std::path::Path) -> Result<Option<(hq_host::update::Supp
     let updater =
         match super::host_update::updater(dir, &exe, &cfg, tokio::runtime::Handle::current()) {
             Ok(u) => u,
-            Err(why) => {
-                eprintln!("hq host: not able to update itself when asked: {why}");
-                return Ok(None);
-            }
+            Err(why) => return Ok(off(why)),
         };
-    let managed = update::service_managed(
-        &|k| std::env::var(k).ok(),
-        super::host_install::LAUNCHD_LABEL,
-    );
     let support = update::Support {
         updater: std::sync::Arc::new(updater),
         dir: dir.to_path_buf(),
@@ -313,7 +331,7 @@ fn update_support(dir: &std::path::Path) -> Result<Option<(hq_host::update::Supp
         service_managed: managed,
         confirm_window: Duration::from_secs(cfg.confirm_window_secs()),
     };
-    Ok(Some((support, probation)))
+    Ok(UpdateSetup::On(support, probation))
 }
 
 /// How often the host checks whether any agent is still running, for `keep_awake`.

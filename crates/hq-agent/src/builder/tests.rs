@@ -201,7 +201,7 @@ async fn build_measurement_session(profile: SessionProfile) -> AgentSession {
 }
 
 /// The same session, with the config adjusted first (an edition, a feature switched on).
-async fn build_measurement_session_with(
+pub(super) async fn build_measurement_session_with(
     profile: SessionProfile,
     adjust: impl FnOnce(&mut HqConfig),
 ) -> AgentSession {
@@ -538,6 +538,32 @@ async fn standard_profile_registers_history_tools() {
     let names = standard.tool_names().await;
     for required in ["session_search", "history_restore", "tool_output_read"] {
         assert!(names.iter().any(|n| n == required), "missing {required}");
+    }
+}
+
+/// `topic_read` exists only while Topics is on, so a phone that never turned it on pays nothing for
+/// it, and on a phone it is deferred (named in the catalogue, loaded on demand).
+#[tokio::test]
+async fn topic_read_is_registered_only_when_topics_are_on_and_is_deferred_on_a_phone() {
+    let off = build_measurement_session(SessionProfile::Standard).await;
+    assert!(!off.tool_names().await.iter().any(|n| n == "topic_read"));
+    let on = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.topics.enabled = true;
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
+    let names = on.tool_names().await;
+    assert!(names.iter().any(|n| n == "topic_read"));
+    assert!(names.iter().any(|n| n == "topic_manage"));
+    assert!(!off.tool_names().await.iter().any(|n| n == "topic_manage"));
+    let deferred: Vec<String> = on
+        .deferred_tool_catalog()
+        .await
+        .into_iter()
+        .map(|(n, _)| n)
+        .collect();
+    for tool in ["topic_read", "topic_manage"] {
+        assert!(deferred.contains(&tool.to_string()), "{tool}: {deferred:?}");
     }
 }
 
@@ -981,13 +1007,36 @@ async fn prompt_breakdown() {
     }
 }
 
+/// What a phone request may weigh, in bytes, as the tool schemas and the system text it carries.
+///
+/// Measured 2026-12-05 on the standard phone profile at 23,994 + 17,720 = 41,714 (weak: 4,926 +
+/// 5,234). Each limit is that plus a margin: 4 KB in all for the standard profile (2 KB per half)
+/// and 1.5 KB per half for the weak one. CI runs about 130 bytes above a laptop.
+///
+/// The margin is the mechanism. A tool that sits in the deferred catalogue costs about 90 bytes
+/// (its name and the first sentence of its description), so a pull request that adds one or two
+/// needs no edit here, and two pull requests adding different tools no longer collide on one
+/// number. Only a change that spends the margin edits this block, and then it says why in its own
+/// description: a schema that rides every turn (an eager tool) or a new section of the system
+/// text is a real cost to every phone message and should be paid for by a cut elsewhere.
+/// The history of earlier bumps is in git; do not append it here.
+mod phone_budget {
+    /// Schemas plus system text, the standard profile.
+    pub const STANDARD_TOTAL: usize = 45_800;
+    /// The standard profile's halves, so a schema cannot be paid for by trimming the prompt.
+    pub const STANDARD_SCHEMAS: usize = 26_000;
+    pub const STANDARD_SYSTEM: usize = 19_800;
+    /// The weak profile's halves.
+    pub const WEAK_SCHEMAS: usize = 6_450;
+    pub const WEAK_SYSTEM: usize = 6_750;
+}
+
 /// Every tool schema rides in every request, so the fixed prompt is mostly tools. On a phone
 /// only the daily tools send schemas; this keeps that set (and the catalog that names the rest)
-/// from growing back unnoticed. Measured at 41.6 KB (25.3 KB schemas) against 121.6 KB for the
-/// full catalog, on 2026-11-02. The budget was raised from 45 KB to 46.5 KB on 2026-11-16 after main reached 45.1 KB through the deferred-tool catalog and prompt notes, with the schemas unchanged at 27 KB. Raised to 47 KB on 2026-11-20 for the three office tools, which a phone lists by name in the deferred catalog (46.54 KB) and loads with `tool_search`. Raised to 47.5 KB on 2026-11-30 for the planning block (about 260 bytes), which reached 47.2 KB in CI. Raised to 47.6 KB on 2026-12-04 for the two finished-helper tools (`harness_session_keep`, `report_done`), which sit in the deferred catalog by name and first sentence (47.55 KB). Raised to 47.8 KB on 2026-12-04 for the three settings tools (`config_edit`, `remote_mcp_add`, `remote_mcp_remove`), which a phone lists the same way (47.78 KB). Raised to 47.95 KB on 2026-12-04 for `harness_session_pr_checks`, listed the same way (47.90 KB). Raised to 48.05 KB on 2026-12-04 for `host_run`, listed the same way by name and an 80-character first sentence (about 70 bytes, 48.02 KB in CI). Raised to 48.1 KB on 2026-12-04 for `report_review`, listed the same way, on top of the work-stamp notes from main (48.02 KB). Set to 48.2 KB the same day when `host_run` and `report_review` landed together.
+/// from growing back unnoticed. The limit is `phone_budget::STANDARD_TOTAL`.
 #[tokio::test]
 async fn a_mobile_turn_sends_a_small_fixed_prompt() {
-    const MOBILE_REQUEST_BUDGET_BYTES: usize = 48_200;
+    const MOBILE_REQUEST_BUDGET_BYTES: usize = phone_budget::STANDARD_TOTAL;
     let session = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.profile = hq_core::config::Profile::Mobile;
     })
@@ -995,7 +1044,10 @@ async fn a_mobile_turn_sends_a_small_fixed_prompt() {
     let (tools, system) = session.first_request_bytes().await;
     assert!(
         tools + system <= MOBILE_REQUEST_BUDGET_BYTES,
-        "mobile request is {tools} schema + {system} system bytes"
+        "mobile request is {tools} schema + {system} system bytes, {} over the {MOBILE_REQUEST_BUDGET_BYTES} \
+         budget in `phone_budget`. Cut something that rides every turn before raising it; a tool in \
+         the deferred catalogue costs about 90 bytes and fits in the margin",
+        tools + system - MOBILE_REQUEST_BUDGET_BYTES
     );
     let deferred: Vec<String> = session
         .deferred_tool_catalog()
@@ -1011,10 +1063,124 @@ async fn a_mobile_turn_sends_a_small_fixed_prompt() {
     assert!(!deferred.contains(&"vault_search".to_string()));
 }
 
+/// The same request, held to a budget for each of its two halves, so a new tool schema cannot be
+/// paid for by trimming the prompt (or the reverse) and slip under the total above. The limits
+/// are in `phone_budget`.
+#[tokio::test]
+async fn each_half_of_a_phone_request_stays_inside_its_own_budget() {
+    // (profile, schema budget, system budget)
+    let budgets = [
+        (
+            SessionProfile::Standard,
+            phone_budget::STANDARD_SCHEMAS,
+            phone_budget::STANDARD_SYSTEM,
+        ),
+        (
+            SessionProfile::Weak,
+            phone_budget::WEAK_SCHEMAS,
+            phone_budget::WEAK_SYSTEM,
+        ),
+    ];
+    for (profile, schema_budget, system_budget) in budgets {
+        let session = build_measurement_session_with(profile, |c| {
+            c.profile = hq_core::config::Profile::Mobile;
+        })
+        .await;
+        let (schemas, system) = session.first_request_bytes().await;
+        assert!(
+            schemas <= schema_budget,
+            "{profile:?} on a phone sends {schemas} schema bytes, over {schema_budget}"
+        );
+        assert!(
+            system <= system_budget,
+            "{profile:?} on a phone sends {system} system bytes, over {system_budget}"
+        );
+    }
+}
+
+/// Capabilities whose own example sentence does not make the hint name their tool, with why. The
+/// list only shrinks: an entry that now passes fails the test, so the change that fixes it deletes
+/// its line. A new capability that fails is not added here without a reason a reviewer accepts;
+/// fix its tool's `search_hint` instead (see `office_create`).
+#[cfg(feature = "suite")]
+const EXAMPLE_NOT_HINTED: &[(&str, &str)] = &[(
+    "tasks-from-list",
+    "the hint ranker drops \"make\", \"list\" and \"from\", which leaves the one word \"tasks\", and \
+     every task tool ties on it; alphabetical order then names `task_activity` and its neighbours. \
+     `task_create` is eager and `tool_search` still loads `task_create_many`, so a list becomes \
+     tasks one at a time at worst. Fix in the ranker (a phrase or tie-break rule), not by a hint",
+)];
+
+/// The usage notes sit in the cached system message, so a note for a tool whose schema a phone
+/// does not send (the shell, the file tools) was bytes on every request for nothing. A note is
+/// there only for a tool the model can call; a loaded one brings its note in the `tool_search`
+/// result instead.
+#[tokio::test]
+async fn a_phone_gets_usage_notes_only_for_the_tools_it_can_call() {
+    let session = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
+    let sent: Vec<String> = session
+        .active_tool_definitions()
+        .await
+        .into_iter()
+        .map(|d| d.name)
+        .collect();
+    let prompt = session.system_prompt().unwrap_or_default();
+    let notes = prompt
+        .split("## Tool Usage Notes")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .unwrap_or_default();
+    let mut named = 0;
+    for line in notes.lines().filter(|l| l.starts_with("- **")) {
+        let name = line[4..].split("**").next().unwrap_or_default();
+        named += 1;
+        assert!(
+            sent.iter().any(|t| t == name),
+            "a usage note for {name}, whose schema is not sent on a phone"
+        );
+    }
+    assert!(named > 0, "the tools that are sent keep their notes");
+}
+
+/// The `hq` alias forwards a fuzzy name to `vault_find`, `vault_note` and `vault_log`. A standard
+/// session calls those by name, so it only paid for the alias in every request; a weak one keeps it.
+#[tokio::test]
+async fn the_hq_alias_tool_is_for_weak_sessions_only() {
+    for (profile, mobile, wants_alias) in [
+        (SessionProfile::Standard, true, false),
+        (SessionProfile::Standard, false, false),
+        (SessionProfile::Weak, true, true),
+    ] {
+        let session = build_measurement_session_with(profile, |c| {
+            if mobile {
+                c.profile = hq_core::config::Profile::Mobile;
+            }
+        })
+        .await;
+        let names = session.tool_names().await;
+        assert_eq!(
+            names.iter().any(|n| n == "hq"),
+            wants_alias,
+            "the alias in a {profile:?} session (mobile: {mobile}): {names:?}"
+        );
+        if !wants_alias {
+            for t in ["vault_find", "vault_note", "vault_log"] {
+                assert!(
+                    names.iter().any(|n| n == t),
+                    "{t} is what the alias reached"
+                );
+            }
+        }
+    }
+}
+
 /// Everything HQ promises the owner it can do (`assets/capabilities.yaml`, which feeds the chips
 /// and the "Things you can offer" block) has to be reachable from a phone chat, where most tools
 /// are deferred. Reachable means one of the capability's tools is eager, or the per-turn hint
-/// names one of them for the capability's own example sentence and for the ways people really ask.
+/// names one of them for the capability's own example sentence (every group, not only documents).
 /// The office tools were once absent from both, so a phone said "I can't make files".
 #[cfg(feature = "suite")]
 #[tokio::test]
@@ -1039,24 +1205,37 @@ async fn every_capability_the_guidance_promises_is_reachable_on_a_phone() {
         if cap.tools.iter().all(|t| !is_deferred(t)) {
             continue;
         }
-        // Deferred is fine only when `tool_search` can load it, which means it is in the catalog.
-        // The pointer on top of that is held to the documents group for now.
-        if cap.group != "documents" {
-            continue;
-        }
+        // Deferred is fine only when the hint points at it, which needs it in the catalog.
         let named = crate::tool_hint::likely_tools(&cap.example, &deferred);
         if !cap.tools.iter().any(|t| named.contains(t)) {
-            unreachable.push(format!(
-                "{}: \"{}\" names {named:?}, wanted one of {:?}",
-                cap.id, cap.example, cap.tools
+            unreachable.push((
+                cap.id.to_string(),
+                format!(
+                    "{}: \"{}\" names {named:?}, wanted one of {:?}",
+                    cap.id, cap.example, cap.tools
+                ),
             ));
         }
     }
     assert!(checked >= 15, "only {checked} capabilities were checked");
+    let new: Vec<&str> = unreachable
+        .iter()
+        .filter(|(id, _)| !EXAMPLE_NOT_HINTED.iter().any(|(k, _)| k == id))
+        .map(|(_, line)| line.as_str())
+        .collect();
     assert!(
-        unreachable.is_empty(),
+        new.is_empty(),
         "a phone's hint would not point at the tool for:\n{}",
-        unreachable.join("\n")
+        new.join("\n")
+    );
+    let fixed: Vec<&str> = EXAMPLE_NOT_HINTED
+        .iter()
+        .map(|(id, _)| *id)
+        .filter(|id| !unreachable.iter().any(|(k, _)| k == id))
+        .collect();
+    assert!(
+        fixed.is_empty(),
+        "these now pass: delete them from EXAMPLE_NOT_HINTED: {fixed:?}"
     );
 
     // The office group by name: if a build drops these tools the loop above skips the capability
@@ -1074,11 +1253,43 @@ async fn every_capability_the_guidance_promises_is_reachable_on_a_phone() {
     }
 }
 
-/// The ways a person actually asks for a file, not the catalog's own sentences. Each has to make
-/// the hint name the tool that does it, or the model answers in text and says it cannot.
+/// The one new capability a measurement build cannot register (it needs the database), so the
+/// loop above skips it: its example sentence has to make the hint name the tool, next to what a
+/// phone really defers.
 #[cfg(feature = "suite")]
 #[tokio::test]
-async fn a_phone_asking_for_a_file_is_pointed_at_the_tool_that_makes_it() {
+async fn the_clear_needs_you_sentence_points_a_phone_at_its_tool() {
+    let session = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
+    let mut deferred = session.deferred_tool_catalog().await;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    for tool in hq_tools::inbox_clear::create_inbox_clear_tools(db, None) {
+        deferred.push((
+            tool.name().to_string(),
+            hq_tool_api::registry::derive_search_hint(
+                tool.search_hint().unwrap_or_else(|| tool.description()),
+            ),
+        ));
+    }
+    let cap = hq_tools::capabilities::catalog()
+        .iter()
+        .find(|c| c.id == "clear-needs-you")
+        .unwrap();
+    let named = crate::tool_hint::likely_tools(&cap.example, &deferred);
+    assert!(
+        named.contains(&"inbox_clear".to_string()),
+        "\"{}\" names {named:?}",
+        cap.example
+    );
+}
+
+/// The ways a person actually asks (for a file, a person remembered, a project, a helper), not the catalog's own sentences. Each has to make the hint name the tool that does it,
+/// or the model answers in text and says it cannot.
+#[cfg(feature = "suite")]
+#[tokio::test]
+async fn a_phone_asking_in_plain_words_is_pointed_at_the_tool_that_does_it() {
     let session = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.profile = hq_core::config::Profile::Mobile;
     })
@@ -1105,6 +1316,19 @@ async fn a_phone_asking_for_a_file_is_pointed_at_the_tool_that_makes_it() {
         ),
         ("add June's sales to my stock sheet", &["office_edit"]),
         ("this pdf is too big, make it smaller", &["office_file"]),
+        // The other groups: how people ask, not the catalog's own sentences.
+        (
+            "remember that my supplier prefers Mondays",
+            &["vault_person_record_fact"],
+        ),
+        (
+            "start a project for my new shop",
+            &["space_create", "initiative_create"],
+        ),
+        (
+            "send a helper to fix the failing test",
+            &["harness_session_spawn"],
+        ),
     ];
     let missed: Vec<String> = asks
         .iter()

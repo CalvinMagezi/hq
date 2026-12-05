@@ -168,8 +168,10 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
     val isReply = message.speaker == Speaker.Reply
     val time = ChatTime.clock(message.createdAt)
     val header = stringResource(R.string.chat_msg_sheet_title) + if (time.isNotEmpty()) " · $time" else ""
-    val canRegenerate = isReply && !state.running && state.messages.lastOrNull()?.id == message.id
-    val canEdit = !isReply && !message.sending && !state.running
+    // Inside a topic page edit and regenerate are off: the server refuses them for a message that belongs to a topic.
+    val inTopic = state.topics.page != null
+    val canRegenerate = isReply && !state.running && !inTopic && state.messages.lastOrNull()?.id == message.id
+    val canEdit = !isReply && !message.sending && !state.running && !inTopic
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = !message.id.startsWith("local-") && !message.sending && !message.queued
     Box(Modifier.fillMaxSize()) {
@@ -188,6 +190,8 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
                 ActionRow(HqIcons.Copy, "Copy text", null, { copy(message.text); actions.onCloseSheet(); actions.onNotice("Copied") })
                 if (saved) ActionRow(HqIcons.Notes, stringResource(R.string.chat_save_vault), null, { actions.onSaveToVault(message.id) })
                 if (saved) ActionRow(HqIcons.Tasks, stringResource(R.string.chat_make_task), null, { actions.onMakeTask(message.id) })
+                // Fold by hand: only from the main chat, and never a message off the record (the server never groups those).
+                if (saved && state.topics.on && !inTopic && !message.offRecord) ActionRow(HqIcons.Topic, stringResource(R.string.topic_fold_action), null, { actions.topicEdits.onStartFold(message.id) })
                 if (saved && isReply) ActionRow(HqIcons.Spark, stringResource(R.string.chat_what_used), null, { actions.onUsed(message.id) })
                 ActionRow(HqIcons.TextCursor, "Select text", null, { actions.onSelectText(message.text) })
                 if (canRegenerate) ActionRow(HqIcons.RotateCw, "Regenerate reply", "Runs the last question again. This reply is replaced.", { actions.onRegenerate(message.id) })

@@ -1,5 +1,14 @@
 use super::*;
 use axum::http::StatusCode;
+use hq_db::note_index::meta::preview_text;
+
+/// The list `GET /api/pinned` carries.
+fn pinned_notes(vault: &Path, lite: bool, db: &hq_db::Database) -> Vec<Value> {
+    pinned_response(vault, lite, db)["notes"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
 
 fn vault() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
@@ -462,17 +471,25 @@ fn preview_drops_headings_code_and_wikilinks() {
 }
 
 #[test]
-fn signals_classify_work_review_and_done() {
+fn signals_classify_work_review_and_done_from_the_walk_and_from_the_index() {
     let v = vault();
     let nb = v.path().join("Notebooks");
     std::fs::write(nb.join("task.md"), "---\ntype: task\nstatus: open\n---\nx").unwrap();
     std::fs::write(nb.join("done.md"), "---\ntype: task\nstatus: Done\n---\nx").unwrap();
     std::fs::write(nb.join("rev.md"), "---\ntype: task\nstatus: review\n---\nx").unwrap();
     std::fs::write(nb.join("dec.md"), "---\ndecision_needed: true\n---\nx").unwrap();
+    std::fs::write(
+        nb.join("act.md"),
+        "---\ntype: task\nstatus: review\nvisibility: activity\n---\nx",
+    )
+    .unwrap();
+    std::fs::create_dir_all(nb.join("_archive")).unwrap();
+    std::fs::write(nb.join("_archive/old.md"), "old").unwrap();
     std::fs::create_dir_all(v.path().join("_logs")).unwrap();
     std::fs::write(v.path().join("_logs/log.md"), "entry").unwrap();
-    let s = vault_signals(v.path(), false);
-    let paths = |k: &str| -> Vec<String> {
+    let state = WsState::new(v.path().to_path_buf(), None);
+
+    let paths = |s: &Value, k: &str| -> Vec<String> {
         let mut p: Vec<String> = s[k]
             .as_array()
             .unwrap()
@@ -482,13 +499,35 @@ fn signals_classify_work_review_and_done() {
         p.sort();
         p
     };
-    assert_eq!(paths("work"), vec!["Notebooks/task.md"]);
+    // Before the index has had a full pass, the lists come from the walk.
+    let walked = vault_signals(v.path(), false, &state.db);
+    assert_eq!(paths(&walked, "work"), vec!["Notebooks/task.md"]);
     assert_eq!(
-        paths("review"),
-        vec!["Notebooks/dec.md", "Notebooks/rev.md"]
+        paths(&walked, "review"),
+        vec!["Notebooks/dec.md", "Notebooks/rev.md"],
+        "an activity note never asks for review"
     );
-    assert_eq!(paths("recent").len(), 4);
-    assert_eq!(paths("activity"), vec!["_logs/log.md"]);
+    assert_eq!(paths(&walked, "recent").len(), 5);
+    assert_eq!(paths(&walked, "activity"), vec!["_logs/log.md"]);
+
+    // After it, the same lists come from the index.
+    state
+        .db
+        .with_conn(|c| hq_db::search::sync_index(c, &nb))
+        .unwrap();
+    let indexed = vault_signals(v.path(), false, &state.db);
+    for bucket in ["work", "review", "recent", "activity"] {
+        assert_eq!(
+            paths(&indexed, bucket),
+            paths(&walked, bucket),
+            "{bucket} differs between the index and the walk"
+        );
+    }
+    assert_eq!(
+        indexed["total"], 5,
+        "HQ's own _archive folder is not counted"
+    );
+    assert_eq!(walked["total"], 5);
 }
 
 #[test]
@@ -556,4 +595,284 @@ fn tree_nests_dirs_first_and_skips_dotfiles() {
     assert_eq!(kids[0]["name"], "Inbox");
     assert_eq!(kids[0]["children"][0]["path"], "Notebooks/Inbox/b.md");
     assert_eq!(kids[1]["type"], "file");
+    // A note says when it changed, so the phone can sort a folder newest first.
+    assert!(kids[1]["mtime"].as_str().is_some_and(|t| t.contains('T')));
+}
+
+#[test]
+fn hqs_own_readable_notes_are_pinned_on_the_full_profile_only() {
+    let v = tempfile::tempdir().unwrap();
+    let db = hq_db::Database::open_memory().unwrap();
+    let system = v.path().join("_system");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::write(
+        system.join("SOUL.md"),
+        "---\ntitle: Soul\npinned: true\n---\nvalues",
+    )
+    .unwrap();
+    std::fs::write(
+        system.join("IDENTITY.md"),
+        "---\ntitle: Who HQ is\npinned: true\n---\nwho",
+    )
+    .unwrap();
+    // Unpinned (the pin removed in the app): not listed.
+    std::fs::write(system.join("MEMORY.md"), "---\ntitle: Memory\n---\nx").unwrap();
+
+    let mut full: Vec<String> = pinned_notes(v.path(), false, &db)
+        .iter()
+        .map(|n| n["path"].as_str().unwrap().to_string())
+        .collect();
+    full.sort();
+    assert_eq!(full, vec!["_system/IDENTITY.md", "_system/SOUL.md"]);
+    // HQ Lite never lists anything from `_system`.
+    assert!(pinned_notes(v.path(), true, &db).is_empty());
+}
+
+fn write_pin(root: &Path, rel: &str, title: &str) {
+    let path = root.join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(
+        path,
+        format!("---\ntitle: {title}\npinned: true\n---\nbody"),
+    )
+    .unwrap();
+}
+
+/// What the context builder loads, run the way `builder/prompt.rs` runs it.
+fn prompt_pins(v: &Path, db: &hq_db::Database) -> Vec<String> {
+    let owner_pin = |p: &str, raw: &str| hq_db::provenance::pin_is_trusted(Some(db), p, raw);
+    hq_vault::system::get_system_context_keeping(v, &owner_pin)
+        .unwrap()
+        .pinned_notes
+        .into_iter()
+        .map(|n| n.path)
+        .collect()
+}
+
+#[test]
+fn hq_reads_marks_match_the_prompts_pinned_notes() {
+    let v = vault();
+    let db = hq_db::Database::open_memory().unwrap();
+    // More pins than the prompt's cap, spread over folders, plus pins HQ reads from outside
+    // Notebooks: which ones make the cut depends on the walk, so only the shared walk can say.
+    for i in 0..7 {
+        write_pin(
+            v.path(),
+            &format!("Notebooks/Projects/a/p{i}.md"),
+            "In project",
+        );
+    }
+    for i in 0..7 {
+        write_pin(v.path(), &format!("Notebooks/Inbox/i{i}.md"), "In inbox");
+    }
+    write_pin(v.path(), "_plans/plan.md", "A plan");
+    write_pin(v.path(), "_moc/map.md", "A map");
+    // An agent's pin is only a suggestion: listed, never read.
+    write_pin(v.path(), "Notebooks/Inbox/agent.md", "Agent pin");
+    let raw = std::fs::read_to_string(v.path().join("Notebooks/Inbox/agent.md")).unwrap();
+    db.with_conn(|c| {
+        hq_db::provenance::record(
+            c,
+            "Notebooks/Inbox/agent.md",
+            &hq_db::search::content_hash(&raw),
+            &hq_db::provenance::Attribution {
+                actor_id: Some("hs-claude-1"),
+                source_kind: Some(hq_db::provenance::SourceKind::Agent),
+                ..Default::default()
+            },
+        )
+    })
+    .unwrap();
+
+    let expected = prompt_pins(v.path(), &db);
+    assert_eq!(expected.len(), hq_vault::system::PINNED_CAP);
+    assert!(!expected.contains(&"Notebooks/Inbox/agent.md".to_string()));
+    let reads: Vec<String> = hq_reads(v.path(), false, &db)
+        .into_iter()
+        .map(|(p, _)| p)
+        .collect();
+    assert_eq!(reads, expected, "same set, same order as the prompt");
+
+    let body = pinned_response(v.path(), false, &db);
+    assert_eq!(body["hqReadsCap"], 10);
+    let flagged: HashSet<String> = body["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["hqReads"] == true)
+        .map(|n| n["path"].as_str().unwrap().to_string())
+        .collect();
+    let listed_reads: HashSet<String> = expected
+        .iter()
+        .filter(|p| p.starts_with("Notebooks/"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        flagged, listed_reads,
+        "marks on listed pins are the prompt's"
+    );
+    let agent = body["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["path"] == "Notebooks/Inbox/agent.md")
+        .unwrap();
+    assert_eq!(agent["hqReads"], false);
+    assert_eq!(agent["suggestedBy"], "hs-claude-1");
+    let out: Vec<&str> = body["hqReads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(out, expected.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
+#[test]
+fn hq_reads_includes_pins_outside_notebooks_that_the_list_lacks() {
+    let v = vault();
+    let db = hq_db::Database::open_memory().unwrap();
+    write_pin(v.path(), "Notebooks/Inbox/a.md", "In notebooks");
+    write_pin(v.path(), "_plans/plan.md", "A plan");
+    write_pin(v.path(), "_system/SOUL.md", "Soul");
+
+    let body = pinned_response(v.path(), false, &db);
+    let reads = body["hqReads"].as_array().unwrap();
+    let find = |p: &str| {
+        reads
+            .iter()
+            .find(|r| r["path"] == p)
+            .unwrap_or_else(|| panic!("{p} missing"))
+    };
+    assert_eq!(find("Notebooks/Inbox/a.md")["listed"], true);
+    assert_eq!(find("_system/SOUL.md")["listed"], true);
+    let plan = find("_plans/plan.md");
+    assert_eq!(
+        plan["listed"], false,
+        "HQ reads it, the list does not carry it"
+    );
+    assert_eq!(plan["title"], "A plan");
+    assert_eq!(body["notes"].as_array().unwrap().len(), 2);
+
+    // Lite never shows anything outside Notebooks, so it never reports it either.
+    let lite = pinned_response(v.path(), true, &db);
+    let lite_reads: Vec<&str> = lite["hqReads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(lite_reads, vec!["Notebooks/Inbox/a.md"]);
+}
+
+#[test]
+fn recent_notes_come_from_the_whole_vault_not_the_first_files_walked() {
+    let v = vault();
+    let nb = v.path().join("Notebooks");
+    // Alphabetically last, so a walk that stops at the cap never reaches them.
+    for (name, age_secs) in [("a.md", 400), ("b.md", 300), ("y.md", 10), ("z.md", 5)] {
+        let path = nb.join(name);
+        std::fs::write(&path, "x").unwrap();
+        let t = SystemTime::now() - Duration::from_secs(age_secs);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+    let got: Vec<String> = collect_notes(v.path(), PROJECT_ROOTS, 2, false)
+        .iter()
+        .map(|n| n.value["path"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(got, vec!["Notebooks/z.md", "Notebooks/y.md"]);
+}
+
+#[test]
+fn pins_read_from_the_index_match_the_walk_and_follow_an_unpin() {
+    let v = vault();
+    let nb = v.path().join("Notebooks");
+    std::fs::write(nb.join("a.md"), "---\npinned: true\n---\n# A").unwrap();
+    std::fs::write(nb.join("b.md"), "---\npinned: true\ntitle: Bee\n---\n# B").unwrap();
+    std::fs::write(nb.join("c.md"), "# C").unwrap();
+    let state = WsState::new(v.path().to_path_buf(), None);
+    let titles = |notes: &[Value]| -> Vec<String> {
+        let mut t: Vec<String> = notes
+            .iter()
+            .map(|n| n["title"].as_str().unwrap().to_string())
+            .collect();
+        t.sort();
+        t
+    };
+    let walked = pinned_notes(v.path(), false, &state.db);
+    assert_eq!(titles(&walked), ["Bee", "a"]);
+
+    state
+        .db
+        .with_conn(|c| hq_db::search::sync_index(c, &nb))
+        .unwrap();
+    let indexed = pinned_notes(v.path(), false, &state.db);
+    assert_eq!(titles(&indexed), titles(&walked));
+    assert!(
+        indexed.iter().all(|n| n["written_by"] == "you"),
+        "marks are still added"
+    );
+
+    std::fs::write(nb.join("a.md"), "---\npinned: false\n---\n# A").unwrap();
+    state
+        .db
+        .with_conn(|c| hq_db::search::reconcile_path(c, v.path(), "Notebooks/a.md"))
+        .unwrap();
+    assert_eq!(titles(&pinned_notes(v.path(), false, &state.db)), ["Bee"]);
+}
+
+#[tokio::test]
+async fn moving_a_note_or_a_folder_keeps_its_place_in_a_topic() {
+    use hq_db::topics::{actions::Ctx, note_actions, notes};
+    let v = vault();
+    let state = Arc::new(WsState::new(v.path().to_path_buf(), None));
+    let nb = v.path().join("Notebooks");
+    std::fs::create_dir_all(nb.join("Inbox/Old")).unwrap();
+    std::fs::write(nb.join("Inbox/Old/A.md"), "# A\n").unwrap();
+    std::fs::write(nb.join("Inbox/Idea.md"), "# Idea\n").unwrap();
+    let topic = state
+        .db
+        .with_conn(|c| {
+            let t = note_actions::create_topic(c, "Site", Ctx::owner(None))
+                .unwrap()
+                .topics[0]
+                .id
+                .clone();
+            note_actions::bind_folder(c, &t, "Notebooks/Inbox/Old", Ctx::owner(None)).unwrap();
+            note_actions::add_note(c, &t, "Notebooks/Inbox/Idea.md", Ctx::owner(None)).unwrap();
+            Ok(t)
+        })
+        .unwrap();
+    let ask = |from: &str, to: &str| json!({ "from": from, "to": to });
+    let moved_folder = folder_move_handler(
+        State(state.clone()),
+        Json(ask("Notebooks/Inbox/Old", "Notebooks/Projects/Old")),
+    )
+    .await;
+    assert_eq!(moved_folder.status(), StatusCode::OK);
+    let moved_note = note_move_handler(
+        State(state.clone()),
+        Json(ask("Notebooks/Inbox/Idea.md", "Notebooks/Projects/Idea.md")),
+    )
+    .await;
+    assert_eq!(moved_note.status(), StatusCode::OK);
+    state
+        .db
+        .with_conn(|c| {
+            assert_eq!(
+                notes::folders(c, &topic).unwrap(),
+                ["Notebooks/Projects/Old"]
+            );
+            let of = notes::topics_of_note(c, "Notebooks/Projects/Idea.md").unwrap();
+            assert_eq!(of.len(), 1, "the owner's note follows its move");
+            let of = notes::topics_of_note(c, "Notebooks/Projects/Old/A.md").unwrap();
+            assert_eq!(of.len(), 1, "a note in the bound folder follows the folder");
+            Ok(())
+        })
+        .unwrap();
 }

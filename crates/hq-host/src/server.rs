@@ -158,6 +158,8 @@ pub struct Server {
     limits: Limits,
     exe: Option<ExeStamp>,
     updates: Option<Arc<crate::update::State>>,
+    /// Why this host cannot update itself, when it cannot (said to HQ, not only on stderr).
+    updates_off: Option<Arc<crate::update::Off>>,
     restart: Arc<AtomicBool>,
     /// A new build waiting to be confirmed: `serve` starts the clock on it.
     probation: bool,
@@ -243,6 +245,7 @@ impl Server {
             limits,
             exe: ExeStamp::current(),
             updates: None,
+            updates_off: None,
             restart: Arc::new(AtomicBool::new(false)),
             probation: false,
             _lock: lock,
@@ -263,6 +266,13 @@ impl Server {
     pub fn with_updates(mut self, support: crate::update::Support, probation: bool) -> Self {
         self.updates = Some(Arc::new(crate::update::State::new(support)));
         self.probation = probation;
+        self
+    }
+
+    /// Records why this host cannot update itself, so `host.update_*` and `host.status` say why
+    /// and what would fix it, instead of a bare refusal.
+    pub fn with_updates_off(mut self, off: crate::update::Off) -> Self {
+        self.updates_off = Some(Arc::new(off));
         self
     }
 
@@ -337,6 +347,7 @@ impl Server {
             limits: self.limits.clone(),
             exe: self.exe.clone(),
             updates: self.updates.clone(),
+            updates_off: self.updates_off.clone(),
             stop_after_reply: Cell::new(false),
         };
         let slot = Slot(open.clone());
@@ -412,6 +423,7 @@ struct Conn {
     limits: Limits,
     exe: Option<ExeStamp>,
     updates: Option<Arc<crate::update::State>>,
+    updates_off: Option<Arc<crate::update::Off>>,
     stop_after_reply: Cell<bool>,
 }
 
@@ -557,6 +569,7 @@ impl Conn {
                     "lockdown": self.host.lockdown_status(),
                     "build_sha": running_build().git_sha,
                     "update": self.updates.as_ref().map(|u| u.status()),
+                    "update_off": self.updates_off.as_ref().map(|o| o.report()),
                 }))
             }
             "host.update_check" => self.updates()?.check(self.busy()),
@@ -697,6 +710,11 @@ impl Conn {
                 let report = crate::exec::run(&req).map_err(|e| body(e.code(), e.message()))?;
                 Ok(json!(report))
             }
+            // Self-made tools the owner approved by digest, run in a sandbox (`tool_run`).
+            "host.tool_run" | "host.tool_clear" => {
+                crate::tool_run::call(&self.host, method, &params)
+                    .map_err(|(code, message)| body(code, message))
+            }
             "pr.merge" => {
                 let p: PrMergeParams = parse(&params)?;
                 let root = self.workspace_root()?;
@@ -728,12 +746,10 @@ impl Conn {
     }
 
     fn updates(&self) -> Result<&Arc<crate::update::State>, ErrorBody> {
-        self.updates.as_ref().ok_or_else(|| {
-            body(
-                "update_unavailable",
-                "this host was started without the ability to update itself",
-            )
-        })
+        let off = self.updates_off.as_deref();
+        self.updates
+            .as_ref()
+            .ok_or_else(|| crate::update::unavailable(off))
     }
 
     fn busy(&self) -> crate::update::Busy {
@@ -1474,6 +1490,7 @@ fn info_json(i: &PaneInfo) -> Value {
             "context_size": a.context_size,
             "result": a.result,
             "failure": a.failure,
+            "changes": a.changes,
         })),
     })
 }

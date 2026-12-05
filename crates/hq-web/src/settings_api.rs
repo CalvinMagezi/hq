@@ -4,12 +4,15 @@
 //! The view is built field by field. Nothing is serialized wholesale, so a secret added
 //! to `HqConfig` later cannot leak here by accident.
 
+use crate::WsState;
 use crate::error::ApiError;
 use crate::provider_keys;
+use axum::extract::State;
 use axum::response::IntoResponse;
 use hq_core::config::{HqConfig, resolve_session_model};
 use hq_core::setup_provider::SetupProvider;
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 /// Host part of a URL, so an endpoint can be shown without its path or credentials.
 fn host_of(url: &str) -> String {
@@ -201,15 +204,23 @@ pub(crate) fn settings_view(config: &HqConfig, env_set: &dyn Fn(&str) -> bool) -
     })
 }
 
-pub(crate) async fn settings_handler() -> Result<impl IntoResponse, ApiError> {
+pub(crate) async fn settings_handler(
+    State(state): State<Arc<WsState>>,
+) -> Result<impl IntoResponse, ApiError> {
     let config = tokio::task::spawn_blocking(HqConfig::load)
         .await
         .map_err(|e| ApiError::internal(format!("settings task failed: {e}")))?
         .map_err(|e| ApiError::internal(format!("could not read the HQ config: {e}")))?;
-    Ok(axum::Json(settings_view(
-        &config,
-        &provider_keys::operator_env_set,
-    )))
+    let mut view = settings_view(&config, &provider_keys::operator_env_set);
+    with_helper_policy(&mut view, crate::prefs_api::helper_ask_level(&state.db));
+    Ok(axum::Json(view))
+}
+
+/// Adds `inbox.fleet.helper_policy`, the rule the phone's Settings reads to mark which choice is on.
+/// It is the effective rule (the owner's choice, else the config file's), never the file alone, so
+/// the phone and the web app show the same answer.
+fn with_helper_policy(view: &mut Value, policy: String) {
+    view["inbox"] = json!({ "fleet": { "helper_policy": policy } });
 }
 
 #[cfg(test)]
@@ -241,6 +252,14 @@ mod tests {
         let text = settings_view(&config, &no_env).to_string();
         assert!(!text.contains("SECRETVALUE"), "{text}");
         assert!(text.contains("mcp.example.com"));
+    }
+
+    #[test]
+    fn the_view_carries_the_helper_rule_the_phone_marks() {
+        let mut view = settings_view(&HqConfig::default(), &no_env);
+        assert!(view.get("inbox").is_none(), "the bare view has no rule");
+        with_helper_policy(&mut view, "loses_work".into());
+        assert_eq!(view["inbox"]["fleet"]["helper_policy"], json!("loses_work"));
     }
 
     #[test]

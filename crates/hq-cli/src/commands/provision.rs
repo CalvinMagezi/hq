@@ -182,8 +182,12 @@ async fn receive(link: Option<String>, name: Option<String>, relay: &str) -> Res
     .await?;
     let (from, payload) = match got {
         Received::Given { from, payload } => (from, payload),
-        Received::Refused(why) => bail!("refused: {why}"),
-        Received::Declined => bail!("the other machine did not accept"),
+        Received::Refused(why) => {
+            bail!("refused: {why}. Ask the other side for a new pairing and try again")
+        }
+        Received::Declined => {
+            bail!("the other machine did not accept; ask them to try the pairing again")
+        }
     };
     println!(
         "Received model access from \"{}\". Checking it...",

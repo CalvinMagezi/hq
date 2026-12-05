@@ -32,6 +32,10 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
         val resentAt: Long? = null,
         /** HQ answered and would not take it (not "busy"): the reason, until the owner tries again or removes it. */
         val failure: String? = null,
+        /** The topic (id) the message was written inside; HQ files it and its reply there. Null for a message written in the main chat. */
+        val topic: String? = null,
+        /** `voice` for a question asked from the Home-hold sheet, so the chat marks it as spoken when it goes; null for typed text. */
+        val source: String? = null,
     ) {
         fun waited(nowMs: Long): Boolean = nowMs - (resentAt ?: createdAt) >= MAX_AGE_MS
     }
@@ -104,7 +108,8 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
                 arr.put(
                     JSONObject().put("client_id", e.clientId).put("thread_id", e.threadId ?: JSONObject.NULL).put("content", e.content).put("text", e.text)
                         .put("files", JSONArray(e.files.map { JSONObject().put("name", it.name).put("path", it.path).put("mime", it.mime).put("size", it.size) }))
-                        .put("created_at", e.createdAt).put("resent_at", e.resentAt ?: JSONObject.NULL).put("failure", e.failure ?: JSONObject.NULL),
+                        .put("created_at", e.createdAt).put("resent_at", e.resentAt ?: JSONObject.NULL).put("failure", e.failure ?: JSONObject.NULL).put("topic", e.topic ?: JSONObject.NULL)
+                        .put("source", e.source ?: JSONObject.NULL),
                 )
             }
             return JSONObject().put("items", arr).toString()
@@ -126,6 +131,8 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
                     createdAt = o.optLong("created_at"),
                     resentAt = if (o.isNull("resent_at")) null else o.optLong("resent_at"),
                     failure = if (o.isNull("failure")) null else o.optString("failure"),
+                    topic = if (o.isNull("topic")) null else o.optString("topic").ifEmpty { null },
+                    source = if (o.isNull("source")) null else o.optString("source"),
                 )
             }
         }

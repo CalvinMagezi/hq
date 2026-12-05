@@ -67,7 +67,7 @@ Your screen shows six digits. Read them out; they type them on theirs. Only then
 - **What the other side sees.** The receiver sees the name of the giver's machine (`--name` to change it). The key is never printed on either screen, never logged, and scrubbed from error text.
 - `--model` picks the model the person starts on; without it they start on the provider's low-cost model.
 
-**On the phone app**, the first-run screen "Your AI model" has a button "Someone is giving me access". Scan the giver's code with the camera, or paste their link, then read them the six digits. The key is tested, sealed on the phone like a typed key, and HQ starts on the giver's model. A code opened from the stock camera goes to the same screen. The phone uses its bridge relay setting (n0's public relays by default), so the giver either uses `--relay default` too or is on the same Wi-Fi.
+**On the phone app**, the first-run screen "Your AI model" has a button "Someone is giving me access". Scan the giver's code with the camera, or paste their link, then read them the six digits. The key is tested, sealed on the phone like a typed key, and HQ starts on the giver's model. A code opened from the stock camera goes to the same screen. The phone uses its bridge relay setting (none by default), so the giver is on the same Wi-Fi, or both use the same relay.
 
 The web setup screen cannot receive model access this way yet; on a computer, the person runs `hq provision receive`.
 

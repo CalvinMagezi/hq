@@ -6,4 +6,7 @@
     <string name="widget_capture_desc">Capture a thought, a note or a task from the home screen</string>
     <string name="widget_needs_desc">How many things wait on you</string>
     <string name="widget_tasks_desc">The tasks in progress</string>
+    <string name="widget_ask_desc">Ask HQ a question by voice</string>
+    <string name="widget_ask_text">Ask HQ</string>
+    <string name="tile_ask_label">Ask HQ</string>
 </resources>

@@ -18,6 +18,8 @@ data class LinkTarget(
     val search: SearchScope? = null,
     /** hq://tasks/away: the While you were away page. */
     val away: Boolean = false,
+    /** hq://vault/folder/{path}: a folder page. The path is a vault path (`Notebooks/Projects`) or one under Notebooks (`Projects`); no path is the top, Vault. */
+    val folder: String? = null,
     /** hq://vault/n/{id} or hq://notes/n/{id}: a note by its id, the web's "Copy link" form. */
     val noteId: String? = null,
     /** A web page the app shows in its own screen, by [example.hq.spike.ui.webhost.WebPage.slug]. */
@@ -49,7 +51,11 @@ object Links {
             "inbox" -> LinkTarget(Place.Inbox, id = id(rest))
             "tasks" -> if (rest == "away") LinkTarget(Place.Tasks, away = true) else LinkTarget(Place.Tasks, id = id(rest))
             "helpers" -> if (rest == "github") LinkTarget(Place.Helpers, github = true) else LinkTarget(Place.Helpers, id = id(rest))
-            "notes", "vault" -> if (rest.startsWith("n/")) LinkTarget(Place.Notes, noteId = id(rest.removePrefix("n/"))) else LinkTarget(Place.Notes, path = notePath(rest))
+            "notes", "vault" -> when {
+                rest.startsWith("n/") -> LinkTarget(Place.Notes, noteId = id(rest.removePrefix("n/")))
+                rest == FOLDER || rest.startsWith("$FOLDER/") -> folderPath(rest.removePrefix(FOLDER).removePrefix("/"))?.let { LinkTarget(Place.Notes, folder = it) }
+                else -> LinkTarget(Place.Notes, path = notePath(rest))
+            }
             "finance" -> if (rest.equals("ledger", ignoreCase = true)) LinkTarget(Place.Notes, path = example.hq.spike.finance.FinanceLimits.LEDGER_PATH) else null
             "settings" -> rest.lowercase().ifEmpty { "home" }.takeIf { it in SETTINGS_SCREENS }?.let { LinkTarget(Place.Chat, screen = it) }
             "search" -> LinkTarget(Place.Notes, search = SearchScope.entries.firstOrNull { it.name.equals(rest, true) } ?: SearchScope.All)
@@ -60,6 +66,20 @@ object Links {
 
     /** The link to a vault note. Each part of the path is percent-encoded, since a title with a space or a # would not parse as a link otherwise. */
     fun noteLink(path: String): String = "$SCHEME://vault/" + path.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+
+    /** The link to a vault folder, each part of the path percent-encoded like [noteLink]. */
+    fun folderLink(path: String): String = "$SCHEME://vault/$FOLDER/" + path.split('/').filter { it.isNotEmpty() }.joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+
+    private const val FOLDER = "folder"
+    private const val NOTES_ROOT = "Notebooks"
+
+    /** A folder path as the vault knows it: with no path, the top; a path that does not start at Notebooks or one of HQ's `_` folders is taken to be under Notebooks. Null for a path that is not safe. */
+    private fun folderPath(s: String): String? {
+        if (s.isEmpty()) return NOTES_ROOT
+        val clean = notePath(s) ?: return null
+        val first = clean.substringBefore('/')
+        return if (first == NOTES_ROOT || first.startsWith("_")) clean else "$NOTES_ROOT/$clean"
+    }
 
     /** The web Home is retired: its links open Vault. */
     private val RETIRED_HOME = setOf("home", "vault")

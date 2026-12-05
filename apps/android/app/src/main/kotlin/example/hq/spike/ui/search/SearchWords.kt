@@ -18,12 +18,12 @@ object SearchWords {
         },
     )
 
-    fun field(w: Words, s: SearchScope): String = w.s(
+    fun field(w: Words, s: SearchScope, topics: Boolean = false): String = w.s(
         when (s) {
             SearchScope.All -> R.string.search_field_all
             SearchScope.Notes -> R.string.search_field_notes
             SearchScope.Tasks -> R.string.search_field_tasks
-            SearchScope.Chats -> R.string.search_field_chats
+            SearchScope.Chats -> if (topics) R.string.topic_search_placeholder else R.string.search_field_chats
             SearchScope.Helpers -> R.string.search_field_helpers
         },
     )
@@ -53,10 +53,10 @@ object SearchWords {
     }
 
     fun countOf(ui: SearchUi, scope: SearchScope) = when (scope) {
-        SearchScope.All -> ui.notes.size + ui.tasks.size + ui.chats.size + ui.messages.size + ui.helpers.size
+        SearchScope.All -> ui.notes.size + ui.tasks.size + ui.chats.size + ui.messages.size + ui.topics.size + ui.helpers.size
         SearchScope.Notes -> ui.notes.size
         SearchScope.Tasks -> ui.tasks.size
-        SearchScope.Chats -> ui.chats.size + ui.messages.size
+        SearchScope.Chats -> ui.chats.size + ui.messages.size + ui.topics.size
         SearchScope.Helpers -> ui.helpers.size
     }
 
@@ -65,13 +65,17 @@ object SearchWords {
         if (ui.query.isBlank() || ui.loading) return false
         val failed = ui.notesFail != null
         return when (ui.scope) {
-            SearchScope.All -> countOf(ui, SearchScope.All) == 0 && !failed
-            SearchScope.Notes -> ui.notes.isEmpty() && !failed
+            SearchScope.All -> countOf(ui, SearchScope.All) == 0 && ui.tagTopic == null && !failed
+            SearchScope.Notes -> ui.notes.isEmpty() && ui.tagTopic == null && !failed
             SearchScope.Tasks -> ui.tasks.isEmpty()
-            SearchScope.Chats -> ui.chats.isEmpty() && ui.messages.isEmpty() && !failed
+            SearchScope.Chats -> ui.chats.isEmpty() && ui.messages.isEmpty() && ui.topics.isEmpty() && !failed
             SearchScope.Helpers -> ui.helpers.isEmpty()
         }
     }
+
+    /** "12 notes · 48 messages": what the topic a `#tag` names holds. */
+    fun tagCounts(w: Words, t: TagTopic): String =
+        w.s(R.string.search_tag_counts, w.n(R.plurals.search_tag_notes, t.notes, t.notes), w.n(R.plurals.topic_messages, t.messages, t.messages))
 
     /** The Ask HQ pill: how many notes it takes (at most [ASK_MAX]) and what it says; null when there are none to take. */
     fun ask(w: Words, notes: Int): String? = when {
@@ -106,6 +110,23 @@ object SearchWords {
             w.s(R.string.search_msg_folded).takeIf { hit.folded },
             w.s(R.string.search_msg_earlier, hit.threadTitle).takeIf { !hit.inMain && hit.threadTitle.isNotBlank() },
         ).joinToString(" · ")
+    }
+
+    /** The tag chips of the topic filter: the active one first, then the tags of the topics found, each once. Without the #. */
+    fun topicChips(ui: SearchUi): List<String> =
+        (listOfNotNull(ui.topicTag) + ui.topics.map { it.topic.tag }).filter { it.isNotBlank() }.distinctBy { it.lowercase() }.take(SearchMatch.MAX_TAG_CHIPS)
+
+    /** Where a topic stands: "Settled 19 Nov · 52 messages", or "Active 4 Dec · 12 messages" for one still open. */
+    fun topicLine(w: Words, hit: example.hq.spike.data.TopicHit): String {
+        val messages = w.n(R.plurals.topic_messages, hit.messageCount, hit.messageCount)
+        return if (hit.settled) w.s(R.string.topic_search_settled, example.hq.spike.ui.chat.TopicWords.shortDate(hit.settledAt ?: hit.lastActivityAt), messages)
+        else w.s(R.string.topic_search_active, example.hq.spike.ui.chat.TopicWords.shortDate(hit.lastActivityAt), messages)
+    }
+
+    /** "#portfolio-launch · Tue 3 Nov" for a message filed in a topic; the usual line otherwise. */
+    fun topicMessageLine(w: Words, hit: example.hq.spike.data.MessageHit, now: java.time.Instant = java.time.Instant.now()): String {
+        val topic = hit.topic ?: return messageLine(w, hit, now)
+        return w.s(R.string.topic_search_hit, topic.tag, whenWords(w, hit.createdAt, now).orEmpty())
     }
 
     /** The time of day for today, "Tue 3 Nov" for this year, and the year too for an earlier one: one long chat spans years. */

@@ -107,6 +107,55 @@ pub fn validate_skills(skills_dir: &Path) -> Vec<SkillIssue> {
     issues
 }
 
+/// What a computer's own `installed_programs` says about the bins skills declare for it
+/// (`requires.host`). `installed_on(host, bins)` returns what is installed there, or `None` when
+/// that computer cannot answer (not connected, asleep, an older host). Never an error: a laptop
+/// that is closed tonight does not make a skill broken, so each finding is a warning.
+pub fn host_bin_issues(
+    skills_dir: &Path,
+    default_host: &str,
+    installed_on: impl Fn(&str, &[String]) -> Option<Vec<String>>,
+) -> Vec<SkillIssue> {
+    let mut issues = Vec::new();
+    for name in skill_names(skills_dir).unwrap_or_default() {
+        let Some(skill) = parse_skill(skills_dir, &name) else {
+            continue;
+        };
+        let Some(host) = skill.requires_host.as_deref() else {
+            continue;
+        };
+        if skill.requires_bins.is_empty() {
+            continue;
+        }
+        let host = if host == "default" {
+            default_host
+        } else {
+            host
+        };
+        match installed_on(host, &skill.requires_bins) {
+            None => issues.push(SkillIssue::warning(
+                &name,
+                format!("could not check requires.bins on {host}: it is not connected or does not answer"),
+            )),
+            Some(found) => {
+                let missing: Vec<&str> = skill
+                    .requires_bins
+                    .iter()
+                    .filter(|b| !found.contains(b))
+                    .map(String::as_str)
+                    .collect();
+                if !missing.is_empty() {
+                    issues.push(SkillIssue::warning(
+                        &name,
+                        format!("requires.bins lists {}, not installed on {host}", missing.join(", ")),
+                    ));
+                }
+            }
+        }
+    }
+    issues
+}
+
 /// Validate one live skill, for gating a write before it is kept.
 pub fn validate_skill(skills_dir: &Path, name: &str) -> Vec<SkillIssue> {
     let Some(skill) = parse_skill(skills_dir, name) else {
@@ -145,7 +194,12 @@ fn check_skill(
     let mut issues = Vec::new();
     let name = skill.name.as_str();
 
-    for bin in &skill.requires_bins {
+    // Bins on another computer cannot be checked here: `host_bin_issues` asks that computer.
+    for bin in skill
+        .requires_bins
+        .iter()
+        .filter(|_| skill.requires_host.is_none())
+    {
         if which::which(bin).is_err() {
             issues.push(SkillIssue::error(
                 name,

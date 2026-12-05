@@ -3,6 +3,7 @@ import { Library, Search } from 'lucide-react'
 import { t } from '~/strings'
 import { Sheet } from '../ui/Sheet'
 import { ChatSearchResults, searchIsLive } from './ChatSearchResults'
+import { useTopicsUi } from './TopicsContext'
 import { ShelfSheet } from './ShelfSheet'
 import './chat.css'
 
@@ -19,7 +20,10 @@ interface Props {
 export function ChatFind({ onClose, onOpenChat }: Props) {
   const [query, setQuery] = useState('')
   const [shelfOpen, setShelfOpen] = useState(false)
+  const ui = useTopicsUi()
   const searching = searchIsLive(query)
+  // With topics on, the same field also finds topics by name and #tag.
+  const placeholder = ui.enabled ? t('topic_search_placeholder') : t('chat_search_chats')
   const open = (id: string) => {
     setShelfOpen(false)
     onOpenChat(id)
@@ -31,10 +35,10 @@ export function ChatFind({ onClose, onOpenChat }: Props) {
         <div className="hq-chat-list-find">
           <div className="a-search">
             <label className="a-sr" htmlFor="hq-chat-find">
-              {t('chat_search_chats')}
+              {placeholder}
             </label>
             <Search className="a-ic sm" aria-hidden="true" />
-            <input id="hq-chat-find" type="search" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('chat_search_chats')} />
+            <input id="hq-chat-find" type="search" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={placeholder} />
           </div>
           <button type="button" className="a-btn quiet compact hq-shelf-open" onClick={() => setShelfOpen(true)}>
             <Library className="a-ic sm" aria-hidden="true" />
@@ -43,7 +47,14 @@ export function ChatFind({ onClose, onOpenChat }: Props) {
         </div>
         {shelfOpen && <ShelfSheet onClose={() => setShelfOpen(false)} onOpenChat={open} />}
         <div className="hq-chat-list-rows">
-          {searching ? <ChatSearchResults query={query} onOpenChat={open} /> : <p className="a-body-sm a-muted hq-chat-find-hint">{t('chat_find_hint')}</p>}
+          {searching ? <ChatSearchResults
+              query={query}
+              onOpenChat={open}
+              onShowTopic={(topic, messageId) => {
+                ui.openTopic(topic, { messageId })
+                onClose()
+              }}
+            /> : <p className="a-body-sm a-muted hq-chat-find-hint">{t('chat_find_hint')}</p>}
         </div>
       </div>
     </Sheet>

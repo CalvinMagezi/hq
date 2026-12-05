@@ -18,9 +18,13 @@ runs through the host (`HostBackend::run_command`), the same path a helper sessi
 
 ## What the person sees
 
-1. HQ finds one connected computer with none of the catalog's helpers and leaves one inbox item,
-   "Set up coding helpers on <computer>" (daemon task `helper-setup-offer`, every half hour, off
-   with `daemon.helper_setup_offer: false`). A dismissed offer does not come back.
+1. Every half hour (daemon task `helper-setup-offer`, off with `daemon.helper_setup_offer: false`) HQ
+   looks at each connected computer: which of the catalog's helpers it has, and what version each
+   reports (`<program> --version`, recorded in `helper_status.version`). When a computer lacks some,
+   HQ leaves one inbox item, "Set up <helpers> on <computer>", that names what is missing and what is
+   already there with its version. A computer that connects is read within half an hour. An offer is
+   made once for a set of missing helpers: a dismissed one does not come back, and installing one by
+   hand does not re-ask about the rest.
 2. They approve it once. HQ installs what is missing and starts each sign-in. Pages open on that
    computer; they sign in on each vendor's own page. A computer with no browser shows the sign-in
    link in the app instead.
@@ -56,9 +60,15 @@ helper's program is missing.
 
 | Helper | Install | Sign in | Asks "signed in?" |
 | --- | --- | --- | --- |
+| Claude Code | `curl -fsSL https://claude.ai/install.sh \| bash` (Anthropic's documented installer), else `brew install --cask claude-code` | Inside its own screen: open `claude` once | none |
+| GitHub Copilot | `curl -fsSL https://gh.io/copilot-install \| bash` (GitHub's documented installer), else `npm install -g --prefix "$HOME/.local" @github/copilot` | Inside its own screen: `/login` in `copilot` | none |
 | Cursor | `curl https://cursor.com/install -fsS \| bash` (Cursor's documented installer) | `cursor-agent login` | `cursor-agent status` |
 | Codex | `brew install --cask codex`, else `npm install -g --prefix "$HOME/.local" @openai/codex` | `codex login` | `codex login status` |
 | Antigravity | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | first run: `agy -p "say hi"` | none |
+
+Claude Code and GitHub Copilot have no sign-in command HQ can run, so their `login` says where to sign
+in and runs nothing; their state stays "installed, cannot tell if signed in" (`sign_in_by_hand`). Their
+install lines were read from the vendors' own pages on 2026-12-05.
 
 These run the vendors' code on the owner's computer, which is why the card says so. Re-check each
 line against the vendor's current documentation before a release: the Antigravity macOS and Linux

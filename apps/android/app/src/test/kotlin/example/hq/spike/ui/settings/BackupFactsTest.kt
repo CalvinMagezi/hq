@@ -102,13 +102,13 @@ class BackupFactsTest {
         assertEquals("Last backup 1 d ago, 1 file. A new one is made every 24 hours. The newest 7 are kept.", card(f.copy(status = BackupStatus(true, "", 1, 0, "/x/hq-backup-A.hqbak"), newestMs = hoursAgo(25))).body)
     }
 
-    @Test fun aGoodBackupThatIsOnlyOnThePhoneWarnsAndAsksForACopy() {
+    @Test fun aGoodBackupThatIsOnlyOnThePhoneWarnsInOneLineAndAsksForACopy() {
         val f = BackupFacts(on, newestMs = hoursAgo(1))
         assertTrue(BackupWords.warns(f, now))
         assertEquals("Last backup 1 h ago \u00b7 phone only", home(f))
         val c = card(f)
         assertEquals(BackupWords.Tone.Warn, c.tone)
-        assertEquals("If you lose it, you lose them. Last backup 1 h ago. Save a copy to a computer or a cloud drive.", c.body)
+        assertEquals("Last backup 1 h ago. Save a copy off this phone.", c.body)
         assertTrue(BackupWords.warns(f.copy(copyOffPhoneMs = hoursAgo(24 * 8)), now))
         assertFalse(BackupWords.warns(f.copy(copyOffPhoneMs = hoursAgo(24 * 6)), now))
     }

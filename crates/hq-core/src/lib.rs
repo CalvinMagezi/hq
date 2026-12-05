@@ -32,12 +32,14 @@ pub mod redact;
 pub mod self_management;
 pub mod sensitive;
 pub mod server_proof;
+pub mod settings_cards;
 pub mod setup_provider;
 pub mod telegram_access;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_util;
 pub mod text;
 pub mod tokens;
+pub mod tool_bundle;
 pub mod types;
 
 pub use config::HqConfig;

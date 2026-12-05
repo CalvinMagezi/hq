@@ -61,6 +61,9 @@ const ZONE_C_TOOLS: &[&str] = &[
     "config_edit",
     "remote_mcp_add",
     "remote_mcp_remove",
+    // Tools HQ made for itself. Listing, showing, running and turning one off ask nobody here
+    // (`needs_owner`); bringing one back and removing one do.
+    "my_tool",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
@@ -79,10 +82,6 @@ pub fn zone_of(tool: &str) -> Zone {
 const EXPORT_TOOLS: &[&str] = &["convert_from_markdown", "vault_export", "vault_export_pdf"];
 const EXPORT_PATH_ARG: &str = "output";
 
-/// `config_manage` changes HQ only when it sets something.
-const CONFIG_TOOL: &str = "config_manage";
-const CONFIG_READ_ACTION: &str = "get";
-
 /// How long a call waits in the turn for the owner before it returns as pending.
 const APPROVAL_WAIT: Duration = if cfg!(test) {
     Duration::from_millis(300)
@@ -98,8 +97,10 @@ const APPROVAL_POLL: Duration = if cfg!(test) {
 const APPROVAL_TTL_HOURS: i64 = 24;
 /// Requests one chat may have waiting at once, so a looping model cannot flood the inbox.
 const MAX_WAITING_APPROVALS: i64 = 5;
-/// Arguments longer than this cannot be reviewed in an inbox message, so they are refused.
-const MAX_APPROVAL_ARGS_CHARS: usize = 3000;
+/// Only requests from the last few hours count toward that cap. There is one long chat that never
+/// ends, so five cards left unanswered over a day would otherwise stop every later ask in it; a
+/// loop floods in seconds, and an owner who has been away for hours has not looped.
+const WAITING_COUNT_HOURS: i64 = 3;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
 const WEB_SCOPE_PREFIX: &str = "web:";
 const SOURCE: &str = "owner-approval";
@@ -107,9 +108,6 @@ const KEY_PREFIX: &str = "owner-approval";
 
 /// Whether a call to `tool` (in `category`) with `args` waits for the owner.
 pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
-    if tool == CONFIG_TOOL {
-        return args.get("action").and_then(Value::as_str) != Some(CONFIG_READ_ACTION);
-    }
     if tool == hq_tools::config_edit::CONFIG_TOOL {
         return hq_tools::config_edit::changes_config(args);
     }
@@ -135,6 +133,12 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
                 .and_then(Value::as_str)
                 .unwrap_or_default(),
         );
+    }
+    if tool == hq_tools::host_run::TOOL {
+        return hq_tools::host_run::changes_computer(args);
+    }
+    if tool == hq_tools::my_tool::TOOL {
+        return hq_tools::my_tool::changes_hq(args);
     }
     if tool == hq_tools::host_update::TOOL {
         return hq_tools::host_update::changes_computer(args);
@@ -176,6 +180,14 @@ pub enum FolderCover {
     File(PathBuf),
     /// A shell command, run with its sandbox confined to these folders.
     Bash(Vec<PathBuf>),
+}
+
+/// A kind of command the owner allowed for this chat on one computer and folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandCover {
+    pub host: String,
+    pub cwd: String,
+    pub kind: String,
 }
 
 /// The tools whose approvals count toward the nudge: the ones a folder allow or a helper spares.
@@ -269,6 +281,41 @@ impl OwnerApproval {
                 .then_some(FolderCover::Bash(roots));
         }
         super::folder_scope::file_call_root(tool, args, &roots).map(FolderCover::File)
+    }
+
+    /// Whether the owner allowed this kind of `host_run` command, on this computer, in this folder,
+    /// for this chat. Only a workspace kind can be allowed; a store that cannot be read covers
+    /// nothing.
+    pub fn command_cover(&self, tool: &str, args: &Value) -> Option<CommandCover> {
+        if tool != hq_tools::host_run::TOOL {
+            return None;
+        }
+        let kind = hq_tools::host_run::workspace_kind(args)?.label;
+        let text = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .map(|v| v.trim().to_string())
+        };
+        let (host, cwd) = (text("host")?, text("cwd")?);
+        hq_db::owner_command_grants::allows(&self.db, &self.scope, &host, &cwd, &kind)
+            .unwrap_or_else(|e| {
+                tracing::warn!(%e, "owner approval: reading command allows failed");
+                false
+            })
+            .then_some(CommandCover { host, cwd, kind })
+    }
+
+    /// Counts a call a command allow let through, for the chat's list.
+    pub fn note_command_use(&self, cover: &CommandCover) {
+        if let Err(e) = hq_db::owner_command_grants::record_use(
+            &self.db,
+            &self.scope,
+            &cover.host,
+            &cover.cwd,
+            &cover.kind,
+        ) {
+            tracing::warn!(%e, "owner approval: counting a command allow use failed");
+        }
     }
 
     /// Counts a call a folder allow let through, for the chat's list of folders.
@@ -433,7 +480,8 @@ impl OwnerApproval {
         stored: Option<&str>,
         because: AskedBecause,
     ) -> Result<(), String> {
-        let waiting = value_items::count_waiting_with_prefix(&self.db, &self.prefix())
+        let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
+        let waiting = value_items::count_waiting_since_with_prefix(&self.db, &self.prefix(), since)
             .map_err(|_| lookup_failed())?;
         if waiting >= MAX_WAITING_APPROVALS {
             return Err(format!(
@@ -444,7 +492,7 @@ impl OwnerApproval {
         let held = without_runtime_keys(args);
         let shown = serde_json::to_string_pretty(&held).unwrap_or_default();
         let stored_chars = stored.map_or(0, |s| s.chars().count());
-        if shown.chars().count() + stored_chars > MAX_APPROVAL_ARGS_CHARS {
+        if shown.chars().count() + stored_chars > hq_tools::approval_note::card_limit(tool) {
             return Err(format!(
                 "This {tool} call is too large for the owner to review in a message, so it cannot \
                  be approved. Split it into smaller calls."
@@ -455,6 +503,16 @@ impl OwnerApproval {
             && tool == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
             && hq_tools::harness_session::unsandboxed::requested(&held))
         .then(|| hq_tools::harness_session::unsandboxed::TAINT_NOTE.to_string());
+        let taint = taint.or_else(|| {
+            (because.tainted
+                && hq_tools::my_tool::is_register(&held)
+                && tool == hq_tools::my_tool::TOOL)
+                .then(|| hq_tools::my_tool::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::host_run::TOOL)
+                .then(|| hq_tools::host_run::TAINT_NOTE.to_string())
+        });
         let note = taint
             .into_iter()
             .chain(hq_tools::approval_note::for_call(tool, &held))

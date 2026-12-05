@@ -14,12 +14,14 @@ use serde::Serialize;
 
 use super::catalog::{self, CATALOG, Helper};
 use super::runner::{Outcome, run_to_end};
-use crate::agent_host::{CommandRun, HostBackend};
+use crate::agent_host::{CommandRun, ExecAsk, HostBackend};
 
 pub(super) const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const DETECT_TIMEOUT: Duration = Duration::from_secs(30);
+const VERSION_TIMEOUT_SECS: u64 = 15;
+const MAX_VERSION_CHARS: usize = 80;
 
 /// Looks for programs the way a login shell would, since a host started by the system often has
 /// a shorter PATH than the person's terminal.
@@ -75,6 +77,8 @@ pub struct HelperReport {
     pub title: String,
     pub installed: bool,
     pub signed_in: Option<bool>,
+    /// What `<program> --version` printed when HQ last asked.
+    pub version: Option<String>,
     /// Installed and signed in: a session can start now.
     pub ready: bool,
     /// What happened, in the owner's words.
@@ -115,6 +119,49 @@ pub fn detect(host: &dyn HostBackend, names: &[&str]) -> Result<HashSet<String>>
             .map(|n| n.trim().to_string()),
     );
     Ok(found)
+}
+
+/// The first line of what an installed helper prints for `--version`, or `None` when the computer
+/// cannot run it (a host older than `host.exec`, a program that fails or hangs). Read-only: the same
+/// kind of look `host_run` makes without a card.
+fn version_text(out: &crate::agent_host::ExecOutcome) -> Option<String> {
+    if out.exit_code != Some(0) || out.timed_out {
+        return None;
+    }
+    let line = out.stdout.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line: String = line.chars().take(MAX_VERSION_CHARS).collect();
+    (!line.chars().any(char::is_control)).then_some(line)
+}
+
+/// Asks one installed helper for its version and records it. A computer that cannot answer leaves
+/// what was known.
+fn record_version_of(
+    host: &dyn HostBackend,
+    db: &Database,
+    helper: &Helper,
+    found: &HashSet<String>,
+) {
+    let Some(program) = helper.programs.iter().find(|p| found.contains(**p)) else {
+        return;
+    };
+    let ask = ExecAsk {
+        argv: vec![program.to_string(), "--version".into()],
+        cwd: "/".into(),
+        timeout_secs: Some(VERSION_TIMEOUT_SECS),
+    };
+    let Some(version) = host.exec(&ask).ok().as_ref().and_then(version_text) else {
+        return;
+    };
+    if let Err(e) = hq_db::helper_status::record_version(db, host.name(), helper.id, &version) {
+        tracing::warn!(error = %e, "recording a helper version failed");
+    }
+}
+
+/// Asks every installed helper of `found` for its version.
+pub fn record_versions(host: &dyn HostBackend, db: &Database, found: &HashSet<String>) {
+    for helper in CATALOG {
+        record_version_of(host, db, helper, found);
+    }
 }
 
 /// Runs a step, recording it so the apps can follow it. The outcome is returned either way.
@@ -172,6 +219,9 @@ pub fn check(host: &dyn HostBackend, db: &Database, helper: &Helper) -> Result<H
         }
     }
     hq_db::helper_status::record(db, host.name(), helper.id, installed, signed_in, error)?;
+    if installed {
+        record_version_of(host, db, helper, &found);
+    }
     report(db, host.name(), helper)
 }
 
@@ -227,11 +277,24 @@ pub fn install(host: &dyn HostBackend, db: &Database, helper: &Helper) -> Result
         }
     };
     hq_db::helper_status::record(db, host.name(), helper.id, installed, None, error)?;
+    if installed {
+        record_version_of(host, db, helper, &found);
+    }
     report(db, host.name(), helper)
 }
 
 /// Starts the helper's sign-in on the computer and waits for the person to finish it.
 pub fn login(host: &dyn HostBackend, db: &Database, helper: &Helper) -> Result<HelperReport> {
+    if catalog::sign_in_by_hand(helper) {
+        let mut r = report(db, host.name(), helper)?;
+        r.message = format!(
+            "{} signs in inside its own screen: open `{}` on {} once and sign in there. HQ cannot do that step for you.",
+            helper.title,
+            helper.programs[0],
+            host.name()
+        );
+        return Ok(r);
+    }
     let argv = helper.login.iter().map(|a| a.to_string()).collect();
     let out = step(host, db, helper, "login", argv, LOGIN_TIMEOUT)?;
     let (signed_in, error) = if out.ok() {
@@ -267,29 +330,29 @@ pub fn report(db: &Database, host: &str, helper: &Helper) -> Result<HelperReport
     let row = hq_db::helper_status::list(db)?
         .into_iter()
         .find(|s| s.host == host && s.helper == helper.id);
-    let (installed, signed_in, error) = row
-        .map(|s| (s.installed, s.signed_in, s.last_error))
-        .unwrap_or((false, None, None));
+    let (installed, signed_in, error, version) = row
+        .map(|s| (s.installed, s.signed_in, s.last_error, s.version))
+        .unwrap_or((false, None, None, None));
     let ready = installed && signed_in == Some(true);
+    let title = match &version {
+        Some(v) if installed => format!("{} ({v})", helper.title),
+        _ => helper.title.to_string(),
+    };
     let message = match (installed, signed_in, error) {
         (_, _, Some(e)) => e,
         (false, _, None) => format!("{} is not installed on {host}.", helper.title),
-        (true, Some(true), None) => {
-            format!("{} is installed and signed in on {host}.", helper.title)
+        (true, Some(true), None) => format!("{title} is installed and signed in on {host}."),
+        (true, Some(false), None) => format!("{title} is installed on {host} but not signed in."),
+        (true, None, None) => {
+            format!("{title} is installed on {host}. HQ cannot tell whether it is signed in.")
         }
-        (true, Some(false), None) => {
-            format!("{} is installed on {host} but not signed in.", helper.title)
-        }
-        (true, None, None) => format!(
-            "{} is installed on {host}. HQ cannot tell whether it is signed in.",
-            helper.title
-        ),
     };
     Ok(HelperReport {
         helper: helper.id.into(),
         title: helper.title.into(),
         installed,
         signed_in,
+        version,
         ready,
         message,
     })

@@ -71,6 +71,13 @@ class SettingsWordsTest {
         assertEquals("deepseek-flash · No key set", rows[3].text)
     }
 
+    @Test fun anAccountBelowZeroIsNotShownAsWorkingOnEitherPage() {
+        val drained = JSONObject(providerRows.toString().replace("\"status\":\"ok\",\"provider\":{\"balance\":{\"amount\":4.2", "\"status\":\"empty\",\"provider\":{\"balance\":{\"amount\":-1.2"))
+        val snap = snapOnCopilot.copy(providers = drained)
+        assertEquals("claude-haiku-5.5 · Out of credit", SettingsWords.aiRows(testWords(), snap)[2].text)
+        assertEquals("Out of credit", SettingsWords.serviceRows(testWords(), snap)[1].value)
+    }
+
     @Test fun spendingIsShownPerServiceWithWhatIsLeft() {
         val rows = SettingsWords.serviceRows(testWords(), snapOnCopilot)
         assertEquals(listOf("GitHub Copilot", "OpenRouter", "DeepSeek"), rows.map { it.title })
@@ -230,7 +237,7 @@ class SettingsWordsTest {
         val groups = SettingsWords.home(testWords(), SettingsSnapshot(settings = settings), now)
         assertEquals(listOf("Work", "AI and money", "Chats and devices", "This phone", "Safety", "Your data and this app"), groups.map { it.title })
         assertEquals(listOf(WORK_TASKS_ROW, REMINDERS_ROW, WORK_HELPERS_ROW), groups[0].rows.map { it.key })
-        assertEquals(listOf("Messaging apps", "Other devices", "Computers and tools", "GitHub"), groups[2].rows.map { it.title })
+        assertEquals(listOf("Messaging apps", "Other devices", "Computers and tools", "GitHub", "Topics"), groups[2].rows.map { it.title })
         assertEquals(SettingsWords.claudeViaLaptop(testWords()), groups[2].note)
         assertEquals(listOf(SettingsPage.Safety, SettingsPage.Suggests, SettingsPage.Memory), groups[4].rows.map { it.page })
         assertEquals("Read only", groups[4].rows.first().status)
@@ -247,6 +254,14 @@ class SettingsWordsTest {
         assertEquals("Signed in Oct 19 · used 3 h ago", list[0].line)
         assertEquals("Signed in Oct 20", list[1].line)
         assertEquals("2 signed in", SettingsWords.devicesStatus(testWords(), d))
+    }
+
+    @Test fun aSignInNobodyHasUsedForAMonthIsListedLastAndMarkedStale() {
+        val day = 86_400L
+        val d = JSONObject("""{"devices":[{"id":"old","label":"Firefox on Windows","created_at":${nowSec - 90 * day},"last_used_at":${nowSec - 45 * day},"expires_at":null},{"id":"never","label":"Signed in with a code","created_at":${nowSec - 40 * day},"last_used_at":null,"expires_at":null},{"id":"used","label":"MacBook","created_at":${nowSec - 90 * day},"last_used_at":${nowSec - 2 * day},"expires_at":null},{"id":"me","label":"Phone","created_at":${nowSec - 90 * day},"last_used_at":null,"expires_at":null,"current":true}]}""")
+        val list = SettingsWords.devices(testWords(), d, now, ZoneOffset.UTC)
+        assertEquals(listOf("used", "me", "old", "never"), list.map { it.id })
+        assertEquals(listOf(false, false, true, true), list.map { it.stale })
     }
 
     @Test fun aTimeIsReadFromSecondsMillisecondsDigitsAndText() {
@@ -304,7 +319,7 @@ class SettingsWordsTest {
     @Test fun theHomeListSaysItIsCheckingUntilItHasAskedAndNeverThenSaysNotAnswering() {
         val groups = SettingsWords.home(testWords(), SettingsSnapshot(), now, listOf(HomeRow(null, "background", "Background work", "On")), loaded = false)
         assertEquals("On", groups.first { it.title == "This phone" }.rows.single().status)
-        assertTrue(groups.filter { it.title != "This phone" }.flatMap { it.rows }.filter { it.page != SettingsPage.About && it.page != SettingsPage.Update && it.page != SettingsPage.Technical && it.key != WORK_TASKS_ROW && it.key != WORK_HELPERS_ROW && it.key != SUGGESTS_ROW && it.key != REMINDERS_ROW && it.key != MEMORY_ROW }.all { it.status == "Not read yet" })
+        assertTrue(groups.filter { it.title != "This phone" }.flatMap { it.rows }.filter { it.page != SettingsPage.About && it.page != SettingsPage.Update && it.page != SettingsPage.Technical && it.key != WORK_TASKS_ROW && it.key != WORK_HELPERS_ROW && it.key != SUGGESTS_ROW && it.key != REMINDERS_ROW && it.key != MEMORY_ROW && it.key != TOPICS_ROW }.all { it.status == "Not read yet" })
         assertTrue(SettingsWords.home(testWords(), SettingsSnapshot(), now, emptyList(), loaded = true).filter { it.title != "This phone" }.flatMap { it.rows }.any { it.status == "No answer yet" })
     }
 

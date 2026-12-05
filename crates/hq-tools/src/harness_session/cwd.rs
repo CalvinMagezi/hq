@@ -125,7 +125,7 @@ pub fn check_cwd_allowed(cwd: &str, deny: &[String]) -> Result<()> {
         .find(|(_, n)| normalized.contains(n.as_str()));
     if let Some((entry, _)) = hit {
         bail!(
-            "cwd '{cwd}' is refused by agent_host.spawn_cwd_deny (matches '{entry}'); no session was started"
+            "cwd '{cwd}' is refused by agent_host.spawn_cwd_deny (matches '{entry}'); no session was started. Pick another folder, or ask the owner to change that setting"
         );
     }
     Ok(())

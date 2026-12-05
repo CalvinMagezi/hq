@@ -107,6 +107,10 @@ pub(crate) struct TurnRow {
     tracked: Option<String>,
     /// The chat this turn answers, which owner approvals are kept under.
     chat: String,
+    /// The owner's own chat, which is the one main thread: its approvals and allows are kept under
+    /// the main thread, the same as a web or phone turn, so a folder or kind of command allowed
+    /// from one surface holds on the others.
+    main: bool,
 }
 
 impl TurnRow {
@@ -132,7 +136,26 @@ impl TurnRow {
             id,
             tracked,
             chat: format!("{platform}:{chat_id}"),
+            main: false,
         }
+    }
+
+    /// Marks this turn as the owner's own chat (the main thread).
+    pub fn in_main_chat(mut self, main: bool) -> Self {
+        self.main = main;
+        self
+    }
+
+    /// What this turn's approvals and allows are kept under: the main thread's scope for the owner's
+    /// chat, this platform chat's own for anyone else's.
+    fn approval_scope(&self, db: &Database) -> String {
+        self.main
+            .then(|| db.with_conn(hq_db::chat::main_thread).ok())
+            .flatten()
+            .map_or_else(
+                || format!("relay:{}", self.chat),
+                |t| format!("web:{}", t.thread_id),
+            )
     }
 
     /// Hooks every relay turn sets: ack timeout, identity, registry id and progress.
@@ -178,10 +201,8 @@ impl TurnRow {
             tracing::warn!("vault.db unavailable: this relay turn cannot ask the owner");
             return None;
         };
-        Some(hq_agent::governance::OwnerApproval::new(
-            db,
-            format!("relay:{}", self.chat),
-        ))
+        let scope = self.approval_scope(&db);
+        Some(hq_agent::governance::OwnerApproval::new(db, scope))
     }
 
     /// Attach each finished sub-agent to this row and post its outcome.
@@ -503,5 +524,31 @@ mod budget_tests {
         assert_eq!(relay_session(&config, true).0.max_budget_usd, None);
         assert_eq!(relay_session(&config, false).0.max_budget_usd, cap);
         assert_eq!(guest_cap(&config), cap);
+    }
+}
+
+#[cfg(test)]
+mod approval_scope_tests {
+    use super::*;
+
+    fn row(main: bool) -> TurnRow {
+        TurnRow {
+            db: None,
+            id: "t".into(),
+            tracked: None,
+            chat: "telegram:42".into(),
+            main: false,
+        }
+        .in_main_chat(main)
+    }
+
+    /// The owner's chat is the one main thread, so what they allow from Telegram or Discord is the
+    /// same as what they allow on the web or phone; a guest's chat keeps its own.
+    #[test]
+    fn the_owners_chat_keeps_its_approvals_under_the_main_thread() {
+        let db = Database::open_memory().unwrap();
+        let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
+        assert_eq!(row(true).approval_scope(&db), format!("web:{main}"));
+        assert_eq!(row(false).approval_scope(&db), "relay:telegram:42");
     }
 }

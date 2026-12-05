@@ -30,6 +30,14 @@ class ChatFrameTest {
         assertEquals(true, marked.getBoolean("off_record"))
     }
 
+    @Test fun topicAndConfirmGoOnlyWhenSet() {
+        val plain = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), null)
+        assertFalse(plain.has("topic") || plain.has("confirm_drop"))
+        val inTopic = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), null, marks = SendMarks(topic = "rent", confirmDrop = true))
+        assertEquals("rent", inTopic.getString("topic"))
+        assertEquals(true, inTopic.getBoolean("confirm_drop"))
+    }
+
     @Test fun storedMarksAreRead() {
         val m = StoredMessage.from(org.json.JSONObject("""{"message_id":"m1","role":"user","content":"x","reply_to":"m0","starred_at":"2026-12-02T10:00:00Z","off_record":true}"""))
         assertEquals("m0", m.replyTo)

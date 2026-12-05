@@ -181,6 +181,24 @@ fn whole_words_are_listed_and_longer_words_are_counted_apart() {
 }
 
 #[test]
+fn a_name_in_a_topic_is_listed_under_its_chat() {
+    let b = books_fixture();
+    sql(&b, &format!(
+        "INSERT INTO chat_threads (thread_id, title, created_at, updated_at) VALUES ('t1', 'main', 'a', 'a');
+         INSERT INTO topics (id, thread_id, tag, name, created_at, last_activity_at)
+           VALUES ('tp1', 't1', 'site', '{NAME} website', 'a', 'a');
+         INSERT INTO topic_tag_aliases (tag, topic_id) VALUES ('{NAME}-old', 'tp1');"));
+    let l = locate(&b.roots, NAME).unwrap();
+    let hits = l
+        .items()
+        .iter()
+        .filter(|i| i.thing == Thing::ChatThread && i.id() == Some("t1"))
+        .count();
+    assert!(hits >= 1, "the topic's name is found under its chat");
+    assert!(l.looked_everywhere());
+}
+
+#[test]
 fn database_things_are_listed_by_what_the_person_can_open() {
     let b = books_fixture();
     sql(&b, &format!(

@@ -69,6 +69,21 @@ pub const KEYS: &[Key] = &[
         what: "keep the system prompt the same every turn (memories and the tool list go in a note), so a provider's cache keeps the chat history",
     },
     Key {
+        path: "topics.route",
+        ty: Ty::Choice(&["off", "shadow", "card"]),
+        what: "work out which topic each message is about on this device (shadow: only write down the guess, card: also give HQ a short note of links for it)",
+    },
+    Key {
+        path: "topics.fold_after_minutes",
+        ty: Ty::Int(5, 1440),
+        what: "minutes of quiet before a topic folds out of the main chat",
+    },
+    Key {
+        path: "topics.settle_after_days",
+        ty: Ty::Int(1, 90),
+        what: "quiet days before a topic settles back into the chat",
+    },
+    Key {
         path: "daemon.collection_tip",
         ty: Ty::Bool,
         what: "the weekly inbox tip that brings up one saved note matching open tasks",
@@ -324,17 +339,12 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
                 bail!(REFUSED);
             }
             let (key, value) = requested(args)?;
-            let (rendered, yaml) = typed(key, &value)?;
-            let parts: Vec<&str> = key.path.split('.').collect();
-            let before = current(path, key.path);
-            let content = read_text(path)?;
-            let text = edit_config_text(&content, &[(&parts, rendered, yaml)])?;
-            let done = commit(path, &text)?;
+            let (before, now, done) = write_key(path, key, &value)?;
             Ok(json!({
                 "success": true,
                 "key": key.path,
                 "was": before,
-                "now": current(path, key.path),
+                "now": now,
                 "backup": done.backup.map(|b| b.display().to_string()),
                 "note": "The daemon reloads the config file by itself."
             }))
@@ -342,6 +352,28 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
         Some(other) => bail!("unknown action: {other}"),
         None => bail!("missing action"),
     }
+}
+
+/// Change one listed key in the config file, safely (see the module notes): the value is checked
+/// against the key's type, only that key changes, and the result must load. Returns the value
+/// before, the value now and what the commit kept.
+///
+/// This does not ask anyone. The chat tool calls it only after the owner approved the call; the
+/// settings cards call it from the owner's tap on the card, which is the approval.
+pub fn write_key(path: &Path, key: &Key, value: &Value) -> Result<(Value, Value, Committed)> {
+    let (rendered, yaml) = typed(key, value)?;
+    let parts: Vec<&str> = key.path.split('.').collect();
+    let before = current(path, key.path);
+    let content = read_text(path)?;
+    let text = edit_config_text(&content, &[(&parts, rendered, yaml)])?;
+    let done = commit(path, &text)?;
+    let now = current(path, key.path);
+    Ok((before, now, done))
+}
+
+/// The value in force for a listed key in the real config file, `null` when it cannot be read.
+pub fn read_key(key: &Key) -> Value {
+    current(&HqConfig::config_file_path(), key.path)
 }
 
 fn requested(args: &Value) -> Result<(&'static Key, Value)> {
@@ -399,7 +431,9 @@ fn checked_url(raw: &str) -> Result<url::Url> {
         bail!("the URL has no host");
     }
     if !url.username().is_empty() || url.password().is_some() {
-        bail!("the URL carries a username or password; keys are never put in a chat");
+        bail!(
+            "the URL carries a username or password; keys are never put in a chat. Put the key in the config file yourself, then ask again"
+        );
     }
     if let Some(q) = url.query() {
         let q = q.to_lowercase();
@@ -408,7 +442,7 @@ fn checked_url(raw: &str) -> Result<url::Url> {
             .any(|w| q.contains(w))
         {
             bail!(
-                "the URL's query looks like it carries a credential; keys are never put in a chat"
+                "the URL's query looks like it carries a credential; keys are never put in a chat. Put the key in the config file yourself, then ask again"
             );
         }
     }
@@ -429,9 +463,9 @@ fn server_args(args: &Value) -> Result<(String, url::Url)> {
     Ok((name.to_string(), url))
 }
 
-/// The line index of the top-level `remote_mcp:` key.
-fn list_line(lines: &[String]) -> Option<usize> {
-    locate(lines, 0, lines.len(), 0, "remote_mcp")
+/// The line index of the top-level list key `key` (`remote_mcp`, `self_tools`).
+fn list_line(lines: &[String], key: &str) -> Option<usize> {
+    locate(lines, 0, lines.len(), 0, key)
 }
 
 /// The `- name:` first line of the entry called `name` at or after `from`, and its dash indent.
@@ -478,15 +512,15 @@ fn parse(text: &str) -> Result<serde_yaml::Value> {
     serde_yaml::from_str(text).map_err(|e| anyhow::anyhow!("the config file does not parse: {e}"))
 }
 
-fn entries_of(root: &serde_yaml::Value) -> Vec<serde_yaml::Value> {
-    root.get("remote_mcp")
+fn entries_of(root: &serde_yaml::Value, key: &str) -> Vec<serde_yaml::Value> {
+    root.get(key)
         .and_then(|v| v.as_sequence())
         .cloned()
         .unwrap_or_default()
 }
 
-fn names_in(root: &serde_yaml::Value) -> Vec<String> {
-    entries_of(root)
+fn names_in(root: &serde_yaml::Value, key: &str) -> Vec<String> {
+    entries_of(root, key)
         .iter()
         .filter_map(|e| e.get("name").and_then(|n| n.as_str()).map(str::to_string))
         .collect()
@@ -494,26 +528,52 @@ fn names_in(root: &serde_yaml::Value) -> Vec<String> {
 
 /// `content` with a server added to `remote_mcp`, or why it cannot be done safely.
 pub fn add_server_text(content: &str, name: &str, url: &str) -> Result<String> {
+    let mut entry = serde_yaml::Mapping::new();
+    entry.insert("name".into(), name.into());
+    entry.insert("url".into(), url.into());
+    entry.insert("live_user_turn_only".into(), true.into());
+    add_entry_text(content, "remote_mcp", "remote MCP server", name, &entry)
+}
+
+/// `content` with `entry` (its first key `name`) added to the top-level list `key`, or why it
+/// cannot be done safely. Everything else in the file stays byte for byte, and the result is
+/// parsed again and compared with what was expected, so an edit that would change more than the
+/// one entry writes nothing.
+pub fn add_entry_text(
+    content: &str,
+    key: &str,
+    what: &str,
+    name: &str,
+    entry: &serde_yaml::Mapping,
+) -> Result<String> {
     let before = parse(content)?;
-    if names_in(&before).iter().any(|n| n == name) {
-        bail!("a remote MCP server called `{name}` already exists");
+    if names_in(&before, key).iter().any(|n| n == name) {
+        bail!("a {what} called `{name}` already exists");
     }
     let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-    let item = |pad: usize| {
+    let body = serde_yaml::to_string(entry)
+        .map_err(|e| anyhow::anyhow!("could not write the entry: {e}"))?;
+    let item = |pad: usize| -> Vec<String> {
         let p = " ".repeat(pad);
-        vec![
-            format!("{p}- name: {name}"),
-            format!("{p}  url: {url}"),
-            format!("{p}  live_user_turn_only: true"),
-        ]
+        body.lines()
+            .enumerate()
+            .map(|(i, l)| {
+                if i == 0 {
+                    format!("{p}- {l}")
+                } else {
+                    format!("{p}  {l}")
+                }
+            })
+            .collect()
     };
-    match list_line(&lines) {
+    let header = format!("{key}:");
+    match list_line(&lines, key) {
         None => {
-            lines.push("remote_mcp:".to_string());
+            lines.push(header);
             lines.extend(item(2));
         }
         Some(i) => {
-            let rest = lines[i]["remote_mcp:".len()..]
+            let rest = lines[i][header.len()..]
                 .split(" #")
                 .next()
                 .unwrap_or("")
@@ -521,7 +581,7 @@ pub fn add_server_text(content: &str, name: &str, url: &str) -> Result<String> {
                 .to_string();
             let end = list_block_end(&lines, i);
             if rest == "[]" || rest == "~" || rest == "null" {
-                lines[i] = "remote_mcp:".to_string();
+                lines[i] = header;
                 let new = item(2);
                 for (k, l) in new.into_iter().enumerate() {
                     lines.insert(i + 1 + k, l);
@@ -536,17 +596,13 @@ pub fn add_server_text(content: &str, name: &str, url: &str) -> Result<String> {
                     lines.insert(end + k, l);
                 }
             } else {
-                bail!("`remote_mcp` is written on one line in the config file; edit it there");
+                bail!("`{key}` is written on one line in the config file; edit it there");
             }
         }
     }
     let mut text = lines.join("\n");
     text.push('\n');
     let mut expected = before;
-    let mut entry = serde_yaml::Mapping::new();
-    entry.insert("name".into(), name.into());
-    entry.insert("url".into(), url.into());
-    entry.insert("live_user_turn_only".into(), true.into());
     if expected.is_null() {
         expected = serde_yaml::Value::Mapping(Default::default());
     }
@@ -554,16 +610,16 @@ pub fn add_server_text(content: &str, name: &str, url: &str) -> Result<String> {
         .as_mapping_mut()
         .ok_or_else(|| anyhow::anyhow!("the config file's top level is not a mapping"))?;
     let list = map
-        .entry("remote_mcp".into())
+        .entry(key.into())
         .or_insert_with(|| serde_yaml::Value::Sequence(Vec::new()));
     if list.is_null() {
         *list = serde_yaml::Value::Sequence(Vec::new());
     }
     list.as_sequence_mut()
-        .ok_or_else(|| anyhow::anyhow!("`remote_mcp` is not a list"))?
-        .push(serde_yaml::Value::Mapping(entry));
+        .ok_or_else(|| anyhow::anyhow!("`{key}` is not a list"))?
+        .push(serde_yaml::Value::Mapping(entry.clone()));
     if parse(&text)? != expected {
-        bail!("the edit would change more than the new server, so nothing was written");
+        bail!("the edit would change more than the new {what}, so nothing was written");
     }
     Ok(text)
 }
@@ -589,13 +645,19 @@ fn list_block_end(lines: &[String], i: usize) -> usize {
 
 /// `content` without the server called `name`, or why it cannot be done safely.
 pub fn remove_server_text(content: &str, name: &str) -> Result<String> {
+    remove_entry_text(content, "remote_mcp", "remote MCP server", name)
+}
+
+/// `content` without the entry called `name` in the top-level list `key`, or why it cannot be
+/// done safely. The same re-parse check as [`add_entry_text`].
+pub fn remove_entry_text(content: &str, key: &str, what: &str, name: &str) -> Result<String> {
     let before = parse(content)?;
-    if !names_in(&before).iter().any(|n| n == name) {
-        bail!("there is no remote MCP server called `{name}`");
+    if !names_in(&before, key).iter().any(|n| n == name) {
+        bail!("there is no {what} called `{name}`");
     }
     let mut lines: Vec<String> = content.lines().map(str::to_string).collect();
-    let Some(list) = list_line(&lines) else {
-        bail!("`remote_mcp` is not written as a block in the config file; edit it there");
+    let Some(list) = list_line(&lines, key) else {
+        bail!("`{key}` is not written as a block in the config file; edit it there");
     };
     let end = list_block_end(&lines, list);
     let Some((start, dash)) = entry_start(&lines, list + 1, end, name) else {
@@ -609,19 +671,16 @@ pub fn remove_server_text(content: &str, name: &str) -> Result<String> {
     let end = list_block_end(&lines, list);
     if (list + 1..end).all(|j| is_blank_or_comment(&lines[j])) {
         lines.drain(list + 1..end);
-        lines[list] = "remote_mcp: []".to_string();
+        lines[list] = format!("{key}: []");
     }
     let mut text = lines.join("\n");
     text.push('\n');
     let mut expected = before;
-    if let Some(seq) = expected
-        .get_mut("remote_mcp")
-        .and_then(|v| v.as_sequence_mut())
-    {
+    if let Some(seq) = expected.get_mut(key).and_then(|v| v.as_sequence_mut()) {
         seq.retain(|e| e.get("name").and_then(|n| n.as_str()) != Some(name));
     }
     if parse(&text)? != expected {
-        bail!("the edit would change more than the removed server, so nothing was written");
+        bail!("the edit would change more than the removed {what}, so nothing was written");
     }
     Ok(text)
 }
@@ -677,7 +736,7 @@ fn run_add(path: &Path, args: &Value) -> Result<Value> {
         "added": name,
         "url": url.as_str(),
         "backup": done.backup.map(|b| b.display().to_string()),
-        "note": "It has no key and its tools are off for turns the owner did not type. If it needs a key, add api_key to its entry in the config file. The tools appear in a new chat."
+        "note": "It has no key and its tools are off for turns the owner did not type. If it needs a key, add api_key to its entry in the config file. They should appear from your next message; no new chat is needed."
     }))
 }
 

@@ -89,7 +89,8 @@ days between offers.
 |---|---|---|
 | `now_due` | the owner's open tasks due or overdue (made in HQ's chat or assigned to `owner`; tomorrow's from 17:00) | one task by name, or a count |
 | `now_waiting` | blocked or in-review tasks that wait on the owner | one task by name, or a count |
-| `now_matter` | the open matters note's entries, 1 to 30 days old, not already covered by a task above | "Pick up: ..." |
+| `now_topic` | with Topics on: one live topic of the main chat that has been quiet 2 to 21 days, has at least 3 messages and (for an initiative topic) an initiative that still has an open task; only a name a model may see (`hq_db::topics::trust`), never an HQ-made one; key `topic:<id>`; a tap counts as activity in the topic (`hq_db::topics::quiet::touch`) | "Pick up: <topic name>" |
+| `now_matter` | the open matters note's entries, 1 to 30 days old, not already covered by a task or topic above | "Pick up: ..." |
 | `now_backup` | no backup set up, none written yet, or the newest more than 2 days old (`hq_backup::health`); one key a week (`backup:<ISO week>`), after tasks and before matters | "No backup is set up", "Last backup 5 days ago" |
 
 Nothing is suggested before 06:00 or from 22:00 in the owner's zone, or when nothing is pending.

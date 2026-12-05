@@ -92,7 +92,7 @@ pub fn judge(f: &PrFacts) -> Result<(), String> {
     }
     if is_protected_branch(&f.head_ref, Some(&f.default_branch)) {
         return Err(format!(
-            "{} is a protected branch and is never merged from",
+            "{} is a protected branch and is never merged from; ask the owner to merge it by hand",
             f.head_ref
         ));
     }

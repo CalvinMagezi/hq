@@ -72,10 +72,10 @@ pub fn create_default_registry(
         db.clone(),
         format!("mcp-{}", uuid::Uuid::new_v4()),
     )));
-    tools.push(Box::new(skill_manage_tool::SkillManageTool::new(
-        skills_dir,
-        skills_write_approval,
-    )));
+    tools.push(Box::new(
+        skill_manage_tool::SkillManageTool::new(skills_dir, skills_write_approval)
+            .with_ask(db.clone()),
+    ));
     tools.push(Box::new(task_lifecycle_settings::TaskLifecycleSetTool));
     tools.push(Box::new(slash_commands::SlashCommandManageTool::new(
         vault_path.clone(),
@@ -123,17 +123,28 @@ pub fn create_default_registry(
     tools.push(Box::new(web::WebFetchHqTool));
 
     tools.extend(coding::create_coding_tools());
+    // Settings: `get` is free; `set` runs only on a call the owner approved (connector card).
+    tools.push(Box::new(hq_tools::config_edit::ConfigEditTool));
     let write_repos = config
         .map(|c| c.github_write.repos.clone())
         .unwrap_or_default();
     tools.extend(github::create_github_tools(&write_repos));
     tools.extend(system_info::create_system_info_tools(vault_path.clone()));
     tools.extend(budget_status::create_budget_status_tools(db.clone()));
-    tools.extend(notify::create_notify_tools(db.clone(), config));
+    tools.extend(notify::create_notify_tools(
+        db.clone(),
+        vault_path.clone(),
+        config,
+    ));
     tools.extend(inbox_clear::create_inbox_clear_tools(db.clone(), config));
+    tools.extend(hq_tools::identity_note::create_identity_note_tools(
+        vault_path.clone(),
+        db.clone(),
+    ));
     // MCP callers hold an owner's key and have no chat, so a reminder from here has no thread.
     tools.extend(hq_tools::reminders::tools::create_remind_tools(
         db.clone(),
+        vault_path.clone(),
         None,
         &config.map(|c| c.reminders.clone()).unwrap_or_default(),
     ));
@@ -561,7 +572,7 @@ mod tests {
             "imagegen",
             "hq_ask",
             "agent_message_send",
-            "config_manage",
+            "config_edit",
             "gws",
         ] {
             assert!(

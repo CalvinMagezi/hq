@@ -173,6 +173,10 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/models", get(model_api::list_handler))
         .route("/api/model", post(model_api::pick_handler))
         .route(
+            "/api/settings/cards/{id}",
+            get(settings_cards::view_handler).post(settings_cards::change_handler),
+        )
+        .route(
             "/api/settings/provider-key",
             post(provider_keys::replace_handler),
         )
@@ -277,6 +281,61 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route(
             "/api/threads/{thread_id}/messages",
             get(threads_api::get_thread_messages_handler),
+        )
+        .route(
+            "/api/topics/config",
+            get(topics_api::config_handler).put(topics_api::set_config_handler),
+        )
+        .route(
+            "/api/topics",
+            get(topics_api::list_handler).post(topic_notes_api::create_handler),
+        )
+        .route("/api/topics/locate", get(topics_api::locate_handler))
+        .route("/api/topics/fold", post(topics_api::fold_handler))
+        .route(
+            "/api/threads/{thread_id}/edit-impact",
+            get(topic_send::impact_handler),
+        )
+        .route(
+            "/api/topics/events/{event_id}/undo",
+            post(topics_api::undo_handler),
+        )
+        .route("/api/topics/{id}", get(topics_api::detail_handler))
+        .route(
+            "/api/topics/{id}/messages",
+            get(topics_api::messages_handler),
+        )
+        .route("/api/topics/{id}/rename", post(topics_api::rename_handler))
+        .route("/api/topics/{id}/merge", post(topics_api::merge_handler))
+        .route("/api/topics/{id}/move", post(topics_api::move_handler))
+        .route(
+            "/api/topics/{id}/keep-open",
+            post(topics_api::keep_open_handler),
+        )
+        .route(
+            "/api/topics/{id}/notes",
+            get(topic_notes_api::notes_handler),
+        )
+        .route(
+            "/api/topics/{id}/notes/add",
+            post(topic_notes_api::add_note_handler),
+        )
+        .route(
+            "/api/topics/{id}/notes/remove",
+            post(topic_notes_api::remove_note_handler),
+        )
+        .route(
+            "/api/topics/{id}/folders/bind",
+            post(topic_notes_api::bind_folder_handler),
+        )
+        .route(
+            "/api/topics/{id}/folders/unbind",
+            post(topic_notes_api::unbind_folder_handler),
+        )
+        .route("/api/topics/{id}/remove", post(topics_api::remove_handler))
+        .route(
+            "/api/topics/{id}/bring-back",
+            post(topics_api::bring_back_handler),
         )
         .route(
             "/api/threads/{thread_id}/messages/{message_id}/star",
@@ -720,6 +779,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     notifications_watch::spawn_notifications_watcher(state.clone());
     web_push::spawn_dispatcher(state.clone());
     reply_notice::spawn(state.clone());
+    topic_idle::spawn(state.clone());
     tasks_watch::spawn_tasks_watcher(state.clone());
     // Both act on coding-agent sessions and sub-agent runs, which Lite does not have.
     if !state.profile().is_lite() {

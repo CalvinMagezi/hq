@@ -139,7 +139,7 @@ pub fn refusal(args: &Value, cfg: &AgentHostConfig, guest: bool) -> Option<Strin
     }
     if text(args, "policy").eq_ignore_ascii_case("none") {
         return Some(
-            "An unsandboxed helper runs under a command policy (builder by default); policy none is not allowed with it.".into(),
+            "An unsandboxed helper runs under a command policy (builder by default); policy none is not allowed with it. Leave the policy out, or pick another one.".into(),
         );
     }
     None

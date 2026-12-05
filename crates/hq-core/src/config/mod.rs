@@ -27,11 +27,13 @@ mod quota;
 pub mod recovery;
 mod relay;
 mod reminders;
+mod self_tools;
 mod self_update;
 mod skills;
 mod stack;
 mod suite;
 mod tasks;
+mod topics;
 mod unsandboxed;
 mod usage_ledger;
 mod vault_watch;
@@ -89,17 +91,20 @@ pub use profile::{
 pub use quota::QuotaConfig;
 pub use relay::*;
 pub use reminders::RemindersConfig;
+pub use self_tools::{IDLE_DAYS, MAX_ENABLED, SelfToolConfig};
 pub use self_update::SelfUpdateConfig;
 pub use skills::{BuiltinSkillsConfig, SkillsConfig};
 pub use stack::{Specialist, StackConfig};
 pub use suite::{
-    DASHBOARD_REFRESH_MAX_NOTES, DASHBOARD_REFRESH_MIN_MINUTES, DashboardRefreshConfig, SuiteConfig,
+    DASHBOARD_REFRESH_FORMATS, DASHBOARD_REFRESH_MAX_FILES, DASHBOARD_REFRESH_MAX_NOTES,
+    DASHBOARD_REFRESH_MIN_MINUTES, DashboardRefreshConfig, RefreshFile, SuiteConfig,
 };
 pub use tasks::{
     ALL_TIERS, AutonomyGate, DEFAULT_LEASE_TTL_SECS, DEFAULT_STALE_AFTER_HOURS, LeaseMode,
     MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, StalePassMode,
     TasksConfig, VerificationConfig, VerificationMode,
 };
+pub use topics::{TopicRoute, TopicsConfig};
 pub use unsandboxed::UnsandboxedConfig;
 pub use usage_ledger::UsageLedgerConfig;
 pub use vault_watch::{VaultWatchConfig, VaultWatchMode};
@@ -312,6 +317,10 @@ pub struct HqConfig {
     #[serde(default)]
     pub reminders: RemindersConfig,
 
+    /// Topics in the main chat. Off by default (`docs/TOPICS_CONTRACT.md`).
+    #[serde(default)]
+    pub topics: TopicsConfig,
+
     /// How quiet the Inbox is about helper sessions (`inbox.fleet`).
     #[serde(default)]
     pub inbox: InboxConfig,
@@ -391,6 +400,11 @@ pub struct HqConfig {
     /// Remote MCP servers bridged into HQ's tool registry.
     #[serde(default)]
     pub remote_mcp: Vec<RemoteMcpServer>,
+
+    /// Tools HQ made for itself that the owner approved (`hq_tools::my_tool`). Written only by the
+    /// approved-card path.
+    #[serde(default)]
+    pub self_tools: Vec<SelfToolConfig>,
 
     /// Repositories the `github_write` tool may push `hq/` branches to (off when empty).
     #[serde(default)]
@@ -564,6 +578,7 @@ impl Default for HqConfig {
             self_update: SelfUpdateConfig::default(),
             disk_watchdog: DiskWatchdogConfig::default(),
             reminders: RemindersConfig::default(),
+            topics: TopicsConfig::default(),
             inbox: InboxConfig::default(),
             backup: BackupConfig::default(),
             vault_watch: VaultWatchConfig::default(),
@@ -583,6 +598,7 @@ impl Default for HqConfig {
             github_copilot: GitHubCopilotConfig::default(),
             governance: GovernanceConfig::default(),
             remote_mcp: Vec::new(),
+            self_tools: Vec::new(),
             github_write: GithubWriteConfig::default(),
             skills: SkillsConfig::default(),
             decisions: DecisionsConfig::default(),

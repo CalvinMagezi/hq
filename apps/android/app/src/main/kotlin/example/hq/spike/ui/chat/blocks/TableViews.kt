@@ -3,6 +3,7 @@ package example.hq.spike.ui.chat.blocks
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -166,7 +167,9 @@ fun TableBlockView(t: Block.Table, onExpand: () -> Unit) {
         val widths = if (fits) natural.map { it * (room.value / natural.fold(0.dp) { a, w -> a + w }.value) } else filled(pinned(natural), room)
         val heights = remember(t, widths) { rowHeights(t, widths, tm, density) }
         val hs = rememberScrollState()
-        BlockFrame {
+        // A table that does not fit opens full screen from a tap anywhere on it (a sideways drag still scrolls it), not only from the Expand button.
+        val expandLabel = stringResource(R.string.chat_table_expand_label)
+        BlockFrame(if (fits) Modifier else Modifier.clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = expandLabel, onClick = onExpand)) {
             if (!fits) {
                 BlockHeader(HqIcons.Table, "${t.rows.size} rows · ${t.headers.size} columns", HeaderLabel, Mts.InkMuted) { IconAction(HqIcons.Expand, "Expand table", onClick = onExpand) }
             }

@@ -282,11 +282,13 @@ class ShellActivity : ComponentActivity() {
         example.hq.spike.update.AppVisibility.visible = true
         if (AppLock.wasSet(this) && AppLock.awayTooLong(stoppedAt, System.currentTimeMillis(), awayMinutes)) lockNow()
         stoppedAt = null
+        chat.returned()
     }
 
     override fun onStop() {
         example.hq.spike.update.AppVisibility.visible = false
         stoppedAt = System.currentTimeMillis()
+        chat.left()
         super.onStop()
     }
 
@@ -347,7 +349,7 @@ class ShellActivity : ComponentActivity() {
             Place.Chat -> { t.id?.let(chat::openLinked); if (t.compose) chat.focusComposer() }
             Place.Inbox -> t.id?.let(inbox::openItem)
             Place.Tasks -> if (t.away) tasks.actions.onAway(true) else t.id?.let { tasks.openById(it) { } }
-            Place.Notes -> { t.path?.let(notes::openNote); t.noteId?.let(notes::openNoteById); t.search?.let { openSearch(example.hq.spike.ui.search.SearchStart(it)) } }
+            Place.Notes -> { t.path?.let(notes::openNote); t.folder?.let(notes::openFolder); t.noteId?.let(notes::openNoteById); t.search?.let { openSearch(example.hq.spike.ui.search.SearchStart(it)) } }
             Place.Helpers -> if (t.github) helpers.openGithubAfterConnect() else t.id?.let(helpers::openSession)
         }
         t.web?.let { WebPage.fromSlug(it) }?.let { web = it }
@@ -532,7 +534,7 @@ class ShellActivity : ComponentActivity() {
             val shown: Connection = if (fixture == null) status else Connection.Connected
             // The sheet shows what the server last said; once HQ is not reachable the usage line is gone, and so is the sheet.
             LaunchedEffect(shown is Connection.Connected) { if (shown !is Connection.Connected) usageOpen = false }
-            searchSources = { example.hq.spike.ui.search.SearchSources(tasksState.tasks, chatState.chats, helpersState.cards, shown is Connection.ServerUnreachable || shown is Connection.ServerSignedOut, (notesState.recent + notesState.pinned).flatMap { it.tags }.distinct()) }
+            searchSources = { example.hq.spike.ui.search.SearchSources(tasksState.tasks, chatState.chats, helpersState.cards, shown is Connection.ServerUnreachable || shown is Connection.ServerSignedOut, (notesState.recent + notesState.pinned).flatMap { it.tags }.distinct(), chatState.topics.on) }
             val startupFixture = when (fixtureName) { "x-starting" -> Startup.Starting; else -> null }
             val firstDone = remember(status) { FirstLaunch.isDone(this@ShellActivity) }
             val firstRunUi by firstRun.ui.collectAsStateWithLifecycle()
@@ -644,7 +646,7 @@ class ShellActivity : ComponentActivity() {
                     },
                     request = requested, onRequestHandled = { requested = null },
                     aboveBar = { place -> if (place != Place.Tasks) tasksState.line?.let { Snack(it, tasks.actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) } },
-                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    overlay = { ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place
@@ -731,6 +733,9 @@ class ShellActivity : ComponentActivity() {
                 onChat = { c -> shownResult { go(Place.Chat); chat.actions.onOpenChat(c.id) } },
                 onHelper = { h -> shownResult { go(Place.Helpers); helpers.openSession(h.id) } },
                 onMessage = { m -> shownResult { go(Place.Chat); chat.openAt(m.threadId, m.messageId) } },
+                onTopic = { t -> shownResult { go(Place.Chat); chat.showTopic(t.topic) } },
+                onBringBack = { t -> shownResult { go(Place.Chat); chat.bringBack(t.topic) } },
+                onTagTopic = { ref -> shownResult { notes.openTopic(ref) } },
                 onAsk = { hits ->
                     search.actions.onHide(); resumeSearch = false
                     chat.startChatWith(hits.map { ContextRef(ContextRef.Kind.Note, it.path, it.title) })
@@ -797,7 +802,7 @@ class ShellActivity : ComponentActivity() {
         // A question asked from a note is a message in the thread that names the note, so its card is read from there each time.
         val noteAsks = androidx.compose.runtime.remember(chatState.messages) { example.hq.spike.ui.chat.NoteAsks.cards(chatState.messages) }
         val ask = example.hq.spike.ui.notes.NoteAskHooks(noteAsks, onAsk = chat.actions.onAskNote, onOpenChat = { notes.closeAll(); go(Place.Chat) })
-        NotesOverlays(notesState, notes.actions, ask) { items ->
+        NotesOverlays(notesState, notes.actions, ask, onTopicChat = { ref -> notes.closeAll(); go(Place.Chat); chat.showTopic(ref) }) { items ->
             notes.closeAll()
             chat.startChatWith(items.map { (path, title) -> ContextRef(ContextRef.Kind.Note, path, title) })
             go(Place.Chat)

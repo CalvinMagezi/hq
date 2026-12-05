@@ -64,7 +64,35 @@
         <data android:mimeType="text/plain"/>
       </intent-filter>
     </activity>
+    <activity android:name=".share.ShareActivity" android:exported="true" android:theme="@style/Theme.AgentHQ.Capture" android:excludeFromRecents="true" android:taskAffinity="" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden" android:label="@string/share_label">
+      <intent-filter>
+        <action android:name="android.intent.action.SEND"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="image/*"/>
+        <data android:mimeType="application/*"/>
+        <data android:mimeType="text/csv"/>
+        <data android:mimeType="text/markdown"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.SEND_MULTIPLE"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="image/*"/>
+        <data android:mimeType="application/*"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.PROCESS_TEXT"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/plain"/>
+      </intent-filter>
+    </activity>
     <receiver android:name=".update.InstallResultReceiver" android:exported="false"/>
+    <receiver android:name=".capture.AskWidget" android:exported="false" android:label="@string/widget_ask_text">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask_info"/>
+    </receiver>
+    <service android:name=".voice.AskTileService" android:exported="true" android:label="@string/tile_ask_label" android:icon="@drawable/ic_tile_mic" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+    </service>
     <receiver android:name=".capture.CaptureWidget" android:exported="false" android:label="Capture">
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_capture_info"/>
@@ -95,7 +123,7 @@
     <service android:name=".voice.OnDeviceRecognitionService" android:exported="true" android:enabled="@bool/recognition_service_enabled">
       <intent-filter><action android:name="android.speech.RecognitionService"/></intent-filter>
     </service>
-    <activity android:name=".voice.VoiceActivity" android:exported="false" android:theme="@style/Theme.AgentHQ.Capture" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleTask" android:label="Hey HQ"/>
+    <activity android:name=".voice.VoiceActivity" android:exported="false" android:theme="@style/Theme.AgentHQ.Capture" android:excludeFromRecents="true" android:taskAffinity="" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize" android:label="Hey HQ"/>
     <receiver android:name=".BootReceiver" android:exported="true">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED"/>

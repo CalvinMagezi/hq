@@ -84,19 +84,21 @@ pub const TOOLS: &[Entry] = &[
         in_chat: true,
         instead: "ask in the main chat which models are available",
     },
+    // Shows a card and changes nothing: the owner's tap on the card is what changes a setting. It
+    // is still withheld from a turn nobody typed, so only the owner's own chat can put one up.
+    Entry {
+        tool: "settings_show",
+        class: Class::Read,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat what you can change",
+    },
     Entry {
         tool: "task_lifecycle_set",
         class: Class::Change,
         withheld_on: NOT_TYPED,
         in_chat: true,
         instead: "ask in the main chat to change how tasks are closed",
-    },
-    Entry {
-        tool: "config_manage",
-        class: Class::Change,
-        withheld_on: NOT_TYPED,
-        in_chat: false,
-        instead: "ask in the main chat to change a setting",
     },
     Entry {
         tool: "config_edit",
@@ -118,6 +120,13 @@ pub const TOOLS: &[Entry] = &[
         withheld_on: NOT_TYPED,
         in_chat: true,
         instead: "ask in the main chat to remove an MCP server",
+    },
+    Entry {
+        tool: "my_tool",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to run or make a tool",
     },
     Entry {
         tool: "host_add",
@@ -261,10 +270,6 @@ mod tests {
         }
         let note = withheld_note(Provenance::Automated).unwrap();
         assert!(note.contains("task_lifecycle_set") && note.contains("model_switch"));
-        assert!(
-            !note.contains("config_manage"),
-            "MCP-only tools stay out of the note"
-        );
         assert!(note.contains("automated turn"));
     }
 

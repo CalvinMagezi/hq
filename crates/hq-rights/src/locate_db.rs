@@ -33,6 +33,46 @@ pub(crate) const MAPPED: &[Mapped] = &[
     m("chat_threads", "thread_id", Thing::ChatThread),
     m("chat_messages", "thread_id", Thing::ChatThread),
     m("thread_folds", "thread_id", Thing::ChatThread),
+    // Topics are a view over a chat: a topic's name, its tag and what the owner did with it belong
+    // to the chat, and they go with it (`ON DELETE CASCADE`).
+    m("topics", "thread_id", Thing::ChatThread),
+    m("topic_messages", "thread_id", Thing::ChatThread),
+    m("topic_folds", "thread_id", Thing::ChatThread),
+    m("topic_events", "thread_id", Thing::ChatThread),
+    m("chat_seen", "thread_id", Thing::ChatThread),
+    m("topic_classified", "thread_id", Thing::ChatThread),
+    m("topic_links", "thread_id", Thing::ChatThread),
+    m("topic_route_log", "thread_id", Thing::ChatThread),
+    m(
+        "topic_edges",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
+    m(
+        "topic_vectors",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
+    m(
+        "topic_fold_messages",
+        "(SELECT f.thread_id FROM topic_folds f WHERE f.id = fold_id)",
+        Thing::ChatThread,
+    ),
+    m(
+        "topic_summaries",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
+    m(
+        "topic_folders",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
+    m(
+        "topic_tag_aliases",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
     m("tasks", "display_id", Thing::Task),
     m(
         "task_comments",
@@ -52,6 +92,8 @@ pub(crate) const MAPPED: &[Mapped] = &[
     m("memories", "CAST(id AS TEXT)", Thing::Memory),
     m("reminders", "id", Thing::Reminder),
     m("vault_cache", "path", Thing::Note),
+    m("note_index", "path", Thing::Note),
+    m("topic_notes", "note_ref", Thing::Note),
     m("note_prev", "path", Thing::Note),
     m("note_provenance", "path", Thing::Note),
     m("link_captures", "path", Thing::Note),

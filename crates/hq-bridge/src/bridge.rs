@@ -8,6 +8,7 @@ use crate::door::{EDGE_ALPN, EdgeDoor, EdgeService, LABEL_BYTES};
 use crate::host::{self, OpenTicket, PairingSpec, Registrar, Tuning};
 use crate::join::{self, JoinOptions, JoinResult, target_from};
 use crate::key::load_or_create_key;
+use crate::seen::{SEEN_EVERY, note_seen};
 use crate::services::{SVC_ALPN, ServiceProtocol, Services};
 use crate::setup::{
     Role, SETUP_ALPN, SetupConfig, SetupOutcome, SetupProtocol, SetupState, machine_setup,
@@ -272,7 +273,14 @@ impl EndpointHooks for ServiceGate {
             Some((REJECT_UNPAIRED, REASON_NOT_PAIRED))
         };
         match refused {
-            None => AfterHandshakeOutcome::accept(),
+            None => {
+                // Every inbound connection from a paired machine passes here, whichever protocol
+                // it speaks, so this is where "last seen" is recorded for all of them.
+                if paired_only.contains(&conn.alpn()) {
+                    note_seen(&self.db, conn.remote_id());
+                }
+                AfterHandshakeOutcome::accept()
+            }
             Some((code, reason)) => AfterHandshakeOutcome::Reject {
                 error_code: code.into(),
                 reason: reason.to_vec(),
@@ -311,30 +319,34 @@ impl ProtocolHandler for Service {
         if refused(&self.db, &conn, id).await {
             return Ok(());
         }
-        self.touch(id);
-        while let Ok((send, recv)) = conn.accept_bi().await {
-            if refused(&self.db, &conn, id).await {
-                break;
+        // The gate noted the open; a connection kept open for days is noted again every minute.
+        let mut tick = tokio::time::interval(SEEN_EVERY);
+        tick.tick().await;
+        loop {
+            tokio::select! {
+                stream = conn.accept_bi() => {
+                    let Ok((send, recv)) = stream else { break };
+                    if refused(&self.db, &conn, id).await {
+                        break;
+                    }
+                    tokio::spawn((self.handler)(PeerStream {
+                        peer: id,
+                        send,
+                        recv,
+                    }));
+                }
+                _ = tick.tick() => {
+                    if refused(&self.db, &conn, id).await {
+                        break;
+                    }
+                    note_seen(&self.db, id);
+                }
             }
-            tokio::spawn((self.handler)(PeerStream {
-                peer: id,
-                send,
-                recv,
-            }));
         }
         self.revoker
             .connection_ended(&id, conn.close_reason().as_ref(), SERVICE_ALPN)
             .await;
         Ok(())
-    }
-}
-
-impl Service {
-    fn touch(&self, id: EndpointId) {
-        let db = self.db.clone();
-        tokio::task::spawn_blocking(move || {
-            let _ = peers::touch(&db, &id.to_string());
-        });
     }
 }
 
@@ -399,6 +411,30 @@ impl Drop for PeerClaim {
     }
 }
 
+/// How many times [`retry_db`] asks, and how long it waits between asks (about 5 s in all).
+const DB_ATTEMPTS: u32 = 100;
+const DB_RETRY_WAIT: Duration = Duration::from_millis(50);
+
+/// Runs a database step again while it errors, up to [`DB_ATTEMPTS`] times, and returns the last
+/// result. For a step that must not be lost to a momentary lock.
+async fn retry_db<T, F, Fut>(mut step: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    let mut attempt = 1;
+    loop {
+        match step().await {
+            Ok(done) => return Ok(done),
+            Err(e) if attempt >= DB_ATTEMPTS => return Err(e),
+            Err(_) => {
+                attempt += 1;
+                tokio::time::sleep(DB_RETRY_WAIT).await;
+            }
+        }
+    }
+}
+
 impl Revoker {
     /// A revoke made on this side. Its caller does any cleanup outside the bridge itself.
     pub(crate) async fn revoke(&self, peer: &EndpointId) -> Result<bool> {
@@ -435,12 +471,20 @@ impl Revoker {
 
     /// The peer told us it revoked us: the callback runs once, while the setup row it may read is
     /// still there, and then the same revoke as one made here.
+    ///
+    /// The close that says "revoked" is one datagram QUIC never sends again, so this is the only
+    /// chance to act on it. A database that errors for a moment (a lock held by another task) is
+    /// asked again, not taken for an answer: reading the error as "not paired" or giving up on the
+    /// revoke would leave this side paired with a peer that has already dropped it.
     pub(crate) async fn learned(&self, peer: &EndpointId) {
         let Some(_claim) = PeerClaim::take(&self.revoking, peer) else {
             return;
         };
-        let paired = matches!(standing(&self.db, *peer).await, Ok(peers::Standing::Paired));
-        if !paired {
+        let standing = retry_db(|| standing(&self.db, *peer)).await;
+        if !matches!(standing, Ok(peers::Standing::Paired)) {
+            if let Err(e) = standing {
+                tracing::warn!(peer = %peer.fmt_short(), "the peer revoked us, but its standing cannot be read: {e:#}");
+            }
             return;
         }
         let callback = self.on_revoked.lock().unwrap().clone();
@@ -452,7 +496,7 @@ impl Revoker {
                 tracing::warn!(peer = %peer.fmt_short(), "the revoke callback failed: {e}");
             }
         }
-        if let Err(e) = self.revoke(peer).await {
+        if let Err(e) = retry_db(|| self.revoke(peer)).await {
             tracing::warn!(peer = %peer.fmt_short(), "the peer revoked us, but the revoke here failed: {e:#}");
         }
     }
@@ -555,8 +599,19 @@ impl Dialer {
         let closed = conn.weak_handle().closed();
         let revoker = self.revoker.clone();
         let served = alpn.to_vec();
+        let db = self.db.clone();
         tokio::spawn(async move {
-            if let Some(closed) = closed.await {
+            // A connection we dialed counts as the peer being there for as long as it stays open.
+            let mut closed = std::pin::pin!(closed);
+            let mut tick = tokio::time::interval(SEEN_EVERY);
+            tick.tick().await;
+            let ended = loop {
+                tokio::select! {
+                    ended = &mut closed => break ended,
+                    _ = tick.tick() => note_seen(&db, id),
+                }
+            };
+            if let Some(closed) = ended {
                 revoker
                     .connection_ended(&id, Some(&closed.reason), &served)
                     .await;
@@ -568,6 +623,7 @@ impl Dialer {
         if refused(&self.db, &conn, id).await {
             bail!("{peer} is not a paired peer");
         }
+        note_seen(&self.db, id);
         Ok(conn)
     }
 }

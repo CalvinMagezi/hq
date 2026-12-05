@@ -1,0 +1,1 @@
+**Scheduled dashboard snapshots show up in the inbox.** When `suite.dashboard_refresh` writes a PDF and a picture of a dashboard note, an inbox item now says so and opens the PDF, on the web and on the phone. A note that fails to snapshot gets an item naming it instead of a line only the daemon log holds. These items are never pushed.

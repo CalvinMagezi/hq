@@ -29,7 +29,7 @@ class HqServices private constructor(private val app: Context) {
 
     /** Chat messages written offline or behind a running reply; [chatSender] sends them when the phone is back online or the reply ends. */
     val chatOutbox = ChatOutbox(java.io.File(app.filesDir, CHAT_OUTBOX_FILE))
-    val chatSender = ChatOutboxSender(chatOutbox, send = { e -> connection.sendChat(e.content, e.threadId, e.clientId, files = e.files) })
+    val chatSender = ChatOutboxSender(chatOutbox, send = { e -> connection.sendChat(e.content, e.threadId, e.clientId, files = e.files, source = e.source, marks = SendMarks(topic = e.topic)) })
 
     /** Saves calendar events HQ asks for; it listens on the same socket for as long as the process lives. */
     private val calendarPrefs = example.hq.spike.calendar.CalendarPrefs(app)

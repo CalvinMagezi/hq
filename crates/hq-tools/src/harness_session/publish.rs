@@ -102,7 +102,9 @@ fn check_text(title: &str, body: &str) -> Result<()> {
 fn host_refusal(e: AgentHostError) -> anyhow::Error {
     match e {
         AgentHostError::Api { code, message } => {
-            anyhow::anyhow!("publish refused ({code}): {message}")
+            anyhow::anyhow!(
+                "publish refused ({code}): {message}. Fix what it names and try again, or ask the owner."
+            )
         }
         other => anyhow::anyhow!("publish failed: {other}"),
     }
@@ -125,7 +127,7 @@ fn worktree_of(db: &Database, session_id: &str) -> Result<Worktree> {
     };
     let (Some(path), Some(branch)) = (checkout.worktree, checkout.branch) else {
         bail!(
-            "only a session working on a branch in its own worktree can publish; a reviewer cannot"
+            "only a session working on a branch in its own worktree can publish; a reviewer cannot. Ask the owner to start a builder helper for work that has to be published."
         );
     };
     Ok(Worktree {

@@ -13,7 +13,9 @@ use async_trait::async_trait;
 fn observer_of(args: &Value) -> Result<String> {
     let named = Some(arg_str(args, "observer").trim().to_string()).filter(|s| !s.is_empty());
     if connector_label(args).is_some() {
-        bail!("a claude.ai connection cannot change subscriptions");
+        bail!(
+            "a claude.ai connection cannot change subscriptions; ask the owner to do it from HQ chat"
+        );
     }
     match (caller_session(args).or(spawned_session(args)), named) {
         (Some(me), Some(other)) if me != other => {

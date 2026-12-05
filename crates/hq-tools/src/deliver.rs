@@ -90,7 +90,32 @@ fn described(vault: &Path, rel: &str, given: &Value) -> Value {
     entry
 }
 
-fn vault_file_is_shareable(vault: &Path, rel: &str) -> bool {
+/// A vault file an inbox item may hand over: [`vault_file_is_shareable`], of a type the owner can
+/// be handed (`FILE_TYPES`), and no larger than `file_deliver` accepts. Returns the clean
+/// vault-relative path, or the reason in words the caller can act on.
+pub fn checked_vault_file(vault: &Path, rel: &str) -> Result<String> {
+    let rel = rel.trim().trim_start_matches("./");
+    if !vault_file_is_shareable(vault, rel) {
+        bail!(
+            "file must be an existing vault file outside HQ's own folders, given as a path from the vault root such as Exports/2026-12/report.xlsx"
+        );
+    }
+    let abs = vault.join(rel);
+    if file_type(&extension_of(&abs)).is_none() {
+        let allowed: Vec<&str> = FILE_TYPES.iter().map(|d| d.ext).collect();
+        bail!(
+            "file type not supported; use one of: {}",
+            allowed.join(", ")
+        );
+    }
+    if std::fs::metadata(&abs).map_or(true, |m| m.len() > MAX_DELIVER_BYTES) {
+        bail!("file can't be read or is larger than 50 MB");
+    }
+    Ok(rel.to_string())
+}
+
+/// Whether `rel` is a plain vault-relative file outside HQ's own folders (`_`- and `.`-folders).
+pub fn vault_file_is_shareable(vault: &Path, rel: &str) -> bool {
     let rel_path = Path::new(rel);
     let plain = !rel.is_empty()
         && rel_path.components().all(|c| match c {

@@ -583,7 +583,14 @@ async fn handle_call_as(
             },
             &args.tool,
         );
-        ErrorData::invalid_params(format!("unknown tool: {}.{suggestion}", args.tool), None)
+        ErrorData::invalid_params(
+            format!(
+                "unknown tool: {}.{suggestion}{}",
+                args.tool,
+                renamed(&args.tool)
+            ),
+            None,
+        )
     })?;
 
     let mut call_args = args.args.unwrap_or(json!({}));
@@ -657,8 +664,9 @@ pub async fn call_tool_whole(
     }
     let t = registry.get(tool).ok_or_else(|| {
         format!(
-            "unknown tool: {tool}.{}",
-            registry.did_you_mean(tool, allowed)
+            "unknown tool: {tool}.{}{}",
+            registry.did_you_mean(tool, allowed),
+            renamed(tool)
         )
     })?;
     let mut args = if args.is_null() { json!({}) } else { args };
@@ -668,8 +676,20 @@ pub async fn call_tool_whole(
         .map_err(|e| format!("tool error: {e}"))
 }
 
+/// What a client that still calls `config_manage` is told. A tombstone for one release: the tool
+/// set any top-level key with no approval, and `config_edit` (listed keys, owner approval) took its
+/// place.
+fn renamed(tool: &str) -> &'static str {
+    if tool == "config_manage" {
+        " It was replaced by config_edit: action get lists the settings it may change, action set \
+         changes one after the owner approves it."
+    } else {
+        ""
+    }
+}
+
 /// Tools a caller inside an HQ-spawned session may not use: they rewrite HQ's own settings.
-const MARKED_DENIED_TOOLS: &[&str] = &["config_manage"];
+const MARKED_DENIED_TOOLS: &[&str] = &["config_edit"];
 
 /// Tools a claude.ai connector may run only once the owner approves that exact call: they act
 /// on the owner's outside accounts, reach the owner's chat or an agent that acts on what it is
@@ -677,11 +697,10 @@ const MARKED_DENIED_TOOLS: &[&str] = &["config_manage"];
 /// the HQ host. Only tools the gateway serves belong here; a registry test checks each name.
 /// Coding-agent session tools are deliberately absent (`docs/plans/claude-connector.md`), and so
 /// are everyday vault and task writes: a vault call waits only when it touches a system folder
-/// ([`SYSTEM_VAULT_FOLDERS`]), and a task call never does.
+/// (`hq_vault::rel_path::system_folders`), and a task call never does.
 pub const CONNECTOR_CONFIRM_TOOLS: &[&str] = &[
     "google_workspace",
     "agent_send_message",
-    "config_manage",
     "host_add",
     "self_update_install",
     "self_update_rollback",
@@ -718,17 +737,6 @@ pub const CONNECTOR_CONFIRM_TOOLS: &[&str] = &[
 /// `hq_vault::rel_path::RelPath` reads it.
 /// Everything else in the vault is the owner's notes, which Claude may create, change, move and
 /// trash freely: a delete there is a move into `_trash/`, kept for 30 days.
-pub const SYSTEM_VAULT_FOLDERS: &[&str] = &[
-    "skills",
-    "_skills",
-    "_commands",
-    "agents",
-    "_system",
-    "_threads",
-    "_data",
-    "_trash",
-    "_mailboxes",
-];
 /// Vault tools that create, change, move or trash a note at `path` (or move one from `from` to
 /// `to`). They wait for approval only when one of those paths is in a system folder.
 const VAULT_WRITE_TOOLS: &[&str] = &[
@@ -772,6 +780,11 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
             .and_then(Value::as_str)
             .is_some_and(|o| !o.is_empty());
     }
+    // Reading the settings asks nobody; changing one waits, and the approved call carries the
+    // owner's attestation (`hq-web::oauth::guard`).
+    if tool == hq_tools::config_edit::CONFIG_TOOL {
+        return hq_tools::config_edit::changes_config(args);
+    }
     // Moving an original to the trash waits; reading, preparing a record and undoing do not.
     if tool == hq_tool_api::office::OFFICE_TOOL {
         let action = args
@@ -804,7 +817,7 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
         )
 }
 
-/// Whether `path` is, or is inside, one of [`SYSTEM_VAULT_FOLDERS`], however it is spelled
+/// Whether `path` is, or is inside, one of `hq_vault::rel_path::system_folders`, however it is spelled
 /// (`./Skills/x`, `.//./skills/x`, `/_System/x`, or the folder alone). The path is read through
 /// the same parser the vault tools use, so a spelling cannot open the file for the tool and
 /// still look ordinary here. A path that does not parse waits too: the tool would refuse it, and
@@ -814,7 +827,7 @@ fn in_system_folder(path: &str) -> bool {
     // still decides.
     let relative = path.trim().trim_start_matches('/');
     !matches!(
-        hq_vault::rel_path::protected_folder(relative, SYSTEM_VAULT_FOLDERS),
+        hq_vault::rel_path::protected_folder(relative, &hq_vault::rel_path::system_folders()),
         Ok(None)
     )
 }
@@ -1041,7 +1054,7 @@ mod tests {
             "harness_session_mode",
             "harness_session_attach",
             "host_send",
-            "config_manage",
+            "config_edit",
             "vault_write_note",
             "bash",
         ] {
@@ -1087,7 +1100,7 @@ mod tests {
             "vault_context",
             "vault_write_note",
             "memory_entity_graph",
-            "config_manage",
+            "config_edit",
             "host_send",
             "bash",
             "agent_message_send",
@@ -1572,28 +1585,59 @@ mod tests {
         assert_eq!(args[key], true);
     }
 
+    /// `config_manage` set any top-level key with no approval. It is gone; a client that still
+    /// names it is told what replaced it, and the replacement asks the owner for every change.
+    #[tokio::test]
+    async fn config_manage_is_gone_and_says_what_replaced_it() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(DummyTool {
+            name: "config_edit",
+        }));
+        let db = hq_db::Database::open_memory().unwrap();
+        let old = serde_json::json!({"tool": "config_manage", "args": {"action": "list"}});
+        let err = handle_call(&registry, Some(old.as_object().unwrap()), &db, None)
+            .await
+            .unwrap_err();
+        assert!(
+            err.message.contains("unknown tool: config_manage")
+                && err.message.contains("replaced by config_edit"),
+            "{}",
+            err.message
+        );
+        let read = serde_json::json!({"action": "get"});
+        let set = serde_json::json!({"action": "set", "key": "daemon.reminders", "value": false});
+        assert!(!needs_owner_confirmation(&registry, "config_edit", &read));
+        assert!(needs_owner_confirmation(&registry, "config_edit", &set));
+        assert!(
+            call_tool_whole(&registry, "config_manage", old["args"].clone(), None)
+                .await
+                .unwrap_err()
+                .contains("replaced by config_edit")
+        );
+    }
+
     #[tokio::test]
     async fn a_marked_caller_cannot_use_the_config_tool_and_null_args_are_tolerated() {
         let mut registry = ToolRegistry::new();
         registry.register(Box::new(DummyTool {
-            name: "config_manage",
+            name: "config_edit",
         }));
         let db = hq_db::Database::open_memory().unwrap();
         let marker = hq_tools::harness_session::SPAWNED_SESSION_ARG;
-        let marked = serde_json::json!({"tool": "config_manage", "args": {marker: "hs-1"}});
+        let marked = serde_json::json!({"tool": "config_edit", "args": {marker: "hs-1"}});
         assert!(
             handle_call(&registry, Some(marked.as_object().unwrap()), &db, None)
                 .await
                 .is_err()
         );
-        let plain = serde_json::json!({"tool": "config_manage", "args": {}});
+        let plain = serde_json::json!({"tool": "config_edit", "args": {}});
         assert!(
             handle_call(&registry, Some(plain.as_object().unwrap()), &db, None)
                 .await
                 .is_ok()
         );
 
-        let null_args = serde_json::json!({"tool": "config_manage", "args": null});
+        let null_args = serde_json::json!({"tool": "config_edit", "args": null});
         let marked = mark_spawned_session(null_args.as_object(), "hs-1").unwrap();
         assert_eq!(
             marked["args"][marker], "hs-1",
@@ -2088,7 +2132,7 @@ mod tests {
     #[test]
     fn a_session_token_reaches_task_threads_and_nothing_wider() {
         for denied in [
-            "config_manage",
+            "config_edit",
             "vault_read",
             "vault_write_note",
             "harness_session_spawn",

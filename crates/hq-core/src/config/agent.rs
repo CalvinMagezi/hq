@@ -58,6 +58,11 @@ pub struct DaemonConfig {
     #[serde(default = "default_true")]
     pub collection_tip: bool,
 
+    /// Keep HQ's identity note (`_system/IDENTITY.md`) current: rebuild what HQ can do and is doing
+    /// every few hours and put one inbox item a week saying what changed. No model is used.
+    #[serde(default = "default_true")]
+    pub identity_note: bool,
+
     /// Summarise links the owner shares into a note. Page text goes to the configured model.
     #[serde(default = "default_true")]
     pub link_capture: bool,
@@ -70,6 +75,12 @@ pub struct DaemonConfig {
     /// Reads local chat and tool records only.
     #[serde(default = "default_true")]
     pub adoption_digest: bool,
+
+    /// A daily vault note, `HQ/Scorecard.md`, of counts that say whether HQ is getting better:
+    /// cache share, helper prompts that reached the owner, stale Needs you items and more.
+    /// Counts only, read from local records; never chat text, never a model, nothing sent.
+    #[serde(default = "default_true")]
+    pub scorecard: bool,
 
     /// A weekly inbox item when there is no backup or the newest one is more than two days old.
     /// Looks at the backup folder only; says nothing while a recent backup exists.
@@ -176,9 +187,11 @@ impl Default for DaemonConfig {
             memory_consolidation: false,
             memory_recall: MemoryRecall::default(),
             collection_tip: true,
+            identity_note: true,
             link_capture: true,
             tool_failure_digest: true,
             adoption_digest: true,
+            scorecard: true,
             backup_digest: true,
             finance_nudge: true,
             helper_setup_offer: true,
