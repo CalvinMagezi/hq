@@ -110,7 +110,7 @@ class VoiceActivity : ComponentActivity() {
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 val item = remember { VoiceModels(applicationContext).item() }
-                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain)
+                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onScreenHint = ::openAssistSettings)
             }
         }
         askOnResume = true
@@ -170,6 +170,12 @@ class VoiceActivity : ComponentActivity() {
         finish()
     }
 
+    /** Android's assistant page, where the owner turns on "use text from screen". Coming back listens again, as it does from App info. */
+    private fun openAssistSettings() {
+        awayToSettings = true
+        if (!example.hq.spike.ui.settings.PhoneIntents.startFirst(this, AssistantRole.settingsTries(this))) awayToSettings = false
+    }
+
     private fun openAppInfo() {
         awayToSettings = true
         try {
@@ -223,7 +229,7 @@ class VoiceActivity : ComponentActivity() {
 
 /** The sheet. While there is no model on the phone the shared download row and its asks sit where the round button does. */
 @Composable
-internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}) {
+internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onScreenHint: () -> Unit = {}) {
     val w = rememberWords()
     val needsModel = state.phase == VoicePhase.NeedsModel || state.phase == VoicePhase.Downloading
     Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
@@ -235,6 +241,11 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
             Text(VoiceWords.label(w, state), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.semantics { heading() })
             VoiceWords.body(w, state.phase, dl)?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
             if (state.heard.isNotBlank()) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink)
+            state.screen?.let { ScreenChip(it, w.s(R.string.voice_screen_drop), onDropScreen) }
+            if (state.screenHint && !needsModel) {
+                Text(w.s(R.string.voice_screen_hint), style = HqType.BodySm, color = Mts.InkMuted)
+                SheetButton(w.s(R.string.assist_open_android), onClick = onScreenHint)
+            }
             if (state.reply.isNotBlank()) {
                 Text(state.reply, style = HqType.Body, color = Mts.Ink, modifier = Modifier.heightIn(max = REPLY_MAX_HEIGHT.dp).verticalScroll(rememberScrollState()))
             }
@@ -285,6 +296,17 @@ private fun Problem(text: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
         androidx.compose.material3.Icon(example.hq.spike.ui.shell.HqIcons.Warning, null, Modifier.size(20.dp), tint = Mts.Amber)
         Text(text, style = HqType.BodySm, color = Mts.Ink)
+    }
+}
+
+/** What the question will say is on screen, with an x to leave it out. The words are the page's own title or its site, never the screen's text. */
+@Composable
+private fun ScreenChip(label: String, dropLabel: String, onDrop: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface200), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = HqType.BodySm, color = Mts.Ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 12.dp))
+        Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = dropLabel, onClick = onDrop), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Icon(example.hq.spike.ui.shell.HqIcons.Close, dropLabel, Modifier.size(20.dp), tint = Mts.Ink)
+        }
     }
 }
 
