@@ -5015,9 +5015,9 @@
     <string name="share_file_empty">Empty file</string>
     <string name="share_retry">Retry</string>
     <string name="share_remove">Remove</string>
-    <string name="share_nothing_toast">Nothing to send.</string>
-    <string name="share_skipped_toast">Some items could not be read and were skipped.</string>
-    <string name="share_full_toast">Too many messages are waiting. Try again soon.</string>
+    <string name="share_nothing_toast">Nothing to send</string>
+    <string name="share_skipped_toast">Some items could not be read and were skipped</string>
+    <string name="share_full_toast">Too many messages are waiting, try again soon</string>
     <string name="share_sent_toast">Sent to your chat</string>
     <string name="tasks_archive_action">Archive</string>
     <string name="tasks_unarchive_action">Unarchive</string>
