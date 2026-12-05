@@ -239,3 +239,12 @@ opt-level = 3
 [profile.release-small]
 inherits = "release"
 opt-level = "z"
+
+# zip 8.6.0 is flagged by Dependabot (extraction, cloaking and AES advisories). The only things that
+# still pulled it in were docx-rs 0.4.22 and transmutation 0.3.5; neither has a release on zip 9.
+# docx-rs: upstream main already uses zip 9 (unreleased, pinned to a commit). transmutation: a
+# copy of 0.3.5 under third_party/ with only the zip requirement raised (see its FORK.md).
+# Drop both entries when releases on zip 9 ship.
+[patch.crates-io]
+docx-rs = { git = "https://github.com/bokuweb/docx-rs", rev = "3b959fa73e6ea78a3c96ab50416407b2c3b8fa7a" }
+transmutation = { path = "third_party/transmutation" }

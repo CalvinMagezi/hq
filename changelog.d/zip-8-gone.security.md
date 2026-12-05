@@ -1,0 +1,1 @@
+**No copy of the zip 8 library is left.** The five open zip advisories (including the critical zip cloaking one) and the desktop app's `cookie` advisory are fixed in the lock files. HQ never ran the affected archive extraction code, so nothing was exploitable before, but the vulnerable library is now gone instead of excused.

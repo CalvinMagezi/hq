@@ -8,33 +8,4 @@ ignore = [
     # note content. Drop when citationberg depends on quick-xml >= 0.41.
     "RUSTSEC-2026-0194",
     "RUSTSEC-2026-0195",
-    # zip 8.6.0, all in archive extraction (ZipArchive::extract, ZipStreamReader::extract)
-    # that nothing here calls. Review on 2026-12-31 (last reviewed 2026-11-29), or when docx-rs, umya-spreadsheet and
-    # transmutation move to zip 9.
-    "RUSTSEC-2026-0367",
-    "RUSTSEC-2026-0368",
-    "RUSTSEC-2026-0369",
-    # Same extraction path: aborts on a symlink entry with a large declared size. Checked 2026-11-02.
-    "RUSTSEC-2026-0429",
-    # Four more zip 8.6.0 ids of 2026-11-17, same reasoning. Reasons in deny.toml.
-    "RUSTSEC-2026-0545",
-    "RUSTSEC-2026-0546",
-    "RUSTSEC-2026-0547",
-    "RUSTSEC-2026-0548",
-    # zstd and zstd-safe, pinned by zip 8.6.0. Unreachable; reasons in deny.toml.
-    "RUSTSEC-2026-0391",
-    "RUSTSEC-2026-0403",
-    "RUSTSEC-2026-0398",
-    # Ten more zstd-safe 7.3.0 ids of 2026-10-16, unreachable for the same reason (only `std`
-    # is enabled and zip only streams). Reasons in deny.toml.
-    "RUSTSEC-2026-0395",
-    "RUSTSEC-2026-0396",
-    "RUSTSEC-2026-0397",
-    "RUSTSEC-2026-0399",
-    "RUSTSEC-2026-0400",
-    "RUSTSEC-2026-0401",
-    "RUSTSEC-2026-0402",
-    "RUSTSEC-2026-0404",
-    "RUSTSEC-2026-0405",
-    "RUSTSEC-2026-0406",
 ]
