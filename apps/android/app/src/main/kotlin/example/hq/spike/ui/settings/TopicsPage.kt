@@ -44,7 +44,8 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun TopicsPage(onChanged: () -> Unit) {
-    val client = remember { HqServices.get(LocalContext.current).client }
+    val context = LocalContext.current
+    val client = remember { HqServices.get(context).client }
     val scope = rememberCoroutineScope()
     val w = rememberWords()
     var config by remember { mutableStateOf<TopicsConfig?>(null) }
