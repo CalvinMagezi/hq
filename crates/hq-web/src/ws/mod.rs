@@ -236,7 +236,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             let text = chat_uploads::strip_marker(&content);
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
             let trimmed = text.trim();
-            if (!trimmed.is_empty() || !files.is_empty()) && trimmed != "/reset" {
+            if !trimmed.is_empty() || !files.is_empty() {
                 handle_chat(
                     state,
                     ChatRequest {

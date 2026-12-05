@@ -29,7 +29,7 @@ fn login_text(reply: crate::chat_commands::LoginReply, cmd: &str, warning: &str)
 
 impl Handler {
     /// While a turn runs, steer the message into it (or say it is busy) before
-    /// any command runs, as Telegram does: a resume, watch or reset mid-turn
+    /// any command runs, as Telegram does: a resume or watch mid-turn
     /// would otherwise corrupt the running turn or start a second one.
     /// Cancel stays exempt so a stuck turn can always be stopped.
     pub(super) async fn reply_if_busy(
@@ -123,7 +123,7 @@ impl Handler {
         })
     }
 
-    /// `!reset`, `!focus`, `!model`, `!help`, `!status`, `!cancel`, `!permission`
+    /// `!model`, `!help`, `!status`, `!cancel`, `!permission`
     /// and `!login`. True when one of them answered the message.
     pub(super) async fn bang_command(
         &self,
@@ -164,11 +164,7 @@ impl Handler {
                 return true;
             }
         }
-        let reply = if lower == "!reset" || lower == "!new" {
-            crate::chat_commands::reset(&self.threads, &channel_key).await
-        } else if let Some(topic) = crate::chat_commands::focus_topic(lower, content) {
-            crate::chat_commands::focus(&self.threads, channel_key, topic).await
-        } else if lower == "!model" || lower.starts_with("!model ") {
+        let reply = if lower == "!model" || lower.starts_with("!model ") {
             let name = content.split_whitespace().nth(1).unwrap_or("");
             crate::chat_commands::model(name, "!model")
         } else if lower == "!help" {
@@ -416,7 +412,6 @@ impl Handler {
         }
         let channel_key = cmd.channel_id.get();
         let response_text = match cmd.data.name.as_str() {
-            "reset" => crate::chat_commands::reset(&self.threads, &channel_key).await,
             "model" => {
                 let name = cmd
                     .data

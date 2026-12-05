@@ -19,12 +19,6 @@ use crate::relay_common::ChannelState;
 pub async fn register_hq_commands(bot: &Bot) -> anyhow::Result<()> {
     use teloxide::prelude::Requester;
     let commands: Vec<BotCommand> = [
-        ("new", "Start a fresh conversation (alias of /reset)"),
-        ("reset", "Clear history"),
-        (
-            "focus",
-            "Pivot focus: clear history, keep model and permission pin",
-        ),
         ("model", "List the backend chain or switch its primary"),
         (
             "permission",
@@ -95,38 +89,6 @@ pub async fn require_owner(ctx: &CommandContext<'_>, feature: &str) -> anyhow::R
                 ctx.caller.owner_name, ctx.caller.owner_name
             ),
         )
-        .await?;
-    Ok(true)
-}
-
-/// Returns true if the message was a /reset or /new command.
-pub async fn handle_reset(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
-    use teloxide::prelude::Requester;
-    let lower = ctx.text_lower;
-    if lower == "/reset" || lower == "!reset" || lower == "/new" || lower == "!new" {
-        let banner = crate::chat_commands::reset(&ctx.threads, &ctx.chat_key).await;
-        // Clean-slate semantics: also drop any reply-keyboard bar (old
-        // approve/skip or keep/mute pills) still docked at the bottom of the
-        // chat from a prior notification.
-        ctx.bot
-            .send_message(ctx.msg.chat.id, banner)
-            .reply_markup(teloxide::types::ReplyMarkup::kb_remove())
-            .await?;
-        return Ok(true);
-    }
-    Ok(false)
-}
-
-/// Returns true if the message was a /focus command.
-pub async fn handle_focus(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
-    use teloxide::prelude::Requester;
-    let Some(topic) = crate::chat_commands::focus_topic(ctx.text_lower, ctx.text_clean) else {
-        return Ok(false);
-    };
-    let reply = crate::chat_commands::focus(&ctx.threads, ctx.chat_key, topic).await;
-    ctx.bot
-        .send_message(ctx.msg.chat.id, reply)
-        .link_preview_options(super::send::no_link_preview())
         .await?;
     Ok(true)
 }
@@ -265,9 +227,6 @@ pub async fn handle_help(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
         let help = [
             "HQ Bot Commands",
             "",
-            "/new — Start a fresh conversation (alias of /reset)",
-            "/reset — Clear history",
-            "/focus [topic] — Pivot focus: clear history, keep model and permission pin",
             "/model [name] — List the backend chain or switch its primary (global)",
             "/backend [name] — Show backend chain / switch primary",
             "/status — Show model and session info",

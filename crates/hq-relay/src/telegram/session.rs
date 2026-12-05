@@ -24,9 +24,8 @@ use super::access::{
 };
 use super::caller_context::{CallerContext, build_caller_block, guest_intro_line};
 use super::commands::{
-    CommandContext, handle_backend, handle_cancel, handle_focus, handle_help, handle_login,
-    handle_model, handle_permission_pin, handle_reset, handle_status, normalize_command,
-    register_hq_commands,
+    CommandContext, handle_backend, handle_cancel, handle_help, handle_login, handle_model,
+    handle_permission_pin, handle_status, normalize_command, register_hq_commands,
 };
 use super::dispatch::{
     TG_MESSAGE_CHARS, TG_PROGRESS_CHARS, dispatch_hq, tg_file_target, tg_sender,
@@ -416,7 +415,7 @@ impl TgRelay {
     }
 
     /// While a turn runs, everything except /cancel is input for that turn, so
-    /// no command (not even /reset) runs against the busy ChannelState. This is
+    /// no command runs against the busy ChannelState. This is
     /// best-effort; `claim_turn` in `run_turn` is the authoritative check.
     async fn reply_if_busy(
         &self,
@@ -667,9 +666,7 @@ impl TgRelay {
 
 /// Built-in slash commands, in order. True when one of them consumed the message.
 async fn run_commands(ctx: &CommandContext<'_>) -> bool {
-    handle_reset(ctx).await.unwrap_or(false)
-        || handle_cancel(ctx).await.unwrap_or(false)
-        || handle_focus(ctx).await.unwrap_or(false)
+    handle_cancel(ctx).await.unwrap_or(false)
         || handle_model(ctx).await.unwrap_or(false)
         || handle_backend(ctx).await.unwrap_or(false)
         || handle_permission_pin(ctx).await.unwrap_or(false)

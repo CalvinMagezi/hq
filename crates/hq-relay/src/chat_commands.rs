@@ -6,7 +6,7 @@ use std::fmt::Display;
 use std::hash::Hash;
 use std::sync::Arc;
 
-use hq_core::types::{ChatMessage, MessageRole, PermissionPreset};
+use hq_core::types::PermissionPreset;
 use hq_db::Database;
 use hq_db::background_turns::{self, BackgroundTurnRow};
 use tokio::sync::Mutex as TokioMutex;
@@ -16,8 +16,6 @@ use crate::relay_common::{
     parse_unwatch_command, parse_watch_command, resume_excerpt,
 };
 use crate::session_info::{self, ModelResolution};
-
-const FOCUS_NOTE_PREFIX: &str = "[focus] switching topic to: ";
 
 const REGISTRY_UNAVAILABLE: &str =
     "Background turn registry unavailable right now — try again shortly.";
@@ -269,15 +267,6 @@ pub(crate) fn model(name: &str, cmd: &str) -> String {
     }
 }
 
-/// Clear the chat and return the reset banner.
-pub(crate) async fn reset<K: Eq + Hash>(
-    threads: &TokioMutex<HashMap<K, ChannelState>>,
-    key: &K,
-) -> String {
-    threads.lock().await.remove(key);
-    session_info::reset_banner_from_config().await
-}
-
 /// Signal the running turn to stop and always free the busy gate: a detached
 /// turn has no live cancel handle and a watch firing never wires one, so
 /// without the unconditional clear the chat would stay wedged until a restart.
@@ -302,57 +291,6 @@ pub(crate) async fn cancel<K: Eq + Hash>(
             "No live handle for the current task (already detached), but cleared the busy flag, so send your message again."
         }
         None => "No active task to cancel.",
-    }
-}
-
-/// The topic after `/focus` or `!focus`: `None` when `text_lower` is not a
-/// focus command, `Some(None)` for the bare form.
-pub(crate) fn focus_topic<'a>(text_lower: &str, text: &'a str) -> Option<Option<&'a str>> {
-    let is_focus = ["/focus", "!focus"].iter().any(|cmd| {
-        text_lower
-            .strip_prefix(cmd)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-    });
-    if !is_focus {
-        return None;
-    }
-    Some(permission_arg(text))
-}
-
-/// Clear the chat's history but keep its model and permission pin, and seed
-/// the new topic when one is given. Returns the reply.
-pub(crate) async fn focus<K: Eq + Hash>(
-    threads: &TokioMutex<HashMap<K, ChannelState>>,
-    key: K,
-    topic: Option<&str>,
-) -> String {
-    let mut t = threads.lock().await;
-    let state = t.entry(key).or_insert_with(ChannelState::new_default);
-    let system = state
-        .messages
-        .first()
-        .filter(|m| m.role == MessageRole::System)
-        .cloned();
-    state.messages.clear();
-    let Some(topic) = topic else {
-        return "Focus pivoted. History cleared. Send your next message.".to_string();
-    };
-    state.messages.extend(system);
-    state.messages.push(text_message(
-        MessageRole::User,
-        &format!("{FOCUS_NOTE_PREFIX}{topic}"),
-    ));
-    format!("Focus pivoted. History cleared. New topic: {topic}")
-}
-
-fn text_message(role: MessageRole, content: &str) -> ChatMessage {
-    ChatMessage {
-        image_parts: Vec::new(),
-        role,
-        content: content.to_string(),
-        tool_calls: vec![],
-        tool_call_id: None,
-        reasoning_content: None,
     }
 }
 
@@ -730,65 +668,5 @@ mod tests {
             unwatch(&db, &CHAT, short),
             format!("Stopped watch `{short}`.")
         );
-    }
-
-    #[test]
-    fn focus_topic_parses() {
-        assert_eq!(focus_topic("/focus", "/focus"), Some(None));
-        assert_eq!(focus_topic("!focus tax", "!focus Tax  "), Some(Some("Tax")));
-        assert_eq!(focus_topic("/focused", "/focused"), None);
-    }
-
-    #[tokio::test]
-    async fn focus_note_survives_the_next_turn() {
-        let threads = TokioMutex::new(HashMap::<u64, ChannelState>::new());
-        threads
-            .lock()
-            .await
-            .entry(1)
-            .or_insert_with(ChannelState::new_default)
-            .stage_turn("old prompt", "old topic", Vec::new());
-        let reply = focus(&threads, 1, Some("tax returns")).await;
-        assert!(reply.ends_with("New topic: tax returns"));
-
-        let mut t = threads.lock().await;
-        let state = t.get_mut(&1).unwrap();
-        state.stage_turn("new prompt", "where do we start?", Vec::new());
-        let contents: Vec<&str> = state.messages.iter().map(|m| m.content.as_str()).collect();
-        assert_eq!(
-            contents,
-            [
-                "new prompt",
-                "[focus] switching topic to: tax returns",
-                "where do we start?"
-            ]
-        );
-    }
-
-    #[tokio::test]
-    async fn focus_on_a_fresh_chat_keeps_the_note_too() {
-        let threads = TokioMutex::new(HashMap::<u64, ChannelState>::new());
-        focus(&threads, 1, Some("travel")).await;
-        let mut t = threads.lock().await;
-        let state = t.get_mut(&1).unwrap();
-        state.stage_turn("prompt", "hi", Vec::new());
-        assert_eq!(state.messages[0].role, MessageRole::System);
-        assert_eq!(
-            state.messages[1].content,
-            "[focus] switching topic to: travel"
-        );
-    }
-
-    #[tokio::test]
-    async fn bare_focus_clears_history() {
-        let threads = TokioMutex::new(HashMap::<u64, ChannelState>::new());
-        threads
-            .lock()
-            .await
-            .entry(1)
-            .or_insert_with(ChannelState::new_default)
-            .stage_turn("prompt", "old", Vec::new());
-        focus(&threads, 1, None).await;
-        assert!(threads.lock().await[&1].messages.is_empty());
     }
 }

@@ -95,8 +95,6 @@ impl Handler {
         [
             "**HQ Bot Commands**",
             "",
-            "`!reset` / `!new` — Clear conversation history",
-            "`!focus [topic]`: pivot focus, clearing history but keeping the model and permission pin",
             "`!model` — List the backend chain; `!model <name>` switches primary (backend name or model id)",
             "`!status` — Show the current model and message count",
             "`resume <id>` — Rerun an interrupted background turn (bare `resume` lists them)",
@@ -105,7 +103,7 @@ impl Handler {
             "`!login`: your web login link, in a direct message only (`/login` replies so only you see it)",
             "`!help` — Show this help",
             "",
-            "**Slash commands:** `/reset`, `/model`, `/status`, `/login`, `/help`",
+            "**Slash commands:** `/model`, `/status`, `/login`, `/help`",
         ]
         .join("\n")
     }
@@ -229,7 +227,6 @@ impl EventHandler for Handler {
         );
 
         let commands = vec![
-            CreateCommand::new("reset").description("Clear conversation history"),
             CreateCommand::new("model")
                 .description("Show or switch the backend/model chain (bare lists choices)")
                 .add_option(CreateCommandOption::new(
