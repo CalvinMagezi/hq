@@ -255,6 +255,7 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
             if (waiting && late.value) Text(w.s(R.string.voice_close_note), style = HqType.BodySm, color = Mts.InkMuted)
             if (state.phase == VoicePhase.Listening && state.cold && !state.slowLoad) Text(w.s(R.string.voice_cold_line), style = HqType.BodySm, color = Mts.InkMuted)
             if (state.reconnecting && state.phase in WORKING_PHASES) Text(w.s(R.string.voice_reconnecting_line), style = HqType.BodySm, color = Mts.InkMuted)
+            if (state.queued) Text(w.s(R.string.voice_queued_line), style = HqType.BodySm, color = Mts.Ink)
             if (state.needsOk) Text(w.s(R.string.voice_needs_ok_line), style = HqType.BodySm, color = Mts.Ink)
             if (state.afterClose && state.phase == VoicePhase.Idle && state.heard.isBlank()) Text(w.s(R.string.voice_next_open), style = HqType.BodySm, color = Mts.InkMuted)
             state.problem?.let { Problem(it) }
@@ -268,7 +269,7 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
                     SheetButton(w.s(R.string.assist_open_android), onClick = onSettings)
                     SheetButton(w.s(R.string.voice_ask_again), onClick = onMic)
                 } else {
-                    val chat = state.threadId?.takeIf { state.phase != VoicePhase.Idle || state.reply.isNotBlank() || state.afterClose }
+                    val chat = state.threadId?.takeIf { state.phase != VoicePhase.Idle || state.reply.isNotBlank() || state.afterClose || state.queued }
                     val stack = androidx.compose.ui.platform.LocalDensity.current.fontScale >= STACK_FONT_SCALE
                     if (state.phase == VoicePhase.WaitingForHq) {
                         SheetButton(w.s(R.string.voice_dont_send), onClick = onDontSend)
