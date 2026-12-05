@@ -31,6 +31,33 @@ pub struct TopicsConfig {
     /// Quiet days before a topic settles back into the chat (R5; read-only until then).
     #[serde(default = "default_settle_after_days")]
     pub settle_after_days: u32,
+
+    /// Work out which topic each of your messages is about, on this device with no model
+    /// (`docs/plans/topic-context-switching.md`). `shadow` only writes down what it would have
+    /// chosen, to be checked against what you do, and shows nothing to HQ. `card` also gives HQ a
+    /// short note of links for the topic you are on. Needs Topics on.
+    #[serde(default)]
+    pub route: TopicRoute,
+}
+
+/// What the topic router does with each owner message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TopicRoute {
+    #[default]
+    Off,
+    Shadow,
+    Card,
+}
+
+impl TopicRoute {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TopicRoute::Off => "off",
+            TopicRoute::Shadow => "shadow",
+            TopicRoute::Card => "card",
+        }
+    }
 }
 
 fn default_fold_after_minutes() -> u32 {
@@ -53,6 +80,7 @@ impl Default for TopicsConfig {
             summaries: default_summaries(),
             classify: false,
             settle_after_days: default_settle_after_days(),
+            route: TopicRoute::Off,
         }
     }
 }
@@ -70,6 +98,9 @@ mod tests {
         assert!(!parsed.enabled);
         assert!(parsed.summaries && !parsed.classify);
         assert_eq!(parsed.fold_after_minutes, 60);
+        assert_eq!(parsed.route, TopicRoute::Off);
+        let routed: TopicsConfig = serde_yaml::from_str("route: shadow").unwrap();
+        assert_eq!(routed.route, TopicRoute::Shadow);
         let on: TopicsConfig = serde_yaml::from_str("enabled: true").unwrap();
         assert!(on.enabled && on.settle_after_days == 7);
     }

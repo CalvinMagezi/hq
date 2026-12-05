@@ -120,6 +120,44 @@ pub(crate) fn file_sent(
         .flatten()
 }
 
+/// Works out which topic a message just saved is about, off the turn's path (`topics.route`). The
+/// guess is written to the route log and nothing waits for it, so a slow disk or a cold embedding
+/// model can never slow a reply. `topic` is the topic the message was filed in, if any.
+pub(crate) fn route_sent(
+    state: &WsState,
+    thread_id: &str,
+    message_id: &str,
+    text: &str,
+    topic: Option<&str>,
+) {
+    let mode = state
+        .hq_config
+        .as_ref()
+        .map(|c| c.topics.route)
+        .unwrap_or_default();
+    if mode == hq_core::config::TopicRoute::Off || !enabled(state) {
+        return;
+    }
+    let db = state.db.clone();
+    let (thread_id, message_id, text, topic) = (
+        thread_id.to_string(),
+        message_id.to_string(),
+        text.to_string(),
+        topic.map(str::to_string),
+    );
+    tokio::spawn(async move {
+        hq_agent::fold::topic_route::route_message(
+            &db,
+            mode,
+            &thread_id,
+            &message_id,
+            &text,
+            topic.as_deref(),
+        )
+        .await;
+    });
+}
+
 /// Files HQ's reply in the topic its question was filed in.
 pub(crate) fn file_reply(db: &hq_db::Database, message_id: &str, topic: Option<&str>) {
     let Some(topic) = topic else { return };
