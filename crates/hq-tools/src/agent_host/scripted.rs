@@ -579,6 +579,19 @@ impl ScriptedHost {
         serde_json::from_value(v).map_err(|e| bad_reply("exec", e))
     }
 
+    /// The script gets `tool_run <json ask>` and prints the outcome as `exec` does.
+    pub fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
+        let params = serde_json::to_string(ask).map_err(|e| bad_reply("tool_run", e))?;
+        let v = self.json(&["tool_run", &params], self.launch_bound)?;
+        serde_json::from_value(v).map_err(|e| bad_reply("tool_run", e))
+    }
+
+    /// The script gets `tool_clear <name>`.
+    pub fn tool_clear(&self, name: &str) -> Result<(), AgentHostError> {
+        self.json(&["tool_clear", name], self.command_timeout)
+            .map(|_| ())
+    }
+
     /// The script gets `realpath <json paths>` and prints `{home, resolved}`; a script that does not
     /// know it fails, which reads as "cannot say" like an older host.
     pub fn realpaths(&self, paths: &[String]) -> Option<super::backend::RealPaths> {
@@ -808,6 +821,12 @@ impl HostBackend for ScriptedHost {
     }
     fn exec(&self, ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
         ScriptedHost::exec(self, ask)
+    }
+    fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
+        ScriptedHost::tool_run(self, ask)
+    }
+    fn tool_clear(&self, name: &str) -> Result<(), AgentHostError> {
+        ScriptedHost::tool_clear(self, name)
     }
     fn realpaths(&self, paths: &[String]) -> Option<super::backend::RealPaths> {
         ScriptedHost::realpaths(self, paths)

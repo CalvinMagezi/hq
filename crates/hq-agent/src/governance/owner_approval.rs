@@ -61,6 +61,9 @@ const ZONE_C_TOOLS: &[&str] = &[
     "config_edit",
     "remote_mcp_add",
     "remote_mcp_remove",
+    // Tools HQ made for itself. Listing, showing, running and turning one off ask nobody here
+    // (`needs_owner`); bringing one back and removing one do.
+    "my_tool",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
@@ -94,8 +97,6 @@ const APPROVAL_POLL: Duration = if cfg!(test) {
 const APPROVAL_TTL_HOURS: i64 = 24;
 /// Requests one chat may have waiting at once, so a looping model cannot flood the inbox.
 const MAX_WAITING_APPROVALS: i64 = 5;
-/// Arguments longer than this cannot be reviewed in an inbox message, so they are refused.
-const MAX_APPROVAL_ARGS_CHARS: usize = 3000;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
 const WEB_SCOPE_PREFIX: &str = "web:";
 const SOURCE: &str = "owner-approval";
@@ -131,6 +132,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     }
     if tool == hq_tools::host_run::TOOL {
         return hq_tools::host_run::changes_computer(args);
+    }
+    if tool == hq_tools::my_tool::TOOL {
+        return hq_tools::my_tool::changes_hq(args);
     }
     if tool == hq_tools::host_update::TOOL {
         return hq_tools::host_update::changes_computer(args);
@@ -440,7 +444,7 @@ impl OwnerApproval {
         let held = without_runtime_keys(args);
         let shown = serde_json::to_string_pretty(&held).unwrap_or_default();
         let stored_chars = stored.map_or(0, |s| s.chars().count());
-        if shown.chars().count() + stored_chars > MAX_APPROVAL_ARGS_CHARS {
+        if shown.chars().count() + stored_chars > hq_tools::approval_note::card_limit(tool) {
             return Err(format!(
                 "This {tool} call is too large for the owner to review in a message, so it cannot \
                  be approved. Split it into smaller calls."
@@ -451,6 +455,12 @@ impl OwnerApproval {
             && tool == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
             && hq_tools::harness_session::unsandboxed::requested(&held))
         .then(|| hq_tools::harness_session::unsandboxed::TAINT_NOTE.to_string());
+        let taint = taint.or_else(|| {
+            (because.tainted
+                && hq_tools::my_tool::is_register(&held)
+                && tool == hq_tools::my_tool::TOOL)
+                .then(|| hq_tools::my_tool::TAINT_NOTE.to_string())
+        });
         let note = taint
             .into_iter()
             .chain(hq_tools::approval_note::for_call(tool, &held))

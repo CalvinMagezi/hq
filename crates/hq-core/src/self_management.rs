@@ -113,6 +113,13 @@ pub const TOOLS: &[Entry] = &[
         instead: "ask in the main chat to remove an MCP server",
     },
     Entry {
+        tool: "my_tool",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to run or make a tool",
+    },
+    Entry {
         tool: "host_add",
         class: Class::Change,
         withheld_on: NOT_TYPED,
