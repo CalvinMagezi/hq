@@ -1087,6 +1087,38 @@ async fn a_phone_gets_usage_notes_only_for_the_tools_it_can_call() {
     assert!(named > 0, "the tools that are sent keep their notes");
 }
 
+/// The `hq` alias forwards a fuzzy name to `vault_find`, `vault_note` and `vault_log`. A standard
+/// session calls those by name, so it only paid for the alias in every request; a weak one keeps it.
+#[tokio::test]
+async fn the_hq_alias_tool_is_for_weak_sessions_only() {
+    for (profile, mobile, wants_alias) in [
+        (SessionProfile::Standard, true, false),
+        (SessionProfile::Standard, false, false),
+        (SessionProfile::Weak, true, true),
+    ] {
+        let session = build_measurement_session_with(profile, |c| {
+            if mobile {
+                c.profile = hq_core::config::Profile::Mobile;
+            }
+        })
+        .await;
+        let names = session.tool_names().await;
+        assert_eq!(
+            names.iter().any(|n| n == "hq"),
+            wants_alias,
+            "the alias in a {profile:?} session (mobile: {mobile}): {names:?}"
+        );
+        if !wants_alias {
+            for t in ["vault_find", "vault_note", "vault_log"] {
+                assert!(
+                    names.iter().any(|n| n == t),
+                    "{t} is what the alias reached"
+                );
+            }
+        }
+    }
+}
+
 /// Everything HQ promises the owner it can do (`assets/capabilities.yaml`, which feeds the chips
 /// and the "Things you can offer" block) has to be reachable from a phone chat, where most tools
 /// are deferred. Reachable means one of the capability's tools is eager, or the per-turn hint

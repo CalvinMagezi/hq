@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use hq_llm::provider::LlmProvider;
 
-use super::{CAPABILITY_FLOOR, HqToolAdapter, SessionBuilder, inbox_denial_notifier};
+use super::{
+    CAPABILITY_FLOOR, HqToolAdapter, SessionBuilder, SessionProfile, inbox_denial_notifier,
+};
 use crate::governance::{GovernedRegistry, ToolGuardian};
 use crate::session::SessionConfig;
 use crate::tools::AgentTool;
@@ -567,6 +569,12 @@ impl SessionBuilder {
         let tools = tools
             .into_iter()
             .filter(|t| t.tool_policy() <= profile_policy || CAPABILITY_FLOOR.contains(&t.name()))
+            // A model that can call `vault_find`, `vault_note` and `vault_log` by name has no use
+            // for the alias that forwards to them, and its schema and note ride in every request.
+            .filter(|t| {
+                matches!(self.session_profile, SessionProfile::Weak)
+                    || !WEAK_ONLY_TOOLS.contains(&t.name())
+            })
             .collect::<Vec<_>>();
         let tools = tools
             .into_iter()
@@ -635,6 +643,9 @@ impl SessionBuilder {
     }
 }
 
+/// Tools only a weak session gets: they point a small model at tools a standard one calls by name.
+const WEAK_ONLY_TOOLS: &[&str] = &["hq"];
+
 /// On a phone, the tools whose schemas go out with every turn: the daily work of reading and
 /// writing notes, tasks, the web and running sessions. Every other tool is listed by name and
 /// loaded with `tool_search` when needed, which keeps the fixed prompt small for a phone's
@@ -668,6 +679,7 @@ const MOBILE_EAGER_TOOLS: &[&str] = &[
     // Every fold block names history_restore, so the model calls it without a search first.
     "session_search",
     "history_restore",
+    // Only a weak session has it (`WEAK_ONLY_TOOLS`); kept here so that one stays eager.
     "hq",
 ];
 

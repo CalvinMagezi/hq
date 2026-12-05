@@ -1,0 +1,1 @@
+**The `hq` shortcut tool is only offered to small models.** It forwarded a loose name to `vault_find`, `vault_note` and `vault_log`, which a standard chat calls by name already, so it only added about 720 bytes to every message. Small-model sessions keep it.
