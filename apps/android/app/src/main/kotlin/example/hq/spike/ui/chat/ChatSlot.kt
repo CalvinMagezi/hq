@@ -41,37 +41,6 @@ object ChatSlot {
     }
 }
 
-/** The chats pinned on this phone: ids, most recently pinned first, kept in SharedPreferences only. */
-object Pins {
-    const val MAX = 6
-    private const val SEPARATOR = ","
-
-    sealed interface Change {
-        data class Done(val ids: List<String>, val pinned: Boolean) : Change
-        data object Full : Change
-    }
-
-    fun parse(stored: String?): List<String> = stored.orEmpty().split(SEPARATOR).filter { it.isNotBlank() }.distinct()
-
-    fun encode(ids: List<String>): String = ids.joinToString(SEPARATOR)
-
-    /** Pins or unpins [id]. It never prunes: HQ's list is one page, so a chat missing from it may still exist (see [forget]). */
-    fun toggle(ids: List<String>, id: String): Change {
-        if (id in ids) return Change.Done(ids - id, pinned = false)
-        if (ids.size >= MAX) return Change.Full
-        return Change.Done(listOf(id) + ids, pinned = true)
-    }
-
-    /** Drops the pin of a chat HQ says is gone (it answered 404 on open, or an archive was left to stand). */
-    fun forget(ids: List<String>, id: String): List<String> = ids - id
-
-    /** [rows] with pinned ones marked and first, in pin order; the rest keep their order. */
-    fun apply(rows: List<ChatRow>, ids: List<String>): List<ChatRow> {
-        val marked = rows.map { it.copy(pinned = it.id in ids) }
-        return ids.mapNotNull { id -> marked.firstOrNull { it.id == id } } + marked.filterNot { it.pinned }
-    }
-}
-
 /**
  * What an HQ's refusal of an offer answer means. A 404 is not a missing feature: it says that reply has no open offer (answered
  * on another device, or expired), so the offer is dropped and never put back. Only 405 and 501 say the route itself is absent.

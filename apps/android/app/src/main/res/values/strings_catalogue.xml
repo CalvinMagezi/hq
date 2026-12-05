@@ -2230,11 +2230,9 @@
     <string name="gs_done">Done</string>
     <string name="gs_mark_done">Mark done</string>
     <string name="chat_group_today">Today</string>
-    <string name="chat_row_working">Working</string>
     <string name="chat_show_chats">Show your chats</string>
     <string name="chat_row_unread">New reply</string>
     <string name="chat_row_archive">Archive chat</string>
-    <string name="chat_row_archive_named">Archive %1$s</string>
     <string name="chat_table_size">%1$s rows · %2$s columns</string>
     <string name="chat_table_copy">Copy table</string>
     <string name="chat_table_expand">Expand table</string>
@@ -4817,13 +4815,6 @@
     <string name="chat_offer_gone">That suggestion was already answered.</string>
     <string name="chat_voice">Speak to HQ</string>
     <string name="chat_voice_needs_model">Voice needs the speech model first, opening Phone assistant.</string>
-    <string name="chat_draft_word">Draft</string>
-    <string name="chat_pinned_group">Pinned</string>
-    <string name="chat_pin">Pin to top</string>
-    <string name="chat_unpin">Unpin</string>
-    <string name="chat_pin_full">You can pin up to %1$s chats, unpin one first.</string>
-    <string name="chat_pinned_done">Pinned to the top.</string>
-    <string name="chat_unpinned_done">Unpinned.</string>
     <string name="inbox_bring_back_named">%1$s: %2$s</string>
     <string name="inbox_bring_back_failed">Couldn\'t bring that back, try again.</string>
     <string name="row_suggests">What HQ suggests</string>
