@@ -284,6 +284,10 @@ fn record_origin(
             Some(t::DIRECTION_ORIGIN),
             who,
         );
+        // Started while a topic was in front of the owner: its updates report into that topic.
+        if let Err(e) = hq_db::topics::work::bind_task(conn, task, thread) {
+            tracing::debug!("topic for a new task was not noted: {e:#}");
+        }
     }
     if let Some(session) = session {
         let _ = t::add_task_link(

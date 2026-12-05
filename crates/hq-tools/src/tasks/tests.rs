@@ -2627,6 +2627,66 @@ async fn a_task_is_created_with_its_links_or_not_at_all() {
     );
 }
 
+/// A task asked for while a topic is in front of the owner reports into that topic, though it
+/// is filed under Inbox: its updates are stamped with the task, and the topic claims them.
+#[tokio::test]
+async fn a_task_started_from_a_topic_has_its_updates_filed_in_that_topic() {
+    use hq_db::topics::{actions, filing, wire::Target};
+    let db = Arc::new(Database::open_memory().unwrap());
+    let vault_dir = tempfile::tempdir().unwrap();
+    let vault_path = vault_dir.keep();
+    let vault = Arc::new(VaultClient::new(vault_path.clone()).unwrap());
+    let (thread, topic) = db
+        .with_conn(|c| {
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let old: Vec<String> = (0..2)
+                .map(|i| {
+                    hq_db::chat::add_message(c, &main, "user", &format!("earlier {i}"))
+                        .map(|m| m.message_id)
+                })
+                .collect::<Result<_, _>>()?;
+            let out = actions::fold(
+                c,
+                &old,
+                &Target::New {
+                    name: "Shop site".into(),
+                },
+                actions::Ctx::owner(None),
+            )
+            .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+            let topic = out.topics[0].id.clone();
+            let said = hq_db::chat::add_message(c, &main, "user", "add a contact page")?;
+            filing::file(c, &said.message_id, &topic, filing::Source::Composer)?;
+            Ok((main, topic))
+        })
+        .unwrap();
+    let tools = create_task_tools_for_chat(
+        vault_path,
+        vault,
+        db.clone(),
+        hq_core::config::TasksConfig::default(),
+        Some(thread.clone()),
+    );
+    let made = call_tool(&tools, "task_create", json!({ "title": "Contact page" }))
+        .await
+        .unwrap();
+    let task_id = made["id"].as_str().unwrap().to_string();
+    let filed = db
+        .with_conn(|c| {
+            let meta = json!({ "work": { "task_id": task_id, "kind": "driver_update" } });
+            let m = hq_db::chat::add_message_with_meta(
+                c,
+                &thread,
+                "assistant",
+                "Sent to the helper.",
+                Some(&meta),
+            )?;
+            filing::topic_id_of(c, &m.message_id)
+        })
+        .unwrap();
+    assert_eq!(filed.as_deref(), Some(topic.as_str()));
+}
+
 #[tokio::test]
 async fn a_chat_toolset_records_its_thread_as_the_origin_of_what_it_creates() {
     let vault_dir = tempfile::tempdir().unwrap();

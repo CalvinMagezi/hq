@@ -69,6 +69,11 @@ pub(crate) const MAPPED: &[Mapped] = &[
         Thing::ChatThread,
     ),
     m(
+        "topic_work",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
+    m(
         "topic_tag_aliases",
         "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
         Thing::ChatThread,
@@ -195,4 +200,43 @@ fn locate_table(
         }
     }
     Ok(columns.len() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A table that hangs off a topic (or a chat) holds what the person said or named, so a new one
+    /// must be listed in [`MAPPED`] or `locate` counts it as something the person cannot open. This
+    /// fails the day a topics migration adds a table and forgets this list.
+    #[test]
+    fn every_table_that_hangs_off_a_topic_is_mapped() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+        hq_db::migrations::run(&conn).unwrap();
+        let tables: Vec<String> = conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut unmapped = Vec::new();
+        for table in tables {
+            let refs: Vec<String> = conn
+                .prepare(&format!("PRAGMA foreign_key_list(\"{table}\")"))
+                .unwrap()
+                .query_map([], |r| r.get::<_, String>(2))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap();
+            let on_topic = table.starts_with("topic") || refs.iter().any(|t| t == "topics");
+            if on_topic && !MAPPED.iter().any(|m| m.table == table) {
+                unmapped.push(table);
+            }
+        }
+        assert!(unmapped.is_empty(), "add to MAPPED: {unmapped:?}");
+    }
 }

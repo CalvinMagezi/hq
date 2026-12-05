@@ -2,7 +2,8 @@
 //! (`meta.work.initiative_id`, `work_stamp`) is assigned to that initiative's topic as it is
 //! written, with source `work`. A rule never overwrites a message that already has a topic, and an
 //! initiative the owner removed the topic of does not get it back. The Inbox initiative is where
-//! unsorted work lands, so it never becomes a topic.
+//! unsorted work lands, so it never becomes a topic. Work with no initiative topic, or none at all,
+//! is filed in the topic it was started from (`work`).
 
 use anyhow::Result;
 use chrono::Utc;
@@ -42,8 +43,46 @@ fn ever_had_topic(conn: &Connection, initiative_id: &str) -> Result<bool> {
     )?)
 }
 
-/// Assigns one message to its initiative's topic, making the topic the first time. `Ok(false)` when
-/// the message is not about an initiative that gets a topic.
+/// The topic of the stamp's initiative, made the first time. `None` when the initiative gets no
+/// topic: it is unknown, it is the Inbox, the owner removed its topic, or its name cannot be one.
+fn initiative_topic(
+    conn: &Connection,
+    thread_id: &str,
+    initiative: &str,
+) -> Result<Option<TopicRow>> {
+    let named: Option<(String, String)> = conn
+        .query_row(
+            "SELECT name, slug FROM initiatives WHERE id = ?1",
+            params![initiative],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((name, slug)) = named else {
+        return Ok(None);
+    };
+    if is_inbox(&name, &slug) {
+        return Ok(None);
+    }
+    if let Some(t) = topic_of_initiative(conn, initiative)? {
+        return Ok(Some(t));
+    }
+    if ever_had_topic(conn, initiative)? {
+        return Ok(None);
+    }
+    match store::clean_name(&name) {
+        Some(name) => Ok(Some(store::create(
+            conn,
+            thread_id,
+            &name,
+            NameSource::Initiative,
+            Some(initiative),
+        )?)),
+        None => Ok(None),
+    }
+}
+
+/// Assigns one message to the topic its work belongs to: its initiative's, else the topic the work
+/// was started from (`work`). `Ok(false)` when the message is about work with neither.
 pub fn assign_on_write(
     conn: &Connection,
     thread_id: &str,
@@ -51,9 +90,6 @@ pub fn assign_on_write(
     created_at: &str,
     work: &WorkStamp,
 ) -> Result<bool> {
-    let Some(initiative) = work.initiative_id.as_deref() else {
-        return Ok(false);
-    };
     if !crate::chat::is_main_thread(conn, thread_id)? {
         return Ok(false);
     }
@@ -65,30 +101,14 @@ pub fn assign_on_write(
     if off_record {
         return Ok(false);
     }
-    let named: Option<(String, String)> = conn
-        .query_row(
-            "SELECT name, slug FROM initiatives WHERE id = ?1",
-            params![initiative],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?;
-    let Some((name, slug)) = named else {
-        return Ok(false);
+    let by_initiative = match work.initiative_id.as_deref() {
+        Some(initiative) => initiative_topic(conn, thread_id, initiative)?,
+        None => None,
     };
-    if is_inbox(&name, &slug) {
-        return Ok(false);
-    }
-    let topic = match topic_of_initiative(conn, initiative)? {
+    let topic = match by_initiative {
         Some(t) => t,
-        None if ever_had_topic(conn, initiative)? => return Ok(false),
-        None => match store::clean_name(&name) {
-            Some(name) => store::create(
-                conn,
-                thread_id,
-                &name,
-                NameSource::Initiative,
-                Some(initiative),
-            )?,
+        None => match super::work::topic_of(conn, work)? {
+            Some(t) => t,
             None => return Ok(false),
         },
     };
