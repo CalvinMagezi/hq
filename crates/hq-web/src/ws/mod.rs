@@ -604,6 +604,9 @@ fn open_thread(
     let topic = saved.as_ref().and_then(|m| {
         crate::topic_send::file_sent(state, &m.message_id, &req.topic, req.reply_to.as_deref())
     });
+    if let Some(m) = saved.as_ref() {
+        crate::topic_send::route_sent(state, t, &m.message_id, &req.text, topic.as_deref());
+    }
     // Ack before the first token. Carrying the saved message lets every other
     // tab show the question, and the sender swap its local copy for this one;
     // `replace_from` tells the other tabs which messages an edit replaced.
