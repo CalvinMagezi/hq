@@ -256,3 +256,78 @@ fn a_topic_change_by_hq_tells_every_device_and_a_refusal_or_another_tool_does_no
     );
     assert!(crate::topic_send::sync_after_tool(&state.db, &thread, "web_fetch", &done).is_none());
 }
+
+#[tokio::test]
+async fn notes_a_turn_used_in_its_topic_are_noted_as_seen_but_never_private_or_missing_ones() {
+    let state = state();
+    let (thread, _, topic) = chat_with_topic(&state);
+    turn_on(&state);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("Notes")).unwrap();
+    std::fs::create_dir_all(dir.path().join("_system")).unwrap();
+    std::fs::write(dir.path().join("Notes/Brief.md"), "brief").unwrap();
+    std::fs::write(dir.path().join("_system/SOUL.md"), "private").unwrap();
+    let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+    {
+        let mut r = record.lock().unwrap();
+        r.set_vault(dir.path().to_path_buf());
+        r.set_focus_topic(Some(topic.clone()));
+        r.observe(&SessionEvent::TextDelta("done".into()));
+        for (i, (tool, path)) in [
+            ("vault_read", "Notes/Brief.md"),
+            ("vault_read", "./Notes/Brief.md"),
+            ("vault_read", "_system/SOUL.md"),
+            ("vault_read", "Notes/Missing.md"),
+            ("vault_read", "../outside.md"),
+            ("web_fetch", "Notes/Brief.md"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            r.observe(&SessionEvent::ToolStart {
+                tool_name: tool.into(),
+                tool_call_id: format!("c{i}"),
+                arguments: json!({ "path": path }),
+            });
+        }
+    }
+    save_reply(&state.db, &thread, &record, None, false).expect("saved");
+    let seen: Vec<(String, i64)> = state
+        .db
+        .with_conn(|c| {
+            let mut stmt = c.prepare(
+                "SELECT ref, weight FROM topic_edges WHERE topic_id = ?1 AND kind = 'note_seen'",
+            )?;
+            Ok(stmt
+                .query_map([&topic], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?)
+        })
+        .unwrap();
+    assert_eq!(seen, vec![("Notes/Brief.md".to_string(), 1)]);
+}
+
+#[tokio::test]
+async fn a_turn_with_no_routed_topic_notes_nothing() {
+    let state = state();
+    let (thread, _, _) = chat_with_topic(&state);
+    turn_on(&state);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Brief.md"), "brief").unwrap();
+    let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+    {
+        let mut r = record.lock().unwrap();
+        r.set_vault(dir.path().to_path_buf());
+        r.observe(&SessionEvent::TextDelta("done".into()));
+        r.observe(&SessionEvent::ToolStart {
+            tool_name: "vault_read".into(),
+            tool_call_id: "c".into(),
+            arguments: json!({ "path": "Brief.md" }),
+        });
+    }
+    save_reply(&state.db, &thread, &record, None, false).expect("saved");
+    let n: i64 = state
+        .db
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM topic_edges", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(n, 0);
+}

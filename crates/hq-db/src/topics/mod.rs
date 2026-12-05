@@ -29,6 +29,7 @@ pub mod auto_fold;
 pub mod card;
 pub mod cascade;
 pub mod detail;
+pub mod edges;
 pub mod filing;
 pub mod index;
 pub mod initiative;

@@ -159,6 +159,46 @@ pub(crate) fn route_sent(
     });
 }
 
+/// Which of the note paths a turn named may be noted as seen with its topic: a markdown note that
+/// exists in the vault and is not in a private, instruction or trash folder (the one list,
+/// `hq_vault::rel_path::system_folders`). A path that cannot be read as a vault path is refused.
+pub(crate) fn vault_notes_for_edges(vault: &std::path::Path, raw: &[String]) -> Vec<String> {
+    let folders = hq_vault::rel_path::system_folders();
+    let mut out: Vec<String> = Vec::new();
+    for p in raw {
+        let Ok(rel) = hq_vault::rel_path::RelPath::parse(p) else {
+            continue;
+        };
+        if rel.top_in(&folders).is_some() {
+            continue;
+        }
+        let normal = rel.normalized();
+        // One turn counts a note once, however it spelled the path.
+        if normal.ends_with(".md") && vault.join(&normal).is_file() && !out.contains(&normal) {
+            out.push(normal);
+        }
+    }
+    out
+}
+
+/// Notes what a finished turn used while its topic was `topic`. Observation only: nothing here
+/// files anything or says the notes belong to the topic.
+pub(crate) fn note_seen(db: &hq_db::Database, topic: &str, notes: &[String]) {
+    if notes.is_empty() {
+        return;
+    }
+    let now = chrono::Utc::now();
+    let wrote = db.with_conn(|c| {
+        for path in notes {
+            hq_db::topics::edges::note_seen(c, topic, path, now)?;
+        }
+        Ok(())
+    });
+    if let Err(e) = wrote {
+        tracing::debug!("topics: could not note the notes a turn used: {e:#}");
+    }
+}
+
 /// Files HQ's reply in the topic its question was filed in.
 pub(crate) fn file_reply(db: &hq_db::Database, message_id: &str, topic: Option<&str>) {
     let Some(topic) = topic else { return };
