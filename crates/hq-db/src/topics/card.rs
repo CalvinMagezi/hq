@@ -108,6 +108,28 @@ pub fn render(
     {
         out.push_str(&format!("\nCould also be: #{}", second.tag));
     }
+    // Notes HQ saw used with this topic, said as that and nothing more: not filed here, not the
+    // topic's own. Only paths a model may be told (see `edges`).
+    let seen = super::edges::notes_for_model(conn, &topic.id, SEEN_SHOWN, now)?
+        .into_iter()
+        .map(|p| plain(&p, super::edges::PATH_CHARS))
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>();
+    if !seen.is_empty() {
+        out.push_str(&format!(
+            "\nSeen with it (used in earlier turns here, not filed in the topic): {}",
+            seen.join("; ")
+        ));
+    }
+    let near: Vec<String> = super::edges::near_topics(conn, &topic.id, NEAR_MIN_WEIGHT, 2, now)?
+        .into_iter()
+        .filter_map(|id| store::get(conn, &id).ok().flatten())
+        .filter(|t| t.id != topic.id && listed.entries.iter().any(|e| e.tag == t.tag))
+        .map(|t| format!("#{}", t.tag))
+        .collect();
+    if !near.is_empty() {
+        out.push_str(&format!("\nOften near: {}", near.join(", ")));
+    }
     let others: Vec<&str> = listed
         .entries
         .iter()
@@ -140,6 +162,9 @@ const TITLE_CHARS: usize = 60;
 /// Notes named on the card, and the longest path shown.
 const NOTES_SHOWN: usize = 3;
 const PATH_CHARS: usize = 120;
+/// Notes named as seen with the topic, and how often another topic must have been close to be named.
+const SEEN_SHOWN: usize = 3;
+const NEAR_MIN_WEIGHT: i64 = 3;
 
 /// The topic's unfinished tasks as `Open: tsk_12 Title (status); ...`, for a topic that is a piece
 /// of work. Only tasks no outside text shaped (`origin_tainted = 0`): id, title and status, nothing
@@ -479,5 +504,47 @@ mod tests {
             "{card}"
         );
         assert!(!card.contains("Agent.md"), "{card}");
+    }
+
+    #[test]
+    fn notes_seen_with_the_topic_are_named_only_when_a_model_may_be_told_and_are_labelled() {
+        let conn = testkit::migrated();
+        let (thread, m) = testkit::main_with_messages(&conn, 4);
+        let shop = topic(&conn, &thread, &m[0], "Shop website", NameSource::Owner);
+        for p in ["Projects/shop/Brief.md", "Projects/shop/Agent-guess.md"] {
+            super::super::edges::note_seen(&conn, &shop.id, p, now()).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO note_provenance (path, content_hash, actor_id, source_kind, written_at, review_state)
+             VALUES ('Projects/shop/Brief.md', 'h', 'x', 'human', '2026-12-01T00:00:00+00:00', 'unreviewed'),
+                    ('Projects/shop/Agent-guess.md', 'h', 'x', 'agent', '2026-12-01T00:00:00+00:00', 'unreviewed')",
+            [],
+        )
+        .unwrap();
+        let card = render(&conn, &thread, &route_to(&shop.id, Band::Confident), now())
+            .unwrap()
+            .unwrap();
+        assert!(card.contains("Seen with it (used in earlier turns here, not filed in the topic): Projects/shop/Brief.md"), "{card}");
+        assert!(!card.contains("Agent-guess"), "{card}");
+    }
+
+    #[test]
+    fn a_topic_often_found_close_is_named_after_enough_repeats() {
+        let conn = testkit::migrated();
+        let (thread, m) = testkit::main_with_messages(&conn, 6);
+        let shop = topic(&conn, &thread, &m[0], "Shop website", NameSource::Owner);
+        let fees = topic(&conn, &thread, &m[2], "Fees", NameSource::Owner);
+        for _ in 0..2 {
+            super::super::edges::co_focus(&conn, &shop.id, &fees.id, now()).unwrap();
+        }
+        let card = render(&conn, &thread, &route_to(&shop.id, Band::Confident), now())
+            .unwrap()
+            .unwrap();
+        assert!(!card.contains("Often near"), "{card}");
+        super::super::edges::co_focus(&conn, &shop.id, &fees.id, now()).unwrap();
+        let card = render(&conn, &thread, &route_to(&shop.id, Band::Confident), now())
+            .unwrap()
+            .unwrap();
+        assert!(card.contains("Often near: #fees"), "{card}");
     }
 }

@@ -17,6 +17,15 @@ const MAX_REASONING_CHARS: usize = 20_000;
 const MAX_RECALLED: usize = 10;
 /// Most topics one reply shows as "From" chips.
 const MAX_FROM_TOPICS: usize = 3;
+/// Note tools whose `path` argument says a turn used that note, and how many notes one reply notes.
+const NOTE_TOOLS: &[&str] = &[
+    "vault_read",
+    "vault_read_section",
+    "vault_outline",
+    "vault_write_note",
+    "vault_append_note",
+];
+const MAX_NOTES_SEEN: usize = 8;
 /// Longest tool result sent live to the browser; the full result stays in the session.
 pub(super) const LIVE_RESULT_CHARS: usize = 4_000;
 const REDACTED: &str = "[REDACTED]";
@@ -75,6 +84,11 @@ pub(super) struct TurnRecord {
     screen_taint: Option<String>,
     /// The owner message this reply answers, so the turn can ask the router about it.
     user_message: Option<String>,
+    /// The topic the router was sure this turn was about (`topics.route: card`), so the notes it
+    /// uses are noted as seen with it.
+    focus_topic: Option<String>,
+    /// Vault paths the turn's note tools named while `focus_topic` was set, unchecked.
+    notes_used: Vec<String>,
     /// Topics this reply read (`topic_read`, `history_restore` with a `#tag`), by id, in order. Each
     /// becomes a "From <topic>" chip and a `topic_links` row when the reply is saved.
     from_topics: Vec<String>,
@@ -120,6 +134,9 @@ pub(super) struct ReplyToSave {
     pub offer_kind: Option<&'static str>,
     /// Topic ids the reply read, to chip and link once it has an id.
     pub from_topics: Vec<String>,
+    /// The topic the turn was routed to and the note paths it used there, to note once saved.
+    pub focus_topic: Option<String>,
+    pub notes_used: Vec<String>,
 }
 
 impl TurnRecord {
@@ -149,6 +166,11 @@ impl TurnRecord {
     /// Why the turn starts tainted, when its question carried screen text.
     pub(super) fn screen_taint(&self) -> Option<String> {
         self.screen_taint.clone()
+    }
+
+    /// Notes the topic the router chose for this turn, so the notes it uses are seen with it.
+    pub(super) fn set_focus_topic(&mut self, topic: Option<String>) {
+        self.focus_topic = topic;
     }
 
     /// Notes which saved message this reply answers.
@@ -247,6 +269,14 @@ impl TurnRecord {
                 tool_call_id,
                 arguments,
             } if self.steps.len() < MAX_STEPS => {
+                if self.focus_topic.is_some()
+                    && self.notes_used.len() < MAX_NOTES_SEEN
+                    && NOTE_TOOLS.contains(&tool_name.as_str())
+                    && let Some(path) = arguments.get("path").and_then(Value::as_str)
+                    && !self.notes_used.iter().any(|p| p == path)
+                {
+                    self.notes_used.push(path.to_string());
+                }
                 self.steps.push(StepRecord {
                     id: tool_call_id.clone(),
                     name: tool_name.clone(),
@@ -371,6 +401,12 @@ impl TurnRecord {
                 .filter(|id| self.topic.as_deref() != Some(id.as_str()))
                 .cloned()
                 .collect(),
+            focus_topic: self.focus_topic.clone(),
+            notes_used: self
+                .vault
+                .as_deref()
+                .map(|v| crate::topic_send::vault_notes_for_edges(v, &self.notes_used))
+                .unwrap_or_default(),
         })
     }
 

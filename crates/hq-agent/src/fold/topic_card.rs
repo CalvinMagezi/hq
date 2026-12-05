@@ -11,6 +11,13 @@ use hq_core::config::TopicRoute;
 use hq_db::Database;
 use hq_db::topics::card;
 
+/// A card and the topic it is about, so the turn can note what it uses while in that topic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TopicCard {
+    pub text: String,
+    pub topic_id: String,
+}
+
 /// The card for the owner message `message_id` in `thread_id`, or `None`.
 pub async fn for_turn(
     db: &Database,
@@ -18,7 +25,7 @@ pub async fn for_turn(
     fold: &hq_core::config::ContextFoldConfig,
     thread_id: &str,
     message_id: &str,
-) -> Option<String> {
+) -> Option<TopicCard> {
     if mode != TopicRoute::Card || !super::topic_index::enabled(db) {
         return None;
     }
@@ -45,6 +52,11 @@ pub async fn for_turn(
     )
     .await?;
     let primary = route.primary.as_ref().map(|p| p.0.clone());
+    let second = route
+        .secondary
+        .as_ref()
+        .filter(|(_, score)| *score >= hq_db::topics::route::MAYBE)
+        .map(|(id, _)| id.clone());
     let (database, thread, message, fold) = (
         db.clone(),
         thread_id.to_string(),
@@ -59,6 +71,14 @@ pub async fn for_turn(
         };
         // Coming back to a topic whose newest messages the model cannot see: where it left off.
         if let Some(topic) = primary.as_deref() {
+            if let Some(other) = second.as_deref() {
+                let noted = database.with_conn(|conn| {
+                    hq_db::topics::edges::co_focus(conn, topic, other, chrono::Utc::now())
+                });
+                if let Err(e) = noted {
+                    tracing::debug!("topic card: could not note a near topic: {e:#}");
+                }
+            }
             let in_view: std::collections::HashSet<String> =
                 super::load_view(&database, &thread, &fold)
                     .map(|v| {
@@ -80,7 +100,10 @@ pub async fn for_turn(
                 Err(e) => tracing::debug!("topic card: no resume packet: {e:#}"),
             }
         }
-        Ok::<_, anyhow::Error>(Some(text_out))
+        Ok::<_, anyhow::Error>(primary.map(|topic_id| TopicCard {
+            text: text_out,
+            topic_id,
+        }))
     })
     .await
     .ok()?
@@ -144,7 +167,8 @@ mod tests {
         topics_on(&db);
         let card = for_turn(&db, TopicRoute::Card, &fold(), &main, &new)
             .await
-            .expect("a card");
+            .expect("a card")
+            .text;
         assert!(card::is_card(&card));
         assert!(card.contains("#shop-website"), "{card}");
         assert!(

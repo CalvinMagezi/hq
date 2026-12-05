@@ -44,6 +44,11 @@ pub(crate) const MAPPED: &[Mapped] = &[
     m("topic_links", "thread_id", Thing::ChatThread),
     m("topic_route_log", "thread_id", Thing::ChatThread),
     m(
+        "topic_edges",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
+    m(
         "topic_vectors",
         "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
         Thing::ChatThread,
