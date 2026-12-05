@@ -1,0 +1,1 @@
+**The Home-hold sheet lets you check your words, and type.** After you speak, the words wait in a field on the sheet. Fix a misheard name, press Send, or say it again. With nothing said, the same field takes a typed question, so a noisy bus or a quiet meeting no longer needs the microphone and the video behind the sheet stays in view.

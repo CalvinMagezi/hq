@@ -169,6 +169,12 @@ class VoiceSessionTest {
         assertEquals(say(R.string.voice_fail_busy), session.state.value.problem)
     }
 
+    @Test fun sendingBlankWordsDoesNothing() {
+        session.send("   ")
+        assertEquals(VoicePhase.Idle, session.state.value.phase)
+        assertEquals("", session.state.value.heard)
+    }
+
     @Test fun sendAgainWithNothingHeardDoesNothing() {
         session.sendAgain()
         assertEquals(VoicePhase.Idle, session.state.value.phase)

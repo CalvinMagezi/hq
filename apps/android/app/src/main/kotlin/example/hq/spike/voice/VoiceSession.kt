@@ -26,7 +26,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class VoicePhase { NeedsModel, Downloading, ModelReady, Preparing, Listening, Thinking, LookingUp, Answering, Idle, MicNeeded, MicBlocked, Stopped, WaitingForHq }
+enum class VoicePhase { NeedsModel, Downloading, ModelReady, Preparing, Listening, Checking, Thinking, LookingUp, Answering, Idle, MicNeeded, MicBlocked, Stopped, WaitingForHq }
 
 data class VoiceState(
     val phase: VoicePhase = VoicePhase.Idle,
@@ -140,6 +140,8 @@ class VoiceSession(
         VoicePhase.MicNeeded, VoicePhase.MicBlocked -> listen()
         VoicePhase.Listening -> hearing.set(true)
         VoicePhase.ModelReady -> listen()
+        // Say it again: the words on the sheet are dropped and the microphone opens.
+        VoicePhase.Checking -> listen()
         VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering -> stop()
         VoicePhase.Stopped -> listen()
         VoicePhase.Idle -> listen()
@@ -254,8 +256,16 @@ class VoiceSession(
             _state.update { it.copy(silent = silent) }
             return refuse(MicAsk.silenceLine(silent, android.os.Build.VERSION.SDK_INT).let { VoiceWords.silence(words, it) })
         }
-        _state.update { it.copy(silent = 0) }
-        ask(Invocation.strip(said))
+        // The words wait on the sheet: the owner reads them, fixes a misheard name if need be, and sends.
+        _state.update { it.copy(silent = 0, phase = VoicePhase.Checking, heard = Invocation.strip(said)) }
+    }
+
+    /** Sends the words on the sheet, as heard and maybe corrected, or typed with no microphone at all. */
+    fun send(text: String) {
+        val question = text.trim()
+        if (question.isEmpty()) return
+        _state.update { it.copy(heard = question, problem = null) }
+        run { ask(question) }
     }
 
     /** HQ must be up before a question goes: wait for it while it starts, say so at once if it has stopped. */
