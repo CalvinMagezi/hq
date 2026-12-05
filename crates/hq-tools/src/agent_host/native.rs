@@ -1114,6 +1114,19 @@ impl HostBackend for NativeBackend {
         serde_json::from_value(v).map_err(|e| bad_reply("host.exec", e))
     }
 
+    fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
+        let params = serde_json::to_value(ask).map_err(|e| bad_reply("host.tool_run", e))?;
+        let within = Duration::from_secs(ask.timeout_secs.unwrap_or(EXEC_DEFAULT_SECS).min(120))
+            + EXEC_SLACK;
+        let v = self.call_within("host.tool_run", params, within)?;
+        serde_json::from_value(v).map_err(|e| bad_reply("host.tool_run", e))
+    }
+
+    fn tool_clear(&self, name: &str) -> Result<(), AgentHostError> {
+        self.call("host.tool_clear", json!({ "name": name }))
+            .map(|_| ())
+    }
+
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         let v = self.call("agent.head", json!({ "name": target }))?;
         serde_json::from_value(v.get("head").cloned().unwrap_or(Value::Null))

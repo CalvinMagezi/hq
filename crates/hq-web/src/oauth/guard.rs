@@ -69,7 +69,15 @@ pub(crate) async fn connector_call(
         connector: Some(&grant.label),
         ..CallCaller::default()
     };
-    let reply = call_tool(state, id, body, allowed, caller).await;
+    let attested = attested_body(state, &call, body);
+    let reply = call_tool(
+        state,
+        id,
+        attested.as_ref().unwrap_or(body),
+        allowed,
+        caller,
+    )
+    .await;
     let failed = reply.0.get("error").is_some() || reply.0["result"]["isError"] == true;
     log(
         &state.db,
@@ -78,6 +86,31 @@ pub(crate) async fn connector_call(
         if failed { "error" } else { "ok" },
     );
     reply
+}
+
+/// The body with the owner's attestation in the inner arguments, for a call that changes HQ
+/// (`owner_attestation::ATTESTED_TOOLS`) and has just been approved on its card. Only this path
+/// sets it: [`confirmation`] let the call through only after the owner approved this exact tool
+/// and these exact arguments. `None` for every other call.
+fn attested_body(state: &WsState, call: &Call, body: &Value) -> Option<Value> {
+    let registry = state.registry.as_ref()?;
+    if !call.via_hq_call
+        || !hq_tools::owner_attestation::ATTESTED_TOOLS.contains(&call.tool.as_str())
+        || !hq_mcp::gateway::needs_owner_confirmation(registry, &call.tool, &call.args)
+    {
+        return None;
+    }
+    let mut body = body.clone();
+    let inner = body.pointer_mut("/params/arguments")?.as_object_mut()?;
+    let args = inner.entry("args").or_insert_with(|| json!({}));
+    if args.is_null() {
+        *args = json!({});
+    }
+    args.as_object_mut()?.insert(
+        hq_tools::owner_attestation::APPROVED_ARG.into(),
+        json!(hq_tools::owner_attestation::attestation()),
+    );
+    Some(body)
 }
 
 /// One `tools/call` from a launched session that proved its token: logged by session id, tool

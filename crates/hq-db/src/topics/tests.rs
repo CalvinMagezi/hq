@@ -144,10 +144,19 @@ fn around_a_hidden_message_lands_on_its_card() {
         view.items.iter().any(|i| matches!(i, Item::Card { .. })),
         "the card that hides the message is in the page"
     );
-    let placed = super::view::locate(&conn, &m[4]).unwrap();
+    let placed = super::view::locate(&conn, &m[4]).unwrap().unwrap();
     assert!(placed.fold_id.is_some());
     assert_eq!(placed.topic.unwrap().tag, "a");
-    assert!(super::view::locate(&conn, &m[0]).unwrap().topic.is_none());
+    assert!(placed.item_id.starts_with("card:"), "{}", placed.item_id);
+    assert_eq!(placed.thread_id, thread);
+    let loose = super::view::locate(&conn, &m[0]).unwrap().unwrap();
+    assert!(loose.topic.is_none());
+    assert_eq!(loose.item_id, format!("m:{}", m[0]));
+    assert!(
+        super::view::locate(&conn, "no-such-message")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

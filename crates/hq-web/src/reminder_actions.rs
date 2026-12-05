@@ -105,6 +105,7 @@ mod tests {
         let r = reminders::create(
             &db,
             &NewReminder {
+                file: None,
                 title: "Call Moses",
                 note: None,
                 due_at: T0,

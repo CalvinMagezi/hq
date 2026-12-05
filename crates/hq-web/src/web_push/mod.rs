@@ -472,9 +472,10 @@ fn words(item: &ValueItem, who: Option<&str>, details: bool) -> (String, String)
         .is_some_and(|k| k.starts_with(STUCK_KEY_PREFIX));
     let (title, body) = if item.source_task == crate::device_auth::DEVICE_SIGN_IN_SOURCE {
         ("A new sign-in to your HQ".to_string(), "Open HQ to see it.")
-    } else if item.artifact_path.is_some() {
+    } else if hides_content(item) {
         // A file's name and the item's headline can say what the file is about (a client, a
         // figure), so a push says only that one is ready. The file itself is fetched in the app.
+        // A reminder is the exception: its title is the owner's own words, pushed already.
         ("A file is ready".to_string(), FILE_BODY)
     } else if stuck {
         ("A helper is stuck".to_string(), "Open HQ to see which one.")
@@ -488,7 +489,7 @@ fn words(item: &ValueItem, who: Option<&str>, details: bool) -> (String, String)
     };
     let first_line = item.body.lines().map(str::trim).find(|l| !l.is_empty());
     let body = match first_line {
-        Some(line) if details && item.artifact_path.is_none() => clip(line, DETAIL_CHARS),
+        Some(line) if details && !hides_content(item) => clip(line, DETAIL_CHARS),
         _ => body.to_string(),
     };
     (title, body)
@@ -506,6 +507,11 @@ pub(crate) fn payload(item: &ValueItem, who: Option<&str>, details: bool) -> Vec
         "tag": format!("hq-inbox-{}", item.id),
     });
     serde_json::to_vec(&body).unwrap_or_default()
+}
+
+/// A file item's push says only that a file is ready, so its first line never goes in either.
+fn hides_content(item: &ValueItem) -> bool {
+    item.artifact_path.is_some() && item.source_task != hq_core::types::REMINDER_SOURCE
 }
 
 /// The page a tap opens. An item with a file opens its own inbox page, never the file's address:
@@ -937,6 +943,23 @@ mod tests {
             // It opens the item inside the app, where the owner is signed in.
             assert_eq!(v["url"], format!("/inbox/val_{}", item.id));
         }
+    }
+
+    #[test]
+    fn a_reminder_with_a_file_keeps_its_own_words_and_opens_the_inbox_item() {
+        let item = ValueItem::new(
+            hq_core::types::REMINDER_SOURCE,
+            ValueKind::Fyi,
+            "Send the payroll report",
+            "Due 4:00 pm today.",
+        )
+        .with_file("Exports/2026-12/Acme-payroll.xlsx");
+        let v = parsed(&item, None, false);
+        let text = v.to_string();
+        assert_ne!(v["title"], "A file is ready");
+        assert!(!text.contains("xlsx"), "{text}");
+        assert!(!text.contains("Exports"), "{text}");
+        assert_eq!(v["url"], format!("/inbox/val_{}", item.id));
     }
 
     fn blocked_item() -> ValueItem {

@@ -71,6 +71,22 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../hq-cli/src/commands/start/daemon/tasks_periodic/scheduled_offers.rs"),
     ),
     (
+        "hq-tools/src/scorecard/mod.rs",
+        include_str!("../src/scorecard/mod.rs"),
+    ),
+    (
+        "hq-tools/src/scorecard/sources.rs",
+        include_str!("../src/scorecard/sources.rs"),
+    ),
+    (
+        "hq-cli/src/commands/scorecard.rs",
+        include_str!("../../hq-cli/src/commands/scorecard.rs"),
+    ),
+    (
+        "hq-cli/.../scorecard.rs",
+        include_str!("../../hq-cli/src/commands/start/daemon/tasks_periodic/scorecard.rs"),
+    ),
+    (
         "hq-web/src/capabilities_api.rs",
         include_str!("../../hq-web/src/capabilities_api.rs"),
     ),

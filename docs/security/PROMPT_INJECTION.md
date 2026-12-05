@@ -281,8 +281,11 @@ nobody can be asked.
   and three new skills a day, and an archive that `hq skills revert` restores. Plain steering text that
   trips none of those (a preference for one kind of source, say) can go live; it is audited, shown as a
   quiet note in Activity and reversible. A change that trips one waits as a request in Needs you.
-- `config_manage` is not registered in native sessions. It only exists in
-  the external MCP registry, which is not governed by this layer.
+- `config_edit` is the one settings tool, in native sessions and in the MCP registry. It sets only
+  the keys in its own list (nothing under `governance`), and a `set` writes only on a call the owner
+  approved: on the chat's card, or on a connector's card (the connector's approved call is the only
+  MCP call that carries the attestation). A client holding the full key can read the settings but
+  not set them. `config_manage`, which set any top-level key, is removed.
 
 ## Trusted domains
 

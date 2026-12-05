@@ -563,7 +563,7 @@ mod tests {
     }
 
     /// `vault_search` is in every scope, `harness_session_logs` only in Spark's,
-    /// `task_create` only in handoff's, and `config_manage` in neither.
+    /// `task_create` only in handoff's, and `config_edit` in neither.
     fn app() -> axum::Router {
         app_with(None)
     }
@@ -574,7 +574,7 @@ mod tests {
             ("vault_search", "vault"),
             ("harness_session_logs", "sessions"),
             ("task_create", "tasks"),
-            ("config_manage", "config"),
+            ("config_edit", "config"),
             ("harness_session_spawn", "sessions"),
         ] {
             registry.register(Box::new(Fake(name, category)));
@@ -800,21 +800,21 @@ mod tests {
     async fn a_tool_outside_the_key_scope_is_refused_and_one_inside_it_runs() {
         let app = app();
         let cases = [
-            (FULL, "config_manage", true),
+            (FULL, "config_edit", true),
             (FULL, "task_create", true),
             (SPARK, "vault_search", true),
             (SPARK, "harness_session_logs", true),
             (SPARK, "task_create", false),
-            (SPARK, "config_manage", false),
+            (SPARK, "config_edit", false),
             (HANDOFF, "task_create", true),
             (HANDOFF, "vault_search", true),
             (HANDOFF, "harness_session_logs", false),
-            (HANDOFF, "config_manage", false),
+            (HANDOFF, "config_edit", false),
             (TASKS, "task_create", true),
             (TASKS, "vault_search", false),
             (TASKS, "harness_session_spawn", false),
             (TASKS, "harness_session_logs", false),
-            (TASKS, "config_manage", false),
+            (TASKS, "config_edit", false),
         ];
         for (key, tool, runs) in cases {
             let res = rpc(&app, Some(key), call(tool)).await;
@@ -857,7 +857,7 @@ mod tests {
         let mut registry = ToolRegistry::new();
         registry.register(Box::new(WhoAmI));
         registry.register(Box::new(Fake("vault_search", "vault")));
-        registry.register(Box::new(Fake("config_manage", "config")));
+        registry.register(Box::new(Fake("config_edit", "config")));
         let vault = tempfile::TempDir::new().unwrap();
         let state = Arc::new(
             WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry)),
@@ -919,7 +919,7 @@ mod tests {
         let ok = rpc(&app, Some(&token), call_with("task_get", json!({}))).await;
         assert_eq!(result_of(&ok)["caller"], "hs-agent", "{ok}");
 
-        for tool in ["vault_search", "config_manage"] {
+        for tool in ["vault_search", "config_edit"] {
             let denied = rpc(&app, Some(&token), call_with(tool, json!({}))).await;
             assert!(denied.get("error").is_some(), "{tool}: {denied}");
         }
@@ -968,7 +968,7 @@ mod tests {
     #[tokio::test]
     async fn a_paired_devices_key_has_full_scope_and_dies_with_the_pairing() {
         let mut registry = ToolRegistry::new();
-        registry.register(Box::new(Fake("config_manage", "config")));
+        registry.register(Box::new(Fake("config_edit", "config")));
         let vault = tempfile::TempDir::new().unwrap();
         let state = Arc::new(
             WsState::new(vault.path().to_path_buf(), None).with_registry(Arc::new(registry)),
@@ -994,11 +994,11 @@ mod tests {
         // Mutation: drop `door.paired_devices` from the device key check. The main listener
         // then gives a stolen device key the owner's full scope.
         let main = route(false);
-        let res = rpc(&main, Some(&key), call("config_manage")).await;
+        let res = rpc(&main, Some(&key), call("config_edit")).await;
         assert_eq!(res["error"]["code"], -32001, "main listener: {res}");
         let app = route(true);
-        let res = rpc(&app, Some(&key), call("config_manage")).await;
-        assert!(!call_failed(&res), "full scope runs config_manage: {res}");
+        let res = rpc(&app, Some(&key), call("config_edit")).await;
+        assert!(!call_failed(&res), "full scope runs config_edit: {res}");
         let forged = hq_db::bridge_setup::new_device_key();
         assert_eq!(
             rpc(&app, Some(&forged), list()).await["error"]["code"],

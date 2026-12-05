@@ -167,6 +167,11 @@ pub enum Item {
         item_id: String,
         topic: TopicRef,
         at: String,
+        /// Messages in the topic ("52 messages").
+        message_count: i64,
+        /// When the topic settled ("settled 19 November"); absent while it is open.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settled_at: Option<String>,
     },
     /// Neighbouring quiet cards collapsed into one "N topics" row (R5).
     Group {
@@ -208,12 +213,32 @@ pub struct MessagesView {
 /// `GET /api/topics/locate?message_id=`: what to open for a deep link to one message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Placement {
+    /// The chat the message is in.
+    pub thread_id: String,
+    /// The item that stands for the message in the mixed list (`view=topics`): `card:<fold_id>`,
+    /// `marker:<fold_id>` when an earlier stretch hides it, else `m:<message_id>`. Open the chat
+    /// with `view=topics&around=<message_id>` and scroll to this item.
+    pub item_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<TopicRef>,
     /// The fold that currently hides the message (open that card), if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fold_id: Option<String>,
     pub settled: bool,
+}
+
+/// A topic in search results (`GET /api/threads/search`, `topics`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TopicHit {
+    pub topic: TopicRef,
+    pub state: TopicState,
+    /// Messages in the topic.
+    pub message_count: i64,
+    /// Messages in the topic that matched the words typed; 0 when only its name matched.
+    pub match_count: i64,
+    pub last_activity_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<String>,
 }
 
 /// What a topic's page links to.
@@ -424,9 +449,13 @@ mod tests {
             item_id: "tag:t1:1".into(),
             topic: tref(),
             at: "2026-12-04T10:00:00Z".into(),
+            message_count: 52,
+            settled_at: Some("2026-11-19T08:00:00Z".into()),
         })
         .unwrap();
         assert_eq!(header["kind"], "tag_header");
+        assert_eq!(header["message_count"], 52);
+        assert_eq!(header["settled_at"], "2026-11-19T08:00:00Z");
 
         let group = serde_json::to_value(Item::Group {
             item_id: "group:f1".into(),

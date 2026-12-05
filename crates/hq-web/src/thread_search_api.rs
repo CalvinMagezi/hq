@@ -35,6 +35,8 @@ pub(crate) struct SearchQuery {
     has: Option<String>,
     /// Restrict to one chat.
     thread_id: Option<String>,
+    /// Restrict to one topic (id or tag), while topics are on. A `#tag` in `q` does the same.
+    topic: Option<String>,
     limit: Option<i64>,
 }
 
@@ -56,6 +58,9 @@ struct MessageResult {
     recorded_via: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     folded_into: Option<String>,
+    /// The topic the message is filed in, while topics are on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    topic: Option<hq_db::topics::wire::TopicRef>,
     snippet: Vec<hq_db::chat_snippet::Part>,
 }
 
@@ -73,6 +78,9 @@ struct MatterResult {
 #[derive(Serialize)]
 struct SearchResponse {
     matters: Vec<MatterResult>,
+    /// Topics that hold matches or whose name matches, while topics are on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    topics: Option<Vec<hq_db::topics::wire::TopicHit>>,
     messages: Vec<MessageResult>,
     /// True when no message held every word typed, so the messages hold some of them.
     partial: bool,
@@ -105,14 +113,16 @@ pub(crate) async fn search_threads_handler(
     Query(q): Query<SearchQuery>,
 ) -> Response {
     let include_private = crate::app_lock_api::unlocked(&state, &headers);
-    let text: String =
+    let raw: String =
         q.q.as_deref()
             .unwrap_or("")
             .trim()
             .chars()
             .take(MAX_QUERY_CHARS)
             .collect();
-    if text.is_empty() {
+    let topic_param = q.topic.clone().filter(|t| !t.trim().is_empty());
+    let topics_on = crate::topics_api::enabled(&state);
+    if raw.is_empty() && !(topics_on && topic_param.is_some()) {
         return ApiError::bad_request("q is required").into_response();
     }
     let role = match q.from.as_deref() {
@@ -140,21 +150,61 @@ pub(crate) async fn search_threads_handler(
         thread_platform: Some("web".into()),
         as_you_type: true,
         include_private,
+        topic_id: None,
         limit: q.limit.unwrap_or(DEFAULT_LIMIT),
     };
     let found = state.db.with_conn(|conn| {
-        let found = hq_db::chat_search::search_messages_with_kind(conn, &text, &filters)?;
+        let mut filters = filters;
+        let mut text = raw.clone();
+        let mut only_topic = None;
+        let mut unknown_topic = false;
+        if topics_on {
+            let parsed = hq_db::topics::search::parse(conn, &raw, topic_param.as_deref())?;
+            text = parsed.text;
+            unknown_topic = parsed.unknown_topic;
+            if let Some(t) = parsed.topic {
+                filters.topic_id = Some(t.id.clone());
+                only_topic = text.is_empty().then_some(t.id);
+            }
+        }
+        if text.is_empty() && only_topic.is_none() {
+            return Ok(None);
+        }
+        let topic_hits = if topics_on && !unknown_topic && only_topic.is_none() {
+            // The counts and the topic group look across topics, whatever the filter says.
+            let unfiltered = hq_db::chat_search::Filters {
+                topic_id: None,
+                ..filters.clone()
+            };
+            let counts = hq_db::chat_search::topic_match_counts(conn, &text, &unfiltered)?;
+            Some(hq_db::topics::search::find(conn, &text, &counts)?)
+        } else if topics_on {
+            Some(Vec::new())
+        } else {
+            None
+        };
+        let found = if unknown_topic {
+            hq_db::chat_search::MessageSearch::default()
+        } else if let Some(topic) = &only_topic {
+            hq_db::chat_search::MessageSearch {
+                hits: hq_db::topics::search::recent(conn, topic, filters.limit)?,
+                partial: false,
+            }
+        } else {
+            hq_db::chat_search::search_messages_with_kind(conn, &text, &filters)?
+        };
         // A summary is not "from" anyone, has no date of its own and holds no file, so those
         // filters leave the Matters out.
         let narrowed = filters.role.is_some()
             || filters.after.is_some()
             || filters.before.is_some()
             || filters.has.is_some();
-        let matters = if narrowed {
-            Vec::new()
-        } else {
-            hq_db::chat_search::search_folds(conn, &text, &filters)?
-        };
+        let matters =
+            if narrowed || unknown_topic || only_topic.is_some() || filters.topic_id.is_some() {
+                Vec::new()
+            } else {
+                hq_db::chat_search::search_folds(conn, &text, &filters)?
+            };
         // One lookup per chat, not per hit: in one long chat nearly every hit shares it.
         let mut chats: HashMap<String, (String, bool)> = HashMap::new();
         let mut chat = |thread_id: &str| -> (String, bool) {
@@ -169,7 +219,8 @@ pub(crate) async fn search_threads_handler(
                 })
                 .clone()
         };
-        Ok(SearchResponse {
+        Ok(Some(SearchResponse {
+            topics: topic_hits,
             private_hidden: !include_private,
             partial: found.partial,
             matters: matters
@@ -192,6 +243,7 @@ pub(crate) async fn search_threads_handler(
                 .into_iter()
                 .map(|hit| {
                     let (thread_title, in_main) = chat(&hit.message.thread_id);
+                    let message_id = hit.message.message_id.clone();
                     MessageResult {
                         snippet: hq_db::chat_snippet::snippet(
                             &hit.message.content,
@@ -207,13 +259,21 @@ pub(crate) async fn search_threads_handler(
                         created_at: hit.message.created_at,
                         recorded_via: hit.recorded_via,
                         folded_into: hit.folded_into,
+                        topic: if topics_on {
+                            hq_db::topics::store::topic_of_message(conn, &message_id)
+                                .ok()
+                                .flatten()
+                        } else {
+                            None
+                        },
                     }
                 })
                 .collect(),
-        })
+        }))
     });
     match found {
-        Ok(body) => Json(body).into_response(),
+        Ok(Some(body)) => Json(body).into_response(),
+        Ok(None) => ApiError::bad_request("q is required").into_response(),
         Err(e) => ApiError::internal(e).into_response(),
     }
 }
@@ -284,6 +344,7 @@ mod tests {
             after: None,
             before: None,
             thread_id: None,
+            topic: None,
             limit: None,
         }
     }
@@ -558,5 +619,101 @@ mod tests {
         );
         assert_eq!(json["private_hidden"], false);
         assert_eq!(window(open).await.status(), StatusCode::OK);
+    }
+
+    /// The main chat with four messages about pricing, two of them filed in a topic "Website".
+    fn main_with_topic(state: &WsState) -> String {
+        state
+            .db
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                let mut ids = Vec::new();
+                for i in 0..4 {
+                    ids.push(
+                        hq_db::chat::add_message(c, &main, "user", &format!("pricing note {i}"))?
+                            .message_id,
+                    );
+                }
+                let out = hq_db::topics::actions::fold(
+                    c,
+                    &ids[..2],
+                    &hq_db::topics::wire::Target::New {
+                        name: "Website".into(),
+                    },
+                    hq_db::topics::actions::Ctx::owner(None),
+                )
+                .unwrap();
+                Ok(out.topics[0].id.clone())
+            })
+            .unwrap()
+    }
+
+    async fn find(state: &Arc<WsState>, q: SearchQuery) -> serde_json::Value {
+        body(search_threads_handler(State(state.clone()), HeaderMap::new(), Query(q)).await).await
+    }
+
+    #[tokio::test]
+    async fn search_is_unchanged_while_topics_are_off() {
+        let (state, _, _) = state_with_chat();
+        main_with_topic(&state);
+        let json = find(&state, query("pricing")).await;
+        assert!(json.get("topics").is_none());
+        assert!(json["messages"][0].get("topic").is_none());
+        // A hash word is just a word.
+        let json = find(&state, query("pricing #website")).await;
+        assert!(json.get("topics").is_none());
+    }
+
+    #[tokio::test]
+    async fn topics_get_their_own_group_with_match_counts_and_hits_name_their_topic() {
+        let (state, _, _) = state_with_chat();
+        let topic = main_with_topic(&state);
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+
+        let json = find(&state, query("pricing")).await;
+        assert_eq!(json["topics"].as_array().unwrap().len(), 1);
+        assert_eq!(json["topics"][0]["topic"]["id"], topic.as_str());
+        assert_eq!(json["topics"][0]["match_count"], 2);
+        assert_eq!(json["topics"][0]["message_count"], 2);
+        let filed = json["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["topic"]["id"] == topic.as_str())
+            .count();
+        assert_eq!(filed, 2);
+
+        // A name match alone finds the topic, with nothing matched inside it.
+        let json = find(&state, query("website")).await;
+        assert_eq!(json["topics"][0]["match_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn a_hash_tag_or_the_topic_parameter_narrows_to_the_topic() {
+        let (state, _, _) = state_with_chat();
+        let topic = main_with_topic(&state);
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+
+        let tagged = find(&state, query("pricing #website")).await;
+        assert_eq!(tagged["messages"].as_array().unwrap().len(), 2);
+        let mut by_param = query("pricing");
+        by_param.topic = Some(topic.clone());
+        assert_eq!(
+            find(&state, by_param).await["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        // Only a tag: the topic's newest messages.
+        let only = find(&state, query("#website")).await;
+        assert_eq!(only["messages"].as_array().unwrap().len(), 2);
+
+        // A topic that does not exist finds nothing instead of everything.
+        let mut unknown = query("pricing");
+        unknown.topic = Some("nope".into());
+        let none = find(&state, unknown).await;
+        assert!(none["messages"].as_array().unwrap().is_empty());
     }
 }

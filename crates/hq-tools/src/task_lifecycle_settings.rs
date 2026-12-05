@@ -1,8 +1,8 @@
 //! `task_lifecycle_set`: the owner switching on how HQ closes tasks, from the chat.
 //!
 //! It sets four keys and nothing else: `tasks.stale_pass`, `tasks.verification.mode`,
-//! `tasks.verification.enforce_tiers` and `tasks.verification.local_pass`. `config_manage` cannot
-//! reach them (it sets one-line top-level keys), and sending the owner to a YAML file for a switch
+//! `tasks.verification.enforce_tiers` and `tasks.verification.local_pass`. `config_edit` cannot
+//! reach them (it sets only the keys in its own list), and sending the owner to a YAML file for a switch
 //! they asked HQ for is the wrong shape for a phone.
 //!
 //! A change runs only when the owner approved exactly that call. The approval layer

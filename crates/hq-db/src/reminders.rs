@@ -29,6 +29,8 @@ pub struct Reminder {
     pub id: String,
     pub title: String,
     pub note: Option<String>,
+    /// A vault file (an export) the ping opens, as a path from the vault root.
+    pub file: Option<String>,
     pub status: String,
     /// When the next ping is due (UTC epoch seconds).
     pub due_at: i64,
@@ -54,7 +56,7 @@ pub struct Reminder {
     pub acked_at: Option<i64>,
 }
 
-const COLS: &str = "id, title, note, status, due_at, occurrence_at, tz, repeat_rule, nudge, nudge_step, fire_seq, last_item_id, task_id, thread_id, tainted, source, created_at, updated_at, last_fired_at, acked_at";
+const COLS: &str = "id, title, note, status, due_at, occurrence_at, tz, repeat_rule, nudge, nudge_step, fire_seq, last_item_id, task_id, thread_id, tainted, source, created_at, updated_at, last_fired_at, acked_at, file";
 
 fn map(r: &Row<'_>) -> rusqlite::Result<Reminder> {
     Ok(Reminder {
@@ -78,12 +80,15 @@ fn map(r: &Row<'_>) -> rusqlite::Result<Reminder> {
         updated_at: r.get(17)?,
         last_fired_at: r.get(18)?,
         acked_at: r.get(19)?,
+        file: r.get(20)?,
     })
 }
 
 pub struct NewReminder<'a> {
     pub title: &'a str,
     pub note: Option<&'a str>,
+    /// A checked vault path; the caller has verified it (`hq_tools::deliver::checked_vault_file`).
+    pub file: Option<&'a str>,
     pub due_at: i64,
     pub tz: &'a str,
     pub repeat_rule: Option<&'a str>,
@@ -128,8 +133,8 @@ pub fn create(db: &Database, new: &NewReminder<'_>, now: i64, limits: Limits) ->
     db.with_conn(|c| {
         c.execute(
             "INSERT INTO reminders (id, title, note, status, due_at, occurrence_at, tz, repeat_rule, nudge, \
-             task_id, thread_id, tainted, source, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 'active', ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
+             task_id, thread_id, tainted, source, created_at, updated_at, file) \
+             VALUES (?1, ?2, ?3, 'active', ?4, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13)",
             params![
                 id,
                 title,
@@ -142,7 +147,8 @@ pub fn create(db: &Database, new: &NewReminder<'_>, now: i64, limits: Limits) ->
                 new.thread_id,
                 new.tainted,
                 new.source,
-                now
+                now,
+                new.file
             ],
         )?;
         Ok(())
@@ -436,6 +442,7 @@ mod tests {
 
     fn new(title: &str) -> NewReminder<'_> {
         NewReminder {
+            file: None,
             title,
             note: None,
             due_at: T0 + 600,
