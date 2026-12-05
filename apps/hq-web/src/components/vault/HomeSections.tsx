@@ -3,8 +3,9 @@ import { FileText } from 'lucide-react'
 import type { PinnedNote, RecentFile } from '~/lib/vaultApi'
 import type { SectionState } from '~/lib/homeSections'
 import { shortAge } from '~/lib/time'
-import { t } from '~/strings'
+import { t, tn } from '~/strings'
 import { PinnedCard } from './PinnedCard'
+import { PINS_IN_ROW, suggestedPins, trustedPins } from './pinGroups'
 import { HomeSection } from './HomeSection'
 import { folderTrail, noteName } from './noteRows'
 import './notes.css'
@@ -13,8 +14,6 @@ interface HomeSectionsProps {
   pinned: SectionState<PinnedNote>
   recent: SectionState<RecentFile>
   onRetryPinned: () => void
-  onKeepPin?: (path: string) => void
-  onNotNow?: (path: string) => void
   onRetryRecent: () => void
 }
 
@@ -38,7 +37,40 @@ export function RecentRow({ note }: { note: RecentFile }) {
   )
 }
 
-/** Pinned notes as cards, then the notes that changed lately as rows. */
+/**
+ * Pins as one row of a few cards, then the way to all of them. Suggestions wait on their own
+ * page, behind one short line, so a long list of pins never pushes Recent off the first screen.
+ */
+export function PinsStrip({ notes }: { notes: PinnedNote[] }) {
+  const row = trustedPins(notes).slice(0, PINS_IN_ROW)
+  const suggested = suggestedPins(notes).length
+  return (
+    <>
+      {row.length > 0 && (
+        <div className="an-pins an-pins-row">
+          {row.map((note) => (
+            <PinnedCard key={note.path} note={note} compact />
+          ))}
+        </div>
+      )}
+      <p className="l-row a-body-sm an-pins-more">
+        <Link to="/notes/pins" className="a-link">
+          {t('notes_pins_all', { n: notes.length })}
+        </Link>
+        {suggested > 0 && (
+          <>
+            <span className="a-muted">{tn('notes_pins_suggested_row', suggested)}</span>
+            <Link to="/notes/pins" className="a-link">
+              {t('notes_pins_review')}
+            </Link>
+          </>
+        )}
+      </p>
+    </>
+  )
+}
+
+/** Pinned notes in a row, then the notes that changed lately as rows. */
 export function HomeSections(p: HomeSectionsProps) {
   return (
     <>
@@ -48,13 +80,7 @@ export function HomeSections(p: HomeSectionsProps) {
         emptyText={t('notes_no_pins')}
         failedKey="fail_load_pinned_no_reply"
         onRetry={p.onRetryPinned}
-        render={(notes) => (
-          <div className="an-pins">
-            {notes.map((note) => (
-              <PinnedCard key={note.path} note={note} onKeepPin={p.onKeepPin} onNotNow={p.onNotNow} />
-            ))}
-          </div>
-        )}
+        render={(notes) => <PinsStrip notes={notes} />}
       />
       <HomeSection
         title={t('notes_recent')}

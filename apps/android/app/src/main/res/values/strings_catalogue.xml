@@ -835,6 +835,27 @@
     <string name="notes_see_all">See all %1$s</string>
     <string name="notes_no_notes_yet">Nothing in your Vault yet</string>
     <string name="notes_no_pins">Nothing is pinned yet. Pin a note and it stays here.</string>
+    <string name="notes_pins_all">All %1$s pinned</string>
+    <string name="notes_pins_page">Pinned notes</string>
+    <string name="notes_pins_reads_line">HQ reads %1$s of these in every chat, at most %2$s.</string>
+    <string name="notes_pins_reads_tag">HQ reads</string>
+    <string name="notes_pins_unpin">Unpin</string>
+    <string name="notes_pins_unpin_failed">Could not unpin that note. Try again.</string>
+    <string name="notes_pins_suggested_hd">Suggested by HQ</string>
+    <plurals name="notes_pins_suggested_row">
+        <item quantity="one">%1$s pin suggested by HQ</item>
+        <item quantity="other">%1$s pins suggested by HQ</item>
+    </plurals>
+    <string name="notes_pins_review">Review</string>
+    <string name="notes_pins_group_top">In Notebooks</string>
+    <string name="notes_pins_group_hq">HQ\'s own notes</string>
+    <string name="notes_pins_also_hd">HQ also reads</string>
+    <string name="notes_pins_also_hint">Pinned in HQ\'s own folders. They are not in your notes list.</string>
+    <string name="notes_pins_load_failed">Pinned notes did not load. Check your connection and try again.</string>
+    <plurals name="notes_open_matters">
+        <item quantity="one">%1$s thing is waiting on you</item>
+        <item quantity="other">%1$s things are waiting on you</item>
+    </plurals>
     <string name="notes_by_hq">by HQ</string>
     <plurals name="notes_in_folder_count">
         <item quantity="one">%1$s note</item>

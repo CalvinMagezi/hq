@@ -293,6 +293,19 @@ pub fn pin_suggested_by(conn: &Connection, path: &str, raw: &str) -> Result<Opti
     Ok((from_agent && !accepted).then_some(p.actor_id))
 }
 
+/// Whether HQ trusts the pin on this version of a note: it is the owner's, or nobody recorded an
+/// agent writing it ([`pin_suggested_by`] says `None`). The one rule behind both the pinned notes
+/// HQ loads into a chat's context and the ones the apps mark "HQ reads", so the two cannot drift.
+/// Without a database nothing can be told apart, so the pin counts.
+pub fn pin_is_trusted(db: Option<&crate::Database>, path: &str, raw: &str) -> bool {
+    match db {
+        Some(db) => db
+            .with_conn(|c| pin_suggested_by(c, path, raw))
+            .map_or(true, |by| by.is_none()),
+        None => true,
+    }
+}
+
 /// Records for a note, newest first. Redacted records are left out.
 pub fn history(conn: &Connection, path: &str, limit: usize) -> Result<Vec<Provenance>> {
     let mut stmt = conn.prepare(&format!(

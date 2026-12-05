@@ -188,13 +188,19 @@ pub fn get_system_context_keeping(
 /// FEATURE-REQUESTS.md FR-002), so it must be scanned like any other.
 const PINNED_SCAN_DIRS: &[&str] = &["Notebooks", "_system", "_plans", "_moc"];
 
-/// Scan [`PINNED_SCAN_DIRS`] recursively for notes with `pinned: true`, at
-/// most 10 in total, and report which directories existed vs. were missing
-/// so a caller can surface the scan instead of silently returning nothing.
+/// The most pinned notes HQ loads into a chat's context.
+pub const PINNED_CAP: usize = 10;
+
 /// Decides whether a pinned note (vault-relative path, raw content) is loaded.
 pub type PinFilter<'a> = dyn Fn(&str, &str) -> bool + 'a;
 
-pub(crate) fn get_pinned_notes_report(
+/// Scan [`PINNED_SCAN_DIRS`] recursively for notes with `pinned: true`, at
+/// most 10 in total, and report which directories existed vs. were missing
+/// so a caller can surface the scan instead of silently returning nothing.
+///
+/// This is the one walk behind the pinned notes in HQ's context. The apps call it too, to mark
+/// which pins HQ reads, so what they show cannot differ from what the prompt loads.
+pub fn get_pinned_notes_report(
     vault_path: &Path,
     keep: &PinFilter<'_>,
 ) -> Result<(Vec<Note>, PinnedScanReport)> {
@@ -206,7 +212,7 @@ pub(crate) fn get_pinned_notes_report(
         // directories "scanned" without ever reading them — a directory this
         // loop never opened must not be reported as scanned, since that is
         // exactly the silent failure FR-002 exists to make visible.
-        if pinned.len() >= 10 {
+        if pinned.len() >= PINNED_CAP {
             break;
         }
         let dir = vault_path.join(dir_name);
@@ -215,7 +221,7 @@ pub(crate) fn get_pinned_notes_report(
             continue;
         }
         report.scanned.push((*dir_name).to_string());
-        collect_pinned(&dir, vault_path, &mut pinned, 10, keep)?;
+        collect_pinned(&dir, vault_path, &mut pinned, PINNED_CAP, keep)?;
     }
 
     Ok((pinned, report))

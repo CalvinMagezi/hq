@@ -10,7 +10,7 @@ export function StarredRow() {
   const navigate = useNavigate()
   return (
     <>
-      <div className="a-set">
+      <div className="a-set an-shortrow">
         <button type="button" className="a-row" onClick={() => setOpen(true)}>
           <Star className="a-ic" aria-hidden="true" />
           <span className="a-row-main">

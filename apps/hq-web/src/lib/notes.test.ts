@@ -23,8 +23,8 @@ describe('notes (spec 03)', () => {
     expect(src('../routes/notes/$.tsx')).not.toContain("e.key === '='")
   })
   test('the pin suggestion offers Keep pin and Not now (acceptance 4)', () => {
-    expect(src('../components/vault/HomeSections.tsx')).toContain('onNotNow')
-    expect(src('../routes/notes/index.tsx')).toContain('onKeepPin')
+    expect(src('../components/vault/PinsPage.tsx')).toContain('onNotNow')
+    expect(src('../routes/notes/pins.tsx')).toContain('onKeepPin')
   })
   test('Notes stays lit on every address under it (acceptance 5)', () => {
     expect(src('../components/Places.tsx')).toContain('exact: false')

@@ -436,10 +436,10 @@ pub(crate) async fn pinned_handler(State(state): State<Arc<WsState>>) -> axum::r
     let vault = state.vault_path.clone();
     let lite = state.profile().is_lite();
     let db = state.db.clone();
-    match tokio::task::spawn_blocking(move || crate::vault_api::pinned_notes(&vault, lite, &db))
+    match tokio::task::spawn_blocking(move || crate::vault_api::pinned_response(&vault, lite, &db))
         .await
     {
-        Ok(notes) => axum::Json(serde_json::json!({"notes": notes})).into_response(),
+        Ok(body) => axum::Json(body).into_response(),
         Err(e) => ApiError::internal(e).into_response(),
     }
 }

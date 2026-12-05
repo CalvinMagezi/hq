@@ -164,3 +164,18 @@ a.vn-crumb:hover,.vn-crumb-btn:hover{background:var(--surface-200);color:var(--i
 .hq-ask-reply-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .hq-ask-text p{margin:0 0 4px}
 @container app (max-width:359px){.hq-ask-send-label{display:none}}
+.an-pins-row{grid-template-columns:repeat(4,minmax(0,1fr))}
+@container app (max-width:767px){.an-pins-row{display:flex}}
+.an-pin-compact{min-height:0;padding:12px;gap:0}
+.an-pin-compact b{-webkit-line-clamp:1}
+.an-pin-where{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.an-pins-more{display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px;margin:0}
+.an-home .an-shortrow .a-row{min-height:44px}
+.an-reads{color:var(--text-blue)}
+.an-shortrow{margin:0}
+.an-pin-group{display:flex;flex-direction:column}
+.an-pin-row{display:flex;align-items:center;gap:8px;border-top:1px solid var(--hairline)}
+.an-pin-row .a-row{flex:1 1 auto;min-width:0}
+.an-pin-row .a-btn{flex:0 0 auto}
+.an-pin-row.an-sug{border-style:solid;border-color:var(--hairline);border-width:1px 0 0;flex-wrap:wrap}
+.an-pin-row .an-sug-foot{flex:1 1 100%;padding:0 16px 12px}

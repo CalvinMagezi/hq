@@ -1,0 +1,1 @@
+**Recent notes on the Vault home are the newest ones in a large vault.** The list used to stop reading after the first 2,500 notes in folder order and sort only those by time, so a note changed lately could be missing. It now sorts the whole vault by time first.
