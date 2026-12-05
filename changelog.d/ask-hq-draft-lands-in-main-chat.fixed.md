@@ -1,0 +1,1 @@
+**"Ask HQ" from Search reaches the chat box.** On the web, the words you send to HQ from the search panel, or the notes you pick with "Ask HQ about these notes", now wait in the main chat's box. They were saved for a chat that no longer exists, so the box stayed empty.

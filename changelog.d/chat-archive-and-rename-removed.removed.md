@@ -1,0 +1,1 @@
+**Archive and rename are gone from chat.** There is one long chat, so the web no longer offers Archive on an earlier chat or renaming a chat by pressing its title, and the phone drops its unused chats sheet, pins and chat archive code. Old chats are untouched and still come up in search.
