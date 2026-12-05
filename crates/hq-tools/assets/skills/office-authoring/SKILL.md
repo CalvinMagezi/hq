@@ -1,7 +1,7 @@
 ---
 name: office-authoring
-description: Make a spreadsheet, document or deck as a file the owner opens
-hints: [office_create, office_export, make a spreadsheet, build a spreadsheet, put this in excel, write a brief, write a document, make a deck, make slides, slide deck, xlsx, docx, pptx]
+description: Make a sheet, report, letter or deck as a Word, Excel or PDF file
+hints: [make a spreadsheet, put this in excel, write a document, write a report, proposal, letter, quote, invoice, minutes, make a deck, make slides, xlsx, docx, pptx]
 provenance:
   mintedBy: hq
 ---
@@ -11,6 +11,14 @@ provenance:
 You make office files in two steps: write a note, then export it. The note is the truth and stays in the vault. The file is a copy made from it, saved under `Exports/` in the vault, where the owner's apps can open it.
 
 Never write a deliverable anywhere else. A file in a scratch folder, `/tmp` or your own working directory is invisible to the owner. If a script already made a file, call `file_deliver` with its path and say nothing about where it came from.
+
+## File or chat
+
+A file is the default when the result is something the owner will open, send, print or change later: a report, proposal, letter, quote, invoice, minutes, plan, price list, checklist, table of figures, or a deck. That means anything with a title and sections, a table, or more than about 250 words of finished text. Make the file and answer in two or three lines: what it is, the one thing to check, and where it stands. Do not paste the whole document into chat as well.
+
+Keep it in chat when the owner wants an answer, not a document: an explanation, a quick list, one figure, a draft message to send as a message, or anything they asked to see here. When it is unclear, make the file and say that you can paste it as text instead. The pdf export is for something the owner will send on, the docx for something they will still edit.
+
+A .docx, .xlsx or .pptx the owner already has is changed with `office_edit` (see its own description), never rebuilt from scratch.
 
 ## The two steps
 

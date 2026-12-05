@@ -710,3 +710,26 @@ fn the_sheet_skill_asks_for_the_data_quality_columns() {
         assert!(text.contains(col), "office-authoring must name {col}");
     }
 }
+
+#[test]
+fn office_authoring_matches_asks_for_a_document_and_not_small_talk() {
+    let dir = tempfile::tempdir().unwrap();
+    let _now = set_active_for_this_thread(Some(&[OFFICE]));
+    sync_builtin_skills(dir.path(), &[OFFICE]).unwrap();
+    let index = crate::skills::SkillHintIndex::build(dir.path());
+    let fires = |t: &str| index.matching(t).any(|n| n == OFFICE);
+    assert!(fires("write a proposal for the school fees plan"));
+    assert!(fires("draft a letter to the landlord"));
+    assert!(fires("put together an invoice for june"));
+    assert!(fires("write a report on the stall's sales"));
+    assert!(!fires("what is the weather in kampala"));
+    assert!(!fires("remind me to call mum tomorrow"));
+}
+
+#[test]
+fn office_authoring_says_when_a_file_is_the_answer_and_when_chat_is() {
+    let _now = set_active_for_this_thread(Some(&[OFFICE]));
+    let text = shipped_file(OFFICE, SKILL_FILE).unwrap();
+    assert!(text.contains("## File or chat"));
+    assert!(text.contains("office_edit"));
+}
