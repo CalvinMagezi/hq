@@ -726,16 +726,6 @@ impl HqConfig {
                 prefer_server_path(home_vault, std::path::Path::new(SERVER_VAULT_PATH));
         }
         config.follow_phone_keys(|name| std::env::var(name).ok());
-        if config.governance.orchestrator_role {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| {
-                tracing::warn!(
-                    "governance.orchestrator_role is deprecated and does nothing: the chat has one \
-                     mode, and what it may change is decided by who started the turn and by the \
-                     owner's approval. Remove the key from config.yaml."
-                );
-            });
-        }
         // The bash sandbox and the secret classifier read these per command.
         protected::register(protected::ProtectedFiles::from_config(&config));
         Ok(config)
