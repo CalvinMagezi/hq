@@ -173,6 +173,10 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/models", get(model_api::list_handler))
         .route("/api/model", post(model_api::pick_handler))
         .route(
+            "/api/settings/cards/{id}",
+            get(settings_cards::view_handler).post(settings_cards::change_handler),
+        )
+        .route(
             "/api/settings/provider-key",
             post(provider_keys::replace_handler),
         )

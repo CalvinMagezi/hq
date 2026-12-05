@@ -1,0 +1,1 @@
+**HQ can show a settings card under its reply.** Ask "what can I change?" or "switch the model" and HQ puts up a card with the current value that you change with a tap, with Undo. The first card is the model. The card reads and writes HQ's own settings, so it works the same wherever you ask in the one long chat. Keys and tokens still go in Settings only.

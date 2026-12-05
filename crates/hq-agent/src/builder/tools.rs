@@ -220,6 +220,12 @@ impl SessionBuilder {
                     .into_iter()
                     .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
             );
+            // Settings cards: the owner's own typed turn only, from the same table.
+            tools.extend(
+                hq_tools::settings_show::create_settings_show_tools()
+                    .into_iter()
+                    .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
+            );
             // Notifications reach the owner's phone, so a restricted audience cannot send them.
             if let Some(ref db) = shared_db {
                 tools.extend(hq_tools::notify::create_notify_tools(

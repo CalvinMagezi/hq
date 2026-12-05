@@ -62,6 +62,7 @@ mod session_driver;
 mod session_folders_api;
 mod sessions_api;
 mod settings_api;
+mod settings_cards;
 mod setup_api;
 mod shelf_api;
 mod star_api;

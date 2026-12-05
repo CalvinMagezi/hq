@@ -62,6 +62,7 @@ pub mod scorecard;
 pub mod self_update;
 pub mod session_policy;
 pub mod session_search;
+pub mod settings_show;
 pub mod shortcuts;
 pub mod skill_audit;
 mod skill_bundle;

@@ -84,6 +84,15 @@ pub const TOOLS: &[Entry] = &[
         in_chat: true,
         instead: "ask in the main chat which models are available",
     },
+    // Shows a card and changes nothing: the owner's tap on the card is what changes a setting. It
+    // is still withheld from a turn nobody typed, so only the owner's own chat can put one up.
+    Entry {
+        tool: "settings_show",
+        class: Class::Read,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat what you can change",
+    },
     Entry {
         tool: "task_lifecycle_set",
         class: Class::Change,
