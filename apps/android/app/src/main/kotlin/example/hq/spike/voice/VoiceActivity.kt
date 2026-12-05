@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -53,6 +54,7 @@ import example.hq.spike.ui.shell.rememberWords
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -110,7 +112,7 @@ class VoiceActivity : ComponentActivity() {
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 val item = remember { VoiceModels(applicationContext).item() }
-                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onScreenHint = ::openAssistSettings)
+                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onScreenHint = ::openAssistSettings, onSend = session::send)
             }
         }
         askOnResume = true
@@ -229,18 +231,18 @@ class VoiceActivity : ComponentActivity() {
 
 /** The sheet. While there is no model on the phone the shared download row and its asks sit where the round button does. */
 @Composable
-internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onScreenHint: () -> Unit = {}) {
+internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}) {
     val w = rememberWords()
     val needsModel = state.phase == VoicePhase.NeedsModel || state.phase == VoicePhase.Downloading
     Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = SHEET_RADIUS.dp, topEnd = SHEET_RADIUS.dp)).background(Mts.Surface100)
-                .clickable(enabled = false, onClick = {}).navigationBarsPadding().padding(SHEET_PADDING.dp),
+                .clickable(enabled = false, onClick = {}).imePadding().navigationBarsPadding().padding(SHEET_PADDING.dp),
             verticalArrangement = Arrangement.spacedBy(GAP.dp),
         ) {
             Text(VoiceWords.label(w, state), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.semantics { heading() })
             VoiceWords.body(w, state.phase, dl)?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
-            if (state.heard.isNotBlank()) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink)
+            if (state.heard.isNotBlank() && state.phase != VoicePhase.Checking) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink)
             state.screen?.let { ScreenChip(it, w.s(R.string.voice_screen_drop), onDropScreen) }
             if (state.screenHint && !needsModel) {
                 Text(w.s(R.string.voice_screen_hint), style = HqType.BodySm, color = Mts.InkMuted)
@@ -265,6 +267,7 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
                 DownloadDialogs(item, dl, engine)
                 if (state.phase == VoicePhase.NeedsModel) TextButton(onClose, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.confirm_not_now), style = HqType.BodyBold, color = Mts.InkMuted) }
             } else {
+                if (state.phase in TYPING_PHASES) TypeBox(state, w.s(R.string.voice_type_hint), w.s(R.string.voice_act_send), onSend)
                 if (state.phase == VoicePhase.MicBlocked) {
                     SheetButton(w.s(R.string.assist_open_android), onClick = onSettings)
                     SheetButton(w.s(R.string.voice_ask_again), onClick = onMic)
@@ -300,6 +303,26 @@ private fun Problem(text: String) {
     }
 }
 
+/**
+ * The question as words: filled with what the microphone heard so a misheard name can be fixed before it goes, empty
+ * for a question typed with no microphone. Send is on the keyboard's action key too.
+ */
+@Composable
+private fun TypeBox(state: VoiceState, hint: String, send: String, onSend: (String) -> Unit) {
+    var text by androidx.compose.runtime.remember(state.phase, state.heard) { androidx.compose.runtime.mutableStateOf(if (state.phase == VoicePhase.Checking) state.heard else "") }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface200), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp)) {
+            if (text.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
+            androidx.compose.foundation.text.BasicTextField(
+                text, { text = it }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { onSend(text) }),
+            )
+        }
+        TextButton({ onSend(text) }, Modifier.heightIn(min = 48.dp), enabled = text.isNotBlank()) { Text(send, style = HqType.BodyBold, color = Mts.Ink) }
+    }
+}
+
 /** What the question will say is on screen, with an x to leave it out. The words are the page's own title or its site, never the screen's text. */
 @Composable
 private fun ScreenChip(label: String, dropLabel: String, onDrop: () -> Unit) {
@@ -329,6 +352,7 @@ private fun MicButton(w: Words, phase: VoicePhase, onMic: () -> Unit) {
     }
 }
 
+private val TYPING_PHASES = setOf(VoicePhase.Idle, VoicePhase.ModelReady, VoicePhase.Stopped, VoicePhase.Checking, VoicePhase.MicNeeded, VoicePhase.MicBlocked)
 private const val STACK_FONT_SCALE = 1.5f
 private val WORKING_PHASES = setOf(VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering)
 private const val CLOSE_HINT_MS = 3_000L

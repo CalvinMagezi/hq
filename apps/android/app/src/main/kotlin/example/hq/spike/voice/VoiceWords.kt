@@ -22,6 +22,7 @@ object VoiceWords {
             VoicePhase.ModelReady -> R.string.speech_ready_title
             VoicePhase.Preparing -> R.string.voice_preparing
             VoicePhase.Listening -> R.string.voice_listening
+            VoicePhase.Checking -> R.string.voice_checking
             VoicePhase.Thinking -> R.string.voice_thinking
             VoicePhase.LookingUp -> R.string.voice_looking_up
             VoicePhase.Answering -> R.string.voice_answering
@@ -37,6 +38,7 @@ object VoiceWords {
         when (phase) {
             VoicePhase.Preparing, VoicePhase.NeedsModel, VoicePhase.Downloading -> R.string.voice_act_wait
             VoicePhase.Listening -> R.string.voice_act_done
+            VoicePhase.Checking -> R.string.voice_act_again
             VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering -> R.string.voice_act_stop
             VoicePhase.Idle, VoicePhase.ModelReady -> R.string.voice_act_ask
             VoicePhase.MicNeeded -> R.string.voice_mic_allow_cd
