@@ -978,17 +978,12 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
         if (list.isEmpty() && moved) InfoCard(stringResource(R.string.moved_no_devices_title), stringResource(R.string.moved_no_devices_body))
         else if (list.isEmpty()) Text(stringResource(R.string.settings_no_other_device_is), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 4.dp, end = 16.dp))
         else {
-            Group {
-                list.forEachIndexed { i, dev ->
-                    if (i > 0) Divider()
-                    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, top = 8.dp, end = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(if (dev.current) stringResource(R.string.settings_device_this_phone, dev.label) else dev.label, style = HqType.BodyBold, color = Mts.Ink)
-                            Text(dev.line, style = HqType.BodySm, color = Mts.InkMuted)
-                        }
-                        if (!dev.current) TextLink(stringResource(R.string.device_sign_out), Mts.Ink, enabled = ui.busy == null) { actions.onAskSignOut(dev) }
-                    }
-                }
+            val inUse = list.filter { !it.stale }
+            val idle = list.filter { it.stale }
+            if (inUse.isNotEmpty()) DeviceRows(inUse, ui, actions)
+            if (idle.isNotEmpty()) {
+                Label(stringResource(R.string.settings_label_unused_devices, SettingsWords.STALE_DEVICE_DAYS))
+                DeviceRows(idle, ui, actions)
             }
         }
         if (moved && ui.notif.server.address != null && !ui.notif.server.connected) {
@@ -996,6 +991,23 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
             InfoCard(stringResource(R.string.moved_server_signed_out_title), stringResource(R.string.moved_server_signed_out_body))
         }
         Box(Modifier.padding(start = 4.dp, top = 4.dp)) { TextLink(stringResource(R.string.sign_out_all_act), Mts.Ink, enabled = ui.busy == null && !ui.restarting) { actions.onSignOutAll(true) } }
+    }
+}
+
+/** One group of signed-in devices, each with its own Sign out. */
+@Composable
+private fun DeviceRows(list: List<SettingsWords.Device>, ui: SettingsUi, actions: SettingsActions) {
+    Group {
+        list.forEachIndexed { i, dev ->
+            if (i > 0) Divider()
+            Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, top = 8.dp, end = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(if (dev.current) stringResource(R.string.settings_device_this_phone, dev.label) else dev.label, style = HqType.BodyBold, color = Mts.Ink)
+                    Text(dev.line, style = HqType.BodySm, color = Mts.InkMuted)
+                }
+                if (!dev.current) TextLink(stringResource(R.string.device_sign_out), Mts.Ink, enabled = ui.busy == null) { actions.onAskSignOut(dev) }
+            }
+        }
     }
 }
 

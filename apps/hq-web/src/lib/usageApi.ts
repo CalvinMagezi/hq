@@ -102,7 +102,7 @@ export interface ProviderRow {
   backend: string
   adapter: string
   source: 'provider' | 'ledger'
-  status: 'ok' | 'refused' | 'error' | 'no_key' | 'local' | 'subscription' | 'ledger_only'
+  status: 'ok' | 'empty' | 'refused' | 'error' | 'no_key' | 'local' | 'subscription' | 'ledger_only'
   provider: ProviderReading | null
   ledger: LedgerWindows
   rate_limit: RateLimitReading | null

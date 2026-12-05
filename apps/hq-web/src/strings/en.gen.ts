@@ -2120,6 +2120,7 @@ export const en = {
   spend_svc_rate: "Rate limit, from its last answer",
   spend_svc_requests: "{left} of {max} requests",
   spend_svc_tokens: "{left} of {max} tokens",
+  spend_svc_empty: "No credit left on this account.",
   spend_svc_refused: "Key refused",
   spend_svc_refused_body: "The service refused the key, so HQ skips {name}. HQ's own record: {amount} this month.",
   spend_svc_check_key: "Check the key in AI service and keys",

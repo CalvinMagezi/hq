@@ -80,6 +80,14 @@ fn is_anthropic_api(entry: &BackendEntry) -> bool {
             .is_some_and(|e| e.contains("://api.anthropic.com"))
 }
 
+/// Whether the provider says nothing is left: a balance at or below zero, or a key spend cap used
+/// up. `status: ok` only means the provider answered and accepted the key, which a drained
+/// account does too, so this is what keeps an empty account from reading as healthy.
+fn is_empty(reading: &ProviderReading) -> bool {
+    reading.balance.as_ref().is_some_and(|b| b.amount <= 0.0)
+        || reading.limit_remaining.is_some_and(|left| left <= 0.0)
+}
+
 fn row(
     entry: &BackendEntry,
     adapter: Adapter,
@@ -87,7 +95,10 @@ fn row(
     ledger: LedgerWindows,
 ) -> Row {
     let (status, provider, note) = match (adapter, fetched) {
-        (_, Some(Ok(reading))) => ("ok", Some(reading), note_for(adapter).map(str::to_string)),
+        (_, Some(Ok(reading))) => {
+            let status = if is_empty(&reading) { "empty" } else { "ok" };
+            (status, Some(reading), note_for(adapter).map(str::to_string))
+        }
         (_, Some(Err(f))) if f.refused => (
             "refused",
             None,
@@ -365,5 +376,40 @@ mod tests {
             ledger(0.0),
         );
         assert_eq!((r.status, r.source), ("ok", "provider"));
+    }
+
+    fn reading(balance: Option<f64>, limit_remaining: Option<f64>) -> ProviderReading {
+        ProviderReading {
+            balance: balance.map(|amount| hq_llm::provider_usage::Balance {
+                amount,
+                currency: "USD".into(),
+            }),
+            spend: None,
+            limit_remaining,
+        }
+    }
+
+    fn status_of(reading: ProviderReading) -> &'static str {
+        row(
+            &entry("a"),
+            Adapter::OpenRouter,
+            Some(Ok(reading)),
+            ledger(0.0),
+        )
+        .status
+    }
+
+    #[test]
+    fn an_account_with_nothing_left_is_not_reported_as_working() {
+        assert_eq!(status_of(reading(Some(-1.2), None)), "empty");
+        assert_eq!(status_of(reading(Some(0.0), None)), "empty");
+        assert_eq!(status_of(reading(None, Some(0.0))), "empty");
+        assert_eq!(status_of(reading(Some(4.2), None)), "ok");
+        assert_eq!(status_of(reading(Some(4.2), Some(1.0))), "ok");
+        assert_eq!(
+            status_of(reading(None, None)),
+            "ok",
+            "a provider that reports no balance is not empty"
+        );
     }
 }

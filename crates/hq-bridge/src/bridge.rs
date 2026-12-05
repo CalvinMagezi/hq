@@ -8,6 +8,7 @@ use crate::door::{EDGE_ALPN, EdgeDoor, EdgeService, LABEL_BYTES};
 use crate::host::{self, OpenTicket, PairingSpec, Registrar, Tuning};
 use crate::join::{self, JoinOptions, JoinResult, target_from};
 use crate::key::load_or_create_key;
+use crate::seen::{SEEN_EVERY, note_seen};
 use crate::services::{SVC_ALPN, ServiceProtocol, Services};
 use crate::setup::{
     Role, SETUP_ALPN, SetupConfig, SetupOutcome, SetupProtocol, SetupState, machine_setup,
@@ -272,7 +273,14 @@ impl EndpointHooks for ServiceGate {
             Some((REJECT_UNPAIRED, REASON_NOT_PAIRED))
         };
         match refused {
-            None => AfterHandshakeOutcome::accept(),
+            None => {
+                // Every inbound connection from a paired machine passes here, whichever protocol
+                // it speaks, so this is where "last seen" is recorded for all of them.
+                if paired_only.contains(&conn.alpn()) {
+                    note_seen(&self.db, conn.remote_id());
+                }
+                AfterHandshakeOutcome::accept()
+            }
             Some((code, reason)) => AfterHandshakeOutcome::Reject {
                 error_code: code.into(),
                 reason: reason.to_vec(),
@@ -311,30 +319,34 @@ impl ProtocolHandler for Service {
         if refused(&self.db, &conn, id).await {
             return Ok(());
         }
-        self.touch(id);
-        while let Ok((send, recv)) = conn.accept_bi().await {
-            if refused(&self.db, &conn, id).await {
-                break;
+        // The gate noted the open; a connection kept open for days is noted again every minute.
+        let mut tick = tokio::time::interval(SEEN_EVERY);
+        tick.tick().await;
+        loop {
+            tokio::select! {
+                stream = conn.accept_bi() => {
+                    let Ok((send, recv)) = stream else { break };
+                    if refused(&self.db, &conn, id).await {
+                        break;
+                    }
+                    tokio::spawn((self.handler)(PeerStream {
+                        peer: id,
+                        send,
+                        recv,
+                    }));
+                }
+                _ = tick.tick() => {
+                    if refused(&self.db, &conn, id).await {
+                        break;
+                    }
+                    note_seen(&self.db, id);
+                }
             }
-            tokio::spawn((self.handler)(PeerStream {
-                peer: id,
-                send,
-                recv,
-            }));
         }
         self.revoker
             .connection_ended(&id, conn.close_reason().as_ref(), SERVICE_ALPN)
             .await;
         Ok(())
-    }
-}
-
-impl Service {
-    fn touch(&self, id: EndpointId) {
-        let db = self.db.clone();
-        tokio::task::spawn_blocking(move || {
-            let _ = peers::touch(&db, &id.to_string());
-        });
     }
 }
 
@@ -587,8 +599,19 @@ impl Dialer {
         let closed = conn.weak_handle().closed();
         let revoker = self.revoker.clone();
         let served = alpn.to_vec();
+        let db = self.db.clone();
         tokio::spawn(async move {
-            if let Some(closed) = closed.await {
+            // A connection we dialed counts as the peer being there for as long as it stays open.
+            let mut closed = std::pin::pin!(closed);
+            let mut tick = tokio::time::interval(SEEN_EVERY);
+            tick.tick().await;
+            let ended = loop {
+                tokio::select! {
+                    ended = &mut closed => break ended,
+                    _ = tick.tick() => note_seen(&db, id),
+                }
+            };
+            if let Some(closed) = ended {
                 revoker
                     .connection_ended(&id, Some(&closed.reason), &served)
                     .await;
@@ -600,6 +623,7 @@ impl Dialer {
         if refused(&self.db, &conn, id).await {
             bail!("{peer} is not a paired peer");
         }
+        note_seen(&self.db, id);
         Ok(conn)
     }
 }

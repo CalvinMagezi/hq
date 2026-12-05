@@ -40,6 +40,16 @@ class UsageLineTest {
         assertEquals(ChipTarget.AiService, l.target)
     }
 
+    @Test fun aServiceThatAnswersButHasNothingLeftIsNotWorking() {
+        val drained = """{"balance":{"amount":-1.2,"currency":"USD"},"spend":{"today":0.31},"limit_remaining":null}"""
+        val l = line(UsageSnapshot(settings = openRouter, providers = row("empty", drained)))!!
+        assertEquals("OpenRouter is out of credit", l.text)
+        assertEquals(LineTone.Danger, l.tone)
+        assertEquals("Out of credit", UsageWords.statusWords(w, "empty"))
+        val chip = UsageWords.chip(w, UsageSnapshot(settings = openRouter, providers = row("empty", drained)))!!
+        assertEquals(ChipTone.Exceeded, chip.tone)
+    }
+
     @Test fun okWithOnlyASpendSaysWhatItCostToday() {
         val s = settings("api.deepseek.com")
         assertEquals("DeepSeek \$0.42 today", line(UsageSnapshot(settings = s, providers = row("ok", today = 0.42)))!!.text)

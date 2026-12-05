@@ -430,6 +430,7 @@
     <string name="dl_set_forget">Forget</string>
     <string name="dl_set_forgot">Wi-Fi answers forgotten</string>
     <string name="dl_set_data_title">Mobile data used by HQ since this update</string>
+    <string name="dl_set_data_off">Counting is off, so these stay at 0.</string>
     <string name="dl_set_data_updates">App updates</string>
     <string name="dl_set_data_speech">Speech model</string>
     <string name="dl_set_data_server">Talking to your server HQ</string>
@@ -1074,6 +1075,7 @@
     <string name="usage_line_left_week">%1$s %2$s left this week</string>
     <string name="usage_line_left_month">%1$s %2$s left this month</string>
     <string name="usage_line_limit">%1$s limit reached</string>
+    <string name="usage_line_empty">%1$s is out of credit</string>
     <string name="usage_line_status">%1$s · %2$s</string>
     <string name="usage_line_local">This phone · no cost</string>
     <string name="usage_line_who_hq">HQ</string>
@@ -1611,12 +1613,7 @@
         <item quantity="other">%1$s files were left out.</item>
     </plurals>
     <string name="bk_off_copy_small">Copy saved off this phone %1$s.</string>
-    <plurals name="bk_body_here">
-        <item quantity="one">If you lose it, you lose them. Last backup %1$s, %2$s file.</item>
-        <item quantity="other">If you lose it, you lose them. Last backup %1$s, %2$s files.</item>
-    </plurals>
-    <string name="bk_body_here_plain">If you lose it, you lose them. Last backup %1$s.</string>
-    <string name="bk_here_ask">Save a copy to a computer or a cloud drive.</string>
+    <string name="bk_body_here_one">Last backup %1$s. Save a copy off this phone.</string>
     <string name="bk_lock_line">Save a copy now makes a file with no password. Anyone with it can read your Vault. Your keys are not in it.</string>
     <string name="bk_body_waiting">No backup has finished yet. A new one is made every %1$s hours.</string>
     <string name="bk_body_failed">Your newest changes are not in a backup. The newest good one is from %1$s.</string>
@@ -1733,6 +1730,7 @@
     <string name="usage_chip_title_month">Spending limit: %1$s of %2$s this month, %3$s used</string>
     <string name="usage_chip_title_any">Spending limit: %1$s of %2$s, %3$s used</string>
     <string name="usage_status_ok">Working</string>
+    <string name="usage_status_empty">Out of credit</string>
     <string name="usage_status_subscription">Subscription</string>
     <string name="usage_status_no_key">No key set</string>
     <string name="usage_status_refused">Balance not readable</string>
@@ -3509,6 +3507,7 @@
     <string name="spend_svc_rate">Rate limit, from its last answer</string>
     <string name="spend_svc_requests">%1$s of %2$s requests</string>
     <string name="spend_svc_tokens">%1$s of %2$s tokens</string>
+    <string name="spend_svc_empty">No credit left on this account.</string>
     <string name="spend_svc_refused">Key refused</string>
     <string name="spend_svc_refused_body">The service refused the key, so HQ skips %1$s. HQ\'s own record: %2$s this month.</string>
     <string name="spend_svc_check_key">Check the key in AI service and keys</string>
@@ -4079,6 +4078,7 @@
     <string name="settings_code_expired">That code expired.</string>
     <string name="settings_get_code_hint">Get a code, then enter it on the other device.</string>
     <string name="settings_device_this_phone">%1$s (this phone)</string>
+    <string name="settings_label_unused_devices">Not used for %1$s days</string>
     <string name="settings_label_signed_in">Signed in</string>
     <string name="settings_open_usage_page">Open the full usage page</string>
     <string name="settings_label_budgets">Budgets</string>

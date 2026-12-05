@@ -579,6 +579,7 @@ object SettingsWords {
         val spend = reading.obj("spend") ?: ledger
         val today = UsageWords.todayAmount(row)
         val value = when {
+            row?.optString("status") == "empty" -> w.s(R.string.usage_status_empty)
             left != null -> w.s(R.string.settings_left, left)
             today != null -> w.s(R.string.settings_today_amount, UsageWords.usd(today))
             else -> UsageWords.statusWords(w, row?.optString("status")).ifBlank { w.s(R.string.settings_not_measured) }
@@ -749,13 +750,20 @@ object SettingsWords {
 
     // ------------------------------------------------------------ Other devices
 
-    data class Device(val id: String, val label: String, val line: String, val current: Boolean)
+    /** A sign-in nobody has used for this many days is listed apart, so the ones still in use stand out. */
+    const val STALE_DEVICE_DAYS = 30L
+
+    data class Device(val id: String, val label: String, val line: String, val current: Boolean, val stale: Boolean = false)
 
     fun devices(w: Words, d: JSONObject?, now: Instant = Instant.now(), zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<Device> = d.arr("devices").items().map {
         val signed = dayOf(time(it, "created_at"), zone)
         val used = time(it, "last_used_at")?.let { u -> " · " + w.s(R.string.settings_used, ago(w, u, now)) }.orEmpty()
-        Device(it.optString("id"), it.text("label") ?: w.s(R.string.settings_a_device), (if (signed.isEmpty()) w.s(R.string.settings_label_signed_in) else w.s(R.string.settings_signed_in_on, signed)) + used, it.optBoolean("current"))
-    }
+        val current = it.optBoolean("current")
+        // Last used when there is one, else the day it signed in: a row never used and old is as idle as one used long ago.
+        val lastSeen = time(it, "last_used_at") ?: time(it, "created_at")
+        val stale = !current && lastSeen != null && java.time.Duration.between(lastSeen, now).toDays() >= STALE_DEVICE_DAYS
+        Device(it.optString("id"), it.text("label") ?: w.s(R.string.settings_a_device), (if (signed.isEmpty()) w.s(R.string.settings_label_signed_in) else w.s(R.string.settings_signed_in_on, signed)) + used, current, stale)
+    }.sortedBy { it.stale }
 
     // ------------------------------------------------------------ Spending limits
 

@@ -14,9 +14,17 @@ class PairingWordsTest {
         assertEquals("On. Paired devices can reach this phone as 66902dde.", PairingWords.switchLine(BridgeState(enabled = true, running = true, deviceId = "66902ddec14cff33")))
     }
 
-    @Test fun theRelayLineAdmitsTheDevelopmentDefault() {
-        assertTrue(PairingWords.relayLine("default")!!.contains("development"))
+    @Test fun withNoRelayThePageSaysWhatThatCostsAndWhatToDo() {
+        assertTrue(PairingWords.relayLine("none")!!.contains("add your own relay"))
+        assertEquals("Using your relay.", PairingWords.relayLine("https://relay.example.com"))
         assertEquals(null, PairingWords.relayLine(null))
+        assertEquals("None", PairingWords.relayValue("none"))
+        assertEquals("relay.example.com", PairingWords.relayValue("https://relay.example.com/"))
+    }
+
+    @Test fun aFailedPairingWithNoRelayNamesThatAsAPossibleCause() {
+        assertEquals("Could not reach it.", PairingWords.joinFailed("Could not reach it.", "https://relay.example.com"))
+        assertTrue(PairingWords.joinFailed("Could not reach it.", "none").endsWith("Go back and add your own relay."))
     }
 
     @Test fun theCountdownRoundsUpAndNeverGoesNegative() {
