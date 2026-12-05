@@ -440,7 +440,7 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         None => return,
     };
     let asked_at = chrono::Utc::now().timestamp();
-    let (tid, history, topic) = open_thread(state, &req, claimed.as_deref());
+    let (tid, history, topic, user_message) = open_thread(state, &req, claimed.as_deref());
     let Some(config) = load_config(state, &tid) else {
         return;
     };
@@ -453,6 +453,7 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         r.set_off_record(req.off_record);
         r.set_topic(topic);
         r.set_screen_taint(req.screen.as_ref().map(request::ScreenShare::taint_source));
+        r.set_user_message(user_message);
     }
     let message = with_quote(state, tid.as_deref(), &req);
     let message = match &req.screen {
@@ -558,7 +559,12 @@ fn open_thread(
     state: &WsState,
     req: &ChatRequest,
     claimed: Option<&str>,
-) -> (Option<String>, ThreadHistory, Option<String>) {
+) -> (
+    Option<String>,
+    ThreadHistory,
+    Option<String>,
+    Option<String>,
+) {
     let (message, files) = (req.text.as_str(), req.files.as_slice());
     let db = &state.db;
     let tid = req.thread_id.clone().or_else(|| {
@@ -579,7 +585,7 @@ fn open_thread(
                 .with_conn(|c| hq_db::client_ids::release(c, hq_db::client_ids::KIND_MESSAGE, id));
         }
         state.broadcast(&json!({"type": "turn_start", "thread_id": tid}).to_string());
-        return (tid, history, None);
+        return (tid, history, None, None);
     };
     let user_clean = hq_agent::threads::strip_hq_context(message);
     let metas: Vec<ChatAttachment> = files.iter().map(|f| f.meta.clone()).collect();
@@ -660,7 +666,7 @@ fn open_thread(
             &json!({"type": "thread_title", "thread_id": t, "title": title}).to_string(),
         );
     }
-    (tid, history, topic)
+    (tid, history, topic, saved.map(|m| m.message_id))
 }
 
 /// A thread's history as the model sees it, and its taint: its fold blocks (`hq_agent::fold`), then the
@@ -919,14 +925,23 @@ impl ChatTurn {
         let (message, image_parts) = chat_uploads::build_prompt(&message, &files).await;
         let streamed = Arc::new(AtomicBool::new(false));
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let (driver_turn, session_driver, followup_turn_id, screen_taint) = {
+        let (driver_turn, session_driver, followup_turn_id, screen_taint, user_message) = {
             let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
             (
                 record.is_driver_turn(),
                 record.is_session_driver_turn(),
                 record.followup_turn_id(),
                 record.screen_taint(),
+                record.user_message().map(str::to_string),
             )
+        };
+        // The topic card for the owner's own message (`topics.route: card`): a few lines the turn
+        // note carries in place of the topic list, built on the device and bounded in time.
+        let topic_card = match (self.tid.as_deref(), user_message) {
+            (Some(t), Some(m)) if self.is_owner_reply() => {
+                hq_agent::fold::topic_card::for_turn(&self.db, config.topics.route, t, &m).await
+            }
+            _ => None,
         };
         let is_followup = followup_turn_id.is_some();
         let automated = driver_turn || session_driver || is_followup;
@@ -994,6 +1009,7 @@ impl ChatTurn {
             isolated: true,
             image_parts,
             device_link: self.device.clone(),
+            topic_card,
             ..Default::default()
         };
         // Same shared runner as the Telegram/Discord relays: session model, tool

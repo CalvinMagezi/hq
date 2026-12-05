@@ -133,6 +133,15 @@ pub struct NativeHqHooks {
     /// The phone this turn came from, when it reported its zone and clock. Only then are the
     /// device tools (calendar) offered.
     pub device_link: Option<Arc<hq_tools::device_actions::DeviceLink>>,
+    /// The topic card the surface built for this message (`fold::topic_card`). It goes in the turn
+    /// note in place of the topic index. Never set for a helper's brief or an outside question.
+    pub topic_card: Option<String>,
+}
+
+/// What the turn note carries about topics: the card when there is one, else the index. Never both,
+/// since the card already names every other topic.
+fn topic_note(card: Option<String>, index: Option<String>) -> Option<String> {
+    card.or(index)
 }
 
 /// Outcome of a native-hq run, carrying the explicit success + quality signal so
@@ -415,10 +424,13 @@ pub async fn run_native_hq(
     // The main chat's topic list is built at the end of its history. Here it moves into the turn
     // note, which sits after the provider's cache breakpoint, so the history in front of it stays
     // a prefix of the next turn's (see `fold::topic_index`).
-    if let Some(index) = crate::fold::topic_index::take(&mut hooks.history) {
+    // A topic card, when the router was sure, says the same in fewer words (the focus topic in full,
+    // the others as tags), so it takes the index's place.
+    let index = crate::fold::topic_index::take(&mut hooks.history);
+    if let Some(text) = topic_note(hooks.topic_card.take(), index) {
         let context = match session.turn_context() {
-            Some(existing) => format!("{existing}\n{index}"),
-            None => index,
+            Some(existing) => format!("{existing}\n{text}"),
+            None => text,
         };
         session.set_turn_context(context);
     }

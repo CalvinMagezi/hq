@@ -18,6 +18,7 @@
 pub mod history;
 pub mod open_matters;
 pub mod rules;
+pub mod topic_card;
 pub mod topic_classify;
 pub mod topic_index;
 pub mod topic_route;
