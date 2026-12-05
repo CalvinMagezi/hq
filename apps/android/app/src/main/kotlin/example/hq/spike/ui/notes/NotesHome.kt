@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -95,6 +96,7 @@ private fun NotesList(ui: NotesUi, actions: NotesActions) {
                 item {
                     LazyRow(contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(pinned, key = { it.path }) { PinnedCard(it) { actions.onOpenNote(it.path) } }
+                        if (ui.pinned.size > pinned.size) item { AllPinsCard(ui.pinned.size, actions.onOpenPins) }
                     }
                 }
             }
@@ -208,6 +210,17 @@ private fun PinnedCard(item: NoteItem, onClick: () -> Unit) {
         val age = NoteTime.short(item.mtime).let { if (it == "now") "just now" else if (it.isEmpty()) "" else "$it ago" }
         Text(listOf(NoteRefs.folderTrail(item.path).substringBefore(" › "), age).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1)
     }
+}
+
+/** The last card in the pinned strip: opens the page of every pin. */
+@Composable
+private fun AllPinsCard(count: Int, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    val said = stringResource(R.string.vault_pins_all_label, count)
+    Box(
+        Modifier.size(width = 104.dp, height = 104.dp).clip(shape).border(1.dp, Mts.Line, shape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = said },
+        contentAlignment = Alignment.Center,
+    ) { Text(stringResource(R.string.vault_pins_all, count), style = HqType.ChipTitle, color = Mts.BrandBlue) }
 }
 
 /** A note in a list: its name, how long ago it changed, and the folders it sits in. */

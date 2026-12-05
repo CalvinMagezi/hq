@@ -369,7 +369,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     data class VaultSignals(val recent: List<NoteItem>, val hasNew: Boolean)
 
     /** One folder's contents: sub-folders with the notes under each, and the notes directly inside. */
-    data class FolderListing(val folders: List<Pair<String, Int>>, val notes: List<String>)
+    data class FolderListing(val folders: List<Pair<String, Int>>, val notes: List<String>, val mtimes: Map<String, String> = emptyMap())
+
+    /** What moving a note did (or, for a dry run, would do): where it went and how many notes link to it. */
+    data class MoveReport(val to: String, val referrers: Int, val rewritten: Int)
 
     /** Full-text matches with a snippet of the text around the match. */
     data class NoteHit(val path: String, val title: String, val notebook: String, val snippet: String)
