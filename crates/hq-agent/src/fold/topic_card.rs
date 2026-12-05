@@ -15,6 +15,7 @@ use hq_db::topics::card;
 pub async fn for_turn(
     db: &Database,
     mode: TopicRoute,
+    fold: &hq_core::config::ContextFoldConfig,
     thread_id: &str,
     message_id: &str,
 ) -> Option<String> {
@@ -43,9 +44,43 @@ pub async fn for_turn(
         explicit.as_deref(),
     )
     .await?;
-    let (database, thread) = (db.clone(), thread_id.to_string());
+    let primary = route.primary.as_ref().map(|p| p.0.clone());
+    let (database, thread, message, fold) = (
+        db.clone(),
+        thread_id.to_string(),
+        message_id.to_string(),
+        fold.clone(),
+    );
     tokio::task::spawn_blocking(move || {
-        database.with_conn(|conn| card::render(conn, &thread, &route, chrono::Utc::now()))
+        let Some(mut text_out) =
+            database.with_conn(|conn| card::render(conn, &thread, &route, chrono::Utc::now()))?
+        else {
+            return Ok(None);
+        };
+        // Coming back to a topic whose newest messages the model cannot see: where it left off.
+        if let Some(topic) = primary.as_deref() {
+            let in_view: std::collections::HashSet<String> =
+                super::load_view(&database, &thread, &fold)
+                    .map(|v| {
+                        v.tail
+                            .iter()
+                            .map(|m| m.message.message_id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+            let extra = database.with_conn(|conn| {
+                super::topic_resume::packet(conn, &thread, topic, &message, &text, &in_view)
+            });
+            match extra {
+                Ok(Some(extra)) => {
+                    text_out.push('\n');
+                    text_out.push_str(&extra);
+                }
+                Ok(None) => {}
+                Err(e) => tracing::debug!("topic card: no resume packet: {e:#}"),
+            }
+        }
+        Ok::<_, anyhow::Error>(Some(text_out))
     })
     .await
     .ok()?
@@ -95,6 +130,10 @@ mod tests {
         (db, main, new)
     }
 
+    fn fold() -> hq_core::config::ContextFoldConfig {
+        hq_core::config::ContextFoldConfig::default()
+    }
+
     fn topics_on(db: &Database) {
         hq_db::owner_prefs::set(db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
     }
@@ -103,11 +142,15 @@ mod tests {
     async fn a_message_about_a_topic_gets_a_card_naming_it() {
         let (db, main, new) = chat("shop website launch hosting decision");
         topics_on(&db);
-        let card = for_turn(&db, TopicRoute::Card, &main, &new)
+        let card = for_turn(&db, TopicRoute::Card, &fold(), &main, &new)
             .await
             .expect("a card");
         assert!(card::is_card(&card));
         assert!(card.contains("#shop-website"), "{card}");
+        assert!(
+            !card.contains("left off"),
+            "the topic is in view, so no resume packet: {card}"
+        );
     }
 
     #[tokio::test]
@@ -115,16 +158,22 @@ mod tests {
         let (db, main, new) = chat("shop website launch hosting decision");
         topics_on(&db);
         for mode in [TopicRoute::Off, TopicRoute::Shadow] {
-            assert_eq!(for_turn(&db, mode, &main, &new).await, None);
+            assert_eq!(for_turn(&db, mode, &fold(), &main, &new).await, None);
         }
         let (db, main, new) = chat("thanks");
         topics_on(&db);
-        assert_eq!(for_turn(&db, TopicRoute::Card, &main, &new).await, None);
+        assert_eq!(
+            for_turn(&db, TopicRoute::Card, &fold(), &main, &new).await,
+            None
+        );
     }
 
     #[tokio::test]
     async fn topics_off_makes_no_card() {
         let (db, main, new) = chat("shop website launch hosting decision");
-        assert_eq!(for_turn(&db, TopicRoute::Card, &main, &new).await, None);
+        assert_eq!(
+            for_turn(&db, TopicRoute::Card, &fold(), &main, &new).await,
+            None
+        );
     }
 }
