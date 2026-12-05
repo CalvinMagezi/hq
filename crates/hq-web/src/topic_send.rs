@@ -164,6 +164,33 @@ pub(crate) fn link_from_topics(
     }
 }
 
+/// The `topics:sync` frame to send once `topic_manage` changed something (its result carries the
+/// event), so every device refetches the cards and headers. `None` for any other tool, a refusal,
+/// or an offer (which is a chat message, not a topic change).
+pub(crate) fn sync_after_tool(
+    db: &hq_db::Database,
+    thread_id: &str,
+    tool: &str,
+    result: &str,
+) -> Option<String> {
+    if tool != hq_tools::topic_manage::TOOL {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(result).ok()?;
+    v.get("event")?.as_i64()?;
+    let topics: Vec<String> = db
+        .with_conn(|c| {
+            let tag = v.get("topic").and_then(|t| t.as_str()).unwrap_or_default();
+            Ok(hq_db::topics::store::resolve(c, tag)?
+                .map(|t| t.id)
+                .into_iter()
+                .collect())
+        })
+        .unwrap_or_default();
+    let rev = db.with_conn(hq_db::topics::store::rev).ok()?;
+    serde_json::to_string(&crate::topics_api::sync_frame(thread_id, rev, topics)).ok()
+}
+
 #[derive(Deserialize)]
 pub(crate) struct ImpactQuery {
     from: String,

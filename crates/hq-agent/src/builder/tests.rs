@@ -552,14 +552,19 @@ async fn topic_read_is_registered_only_when_topics_are_on_and_is_deferred_on_a_p
         c.profile = hq_core::config::Profile::Mobile;
     })
     .await;
-    assert!(on.tool_names().await.iter().any(|n| n == "topic_read"));
+    let names = on.tool_names().await;
+    assert!(names.iter().any(|n| n == "topic_read"));
+    assert!(names.iter().any(|n| n == "topic_manage"));
+    assert!(!off.tool_names().await.iter().any(|n| n == "topic_manage"));
     let deferred: Vec<String> = on
         .deferred_tool_catalog()
         .await
         .into_iter()
         .map(|(n, _)| n)
         .collect();
-    assert!(deferred.contains(&"topic_read".to_string()), "{deferred:?}");
+    for tool in ["topic_read", "topic_manage"] {
+        assert!(deferred.contains(&tool.to_string()), "{tool}: {deferred:?}");
+    }
 }
 
 /// The history tools read every thread, so a family guest in Discord never gets them.

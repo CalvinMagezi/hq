@@ -208,6 +208,15 @@ HQ-named tag gets no name and no summary. The tool is not registered while Topic
 in the MCP registry. A reply that read a topic records its id in `topic_links` and shows a
 "From <topic>" chip (`meta.from_topics`, ids resolved at save, never taken from model text).
 
+`topic_manage` (fold, suggest, unfold, settle, bring back) is HQ tidying the owner's topics. It moves
+and deletes no message, and each change is an event with actor `hq` that the owner's Undo reverses.
+`fold`, `suggest` and `settle` are refused by code (`tainted_calls::topic_refusal`, not an approval
+card) once the chat has read outside text or when the turn nobody typed; `unfold` and `bring_back` only
+show more and stay available. A topic HQ makes gets an HQ-made name (never shown to a model) and its
+messages are filed as `classifier`, so a later rule may still move them. A helper or an outside
+caller is refused inside the tool. Settling by the clock (`topics::settle`, no model) skips a topic
+the owner kept open, one with something waiting on them, a running helper or a task in progress.
+
 The classifier (`topics.classify`, off by default) reads loose chat and can only do two things, both
 checked in code and not left to the model: file a message under a tag that was in its prompt, with
 confidence at least 0.85, and post one owner-facing offer (a notice with `meta.fold_offer`) that does

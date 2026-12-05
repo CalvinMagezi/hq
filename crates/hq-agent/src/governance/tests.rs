@@ -1756,3 +1756,59 @@ async fn reading_a_topic_taints_the_chat_only_when_it_returns_messages() {
         "a #tag restore is outside text"
     );
 }
+
+struct CountingStub(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+#[async_trait::async_trait]
+impl crate::tools::AgentTool for CountingStub {
+    fn name(&self) -> &str {
+        hq_tools::topic_manage::TOOL
+    }
+    fn description(&self) -> &str {
+        "stub"
+    }
+    fn parameters(&self) -> Value {
+        serde_json::json!({})
+    }
+    async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(ToolResult {
+            content: vec![],
+            details: None,
+            context_modifier: None,
+        })
+    }
+}
+
+/// After the chat read outside text, folding and suggesting never reach the tool; the quieter
+/// actions still do.
+#[tokio::test]
+async fn a_chat_that_read_outside_text_cannot_fold_or_suggest_but_can_unfold() {
+    let runs = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let guardian =
+        ToolGuardian::with_default_mode(vec![PathBuf::from(".")], SecurityProfile::Guarded);
+    let registry = guardian.build_registry(
+        vec![Box::new(CountingStub(runs.clone()))],
+        LiveUserTurn::unattended(),
+    );
+    let tool = registry.get(hq_tools::topic_manage::TOOL).unwrap();
+    let fold = serde_json::json!({"action": "fold", "name": "X", "messages": ["m:aaaa"]});
+    tool.execute("1", fold.clone()).await.unwrap();
+    assert_eq!(
+        runs.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "clean chat folds"
+    );
+    guardian.taint().mark("web_fetch");
+    let refused = tool.execute("2", fold).await.unwrap();
+    assert!(format!("{refused:?}").contains("has not read outside text"));
+    assert_eq!(
+        runs.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "never ran"
+    );
+    tool.execute("3", serde_json::json!({"action": "unfold", "topic": "x"}))
+        .await
+        .unwrap();
+    assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 2);
+}

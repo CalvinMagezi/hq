@@ -44,7 +44,8 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | `meta.fold_offer` from the classifier (`topics.classify`, off by default): a notice at the end of the chat, at most one a day; loose messages it is sure of are filed with `source: classifier` | R4 |
 | `line` on cards and `summary` on a topic (a model writes them once a topic has been quiet 15 minutes; they appear on the next fetch, no sync frame) | R4 |
 | `meta.from_topics` on a reply that read a topic with `topic_read` or `history_restore` (at most three, owner-visible names) | R4 |
-| Settle, bring back, `group` items, `related` | R5 |
+| Settle (a topic quiet for `settle_after_days` goes back into the chat under `tag_header` items, its cards and markers go, `topics:sync` follows), bring back, `group` items for neighbouring quiet cards, `related` on a topic page (topics HQ's replies tied together) | R5 |
+| HQ can tidy topics on request (`topic_manage`: fold, suggest, unfold, settle, bring back); every change is an event with actor `hq` that Undo takes back | R6 |
 
 Until a piece lands the route answers 404 (or the field is absent), which is the "old server"
 case above, so a client built against this file works against every server in between.
@@ -152,8 +153,13 @@ type Item =
 * `tag_header`: above each stretch of a settled topic (R5), so its messages read under `#tag`.
   `message_count` is the topic's messages ("52 messages") and `settled_at` when it settled
   ("settled 19 November"); `settled_at` is absent while the topic is open.
-* `group`: neighbouring quiet cards collapsed into one "N topics" row (R5). `topics` is at most
-  three, newest first; `fold_ids` is all of them.
+* `group`: two or more neighbouring quiet cards (nothing waiting on the owner, no helper running)
+  collapsed into one "N topics" row (R5). `topics` is at most three, newest first; `fold_ids` is all
+  of them; `count` is how many topics; `item_id` is `group:<oldest fold id>`. A page always holds a
+  whole run, so it may be a few items over `limit`, and a group is the same group on every page.
+  A topic that settles loses its card and markers; its messages are plain `message` items and each
+  stretch (a run of its messages with nothing else between) starts with a `tag_header` whose
+  `item_id` is `tag:<first message id>`. The list is `view: "topics"` while any such header exists.
 
 Accessibility is the client's: a card is a button with its state in the label, and colour is never
 the only signal.

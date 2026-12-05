@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hq_agent::fold::{LlmSummarizer, Summarizer, topic_classify, topic_summary};
-use hq_db::topics::{auto_fold, seen, store};
+use hq_db::topics::{auto_fold, seen, settle, store};
 
 use crate::WsState;
 
@@ -36,8 +36,9 @@ pub(crate) async fn note_presence(state: &Arc<WsState>, looking: bool) {
     }
 }
 
-/// One pass: write summaries for topics that went quiet, then fold what has been quiet long
-/// enough and tell every device if anything changed. Returns how many topics folded.
+/// One pass: write summaries for topics that went quiet, fold what has been quiet long enough,
+/// settle what has been quiet for days, and tell every device if anything changed. Returns how many
+/// folds and settles happened.
 pub(crate) async fn tick(state: &Arc<WsState>) -> usize {
     tick_with(state, None).await
 }
@@ -71,24 +72,37 @@ pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summ
         .map(|c| c.topics.fold_after_minutes)
         .unwrap_or(60);
     let after = chrono::Duration::minutes(i64::from(after_minutes.max(1)));
+    let settle_days = state
+        .hq_config
+        .as_ref()
+        .map(|c| c.topics.settle_after_days)
+        .unwrap_or(7);
+    let settle_after = chrono::Duration::days(i64::from(settle_days.max(1)));
     let thread = main.thread_id.clone();
     let done = state
         .db_blocking(move |c| {
-            let done = auto_fold::run(c, &thread, chrono::Utc::now(), after)?;
+            let now = chrono::Utc::now();
+            // Settle first: a topic that has been quiet for days needs no card on its way out.
+            let settled = settle::run(c, &thread, now, settle_after)?;
+            let folded = auto_fold::run(c, &thread, now, after)?;
             let rev = store::rev(c)?;
-            Ok((done, rev))
+            Ok((folded, settled, rev))
         })
         .await;
     match done {
-        Ok((done, rev)) if !done.is_empty() => {
-            let ids: Vec<String> = done
+        Ok((folded, settled, rev)) if !folded.is_empty() || !settled.is_empty() => {
+            let ids: Vec<String> = folded
                 .iter()
+                .chain(settled.iter())
                 .flat_map(|o| o.topics.iter().map(|t| t.id.clone()))
                 .collect();
-            let n = done.len();
             crate::topics_api::broadcast_sync(state, &main.thread_id, rev, ids);
-            tracing::info!(topics = n, "topics: quiet stretches folded");
-            n
+            tracing::info!(
+                folded = folded.len(),
+                settled = settled.len(),
+                "topics: quiet topics folded or settled"
+            );
+            folded.len() + settled.len()
         }
         Ok(_) => 0,
         Err(e) => {
@@ -305,8 +319,8 @@ mod tests {
             .db
             .with_conn(|c| {
                 c.execute(
-                    "UPDATE topics SET last_activity_at = '2026-11-01T10:04:00+00:00'",
-                    [],
+                    "UPDATE topics SET last_activity_at = ?1",
+                    [(chrono::Utc::now() - chrono::Duration::days(2)).to_rfc3339()],
                 )?;
                 Ok(())
             })
@@ -365,5 +379,43 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn a_topic_quiet_for_a_week_settles_and_tells_every_device() {
+        let state = state();
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        old_chat_with_a_topic(&state);
+        state
+            .db
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE topics SET last_activity_at = ?1",
+                    [(chrono::Utc::now() - chrono::Duration::days(8)).to_rfc3339()],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let mut rx = state.tx.subscribe();
+        assert_eq!(tick(&state).await, 1);
+        let settled: i64 = state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM topics WHERE state = 'settled'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(settled, 1);
+        assert_eq!(
+            folds(&state),
+            0,
+            "a topic that settles is not folded on its way out"
+        );
+        let frame: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(frame["type"], "topics:sync");
+        assert_eq!(tick(&state).await, 0, "nothing left to do");
     }
 }
