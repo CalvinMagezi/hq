@@ -97,7 +97,7 @@ pub fn text(
     }
     if n(Kind::Snapshot) > 0 {
         out.push(format!(
-            "  Old dashboard snapshots: {} ({})",
+            "  Old scheduled exports: {} ({})",
             n(Kind::Snapshot),
             size(plan.bytes_of(Kind::Snapshot))
         ));
