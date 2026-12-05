@@ -435,9 +435,13 @@ impl GovernedTool {
             );
         }
         // The same for a command on a computer: exactly these words, this folder and this computer.
+        // Also for a read-only look that had to ask because the chat read outside text: the owner
+        // saw that exact command on a card and said yes, so it runs, bound to those words only.
+        // (Until this was added, such a yes was spent and the tool still refused the call.)
         if denial.is_none()
             && tool_name == hq_tools::host_run::TOOL
-            && hq_tools::host_run::changes_computer(args)
+            && (hq_tools::host_run::changes_computer(args)
+                || host_probe_asks(tool_name, args, &self.taint))
             && let Some(map) = args.as_object_mut()
         {
             let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));

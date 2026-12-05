@@ -504,6 +504,10 @@ impl OwnerApproval {
                 && tool == hq_tools::my_tool::TOOL)
                 .then(|| hq_tools::my_tool::TAINT_NOTE.to_string())
         });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::host_run::TOOL)
+                .then(|| hq_tools::host_run::TAINT_NOTE.to_string())
+        });
         let note = taint
             .into_iter()
             .chain(hq_tools::approval_note::for_call(tool, &held))

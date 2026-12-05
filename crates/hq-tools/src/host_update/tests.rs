@@ -508,3 +508,67 @@ fn the_tool_is_registered_with_the_other_host_tools() {
         .collect();
     assert!(names.iter().any(|n| n == TOOL), "{names:?}");
 }
+
+fn off(exe: &str, managed: bool) -> Value {
+    json!({ "why": "this build has no release key", "exe": exe, "service_managed": managed })
+}
+
+/// A host that cannot update itself gets one concrete command HQ can ask the owner to approve, and
+/// that command is one `host_run` accepts and always puts on a card.
+#[test]
+fn a_host_that_cannot_update_itself_gets_a_command_the_owner_can_approve() {
+    let cmd = install_command("macbook", &off("/Users/alice/.local/bin/hq", true), "main").unwrap();
+    assert_eq!(cmd["cwd"], "/Users/alice/.local/bin");
+    let script = cmd["argv"][2].as_str().unwrap();
+    for part in [
+        "https://agent-hq.online/install.sh",
+        "--channel main",
+        "--prefix /Users/alice/.local/bin",
+        "launchctl kickstart -k gui/$(id -u)/com.hq.host",
+    ] {
+        assert!(script.contains(part), "{part}: {script}");
+    }
+    assert_eq!(cmd["restarts_the_host"], true);
+    // host_run accepts it as written, and it is never a silent look.
+    assert_eq!(crate::host_run::refusal(&cmd), None, "{cmd}");
+    assert!(crate::host_run::changes_computer(&cmd));
+
+    // A host started by hand has nothing to restart it: no restart is guessed.
+    let by_hand = install_command("macbook", &off("/Users/alice/bin/hq", false), "main").unwrap();
+    assert_eq!(by_hand["restarts_the_host"], false);
+    assert!(!by_hand["argv"][2].as_str().unwrap().contains("launchctl"));
+
+    // A path with a space or a quote, or a file that is not named hq, gets no command at all.
+    for exe in [
+        "/Users/alice/My Tools/hq",
+        "/Users/al'ice/bin/hq",
+        "/Users/alice/bin/hq-host",
+        "hq",
+    ] {
+        assert!(
+            install_command("macbook", &off(exe, true), "main").is_none(),
+            "{exe}"
+        );
+    }
+}
+
+#[test]
+fn the_check_of_a_host_that_cannot_update_says_why_and_names_the_next_step() {
+    let host: Host = Arc::new(ScriptedHost::new("/nonexistent/host").named("macbook"));
+    let said = cannot_update_itself(
+        &host,
+        "this host cannot update itself: this build has no release key",
+        Some(&off("/Users/alice/.local/bin/hq", true)),
+    );
+    assert_eq!(said["can_update"], false);
+    assert!(said["host_run_args"]["argv"].is_array(), "{said}");
+    let next = said["next"].as_str().unwrap();
+    assert!(next.contains("host_run"), "{next}");
+    assert!(next.contains("owner approves"), "{next}");
+    // Never tells the owner to type commands themselves.
+    assert!(!next.contains("yourself to run"), "{next}");
+
+    let plain = cannot_update_itself(&host, "old", None);
+    assert!(plain["host_run_args"].is_null());
+    assert!(plain["next"].as_str().unwrap().contains("installer"));
+}

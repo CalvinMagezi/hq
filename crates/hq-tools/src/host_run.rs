@@ -46,6 +46,10 @@ pub const TOOL: &str = "host_run";
 /// Set by the governance layer after the owner approved exactly this call; never by a caller.
 pub const MARKER_ARG: &str = "_hq_native_host_run";
 
+/// First line of the card when the chat has read outside text. Your yes still runs the command,
+/// bound to exactly these words; the line is there so you check them against what you asked for.
+pub const TAINT_NOTE: &str = "This chat has read outside text (a web page, a file or another agent), which someone else could have written. Check that the command below is what you asked for: it runs exactly as shown, and only if you approve.";
+
 /// Words in a command, and the characters across them, so the card stays readable.
 const MAX_WORDS: usize = 64;
 const MAX_COMMAND_CHARS: usize = 2000;
@@ -464,7 +468,7 @@ impl HqTool for HostRunTool {
         }
         if !authorised(&args) {
             bail!(
-                "Running a command on a computer needs the owner's approval of exactly this call, which only the owner's own chat in its normal permission mode can get. Nothing was run. Ask the owner."
+                "Running a command on a computer needs the owner's approval of exactly this call, which only the owner's own chat in its normal permission mode can get. Nothing was run. Make the same call again as it is: the owner is asked on a card, and once they approve, run it unchanged. If this turn has nobody to ask (a watch or a follow-up), say what you wanted to run and leave it for their chat."
             );
         }
         let named = host_of(&args);

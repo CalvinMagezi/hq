@@ -1158,6 +1158,61 @@ async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outsid
     }
 }
 
+/// The owner said yes to a read-only look the chat had to ask about (it read outside text): the
+/// look must then run, with the marker bound to exactly those words. A yes that left the tool
+/// refusing it was a card with no effect.
+#[tokio::test]
+async fn an_approved_look_in_a_tainted_chat_runs() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    guardian.taint().mark("web_fetch");
+    let which = probe_call(serde_json::json!(["which", "hq"]));
+    let text = run_on_computer(&guardian, &which).await;
+    assert!(text.contains("Waiting for the owner"), "{text}");
+    let id: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM value_items WHERE dedup_key LIKE '%:host_run:%' ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    // The card says plainly that the chat read outside text, and shows the exact command.
+    let body: String = db
+        .with_conn(|c| {
+            Ok(
+                c.query_row("SELECT body FROM value_items WHERE id = ?1", [&id], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .unwrap();
+    assert!(body.contains("read outside text"), "{body}");
+    assert!(body.contains("which"), "{body}");
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let ran = run_on_computer(&guardian, &which).await;
+    let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{ran}"));
+    assert_eq!(
+        seen[marker],
+        serde_json::json!(hq_core::approval_key::args_digest(&which)),
+        "an approved look gets the marker"
+    );
+    // One approval, one run; and other words are not covered.
+    assert!(
+        run_on_computer(&guardian, &which)
+            .await
+            .contains("Waiting for the owner")
+    );
+    let other = probe_call(serde_json::json!(["which", "gh"]));
+    assert!(
+        run_on_computer(&guardian, &other)
+            .await
+            .contains("Waiting for the owner")
+    );
+}
+
 fn commit_call() -> Value {
     probe_call(serde_json::json!(["git", "commit", "-m", "Fix the bug"]))
 }

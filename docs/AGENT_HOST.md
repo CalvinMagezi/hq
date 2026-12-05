@@ -808,6 +808,15 @@ chat gets no line. A build with a channel number is compared by its commit, then
 build has no order against a release, so it reads "different build". The update tool records the new
 build the moment an update is confirmed, so the line does not call a host behind for ten minutes after.
 
+**A host that cannot update itself.** A build made from source has no release key compiled in (a
+host with `agent_host.update.enabled: false`, or one run as root, cannot either). Such a host answers
+`update_unavailable` with the reason and the file it runs from, and `host.status` carries the same as
+`update_off`. `host_update check` turns that into one `host_run` command: the signed installer
+(`https://agent-hq.online/install.sh --channel main --prefix <dir of that file> --no-web`) and, for a
+host a launchd job runs, a detached restart a few seconds later. It goes through `host_run`, so the
+owner approves that exact command on a card, in a chat that read outside text too (the card says so).
+HQ then checks the version again. A host started by hand gets no restart step, and HQ says so.
+
 **Who may ask.** Only the owner's own chat, in its normal permission mode. `apply` is in the
 always-ask class, so it waits for a card in a clean chat and in a chat that has read outside text,
 never runs in a Drive, watch or follow-up turn with nobody to ask, and never runs in bypass mode.
