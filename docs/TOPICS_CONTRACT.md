@@ -2,7 +2,7 @@
 audience: build
 order: 40
 summary: "The versioned wire contract for Topics: work stamp, mixed list, actions, sync, edit guard."
-updated: 2026-12-04
+updated: 2026-12-05
 ---
 
 # Topics: the client contract (version 1)
@@ -46,6 +46,7 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | `meta.from_topics` on a reply that read a topic with `topic_read` or `history_restore` (at most three, owner-visible names) | R4 |
 | Settle (a topic quiet for `settle_after_days` goes back into the chat under `tag_header` items, its cards and markers go, `topics:sync` follows), bring back, `group` items for neighbouring quiet cards, `related` on a topic page (topics HQ's replies tied together) | R5 |
 | HQ can tidy topics on request (`topic_manage`: fold, suggest, unfold, settle, bring back); every change is an event with actor `hq` that Undo takes back | R6 |
+| Notes and folders on a topic: `notes`, `folders` on the topic page, add and remove a note, bind and unbind a folder, `topics` on a note and on a folder (section 10) | V3 |
 
 Until a piece lands the route answers 404 (or the field is absent), which is the "old server"
 case above, so a client built against this file works against every server in between.
@@ -332,3 +333,65 @@ not narrowed by a `topic` filter.
   does not track it. Optional and ignored by clients that do not know it.
 
 Do not rely on them before the release that lists them.
+
+## 10. Notes and folders (Vault V3)
+
+A topic can hold notes of the vault. This is for the Vault's topic chips and topic page; nothing in
+the chat changes, and a model is never shown a note title or path through a topic (the topic index
+in the prompt is unchanged). All of it is additive, so the contract stays version 1: an old server
+has no `notes`, an old client skips them.
+
+**How a note joins a topic.** Never by guessing from its words. Three ways, and a note may be in
+several topics (unlike a message):
+
+* `task`: a task of the topic's initiative links the note (`task_links` kind `vault_note`). Tasks of
+  topics merged into this one count too.
+* `folder`: the note sits in a folder the owner bound to the topic, or below it.
+* `owner`: the owner added it by hand.
+
+A note that is in by more than one way shows its strongest source, `owner` then `task` then
+`folder`. **An owner's removal is remembered:** a note the owner removed stays out of that topic
+even though its task or folder would bring it back, until the owner adds it again. Editing a note
+never moves a topic's activity or stops it settling, and a settled topic keeps its notes. Merging
+topics carries the owner's notes, removals and bound folders to the topic merged into, and Undo
+restores them. Removing a topic hides its notes with it (they come back on Undo). A moved or
+renamed note keeps its place (the vault's own move updates the topic's record and the tasks'
+links). A note the vault no longer holds is not listed.
+
+```ts
+type TopicNote = { path: string; title: string; mtime: string; source: "task" | "folder" | "owner" };
+type TopicNotes = { items: TopicNote[]; total: number; partial: boolean };
+```
+
+`partial` is true while the vault's note index has not finished its first full pass (a fresh update
+or a rebuilt database): folder and task notes may be missing, and the owner's own are not. Show
+what is there and fetch again later. Items are newest first (`mtime`).
+
+* `GET /api/topics/{id}` gains `notes: TopicNotes` (the first 20) and `folders: string[]` (vault
+  paths such as `Notebooks/Projects/Site`, sorted).
+* `GET /api/topics/{id}/notes?limit=50&offset=0` pages the same list (`limit` at most 200).
+* Actions, owner only, each answering `ActionResult` and each an event Undo takes back:
+
+| Route | Body | What it does |
+|-------|------|--------------|
+| `POST /api/topics/{id}/notes/add` | `{ path }` | The owner puts the note in the topic. Clears an earlier removal. |
+| `POST /api/topics/{id}/notes/remove` | `{ path }` | Takes it out, and remembers that, whichever way it was in. |
+| `POST /api/topics/{id}/folders/bind` | `{ path }` | Every note in the folder and below belongs to the topic. |
+| `POST /api/topics/{id}/folders/unbind` | `{ path }` | Stops that. Notes the owner added stay. |
+
+  A path must be a note (`.md`) or folder under `Notebooks/` the owner can see; anything else is 422
+  `bad_path`. `notes/add` for a note the vault does not hold is 404 `unknown_note`. Binding a folder
+  already bound, or adding a note already in by hand, changes nothing and still answers ok.
+* `GET /api/note?path=` and the folder listing gain `topics: TopicRef[]`: the topics (open or settled) the note
+  (or the folder, bound directly or through a parent) belongs to, at most five, most recently
+  active first. Removed and merged topics are never listed. A note or folder the Vault itself would
+  hide from the caller (Private, off-limits, Lite) never appears through a topic either.
+* Every one of these routes is behind the app lock and the Private gate, like the rest.
+* New topic for a folder: bind to a topic that exists, or make one first with `POST /api/topics/fold`
+  (`into: { new: { name } }`) from the chat. A topic with no messages (made by `POST /api/topics`
+  with `{ name }`, owner only, answering `ActionResult`) is allowed for this: it is the way to give a
+  folder a subject. It settles like any other after `settle_after_days` of no chat activity, and
+  its notes stay.
+
+Not in this release: searching notes by `#tag` together with messages, the topic row on the Vault
+home, and related notes. Each is its own change to this section.

@@ -448,6 +448,11 @@ pub async fn move_folder_value(
                 let _ = db.with_conn(move |c| hq_db::provenance::move_path(c, &o, &n).map(|_| ()));
             }
         }
+        if let Some(db) = &db {
+            // Folders the owner bound to a topic follow the folder.
+            let (o, n) = (old_root.clone(), new_root.clone());
+            let _ = db.with_conn(move |c| hq_db::topics::notes::folder_moved(c, &o, &n));
+        }
         if let (Some(recorder), Some(before)) = (recorder, before) {
             let (rewritten, from_root, to_root) = (
                 report.rewritten.clone(),
