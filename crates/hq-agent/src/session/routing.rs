@@ -299,6 +299,20 @@ impl AgentSession {
                 output.push_str(&format!("- {shape}: {hint}\n"));
             }
         }
+        // The usage notes of tools that were not loaded stay out of the system message (it is
+        // the cached front of every request); the ones just loaded arrive here instead.
+        let notes: Vec<String> = found
+            .iter()
+            .filter_map(|name| {
+                tools
+                    .behavioral_note_for(name, crate::tools::MAX_BEHAVIORAL_NOTE_CHARS)
+                    .map(|note| format!("- **{name}**: {note}\n"))
+            })
+            .collect();
+        if !notes.is_empty() {
+            output.push_str("\nUsage notes:\n");
+            notes.iter().for_each(|n| output.push_str(n));
+        }
 
         Ok(hq_core::types::ToolResult {
             content: vec![ToolResultContent {
