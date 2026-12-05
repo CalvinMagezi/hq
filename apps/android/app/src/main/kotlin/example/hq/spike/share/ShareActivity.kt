@@ -1,0 +1,292 @@
+package example.hq.spike.share
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import example.hq.spike.R
+import example.hq.spike.ShellActivity
+import example.hq.spike.data.ChatOutbox
+import example.hq.spike.data.HqServices
+import example.hq.spike.ui.chat.ComposerController
+import example.hq.spike.ui.chat.blocks.Attachment
+import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.Links
+import example.hq.spike.ui.theme.HqTheme
+import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.Mts
+import example.hq.spike.voice.MainChat
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Hand HQ something from another app: pictures, PDFs and other files shared to HQ, or a passage selected in any app and sent with
+ * "Ask HQ". A small sheet shows what is going and takes a question; Send puts one message in the main chat (through the chat
+ * outbox, so a busy chat or a missing network only delays it). Files upload while the sheet is open, so by the time the question
+ * is typed they are usually ready.
+ */
+class ShareActivity : ComponentActivity() {
+    private val files = mutableStateOf<List<SharedFile>>(emptyList())
+    private val sending = mutableStateOf(false)
+    private val slots = Semaphore(UPLOADS_AT_ONCE)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        // Another app can send any extra to this exported screen; one that cannot be read is treated as not sent.
+        val selected = if (intent.action == Intent.ACTION_PROCESS_TEXT) runCatching { intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() }.getOrNull() else null
+        val prefill = if (selected == null) runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull().orEmpty() else ""
+        val uris = if (selected == null) sharedUris() else emptyList()
+        if (selected.isNullOrBlank() && uris.isEmpty()) {
+            Toast.makeText(applicationContext, getString(R.string.share_nothing_toast), Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        uris.forEach(::begin)
+        setContent {
+            HqTheme {
+                ShareSheet(selected?.takeIf { it.isNotBlank() }, prefill, files.value, sending.value, onClose = ::finish, onRetry = ::retry, onDrop = ::drop, onSend = ::send)
+            }
+        }
+    }
+
+    /** The addresses another app shared, one or several, with the ones HQ must not read taken out. */
+    @Suppress("DEPRECATION")
+    private fun sharedUris(): List<Uri> {
+        val found = runCatching {
+            when (intent.action) {
+                Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
+                Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                else -> emptyList()
+            }
+        }.getOrDefault(emptyList())
+        val ok = found.filter { ShareRules.readable(it.scheme, it.authority, packageName) }
+        if (ok.size < found.size) Toast.makeText(applicationContext, getString(R.string.share_skipped_toast), Toast.LENGTH_LONG).show()
+        return ok.take(ShareRules.MAX_FILES)
+    }
+
+    private fun begin(uri: Uri) {
+        val (name, size) = describe(uri)
+        val mime = contentResolver.getType(uri).orEmpty()
+        val reject = when { size == 0L -> SharedStatus.Empty; size > ComposerController.MAX_BYTES -> SharedStatus.TooBig; else -> null }
+        val file = SharedFile(UUID.randomUUID().toString(), uri, name, size, mime, reject ?: SharedStatus.Uploading)
+        files.value = files.value + file
+        if (reject == null) upload(file.id)
+    }
+
+    private fun retry(id: String) {
+        change(id) { it.copy(status = SharedStatus.Uploading) }
+        upload(id)
+    }
+
+    private fun drop(id: String) {
+        files.value = files.value.filter { it.id != id }
+    }
+
+    private fun upload(id: String) {
+        val file = files.value.firstOrNull { it.id == id } ?: return
+        val client = HqServices.get(applicationContext).client
+        lifecycleScope.launch {
+            val result = slots.withPermit {
+                withContext(Dispatchers.IO) {
+                    try {
+                        Result.success(client.uploadFile(file.name, file.mime, file.size, ComposerController.MAX_BYTES.toLong()) { contentResolver.openInputStream(file.uri) })
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+            }
+            result.onSuccess { saved -> change(id) { it.copy(status = SharedStatus.Ready, uploaded = saved) } }
+                .onFailure { e -> change(id) { it.copy(status = if (e.message?.contains("over the limit") == true) SharedStatus.TooBig else SharedStatus.Failed) } }
+        }
+    }
+
+    private fun change(id: String, edit: (SharedFile) -> SharedFile) {
+        files.value = files.value.map { if (it.id == id) edit(it) else it }
+    }
+
+    private fun describe(uri: Uri): Pair<String, Long> {
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) return (c.getString(0) ?: "file") to (if (c.isNull(1)) -1L else c.getLong(1))
+            }
+        }
+        return (uri.lastPathSegment ?: "file") to -1L
+    }
+
+    private fun send(question: String, selected: String?) {
+        if (sending.value) return
+        sending.value = true
+        val app = applicationContext
+        val ready = files.value.mapNotNull { it.uploaded }
+        val text = if (selected != null) {
+            ShareRules.selectionMessage(question, selected, getString(R.string.share_default_selection), getString(R.string.share_selection_cut), getString(R.string.share_selection_label))
+        } else {
+            ShareRules.fileMessage(question, getString(R.string.share_default_files))
+        }
+        lifecycleScope.launch {
+            val services = HqServices.get(app)
+            val where = withTimeoutOrNull(MAIN_LOOKUP_MS) { MainChat.lookup(app, services.client) } ?: MainChat.cached(app)
+            val entry = ChatOutbox.Entry("local-" + UUID.randomUUID(), where, text, text, ready, System.currentTimeMillis())
+            if (services.chatOutbox.add(entry) != ChatOutbox.Added.Ok) {
+                sending.value = false
+                Toast.makeText(app, app.getString(R.string.share_full_toast), Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            services.chatSender.pump()
+            Toast.makeText(app, app.getString(R.string.share_sent_toast), Toast.LENGTH_SHORT).show()
+            startActivity(Intent(this@ShareActivity, ShellActivity::class.java).putExtra(Links.EXTRA, "hq://chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            finish()
+        }
+    }
+
+    private companion object {
+        const val UPLOADS_AT_ONCE = 2
+        const val MAIN_LOOKUP_MS = 2_000L
+    }
+}
+
+internal enum class SharedStatus { Uploading, Ready, Failed, TooBig, Empty }
+
+internal data class SharedFile(
+    val id: String,
+    val uri: Uri,
+    val name: String,
+    val size: Long,
+    val mime: String,
+    val status: SharedStatus,
+    val uploaded: Attachment? = null,
+)
+
+private const val SCRIM_ALPHA = 0.62f
+
+@Composable
+private fun ShareSheet(
+    selected: String?, prefill: String, files: List<SharedFile>, sending: Boolean,
+    onClose: () -> Unit, onRetry: (String) -> Unit, onDrop: (String) -> Unit, onSend: (String, String?) -> Unit,
+) {
+    var question by rememberSaveable { mutableStateOf(prefill) }
+    val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    val uploading = files.any { it.status == SharedStatus.Uploading }
+    val usable = files.any { it.status == SharedStatus.Ready }
+    // A passage needs no upload; files need at least one that went up, and none still going.
+    val canSend = !sending && (if (selected != null) true else usable && !uploading)
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).width(32.dp).heightIn(min = 4.dp).clip(RoundedCornerShape(2.dp)).background(Mts.Line))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.share_title), style = HqType.H2, color = Mts.Ink, modifier = Modifier.weight(1f))
+                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.share_close), onClick = onClose), contentAlignment = Alignment.Center) { Icon(HqIcons.Close, null, Modifier.size(24.dp), tint = Mts.Ink) }
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (selected != null) {
+                    val shown = remember(selected) { ShareRules.clip(selected).first }
+                    Text(shown, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Mts.Hairline, RoundedCornerShape(12.dp)).padding(12.dp))
+                }
+                files.forEach { f -> FileRow(f, onRetry = { onRetry(f.id) }, onDrop = { onDrop(f.id) }) }
+            }
+            QuestionField(question, { question = it }, stringResource(if (selected != null) R.string.share_question_hint_selection else R.string.share_question_hint_files))
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (canSend) Mts.BrandGreen else Mts.Surface200).clickable(enabled = canSend, role = Role.Button) { onSend(question, selected) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(if (sending) R.string.share_sending else if (uploading) R.string.share_uploading else R.string.share_send),
+                    style = HqType.BodySmBold, color = if (canSend) Mts.OnGreen else Mts.InkMuted,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileRow(f: SharedFile, onRetry: () -> Unit, onDrop: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    val problem = when (f.status) {
+        SharedStatus.Failed -> stringResource(R.string.share_file_failed)
+        SharedStatus.TooBig -> stringResource(R.string.share_file_too_big)
+        SharedStatus.Empty -> stringResource(R.string.share_file_empty)
+        else -> null
+    }
+    Row(Modifier.fillMaxWidth().clip(shape).border(1.dp, Mts.Hairline, shape).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(HqIcons.File, null, Modifier.size(20.dp), tint = Mts.BrandBlue)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(f.name, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                problem ?: stringResource(if (f.status == SharedStatus.Ready) R.string.share_file_ready else R.string.share_file_uploading),
+                style = HqType.Caption, color = if (problem != null) Mts.DangerText else Mts.InkMuted,
+            )
+        }
+        if (f.status == SharedStatus.Failed) Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onRetry).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.share_retry), style = HqType.BodySmBold, color = Mts.BrandBlue)
+        }
+        Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.share_remove), onClick = onDrop), contentAlignment = Alignment.Center) {
+            Icon(HqIcons.Close, null, Modifier.size(20.dp), tint = Mts.InkMuted)
+        }
+    }
+}
+
+@Composable
+private fun QuestionField(value: String, onChange: (String) -> Unit, hint: String) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).border(if (focused) 2.dp else 1.dp, if (focused) Mts.BrandBlue else Mts.Line, shape).padding(horizontal = 16.dp, vertical = 14.dp)) {
+        if (value.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
+        BasicTextField(value, onChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+    }
+}
