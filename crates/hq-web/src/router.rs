@@ -282,7 +282,10 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/topics/config",
             get(topics_api::config_handler).put(topics_api::set_config_handler),
         )
-        .route("/api/topics", get(topics_api::list_handler))
+        .route(
+            "/api/topics",
+            get(topics_api::list_handler).post(topic_notes_api::create_handler),
+        )
         .route("/api/topics/locate", get(topics_api::locate_handler))
         .route("/api/topics/fold", post(topics_api::fold_handler))
         .route(
@@ -304,6 +307,26 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route(
             "/api/topics/{id}/keep-open",
             post(topics_api::keep_open_handler),
+        )
+        .route(
+            "/api/topics/{id}/notes",
+            get(topic_notes_api::notes_handler),
+        )
+        .route(
+            "/api/topics/{id}/notes/add",
+            post(topic_notes_api::add_note_handler),
+        )
+        .route(
+            "/api/topics/{id}/notes/remove",
+            post(topic_notes_api::remove_note_handler),
+        )
+        .route(
+            "/api/topics/{id}/folders/bind",
+            post(topic_notes_api::bind_folder_handler),
+        )
+        .route(
+            "/api/topics/{id}/folders/unbind",
+            post(topic_notes_api::unbind_folder_handler),
         )
         .route("/api/topics/{id}/remove", post(topics_api::remove_handler))
         .route(

@@ -298,7 +298,17 @@ pub(crate) fn read_note(
     rel: &str,
     abs: &Path,
     lite: bool,
+    topics: bool,
 ) -> Response {
+    // The topics a note or folder is in (Vault V3), while Topics is on.
+    let topics_of = |is_folder: bool| -> Option<Value> {
+        topics.then(|| {
+            json!(
+                db.with_conn(|c| Ok(crate::topic_notes_api::topics_of(c, rel, is_folder)))
+                    .unwrap_or_default()
+            )
+        })
+    };
     if abs.is_dir() {
         let entries: Vec<Value> = sorted_entries(abs, lite)
             .into_iter()
@@ -316,8 +326,11 @@ pub(crate) fn read_note(
                 entry
             })
             .collect();
-        return Json(json!({"path": rel, "content": "", "isDir": true, "entries": entries}))
-            .into_response();
+        let mut folder = json!({"path": rel, "content": "", "isDir": true, "entries": entries});
+        if let Some(t) = topics_of(true) {
+            folder["topics"] = t;
+        }
+        return Json(folder).into_response();
     }
     let size = match std::fs::metadata(abs) {
         Ok(m) => m.len(),
@@ -349,6 +362,9 @@ pub(crate) fn read_note(
             if ext == "md" {
                 note["tags"] = json!(tags_of_file(abs));
                 add_mark(db, vault, &mut note);
+                if let Some(t) = topics_of(false) {
+                    note["topics"] = t;
+                }
             }
             Json(note).into_response()
         }

@@ -401,8 +401,9 @@ pub(crate) async fn note_read_handler(
         state.vault_path.clone(),
         state.profile().is_lite(),
     );
+    let topics = crate::topics_api::enabled(&state);
     match tokio::task::spawn_blocking(move || {
-        crate::vault_api::read_note(&db, &vault, &effective_path, &abs, lite)
+        crate::vault_api::read_note(&db, &vault, &effective_path, &abs, lite, topics)
     })
     .await
     {

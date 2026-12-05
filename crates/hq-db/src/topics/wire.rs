@@ -255,6 +255,73 @@ pub struct TopicDetail {
     /// Where it stands, once a model has written a summary (R4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// The first notes of the topic (Vault V3). Absent when the server did not look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<TopicNotes>,
+    /// Folders the owner bound to the topic (Vault V3).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+}
+
+/// One note of a topic: how it is in, and the file's own time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicNote {
+    pub path: String,
+    pub title: String,
+    pub mtime: String,
+    /// `task`, `folder` or `owner`.
+    pub source: String,
+}
+
+/// A page of a topic's notes (`docs/TOPICS_CONTRACT.md` section 10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicNotes {
+    pub items: Vec<TopicNote>,
+    pub total: usize,
+    /// The note index has not finished its first pass: ask again later.
+    pub partial: bool,
+}
+
+impl From<super::notes::NotesPage> for TopicNotes {
+    fn from(page: super::notes::NotesPage) -> Self {
+        Self {
+            total: page.total,
+            partial: page.partial,
+            items: page
+                .items
+                .into_iter()
+                .map(|n| TopicNote {
+                    mtime: chrono::DateTime::from_timestamp(n.mtime, 0)
+                        .unwrap_or_default()
+                        .to_rfc3339(),
+                    source: match n.source {
+                        super::notes::Source::Owner => "owner",
+                        super::notes::Source::Task => "task",
+                        super::notes::Source::Folder => "folder",
+                    }
+                    .to_string(),
+                    path: n.path,
+                    title: n.title,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// `POST /api/topics/{id}/notes/add`, `notes/remove`, `folders/bind` and `folders/unbind`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathRequest {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_op_id: Option<String>,
+}
+
+/// `POST /api/topics`: an empty topic the owner names, to give a folder a subject.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateTopicRequest {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_op_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -545,5 +612,30 @@ mod tests {
             serde_json::to_value(view).unwrap(),
             json!({"contract": 1, "view": "flat", "rev": 0, "items": []})
         );
+    }
+
+    #[test]
+    fn a_topics_notes_and_note_requests_have_the_contracts_shape() {
+        let page = super::super::notes::NotesPage {
+            items: vec![super::super::notes::TopicNote {
+                path: "Notebooks/a.md".into(),
+                title: "A".into(),
+                mtime: 60,
+                source: super::super::notes::Source::Task,
+            }],
+            total: 4,
+            partial: true,
+        };
+        assert_eq!(
+            serde_json::to_value(TopicNotes::from(page)).unwrap(),
+            json!({"items": [{"path": "Notebooks/a.md", "title": "A",
+                "mtime": "1970-01-01T00:01:00+00:00", "source": "task"}],
+                "total": 4, "partial": true})
+        );
+        let body: PathRequest = serde_json::from_value(json!({"path": "Notebooks/a.md"})).unwrap();
+        assert_eq!(body.client_op_id, None);
+        let body: CreateTopicRequest =
+            serde_json::from_value(json!({"name": "Site", "client_op_id": "op"})).unwrap();
+        assert_eq!(body.client_op_id.as_deref(), Some("op"));
     }
 }
