@@ -412,6 +412,16 @@ pub async fn run_native_hq(
     // `history` must be prior turns only, not the current one.
     let image_parts = hooks.image_parts;
 
+    // The main chat's topic list is built at the end of its history. Here it moves into the turn
+    // note, which sits after the provider's cache breakpoint, so the history in front of it stays
+    // a prefix of the next turn's (see `fold::topic_index`).
+    if let Some(index) = crate::fold::topic_index::take(&mut hooks.history) {
+        let context = match session.turn_context() {
+            Some(existing) => format!("{existing}\n{index}"),
+            None => index,
+        };
+        session.set_turn_context(context);
+    }
     for msg in hooks.history {
         if msg.role != MessageRole::System {
             session.push_message(msg);

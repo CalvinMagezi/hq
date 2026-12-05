@@ -349,6 +349,9 @@ pub(crate) fn split_current_turn_images(
     Vec<hq_core::types::ChatMessage>,
     Vec<hq_core::types::ImageAttachment>,
 ) {
+    // The topic index ends the main chat's history but is not a turn: set it aside, so it is
+    // neither taken for the current message nor lost, and put it back for the runner to lift out.
+    let index = hq_agent::fold::topic_index::take(&mut history);
     let images = if history
         .last()
         .is_some_and(|m| m.role == hq_core::types::MessageRole::User)
@@ -357,6 +360,16 @@ pub(crate) fn split_current_turn_images(
     } else {
         Vec::new()
     };
+    if let Some(index) = index {
+        history.push(hq_core::types::ChatMessage {
+            image_parts: Vec::new(),
+            role: hq_core::types::MessageRole::User,
+            content: index,
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        });
+    }
     (history, images)
 }
 

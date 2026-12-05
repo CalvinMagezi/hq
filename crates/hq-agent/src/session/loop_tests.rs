@@ -2968,3 +2968,131 @@ async fn the_deferred_tool_list_rides_in_the_note_when_the_system_message_must_s
         }
     }
 }
+
+/// What a turn sends, as a provider that caches at one breakpoint reads it: everything up to and
+/// including the message just before the turn note (the rule in `hq-llm`, `block_before_turn_context`).
+fn cached_part(messages: &[ChatMessage]) -> Vec<(MessageRole, String)> {
+    let note = messages
+        .iter()
+        .rposition(|m| {
+            m.role == MessageRole::User
+                && m.content
+                    .starts_with(crate::session::r#loop::TURN_CONTEXT_HEADER)
+        })
+        .expect("the turn has a note");
+    messages[..note]
+        .iter()
+        .map(|m| (m.role.clone(), m.content.clone()))
+        .collect()
+}
+
+fn said(role: MessageRole, text: &str) -> ChatMessage {
+    ChatMessage {
+        image_parts: Vec::new(),
+        role,
+        content: text.to_string(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        reasoning_content: None,
+    }
+}
+
+/// One whole turn of a chat that is rebuilt for every message, as the web and the relays do:
+/// the history, then the turn's own context, then the message. Returns what the model was sent.
+async fn one_web_turn(
+    mut history: Vec<ChatMessage>,
+    owner_message: &str,
+    lift_index: bool,
+) -> Vec<ChatMessage> {
+    let provider = Arc::new(MockProvider::new(
+        vec![BufferedReply::Complete("ok".to_string())],
+        vec![],
+    ));
+    let mut agent = session(provider.clone(), vec![]);
+    agent.set_system_prompt("stable prompt".into());
+    // What run_native_hq does with the history it is given.
+    let mut context = "The owner's clock: Sat 15:00".to_string();
+    if lift_index && let Some(index) = crate::fold::topic_index::take(&mut history) {
+        context = format!("{context}\n{index}");
+    }
+    agent.set_turn_context(context);
+    for m in history {
+        agent.push_message(m);
+    }
+    agent.prompt(owner_message).await.unwrap();
+    provider.requests.lock().unwrap()[0].messages.clone()
+}
+
+/// The topic index in the end of history sits between the newest history message and the cache
+/// breakpoint, and the next turn puts the last exchange where it was. With the index in the turn
+/// note, what the provider caches is a prefix of the next request, as it is with Topics off.
+#[tokio::test]
+async fn the_topic_index_in_the_turn_note_leaves_the_cached_history_a_prefix_of_the_next_turn() {
+    let index = format!(
+        "{}\n- Website (#website): waiting on the quote\n- Fees (#fees)",
+        crate::fold::topic_index::HEADING
+    );
+    let first_history = vec![
+        said(MessageRole::User, "question one"),
+        said(MessageRole::Assistant, "answer one"),
+    ];
+    let next_history = |history: &[ChatMessage]| {
+        let mut h = history.to_vec();
+        h.push(said(MessageRole::User, "question two"));
+        h.push(said(MessageRole::Assistant, "answer two"));
+        h
+    };
+    let with_index = |history: &[ChatMessage]| {
+        let mut h = history.to_vec();
+        h.push(said(MessageRole::User, &index));
+        h
+    };
+
+    // Index lifted into the note: turn two's request starts with everything turn one cached.
+    let one = one_web_turn(with_index(&first_history), "question two", true).await;
+    let two = one_web_turn(
+        with_index(&next_history(&first_history)),
+        "question three",
+        true,
+    )
+    .await;
+    let cached = cached_part(&one);
+    assert!(
+        cached.iter().all(|(_, text)| !text.contains("(#website)")),
+        "the index is not in the cached part: {cached:?}"
+    );
+    let second: Vec<_> = cached_part(&two);
+    assert_eq!(
+        &second[..cached.len()],
+        &cached[..],
+        "{cached:?} {second:?}"
+    );
+    let note = one
+        .iter()
+        .rev()
+        .find(|m| {
+            m.content
+                .starts_with(crate::session::r#loop::TURN_CONTEXT_HEADER)
+        })
+        .unwrap();
+    assert!(
+        note.content
+            .contains("- Website (#website): waiting on the quote")
+    );
+
+    // The old layout, left at the end of history, is caught by the same check.
+    let one = one_web_turn(with_index(&first_history), "question two", false).await;
+    let two = one_web_turn(
+        with_index(&next_history(&first_history)),
+        "question three",
+        false,
+    )
+    .await;
+    let cached = cached_part(&one);
+    let second = cached_part(&two);
+    assert_ne!(
+        &second[..cached.len().min(second.len())],
+        &cached[..],
+        "an index before the breakpoint breaks the cached prefix"
+    );
+}

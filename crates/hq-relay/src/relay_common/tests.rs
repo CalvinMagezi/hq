@@ -365,3 +365,33 @@ fn steers_queue_instead_of_overwriting() {
     queue_steer(&inbox, "second".into());
     assert_eq!(inbox.lock().unwrap().as_deref(), Some("first\n\nsecond"));
 }
+
+#[test]
+fn split_current_turn_images_keeps_the_topic_index_and_leaves_it_last() {
+    use hq_core::types::MessageRole;
+    let say = msg;
+    let index = format!(
+        "{}\n- Website (#website)",
+        hq_agent::fold::topic_index::HEADING
+    );
+    // The index is not the current turn: it is not popped for its images and is not lost.
+    let history = vec![
+        say(MessageRole::User, "earlier"),
+        say(MessageRole::Assistant, "reply"),
+        say(MessageRole::User, &index),
+    ];
+    let (remaining, images) = split_current_turn_images(history);
+    assert!(images.is_empty());
+    assert_eq!(remaining.len(), 3);
+    assert_eq!(remaining[2].content, index);
+    // With a current turn before the index, only that turn is popped.
+    let history = vec![
+        say(MessageRole::Assistant, "reply"),
+        say(MessageRole::User, "current"),
+        say(MessageRole::User, &index),
+    ];
+    let (remaining, _) = split_current_turn_images(history);
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining[0].content, "reply");
+    assert_eq!(remaining[1].content, index);
+}
