@@ -34,6 +34,7 @@ pub mod index;
 pub mod initiative;
 pub mod loose;
 pub mod note_actions;
+pub mod note_gate;
 pub mod notes;
 pub mod quiet;
 pub mod read;

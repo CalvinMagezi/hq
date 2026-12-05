@@ -939,7 +939,14 @@ impl ChatTurn {
         // note carries in place of the topic list, built on the device and bounded in time.
         let topic_card = match (self.tid.as_deref(), user_message) {
             (Some(t), Some(m)) if self.is_owner_reply() => {
-                hq_agent::fold::topic_card::for_turn(&self.db, config.topics.route, t, &m).await
+                hq_agent::fold::topic_card::for_turn(
+                    &self.db,
+                    config.topics.route,
+                    &config.context_fold,
+                    t,
+                    &m,
+                )
+                .await
             }
             _ => None,
         };

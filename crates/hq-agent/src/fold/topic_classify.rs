@@ -113,7 +113,7 @@ fn clean_name(raw: &str) -> String {
 }
 
 /// Whether a message may be sent to the classifier: the owner's words, or HQ's own clean replies.
-fn sendable(m: &StoredMessage) -> bool {
+pub(super) fn sendable(m: &StoredMessage) -> bool {
     !is_untrusted(m)
         && !(m.message.role == "assistant" && matches!(reply_taint(m), ReplyTaint::Tainted(_)))
 }
