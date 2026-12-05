@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use hq_agent::fold::{LlmSummarizer, Summarizer, topic_summary};
+use hq_agent::fold::{LlmSummarizer, Summarizer, topic_classify, topic_summary};
 use hq_db::topics::{auto_fold, seen, store};
 
 use crate::WsState;
@@ -64,6 +64,7 @@ pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summ
         return 0;
     }
     summarize(state, &main.thread_id, summarizer).await;
+    classify(state, &main.thread_id, summarizer).await;
     let after_minutes = state
         .hq_config
         .as_ref()
@@ -93,6 +94,54 @@ pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summ
         Err(e) => {
             tracing::warn!("topics: the quiet-topic pass failed: {e:#}");
             0
+        }
+    }
+}
+
+/// After a failed classifier call, how long before the next try (a provider that is down would
+/// otherwise be called every pass).
+const CLASSIFY_BACKOFF: Duration = Duration::from_secs(60 * 60);
+
+static CLASSIFY_RETRY_AT: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+
+/// Sorts loose chat into topics when the owner has switched `topics.classify` on. A failure waits
+/// an hour; the batch is read again then, since nothing was marked as read.
+async fn classify(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn Summarizer>) {
+    let config = hq_core::config::HqConfig::load()
+        .ok()
+        .or_else(|| state.hq_config.as_deref().cloned());
+    if !config.as_ref().is_some_and(|c| c.topics.classify) {
+        return;
+    }
+    {
+        let retry = CLASSIFY_RETRY_AT.lock().unwrap_or_else(|e| e.into_inner());
+        if retry.is_some_and(|at| std::time::Instant::now() < at) {
+            return;
+        }
+    }
+    let built;
+    let writer: &dyn Summarizer = match summarizer {
+        Some(s) => s,
+        None => {
+            let fold = config.map(|c| c.context_fold).unwrap_or_default();
+            built = LlmSummarizer::from_config(&fold);
+            &built
+        }
+    };
+    match topic_classify::classify(&state.db, thread_id, writer).await {
+        Ok(out) if out.filed > 0 || out.offered.is_some() => {
+            tracing::info!(
+                filed = out.filed,
+                offered = out.offered.is_some(),
+                "topics: loose chat sorted"
+            );
+        }
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!("topics: the classifier failed, trying again in an hour: {e:#}");
+            *CLASSIFY_RETRY_AT.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(std::time::Instant::now() + CLASSIFY_BACKOFF);
         }
     }
 }

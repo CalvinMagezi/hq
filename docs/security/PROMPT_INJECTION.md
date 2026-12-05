@@ -198,6 +198,13 @@ line of an untainted, current summary is added to the index; the owner's card an
 summary. A summary is ignored (and deleted on the next pass) as soon as a message leaves its topic
 or is deleted, so it never outlives what it was written from. Secrets are redacted before storage.
 
+The classifier (`topics.classify`, off by default) reads loose chat and can only do two things, both
+checked in code and not left to the model: file a message under a tag that was in its prompt, with
+confidence at least 0.85, and post one owner-facing offer (a notice with `meta.fold_offer`) that does
+nothing until the owner taps it. A question from someone other than the owner and a reply written
+after untrusted reading are never sent to it, so neither can be filed nor lend words to a proposed
+name; the name is flattened to plain words and the owner sees it before it becomes a topic.
+
 ## Tests
 
 `crates/hq-agent/src/governance/injection_tests.rs` stubs a `web_fetch` that

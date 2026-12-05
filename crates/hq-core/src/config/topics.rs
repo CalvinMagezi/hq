@@ -21,6 +21,13 @@ pub struct TopicsConfig {
     #[serde(default = "default_summaries")]
     pub summaries: bool,
 
+    /// Let a model sort loose chat into your topics, and offer a new topic when six or more
+    /// messages clearly form one (`meta.fold_offer`, always your tap). The messages and the names
+    /// of topics HQ may mention go to the provider `context_fold.model` uses. Off until you turn it
+    /// on, because its mistakes are not measured yet.
+    #[serde(default)]
+    pub classify: bool,
+
     /// Quiet days before a topic settles back into the chat (R5; read-only until then).
     #[serde(default = "default_settle_after_days")]
     pub settle_after_days: u32,
@@ -44,6 +51,7 @@ impl Default for TopicsConfig {
             enabled: false,
             fold_after_minutes: default_fold_after_minutes(),
             summaries: default_summaries(),
+            classify: false,
             settle_after_days: default_settle_after_days(),
         }
     }
@@ -60,7 +68,7 @@ mod tests {
         assert_eq!((d.fold_after_minutes, d.settle_after_days), (60, 7));
         let parsed: TopicsConfig = serde_yaml::from_str("{}").unwrap();
         assert!(!parsed.enabled);
-        assert!(parsed.summaries);
+        assert!(parsed.summaries && !parsed.classify);
         assert_eq!(parsed.fold_after_minutes, 60);
         let on: TopicsConfig = serde_yaml::from_str("enabled: true").unwrap();
         assert!(on.enabled && on.settle_after_days == 7);
