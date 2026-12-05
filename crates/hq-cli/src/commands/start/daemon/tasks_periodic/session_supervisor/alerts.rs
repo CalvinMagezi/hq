@@ -157,7 +157,16 @@ pub(super) fn alert_finished(
         alert_error_screen(db, row, seq, &error_line);
         return;
     }
-    let note = agent.acp.as_ref().and_then(mission::turn_note);
+    let owns = db
+        .with_conn(|c| hq_db::session_checkouts::get(c, &row.id))
+        .ok()
+        .flatten()
+        .map(|c| c.owns)
+        .unwrap_or_default();
+    let note = agent
+        .acp
+        .as_ref()
+        .and_then(|facts| mission::turn_note_owning(facts, &owns));
     let link = record_on_task_with_note(db, row, Event::Finished, note.as_deref());
     record_event(db, &row.id, "finished", serde_json::json!({ "seq": seq }));
     hq_tools::harness_session::policy::post_summary(&Arc::new(db.clone()), row);

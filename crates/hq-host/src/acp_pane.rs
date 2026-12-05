@@ -11,6 +11,8 @@ use crate::events::{EventKind, EventLog};
 use crate::host::{AcpFacts, PaneInfo};
 use crate::pane::{ExitHook, PaneStatus};
 use crate::sandbox::{Mode, SandboxSpec};
+use crate::turn_changes::Gauge;
+use crate::turn_record::TurnChanges;
 use hq_acp::{
     AgentState as WireState, Choice, ClientError, Connection, FailureKind, OptionKind, StopReason,
     ToolKind, TurnEnd,
@@ -193,6 +195,9 @@ impl AcpPane {
             awaiting: None,
             retry: None,
             no_answer: false,
+            gauge: Gauge::new(&l.cwd),
+            changes: None,
+            measured: 0,
         };
         std::thread::spawn(move || driver.run());
         Ok(Self {
@@ -428,6 +433,12 @@ struct Driver {
     retry: Option<String>,
     /// The last turn ended with no answer even after the retry.
     no_answer: bool,
+    /// Pictures of the folder, so a turn's changes come from git; none outside a repository.
+    gauge: Option<Gauge>,
+    /// What the last finished turn changed in the folder, until the next prompt goes out.
+    changes: Option<TurnChanges>,
+    /// The state number of the turn end already measured.
+    measured: u64,
 }
 
 struct Awaited {
@@ -437,6 +448,10 @@ struct Awaited {
 
 impl Driver {
     fn run(mut self) {
+        if let Some(gauge) = self.gauge.as_mut() {
+            gauge.start();
+        }
+        self.measured = self.conn.tracker.state_seq();
         let mut queue: VecDeque<String> = VecDeque::new();
         let mut synced = std::mem::take(&mut self.synced);
         let code = loop {
@@ -496,6 +511,7 @@ impl Driver {
             Ok(_) => {
                 self.awaiting = Some(Awaited { text, retried });
                 self.no_answer = false;
+                self.changes = None;
             }
             Err(e) => self
                 .conn
@@ -533,17 +549,32 @@ impl Driver {
         }
     }
 
+    /// When a turn has just ended, looks at the folder and keeps what it changed. It runs before
+    /// the state change is announced, so whoever hears the turn ended also finds the record.
+    fn measure_turn(&mut self) {
+        let t = &self.conn.tracker;
+        if t.state() != WireState::Idle || t.end().is_none() || t.state_seq() == self.measured {
+            return;
+        }
+        self.measured = t.state_seq();
+        let claimed: Vec<String> = t.touched().into_iter().collect();
+        if let Some(gauge) = self.gauge.as_mut() {
+            self.changes = gauge.finish(&claimed);
+        }
+    }
+
     fn sync(&mut self, synced: &mut Synced, heard: bool) {
+        self.measure_turn();
         let t = &self.conn.tracker;
         let wire_seq = t.state_seq();
         let mut v = lock(&self.view);
         if heard {
             v.last_activity = Instant::now();
-            v.facts = facts_of(t);
+            v.facts = facts_of(t, &self.changes);
         }
         if wire_seq != synced.wire_seq {
             synced.wire_seq = wire_seq;
-            v.facts = facts_of(t);
+            v.facts = facts_of(t, &self.changes);
             let state = host_state(t.state());
             let open = t.pending().map(|p| (p.seq, open_dialog(&p.dialog)));
             let seq = match &open {
@@ -626,7 +657,7 @@ fn mcp_servers(
     }
 }
 
-fn facts_of(t: &hq_acp::Tracker) -> AcpFacts {
+fn facts_of(t: &hq_acp::Tracker, changes: &Option<TurnChanges>) -> AcpFacts {
     let (context_used, context_size) = t.context_use();
     let result = t
         .end()
@@ -649,6 +680,7 @@ fn facts_of(t: &hq_acp::Tracker) -> AcpFacts {
         context_size,
         result: result.filter(|r| !r.is_empty()),
         failure,
+        changes: changes.clone(),
     }
 }
 

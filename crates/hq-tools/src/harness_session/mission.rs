@@ -122,11 +122,20 @@ pub fn record_with_note(
 const NOTE_MAX_FILES: usize = 12;
 const NOTE_MAX_PATH_CHARS: usize = 160;
 
-/// What a finished turn of an ACP agent adds to its task: the files its tools reported editing
-/// and the tokens it used. It says plainly that this is the agent's report and not a check.
+/// What a finished turn of an ACP agent adds to its task: what git shows it changed when the host
+/// could read that, else the files its tools reported editing, and the tokens it used. A reported
+/// list says plainly that it is the agent's own account and not a check.
 pub fn turn_note(facts: &crate::agent_host::AcpFacts) -> Option<String> {
+    turn_note_owning(facts, &[])
+}
+
+/// [`turn_note`] for a helper that owns paths in a folder it shares (`owns`, relative to its
+/// folder): a change outside them is named.
+pub fn turn_note_owning(facts: &crate::agent_host::AcpFacts, owns: &[String]) -> Option<String> {
     let mut parts = Vec::new();
-    if !facts.touched.is_empty() {
+    if let Some(changes) = &facts.changes {
+        parts.extend(super::turn_changes::sentence(changes, owns));
+    } else if !facts.touched.is_empty() {
         let shown: Vec<String> = facts
             .touched
             .iter()
