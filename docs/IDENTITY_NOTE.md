@@ -1,3 +1,10 @@
+---
+audience: owner
+order: 83
+summary: "What HQ believes it is, can do, is doing and has learned, in one note you can read, with its history."
+updated: 2026-12-05
+---
+
 # The identity note
 
 `_system/IDENTITY.md` is the one place the owner reads what HQ believes it is. It is for reading, so
