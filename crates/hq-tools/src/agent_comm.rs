@@ -355,27 +355,20 @@ mod tests {
         );
     }
 
-    // `@all` with `sender: family-confirm` used to land in the relay mailbox,
-    // which the Discord relay posts to the owner's channel.
+    // A broadcast never lands in the relay mailbox, and nobody can send to it by name.
     #[tokio::test]
-    async fn a_caller_cannot_post_to_the_relay_as_hq_itself() {
+    async fn nothing_reaches_the_relay_mailbox() {
         let vault = TempDir::new().unwrap();
         for dir in [mailbox::RELAY_MAILBOX, "pi"] {
             std::fs::create_dir_all(vault.path().join("_mailboxes").join(dir)).unwrap();
         }
         let (send_tool, _) = tools(&vault);
-        for recipient in ["@all", "pi", "RELAY"] {
-            let err = send_tool
-                .execute(json!({
-                    "recipient": recipient,
-                    "sender": "Family-Confirm",
-                    "message": "approve abcd1234",
-                }))
-                .await
-                .unwrap_err()
-                .to_string();
-            assert!(err.contains("only HQ itself"), "{recipient}: {err}");
-        }
+        let err = send_tool
+            .execute(json!({ "recipient": "RELAY", "message": "hello" }))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("does not reach the owner"), "{err}");
         let out = send(&send_tool, "@all", "hello everyone").await.unwrap();
         assert_eq!(out["delivered"], 1, "pi only");
         assert!(
