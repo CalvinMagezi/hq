@@ -126,6 +126,9 @@ pub fn detail(conn: &Connection, topic: &TopicRow) -> Result<TopicDetail> {
         pull_requests: pull_requests(conn, &topic.id)?,
         related: super::read::related(conn, &topic.id)?,
         summary: super::summary::valid(conn, &topic.id)?.map(|s| s.summary),
+        // The notes depend on what the caller may see, so the route adds them (`notes::list`).
+        notes: None,
+        folders: Vec::new(),
     })
 }
 

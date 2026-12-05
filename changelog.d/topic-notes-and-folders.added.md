@@ -1,0 +1,1 @@
+**A topic can hold notes and folders.** The server now keeps which vault notes belong to a topic: notes its tasks link, every note in a folder you bind to it, and notes you add by hand (a removal sticks). A topic's page lists them, a note or folder names the topics it is in, and merging or undoing keeps them. Nothing in the apps shows this yet.

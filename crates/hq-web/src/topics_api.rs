@@ -49,7 +49,7 @@ fn settings(state: &WsState) -> TopicsConfig {
     }
 }
 
-fn off() -> ApiError {
+pub(crate) fn off() -> ApiError {
     ApiError::Conflict(OFF.into())
 }
 
@@ -165,9 +165,15 @@ pub(crate) async fn detail_handler(
     if !enabled(&state) {
         return off().into_response();
     }
+    let lite = state.profile().is_lite();
     let found = state
         .db_blocking(move |c| match store::resolve(c, &id)? {
-            Some(t) => Ok(Some(detail::detail(c, &t)?)),
+            Some(t) => {
+                let mut d = detail::detail(c, &t)?;
+                let allow = move |p: &str| !lite || !crate::vault_api::lite_hides(p);
+                crate::topic_notes_api::attach(c, &t, &allow, &mut d)?;
+                Ok(Some(d))
+            }
             None => Ok(None),
         })
         .await;
@@ -291,7 +297,7 @@ pub(crate) async fn locate_handler(
 }
 
 /// Runs one action, and tells the devices.
-async fn run(
+pub(crate) async fn run(
     state: &Arc<WsState>,
     op: Option<String>,
     f: impl FnOnce(&Connection, Ctx<'_>) -> Result<Outcome, ActionError> + Send + 'static,

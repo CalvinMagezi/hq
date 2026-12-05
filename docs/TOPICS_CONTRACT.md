@@ -379,13 +379,15 @@ what is there and fetch again later. Items are newest first (`mtime`).
 | `POST /api/topics/{id}/folders/bind` | `{ path }` | Every note in the folder and below belongs to the topic. |
 | `POST /api/topics/{id}/folders/unbind` | `{ path }` | Stops that. Notes the owner added stay. |
 
-  A path must be a note (`.md`) or folder under `Notebooks/` the owner can see; anything else is 422
-  `bad_path`. `notes/add` for a note the vault does not hold is 404 `unknown_note`. Binding a folder
+  A path must be a note (`.md`) or a folder under `Notebooks/` that the Vault shows the caller (a
+  folder must exist to be bound); anything else is 422 `bad_path`. `Notebooks` itself cannot be bound. `notes/add` for a note the vault does not hold is 404 `unknown_note`. Binding a folder
   already bound, or adding a note already in by hand, changes nothing and still answers ok.
-* `GET /api/note?path=` and the folder listing gain `topics: TopicRef[]`: the topics (open or settled) the note
-  (or the folder, bound directly or through a parent) belongs to, at most five, most recently
-  active first. Removed and merged topics are never listed. A note or folder the Vault itself would
-  hide from the caller (Private, off-limits, Lite) never appears through a topic either.
+* `GET /api/note?path=` and the folder listing (`GET /api/note?path=<folder>`) gain
+  `topics: TopicRef[]` while Topics is on (absent otherwise): the topics, open or settled, the note
+  belongs to, or the folder is bound to directly or through a parent folder. The folder listing
+  carries it for the folder itself, not for each entry. At most five, most recently active first.
+  Removed and merged topics are never listed. A note or folder the Vault itself would hide from the
+  caller (Lite hides HQ's own folders) never appears through a topic either.
 * Every one of these routes is behind the app lock and the Private gate, like the rest.
 * New topic for a folder: bind to a topic that exists, or make one first with `POST /api/topics/fold`
   (`into: { new: { name } }`) from the chat. A topic with no messages (made by `POST /api/topics`
