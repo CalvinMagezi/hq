@@ -43,6 +43,7 @@ pub(super) fn all(db: &Database, i: &Inputs) -> Vec<Measure> {
         skills_used(db, i),
         skills_churn(i),
         unused_tools(db, i),
+        self_tools(db, i),
         Measure::not_measured(
             "lines",
             "Lines added against removed",
@@ -363,6 +364,33 @@ fn skills_churn(i: &Inputs) -> Measure {
         made as f64,
         format!("{made} made and {retired} retired in the window, from the skill audit trail"),
     )
+}
+
+/// Tools HQ made for itself that were used in the window. Counts only: no tool is named, and the
+/// note stays on this device (`docs/security/SELF_MADE_TOOLS.md`).
+fn self_tools(db: &Database, i: &Inputs) -> Measure {
+    const LABEL: &str = "Self-made tools used";
+    match hq_db::self_tools::tally(db, since(i)) {
+        Ok(t) if t.approved == 0 => Measure::not_measured(
+            "self_tools",
+            LABEL,
+            Unit::Count,
+            Better::Up,
+            "HQ has made no tools yet",
+        ),
+        Ok(t) => Measure::new(
+            "self_tools",
+            LABEL,
+            Unit::Count,
+            Better::Up,
+            t.used_since as f64,
+            format!(
+                "{} made, {} on, {} switched themselves off unused; {} runs in all, {} of them failed",
+                t.approved, t.on, t.idled, t.runs, t.failures
+            ),
+        ),
+        Err(e) => failed("self_tools", LABEL, Unit::Count, Better::Up, &e),
+    }
 }
 
 fn unused_tools(db: &Database, i: &Inputs) -> Measure {

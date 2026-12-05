@@ -190,6 +190,32 @@ fn unused_tools_are_the_registered_ones_nobody_called() {
 }
 
 #[test]
+fn self_made_tools_are_counted_and_never_named() {
+    let db = Database::open_memory().unwrap();
+    let now = Utc::now();
+    let i = inputs(now);
+    assert_eq!(find(&collect(&db, &i), "self_tools").value, None);
+    hq_db::self_tools::start_state(&db, "momo-total", now.timestamp() - 100).unwrap();
+    hq_db::self_tools::start_state(&db, "csv-tidy", now.timestamp() - 100).unwrap();
+    hq_db::self_tools::record_run(&db, "momo-total", now.timestamp(), true).unwrap();
+    hq_db::self_tools::record_run(&db, "momo-total", now.timestamp(), false).unwrap();
+    hq_db::self_tools::turn_off(&db, "csv-tidy", hq_db::self_tools::IDLE_REASON, 1).unwrap();
+    let m = find(&collect(&db, &i), "self_tools").clone();
+    assert_eq!(m.value, Some(1.0));
+    assert!(m.note.contains("2 made, 1 on, 1 switched"), "{}", m.note);
+    assert!(
+        m.note.contains("2 runs in all, 1 of them failed"),
+        "{}",
+        m.note
+    );
+    assert!(
+        !m.note.contains("momo") && !m.note.contains("csv"),
+        "{}",
+        m.note
+    );
+}
+
+#[test]
 fn skills_made_and_retired_come_from_the_audit_trail() {
     let dir = tempfile::tempdir().unwrap();
     let now = Utc::now();

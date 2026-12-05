@@ -507,7 +507,9 @@ impl HqTool for MyTool {
     }
 }
 
+mod hint;
 mod make;
+pub use hint::hint_line;
 pub use make::{CARD_CHARS, TAINT_NOTE, card_text, is_register, tainted_refusal};
 
 #[cfg(test)]

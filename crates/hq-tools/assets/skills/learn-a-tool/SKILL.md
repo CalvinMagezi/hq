@@ -10,6 +10,8 @@ provenance:
 
 Use this when the owner wants HQ to work with a program on a computer HQ is connected to (a CLI, a build tool, `gh`, anything with `--help`) and no skill covers it yet. The point is a short skill that works the next time without rediscovering the program. Read-only looks cost the owner nothing; everything else is a card.
 
+If the job is a small reshaping of text or files that will come back (not a program on the computer), do not learn a tool: make one with `my_tool` `propose`, which the owner approves on one card.
+
 ## 1. Choose the computer
 
 `host_list` shows the computers. Use the one the owner named, otherwise the one the work is about. Note its exact name: the skill will carry it. The phone is not a place to run a laptop's tools.
