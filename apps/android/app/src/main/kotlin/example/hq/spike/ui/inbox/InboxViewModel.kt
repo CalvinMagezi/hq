@@ -106,6 +106,7 @@ class InboxActions(
     val onTab: (InboxTab) -> Unit = {},
     val onAllow: (InboxCard) -> Unit = {},
     val onAllowSite: (InboxCard) -> Unit = {},
+    val onAllowPattern: (InboxCard) -> Unit = {},
     val onNotNow: (InboxCard) -> Unit = {},
     val onSandboxGrantAnswer: (InboxCard, SandboxGrantAnswer) -> Unit = { _, _ -> },
     val onDetails: (InboxCard?) -> Unit = {},
@@ -152,7 +153,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     private val bringing = BringBackGuard()
 
     val actions = InboxActions(
-        onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, wholeSite = true) }, onNotNow = { answer(it, allow = false) },
+        onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onNotNow = { answer(it, allow = false) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },
@@ -365,7 +366,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun answer(card: InboxCard, allow: Boolean, wholeSite: Boolean = false) {
+    private fun answer(card: InboxCard, allow: Boolean, action: String? = null) {
         if (_state.value.answering[card.id] == Answer.Sending) return
         _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
         viewModelScope.launch {
@@ -378,7 +379,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     // A helper is answered in its own terminal first, and only if its screen still shows the dialog this card quoted.
                     if (card.kind == CardKind.HelperAsks && card.sessionId != null && !answerHelper(card, if (allow) "enter" else "esc")) return@launch
-                    client.answerNotification(card.id, if (wholeSite) "approve_site" else if (allow) "approve" else "reject")
+                    client.answerNotification(card.id, action ?: if (allow) "approve" else "reject")
                 }
                 val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
                 _state.update {

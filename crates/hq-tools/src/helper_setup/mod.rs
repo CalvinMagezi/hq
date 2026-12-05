@@ -187,80 +187,127 @@ fn announce(db: &Database, host: &str, result: Result<Vec<Result<HelperReport>>>
 }
 
 /// Source and key prefix of the inbox item that offers the setup. Approving it starts the setup.
+/// The key is `helper-setup-offer:<computer>:<helper ids>`; an older offer has no ids and meant
+/// every helper in the catalog.
 pub const OFFER_SOURCE: &str = "helper-setup-offer";
 pub const OFFER_KEY_PREFIX: &str = "helper-setup-offer:";
 
-/// The computer named by an offer item's dedup key.
-pub fn offer_host(dedup_key: &str) -> Option<&str> {
-    dedup_key
-        .strip_prefix(OFFER_KEY_PREFIX)
-        .filter(|h| !h.is_empty())
+fn offer_parts(dedup_key: &str) -> Option<(&str, &str)> {
+    let rest = dedup_key.strip_prefix(OFFER_KEY_PREFIX)?;
+    let (host, ids) = rest.split_once(':').unwrap_or((rest, ""));
+    (!host.is_empty()).then_some((host, ids))
 }
 
-/// Looks at which helpers `host` has and records it, without asking any of them anything.
+/// The computer named by an offer item's dedup key.
+pub fn offer_host(dedup_key: &str) -> Option<&str> {
+    offer_parts(dedup_key).map(|(host, _)| host)
+}
+
+/// The helpers an offer item's dedup key names: every helper when it names none.
+pub fn offer_helpers(dedup_key: &str) -> Vec<String> {
+    offer_parts(dedup_key)
+        .map(|(_, ids)| {
+            ids.split(',')
+                .filter(|i| !i.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Looks at which helpers `host` has and what version each reports, and records it. Asks nothing
+/// of a helper but its version.
 pub fn refresh_installed(
     host: &dyn crate::agent_host::HostBackend,
     db: &Database,
 ) -> Result<Vec<HelperReport>> {
     let found = service::detect(host, &catalog::all_programs())?;
-    let mut out = Vec::new();
     for helper in catalog::CATALOG {
         let installed = helper.programs.iter().any(|p| found.contains(*p));
         hq_db::helper_status::record(db, host.name(), helper.id, installed, None, None)?;
-        out.push(service::report(db, host.name(), helper)?);
     }
-    Ok(out)
+    service::record_versions(host, db, &found);
+    catalog::CATALOG
+        .iter()
+        .map(|helper| service::report(db, host.name(), helper))
+        .collect()
 }
 
-/// The first-run offer: when exactly one computer is connected and none of the catalog's helpers
-/// is on it, one inbox item that sets them up when approved. `None` when there is nothing to
-/// offer, the owner already has a helper, or the offer is already in the inbox (the dedup key
-/// holds it, answered or not, so a dismissed offer does not come back every half hour).
-pub fn offer(db: &Database) -> Result<Option<ValueItem>> {
-    if hq_db::helper_status::any_installed(db)? {
-        return Ok(None);
+/// The offers to make now: for each connected computer that answers, one inbox item that installs
+/// the catalog's helpers it lacks when approved. HQ looks at each computer on every pass, so a
+/// computer that connects is read (versions included) within half an hour. An offer is made once
+/// for a set of missing helpers: a dismissed one does not come back, and neither does one for a
+/// subset of what was already offered, so installing one helper by hand never re-asks about the
+/// rest.
+pub fn offers(db: &Database) -> Result<Vec<ValueItem>> {
+    let mut items = Vec::new();
+    for host in crate::agent_host::all_hosts()? {
+        if host.version().is_err() {
+            continue;
+        }
+        let reports = refresh_installed(host.as_ref(), db)?;
+        let missing: Vec<&catalog::Helper> = catalog::CATALOG
+            .iter()
+            .zip(&reports)
+            .filter(|(_, r)| !r.installed)
+            .map(|(h, _)| h)
+            .collect();
+        let ids: Vec<&str> = missing.iter().map(|h| h.id).collect();
+        if ids.is_empty() || already_offered(db, host.name(), &ids)? {
+            continue;
+        }
+        items.push(offer_item(host.name(), &missing, &reports));
     }
-    let host = match only_reachable_host() {
-        Ok(host) => host,
-        Err(_) => return Ok(None),
-    };
-    let reports = refresh_installed(host.as_ref(), db)?;
-    if reports.iter().any(|r| r.installed) {
-        return Ok(None);
+    Ok(items)
+}
+
+fn offer_item(host: &str, missing: &[&catalog::Helper], reports: &[HelperReport]) -> ValueItem {
+    let names = |hs: Vec<&str>| hs.join(", ");
+    let lacking = names(missing.iter().map(|h| h.title).collect());
+    let there = names(
+        reports
+            .iter()
+            .filter(|r| r.installed)
+            .map(|r| r.title.as_str())
+            .collect(),
+    );
+    let mut body = format!(
+        "HQ can set up {lacking} on {host}. HQ installs each with the vendor's own installer and opens the sign-in page on that computer; you only sign in."
+    );
+    if missing.iter().any(|h| catalog::sign_in_by_hand(h)) {
+        body.push_str(" Claude Code and GitHub Copilot sign in inside their own screen, so for those you open the program once and sign in there.");
     }
-    let names = catalog::CATALOG
-        .iter()
-        .map(|h| h.title)
-        .collect::<Vec<_>>()
-        .join(", ");
-    let key = format!("{OFFER_KEY_PREFIX}{}", host.name());
-    if already_offered(db, &key)? {
-        return Ok(None);
+    if !there.is_empty() {
+        body.push_str(&format!(" Already there: {there}."));
     }
-    let item = ValueItem::new(
+    body.push_str(" Approve to start. You will not be asked again for each one.");
+    let ids: Vec<&str> = missing.iter().map(|h| h.id).collect();
+    ValueItem::new(
         OFFER_SOURCE,
         ValueKind::ActionNeeded,
-        format!("Set up coding helpers on {}", host.name()),
-        format!(
-            "HQ can set up {names} on {}. They are coding helpers you can start from HQ, and each can be tried with a free account. HQ installs them with each vendor's own installer and opens their sign-in pages on that computer; you only sign in. Approve to start. You will not be asked again for each one.",
-            host.name()
-        ),
+        format!("Set up {lacking} on {host}"),
+        body,
     )
-    .with_dedup_key(key)
-    .owner_only(true);
-    Ok(Some(item))
+    .with_dedup_key(format!("{OFFER_KEY_PREFIX}{host}:{}", ids.join(",")))
+    .owner_only(true)
 }
 
-/// Whether an offer with this key was ever left in the inbox, answered, dismissed or expired:
-/// the owner said no once, and a half-hourly task must not ask again.
-fn already_offered(db: &Database, key: &str) -> Result<bool> {
-    db.with_conn(|c| {
-        Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM value_items WHERE dedup_key = ?1)",
-            [key],
-            |r| r.get(0),
-        )?)
-    })
+/// Whether an offer for `host` that covered every one of `ids` was ever left in the inbox, answered,
+/// dismissed or expired: the owner said no once, and a half-hourly task must not ask again.
+fn already_offered(db: &Database, host: &str, ids: &[&str]) -> Result<bool> {
+    let keys: Vec<String> = db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT dedup_key FROM value_items WHERE dedup_key LIKE 'helper-setup-offer:%'",
+        )?;
+        let rows = stmt.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+    })?;
+    Ok(keys.iter().any(|k| {
+        offer_host(k) == Some(host) && {
+            let offered = offer_helpers(k);
+            offered.is_empty() || ids.iter().all(|i| offered.iter().any(|o| o == i))
+        }
+    }))
 }
 
 pub struct HelperSetupTool {
@@ -302,7 +349,7 @@ impl HqTool for HelperSetupTool {
         TOOL
     }
     fn description(&self) -> &str {
-        "Coding helpers on the owner's computer(s): which are installed and signed in, and setting up the free ones (Cursor, Codex, Antigravity). `status` reads what HQ last saw (no changes, no approval). `check` looks again at one computer now. `setup` installs what is missing and starts each sign-in on that computer; `install` and `login` do one half. These change the computer, so the owner approves the call once, and nothing else is asked per helper. The commands are fixed by HQ; you only choose the computer (`host`, optional when one is connected) and which helpers (`helpers`, default all). It returns at once and works in the background: the owner sees sign-in pages open on that computer and gets an inbox note when it ends. Offer this when no helper is ready, when a helper is not installed, or when a job needs one."
+        "Coding helpers on the owner's computer(s): which are installed and signed in, and setting up the helpers (Claude Code, Codex, Copilot, Cursor, Antigravity). `status` reads what HQ last saw (no changes, no approval). `check` looks again at one computer now. `setup` installs what is missing and starts each sign-in on that computer; `install` and `login` do one half. These change the computer, so the owner approves the call once, and nothing else is asked per helper. The commands are fixed by HQ; you only choose the computer (`host`, optional when one is connected) and which helpers (`helpers`, default all). It returns at once and works in the background: the owner sees sign-in pages open on that computer and gets an inbox note when it ends. Offer this when no helper is ready, when a helper is not installed, or when a job needs one."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -401,22 +448,122 @@ mod tests {
     }
 
     #[test]
-    fn an_offer_names_its_computer_in_its_key() {
+    fn an_offer_names_its_computer_and_helpers_in_its_key() {
         assert_eq!(offer_host("helper-setup-offer:laptop"), Some("laptop"));
+        assert_eq!(
+            offer_host("helper-setup-offer:laptop:codex,cursor"),
+            Some("laptop")
+        );
         assert_eq!(offer_host("helper-setup-offer:"), None);
         assert_eq!(offer_host("owner-approval:web:t1:bash:abc"), None);
+        assert_eq!(
+            offer_helpers("helper-setup-offer:laptop:codex,cursor"),
+            ["codex", "cursor"]
+        );
+        assert!(offer_helpers("helper-setup-offer:laptop").is_empty());
+    }
+
+    fn leave(db: &Database, key: &str, dismiss: bool) {
+        let item = ValueItem::new(OFFER_SOURCE, ValueKind::ActionNeeded, "t", "b")
+            .with_dedup_key(key.to_string());
+        hq_db::value_items::insert(db, &item).unwrap();
+        if dismiss {
+            hq_db::value_items::dismiss_by_id(db, &item.id).unwrap();
+        }
     }
 
     #[test]
-    fn a_dismissed_offer_is_never_made_again() {
+    fn a_dismissed_offer_is_never_made_again_for_what_it_covered() {
         let db = Database::open_memory().unwrap();
-        let key = format!("{OFFER_KEY_PREFIX}laptop");
-        assert!(!already_offered(&db, &key).unwrap());
-        let item = ValueItem::new(OFFER_SOURCE, ValueKind::ActionNeeded, "t", "b")
-            .with_dedup_key(key.clone());
-        hq_db::value_items::insert(&db, &item).unwrap();
-        hq_db::value_items::dismiss_by_id(&db, &item.id).unwrap();
-        assert!(already_offered(&db, &key).unwrap());
+        assert!(!already_offered(&db, "laptop", &["codex", "cursor"]).unwrap());
+        leave(
+            &db,
+            "helper-setup-offer:laptop:codex,cursor,claude-code",
+            true,
+        );
+        assert!(already_offered(&db, "laptop", &["codex", "cursor"]).unwrap());
+        // Installing one by hand does not bring the offer back for the rest.
+        assert!(already_offered(&db, "laptop", &["cursor"]).unwrap());
+        // A helper that was not part of it is a new offer, and another computer is its own.
+        assert!(!already_offered(&db, "laptop", &["codex", "antigravity"]).unwrap());
+        assert!(!already_offered(&db, "laptop-2", &["codex"]).unwrap());
+        // An older offer carried no helpers and meant all of them.
+        leave(&db, "helper-setup-offer:desk", false);
+        assert!(already_offered(&db, "desk", &["claude-code", "antigravity"]).unwrap());
+    }
+
+    #[test]
+    fn looking_at_a_computer_records_what_is_there_and_its_versions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        // Every program is "found", so no setup command (which a scripted host cannot run) is needed.
+        let found = serde_json::to_string(&catalog::all_programs()).unwrap();
+        let script = format!(
+            r#"#!/bin/sh
+case "$1" in
+  programs) echo '{{"found":{found}}}' ;;
+  exec) case "$2" in
+    *claude*) echo '{{"program":"/h/.local/bin/claude","exit_code":0,"stdout":"2.1.7 (Claude Code)","stderr":"","duration_ms":3}}' ;;
+    *) echo '{{"program":"/h/.local/bin/other","exit_code":1,"stdout":"","stderr":"boom","duration_ms":3}}' ;;
+  esac ;;
+  *) exit 1 ;;
+esac
+"#
+        );
+        let path = dir.path().join("scripted-host");
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let host = crate::agent_host::scripted::ScriptedHost::new(path).without_binary_preflight();
+        let db = Database::open_memory().unwrap();
+        let reports = refresh_installed(&host, &db).unwrap();
+        let by = |id: &str| reports.iter().find(|r| r.helper == id).unwrap();
+        assert!(by("claude-code").installed);
+        assert_eq!(
+            by("claude-code").version.as_deref(),
+            Some("2.1.7 (Claude Code)")
+        );
+        assert!(
+            by("claude-code")
+                .message
+                .contains("Claude Code (2.1.7 (Claude Code)) is installed"),
+            "{}",
+            by("claude-code").message
+        );
+        // Installed, but it would not say (exit 1): no version, and nothing is made up.
+        assert!(by("codex").installed && by("codex").version.is_none());
+        assert!(by("cursor").installed && by("cursor").version.is_none());
+    }
+
+    #[test]
+    fn an_offer_says_what_is_missing_and_what_is_already_there() {
+        let claude = catalog::find("claude-code").unwrap();
+        let codex = catalog::find("codex").unwrap();
+        let there = HelperReport {
+            helper: "codex".into(),
+            title: "Codex (codex-cli 0.9.0)".into(),
+            installed: true,
+            signed_in: None,
+            version: Some("codex-cli 0.9.0".into()),
+            ready: false,
+            message: String::new(),
+        };
+        let item = offer_item("laptop", &[claude], &[there]);
+        assert_eq!(item.title, "Set up Claude Code on laptop");
+        assert!(
+            item.body.contains("Already there: Codex (codex-cli 0.9.0)"),
+            "{}",
+            item.body
+        );
+        assert!(item.body.contains("sign in inside their own screen"));
+        assert_eq!(
+            item.dedup_key.as_deref(),
+            Some("helper-setup-offer:laptop:claude-code")
+        );
+        assert!(
+            !offer_item("laptop", &[codex], &[])
+                .body
+                .contains("own screen")
+        );
     }
 
     #[test]

@@ -4539,6 +4539,9 @@
     <string name="approval_allow_site">Allow all of %1$s</string>
     <string name="approval_allow_folder">Allow %1$s for this chat</string>
     <string name="approval_folder_note">For 8 hours, this chat\'s commands and edits inside that folder run without asking. Anything outside it still asks.</string>
+    <string name="approval_allow_pattern">Allow %1$s here for this chat</string>
+    <string name="approval_pattern_note">For 8 hours, this chat may run this kind of command on this computer in this folder without asking. Anything else still asks.</string>
+    <string name="approval_pattern_note_code">For 8 hours, this chat may run this kind of command here without asking. It runs the project\'s own code, so allow it only for a project you trust. Anything else still asks.</string>
     <string name="approval_nudge">This chat has asked for your OK %1$s times in a row. You can allow its folder for the chat, or ask HQ to hand the job to a helper, which works without one OK per command.</string>
     <string name="approval_nudge_helpers">Set up helpers</string>
     <string name="chat_folders_title">Folders allowed for this chat</string>

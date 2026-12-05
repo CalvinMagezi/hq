@@ -1158,6 +1158,118 @@ async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outsid
     }
 }
 
+fn commit_call() -> Value {
+    probe_call(serde_json::json!(["git", "commit", "-m", "Fix the bug"]))
+}
+
+fn allow_commit(db: &hq_db::Database, scope: &str, call: &Value) {
+    let kind = hq_tools::host_run::workspace_kind(call).unwrap().label;
+    hq_db::owner_command_grants::grant(
+        db,
+        scope,
+        "macbook",
+        "/Users/alice/project",
+        &kind,
+        hq_db::owner_command_grants::DEFAULT_TTL_SECS,
+    )
+    .unwrap();
+}
+
+/// A workspace kind the owner allowed for this chat, on this computer and in this folder, runs with
+/// the marker and no card, and nothing else does: another kind, folder, computer or chat still asks,
+/// a sensitive command can never be allowed, and a revoked allow asks again.
+#[tokio::test]
+async fn an_allowed_kind_of_command_runs_without_a_card_and_nothing_else_does() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    let commit = commit_call();
+    // Not allowed yet: it asks, and the card says what kind it is.
+    assert!(
+        run_on_computer(&guardian, &commit)
+            .await
+            .contains("Waiting for the owner")
+    );
+    allow_commit(&db, "web:t1", &commit);
+    let ran = run_on_computer(&guardian, &commit).await;
+    let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{ran}"));
+    assert_eq!(
+        seen[marker],
+        serde_json::json!(hq_core::approval_key::args_digest(&commit))
+    );
+    // The same kind with other words still runs (the allow is the kind, not the message)...
+    let again = probe_call(serde_json::json!(["git", "commit", "-m", "Another one"]));
+    assert!(run_on_computer(&guardian, &again).await.contains(marker));
+    let uses = hq_db::owner_command_grants::list(&db, "web:t1").unwrap()[0].uses;
+    assert_eq!(uses, 2);
+    // ...but not another kind, folder, computer, or anything sensitive.
+    let mut other_folder = commit_call();
+    other_folder["cwd"] = serde_json::json!("/Users/alice/other");
+    let mut other_host = commit_call();
+    other_host["host"] = serde_json::json!("server");
+    for call in [
+        probe_call(serde_json::json!(["git", "add", "-A"])),
+        probe_call(serde_json::json!(["git", "push"])),
+        probe_call(serde_json::json!(["git", "commit", "--amend", "-m", "x"])),
+        other_folder,
+        other_host,
+    ] {
+        // A fresh chat each time: five requests waiting is the cap on asking.
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        allow_commit(&db, "web:t1", &commit);
+        let guardian = guardian_for(PermissionMode::Default, Some(&db));
+        let text = run_on_computer(&guardian, &call).await;
+        assert!(text.contains("Waiting for the owner"), "{call}: {text}");
+    }
+    // Another chat is not covered.
+    let other_chat = guardian_for(PermissionMode::Default, Some(&db));
+    drop(other_chat);
+    let mut chat2 = ToolGuardian::new(
+        vec![std::env::temp_dir()],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    chat2.set_owner_approval(Some(OwnerApproval::new(db.clone(), "web:t2")));
+    assert!(
+        run_on_computer(&chat2, &commit)
+            .await
+            .contains("Waiting for the owner")
+    );
+    // Revoked: it asks again.
+    let id = hq_db::owner_command_grants::list(&db, "web:t1").unwrap()[0].id;
+    assert!(hq_db::owner_command_grants::revoke(&db, "web:t1", id).unwrap());
+    assert!(
+        run_on_computer(&guardian, &commit)
+            .await
+            .contains("Waiting for the owner")
+    );
+}
+
+/// An allowed kind also runs once the chat read outside text (a build's own output is outside
+/// text), but a sensitive command still asks there, and a turn with nobody to ask gets nothing.
+#[tokio::test]
+async fn an_allowed_kind_of_command_holds_in_a_tainted_chat_but_a_sensitive_one_asks() {
+    let marker = hq_tools::host_run::MARKER_ARG;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    allow_commit(&db, "web:t1", &commit_call());
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    guardian.taint().mark("web_fetch");
+    assert!(
+        run_on_computer(&guardian, &commit_call())
+            .await
+            .contains(marker)
+    );
+    assert!(
+        run_on_computer(&guardian, &probe_call(serde_json::json!(["git", "push"])))
+            .await
+            .contains("Waiting for the owner")
+    );
+    let guardian = guardian_for(PermissionMode::Default, Some(&db));
+    guardian.taint().set_unattended();
+    let text = run_on_computer(&guardian, &commit_call()).await;
+    assert!(!text.contains(marker), "{text}");
+}
+
 /// With nobody to ask, a read-only look does not run either: the owner's words started none.
 #[tokio::test]
 async fn a_read_only_look_never_runs_on_a_turn_with_nobody_to_ask() {

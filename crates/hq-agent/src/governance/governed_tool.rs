@@ -338,9 +338,14 @@ impl GovernedTool {
     /// A read-only look on a computer that needs no card gets the same marker an approval earns,
     /// so the tool never runs on its own word: only this layer sets it, after the same checks.
     fn mark_unasked_probe(&self, args: &mut Value) {
-        if host_probe_unasked(self.inner.name(), args, &self.taint)
-            && let Some(map) = args.as_object_mut()
-        {
+        if host_probe_unasked(self.inner.name(), args, &self.taint) {
+            Self::mark_host_run(args);
+        }
+    }
+
+    /// Binds `host_run`'s marker to exactly these arguments.
+    fn mark_host_run(args: &mut Value) {
+        if let Some(map) = args.as_object_mut() {
             let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
             map.insert(hq_tools::host_run::MARKER_ARG.into(), Value::String(digest));
         }
@@ -384,6 +389,19 @@ impl GovernedTool {
                 );
             }
             approval.note_folder_use(&cover);
+            return None;
+        }
+        // A kind of command the owner allowed for this chat here (`host_run` workspace kinds): the
+        // same marker an approval earns. Unlike a folder allow it also holds once the chat read
+        // outside text, because a build's own output is outside text and would end it at the first
+        // run; what bounds it is the kind itself (inside the folder, no push, no delete, no
+        // arbitrary program), which only the owner's own answer can allow. Never for a sensitive
+        // command, and never on a turn with nobody to ask.
+        if !self.taint.is_unattended()
+            && let Some(cover) = approval.command_cover(tool_name, args)
+        {
+            approval.note_command_use(&cover);
+            Self::mark_host_run(args);
             return None;
         }
         let asks = default_ask || always_ask || tainted_ask;

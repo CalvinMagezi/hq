@@ -68,6 +68,7 @@ fn view(db: &hq_db::Database) -> anyhow::Result<Value> {
                         "id": h.id, "title": h.title, "about": h.blurb, "free": h.free_note,
                         "installed": row.map(|r| r.installed),
                         "signed_in": row.and_then(|r| r.signed_in),
+                        "version": row.and_then(|r| r.version.clone()),
                         "checked_at": row.map(|r| r.checked_at),
                         "error": row.and_then(|r| r.last_error.clone()),
                         "run": run,

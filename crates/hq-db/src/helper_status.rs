@@ -19,6 +19,8 @@ pub struct HelperStatus {
     pub signed_in: Option<bool>,
     pub checked_at: i64,
     pub last_error: Option<String>,
+    /// What `<program> --version` printed when HQ last asked.
+    pub version: Option<String>,
 }
 
 /// Records a reading. A reading that cannot tell (`signed_in: None`) keeps the earlier answer
@@ -41,7 +43,8 @@ pub fn record(
                                 WHEN excluded.signed_in IS NULL THEN helper_status.signed_in
                                 ELSE excluded.signed_in END,
                checked_at = excluded.checked_at,
-               last_error = excluded.last_error",
+               last_error = excluded.last_error,
+               version = CASE WHEN excluded.installed = 0 THEN NULL ELSE helper_status.version END",
             params![
                 host,
                 helper,
@@ -55,10 +58,22 @@ pub fn record(
     })
 }
 
+/// Records what an installed helper said its version is. A helper that would not say keeps the
+/// version it had.
+pub fn record_version(db: &Database, host: &str, helper: &str, version: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE helper_status SET version = ?3 WHERE host = ?1 AND helper = ?2 AND installed = 1",
+            params![host, helper, version],
+        )?;
+        Ok(())
+    })
+}
+
 pub fn list(db: &Database) -> Result<Vec<HelperStatus>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT host, helper, installed, signed_in, checked_at, last_error
+            "SELECT host, helper, installed, signed_in, checked_at, last_error, version
              FROM helper_status ORDER BY host, helper",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -69,6 +84,7 @@ pub fn list(db: &Database) -> Result<Vec<HelperStatus>> {
                 signed_in: r.get(3)?,
                 checked_at: r.get(4)?,
                 last_error: r.get(5)?,
+                version: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -215,6 +231,20 @@ mod tests {
         record(&db, "laptop", "cursor", false, None, None).unwrap();
         assert_eq!(list(&db).unwrap()[0].signed_in, None);
         assert!(!any_installed(&db).unwrap());
+    }
+
+    #[test]
+    fn a_version_is_kept_while_installed_and_dropped_when_gone() {
+        let db = Database::open_memory().unwrap();
+        // Nothing to attach a version to before the helper is known to be there.
+        record_version(&db, "laptop", "codex", "0.9.0").unwrap();
+        assert!(list(&db).unwrap().is_empty());
+        record(&db, "laptop", "codex", true, None, None).unwrap();
+        record_version(&db, "laptop", "codex", "0.9.0").unwrap();
+        record(&db, "laptop", "codex", true, Some(true), None).unwrap();
+        assert_eq!(list(&db).unwrap()[0].version.as_deref(), Some("0.9.0"));
+        record(&db, "laptop", "codex", false, None, None).unwrap();
+        assert_eq!(list(&db).unwrap()[0].version, None);
     }
 
     #[test]

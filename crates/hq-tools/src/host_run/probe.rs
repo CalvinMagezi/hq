@@ -152,14 +152,14 @@ fn cwd_of(args: &Value) -> &str {
 }
 
 /// Letters, digits and the few marks a program name, flag value or branch uses.
-fn plain(w: &str) -> bool {
+pub(super) fn plain(w: &str) -> bool {
     !w.is_empty()
         && w.len() <= 120
         && w.chars()
             .all(|c| c.is_ascii_alphanumeric() || "._+-/=,:@".contains(c))
 }
 
-fn program_name(w: &str) -> bool {
+pub(super) fn program_name(w: &str) -> bool {
     !w.is_empty()
         && w.len() <= 60
         && !w.starts_with(['-', '.'])
@@ -193,7 +193,7 @@ fn number(w: &str, max: u32) -> bool {
 }
 
 /// A revision: a branch, tag, commit or a range of them. No path, no flag, no reflog syntax.
-fn revision(w: &str) -> bool {
+pub(super) fn revision(w: &str) -> bool {
     w.len() <= 100
         && !w.starts_with(['-', '/', '~', '^', '.'])
         && w.chars()
