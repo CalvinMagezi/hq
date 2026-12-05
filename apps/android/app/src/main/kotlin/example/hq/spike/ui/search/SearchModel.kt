@@ -11,6 +11,9 @@ enum class SearchScope { All, Notes, Tasks, Chats, Helpers }
 /** Where a search starts: the scope, a notes folder to stay in (under Notebooks, no leading slash) and the words already typed. */
 data class SearchStart(val scope: SearchScope = SearchScope.All, val folder: String? = null, val query: String = "", val tag: String? = null, val writtenByHq: Boolean = false)
 
+/** A `#tag` typed in the field: the tag without the #, and the words left over (blank when only the tag was typed). */
+data class TagQuery(val tag: String, val rest: String)
+
 /** The matching done on the phone for tasks and chats: the lists are already here, so it works with HQ down. */
 object SearchMatch {
     const val MAX_PER_GROUP = 20
@@ -54,6 +57,17 @@ object SearchMatch {
     /** Tag chips offered in the search: the active one first, then the ones the phone knows, each once, at most [MAX_TAG_CHIPS]. */
     fun tagChips(known: List<String>, active: String?): List<String> =
         (listOfNotNull(active?.trimStart('#')) + known.map { it.trimStart('#') }).filter { it.isNotBlank() }.distinctBy { it.lowercase() }.take(MAX_TAG_CHIPS)
+
+    private val TAG_WORD = Regex("^#([\\p{L}\\p{N}_-]{2,})$")
+
+    /** The first word that is `#tag` (two characters or more) names a topic; the other words stay a plain search. Null when no word does. */
+    fun tagQuery(q: String): TagQuery? {
+        val ws = tidy(q).split(' ').filter { it.isNotEmpty() }
+        val at = ws.indexOfFirst { TAG_WORD.matches(it) }
+        if (at < 0) return null
+        val tag = TAG_WORD.matchEntire(ws[at])!!.groupValues[1]
+        return TagQuery(tag, ws.filterIndexed { i, _ -> i != at }.joinToString(" "))
+    }
 
     /** The top folder of a note under Notebooks, "Projects" for Notebooks/Projects/Agent-HQ/x.md; blank for a note at the root. */
     fun folderOf(path: String): String = path.removePrefix("Notebooks/").substringBefore('/', "")

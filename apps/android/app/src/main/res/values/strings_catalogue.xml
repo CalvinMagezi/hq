@@ -3059,6 +3059,13 @@
     <string name="search_undo">Undo</string>
     <string name="search_hint_all">Type to search the Vault, tasks, chats and helpers.</string>
     <string name="search_none_all">Nothing matches that.</string>
+    <string name="search_tag_group">Topic</string>
+    <string name="search_tag_open">Open</string>
+    <plurals name="search_tag_notes">
+        <item quantity="one">%1$s note</item>
+        <item quantity="other">%1$s notes</item>
+    </plurals>
+    <string name="search_tag_counts">%1$s · %2$s</string>
     <string name="search_none_notes">No notes match that.</string>
     <string name="search_none_tasks">No tasks match that.</string>
     <string name="search_none_chats">No chats match that.</string>

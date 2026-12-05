@@ -735,6 +735,7 @@ class ShellActivity : ComponentActivity() {
                 onMessage = { m -> shownResult { go(Place.Chat); chat.openAt(m.threadId, m.messageId) } },
                 onTopic = { t -> shownResult { go(Place.Chat); chat.showTopic(t.topic) } },
                 onBringBack = { t -> shownResult { go(Place.Chat); chat.bringBack(t.topic) } },
+                onTagTopic = { ref -> shownResult { notes.openTopic(ref) } },
                 onAsk = { hits ->
                     search.actions.onHide(); resumeSearch = false
                     chat.startChatWith(hits.map { ContextRef(ContextRef.Kind.Note, it.path, it.title) })

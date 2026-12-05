@@ -65,13 +65,17 @@ object SearchWords {
         if (ui.query.isBlank() || ui.loading) return false
         val failed = ui.notesFail != null
         return when (ui.scope) {
-            SearchScope.All -> countOf(ui, SearchScope.All) == 0 && !failed
-            SearchScope.Notes -> ui.notes.isEmpty() && !failed
+            SearchScope.All -> countOf(ui, SearchScope.All) == 0 && ui.tagTopic == null && !failed
+            SearchScope.Notes -> ui.notes.isEmpty() && ui.tagTopic == null && !failed
             SearchScope.Tasks -> ui.tasks.isEmpty()
             SearchScope.Chats -> ui.chats.isEmpty() && ui.messages.isEmpty() && ui.topics.isEmpty() && !failed
             SearchScope.Helpers -> ui.helpers.isEmpty()
         }
     }
+
+    /** "12 notes · 48 messages": what the topic a `#tag` names holds. */
+    fun tagCounts(w: Words, t: TagTopic): String =
+        w.s(R.string.search_tag_counts, w.n(R.plurals.search_tag_notes, t.notes, t.notes), w.n(R.plurals.topic_messages, t.messages, t.messages))
 
     /** The Ask HQ pill: how many notes it takes (at most [ASK_MAX]) and what it says; null when there are none to take. */
     fun ask(w: Words, notes: Int): String? = when {
