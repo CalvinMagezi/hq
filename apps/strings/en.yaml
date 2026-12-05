@@ -2910,6 +2910,7 @@ voice_mic_busy: "Another app is using the microphone. Try again when it is done.
 voice_open_chat: "Open in chat"
 voice_screen_drop: "Leave the page out of this question"
 voice_screen_hint: "HQ could not see what is on your screen. In Android's assistant settings, turn on Use text from screen."
+voice_queued_line: "HQ is busy with something else. Your question is waiting in the chat and goes as soon as it is free."
 voice_close_note: "You can close this. The answer will be in the chat."
 voice_stopped: "Stopped"
 voice_waiting_label: "Waiting for HQ to start"

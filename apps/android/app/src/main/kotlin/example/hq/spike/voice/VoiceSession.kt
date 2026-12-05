@@ -51,6 +51,8 @@ data class VoiceState(
     val screen: String? = null,
     /** Android did not offer the screen to this press; the sheet says how to turn that on (a few times only). */
     val screenHint: Boolean = false,
+    /** The question is waiting in the chat because HQ was busy with something else; it goes by itself when HQ is free. */
+    val queued: Boolean = false,
 )
 
 /**
@@ -64,9 +66,12 @@ class VoiceSession(
     private val status: StateFlow<Connection> = HqServices.get(app).status,
     private val handoff: VoiceHandoff = VoiceHandoff.get(app),
     /** The main chat's id, or null from an HQ that has none or does not answer: the question then starts its own chat as before. */
-    private val mainChat: suspend () -> String? = { MainChat.lookup(HqServices.get(app).client) },
+    private val mainChat: suspend () -> String? = { MainChat.lookup(app, HqServices.get(app).client) },
     private val pause: MediaPause = MediaPause(app.getSystemService(android.media.AudioManager::class.java)),
     private val now: () -> Long = System::currentTimeMillis,
+    /** Where a question waits when the main chat is busy or HQ is not up: the same outbox the chat screen uses, sent by the process. */
+    private val outbox: example.hq.spike.data.ChatOutbox = HqServices.get(app).chatOutbox,
+    private val pump: () -> Unit = { HqServices.get(app).chatSender.pump() },
 ) {
     private val models = VoiceModels(app)
     private val words = Words.of(app)
@@ -88,6 +93,8 @@ class VoiceSession(
     /** The screen that was last seen, and whether the owner took its chip off for this press. */
     private var seen: ScreenContext? = null
     private var dropped = false
+    /** HQ refused the question because the chat already has a reply running: it is queued, not lost. */
+    private var busyRefused = false
     private var sentAt = 0L
     private var clientId = VoiceTurn.newClientId()
     private var worked = false
@@ -253,19 +260,41 @@ class VoiceSession(
 
     /** HQ must be up before a question goes: wait for it while it starts, say so at once if it has stopped. */
     private suspend fun ask(question: String) {
-        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false) }
+        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false) }
         if (!connection.connected.value) {
             if (status.value is Connection.Stopped) return refuse(words.s(R.string.voice_fail_hq_stopped))
             _state.update { it.copy(phase = VoicePhase.WaitingForHq) }
-            withTimeoutOrNull(WAIT_FOR_HQ_MS) { connection.connected.first { it } } ?: return refuse(words.s(R.string.voice_fail_no_reply))
+            // HQ did not come up in time: the question waits in the chat and goes when it does, instead of being lost.
+            withTimeoutOrNull(WAIT_FOR_HQ_MS) { connection.connected.first { it } } ?: return waitInChat(question) { refuse(words.s(R.string.voice_fail_no_reply)) }
         }
         _state.update { it.copy(phase = VoicePhase.Thinking) }
         sentAt = SystemClock.elapsedRealtime()
         worked = false
         clientId = VoiceTurn.newClientId()
         val destination = threadId ?: chatTarget()
+        busyRefused = false
         turn.ask(ScreenContextRules.withReference(question, screenNow()), destination, clientId).collect(::onOutput)
+        if (busyRefused) {
+            busyRefused = false
+            return waitInChat(question) { _state.update { it.copy(phase = VoicePhase.Idle) } }
+        }
         _state.update { if (it.phase == VoicePhase.Stopped) it else it.copy(phase = VoicePhase.Idle) }
+    }
+
+    /** Puts the question in the chat's outbox, where the process sends it as soon as the chat is free. [full] runs when the outbox has no room. */
+    private suspend fun waitInChat(question: String, full: () -> Unit) {
+        val where = threadId ?: chatTarget()
+        if (!queueForLater(question, where)) return full()
+    }
+
+    /** True when the question was saved to wait; the sheet then says so instead of showing HQ's refusal. */
+    internal fun queueForLater(question: String, where: String?): Boolean {
+        val text = ScreenContextRules.withReference(question, screenNow())
+        val entry = example.hq.spike.data.ChatOutbox.Entry(VoiceTurn.newClientId(), where, text, text, emptyList(), now(), source = StoredMessage.SPOKEN)
+        if (outbox.add(entry) != example.hq.spike.data.ChatOutbox.Added.Ok) return false
+        _state.update { it.copy(phase = VoicePhase.Idle, problem = null, queued = true, threadId = where ?: it.threadId) }
+        pump()
+        return true
     }
 
     /** The main chat, asked for once per sheet. A question that is refused or answered there is still this sheet's own turn: [threadId] is set only from HQ's word. */
@@ -281,7 +310,10 @@ class VoiceSession(
         when (out) {
             is TurnOutput.Thread -> { threadId = out.id; if (out.id != target) example.hq.spike.ui.chat.SpokenThreads.mark(app, out.id); _state.update { it.copy(threadId = out.id) } }
             is TurnOutput.Text -> _state.update { it.copy(phase = VoicePhase.Answering, reply = it.reply + out.chunk) }
-            is TurnOutput.Failed -> _state.update { it.copy(problem = lineFor(out.reason)) }
+            is TurnOutput.Failed -> {
+                if (out.reason == VoiceTurn.BUSY) busyRefused = true
+                _state.update { it.copy(problem = lineFor(out.reason)) }
+            }
             TurnOutput.NeedsOk -> _state.update { it.copy(needsOk = true) }
             is TurnOutput.Reset -> _state.update { it.copy(reply = out.text) }
             TurnOutput.Working -> { worked = true; _state.update { it.copy(phase = VoicePhase.LookingUp) } }

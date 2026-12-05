@@ -30,6 +30,16 @@ class ChatOutboxTest {
     }
 
     @Test
+    fun aSpokenQuestionStaysSpokenAfterTheAppStartsAgain() {
+        val f = File(dir.root, "chat_outbox.json")
+        box(f).add(entry("v").copy(source = "voice"))
+        box(f).add(entry("t"))
+        val again = box(f).all()
+        assertEquals("voice", again[0].source)
+        assertNull(again[1].source)
+    }
+
+    @Test
     fun theTopicAMessageWasWrittenInsideSurvivesARestart() {
         val f = File(dir.root, "chat_outbox.json")
         box(f).add(entry("a").copy(topic = "t1"))

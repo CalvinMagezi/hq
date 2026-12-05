@@ -891,6 +891,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun refreshChats() {
         val list = try { client.threads() } catch (e: HqUnavailable) { return }
         mainThreadId = list.mainThreadId
+        // The Home-hold sheet needs the main chat's id even when HQ is not answering, so it is kept.
+        list.mainThreadId?.let { example.hq.spike.voice.MainChat.remember(getApplication(), it) }
         val spokenIds = SpokenThreads.all(getApplication())
         val rows = list.threads.map { t ->
             val group = ChatTime.group(t.updatedAt)
