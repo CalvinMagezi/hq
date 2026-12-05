@@ -36,12 +36,6 @@ pub async fn run(config: &HqConfig, sub: &str, scope: Scope) -> Result<()> {
     }
 }
 
-/// Entry for the old MCP-config commands so scripts that call them keep working.
-pub async fn run_deprecated(config: &HqConfig, old: &str, sub: &str, scope: Scope) -> Result<()> {
-    eprintln!("note: `hq {old}` is deprecated, running `hq mcp {sub}` instead");
-    run(config, sub, scope).await
-}
-
 fn project_dir(scope: &Scope) -> Result<PathBuf> {
     let project = match &scope.path {
         Some(p) => p.clone(),

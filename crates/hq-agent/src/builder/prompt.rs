@@ -26,7 +26,7 @@ pub(super) struct PromptInputs<'a> {
 
 impl SessionBuilder {
     /// Set the session's system prompt: the caller's override, or the full
-    /// context assembly unless `skip_context` is set.
+    /// context assembly.
     pub(super) async fn apply_system_prompt(
         &self,
         session: &mut AgentSession,
@@ -38,7 +38,7 @@ impl SessionBuilder {
             // Used by sub-agents with custom prompts, relay bots that
             // still use the legacy path, and tests.
             session.set_system_prompt(prompt);
-        } else if !self.skip_context {
+        } else {
             // Full 5-layer context assembly.
             // Layers: System (soul) -> UserMessage -> Memory -> Thread -> Injections.
             // Token-budgeted via priority knapsack, with reducer pipeline fallback.

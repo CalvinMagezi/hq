@@ -46,14 +46,6 @@ pub(crate) struct ChannelState {
     /// this field existed still deserializes cleanly.
     #[serde(default)]
     pub pinned_permission_preset: Option<hq_core::types::PermissionPreset>,
-    /// Always "hq". Only written, for one release, so a rollback to a binary
-    /// that still requires `harness` keeps loading chats saved by this one.
-    #[serde(rename = "harness", default = "legacy_harness", skip_deserializing)]
-    legacy_harness: String,
-}
-
-fn legacy_harness() -> String {
-    "hq".to_string()
 }
 
 impl ChannelState {
@@ -64,7 +56,6 @@ impl ChannelState {
             turn_in_flight: false,
             pending_steer: None,
             pinned_permission_preset: None,
-            legacy_harness: legacy_harness(),
         }
     }
 

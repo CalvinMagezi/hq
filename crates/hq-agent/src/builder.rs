@@ -230,9 +230,6 @@ pub struct SessionBuilder {
     owner_approval: Option<std::sync::Arc<crate::governance::OwnerApproval>>,
     /// If set, limits sub-agent spawning depth.
     subagent_depth: u32,
-    /// Deprecated: skip context assembly. All callers should use unified context.
-    /// Kept for backward compatibility; will be removed in a future release.
-    skip_context: bool,
     /// If true, load recent thread from _threads/ for cross-session continuity
     /// (default: true).
     enable_thread_continuity: bool,
@@ -297,7 +294,6 @@ impl SessionBuilder {
             owner_approval: None,
             subagent_depth: 0,
             enable_thread_continuity: true,
-            skip_context: false,
             identity: None,
             exclude_own_interface_thread: false,
             session_profile: SessionProfile::Standard,
@@ -463,12 +459,6 @@ impl SessionBuilder {
     /// Set the sub-agent depth (for nested agent spawning).
     pub fn subagent_depth(mut self, depth: u32) -> Self {
         self.subagent_depth = depth;
-        self
-    }
-
-    /// Skip context assembly (use for lightweight relay chat sessions).
-    pub fn skip_context(mut self) -> Self {
-        self.skip_context = true;
         self
     }
 

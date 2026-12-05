@@ -4,16 +4,8 @@ use anyhow::Result;
 use hq_core::config::HqConfig;
 use std::path::PathBuf;
 
-use crate::cli::{Commands, CursorAction, EnvAction};
+use crate::cli::{Commands, EnvAction};
 use crate::commands;
-
-pub(crate) fn project_scope(path: Option<String>) -> commands::mcp::Scope {
-    commands::mcp::Scope {
-        target: Some("project".into()),
-        path: path.map(PathBuf::from),
-        ..Default::default()
-    }
-}
 
 pub(crate) async fn run_chat(
     config: &HqConfig,
@@ -38,16 +30,6 @@ pub(crate) fn parse_permission_preset(name: &str) -> Result<hq_core::types::Perm
             valid.join(", ")
         )
     })
-}
-
-pub(crate) async fn run_cursor(config: &HqConfig, action: CursorAction) -> Result<()> {
-    let (old, sub, path) = match action {
-        CursorAction::Link { path, .. } => ("cursor link", "install", path),
-        CursorAction::Refresh { path } => ("cursor refresh", "install", path),
-        CursorAction::Status { path } => ("cursor status", "status", path),
-        CursorAction::Unlink { path } => ("cursor unlink", "remove", path),
-    };
-    commands::mcp::run_deprecated(config, old, sub, project_scope(path)).await
 }
 
 /// One arm per subcommand, each a single call into `commands::*`: a routing
@@ -104,8 +86,6 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Search { .. }
         | Commands::Config { .. }
         | Commands::Mcp { .. }
-        | Commands::Link { .. }
-        | Commands::Cursor { .. }
         | Commands::Kill
         | Commands::Clean
         | Commands::Service { .. }
@@ -369,10 +349,6 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             remote: Some(name), ..
         } => commands::mcp_relay::run(config, &name).await,
         Commands::McpServe { scope, .. } => commands::mcp_serve::run(config, scope).await,
-        Commands::Link { path } => {
-            commands::mcp::run_deprecated(config, "link", "install", project_scope(path)).await
-        }
-        Commands::Cursor { action } => run_cursor(config, action).await,
 
         // Daemon
         Commands::Daemon { sub, arg } => commands::daemon::run(config, &sub, arg.as_deref()).await,
