@@ -16,13 +16,9 @@
     <string name="reason_starting">HQ is still starting.</string>
     <string name="reason_restarting">HQ is restarting.</string>
     <string name="reason_stopped">HQ has stopped.</string>
-    <string name="reason_no_reply">HQ didn\'t answer in time.</string>
-    <string name="reason_unreachable">Your HQ can\'t be reached.</string>
     <string name="reason_signed_out">You\'re signed out of this HQ.</string>
     <string name="reason_offline">You\'re offline.</string>
     <string name="reason_ai_down">The AI service isn\'t answering.</string>
-    <string name="reason_pairing_off">Pairing is off.</string>
-    <string name="reason_undo_too_late">It changed on another device, or too much time passed.</string>
     <string name="reason_almost_full">This computer is almost full.</string>
     <string name="reason_port_held">Another program holds this port. HQ Hub won\'t send your sign-in there.</string>
     <string name="saved_at">Saved in this browser at %1$s</string>
@@ -49,8 +45,6 @@
     <string name="outbox_send_now">Send now</string>
     <string name="outbox_remove">Remove</string>
     <string name="outbox_shared_send">Send turns on when HQ is back. Your text stays in the box.</string>
-    <string name="outbox_shared_notes">Notes can\'t wait here on a shared computer.</string>
-    <string name="outbox_shared_nothing">On a shared computer nothing waits to send.</string>
     <string name="fail_send_message_starting">Couldn\'t send your message. HQ is still starting. It will try again by itself.</string>
     <string name="fail_send_message_unreachable">Couldn\'t send your message. Your HQ can\'t be reached. It will try again when HQ is back.</string>
     <string name="fail_send_message_offline">Couldn\'t send your message. You\'re offline. It will try again when you\'re back online.</string>
@@ -65,8 +59,6 @@
     <string name="fail_undo_too_late">Couldn\'t undo, too late or changed elsewhere.</string>
     <string name="fail_load_recent_no_reply">Couldn\'t load Recent. HQ didn\'t answer in time. Try again.</string>
     <string name="fail_load_pinned_no_reply">Couldn\'t load Pinned. HQ didn\'t answer in time. Try again.</string>
-    <string name="fail_load_tasks_no_reply">Couldn\'t load your tasks. HQ didn\'t answer in time. Try again.</string>
-    <string name="fail_save_note_no_reply">Couldn\'t save the note. HQ didn\'t answer in time. Try again.</string>
     <string name="fail_save_changes_no_reply">Couldn\'t save your changes. HQ didn\'t answer in time. Try again.</string>
     <string name="fail_search_starting">Couldn\'t search your Vault and chats. HQ is still starting. It will try again by itself.</string>
     <string name="fail_search_unreachable">Couldn\'t search your Vault and chats. Your HQ can\'t be reached. It will try again when HQ is back.</string>
@@ -75,14 +67,8 @@
     <string name="fail_send_answer_no_reply">Couldn\'t send your answer. HQ didn\'t answer in time. Try again.</string>
     <string name="fail_send_answer_unreachable">Couldn\'t send your answer. Your HQ can\'t be reached. Try again when it\'s back.</string>
     <string name="fail_send_answer_changed">Couldn\'t send your answer. The question changed on the helper\'s screen. Nothing was done.</string>
-    <string name="fail_load_tasks_unreachable">Couldn\'t load your tasks. Your HQ can\'t be reached. It will try again when HQ is back.</string>
-    <string name="fail_load_lists_unreachable">Couldn\'t load your lists. Your HQ can\'t be reached. It will try again when HQ is back.</string>
-    <string name="fail_add_list_unreachable">Couldn\'t add the list. Your HQ can\'t be reached. Try again when it\'s back.</string>
-    <string name="fail_plan_check_unreachable">Couldn\'t plan the check. Your HQ can\'t be reached. Try again when it\'s back.</string>
-    <string name="fail_delete_task_unreachable">Couldn\'t delete the task. Your HQ can\'t be reached. Try again when it\'s back.</string>
     <string name="fail_stop_helper_unreachable">Couldn\'t stop %1$s. Your HQ can\'t be reached. Try again when it\'s back.</string>
     <string name="fail_add_outbox_full">Couldn\'t add this. 100 things are already waiting to send.</string>
-    <string name="fail_open_hq_phone_port">Couldn\'t open HQ on your phone. Another program holds this port. HQ Hub won\'t send your sign-in there.</string>
     <string name="sheet_try_again_now">Try again now</string>
     <string name="sheet_unreachable_body">This browser can\'t reach your HQ at %1$s. It may be starting, restarting or updating. A browser can\'t tell which.</string>
     <string name="sheet_last_answer">Last answer</string>
@@ -148,7 +134,6 @@
     <string name="devices_none">No other device has signed in yet.</string>
     <string name="devices_load_failed">Could not load the signed-in devices.</string>
     <string name="devices_no_token">This server has no web token, so there is nothing to sign in with. Any browser that can reach it opens HQ.</string>
-    <string name="device_this">this browser</string>
     <string name="device_new_tag">New</string>
     <string name="device_line_new">New · signed in today at %1$s</string>
     <string name="device_line">Signed in %1$s · used %2$s</string>
@@ -521,7 +506,6 @@
     <string name="outcome_sign_in_again">Sign in again.</string>
     <string name="outcome_hq_fine">HQ is fine. Try again soon.</string>
     <string name="settings_technical_title">Technical details</string>
-    <string name="settings_technical_sub">Versions, what HQ noticed, Copy details</string>
     <string name="technical_version">HQ version</string>
     <string name="technical_build">Build</string>
     <string name="technical_android">Android</string>
@@ -634,7 +618,6 @@
     <string name="settings_model_context_k">%1$sK context</string>
     <string name="settings_model_context_m">1M context</string>
     <string name="settings_model_preview">Preview</string>
-    <string name="settings_model_in_use">In use</string>
     <string name="settings_model_loading">Loading the list</string>
     <string name="settings_model_empty">HQ has no models to offer yet.</string>
     <string name="settings_model_stale">This is the list HQ saved earlier. It could not be refreshed just now.</string>
@@ -875,7 +858,6 @@
     <string name="notes_saved_by">Saved by %1$s %2$s</string>
     <string name="notes_export_as">Export as</string>
     <string name="notes_fmt_label">Format</string>
-    <string name="notes_editing">Editing %1$s</string>
     <string name="notes_note_text">Note text</string>
     <string name="notes_folder_where_new">Where new notes go unless you pick another</string>
     <string name="notes_cancel">Cancel</string>
@@ -910,7 +892,6 @@
     <string name="chat_result_failed">Couldn\'t open that message.</string>
     <string name="chat_archive">Archive</string>
     <string name="chat_search_chats">Search chats</string>
-    <string name="chat_search_hint">Type two letters or more to search what was said.</string>
     <string name="chat_search_matters">Matters</string>
     <string name="chat_search_messages">Messages</string>
     <string name="chat_search_from_any">Anyone</string>
@@ -955,7 +936,6 @@
     </plurals>
     <string name="lock_wrong_no_tries">Wrong PIN.</string>
     <string name="lock_wait">Too many wrong PINs. Try again in %1$s s.</string>
-    <string name="lock_checking">Checking</string>
     <string name="lock_cant_reach">Your HQ can\'t be reached, so the PIN can\'t be checked. Try again when it\'s back.</string>
     <string name="lock_delete_digit">Delete a digit</string>
     <string name="lock_digit">Digit %1$s</string>
@@ -992,7 +972,6 @@
     <string name="chat_earlier_bar">This is an earlier chat.</string>
     <string name="chat_back_to_main">Back to main chat</string>
     <string name="chat_new_chat">New chat</string>
-    <string name="chat_chats">Chats</string>
     <string name="chat_message_hq">Message HQ</string>
     <string name="chat_hq_reads_what_you">HQ reads what you add before it answers.</string>
     <string name="chat_add_to_this_chat">Add to this chat</string>
@@ -1173,7 +1152,6 @@
     <string name="bulk_done_line">%1$s tasks done</string>
     <string name="undo">Undo</string>
     <string name="undo_task_archived">Task deleted</string>
-    <string name="undo_chat_archived">Chat archived</string>
     <string name="undo_update_cleared">Update cleared</string>
     <string name="undo_task_discarded">Task discarded</string>
     <string name="undo_note_discarded">Note discarded</string>
@@ -1196,8 +1174,6 @@
     <string name="settings_loading">Asking HQ for your settings</string>
     <string name="group_browser">This browser</string>
     <string name="group_window">This window</string>
-    <string name="group_accounts">Your accounts</string>
-    <string name="group_behaves">How HQ behaves</string>
     <string name="group_data">Your data</string>
     <string name="row_notifications">Notifications</string>
     <string name="row_time_zone">Time zone</string>
@@ -1236,7 +1212,7 @@
     <string name="chat_set_pane_never_line">A note HQ made opens as a page in the Vault, not beside the chat.</string>
     <string name="chat_set_titles_title">Chat titles</string>
     <string name="chat_set_titles_item">Let HQ name chats</string>
-    <string name="chat_set_titles_line">HQ writes a short title after a chat\'s first reply. Click a chat\'s title to rename it.</string>
+    <string name="chat_set_titles_line">HQ writes a short title after a chat\'s first reply.</string>
     <string name="chat_set_titles_shared">This one applies to HQ itself, on every device.</string>
     <string name="chat_private_label">Keep this chat out of what HQ remembers</string>
     <string name="chat_private_note">Private chat. HQ brings up no notes here and learns nothing from it.</string>
@@ -1382,30 +1358,10 @@
     <string name="signout_browser_body">HQ wipes what this browser saved: notes, lists, drafts and messages waiting to send. Notifications stop here too.</string>
     <string name="notify_title">Let HQ reach you</string>
     <string name="notify_body">Helpers and tasks stop to ask for your OK. A notification tells you, even with the app closed.</string>
-    <string name="notify_example_label">Example</string>
-    <string name="notify_example_description">Example notification</string>
-    <string name="notify_example_header">AgentHQ · now</string>
-    <string name="notify_example_title">Claude needs your OK</string>
-    <string name="notify_example_body">Open HQ to see what it wants to do.</string>
-    <string name="notify_example_action">Open</string>
     <string name="notify_allow">Allow notifications</string>
     <string name="notify_not_now">Not now</string>
     <string name="notify_back">Back</string>
-    <string name="notify_continue">Continue</string>
-    <string name="notify_ask_again">Ask again</string>
     <string name="notify_turn_on">Turn on</string>
-    <string name="notify_turn_on_needs">Turn on Needs you</string>
-    <string name="notify_is_on">Notifications are on.</string>
-    <string name="notify_off_title">Notifications are off</string>
-    <string name="notify_off_body">HQ still works. Without notifications:</string>
-    <string name="notify_off_line_helper">A helper that stops to ask waits until you open the app.</string>
-    <string name="notify_off_line_tasks">Approvals from tasks wait in the Inbox.</string>
-    <string name="notify_off_line_updates">App updates show only in Settings.</string>
-    <string name="notify_off_hint">You can turn them on later in Settings, Notifications.</string>
-    <string name="notify_no_reason_body">Android will not ask again. Open Android settings and turn on notifications for AgentHQ.</string>
-    <string name="notify_old_android_body">Notifications for AgentHQ are off on this phone. Open Android settings and turn them on.</string>
-    <string name="notify_ready_off_title">Notifications are off</string>
-    <string name="notify_ready_off_body">Questions will wait in the Inbox.</string>
     <string name="notify_app_off_title">Notifications are off for AgentHQ</string>
     <string name="notify_app_off_body">Approvals wait in the Inbox until they are on again.</string>
     <string name="notify_needs_off_title">Needs you is off</string>
@@ -1414,7 +1370,6 @@
     <string name="notify_needs_quiet_note">Needs you arrives silently, without a pop-up.</string>
     <string name="notify_home_needs_on">Needs you on</string>
     <string name="notify_home_updates_on">Updates on</string>
-    <string name="notify_home_app_updates_on">App updates on</string>
     <plurals name="banner_waited">
         <item quantity="one">%1$s question waited here without telling you.</item>
         <item quantity="other">%1$s questions waited here without telling you.</item>
@@ -1477,18 +1432,12 @@
     <string name="time_short_week">%1$sw</string>
     <string name="time_unknown">Not known</string>
     <string name="approved_when">approved %1$s for %2$s</string>
-    <string name="helper_started">Started · %1$s</string>
-    <string name="helper_last_seen">Last seen · %1$s</string>
     <string name="place_helpers">Coding tools</string>
-    <string name="helpers_new_aria">Start a helper</string>
     <string name="helpers_back">Back to Coding tools</string>
     <string name="helpers_details_aria">Helper details</string>
     <string name="helpers_waiting_for_you">Needs your OK</string>
     <string name="helpers_answer_in_terminal">Nothing is answered for you. Use the terminal to choose.</string>
     <string name="helpers_watched_aria">Helpers watched in this chat</string>
-    <string name="helpers_drive_on">On</string>
-    <string name="helpers_drive_off">Off</string>
-    <string name="helpers_unwatch">Stop watching</string>
     <string name="helpers_unwatch_aria">Stop watching %1$s</string>
     <string name="helpers_seen">seen %1$s</string>
     <string name="helpers_driven">answered %1$s</string>
@@ -1549,8 +1498,6 @@
         <item quantity="other">Restored %1$s</item>
     </plurals>
     <string name="inbox_search">Search the Inbox</string>
-    <string name="inbox_badge_needs">Needs your OK</string>
-    <string name="inbox_badge_update">Update</string>
     <string name="inbox_open_title">Open %1$s</string>
     <plurals name="briefing_audits_waiting">
         <item quantity="one">%1$s finished task waits for your look.</item>
@@ -1729,12 +1676,8 @@
     <string name="usage_status_error">Usage not readable</string>
     <string name="usage_status_ledger_only">The service does not report a balance</string>
     <string name="usage_status_local">Runs on this phone</string>
-    <string name="about_build">Build %1$s</string>
     <string name="about_background">Background work</string>
-    <string name="about_background_on">On</string>
     <string name="about_background_off">Only when I open the app</string>
-    <string name="about_hq_version">HQ version</string>
-    <string name="settings_app_updates">App updates</string>
     <string name="settings_update_off_line">You get versions marked ready.</string>
     <string name="settings_update_on_line">New versions before they are marked ready. Some may have problems. You can go back only when a regular version is newer.</string>
     <string name="settings_read_only_notice">Read only. The app cannot change these yet.</string>
@@ -1808,7 +1751,6 @@
     <string name="hub_off_state">Off</string>
     <string name="hub_off_note">HQ Hub starts nothing by itself. Start HQ when you want to use it.</string>
     <string name="hub_start">Start HQ</string>
-    <string name="hub_open">Open HQ</string>
     <string name="hub_open_why_off">Open HQ needs HQ running. Start it first.</string>
     <string name="hub_open_why_starting">You can open HQ once it has started.</string>
     <string name="hub_open_why_phone">Start helpers first. Then switch on Devices to reach your phone.</string>
@@ -2146,7 +2088,6 @@
     <string name="speech_data">Data used</string>
     <string name="speech_data_value">Used about %1$s MB of mobile data</string>
     <string name="speech_note">The download carried nothing about you, and the model never sends anything.</string>
-    <string name="speech_home_status">%1$s MB on this phone</string>
     <string name="speech_delete_title">Delete the speech model\?</string>
     <string name="speech_delete_body">HQ will need to download %1$s again to hear you.</string>
     <string name="speech_delete_keep">Keep the speech model</string>
@@ -2222,14 +2163,10 @@
     <string name="gs_done">Done</string>
     <string name="gs_mark_done">Mark done</string>
     <string name="chat_group_today">Today</string>
-    <string name="chat_show_chats">Show your chats</string>
-    <string name="chat_row_unread">New reply</string>
     <string name="chat_table_size">%1$s rows · %2$s columns</string>
     <string name="chat_table_copy">Copy table</string>
     <string name="chat_table_expand">Expand table</string>
     <string name="chat_table_copied">Table copied</string>
-    <string name="chat_row_running">%1$s running</string>
-    <string name="chat_row_draft">Draft</string>
     <string name="chat_save_vault">Save to Vault</string>
     <string name="chat_make_task">Make a task</string>
     <string name="chat_saved_vault">Saved to your Vault</string>
@@ -2270,7 +2207,6 @@
     <string name="chat_kind_file">File</string>
     <string name="chat_kind_web">Web page</string>
     <string name="chat_made_saved">Note · saved to %1$s</string>
-    <string name="chat_made_open">Open</string>
     <string name="chat_file_open">Open</string>
     <string name="chat_file_chip_open">Open file</string>
     <string name="chat_file_download">Download</string>
@@ -2323,7 +2259,6 @@
     <string name="suite_slide_prev">Previous slide</string>
     <string name="suite_slide_next">Next slide</string>
     <string name="suite_no_slides">This note has no slides yet.</string>
-    <string name="suite_dash_label">Dashboard</string>
     <string name="suite_dash_empty">This dashboard has nothing to show yet.</string>
     <string name="suite_why_other_note">Reads another note, which this view does not open yet.</string>
     <string name="suite_why_no_sheet">There is no sheet here for it to read.</string>
@@ -2375,13 +2310,7 @@
     <string name="chat_spoken">Spoken</string>
     <string name="chat_spoken_quote">You said: “%1$s”</string>
     <string name="chat_stopped">Stopped. What I had so far is kept.</string>
-    <plurals name="chat_did">
-        <item quantity="one">What I did · %1$s step</item>
-        <item quantity="other">What I did · %1$s steps</item>
-    </plurals>
     <string name="chat_working">HQ is working…</string>
-    <string name="chat_tool_running">%1$s running</string>
-    <string name="chat_steps_done">%1$s of %2$s done</string>
     <string name="step_web_search">Searched the web</string>
     <string name="step_web_search_for">Searched the web for “%1$s”</string>
     <string name="step_web_fetch">Read a web page</string>
@@ -2529,7 +2458,6 @@
     <string name="chat_banner_shared">Your HQ can\'t be reached. On a shared computer nothing waits to send.</string>
     <string name="chat_banner_saved">Saved in this browser at %1$s.</string>
     <string name="chat_banner_saved_window">Saved in HQ Hub at %1$s.</string>
-    <string name="chat_details">Details</string>
     <string name="chat_watching">Watching</string>
     <string name="chat_ended_helpers">Closed or ended (%1$s)</string>
     <string name="helpers_settle_done">Done, HQ is deciding</string>
@@ -2541,7 +2469,6 @@
     <string name="chat_driving_one">HQ is driving %1$s on %2$s</string>
     <string name="chat_driving_one_no_task">HQ is driving %1$s</string>
     <string name="chat_driving_many">HQ is driving %1$s agents</string>
-    <string name="chat_watching_count">Watching %1$s</string>
     <string name="chat_answer_it">Answer it</string>
     <string name="chat_answer_in_helpers">Answer it in Helpers</string>
     <string name="chat_stop_watching">Stop watching</string>
@@ -2562,7 +2489,6 @@
     <string name="chat_approval_head">HQ needs your OK to finish</string>
     <string name="chat_approval_state">Needs your OK</string>
     <string name="chat_approval_allowed_at">Allowed at %1$s</string>
-    <string name="chat_approval_answered">Answered</string>
     <string name="chat_approval_stopped">HQ stopped to wait for you. Keep going asks it to finish in this chat.</string>
     <string name="chat_keep_going">Keep going</string>
     <string name="chat_chart_fail">Couldn\'t draw this chart. %1$s</string>
@@ -2581,9 +2507,7 @@
     <string name="chart_reason_zero">A pie or donut needs values that add up to more than zero.</string>
     <string name="chart_line_solid">%1$s · solid line</string>
     <string name="chart_line_dashed">%1$s · dashed line</string>
-    <string name="chat_enter_sends">Enter sends</string>
     <string name="chat_enter_sends_hint">On: Enter sends and Shift Enter adds a line. Off: Enter adds a line and only the button sends.</string>
-    <string name="chat_approval_elsewhere">Already answered. Someone answered this somewhere else.</string>
     <string name="chat_approval_you_said">You said: “%1$s”</string>
     <string name="chat_say_yes_none">HQ has not said yes to anything yet.</string>
     <string name="chat_say_yes_allowed">%1$s · HQ said yes to a %2$s request.</string>
@@ -2592,9 +2516,6 @@
     <string name="chat_say_yes_failed_on">Couldn\'t turn this on. Try again.</string>
     <string name="chat_say_yes_failed_off">Couldn\'t turn this off. Try again.</string>
     <string name="chat_unwatch_failed">Couldn\'t stop watching this helper. Try again.</string>
-    <string name="chat_watching_title">Helpers this chat is watching</string>
-    <string name="chat_toggle_list">Show or hide the chat list</string>
-    <string name="chat_close">Close chat</string>
     <string name="chat_copy">Copy</string>
     <string name="chat_copied">Copied</string>
     <string name="chat_edit_resend">Edit and resend</string>
@@ -2627,7 +2548,6 @@
     <string name="chat_open_file">Open %1$s</string>
     <string name="chat_reply_skipped">Some of this reply was skipped on a slow connection. The complete reply replaces it when HQ finishes.</string>
     <string name="chat_message_failed">This message could not be displayed. Nothing was lost.</string>
-    <string name="chat_sheet_aria">Chat</string>
     <string name="setup_heading">Your AI model</string>
     <string name="setup_line">HQ needs a key from an AI service to think. It is kept on your HQ and never shown again.</string>
     <string name="setup_service">Service</string>
@@ -2708,12 +2628,8 @@
     <string name="note_conflict_back_to_mine">Back to mine</string>
     <string name="note_conflict_both_kept">Both kept. Yours is \"%1$s\".</string>
     <string name="note_conflict_open">Open</string>
-    <string name="note_where_phone">Your phone</string>
-    <string name="note_where_tab">Another tab in this browser</string>
     <string name="note_where_hq">HQ, in a chat</string>
     <string name="note_where_helper">A helper</string>
-    <string name="note_from_phone">your phone</string>
-    <string name="note_from_tab">another tab in this browser</string>
     <string name="note_from_hq">HQ, in a chat</string>
     <string name="note_from_helper">a helper</string>
     <string name="note_leave_title">Save your changes\?</string>
@@ -2787,7 +2703,6 @@
     <string name="note_about_hide_history">Hide history</string>
     <string name="note_about_loading">Getting the details</string>
     <string name="note_about_failed">Couldn\'t load the details. HQ didn\'t answer in time. Try again.</string>
-    <string name="note_about_none">Nothing is recorded for this note yet.</string>
     <string name="note_about_either_way">HQ can use what it wrote either way. Looks right tells it, and helpers, that you read this version.</string>
     <string name="note_about_try_again">Try again</string>
     <string name="note_review_unreviewed">Not checked yet</string>
@@ -2818,11 +2733,8 @@
     <string name="note_history_before">Before</string>
     <string name="note_history_first">First</string>
     <string name="note_history_line">%1$s · %2$s · %3$s</string>
-    <string name="note_drawer_label">Note: %1$s</string>
     <string name="note_drawer_copy_path">Copy path</string>
-    <string name="note_drawer_copied">Path copied</string>
     <string name="note_drawer_copy_failed">Couldn\'t copy the path. Select it and copy by hand.</string>
-    <string name="note_drawer_close">Close</string>
     <string name="note_drawer_loading">Getting the note</string>
     <string name="note_drawer_failed">Couldn\'t load the note. HQ didn\'t answer in time. Try again.</string>
     <string name="note_drawer_try_again">Try again</string>
@@ -2842,14 +2754,7 @@
     <string name="pin_keep">Keep pin</string>
     <string name="pin_not_now">Not now</string>
     <string name="pin_unpin">Unpin</string>
-    <string name="assist_optional">Optional</string>
-    <string name="assist_card_title">Use HQ as your phone\'s assistant</string>
-    <string name="assist_card_body">Hold Home on any screen and ask by voice. Understands English. You can also do this later in Settings.</string>
     <string name="assist_card_set_up">Set up</string>
-    <string name="assist_card_chosen_title">HQ is your phone\'s assistant</string>
-    <string name="assist_card_chosen_body">Hold Home on any screen to ask. Understands English. Before your first question, you tap to download the speech model, %1$s.</string>
-    <string name="assist_card_not_set">Not set yet. You can do it later in Settings, Phone assistant.</string>
-    <string name="assist_try_again">Try again</string>
     <string name="assist_one_machine">Run HQ on one machine only. A second copy would answer the same chats twice.</string>
     <string name="assist_sheet_title">Choose HQ in Android\'s settings</string>
     <string name="assist_step_digital">1 Tap Digital assistant app. On Samsung, then tap Device assistance app.</string>
@@ -2937,7 +2842,6 @@
     <string name="chat_asked_by_voice">Asked by voice</string>
     <string name="chat_approval_followup">It is approved. Keep going.</string>
     <string name="settings_server_hq_row">Server HQ</string>
-    <string name="settings_server_hq_row_body">Your server HQ, %1$s</string>
     <string name="settings_server_row_in">Connected · %1$s</string>
     <string name="settings_server_row_out">Signed out · %1$s</string>
     <string name="chat_approval_can_finish">HQ can finish now</string>
@@ -3037,7 +2941,7 @@
     <string name="search_group_do">Do</string>
     <string name="palette_folder">Folder</string>
     <string name="palette_ask">Ask HQ about “%1$s”</string>
-    <string name="palette_ask_line">Starts a new chat with this question.</string>
+    <string name="palette_ask_line">Puts this question in the chat box.</string>
     <string name="palette_new_note">New note</string>
     <string name="palette_new_chat">Message HQ</string>
     <string name="palette_pane">Work pane</string>
@@ -3131,7 +3035,6 @@
         <item quantity="other">%1$s tasks wait on \"%2$s\". HQ tells them they can start.</item>
     </plurals>
     <string name="tasks_done_one_keep">Not now</string>
-    <string name="tasks_move_to">Move %1$s to</string>
     <string name="fail_search_notes_chats_starting">Couldn\'t search your Vault and chats. HQ is still starting. It will try again by itself.</string>
     <string name="fail_search_notes_chats_restarting">Couldn\'t search your Vault and chats. HQ is restarting. It will try again by itself.</string>
     <string name="fail_search_notes_chats_stopped">Couldn\'t search your Vault and chats. HQ has stopped. It will try again when HQ is back.</string>
@@ -3183,7 +3086,6 @@
     <string name="tasks_away_finishing">Finishing soon</string>
     <string name="tasks_away_finished">Checked and finished</string>
     <string name="tasks_away_back_you">Went back to you to finish</string>
-    <string name="tasks_away_back_helper">Went back to %1$s to finish</string>
     <string name="tasks_away_waiting">Waiting on you</string>
     <string name="tasks_away_spot">Spot checks</string>
     <string name="tasks_away_spot_ask">Did HQ get this right\?</string>
@@ -3241,9 +3143,7 @@
     <string name="timeline_month">Month</string>
     <string name="timeline_this_week">This week</string>
     <string name="timeline_monday">Mon %1$s</string>
-    <string name="tasks_outbox_task">New task: %1$s</string>
     <string name="check_other_area">other</string>
-    <string name="tasks_areas">Areas</string>
     <string name="tasks_new_area">New area</string>
     <string name="tasks_new_area_name">New area name</string>
     <string name="tasks_field_area">Area</string>
@@ -3274,7 +3174,6 @@
     <string name="task_for">for %1$s</string>
     <string name="task_is_working">%1$s is working</string>
     <string name="task_select">Select %1$s</string>
-    <string name="task_priority_hint">Priority: %1$s</string>
     <string name="check_audit_done_line">Marked done on %1$s, %2$s, by %3$s%4$s.</string>
     <string name="helpers_chip_all">All</string>
     <string name="helpers_chip_needs">Needs you</string>
@@ -3295,10 +3194,8 @@
     <string name="helpers_refresh_failed">Couldn\'t refresh: %1$s</string>
     <string name="helpers_open_loading">Loading this helper</string>
     <string name="helpers_open_missing">We couldn\'t find that helper.</string>
-    <string name="helpers_refresh">Refresh the list</string>
     <string name="helpers_collapse">Collapse the list</string>
     <string name="helpers_expand">Expand the list</string>
-    <string name="helpers_resize">Resize the list</string>
     <string name="helpers_show_archived">Show archived</string>
     <string name="helpers_archive_finished">Archive finished and stopped</string>
     <plurals name="helpers_archived_n">
@@ -3327,7 +3224,6 @@
     <string name="helpers_act_offline">HQ cannot reach %1$s right now</string>
     <string name="helpers_act_finished">Finished</string>
     <string name="helpers_act_stopped">Stopped</string>
-    <string name="helpers_own_open_chat">Open the chat</string>
     <string name="helpers_own_none">Nothing yet.</string>
     <string name="helpers_allowed_toast">Allowed, %1$s is working again.</string>
     <string name="helpers_declined_toast">Declined, %1$s is waiting.</string>
@@ -3361,7 +3257,6 @@
     <string name="helpers_quick_explain">Explain what you did</string>
     <string name="helpers_quick_keep_going_text">Please keep going.</string>
     <string name="helpers_quick_explain_text">Please explain what you did, in plain words.</string>
-    <string name="helpers_folder_line">Folder: %1$s</string>
     <string name="helpers_offline_note">HQ cannot reach %1$s right now. This page updates when it is back.</string>
     <string name="helpers_lost_note">HQ lost contact with this helper. It may still be working.</string>
     <string name="helpers_resume_title">%1$s stopped %2$s</string>
@@ -3389,7 +3284,6 @@
     <string name="helpers_follow">Follow in Chat</string>
     <string name="helpers_follow_open">Open the chat</string>
     <string name="helpers_follow_failed">Couldn\'t start the chat.</string>
-    <string name="helpers_stop">Stop</string>
     <string name="helpers_stop_named">Stop %1$s</string>
     <string name="helpers_stop_all_pick">Which computers</string>
     <string name="helpers_stop_all_every">Every computer HQ can reach · %1$s helpers</string>
@@ -3974,7 +3868,6 @@
     <string name="move_folder_empty">This folder holds no notes.</string>
     <string name="move_into_itself">A folder cannot go inside itself.</string>
     <string name="move_drop_label">Move %1$s to %2$s</string>
-    <string name="move_drag_hint">Drag a note or folder onto a folder to move it.</string>
     <string name="notes_move_folder">Move</string>
     <string name="notes_share">Share</string>
     <string name="notes_too_long_share">This note is too long to share as text.</string>
@@ -4032,7 +3925,6 @@
     <string name="settings_page_keep_running">Keep running</string>
     <string name="settings_keep_running_section">If Android stops HQ</string>
     <string name="settings_page_origins">Allowed addresses</string>
-    <string name="settings_page_tools">Connected tools</string>
     <string name="settings_page_computers">Computers and tools</string>
     <string name="settings_section_computers">Computers</string>
     <string name="settings_page_capture">Capture and widgets</string>
@@ -4300,7 +4192,6 @@
     <string name="settings_cannot_open_screen">Android could not open that screen.</string>
     <string name="settings_not_in_native">These options are not in the native app yet.</string>
     <string name="settings_hq_restarted">HQ restarted.</string>
-    <string name="settings_stored_keys_status">Add, replace or remove</string>
     <string name="settings_build_line">%1$s · build %2$s</string>
     <string name="settings_server_signed_out_title">Signed out</string>
     <string name="settings_server_signed_out_body">Your HQ at %1$s signed this phone out. Sign in again with a new code.</string>
@@ -4315,14 +4206,11 @@
     <string name="settings_label_widgets">Widgets</string>
     <string name="settings_untitled">Untitled</string>
     <string name="settings_discard">Discard</string>
-    <string name="settings_label_about">About</string>
-    <string name="settings_label_support">Support</string>
     <string name="settings_no_answer_yet">No answer yet</string>
     <string name="settings_restarting_hq_dots">Restarting HQ…</string>
     <string name="settings_pair_expired">The code ran out. Get a new one.</string>
     <string name="notes_home_pinned">Pinned</string>
     <string name="notes_home_recent">Recent</string>
-    <string name="tasks_bulk_close_menu">Close menu</string>
     <string name="tasks_bulk_bar">Bulk actions</string>
     <string name="tasks_bulk_progress">%1$s of %2$s</string>
     <string name="tasks_bulk_selected">%1$s selected</string>
@@ -4339,7 +4227,6 @@
         <item quantity="other">%1$s sub-tasks</item>
     </plurals>
     <string name="task_assigned_to">Assigned to</string>
-    <string name="task_work_lease_hint">A helper is working on this task</string>
     <string name="task_stale_hint">In progress, but nobody is on it and nothing has changed for a while</string>
     <string name="task_cp_aria">Where the work left off</string>
     <string name="task_cp_title">Where it left off</string>
@@ -4391,11 +4278,9 @@
     <string name="tasks_sub_add_failed">Could not add the sub-task</string>
     <string name="tasks_restore_failed">Restore failed</string>
     <string name="tasks_none_found">No tasks found</string>
-    <string name="tasks_none_active">Nothing active right now.</string>
     <string name="tasks_none_match">No tasks match the current filters.</string>
     <string name="tasks_initiative">Initiative</string>
     <string name="tasks_briefing">Briefing</string>
-    <string name="tasks_refresh">Refresh tasks</string>
     <string name="tasks_moved_by_other">%1$s was moved by someone else in the meantime, so the board has been refreshed.</string>
     <string name="tasks_timeline_changed">%1$s changed in the meantime, so the timeline has been refreshed.</string>
     <string name="tasks_bulk_phrase_done">moved to %1$s</string>
@@ -4418,16 +4303,8 @@
     <string name="inbox_answer_allowed">Allowed.</string>
     <string name="inbox_answer_declined">Declined.</string>
     <string name="inbox_refresh_feed">Refresh the list</string>
-    <string name="inbox_refresh">Refresh</string>
-    <string name="inbox_cat_all">Everything</string>
-    <string name="inbox_cat_value">Worth a look</string>
-    <string name="inbox_cat_system">Code and system</string>
     <string name="inbox_none_found">Nothing here</string>
-    <string name="inbox_d_summary">What it says</string>
     <string name="inbox_d_open">Open</string>
-    <string name="inbox_d_details">Details</string>
-    <string name="inbox_d_id">Number</string>
-    <string name="inbox_d_created">Made</string>
     <string name="inbox_d_score">Weight</string>
     <string name="ver_updates_title">Updates</string>
     <string name="ver_updates_body">HQ installs signed releases on its own.</string>
@@ -4458,7 +4335,6 @@
         <item quantity="other">%1$s helpers</item>
     </plurals>
     <string name="helpers_more">More for helpers</string>
-    <string name="helpers_more_one">More for this helper</string>
     <string name="helpers_screen_aria">%1$s\'s screen</string>
     <string name="helpers_screen_loading">Loading what %1$s is doing</string>
     <string name="helpers_screen_latest">Latest</string>
@@ -4472,7 +4348,6 @@
     <string name="inbox_chip_hq">HQ</string>
     <string name="inbox_back">Back to Inbox</string>
     <string name="inbox_caught_up_body">Nothing is waiting on you. Checked at %1$s.</string>
-    <string name="inbox_decided_today">You decided today</string>
     <string name="inbox_clear_one">Clear %1$s</string>
     <string name="inbox_d_asked_by">Asked by</string>
     <string name="inbox_d_when">When</string>
@@ -4682,7 +4557,6 @@
     <string name="silence_off_until">Silenced until %1$s</string>
     <string name="silence_paused_until">Paused until %1$s</string>
     <string name="silence_paused">Paused</string>
-    <string name="silence_do">Silence</string>
     <string name="topic_helpers">Helpers</string>
     <string name="topic_tasks">Tasks</string>
     <string name="topic_tips">Tips and digests</string>
@@ -4866,7 +4740,6 @@
     <string name="suite_sheet_add_row">Add a row below</string>
     <string name="suite_sheet_add_column">Add a column on the right</string>
     <string name="suite_sheet_new_column">Column %1$s</string>
-    <string name="suite_sheet_structure_failed">That did not work. Reload the sheet and try again.</string>
     <string name="suite_sheet_edit_hint">Press and hold a cell to edit it.</string>
     <string name="suite_sheet_edit_failed">Couldn\'t save. The cell may have changed, or the text has a | in it. Close this and try again.</string>
     <string name="suite_sheet_save">Save</string>
@@ -5076,7 +4949,6 @@
     <string name="grants_task_label">Task</string>
     <string name="grants_expires_day">Expires in a day</string>
     <string name="grants_helper_words">Helper\'s own words, not HQ\'s</string>
-    <string name="grants_allow">Allow</string>
     <string name="grants_allow_once">Allow once for this helper</string>
     <string name="grants_allow_task">Allow for every helper on this task</string>
     <string name="grants_allow_repo">Allow for this repository</string>
@@ -5481,7 +5353,6 @@
     <string name="notice_action_done">Done</string>
     <string name="notice_action_snooze_hour">Snooze 1 hour</string>
     <string name="reminders_loading">Loading your reminders</string>
-    <string name="reminders_pick_time_title">Pick a time</string>
     <string name="reminders_picked">Rings %1$s</string>
     <string name="reminders_hq_offline">HQ is not reachable right now, so reminders cannot be changed.</string>
     <string name="settings_reminder_text_title">Show reminder text on the lock screen</string>
@@ -5540,8 +5411,6 @@
         <item quantity="one">%1$s · %2$s update</item>
         <item quantity="other">%1$s · %2$s updates</item>
     </plurals>
-    <string name="work_row_sub_none">%1$s</string>
-    <string name="work_row_drove">HQ started driving this helper.</string>
     <plurals name="chat_quiet_steps">
         <item quantity="one">%1$s step</item>
         <item quantity="other">%1$s steps</item>
@@ -5570,14 +5439,12 @@
     <string name="topic_state_quiet">Folded.</string>
     <string name="topic_needs_you">Needs you</string>
     <string name="topic_running">Running</string>
-    <string name="topic_card_fallback_line">Folded from the chat.</string>
     <string name="topic_marker_label">%1$s, earlier part of this topic, %2$s. Opens the topic.</string>
     <string name="topic_marker_line">%1$s · %2$s</string>
     <plurals name="topic_group_title">
         <item quantity="one">%1$s topic</item>
         <item quantity="other">%1$s topics</item>
     </plurals>
-    <string name="topic_group_names">%1$s</string>
     <plurals name="topic_group_more">
         <item quantity="one">%1$s and %2$s more</item>
         <item quantity="other">%1$s and %2$s more</item>
@@ -5585,7 +5452,6 @@
     <string name="topic_group_label">%1$s: %2$s. %3$s. Opens the list.</string>
     <string name="topic_tag_header_line">From %1$s</string>
     <string name="topic_tag_header_label">Topic %1$s, %2$s. Opens the topic.</string>
-    <string name="topic_group_sheet_title">Folded topics</string>
     <string name="topic_group_sheet_note">Older ones are found by search.</string>
     <string name="topic_back_main">Back to main chat</string>
     <string name="topic_return_main">Return to main</string>
@@ -5705,7 +5571,6 @@
     <string name="vault_topics_hd">Topics</string>
     <string name="vault_topics_row_label">Topics you are working on</string>
     <string name="vault_topics_quiet_hint">Quiet ones are found by #tag in search.</string>
-    <string name="vault_topics_failed">Couldn\'t load the topics.</string>
     <string name="vault_topic_last">Last active %1$s</string>
     <string name="vault_topic_chips_label">Topics</string>
     <string name="vault_topic_open_label">Open the topic %1$s</string>
