@@ -580,6 +580,7 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
             }
             return@Page
         }
+        DevicesCard { actions.onPage(SettingsPage.Devices) }
         // One card at most: Home never stacks a warning on a warning, and the plain Update card gives way to any of them.
         when (card) {
             SettingsWords.HomeCard.Withdrawn -> WithdrawnCard(ui, actions)

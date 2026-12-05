@@ -28,6 +28,7 @@ import { MarkdownViewer } from '../MarkdownViewer'
 import { useSwipeToReply } from './useSwipeToReply'
 import { QuickReplies } from './QuickReplies'
 import type { QuickState } from '~/lib/quickReplies'
+import { SettingsCard } from './SettingsCard'
 
 const COPIED_FLASH_MS = 1500
 export const HQ_MARK = '/icons/hq-mark-96.png'
@@ -61,6 +62,8 @@ interface DisplayMessage {
   notice?: NoticeMeta
   /** Topics this reply drew on. */
   fromTopics?: TopicRef[]
+  /** Settings cards this reply shows, by id. */
+  settingsCards?: string[]
 }
 
 /** The message a reply answers, as its bubble quotes it. `null` text: it is no longer loaded here. */
@@ -174,6 +177,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       ))}
       {!isUser && !live && message.fromTopics && <FromChips topics={message.fromTopics} />}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
+      {!isUser && !live && message.settingsCards?.map((id) => <SettingsCard key={id} id={id} />)}
       {!isUser && !live && quick && onQuickPick && onQuickOther && <QuickReplies state={quick} onPick={onQuickPick} onOther={onQuickOther} />}
 
       {!live && (

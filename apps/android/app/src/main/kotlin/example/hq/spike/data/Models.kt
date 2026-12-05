@@ -74,6 +74,8 @@ data class StoredMessage(
     val offer: Offer? = null,
     /** The answers this card offers as buttons (`meta.quick_replies`), chosen on HQ; a tap sends that text as the reply to this card. */
     val quickReplies: List<String> = emptyList(),
+    /** The settings cards this reply shows (`meta.settings_cards`), by id; the card's rows and values are read from HQ when it is drawn. */
+    val settingsCards: List<String> = emptyList(),
     /** Files this reply made, which the server checked against the vault (`meta.files`). */
     val files: List<ReplyFile> = emptyList(),
     /** The owner's marks, set by the server from the app and never by the model: the message this one answers, when it was starred, and off the record. */
@@ -102,6 +104,7 @@ data class StoredMessage(
                 clientId = meta?.optString("client_id", "")?.ifBlank { null },
                 offer = Offer.from(meta?.optJSONObject("offer")),
                 quickReplies = quickRepliesFrom(meta?.optJSONArray("quick_replies")),
+                settingsCards = example.hq.spike.ui.chat.SettingsCards.idsFrom(meta?.optJSONArray("settings_cards")),
                 files = ReplyFile.listFrom(meta?.optJSONArray("files")),
                 replyTo = o.optStringOrNull("reply_to"),
                 starredAt = o.optStringOrNull("starred_at"),

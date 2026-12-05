@@ -140,7 +140,7 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
         BlockActions(
             onOpenNote = actions.onOpenNote, onOpenChart = actions.onOpenChart, onOpenTable = actions.onOpenTable,
             onOpenTasks = { go(Place.Tasks) }, onCopied = { actions.onNotice("Copied") }, onOpenFile = actions.onOpenFile, onExportFile = actions.onExportFile,
-            onOpenId = { id -> actions.onNotice(id) },
+            onOpenId = { id -> actions.onNotice(id) }, onOpenLink = actions.onOpenLink,
             onOpenTopic = if (state.topics.on) ({ ref, focus -> actions.onOpenTopic(ref, null); if (focus) actions.onFocusComposer() }) else null,
             chipState = { path ->
                 when {

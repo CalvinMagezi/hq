@@ -26,6 +26,7 @@ mod memory;
 mod model;
 mod notifications;
 mod rows;
+mod spending;
 mod switches;
 #[cfg(test)]
 mod tests;
@@ -71,6 +72,9 @@ async fn view_of(state: &WsState, card: Card) -> Option<CardView> {
         Card::Memory => Some(memory::view(state)),
         Card::Topics => Some(topics::view(state)),
         Card::Notifications => Some(notifications::view(state)),
+        Card::Spending => Some(spending::view(state)),
+        // The phone holds this one (`Home::Device`); the server has no side of it.
+        Card::Calendar => None,
     }
 }
 
@@ -82,6 +86,8 @@ async fn apply_to(state: &WsState, card: Card, change: Change) -> Result<Applied
         Card::Memory => memory::write,
         Card::Topics => topics::write,
         Card::Notifications => notifications::write,
+        Card::Spending => spending::write,
+        Card::Calendar => return Err(Refusal::UnknownRow),
     };
     apply_row(state, card, change, write).await
 }
@@ -133,7 +139,8 @@ async fn apply_row(
     Ok(Applied {
         summary: rows::summary(&row, &change.value),
         card: after,
-        undo: undoable(&change.key, &row.value, now),
+        // A lowered limit has no Undo: putting it back would be a raise (see `spending`).
+        undo: undoable(&change.key, &row.value, now).filter(|_| card != Card::Spending),
     })
 }
 

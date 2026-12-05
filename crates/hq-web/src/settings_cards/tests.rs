@@ -109,6 +109,10 @@ fn an_undeclared_copilot_model_is_offered_by_its_id_and_a_declared_one_only_by_i
 fn a_card_the_phone_holds_has_no_server_side_and_an_unknown_one_is_not_found() {
     assert!(server_card("model").is_ok());
     assert!(server_card("nope").is_err());
+    assert!(
+        server_card("calendar").is_err(),
+        "the phone holds the calendar choice"
+    );
     assert!(server_card("").is_err());
 }
 
@@ -163,7 +167,11 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
  {
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("config.yaml");
-    std::fs::write(&config_path, "daemon:\n  daily_brief: true\n").unwrap();
+    std::fs::write(
+        &config_path,
+        "daemon:\n  daily_brief: true\nbudgets:\n  background_run_usd: 1.0\n  budgets:\n    - name: Daily\n      scope: global\n      period: day\n      limit_usd: 2.5\n",
+    )
+    .unwrap();
     // SAFETY: this test is the only one in the binary that reads or writes this variable.
     unsafe { std::env::set_var("HQ_CONFIG_PATH", &config_path) };
     let state = WsState::new(dir.path().join("vault"), None);
@@ -340,6 +348,44 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
         .await,
         Err(Refusal::UnknownRow)
     ));
+
+    // Spending: a limit can be lowered, never raised, and a lowered one has no Undo.
+    let spend = view_of(&state, Card::Spending).await.unwrap();
+    let daily = spend.row("limit.Daily").unwrap();
+    assert_eq!(daily.value, json!(3), "2.50 shows as 3, rounded up");
+    assert!(
+        matches!(&daily.control, Control::Stepper { max: 3, .. }),
+        "the stepper stops at the limit"
+    );
+    assert!(spend.row("background_run").is_some());
+    let lowered = ok(apply_to(
+        &state,
+        Card::Spending,
+        change("limit.Daily", json!(2), Some(json!(3))),
+    )
+    .await);
+    assert!(lowered.undo.is_none());
+    assert_eq!(lowered.card.row("limit.Daily").unwrap().value, json!(2));
+    assert_eq!(HqConfig::load().unwrap().budgets.budgets[0].limit_usd, 2.0);
+    assert!(matches!(
+        apply_to(
+            &state,
+            Card::Spending,
+            change("limit.Daily", json!(5), None)
+        )
+        .await,
+        Err(Refusal::BadValue(_))
+    ));
+    assert!(matches!(
+        apply_to(
+            &state,
+            Card::Spending,
+            change("limit.Daily", json!(0), None)
+        )
+        .await,
+        Err(Refusal::BadValue(_))
+    ));
+    assert_eq!(HqConfig::load().unwrap().budgets.budgets[0].limit_usd, 2.0);
 
     unsafe { std::env::remove_var("HQ_CONFIG_PATH") };
 }

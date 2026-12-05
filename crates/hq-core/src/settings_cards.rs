@@ -45,6 +45,10 @@ pub enum Card {
     Topics,
     /// Which kinds of update reach the phone, and a pause.
     Notifications,
+    /// Spending limits, lowered only: raising one is done on the Spending page.
+    Spending,
+    /// Which calendar HQ saves events to. The phone holds it, so the phone draws and writes it.
+    Calendar,
 }
 
 impl Card {
@@ -55,6 +59,8 @@ impl Card {
         Card::Memory,
         Card::Topics,
         Card::Notifications,
+        Card::Spending,
+        Card::Calendar,
     ];
 
     /// The id the tool, the routes and the apps use.
@@ -65,6 +71,8 @@ impl Card {
             Card::Memory => "memory",
             Card::Topics => "topics",
             Card::Notifications => "notifications",
+            Card::Spending => "spending",
+            Card::Calendar => "calendar",
         }
     }
 
@@ -82,6 +90,8 @@ impl Card {
             Card::Memory => "Memory",
             Card::Topics => "Topics",
             Card::Notifications => "Notifications",
+            Card::Spending => "Spending limits",
+            Card::Calendar => "Calendar",
         }
     }
 
@@ -93,15 +103,23 @@ impl Card {
             Card::Memory => "what HQ saves about you and how it brings it up",
             Card::Topics => "topics on or off, and how long a quiet topic waits",
             Card::Notifications => "which kinds of update reach your phone, and a pause",
+            Card::Spending => {
+                "a spending limit, lower only (raising one is done on the Spending page)"
+            }
+            Card::Calendar => "the calendar on your phone that HQ saves events to",
         }
     }
 
     /// Where the card's value lives.
     pub fn home(self) -> Home {
         match self {
-            Card::Model | Card::Switches | Card::Memory | Card::Topics | Card::Notifications => {
-                Home::Server
-            }
+            Card::Model
+            | Card::Switches
+            | Card::Memory
+            | Card::Topics
+            | Card::Notifications
+            | Card::Spending => Home::Server,
+            Card::Calendar => Home::Device,
         }
     }
 
@@ -114,6 +132,8 @@ impl Card {
             Card::Memory => "hq://settings/memory",
             Card::Topics => "hq://settings/topics",
             Card::Notifications => "hq://settings/notifications",
+            Card::Spending => "hq://settings/spending",
+            Card::Calendar => "hq://settings/calendar",
         }
     }
 }
@@ -240,6 +260,7 @@ mod tests {
             assert!(c.more_link().starts_with("hq://settings/"), "{}", c.id());
         }
         assert_eq!(Card::from_id(" model "), Some(Card::Model));
+        assert_eq!(Card::Calendar.home(), Home::Device);
         assert_eq!(Card::from_id("everything"), None);
         assert_eq!(Card::from_id(""), None);
     }

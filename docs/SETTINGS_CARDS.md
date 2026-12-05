@@ -37,9 +37,11 @@ Design: the vault note `Settings-In-Chat-and-Devices-Build-Brief-2026-12-05`.
 
 `model` (which model runs), `switches` (the weekly digests, tips and nudges), `memory` (save new
 notes, tidy with a model, how notes are brought up), `topics` (on or off, the router, fold and
-settle timings) and `notifications` (a pause, and which kinds of update reach the phone). Every row
-is a `config_edit` key or an owner preference, so a card offers nothing the chat tool could not
-change. Quiet hours do not exist yet, so there is no card for them.
+settle timings), `notifications` (a pause, and which kinds of update reach the phone) and
+`spending` (lower a limit). Every row but spending is a `config_edit` key or an owner preference, so
+a card offers nothing the chat tool could not change. Spending is lower-only: its stepper stops at the
+limit it was read with, a lowered limit has no Undo (that would be a raise), and raising a limit is
+done on the Spending page, which asks for the screen lock. Quiet hours do not exist yet, so there is no card for them.
 
 ## Rules
 
