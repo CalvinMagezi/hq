@@ -1,5 +1,6 @@
 //! "Now": what HQ could say to the owner while the chat is idle, built from what is actually
-//! pending: tasks due or overdue, things waiting on the owner, and what an older chat left open.
+//! pending: tasks due or overdue, things waiting on the owner, a topic that went quiet with work
+//! still open, and what an older chat left open.
 //! Pure and on the device: no model, no network. It is a ranker over a snapshot
 //! ([`Signals`]) and what the person did with earlier suggestions
 //! ([`hq_db::now_suggestions::Blocked`]), so every rule here is a plain test.
@@ -35,8 +36,11 @@ pub const KIND_DUE: &str = "now_due";
 pub const KIND_WAITING: &str = "now_waiting";
 pub const KIND_MATTER: &str = "now_matter";
 pub const KIND_BACKUP: &str = "now_backup";
+pub const KIND_TOPIC: &str = "now_topic";
 /// Every kind a suggestion can have, for the routes that take one.
-pub const KINDS: [&str; 4] = [KIND_DUE, KIND_WAITING, KIND_MATTER, KIND_BACKUP];
+pub const KINDS: [&str; 5] = [KIND_DUE, KIND_WAITING, KIND_MATTER, KIND_BACKUP, KIND_TOPIC];
+/// The key of a topic suggestion starts with this, then the topic's id.
+pub const TOPIC_KEY_PREFIX: &str = "topic:";
 
 /// How a report or Settings names a kind of suggestion, in the person's words.
 pub fn kind_says(kind: &str) -> Option<&'static str> {
@@ -45,6 +49,7 @@ pub fn kind_says(kind: &str) -> Option<&'static str> {
         KIND_WAITING => Some("Tell you what waits on you"),
         KIND_MATTER => Some("Bring back what an older chat left open"),
         KIND_BACKUP => Some("Tell you when there is no recent backup"),
+        KIND_TOPIC => Some("Bring back a topic that went quiet with work still open"),
         _ => None,
     }
 }
@@ -62,6 +67,16 @@ pub struct Due {
 pub struct Waiting {
     pub id: String,
     pub title: String,
+}
+
+/// A topic that went quiet with something still open (`hq_db::topics::quiet`). The caller passes
+/// only topics whose name a model may be shown (`hq_db::topics::trust`), because a tap sends the
+/// name back in the owner's own message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuietTopic {
+    pub id: String,
+    pub name: String,
+    pub quiet_days: i64,
 }
 
 /// Something the owner asked for in an older chat that was neither done nor dropped.
@@ -91,6 +106,8 @@ pub struct Signals {
     pub today: NaiveDate,
     pub due: Vec<Due>,
     pub waiting: Vec<Waiting>,
+    /// Most recently active first.
+    pub topics: Vec<QuietTopic>,
     pub matters: Vec<Matter>,
     /// Set only while there is no recent backup.
     pub backup: Option<BackupGap>,
@@ -243,6 +260,33 @@ fn backup_suggestion(s: &Signals) -> Option<Suggestion> {
     })
 }
 
+/// One topic, the most recently active that is not already said by a task suggestion. The key is
+/// the topic's id, so a dismissal keeps that topic away and the next quiet one can come up.
+fn topic_suggestion(
+    s: &Signals,
+    taken: &[String],
+    allowed: &dyn Fn(&Suggestion) -> bool,
+) -> Option<Suggestion> {
+    s.topics.iter().find_map(|t| {
+        if taken.iter().any(|x| same_thing(x, &t.name)) {
+            return None;
+        }
+        let name = cap(&t.name, 60);
+        let suggestion = Suggestion {
+            key: format!("{TOPIC_KEY_PREFIX}{}", t.id),
+            kind: KIND_TOPIC,
+            label: cap(&format!("Pick up: {name}"), LABEL_MAX),
+            prompt: format!(
+                "Let's pick up \"{name}\" again. It has been quiet for {} days. Where did we leave \
+                 it, and what is the next step?",
+                t.quiet_days
+            ),
+            why: format!("Quiet for {} days, with work still open", t.quiet_days),
+        };
+        allowed(&suggestion).then_some(suggestion)
+    })
+}
+
 fn age_days(as_of: &str, today: NaiveDate) -> Option<i64> {
     NaiveDate::parse_from_str(as_of, "%Y-%m-%d")
         .ok()
@@ -279,7 +323,7 @@ fn matter_suggestion(
 }
 
 /// The suggestions for right now, best first, at most [`MAX`]: due tasks, then what waits on the
-/// owner, then one open matter. A person's past answers (`blocked`) and the types they hid
+/// owner, then one quiet topic, then one open matter. A person's past answers (`blocked`) and the types they hid
 /// (`muted`) are honoured; nothing is returned at night or when nothing is pending.
 pub fn rank(s: &Signals, blocked: &Blocked, muted: &HashSet<String>) -> Vec<Suggestion> {
     if !AWAKE.contains(&s.hour) {
@@ -303,6 +347,10 @@ pub fn rank(s: &Signals, blocked: &Blocked, muted: &HashSet<String>) -> Vec<Sugg
             out.push(found);
         }
     }
+    if let Some(t) = topic_suggestion(s, &taken, &allowed) {
+        taken.push(t.label.clone());
+        out.push(t);
+    }
     if let Some(m) = matter_suggestion(s, &taken, &allowed) {
         out.push(m);
     }
@@ -324,6 +372,7 @@ mod tests {
             today: day("2026-12-03"),
             due: vec![],
             waiting: vec![],
+            topics: vec![],
             matters: vec![],
             backup: None,
         }
@@ -390,6 +439,92 @@ mod tests {
         blocked.keys.insert("backup:2026-W49".into());
         assert!(rank(&s, &blocked, &HashSet::new()).is_empty());
         let muted = HashSet::from([KIND_BACKUP.to_string()]);
+        assert!(rank(&s, &Blocked::default(), &muted).is_empty());
+    }
+
+    fn quiet(id: &str, name: &str, days: i64) -> QuietTopic {
+        QuietTopic {
+            id: id.into(),
+            name: name.into(),
+            quiet_days: days,
+        }
+    }
+
+    #[test]
+    fn a_quiet_topic_is_offered_by_name_with_its_id_as_the_key() {
+        let mut s = signals();
+        s.topics.push(quiet("tp1", "Website fees page", 4));
+        let got = rank_plain(&s);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, KIND_TOPIC);
+        assert_eq!(got[0].key, "topic:tp1");
+        assert_eq!(got[0].label, "Pick up: Website fees page");
+        assert!(got[0].prompt.contains("\"Website fees page\""));
+        assert!(got[0].prompt.contains("quiet for 4 days"));
+        assert_eq!(got[0].why, "Quiet for 4 days, with work still open");
+    }
+
+    #[test]
+    fn a_long_topic_name_is_cut_for_the_pill_and_the_request() {
+        let mut s = signals();
+        let name = "word ".repeat(40);
+        s.topics.push(quiet("tp1", &name, 3));
+        let got = rank_plain(&s);
+        assert!(got[0].label.chars().count() <= LABEL_MAX);
+        assert!(got[0].prompt.chars().count() < 200, "{}", got[0].prompt);
+    }
+
+    #[test]
+    fn a_quiet_topic_gives_way_to_due_tasks_but_comes_before_an_open_matter() {
+        let mut s = signals();
+        s.topics.push(quiet("tp1", "Website fees page", 4));
+        s.matters.push(Matter {
+            text: "call the printer about flyers".into(),
+            message_ref: Some("m:1".into()),
+            as_of: "2026-12-01".into(),
+        });
+        let kinds: Vec<_> = rank_plain(&s).iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [KIND_TOPIC, KIND_MATTER]);
+        s.due.push(due("t1", "Pay rent", "2026-12-03"));
+        s.waiting.push(Waiting {
+            id: "w1".into(),
+            title: "Approve the plan".into(),
+        });
+        let kinds: Vec<_> = rank_plain(&s).iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [KIND_DUE, KIND_WAITING], "two is the most");
+    }
+
+    #[test]
+    fn a_topic_already_said_by_a_task_or_by_the_matter_it_is_about_is_not_said_twice() {
+        let mut s = signals();
+        s.topics.push(quiet("tp1", "Website fees page", 4));
+        s.due
+            .push(due("t1", "Update website fees page", "2026-12-03"));
+        assert_eq!(rank_plain(&s)[0].kind, KIND_DUE);
+        assert_eq!(rank_plain(&s).len(), 1);
+        // An open matter that is the same thing as the topic just offered is dropped.
+        let mut s = signals();
+        s.topics.push(quiet("tp1", "Website fees page", 4));
+        s.matters.push(Matter {
+            text: "fix the website fees page".into(),
+            message_ref: Some("m:1".into()),
+            as_of: "2026-12-01".into(),
+        });
+        let kinds: Vec<_> = rank_plain(&s).iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [KIND_TOPIC]);
+    }
+
+    #[test]
+    fn a_dismissed_topic_gives_way_to_the_next_and_a_muted_kind_says_nothing() {
+        let mut s = signals();
+        s.topics.push(quiet("tp1", "Website fees page", 4));
+        s.topics.push(quiet("tp2", "Shop till float", 9));
+        let mut blocked = Blocked::default();
+        blocked.keys.insert("topic:tp1".into());
+        let got = rank(&s, &blocked, &HashSet::new());
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].key, "topic:tp2");
+        let muted = HashSet::from([KIND_TOPIC.to_string()]);
         assert!(rank(&s, &Blocked::default(), &muted).is_empty());
     }
 

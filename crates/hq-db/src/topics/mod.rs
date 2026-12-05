@@ -10,6 +10,7 @@
 //!   single transaction that records what it changed, so Undo is exact.
 //! * [`view`]: the mixed list a client draws (messages, cards, markers), paged by visible items.
 //! * [`initiative`]: starting work on an initiative opens its topic.
+//! * [`quiet`]: topics that went quiet with something still open, for the "Now" suggestions.
 //! * [`filing`]: what is sent from inside a topic, and the guard on edits.
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
 //! * [`trust`]: which topic names a model may ever be shown.
@@ -19,6 +20,7 @@ pub mod cascade;
 pub mod detail;
 pub mod filing;
 pub mod initiative;
+pub mod quiet;
 pub mod search;
 mod snapshot;
 pub mod store;
