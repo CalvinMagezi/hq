@@ -18,6 +18,7 @@
 //! * [`loose`]: messages that belong to no topic, for the classifier, and the offer to fold a new subject.
 //! * [`read`]: what HQ reads when it opens a topic, and the links a reply keeps to topics it drew on.
 //! * [`notes`] and [`note_actions`]: the vault notes and folders a topic holds (`docs/TOPICS_CONTRACT.md` section 10).
+//! * [`route`]: which topic an owner's message is about, scored on the device with no model.
 //! * [`quiet`]: topics that went quiet with something still open, for the "Now" suggestions.
 //! * [`filing`]: what is sent from inside a topic, and the guard on edits.
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
@@ -35,6 +36,7 @@ pub mod note_actions;
 pub mod notes;
 pub mod quiet;
 pub mod read;
+pub mod route;
 pub mod search;
 pub mod seen;
 pub mod settle;

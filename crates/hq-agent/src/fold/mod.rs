@@ -20,6 +20,7 @@ pub mod open_matters;
 pub mod rules;
 pub mod topic_classify;
 pub mod topic_index;
+pub mod topic_route;
 pub mod topic_summary;
 
 pub use history::{

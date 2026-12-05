@@ -69,6 +69,11 @@ pub const KEYS: &[Key] = &[
         what: "keep the system prompt the same every turn (memories and the tool list go in a note), so a provider's cache keeps the chat history",
     },
     Key {
+        path: "topics.route",
+        ty: Ty::Choice(&["off", "shadow", "card"]),
+        what: "work out which topic each message is about on this device (shadow: only write down the guess, card: also give HQ a short note of links for it)",
+    },
+    Key {
         path: "daemon.collection_tip",
         ty: Ty::Bool,
         what: "the weekly inbox tip that brings up one saved note matching open tasks",

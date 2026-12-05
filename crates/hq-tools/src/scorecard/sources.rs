@@ -44,6 +44,7 @@ pub(super) fn all(db: &Database, i: &Inputs) -> Vec<Measure> {
         skills_churn(i),
         unused_tools(db, i),
         self_tools(db, i),
+        topic_route(db, i),
         Measure::not_measured(
             "lines",
             "Lines added against removed",
@@ -390,6 +391,51 @@ fn self_tools(db: &Database, i: &Inputs) -> Measure {
             ),
         ),
         Err(e) => failed("self_tools", LABEL, Unit::Count, Better::Up, &e),
+    }
+}
+
+/// How often the topic router, working blind, picked the topic the owner then sent from. Counts
+/// only. Needs `topics.route` on `shadow` or `card`; it is the number that decides whether the card
+/// may be turned on.
+fn topic_route(db: &Database, i: &Inputs) -> Measure {
+    const LABEL: &str = "Topic router, blind guess right";
+    let from = i.now - Duration::days(i.window_days);
+    match db.with_conn(|c| hq_db::topics::route::stats(c, from)) {
+        Ok(s) if s.routed == 0 => Measure::not_measured(
+            "topic_route",
+            LABEL,
+            Unit::Percent,
+            Better::Up,
+            "the router has not run (topics.route is off, or no message was sent from the main chat)",
+        ),
+        Ok(s) => {
+            let shape = format!(
+                "{} routed: {} certain, {} confident, {} maybe, {} none; median {} ms, slowest 5% {} ms",
+                s.routed, s.certain, s.confident, s.maybe, s.none, s.p50_ms, s.p95_ms
+            );
+            if s.labelled == 0 {
+                Measure::not_measured(
+                    "topic_route",
+                    LABEL,
+                    Unit::Percent,
+                    Better::Up,
+                    &format!("no message sent from inside a topic yet to check against; {shape}"),
+                )
+            } else {
+                Measure::new(
+                    "topic_route",
+                    LABEL,
+                    Unit::Percent,
+                    Better::Up,
+                    100.0 * s.labelled_right as f64 / s.labelled as f64,
+                    format!(
+                        "{} of {} messages sent from a topic; {shape}",
+                        s.labelled_right, s.labelled
+                    ),
+                )
+            }
+        }
+        Err(e) => failed("topic_route", LABEL, Unit::Percent, Better::Up, &e),
     }
 }
 

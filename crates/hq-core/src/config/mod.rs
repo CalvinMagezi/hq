@@ -104,7 +104,7 @@ pub use tasks::{
     MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, StalePassMode,
     TasksConfig, VerificationConfig, VerificationMode,
 };
-pub use topics::TopicsConfig;
+pub use topics::{TopicRoute, TopicsConfig};
 pub use unsandboxed::UnsandboxedConfig;
 pub use usage_ledger::UsageLedgerConfig;
 pub use vault_watch::{VaultWatchConfig, VaultWatchMode};
