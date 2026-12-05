@@ -207,7 +207,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
     // A message waiting for a topic is drawn on that topic's page, not here.
     val waitingFirst = remember(state.messages) { state.messages.filter { it.queued && it.topic == null }.asReversed() }
     // Helper lines of one piece of work fold into one row; everything else is a bubble. With topics on, the server's cards and markers stand in the list too.
-    val newestFirst = remember(state.messages, state.topics.items) { TopicItems.build(state.messages.filterNot { it.queued }, state.topics.items).asReversed() }
+    val folds = remember(state.topics.items, state.topics.away) { state.topics.away?.let { TopicAway.folds(state.topics.items, it.leftAt, it.now) } }
+    val newestFirst = remember(state.messages, state.topics.items, folds) { TopicItems.build(state.messages.filterNot { it.queued }, state.topics.items, folds = folds).asReversed() }
     val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
     val list = rememberLazyListState()
@@ -265,6 +266,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
                     )
                     is ChatItem.Topic -> TopicRowView(entry.item, entry.item.itemId == lit, actions.onOpenTopic, actions.onOpenGroup)
                     is ChatItem.Day -> DayLabelView(entry.at)
+                    is ChatItem.Fold -> FoldLineView(entry.folds, state.topics.away?.busy == true, actions.onUndoFolds)
                 }
             }
         }

@@ -112,4 +112,6 @@ class ChatActions(
     /** A group row's sheet of topics, by the row's item id. */
     val onOpenGroup: (String) -> Unit = {},
     val onCloseGroup: () -> Unit = {},
+    /** Undo on the fold line: puts back every fold of this return. */
+    val onUndoFolds: () -> Unit = {},
 )

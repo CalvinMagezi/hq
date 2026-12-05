@@ -41,6 +41,8 @@ data class TopicsUi(
     val page: TopicPage? = null,
     /** The group row whose topics are listed in a sheet (its `item_id`). */
     val groupOpen: String? = null,
+    /** The owner came back after a while: the fold line is drawn for the folds since they left. Null when they were not away long enough. */
+    val away: AwayReturn? = null,
 ) {
     val on: Boolean get() = config?.enabled == true
 }

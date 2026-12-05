@@ -93,4 +93,6 @@ data class Notice(
     val shelf: String? = null,
     /** For a note just saved from a message: the path the action word opens. */
     val openNote: String? = null,
+    /** For a topic change: the event the action word undoes. */
+    val undoTopic: Long? = null,
 )

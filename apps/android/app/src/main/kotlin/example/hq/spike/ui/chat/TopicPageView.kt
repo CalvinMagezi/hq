@@ -161,7 +161,7 @@ private fun TopicMessages(state: ChatUiState, page: TopicPage, actions: ChatActi
                 when (entry) {
                     is ChatItem.Bubble -> MessageItem(entry.message, view, actions, blocks, lit = entry.message.id == lit)
                     is ChatItem.Work -> WorkRowView(entry, WorkRows.info(state.sessions.sessions, entry.sessionId), opened[entry.key] == true, { opened[entry.key] = opened[entry.key] != true }, blocks)
-                    is ChatItem.Topic, is ChatItem.Day -> {}
+                    is ChatItem.Topic, is ChatItem.Day, is ChatItem.Fold -> {}
                 }
             }
             // The top of the list: what the topic holds, where it stands, and why edit is off here.

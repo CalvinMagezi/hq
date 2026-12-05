@@ -54,6 +54,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val sessions = SessionsController(app, client, _state, viewModelScope)
     private val noteFiles = NoteFileController(app, client, _state, viewModelScope)
     private val topics = TopicsController(client, _state, viewModelScope, { mainThreadId }, ::toUi) { OfferFlow.strip(it, _state.value.answeredOffers) }
+    private val topicActions = TopicActions(app, client, _state, viewModelScope) { topics.refresh() }
+    private val awayPrefs = app.getSharedPreferences(AWAY_PREFS, Context.MODE_PRIVATE)
     private val replyNotices = ReplyNotifier(app, client, _state, viewModelScope)
     private val localOffers = LocalOffers(
         app, _state,
@@ -109,6 +111,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onAskNote = ::askAboutNote,
         onOpenTopic = topics::openTopic, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
         onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
+        onUndoFolds = topicActions::undoFolds,
     )
 
     init {
@@ -455,6 +458,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // Only a message that is still starred is un-starred; one the person already took off is left alone.
                 if (_state.value.findMessage(notice.undoStar)?.starred == true) star(notice.undoStar)
             }
+            notice?.undoTopic != null -> {
+                _state.update { it.copy(notice = null) }
+                topicActions.undo(notice.undoTopic)
+            }
             notice?.openNote != null -> {
                 _state.update { it.copy(notice = null) }
                 noteFiles.open(notice.openNote)
@@ -672,6 +679,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             openThread(threadId)
         }
     }
+
+    /** The app went out of sight: when, kept on this phone only, so the fold line can say how long the owner was away. */
+    fun left() = awayPrefs.edit().putLong(AWAY_LEFT, System.currentTimeMillis()).apply()
+
+    /** The app came to the front. */
+    fun returned() = topicActions.returned(awayPrefs.getLong(AWAY_LEFT, 0L).takeIf { it > 0L }, System.currentTimeMillis())
 
     fun focusComposer() = _state.update { it.copy(focusDraft = it.focusDraft + 1) }
 
@@ -910,6 +923,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val DRAFT_PREFS = "chat_drafts"
         const val PIN_PREFS = "chat_pins"
+        const val AWAY_PREFS = "chat_away"
+        const val AWAY_LEFT = "left_at"
         const val PIN_KEY = "ids"
         const val RESULT_MS = 6_000L
         const val ARCHIVE_UNDO_MS = 8_000L

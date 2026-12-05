@@ -203,3 +203,22 @@ fun TopicGroupSheet(group: TopicItem.Group, onOpen: OpenTopic, onClose: () -> Un
         Box(Modifier.height(8.dp))
     }
 }
+
+/** "Away 1 h 04 min. Folded into 3 topics." between hairlines, with Undo when every fold of the return can be put back. */
+@Composable
+fun FoldLineView(folds: AwayFolds, busy: Boolean, onUndo: () -> Unit, modifier: Modifier = Modifier) {
+    val (h, m) = remember(folds.away) { TopicAway.hoursAndMinutes(folds.away) }
+    val time = if (h > 0) stringResource(R.string.topic_away_hm, h, "%02d".format(m)) else stringResource(R.string.topic_away_m, m)
+    val line = stringResource(R.string.topic_away_head, time) + " " + pluralStringResource(R.plurals.topic_away_folded, folds.topics, folds.topics)
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Mts.Hairline))
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(line, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.weight(1f))
+            if (folds.undoable) Box(
+                Modifier.heightIn(min = 48.dp).clip(CardShape).clickable(enabled = !busy, role = Role.Button, onClick = onUndo).padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(stringResource(R.string.undo), style = HqType.BodySmBold, color = if (busy) Mts.InkMuted else Mts.BrandBlue) }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Mts.Hairline))
+    }
+}

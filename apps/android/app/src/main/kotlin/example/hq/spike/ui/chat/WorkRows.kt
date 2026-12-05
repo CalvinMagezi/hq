@@ -26,6 +26,11 @@ sealed interface ChatItem {
 
     /** "Today", "Monday": above the first card or group of a day. [at] is the time of the item it sits above. */
     data class Day(override val key: String, val at: String) : ChatItem
+
+    /** "Away 1 h 04 min. Folded into 3 topics." with Undo, right under the newest card folded while the owner was away. */
+    data class Fold(val folds: AwayFolds) : ChatItem {
+        override val key: String get() = "fold"
+    }
 }
 
 /** What a row shows of its helper. */
@@ -104,7 +109,7 @@ object WorkRows {
             is ChatItem.Bubble -> item.message.id == id
             is ChatItem.Work -> item.messages.any { it.id == id }
             is ChatItem.Topic -> TopicItems.stands(item.item, id)
-            is ChatItem.Day -> false
+            is ChatItem.Day, is ChatItem.Fold -> false
         }
     }
 }
