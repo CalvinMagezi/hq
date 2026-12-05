@@ -410,6 +410,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         loadReader(path)
     }
 
+    /** Opens a topic's page in the Vault, as a `#tag` search result asks. */
+    fun openTopic(ref: example.hq.spike.data.TopicRef) = topics.open(ref)
+
     /** Opens a note the chat pointed at: its bar offers Chat, which goes back to the same place in the thread. */
     fun openFromChat(path: String) {
         _state.update { it.copy(fromChat = it.stack.isEmpty()) }

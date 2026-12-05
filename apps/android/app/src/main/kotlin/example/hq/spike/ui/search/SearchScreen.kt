@@ -86,6 +86,8 @@ class SearchGoes(
     val onTopic: (example.hq.spike.data.TopicHit) -> Unit = {},
     /** A settled topic found by search is brought back into the chat. */
     val onBringBack: (example.hq.spike.data.TopicHit) -> Unit = {},
+    /** The topic a `#tag` names: its page in the Vault opens. */
+    val onTagTopic: (example.hq.spike.data.TopicRef) -> Unit = {},
 )
 
 
@@ -260,6 +262,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(ui: SearchUi,
     if (ui.hqDown && ui.query.isNotBlank() && ui.scope == SearchScope.Chats) item(key = "wait") { Text(stringResource(R.string.search_notes_wait), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
 
     if (all || ui.scope == SearchScope.Notes) {
+        ui.tagTopic?.let { t ->
+            item(key = "h-tag") { Text(stringResource(R.string.search_tag_group), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) }
+            item(key = "tag-${t.ref.id}") { TagTopicRow(t) { pick { goes.onTagTopic(t.ref) } } }
+        }
         if (ui.notes.isNotEmpty() || ui.loading) item(key = "h-notes") { GroupHeader(SearchScope.Notes, ui.notes.size, ui.notes.size > cap) { actions.onScope(SearchScope.Notes) } }
         items(ui.notes.take(cap).size, key = { "n-${ui.notes[it].path}" }) { i -> NoteHitRow(ui.notes[i], ui.query) { pick { goes.onNote(ui.notes[i].path) } } }
         if (ui.loading) item(key = "loading") { Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) { Spinner(28) } }
@@ -381,6 +387,20 @@ private fun ChatHitRow(chat: ChatRow, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).rowLine().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(chat.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (chat.subtitle.isNotBlank()) Text(chat.subtitle, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The topic a `#tag` names: its tag and name, what it holds, and a tap to open its page in the Vault. */
+@Composable
+private fun TagTopicRow(t: TagTopic, onOpen: () -> Unit) {
+    val w = rememberWords()
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onOpen).rowLine().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text("#${t.ref.tag}", style = HqType.BodyBold, color = Mts.BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (t.ref.name.isNotBlank()) Text(t.ref.name, style = HqType.Body, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(SearchWords.tagCounts(w, t), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1)
+        }
+        Text(w.s(R.string.search_tag_open), style = HqType.BodySmBold, color = Mts.BrandBlue)
     }
 }
 

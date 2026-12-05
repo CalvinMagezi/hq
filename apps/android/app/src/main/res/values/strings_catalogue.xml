@@ -3071,6 +3071,13 @@
     <string name="search_undo">Undo</string>
     <string name="search_hint_all">Type to search the Vault, tasks, chats and helpers.</string>
     <string name="search_none_all">Nothing matches that.</string>
+    <string name="search_tag_group">Topic</string>
+    <string name="search_tag_open">Open</string>
+    <plurals name="search_tag_notes">
+        <item quantity="one">%1$s note</item>
+        <item quantity="other">%1$s notes</item>
+    </plurals>
+    <string name="search_tag_counts">%1$s · %2$s</string>
     <string name="search_none_notes">No notes match that.</string>
     <string name="search_none_tasks">No tasks match that.</string>
     <string name="search_none_chats">No chats match that.</string>
@@ -5853,6 +5860,4 @@
     <string name="vault_area_source_task">From a task</string>
     <string name="vault_area_source_folder">From a folder</string>
     <string name="vault_area_source_owner">Added by you</string>
-    <string name="topic_err_bad_path">That note or folder can\'t go in a topic.</string>
-    <string name="topic_err_unknown_note">That note is gone.</string>
 </resources>

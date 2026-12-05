@@ -122,6 +122,7 @@ Boards `V-Phone-Home`, `V-Phone-Folder`, `V-Phone-Note`, `V-Phone-Area`, `V-Phon
 | [x] V-AREA-2 | contract s10 | More notes a page at a time; a note index still filling is said | `NotesTopics.more`, `AreaPage` | `AreaRulesTest` (`append`) |
 | [x] V-ADD-1 | contract s10 | Add a note, or bind a folder, to an open topic or a new one | `TopicPickSheet`, `NotesTopics.pick/choose/create` | `AreaRulesTest` (`nameOk`) |
 | [x] V-ADD-2 | contract s10 | Remove a note, stop a folder, each with Undo | `AreaPage`, `PendingUndo.TopicChange` | none (calls the routes) |
+| [x] V-TAG-1 | spec 5.5, board V-Phone-Tag | `#tag` in Search: the topic row (counts, Open) above the topic's notes; words after the tag narrow them; unknown tag falls back to plain search | `SearchMatch.tagQuery`, `SearchViewModel.inTopic`, `TagTopicRow` | `TagSearchTest` (rules and words only) |
 
 Not done here: the Work row and Related on the topic page (the board has them; tasks and helpers are reached through Open in Chat), and "Not opened in 14 days, unpin?" on the pins page (needs device-only open tracking). Nothing above was seen on a phone.
 
