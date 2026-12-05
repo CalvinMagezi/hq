@@ -5848,6 +5848,4 @@
     <string name="vault_area_source_task">From a task</string>
     <string name="vault_area_source_folder">From a folder</string>
     <string name="vault_area_source_owner">Added by you</string>
-    <string name="topic_err_bad_path">That note or folder can\'t go in a topic.</string>
-    <string name="topic_err_unknown_note">That note is gone.</string>
 </resources>
