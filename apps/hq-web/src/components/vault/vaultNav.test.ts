@@ -154,6 +154,7 @@ describe('finding where the person is', () => {
     })
     expect(vaultLocation('/notes/trash')).toEqual({ path: '', special: 'trash' })
     expect(vaultLocation('/notes/n/abc123')).toEqual({ path: '', special: 'id' })
+    expect(vaultLocation('/notes/topic/t-hq')).toEqual({ path: '', special: 'topic' })
     expect(vaultLocation('/notes/Notebooks/100%')).toEqual({ path: 'Notebooks/100%', special: null })
   })
 })

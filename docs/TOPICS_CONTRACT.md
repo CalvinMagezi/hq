@@ -395,5 +395,8 @@ what is there and fetch again later. Items are newest first (`mtime`).
   folder a subject. It settles like any other after `settle_after_days` of no chat activity, and
   its notes stay.
 
-Not in this release: searching notes by `#tag` together with messages, the topic row on the Vault
-home, and related notes. Each is its own change to this section.
+The web Vault (`apps/hq-web`) builds the topic row on its home from `GET /api/topics?state=open`
+(newest activity first), and a topic's page from `GET /api/topics/{id}` with the routes above. No
+field was added for either.
+
+Not in this release: related notes. It is its own change to this section.

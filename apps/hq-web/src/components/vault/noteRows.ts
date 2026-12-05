@@ -222,8 +222,8 @@ export function findNode(root: NoteTreeNode | null | undefined, path: string): N
 export interface VaultLocation {
   /** The note or folder path under Notes, empty on Vault home and on the pages that are not a path. */
   path: string
-  /** The Trash or a note opened by id: a page of the Vault that is not a place in the tree. */
-  special: 'trash' | 'id' | null
+  /** The Trash, a note opened by id or a topic's page: a page of the Vault that is not a place in the tree. */
+  special: 'trash' | 'id' | 'topic' | null
 }
 
 /** Reads the Vault path out of the address (`/notes/Notebooks/Projects/Shop`). */
@@ -231,6 +231,7 @@ export function vaultLocation(pathname: string): VaultLocation {
   const rest = pathname.replace(/^\/notes\/?/, '')
   if (rest === 'trash' || rest.startsWith('trash/')) return { path: '', special: 'trash' }
   if (rest.startsWith('n/')) return { path: '', special: 'id' }
+  if (rest.startsWith('topic/')) return { path: '', special: 'topic' }
   const decoded = rest
     .split('/')
     .filter(Boolean)

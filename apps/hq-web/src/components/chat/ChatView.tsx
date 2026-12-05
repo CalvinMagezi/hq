@@ -44,6 +44,7 @@ import { FoldSuggestion } from './FoldSuggestion'
 import { useEditGuard } from './useEditGuard'
 import { lookupMessages } from '~/lib/topicsFeed'
 import { useTopicsChat } from './useTopicsChat'
+import { useOpenTopicFromRoute } from './useOpenTopicFromRoute'
 import { TopicPane } from './TopicPane'
 import { newestSaved } from './useTopicsFeed'
 import { useChatOpen } from './useChatOpen'
@@ -57,6 +58,8 @@ interface Props {
   active: boolean
   /** The chat an address names (`/chat/:id`); it opens that chat. */
   threadId?: string
+  /** A topic to open beside the chat, from a link in the Vault. */
+  openTopic?: { id: string; at?: string }
 }
 
 /**
@@ -64,7 +67,7 @@ interface Props {
  * The behaviour lives in the hooks beside this file (open, pane, send, picks, actions, away card); this file holds the state
  * they share and the layout.
  */
-export function ChatView({ active, threadId }: Props) {
+export function ChatView({ active, threadId, openTopic }: Props) {
   const chatDraft = useHQStore((s) => s.chatDraft)
   const setChatDraft = useHQStore((s) => s.setChatDraft)
   const threads = useThreadStore((s) => s.threads)
@@ -129,6 +132,7 @@ export function ChatView({ active, threadId }: Props) {
   const mainThreadId = threads.find((x) => x.main)?.threadId ?? null
   // Topics: the main chat drawn as cards and messages, when the owner has them on and the server speaks the contract.
   const topics = useTopicsChat(active, activeThreadId, !!activeThreadId && activeThreadId === mainThreadId, messages)
+  useOpenTopicFromRoute(topics.on, openTopic?.id, openTopic?.at, topics.open)
   const { card: awayCard, clear: clearAway, foldsUndone } = useAwayCard(topics.list?.feed.items)
 
   const guard = useEditGuard(topics.on, activeThreadId)

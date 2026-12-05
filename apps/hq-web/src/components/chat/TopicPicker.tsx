@@ -10,13 +10,16 @@ interface Props {
   onPick: (topic: Topic) => void
   /** Topics that cannot be the answer (the one being merged away, the one the messages are in). */
   exclude?: string[]
+  /** Offers "New topic" with a name field above the list (the Vault, to give a note or folder a subject). */
+  onCreate?: (name: string) => void
 }
 
 type Load = { status: 'loading' } | { status: 'failed' } | { status: 'ready'; topics: Topic[] }
 
 /** One list of topics to choose from: for "Add to a topic", merge and move. Never a screen of its own. */
-export function TopicPicker({ title, onClose, onPick, exclude = [] }: Props) {
+export function TopicPicker({ title, onClose, onPick, exclude = [], onCreate }: Props) {
   const [q, setQ] = useState('')
+  const [fresh, setFresh] = useState('')
   const [load, setLoad] = useState<Load>({ status: 'loading' })
 
   useEffect(() => {
@@ -38,6 +41,20 @@ export function TopicPicker({ title, onClose, onPick, exclude = [] }: Props) {
   return (
     <Sheet title={title} placement="bottom" onClose={onClose}>
       <div className="hq-topic-picker">
+        {onCreate && (
+          <form
+            className="hq-topic-new"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (fresh.trim()) onCreate(fresh.trim())
+            }}
+          >
+            <input className="a-input" type="text" value={fresh} maxLength={80} placeholder={t('vault_topic_new_placeholder')} aria-label={t('vault_topic_new_label')} onChange={(e) => setFresh(e.target.value)} />
+            <button type="submit" className="a-btn compact" disabled={fresh.trim() === ''}>
+              {t('vault_topic_new_do')}
+            </button>
+          </form>
+        )}
         <input className="a-input" type="search" value={q} placeholder={t('topic_pick_search')} aria-label={t('topic_pick_search')} onChange={(e) => setQ(e.target.value)} />
         {load.status === 'loading' && (
           <p className="a-body-sm a-muted" role="status">

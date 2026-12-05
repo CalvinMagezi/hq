@@ -16,6 +16,7 @@ import { MoveBar, PickRow } from './FoldPicker'
 import { runAction } from '~/lib/topicActions'
 import { topicsApi } from '~/lib/topicsApi'
 import { TopicFixSheet } from './TopicFixSheet'
+import { TopicNotesSection } from '../vault/TopicNotesSection'
 import { usePicking } from './usePicking'
 import { useTopicView } from './useTopicView'
 import { useTopicSend, type WsSend } from './useTopicSend'
@@ -152,6 +153,15 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
                 <span className="a-grp">{t('topic_where_it_stands')}</span>
                 <p className="a-body-sm">{d.summary}</p>
               </div>
+            )}
+            {d?.notes && (
+              <details className="hq-topic-notes">
+                <summary className="a-body-sm-b">
+                  {t('topic_notes_and_folders')}
+                  <em className="a-count">{d.notes.total + d.folders.length}</em>
+                </summary>
+                <TopicNotesSection detail={d} onChanged={() => void view.retry()} />
+              </details>
             )}
             <span className="a-cap a-muted">{t('topic_edit_off')}</span>
             {view.feed.older && (

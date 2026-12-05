@@ -29,6 +29,8 @@ import { NoteTasks } from '~/components/tasks/NoteTasks'
 import { AskDock, focusAsk } from '~/components/notes/AskDock'
 import { FolderView, NoteBar, NoteLayout, NoteMeta, SiblingLinks, BackLink } from '~/components/vault/NoteViews'
 import { VaultMissing } from '~/components/vault/VaultMissing'
+import { TopicChips } from '~/components/vault/TopicChips'
+import type { TopicRef } from '~/lib/topicRef'
 import { countNotes, existsInTree, parentPath } from '~/components/vault/noteRows'
 import '~/components/vault/notes.css'
 
@@ -78,13 +80,14 @@ function VaultFileRoute() {
     if (!note.data.isDir && note.data.content === '' && filePath.startsWith('Notebooks/') && tree.data && !existsInTree(tree.data.tree, filePath)) {
         return <VaultMissing path={filePath} root={tree.data.tree} />
     }
-    if (note.data.isDir) return <FolderRoute dirPath={filePath} entries={note.data.dirEntries ?? []} />
+    if (note.data.isDir) return <FolderRoute dirPath={filePath} entries={note.data.dirEntries ?? []} topics={note.data.topics ?? []} />
     return (
         <VaultFileView
             key={filePath}
             filePath={filePath}
             content={note.data.content}
             hash={note.data.hash}
+            topics={note.data.topics ?? []}
         />
     )
 }
@@ -95,7 +98,7 @@ function subfolderCounts(tree: NoteTreeNode | undefined): Record<string, number>
     return counts
 }
 
-function FolderRoute({ dirPath, entries }: { dirPath: string; entries: DirEntry[] }) {
+function FolderRoute({ dirPath, entries, topics }: { dirPath: string; entries: DirEntry[]; topics: TopicRef[] }) {
     const tree = useQuery(noteTreeQuery(dirPath))
     const [moving, setMoving] = useState(false)
     // The top folder and the system folders stay where they are.
@@ -109,15 +112,17 @@ function FolderRoute({ dirPath, entries }: { dirPath: string; entries: DirEntry[
                 counts={subfolderCounts(tree.data?.tree)}
                 onNewHere={() => window.dispatchEvent(new CustomEvent('hq:open-quick-note', { detail: { folder: dirPath } }))}
                 onMove={movable ? () => setMoving(true) : undefined}
+                topicChips={dirPath.startsWith('Notebooks/') ? <TopicChips path={dirPath} kind="folder" topics={topics} /> : undefined}
             />
         </>
     )
 }
 
-function VaultFileView({ filePath, content, hash }: {
+function VaultFileView({ filePath, content, hash, topics }: {
     filePath: string
     content: string
     hash?: string
+    topics: TopicRef[]
 }) {
     const { setGlobalChatOpen, setChatDraft } = useHQStore()
     const queryClient = useQueryClient()
@@ -354,6 +359,7 @@ ${safeHtml}
         <Suspense fallback={<span role="status" className="a-skel t" aria-label={t('notes_viewer_loading')} />}>
             <div className="an-md">
                 {isMd && <NoteMeta path={filePath} />}
+                {isMd && !editing && filePath.startsWith('Notebooks/') && <TopicChips path={filePath} kind="note" topics={topics} />}
                 {viewer}
                 {exportNote && <p role="status" className="a-body-sm a-muted">{exportNote}</p>}
                 {isMd && !editing && <NoteTasks path={filePath} />}

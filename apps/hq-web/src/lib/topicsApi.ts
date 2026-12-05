@@ -40,6 +40,27 @@ export interface TopicDetail {
   related: { topic: TopicRef; kind: string; score: number }[]
   /** One paragraph of where the topic stands; absent before R4. */
   summary?: string
+  /** The first notes of the topic (Vault V3); absent from a server without them. */
+  notes?: TopicNotes
+  /** Vault folders bound to the topic, sorted; empty from a server without them. */
+  folders: string[]
+}
+
+/** How a note is in a topic. A note in by several ways shows its strongest: owner, then task, then folder. */
+export type NoteSource = 'task' | 'folder' | 'owner'
+
+export interface TopicNote {
+  path: string
+  title: string
+  mtime: string
+  source: NoteSource
+}
+
+export interface TopicNotes {
+  items: TopicNote[]
+  total: number
+  /** The server's note index has not finished its first pass: some notes may be missing, fetch again later. */
+  partial: boolean
 }
 
 export type TopicItem =
@@ -204,7 +225,22 @@ export function parseDetail(raw: unknown): TopicDetail | null {
       return topic ? [{ topic, kind: str(x.kind) ?? '', score: num(x.score) }] : []
     }),
     summary: str(r.summary),
+    notes: parseNotes(r.notes) ?? undefined,
+    folders: Array.isArray(r.folders) ? r.folders.filter((x): x is string => typeof x === 'string') : [],
   }
+}
+
+export function parseNotes(raw: unknown): TopicNotes | null {
+  const r = obj(raw)
+  if (!r || !Array.isArray(r.items)) return null
+  const items = r.items.flatMap((x): TopicNote[] => {
+    const n = obj(x)
+    const path = str(n?.path)
+    if (!n || !path) return []
+    const source: NoteSource = n.source === 'owner' || n.source === 'task' ? n.source : 'folder'
+    return [{ path, title: str(n.title) ?? '', mtime: str(n.mtime) ?? '', source }]
+  })
+  return { items, total: num(r.total, items.length), partial: r.partial === true }
 }
 
 export function parseAction(raw: unknown): ActionResult | null {
@@ -303,6 +339,20 @@ export const topicsApi = {
   remove: (id: string) => post(`/api/topics/${enc(id)}/remove`, {}, parseAction),
   bringBack: (id: string) => post(`/api/topics/${enc(id)}/bring-back`, {}, parseAction),
   undo: (eventId: number) => post(`/api/topics/events/${eventId}/undo`, {}, parseAction),
+
+  /** One page of a topic's notes, newest first. */
+  notes: async (topicId: string, args: { limit?: number; offset?: number } = {}): Promise<TopicNotes> => {
+    const q = new URLSearchParams({ limit: String(args.limit ?? 50), offset: String(args.offset ?? 0) })
+    const out = parseNotes(await hqJson<unknown>(`/api/topics/${enc(topicId)}/notes?${q.toString()}`))
+    if (!out) throw new HqHttpError('bad_answer', 502)
+    return out
+  },
+  addNote: (id: string, path: string) => post(`/api/topics/${enc(id)}/notes/add`, { path }, parseAction),
+  removeNote: (id: string, path: string) => post(`/api/topics/${enc(id)}/notes/remove`, { path }, parseAction),
+  bindFolder: (id: string, path: string) => post(`/api/topics/${enc(id)}/folders/bind`, { path }, parseAction),
+  unbindFolder: (id: string, path: string) => post(`/api/topics/${enc(id)}/folders/unbind`, { path }, parseAction),
+  /** An empty topic, to give a folder or a few notes a subject. Owner only. */
+  create: (name: string) => post('/api/topics', { name }, parseAction),
 
   /** Ahead of an edit in the main chat: how many later messages belong to topics. */
   editImpact: async (threadId: string, fromMessageId: string): Promise<{ messages: number; topics: TopicRef[] }> => {

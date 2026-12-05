@@ -19,3 +19,8 @@ export function parseRef(raw: unknown): TopicRef | null {
   if (!r || !id || !tag) return null
   return { id, tag, name: str(r.name) ?? tag }
 }
+
+/** The `topics` of a note or folder answer (docs/TOPICS_CONTRACT.md section 10): at most five refs, absent from an old server or with Topics off. */
+export function parseNoteTopics(raw: unknown): TopicRef[] {
+  return Array.isArray(raw) ? raw.flatMap((x) => parseRef(x) ?? []) : []
+}

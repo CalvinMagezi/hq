@@ -14,6 +14,8 @@ const ERROR_WORDS: Record<string, StringKey> = {
   unknown_topic: 'topic_err_unknown_topic',
   unknown_message: 'topic_err_unknown_message',
   same_topic: 'topic_err_same_topic',
+  bad_path: 'topic_err_bad_path',
+  unknown_note: 'topic_err_unknown_note',
   changed: 'topic_err_changed',
   already_undone: 'topic_err_already_undone',
 }
