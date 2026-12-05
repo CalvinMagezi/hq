@@ -161,9 +161,9 @@ class SettingsPlacementTest {
         assertEquals(SettingsWords.HomeCard.None, SettingsWords.homeCard(false, 0, false, false))
     }
 
-    @Test fun homeHasTwentyTwoRowsAndEveryOneIsInTheSearchIndex() {
+    @Test fun homeHasTwentyThreeRowsAndEveryOneIsInTheSearchIndex() {
         val rows = home().flatMap { it.rows }
-        assertEquals(22, rows.size)
+        assertEquals(23, rows.size)
         val indexedKeys = SettingsIndex.build(testWords()).filter { it.sectionTitle == null }.map { it.rowKey }
         assertEquals(rows.map { it.key }, indexedKeys)
     }
