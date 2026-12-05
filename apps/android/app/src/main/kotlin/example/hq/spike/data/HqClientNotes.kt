@@ -116,11 +116,35 @@ suspend fun HqClient.folderListing(path: String): HqClient.FolderListing =
     send(authed("/api/tree?recursive=true&path=${java.net.URLEncoder.encode(path, "UTF-8")}").build()) { text ->
         val tree = JSONObject(text).optJSONObject("tree")
         val children = tree?.optJSONArray("children").objects()
-        fun count(o: JSONObject): Int = if (o.optString("type") == "file") 1 else o.optJSONArray("children").objects().sumOf(::count)
+        val notes = children.filter { it.optString("type") == "file" && it.optString("name").endsWith(".md") }
         HqClient.FolderListing(
-            children.filter { it.optString("type") == "dir" }.map { it.optString("path") to count(it) },
-            children.filter { it.optString("type") == "file" && it.optString("name").endsWith(".md") }.map { it.optString("path") },
+            children.filter { it.optString("type") == "dir" }.map { it.optString("path") to treeCount(it) },
+            notes.map { it.optString("path") },
+            // An older HQ sends no times: the map is then empty and the page keeps A to Z.
+            notes.filter { it.optString("mtime").isNotBlank() }.associate { it.optString("path") to it.optString("mtime") },
         )
+    }
+
+private fun treeCount(o: JSONObject): Int = if (o.optString("type") == "file") 1 else o.optJSONArray("children").objects().sumOf(::treeCount)
+
+/** Every folder under Notebooks with the notes in it and below it, for the path sheet's parent chain and neighbouring folders. */
+suspend fun HqClient.folderCounts(): Map<String, Int> =
+    send(authed("/api/tree?recursive=true&path=Notebooks").build()) { text ->
+        val out = LinkedHashMap<String, Int>()
+        fun walk(o: JSONObject) {
+            if (o.optString("type") == "file") return
+            out[o.optString("path")] = treeCount(o)
+            o.optJSONArray("children").objects().forEach(::walk)
+        }
+        JSONObject(text).optJSONObject("tree")?.let(::walk)
+        out
+    }
+
+/** Moves a note as the owner; links to it in other notes are rewritten. With [dryRun] nothing moves and the report says how many notes link here. */
+suspend fun HqClient.moveNote(from: String, to: String, dryRun: Boolean): HqClient.MoveReport =
+    send(authed("/api/note/move").post(json(JSONObject().put("from", from).put("to", to).put("dry_run", dryRun))).build()) {
+        val o = JSONObject(it)
+        HqClient.MoveReport(o.optString("to", to), o.optJSONArray("referrers")?.length() ?: 0, o.optInt("links_rewritten", 0))
     }
 
 /** [folder] narrows the search to that notes folder and the ones inside it; HQ filters before it cuts to [limit]. */

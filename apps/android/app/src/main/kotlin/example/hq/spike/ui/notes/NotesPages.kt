@@ -106,9 +106,12 @@ fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAs
                 is NotesRoute.Trash -> TrashPage(ui, actions)
                 is NotesRoute.Health -> HealthPage(ui, actions)
                 is NotesRoute.Starred -> StarredPage(ui, actions)
+                is NotesRoute.Pins -> PinsPage(ui, actions)
             }
         }
     }
+    // The path bar's down arrow, over whichever page opened it. Drawn after the page, so Back closes it first.
+    PathSheetHost(ui, actions)
     val ready = ui.reader as? ReaderPhase.Ready
     if (ui.menu && ready != null && top is NotesRoute.Reader) {
         NoteMenuSheet(
@@ -124,6 +127,7 @@ fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAs
         PendingUndo.None -> null
         is PendingUndo.TaskAdded -> stringResource(R.string.vault_task_added)
         is PendingUndo.NoteDeleted -> stringResource(R.string.note_deleted)
+        is PendingUndo.NoteMoved -> stringResource(R.string.vault_note_moved)
     }
     if (undoLine != null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -131,6 +135,19 @@ fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAs
         }
     }
     ui.notice?.let { NotesSnack(it.text, actions.onDismissNotice, Modifier.fillMaxSize()) }
+}
+
+@Composable
+private fun PathSheetHost(ui: NotesUi, actions: NotesActions) {
+    val sheet = ui.pathSheet ?: return
+    when (val top = ui.top) {
+        is NotesRoute.Folder -> PathSheet(sheet, ui.folder?.path ?: top.path, null, actions)
+        is NotesRoute.Reader -> {
+            val note = (ui.reader as? ReaderPhase.Ready)?.note ?: return
+            PathSheet(sheet, VaultNav.folderOf(note.path), note, actions)
+        }
+        else -> Unit
+    }
 }
 
 @Composable
@@ -142,7 +159,7 @@ private fun NotesSnack(text: String, onDismiss: () -> Unit, modifier: Modifier) 
 
 /** Back, a title with a line of context under it, and whatever the page puts at the end. At large text the end moves under the title, so nothing is squeezed out. */
 @Composable
-private fun TopBar(title: String, crumb: String?, onBack: () -> Unit, backLabel: String? = null, trailing: @Composable () -> Unit = {}) {
+internal fun TopBar(title: String, crumb: String?, onBack: () -> Unit, backLabel: String? = null, trailing: @Composable () -> Unit = {}) {
     val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= VaultRules.LARGE_TEXT_SCALE
     @Composable
     fun heading(modifier: Modifier) {
@@ -198,7 +215,14 @@ private fun GreenPill(label: String, modifier: Modifier = Modifier, enabled: Boo
 @Composable
 private fun ReaderPage(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks, onAskHq: (List<Pair<String, String>>) -> Unit) {
     when (val phase = ui.reader) {
-        is ReaderPhase.Ready -> ReaderReady(phase, actions, ask, ui.chatBack) { onAskHq(listOf(phase.note.path to phase.note.title)) }
+        is ReaderPhase.Ready -> {
+            val nearby = ui.nearby
+            val beside = remember(nearby, ui.sort, phase.note.path) {
+                if (nearby == null || nearby.path != VaultNav.folderOf(phase.note.path)) Neighbours(null, null)
+                else VaultNav.neighbours(phase.note.path, VaultNav.sorted(nearby.notes, nearby.mtimes, ui.sort))
+            }
+            ReaderReady(phase, actions, ask, ui.chatBack, beside) { onAskHq(listOf(phase.note.path to phase.note.title)) }
+        }
         ReaderPhase.Loading -> Column { TopBar(stringResource(R.string.quick_note_body), null, actions.onBack); Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(32) } }
         ReaderPhase.Gone -> GonePage(ui, actions)
         ReaderPhase.Failed -> Column {
@@ -212,7 +236,7 @@ private fun ReaderPage(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks, on
 }
 
 @Composable
-private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: NoteAskHooks, chatBack: Boolean, onAsk: () -> Unit) {
+private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: NoteAskHooks, chatBack: Boolean, beside: Neighbours, onAsk: () -> Unit) {
     val note = phase.note
     val blocks = remember(note.body) { parseBlocks(NoteText.withoutFrontmatter(note.body)) }
     val copied = stringResource(R.string.chat_copied)
@@ -228,10 +252,11 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
         example.hq.spike.ui.chat.blocks.LocalBlocksRevision provides revision,
     ) {
     Column(Modifier.fillMaxSize()) {
-        TopBar(note.title, listOf(note.trail, phase.edited).filter { it.isNotBlank() }.joinToString(" · "), actions.onBack, if (chatBack) stringResource(R.string.place_chat) else null) {
+        TopBar(note.title, phase.edited.ifBlank { null }, actions.onBack, if (chatBack) stringResource(R.string.place_chat) else null) {
             GreenPill(stringResource(R.string.note_editor_edit), Modifier.padding(end = 4.dp), onClick = actions.onEdit)
             IconAction(HqIcons.MoreVertical, stringResource(R.string.tasks_more), iconSize = 24.dp) { actions.onMenu(true) }
         }
+        PathBar(VaultNav.folderOf(note.path), lastIsCurrent = false, onOpen = actions.onOpenFolder, onSheet = { actions.onPathSheet(true) })
         if (VaultRules.markOf(note.review) == ReviewMark.Changed) ChangedBar(actions.onKeep)
         suiteSourceOf(note.body)?.let { SuiteBar(it, actions.onNotice, actions.onReload) }
         var blocksOpen by remember(note.path) { mutableStateOf(false) }
@@ -259,6 +284,7 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
             // Lazy, so a long note opens by drawing the screenful in view, not every block of it.
             SelectionContainer(Modifier.weight(1f)) { NoteBody(note.path, blocks, handlers, note.truncated, actions) }
         }
+        NeighbourRow(beside, actions.onStep)
         // The question goes to the chat thread in use with this note attached; the answer comes back as a card above the field.
         NoteAskDock(NoteAsks.cardFor(ask.cards, note.path), onAsk = { q -> ask.onAsk(note.path, note.title, q) }, onOpenChat = ask.onOpenChat)
     }
@@ -357,10 +383,14 @@ private fun GonePage(ui: NotesUi, actions: NotesActions) {
 private fun FolderPage(ui: NotesUi, actions: NotesActions) {
     val view = ui.folder ?: return
     val openSearch = example.hq.spike.ui.shell.LocalOpenSearch.current
-    val name = view.path.substringAfterLast('/')
+    val vault = stringResource(R.string.place_notes)
+    val name = if (view.path == VaultNav.ROOT) vault else view.path.substringAfterLast('/')
+    val notes = remember(view.notes, view.mtimes, ui.sort) { VaultNav.sorted(view.notes, view.mtimes, ui.sort) }
+    // An HQ that sends no times can only list A to Z, so the order chips are left out.
+    val timed = view.mtimes.isNotEmpty()
     Column(Modifier.fillMaxSize()) {
-        val parents = view.path.removePrefix("Notebooks/").substringBeforeLast('/', "")
-        TopBar(name, if (parents.isEmpty()) stringResource(R.string.place_notes) else stringResource(R.string.notes_crumb_in, parents.replace("/", " › ")), actions.onBack)
+        TopBar(name, null, actions.onBack)
+        PathBar(view.path, lastIsCurrent = true, onOpen = actions.onOpenFolder, onSheet = { actions.onPathSheet(true) })
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
                 item {
@@ -373,10 +403,11 @@ private fun FolderPage(ui: NotesUi, actions: NotesActions) {
                     }
                 }
                 if (view.folders.isNotEmpty()) { item { SectionLabel(stringResource(R.string.notes_folders), view.folders.size) }; item { SubFolders(view.folders, actions.onOpenFolder) } }
-                if (view.notes.isNotEmpty()) item { SectionLabel(stringResource(R.string.notes_a_to_z), view.notes.size) }
+                if (notes.isNotEmpty()) item { SectionLabel(stringResource(if (timed && ui.sort == FolderSort.Newest) R.string.vault_notes_newest else R.string.notes_a_to_z), notes.size) }
+                if (timed && notes.size > 1) item { SortRow(ui.sort, actions.onSort) }
                 if (view.loading) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner(28) } }
-                items(view.notes, key = { it }) { path ->
-                    example.hq.spike.ui.notes.NoteRow(example.hq.spike.data.HqClient.NoteItem(path, NoteRefs.title(path), "", "", false)) { actions.onOpenNote(path) }
+                items(notes, key = { it }) { path ->
+                    example.hq.spike.ui.notes.NoteRow(example.hq.spike.data.HqClient.NoteItem(path, NoteRefs.title(path), "", view.mtimes[path].orEmpty(), false)) { actions.onOpenNote(path) }
                 }
                 if (!view.loading && view.notes.isEmpty() && view.folders.isEmpty()) item { Text(stringResource(R.string.notes_nothing_in_this_folder), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
             }

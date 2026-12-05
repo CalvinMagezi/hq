@@ -20,6 +20,9 @@ sealed interface PendingUndo {
 
     /** The note went to the Trash at [trashPath]. */
     data class NoteDeleted(val trashPath: String) : PendingUndo
+
+    /** The note moved from [from] to [to]; moving it back undoes it. */
+    data class NoteMoved(val from: String, val to: String) : PendingUndo
 }
 
 /** A page pushed over the Notes home. Back pops one. */
@@ -34,6 +37,9 @@ sealed interface NotesRoute {
 
     /** What the notes check found, with a repair beside each thing HQ can fix. */
     data object Health : NotesRoute
+
+    /** Every pinned note, by project. */
+    data object Pins : NotesRoute
 }
 
 /** What the reader is showing for a note: still fetching, ready, gone (a 404), or HQ not answering. */
@@ -55,7 +61,23 @@ data class StarredView(
     val busy: Set<String> = emptySet(),
 )
 
-data class FolderView(val path: String, val folders: List<Pair<String, Int>> = emptyList(), val notes: List<String> = emptyList(), val loading: Boolean = true)
+/** A folder's listing; [mtimes] holds when each note changed (empty from an HQ that does not say), for the newest-first order. */
+data class FolderView(val path: String, val folders: List<Pair<String, Int>> = emptyList(), val notes: List<String> = emptyList(), val loading: Boolean = true, val mtimes: Map<String, String> = emptyMap())
+
+/**
+ * The sheet the path bar's down arrow opens. [counts] is every folder with the notes in it (null while it loads, [failed]
+ * when HQ did not answer). [moving] is the folder list for Move this note; [pick] is the folder chosen there, waiting for Move.
+ */
+data class PathSheetView(
+    val counts: Map<String, Int>? = null,
+    val failed: Boolean = false,
+    val moving: Boolean = false,
+    val pick: MovePick? = null,
+    val busy: Boolean = false,
+)
+
+/** [folder] was chosen to move a note into; [referrers] is how many notes link to it (null until HQ says). */
+data class MovePick(val folder: String, val referrers: Int? = null)
 
 data class SearchHit(val path: String, val title: String, val notebook: String, val snippet: String)
 
@@ -116,6 +138,12 @@ data class NotesUi(
     val hasNew: Boolean = false,
     /** The dot was cleared by opening Vault; a note HQ files later brings it back. */
     val dotCleared: Boolean = false,
+    /** How a folder page lists its notes, and the order previous and next follow. */
+    val sort: FolderSort = FolderSort.Newest,
+    /** The folder the open note sits in, for previous and next. Separate from [folder], which belongs to a folder page. */
+    val nearby: FolderView? = null,
+    /** The path bar's down-arrow sheet, when open. */
+    val pathSheet: PathSheetView? = null,
     /** The full folder list opened by the More chip. */
     val foldersOpen: Boolean = false,
     /** The New sheet. */

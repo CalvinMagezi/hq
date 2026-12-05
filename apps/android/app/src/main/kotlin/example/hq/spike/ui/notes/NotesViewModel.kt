@@ -47,6 +47,8 @@ import example.hq.spike.data.savedMessages
 import example.hq.spike.data.messageText
 import example.hq.spike.data.folders
 import example.hq.spike.data.folderListing
+import example.hq.spike.data.folderCounts
+import example.hq.spike.data.moveNote
 import example.hq.spike.data.createNote
 import example.hq.spike.data.deleteNote
 import example.hq.spike.data.trash
@@ -119,6 +121,20 @@ class NotesActions(
     val onHealthSetAside: () -> Unit = {},
     /** Counts what was set aside again. */
     val onHealthCountAgain: () -> Unit = {},
+    /** A folder page's order: newest first, or A to Z. */
+    val onSort: (FolderSort) -> Unit = {},
+    /** The path bar's down-arrow sheet opens (true) or closes (false). */
+    val onPathSheet: (Boolean) -> Unit = {},
+    /** Move this note: the folder list, one step back from it, the folder picked, and the move itself. */
+    val onMoveStart: () -> Unit = {},
+    val onMoveBack: () -> Unit = {},
+    val onMovePick: (String) -> Unit = {},
+    val onMoveConfirm: () -> Unit = {},
+    /** Previous or next in the folder: the page shows that note in place of this one, so Back still goes where you came from. */
+    val onStep: (String) -> Unit = {},
+    /** Opens the page of every pinned note, and unpins one there. */
+    val onOpenPins: () -> Unit = {},
+    val onUnpin: (String) -> Unit = {},
 )
 
 class NotesViewModel(app: Application) : AndroidViewModel(app) {
@@ -157,13 +173,18 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         onOpenStarred = ::openStarred, onToggleStarred = ::toggleStarred,
         onOpenHealth = { push(NotesRoute.Health) }, onHealthFix = ::fixHealth, onHealthUndo = ::undoHealth,
         onHealthSetAside = ::setAsideHealth, onHealthCountAgain = ::countHealthAgain,
+        onSort = ::setSort, onPathSheet = ::pathSheet, onMoveStart = ::moveStart, onMoveBack = ::moveBack, onMovePick = ::movePick, onMoveConfirm = ::moveConfirm,
+        onStep = ::step, onOpenPins = { push(NotesRoute.Pins) }, onUnpin = ::unpin,
     )
 
     /** How many dialogs over the open note are up, and whether the note changed while one was. */
     private var holds = 0
     private var staleWhileHeld = false
 
+    private val view = app.getSharedPreferences("vault_view", Context.MODE_PRIVATE)
+
     init {
+        _state.update { it.copy(sort = FolderSort.entries.firstOrNull { s -> s.name == view.getString(SORT_KEY, null) } ?: FolderSort.Newest) }
         viewModelScope.launch { exporter.state.collect { e -> _state.update { it.copy(export = e) } } }
         viewModelScope.launch { services.connection.events.filterIsInstance<ChatEvent.NoteEdited>().collect { noteEdited(it.path) } }
     }
@@ -339,7 +360,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { if (open) it.copy(dotCleared = true) else it.copy(newOpen = false, foldersOpen = false) }
     }
 
-    private fun openFolder(path: String) {
+    /** Opens a folder page; a link by `hq://vault/folder/...` lands here. */
+    fun openFolder(path: String) {
+        if (_state.value.top == NotesRoute.Folder(path)) return
         push(NotesRoute.Folder(path))
         loadFolder(path)
     }
@@ -350,13 +373,15 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val listing = try { client.folderListing(path) } catch (e: HqUnavailable) { null }
             _state.update { s ->
                 if ((s.folder?.path) != path) s
-                else s.copy(folder = FolderView(path, listing?.folders.orEmpty(), listing?.notes.orEmpty(), loading = false), offline = s.offline || listing == null)
+                else s.copy(folder = FolderView(path, listing?.folders.orEmpty(), listing?.notes.orEmpty(), loading = false, mtimes = listing?.mtimes.orEmpty()), offline = s.offline || listing == null)
             }
         }
     }
 
     /** Opens a note on its own page; a link inside a note pushes another. */
     fun openNote(path: String) {
+        // A link or a pin that names a folder opens the folder, not the note-gone page.
+        VaultNav.asFolder(path, _state.value.folders)?.let { openFolder(it); return }
         if (_state.value.top == NotesRoute.Reader(path)) return
         scrolls.forget(path)
         push(NotesRoute.Reader(path))
@@ -385,7 +410,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun loadReader(path: String) {
+    private fun loadReader(path: String, stepping: Boolean = false) {
         // A link by id that named no note has no path to ask HQ for.
         if (path == UNKNOWN_NOTE) {
             _state.update { if (it.top == NotesRoute.Reader(path)) it.copy(reader = ReaderPhase.Gone) else it }
@@ -409,6 +434,104 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 ReaderPhase.Failed
             }
             _state.update { if (it.top == NotesRoute.Reader(path)) it.copy(reader = phase) else it }
+            if (phase is ReaderPhase.Ready) loadNearby(path, stepping)
+        }
+    }
+
+    /** The notes beside the open one, for previous and next. A failure only means the row is not drawn. */
+    private suspend fun loadNearby(path: String, stepping: Boolean) {
+        val folder = VaultNav.folderOf(path)
+        if (folder.isEmpty()) { _state.update { it.copy(nearby = null) }; return }
+        // Stepping to the next note of the same folder: the list already in hand is the one to follow.
+        if (stepping && _state.value.nearby?.path == folder) return
+        val listing = try { client.folderListing(folder) } catch (e: HqUnavailable) { null }
+        _state.update { s ->
+            if ((s.top as? NotesRoute.Reader)?.path != path) s
+            else s.copy(nearby = listing?.let { FolderView(folder, it.folders, it.notes, loading = false, mtimes = it.mtimes) })
+        }
+    }
+
+    private fun setSort(sort: FolderSort) {
+        view.edit().putString(SORT_KEY, sort.name).apply()
+        _state.update { it.copy(sort = sort) }
+    }
+
+    /** Previous or next: this page shows the other note, so Back still returns to where the owner came from. */
+    private fun step(path: String) {
+        if (_state.value.top !is NotesRoute.Reader) return
+        scrolls.forget(path)
+        _state.update { s -> s.copy(stack = s.stack.dropLast(1) + NotesRoute.Reader(path), menu = false, pathSheet = null) }
+        loadReader(path, stepping = true)
+    }
+
+    // ------------------------------------------------------------ path sheet and move
+
+    private fun pathSheet(open: Boolean) {
+        if (!open) { _state.update { it.copy(pathSheet = null) }; return }
+        _state.update { it.copy(pathSheet = PathSheetView()) }
+        viewModelScope.launch {
+            val counts = try { client.folderCounts() } catch (e: HqUnavailable) { null }
+            _state.update { s -> s.pathSheet?.let { s.copy(pathSheet = it.copy(counts = counts, failed = counts == null)) } ?: s }
+        }
+    }
+
+    private fun sheet(change: (PathSheetView) -> PathSheetView) = _state.update { s -> s.pathSheet?.let { s.copy(pathSheet = change(it)) } ?: s }
+
+    private fun moveStart() = sheet { it.copy(moving = true, pick = null) }
+
+    /** One step back: from the chosen folder to the list, from the list to the sheet. */
+    private fun moveBack() = sheet { if (it.pick != null) it.copy(pick = null) else it.copy(moving = false) }
+
+    /** The note is asked about first (a dry run), so the owner reads how many notes link to it before it moves. */
+    private fun movePick(folder: String) {
+        val note = (_state.value.reader as? ReaderPhase.Ready)?.note ?: return
+        if (folder == VaultNav.folderOf(note.path)) return
+        sheet { it.copy(pick = MovePick(folder)) }
+        viewModelScope.launch {
+            try {
+                val report = client.moveNote(note.path, movedPath(note.path, folder), dryRun = true)
+                sheet { v -> if (v.pick?.folder == folder) v.copy(pick = MovePick(folder, report.referrers)) else v }
+            } catch (e: HqUnavailable) {
+                sheet { it.copy(pick = null) }
+                _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.vault_move_failed))) }
+            }
+        }
+    }
+
+    private fun movedPath(path: String, folder: String) = folder.trimEnd('/') + "/" + path.substringAfterLast('/')
+
+    private fun moveConfirm() {
+        val note = (_state.value.reader as? ReaderPhase.Ready)?.note ?: return
+        val pick = _state.value.pathSheet?.pick ?: return
+        if (_state.value.pathSheet?.busy == true) return
+        sheet { it.copy(busy = true) }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val report = client.moveNote(note.path, movedPath(note.path, pick.folder), dryRun = false)
+                _state.update { s ->
+                    // The folder page under this one is out of date: dropping it makes Back load it again.
+                    val moved = s.copy(pathSheet = null, folder = null, nearby = null, stack = s.stack.dropLast(1) + NotesRoute.Reader(report.to))
+                    VaultReducer.pend(moved, PendingUndo.NoteMoved(note.path, report.to))
+                }
+                loadReader(report.to)
+                refresh()
+            } catch (e: HqUnavailable) {
+                sheet { it.copy(busy = false, pick = null) }
+                _state.update { it.copy(notice = Notice(app.getString(R.string.vault_move_failed))) }
+            }
+        }
+    }
+
+    private fun unpin(path: String) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                client.setPinned(path, false)
+                _state.update { s -> s.copy(pinned = s.pinned.filterNot { it.path == path }, notice = Notice(app.getString(R.string.notes_unpinned))) }
+            } catch (e: HqUnavailable) {
+                _state.update { it.copy(notice = Notice(app.getString(R.string.notes_pin_no_reply))) }
+            }
         }
     }
 
@@ -544,10 +667,19 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update { it.copy(notice = Notice(app.getString(R.string.note_restored))) }
                         reloadBehind()
                     }
+                    is PendingUndo.NoteMoved -> {
+                        client.moveNote(what.to, what.from, dryRun = false)
+                        _state.update { s ->
+                            val here = s.top == NotesRoute.Reader(what.to)
+                            s.copy(folder = null, nearby = null, stack = if (here) s.stack.dropLast(1) + NotesRoute.Reader(what.from) else s.stack, notice = Notice(app.getString(R.string.vault_move_undone)))
+                        }
+                        if (_state.value.top == NotesRoute.Reader(what.from)) loadReader(what.from)
+                        refresh()
+                    }
                     PendingUndo.None -> Unit
                 }
             } catch (e: HqUnavailable) {
-                _state.update { it.copy(notice = Notice(app.getString(if (what is PendingUndo.TaskAdded) R.string.vault_task_not_removed else R.string.trash_restore_failed))) }
+                _state.update { it.copy(notice = Notice(app.getString(when (what) { is PendingUndo.TaskAdded -> R.string.vault_task_not_removed; is PendingUndo.NoteMoved -> R.string.vault_move_not_undone; else -> R.string.trash_restore_failed }))) }
             }
         }
     }
@@ -792,5 +924,6 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val SEARCH_WAIT_MS = 250L
         const val TITLE_MAX = 60
+        const val SORT_KEY = "folder_sort"
     }
 }

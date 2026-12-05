@@ -245,7 +245,14 @@ fn build_tree(vault: &Path, dir: &Path, name: String, lite: bool) -> Value {
             if path.is_dir() {
                 build_tree(vault, &path, child_name, lite)
             } else {
-                json!({"name": child_name, "path": rel_to_vault(vault, &path), "type": "file"})
+                let mut node =
+                    json!({"name": child_name, "path": rel_to_vault(vault, &path), "type": "file"});
+                // When the note last changed, so the phone can list a folder newest first. Left out when unknown.
+                if let Some(mtime) = e.metadata().ok().and_then(|m| m.modified().ok()) {
+                    node["mtime"] =
+                        json!(chrono::DateTime::<chrono::Utc>::from(mtime).to_rfc3339());
+                }
+                node
             }
         })
         .collect();

@@ -556,6 +556,8 @@ fn tree_nests_dirs_first_and_skips_dotfiles() {
     assert_eq!(kids[0]["name"], "Inbox");
     assert_eq!(kids[0]["children"][0]["path"], "Notebooks/Inbox/b.md");
     assert_eq!(kids[1]["type"], "file");
+    // A note says when it changed, so the phone can sort a folder newest first.
+    assert!(kids[1]["mtime"].as_str().is_some_and(|t| t.contains('T')));
 }
 
 #[test]

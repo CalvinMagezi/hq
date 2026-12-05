@@ -124,4 +124,32 @@ class LinksTest {
         assertEquals("timeline", Links.parse("hq://web/timeline")?.web)
         assertEquals("timeline", Links.parse("hq://web/tasks?view=timeline")?.web)
     }
+
+    @Test fun aFolderLinkOpensTheFolderNotTheNoteGonePage() {
+        assertEquals("Notebooks/Projects/Agent-HQ", parse("hq://vault/folder/Notebooks/Projects/Agent-HQ").folder)
+        assertEquals(null, parse("hq://vault/folder/Notebooks/Projects/Agent-HQ").path)
+        assertEquals("Notebooks/Projects", parse("hq://notes/folder/Projects").folder)
+        assertEquals("Notebooks/Projects/Big plan", parse("hq://vault/folder/Notebooks/Projects/Big%20plan/").folder)
+        assertEquals("_system", parse("hq://vault/folder/_system").folder)
+    }
+
+    @Test fun aFolderLinkWithNoPathIsTheTopOfTheVault() {
+        assertEquals("Notebooks", parse("hq://vault/folder").folder)
+        assertEquals("Notebooks", parse("hq://vault/folder/").folder)
+    }
+
+    @Test fun aFolderLinkCannotLeaveTheVault() {
+        assertNull(Links.parse("hq://vault/folder/../../etc"))
+        assertNull(Links.parse("hq://vault/folder//x"))
+    }
+
+    @Test fun aNoteWhoseNameStartsWithFolderIsStillANote() {
+        assertEquals("folders.md", parse("hq://vault/folders.md").path)
+        assertEquals("Notebooks/folder.md", parse("hq://vault/Notebooks/folder.md").path)
+    }
+
+    @Test fun theFolderLinkTheAppWritesIsTheOneItReads() {
+        val path = "Notebooks/Projects/Big plan #2"
+        assertEquals(path, parse(Links.folderLink(path)).folder)
+    }
 }
