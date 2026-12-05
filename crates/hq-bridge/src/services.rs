@@ -7,6 +7,7 @@
 
 use crate::bridge::{Dialer, Live, LiveGuard, refusal, refused};
 use crate::door::{DEFAULT_MAX_STREAMS, DoorTarget, Local, RECHECK, check_target, connect};
+use crate::seen::{SeenClock, note_seen};
 use anyhow::{Context, Result, anyhow, bail};
 use hq_db::Database;
 use iroh::{
@@ -184,6 +185,8 @@ impl ProtocolHandler for ServiceProtocol {
             return Ok(());
         }
         let mut check = tokio::time::interval_at(tokio::time::Instant::now() + RECHECK, RECHECK);
+        // The gate noted the open; a forward left open for days is noted again every minute.
+        let mut clock = SeenClock::new();
         loop {
             tokio::select! {
                 stream = conn.accept_bi() => {
@@ -206,6 +209,9 @@ impl ProtocolHandler for ServiceProtocol {
                 _ = check.tick() => {
                     if refused(&self.db, &conn, id).await {
                         break;
+                    }
+                    if clock.due(std::time::Instant::now()) {
+                        note_seen(&self.db, id);
                     }
                 }
             }

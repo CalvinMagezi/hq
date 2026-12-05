@@ -19,6 +19,7 @@ pub mod key;
 pub mod limits;
 pub mod provision;
 pub mod qr;
+mod seen;
 pub mod services;
 pub mod setup;
 pub mod share;
