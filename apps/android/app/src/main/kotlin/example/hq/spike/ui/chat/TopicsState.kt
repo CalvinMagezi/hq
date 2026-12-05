@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.Topic
 import example.hq.spike.data.TopicDetail
 import example.hq.spike.data.TopicItem
 import example.hq.spike.data.TopicRef
@@ -41,6 +42,45 @@ data class TopicsUi(
     val page: TopicPage? = null,
     /** The group row whose topics are listed in a sheet (its `item_id`). */
     val groupOpen: String? = null,
+    /** The owner came back after a while: the fold line is drawn for the folds since they left. Null when they were not away long enough. */
+    val away: AwayReturn? = null,
+    /** Messages being picked to fold into a topic, or to move out of one. While it is set the box below is the fold bar. */
+    val pick: TopicPick? = null,
+    /** "Fix this topic" is open. */
+    val fix: TopicFix? = null,
+    /** The list of topics a fold, a move or a merge picks from. */
+    val choice: TopicChoice? = null,
+    /** Subjects HQ offered to fold that were folded or refused (by [FoldDeclines.key]); the offer is not drawn again. */
+    val offerGone: Set<String> = emptySet(),
 ) {
     val on: Boolean get() = config?.enabled == true
 }
+
+enum class PickMode { Fold, Move }
+
+/** Picking messages (board T-Phone-Fold). [from] is the topic they leave when moving; [into] and [name] say where a fold goes. */
+data class TopicPick(
+    val mode: PickMode,
+    val ids: Set<String> = emptySet(),
+    val from: TopicRef? = null,
+    val into: TopicRef? = null,
+    val name: String = "",
+    val busy: Boolean = false,
+)
+
+enum class FixStep { List, Rename, Remove }
+
+/** "Fix this topic" (board T-Phone-Fix) for [ref]; [keptOpen] is read from the topic when it opens. */
+data class TopicFix(val ref: TopicRef, val keptOpen: Boolean = false, val step: FixStep = FixStep.List, val name: String = ref.name, val busy: Boolean = false)
+
+enum class ChoosePurpose { FoldInto, MoveTo, MergeInto }
+
+/** The topics to choose from, most recent first. [topics] is null while they are being read. */
+data class TopicChoice(
+    val purpose: ChoosePurpose,
+    /** A topic the list leaves out: the one being merged or moved from. */
+    val exclude: String? = null,
+    val query: String = "",
+    val topics: List<Topic>? = null,
+    val failed: Boolean = false,
+)

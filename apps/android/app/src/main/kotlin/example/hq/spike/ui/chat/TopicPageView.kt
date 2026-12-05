@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,12 +79,12 @@ fun TopicPageView(state: ChatUiState, page: TopicPage, actions: ChatActions, blo
     val coveredBySheet = state.pressed != null || state.used != null || state.addOpen || state.picker != null || state.page != null || state.note != null || state.topics.groupOpen != null || state.sessions.open || state.export != null
     BackHandler(enabled = !coveredBySheet, onBack = actions.onCloseTopic)
     Column(modifier.fillMaxSize().background(Mts.Surface000)) {
-        TopicHeader(page, actions.onCloseTopic)
+        TopicHeader(page, actions.onCloseTopic) { actions.topicEdits.onOpenFix(page.topic) }
         when (page.phase) {
             TopicPhase.Loading -> Centered { Text(stringResource(R.string.topic_loading), style = HqType.BodySm, color = Mts.InkMuted) }
             TopicPhase.Failed -> Centered {
                 Text(stringResource(R.string.topic_failed), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
-                TextButton(R.string.topic_retry, actions.onRetryTopic)
+                RetryButton(R.string.topic_retry, actions.onRetryTopic)
             }
             TopicPhase.Gone -> Centered { Text(stringResource(R.string.topic_gone), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center) }
             TopicPhase.Ready -> TopicMessages(state, page, actions, blocks)
@@ -97,7 +98,7 @@ private fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun TextButton(label: Int, onClick: () -> Unit) {
+private fun RetryButton(label: Int, onClick: () -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Box(
         Modifier.heightIn(min = 48.dp).clip(shape).border(1.dp, Mts.Line, shape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
@@ -107,7 +108,7 @@ private fun TextButton(label: Int, onClick: () -> Unit) {
 
 /** Back, the topic's name, and "Topic · 52 messages". */
 @Composable
-private fun TopicHeader(page: TopicPage, onBack: () -> Unit) {
+private fun TopicHeader(page: TopicPage, onBack: () -> Unit, onFix: () -> Unit) {
     val count = page.detail?.topic?.messageCount ?: 0
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(
@@ -119,6 +120,11 @@ private fun TopicHeader(page: TopicPage, onBack: () -> Unit) {
             if (count > 0) Text(pluralStringResource(R.plurals.topic_head_meta, count, count), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1)
             else Text(stringResource(R.string.topic_word), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1)
         }
+        val fixLabel = stringResource(R.string.topic_fix_action)
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = fixLabel, onClick = onFix).semantics { contentDescription = fixLabel },
+            contentAlignment = Alignment.Center,
+        ) { Icon(HqIcons.Edit, null, Modifier.size(22.dp), tint = Mts.Ink) }
     }
 }
 
@@ -127,6 +133,7 @@ private fun TopicMessages(state: ChatUiState, page: TopicPage, actions: ChatActi
     val shown = remember(state.messages, page.messages, page.afterId) { page.messages + TopicPages.tail(state.messages, page) }
     val view = remember(state, shown) { state.copy(messages = shown) }
     val newestFirst = remember(shown) { WorkRows.build(shown).asReversed() }
+    val movePick = state.topics.pick?.takeIf { it.mode == PickMode.Move }
     val opened = remember { mutableStateMapOf<String, Boolean>() }
     val list = rememberLazyListState()
     var lit by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
@@ -159,9 +166,11 @@ private fun TopicMessages(state: ChatUiState, page: TopicPage, actions: ChatActi
             state.live?.let { item(key = "live") { LiveReplyBubble(it, blocks) } }
             items(newestFirst, key = { it.key }) { entry ->
                 when (entry) {
-                    is ChatItem.Bubble -> MessageItem(entry.message, view, actions, blocks, lit = entry.message.id == lit)
+                    is ChatItem.Bubble -> PickableMessage(entry.message.id, TopicPicks.pickable(entry.message), movePick, actions.topicEdits.onToggle) {
+                        MessageItem(entry.message, view, actions, blocks, lit = entry.message.id == lit)
+                    }
                     is ChatItem.Work -> WorkRowView(entry, WorkRows.info(state.sessions.sessions, entry.sessionId), opened[entry.key] == true, { opened[entry.key] = opened[entry.key] != true }, blocks)
-                    is ChatItem.Topic, is ChatItem.Day -> {}
+                    is ChatItem.Topic, is ChatItem.Day, is ChatItem.Fold -> {}
                 }
             }
             // The top of the list: what the topic holds, where it stands, and why edit is off here.

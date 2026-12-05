@@ -40,11 +40,17 @@ data class NoticeMeta(val kind: String, val subject: String?, val displayId: Str
  * What the grouping reads from a message's `meta` besides its words: the work stamp, the notice mark, and the session of
  * a driver post (`meta.driver.session_id`) for rows written before the stamp existed.
  */
-data class WorkMeta(val work: WorkStamp? = null, val notice: NoticeMeta? = null, val driverSession: String? = null) {
+data class WorkMeta(
+    val work: WorkStamp? = null, val notice: NoticeMeta? = null, val driverSession: String? = null,
+    /** HQ's offer to fold messages into a topic (`meta.fold_offer`). */
+    val foldOffer: FoldOffer? = null,
+    /** The topics a reply drew on (`meta.from_topics`); anything that is not a topic reference is dropped. */
+    val fromTopics: List<TopicRef> = emptyList(),
+) {
     companion object {
         fun from(meta: JSONObject?): WorkMeta {
             if (meta == null) return WorkMeta()
-            return WorkMeta(WorkStamp.from(meta.optJSONObject("work")), NoticeMeta.from(meta.optJSONObject("notice")), meta.optJSONObject("driver")?.text("session_id"))
+            return WorkMeta(WorkStamp.from(meta.optJSONObject("work")), NoticeMeta.from(meta.optJSONObject("notice")), meta.optJSONObject("driver")?.text("session_id"), FoldOffer.from(meta.optJSONObject("fold_offer")), TopicRef.listFrom(meta.optJSONArray("from_topics")))
         }
     }
 }

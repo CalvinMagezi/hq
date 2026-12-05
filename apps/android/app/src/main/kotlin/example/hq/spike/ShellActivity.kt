@@ -282,11 +282,13 @@ class ShellActivity : ComponentActivity() {
         example.hq.spike.update.AppVisibility.visible = true
         if (AppLock.wasSet(this) && AppLock.awayTooLong(stoppedAt, System.currentTimeMillis(), awayMinutes)) lockNow()
         stoppedAt = null
+        chat.returned()
     }
 
     override fun onStop() {
         example.hq.spike.update.AppVisibility.visible = false
         stoppedAt = System.currentTimeMillis()
+        chat.left()
         super.onStop()
     }
 

@@ -112,4 +112,34 @@ class ChatActions(
     /** A group row's sheet of topics, by the row's item id. */
     val onOpenGroup: (String) -> Unit = {},
     val onCloseGroup: () -> Unit = {},
+    /** Undo on the fold line: puts back every fold of this return. */
+    val onUndoFolds: () -> Unit = {},
+    /** Folding, moving and fixing topics by hand, and HQ's fold suggestion. */
+    val topicEdits: TopicEditActions = TopicEditActions(),
+)
+
+/** What the owner can do to topics by hand; see [TopicEdits]. */
+class TopicEditActions(
+    val onStartFold: (String) -> Unit = {},
+    val onToggle: (String) -> Unit = {},
+    val onCancelPick: () -> Unit = {},
+    val onName: (String) -> Unit = {},
+    val onClearInto: () -> Unit = {},
+    val onFold: () -> Unit = {},
+    val onMoveLoose: () -> Unit = {},
+    /** Opens the list of topics for a fold, a move or a merge. */
+    val onChoose: (ChoosePurpose) -> Unit = {},
+    val onCloseChoice: () -> Unit = {},
+    val onQuery: (String) -> Unit = {},
+    val onChoice: (example.hq.spike.data.Topic) -> Unit = {},
+    val onOpenFix: (example.hq.spike.data.TopicRef) -> Unit = {},
+    val onCloseFix: () -> Unit = {},
+    val onFixStep: (FixStep) -> Unit = {},
+    val onFixName: (String) -> Unit = {},
+    val onRename: () -> Unit = {},
+    val onKeepOpen: () -> Unit = {},
+    val onRemove: () -> Unit = {},
+    val onMoveOut: (example.hq.spike.data.TopicRef) -> Unit = {},
+    val onFoldOffer: (example.hq.spike.data.FoldOffer) -> Unit = {},
+    val onDeclineOffer: (example.hq.spike.data.FoldOffer) -> Unit = {},
 )

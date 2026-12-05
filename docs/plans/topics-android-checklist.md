@@ -76,21 +76,21 @@ PRs: R1 and wire layer #905, PR A (cards, page), PR B (fold, fix, suggest), PR C
 
 | ID | Board | State or interaction | Composable | Test |
 |----|-------|----------------------|------------|------|
-| [ ] T-FOLD-1 | T-Phone-Away | Fold line "Away 1 h 04 min. Folded into 3 topics." with Undo, joined with "While you were away" | | |
-| [ ] T-FOLD-2 | T-Phone-Away | Undo undoes every fold of that return; shown only while the cards carry `undo_event` | | |
-| [ ] T-HAND-1 | T-Phone-Fold | A message action starts selection mode with checkboxes | | |
-| [ ] T-HAND-2 | T-Phone-Fold | Sheet "Fold N messages": topic name field, Fold | | |
-| [ ] T-HAND-3 | T-Phone-Fold | "Add to a topic" picks an existing topic | | |
-| [ ] T-HAND-4 | contract | Errors `bad_name`, `bad_messages`, `topics_off` in words | | |
-| [ ] T-FIX-1 | T-Phone-Fix | "Fix this topic" sheet: Rename, Merge, Move out, Keep open, Remove | | |
-| [ ] T-FIX-2 | T-Phone-Fix | Rename (the #tag keeps working) | | |
-| [ ] T-FIX-3 | T-Phone-Fix | Merge into another topic | | |
-| [ ] T-FIX-4 | T-Phone-Fix | Move messages out (to a topic or loose) | | |
-| [ ] T-FIX-5 | T-Phone-Fix | Keep open ("Never folds or settles") | | |
-| [ ] T-FIX-6 | T-Phone-Fix | Remove the topic ("Messages stay in the chat"), asks once | | |
-| [ ] T-FIX-7 | T-Life, contract | Undo for each fix from the line at the bottom; "changed" and "already_undone" explained | | |
-| [ ] T-SUG-1 | T-Phone-Suggest | HQ suggests a fold from `meta.fold_offer`: Fold and Not now | | |
-| [ ] T-SUG-2 | T-Phone-Suggest | Not now is remembered per topic name on this phone | | |
+| [x] T-FOLD-1 | T-Phone-Away | Fold line "Away 1 h 04 min. Folded into 3 topics." with Undo, joined with "While you were away" | `FoldLineView` (`TopicRowViews`), `TopicAway`; drawn inline under the newest card folded while away | `TopicAwayTest` |
+| [x] T-FOLD-2 | T-Phone-Away | Undo undoes every fold of that return; shown only while the cards carry `undo_event` | `TopicActions.undoFolds`, `TopicAway` (Undo only when every fold carries `undo_event`) | `TopicAwayTest` |
+| [x] T-HAND-1 | T-Phone-Fold | A message action starts selection mode with checkboxes | Message sheet row "Fold into a topic" (`ComposerSheets`), `PickableMessage`, `FoldBar` | `TopicPicksTest` |
+| [x] T-HAND-2 | T-Phone-Fold | Sheet "Fold N messages": topic name field, Fold | `FoldBar`: name field and Fold | `TopicPicksTest` |
+| [x] T-HAND-3 | T-Phone-Fold | "Add to a topic" picks an existing topic | `TopicChooserSheet` (`ChoosePurpose.FoldInto`) | none (draw) |
+| [x] T-HAND-4 | contract | Errors `bad_name`, `bad_messages`, `topics_off` in words | `TopicActions.errorWords` | `TopicActionsTest` |
+| [x] T-FIX-1 | T-Phone-Fix | "Fix this topic" sheet: Rename, Merge, Move out, Keep open, Remove | `TopicFixSheet`, opened by a long press on a card or the icon on a topic page | none (draw) |
+| [x] T-FIX-2 | T-Phone-Fix | Rename (the #tag keeps working) | `TopicEdits.rename` | none (calls `renameTopic`) |
+| [x] T-FIX-3 | T-Phone-Fix | Merge into another topic | `TopicEdits.choice` with `ChoosePurpose.MergeInto` | none (calls `mergeTopic`) |
+| [x] T-FIX-4 | T-Phone-Fix | Move messages out (to a topic or loose) | `MoveBar`, `TopicEdits.startMove/move` | `TopicPicksTest` |
+| [x] T-FIX-5 | T-Phone-Fix | Keep open ("Never folds or settles") | `KeepOpenRow`, `TopicEdits.keepOpen` | none (calls `keepTopicOpen`) |
+| [x] T-FIX-6 | T-Phone-Fix | Remove the topic ("Messages stay in the chat"), asks once | `TopicFixSheet` (`FixStep.Remove`, asks once), `TopicEdits.remove` | none (calls `removeTopic`) |
+| [x] T-FIX-7 | T-Life, contract | Undo for each fix from the line at the bottom; "changed" and "already_undone" explained | `Notice.undoTopic`, `TopicActions.undo`, error words for `changed` and `already_undone` | `TopicActionsTest` |
+| [x] T-SUG-1 | T-Phone-Suggest | HQ suggests a fold from `meta.fold_offer`: Fold and Not now | `FoldSuggestionView`, `TopicsSuggestion.offer` | `TopicPicksTest`, `TopicsWireTest` (`FoldOffer`) |
+| [x] T-SUG-2 | T-Phone-Suggest | Not now is remembered per topic name on this phone | `FoldDeclineStore` (this phone only, by name) | `TopicPicksTest` |
 
 ## PR C Find, open, From, settings
 
@@ -111,4 +111,5 @@ PRs: R1 and wire layer #905, PR A (cards, page), PR B (fold, fix, suggest), PR C
 
 1. **Not seen on a phone.** The Android build has no compiler in this environment; CI compiles it and runs the unit tests. No row above was looked at on a device or an emulator, and the real server was not talked to. First use may show a field that differs from the contract.
 2. **Composables without a test.** The tests cover the logic under the screens (list building, day words, page tail, wire, outbox). A draw, a layout and a tap have no test on this project's Android side, so rows that say "none (draw)" were read, not run.
-3. **Rows still open** are the empty ones above; PR B and PR C fill them.
+3. **Rows still open** are the empty ones above; PR C fills them.
+4. **Fold line placement.** The board draws the fold line inside the "While you were away" card. Here it sits inline under the newest card folded while away, and the Inbox card is not changed.

@@ -54,6 +54,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val sessions = SessionsController(app, client, _state, viewModelScope)
     private val noteFiles = NoteFileController(app, client, _state, viewModelScope)
     private val topics = TopicsController(client, _state, viewModelScope, { mainThreadId }, ::toUi) { OfferFlow.strip(it, _state.value.answeredOffers) }
+    private val topicActions = TopicActions(app, client, _state, viewModelScope) { topics.refresh() }
+    private val declines = FoldDeclineStore(app.getSharedPreferences(FoldDeclineStore.PREFS, Context.MODE_PRIVATE))
+    private val edits = TopicEdits(app, client, _state, viewModelScope, topicActions, topics, declines)
+    private val awayPrefs = app.getSharedPreferences(AWAY_PREFS, Context.MODE_PRIVATE)
     private val replyNotices = ReplyNotifier(app, client, _state, viewModelScope)
     private val localOffers = LocalOffers(
         app, _state,
@@ -109,9 +113,24 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onAskNote = ::askAboutNote,
         onOpenTopic = topics::openTopic, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
         onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
+        onUndoFolds = topicActions::undoFolds,
+        topicEdits = TopicEditActions(
+            onStartFold = edits::startFold, onToggle = edits::toggle, onCancelPick = edits::cancelPick, onName = edits::setName, onClearInto = edits::clearInto,
+            onFold = edits::fold, onMoveLoose = { edits.move(example.hq.spike.data.TopicTarget.Loose) },
+            onChoose = { purpose ->
+                val t = _state.value.topics
+                edits.choose(purpose, when (purpose) { ChoosePurpose.MoveTo -> t.pick?.from?.id; ChoosePurpose.MergeInto -> t.fix?.ref?.id; ChoosePurpose.FoldInto -> null })
+            },
+            onCloseChoice = edits::closeChoice, onQuery = edits::setQuery, onChoice = edits::choice,
+            onOpenFix = edits::openFix, onCloseFix = edits::closeFix, onFixStep = edits::fixStep, onFixName = edits::fixName,
+            onRename = edits::rename, onKeepOpen = edits::keepOpen, onRemove = edits::remove, onMoveOut = edits::startMove,
+            onFoldOffer = edits::foldOffer, onDeclineOffer = edits::declineOffer,
+        ),
     )
 
     init {
+        // Subjects already refused on this phone are not offered again.
+        _state.update { it.copy(topics = it.topics.copy(offerGone = declines.all())) }
         viewModelScope.launch { exporter.state.collect { e -> _state.update { it.copy(export = e) } } }
         viewModelScope.launch { services.connection.events.collect { if (!frozen) handle(it) } }
         viewModelScope.launch {
@@ -455,6 +474,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 // Only a message that is still starred is un-starred; one the person already took off is left alone.
                 if (_state.value.findMessage(notice.undoStar)?.starred == true) star(notice.undoStar)
             }
+            notice?.undoTopic != null -> {
+                _state.update { it.copy(notice = null) }
+                topicActions.undo(notice.undoTopic)
+            }
             notice?.openNote != null -> {
                 _state.update { it.copy(notice = null) }
                 noteFiles.open(notice.openNote)
@@ -646,7 +669,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
             it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false, chatsOpen = false,
-                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), topics = TopicsUi(config = it.topics.config))
+                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone))
         }
         sessions.cancelPoll()
         mergeQueued()
@@ -672,6 +695,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             openThread(threadId)
         }
     }
+
+    /** The app went out of sight: when, kept on this phone only, so the fold line can say how long the owner was away. */
+    fun left() = awayPrefs.edit().putLong(AWAY_LEFT, System.currentTimeMillis()).apply()
+
+    /** The app came to the front. */
+    fun returned() = topicActions.returned(awayPrefs.getLong(AWAY_LEFT, 0L).takeIf { it > 0L }, System.currentTimeMillis())
 
     fun focusComposer() = _state.update { it.copy(focusDraft = it.focusDraft + 1) }
 
@@ -910,6 +939,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private companion object {
         const val DRAFT_PREFS = "chat_drafts"
         const val PIN_PREFS = "chat_pins"
+        const val AWAY_PREFS = "chat_away"
+        const val AWAY_LEFT = "left_at"
         const val PIN_KEY = "ids"
         const val RESULT_MS = 6_000L
         const val ARCHIVE_UNDO_MS = 8_000L

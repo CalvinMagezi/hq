@@ -46,7 +46,7 @@ class TopicsController(
         state.update {
             val off = config?.enabled != true
             // Turning off clears everything drawn, so the chat reads as the flat chat at once; the caller reads the flat list again.
-            it.copy(topics = if (off) TopicsUi(config = config) else it.topics.copy(config = config))
+            it.copy(topics = if (off) TopicsUi(config = config, offerGone = it.topics.offerGone) else it.topics.copy(config = config))
         }
     }
 

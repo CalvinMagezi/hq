@@ -54,5 +54,6 @@ object TopicWords {
         is ChatItem.Work -> item.messages.lastOrNull()?.createdAt
         is ChatItem.Topic -> TopicItems.at(item.item)
         is ChatItem.Day -> item.at
+        is ChatItem.Fold -> null
     }?.takeIf { it.isNotBlank() }
 }

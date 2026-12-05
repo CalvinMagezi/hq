@@ -15,7 +15,7 @@ object TopicItems {
      * grouping on their own, a card or a header ends a run, a day label sits above the first card or group of a day, and messages the
      * list does not hold yet (the question just sent, the reply that just finished) follow at the end.
      */
-    fun build(messages: List<UiMessage>, items: List<TopicItem>, zone: ZoneId = ZoneId.systemDefault()): List<ChatItem> {
+    fun build(messages: List<UiMessage>, items: List<TopicItem>, zone: ZoneId = ZoneId.systemDefault(), folds: AwayFolds? = null): List<ChatItem> {
         if (items.isEmpty()) return WorkRows.build(messages)
         val byId = messages.associateBy { it.id }
         val held = HashSet<String>()
@@ -41,6 +41,8 @@ object TopicItems {
                 if (day != null) lastDay = day
             }
             out += ChatItem.Topic(item)
+            // The fold line of a return stands right under the newest card folded while the owner was away.
+            if (folds != null && item.itemId == folds.afterItem) out += ChatItem.Fold(folds)
         }
         messages.filter { it.id !in held }.forEach { run += it }
         flush()

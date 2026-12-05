@@ -24,6 +24,7 @@ class TopicItemsTest {
             is ChatItem.Work -> "work"
             is ChatItem.Topic -> it.item.itemId
             is ChatItem.Day -> "day"
+            is ChatItem.Fold -> "fold"
         }
     }
 
@@ -61,6 +62,13 @@ class TopicItemsTest {
         assertTrue(WorkRows.indexOfMessage(list, "b") >= 0)
         assertEquals(-1, WorkRows.indexOfMessage(list, "middle"))
         assertEquals(WorkRows.indexOfMessage(list, "z"), TopicItems.indexOfItem(list, "m:z"))
+    }
+
+    @Test fun theFoldLineStandsRightUnderTheNewestCardFoldedWhileAway() {
+        val items = listOf(card("f1"), card("f2", last = "2026-12-04T12:00:00Z"), msg("z"))
+        val folds = AwayFolds(2, 3_840_000, listOf(1L, 2L), true, "card:f2")
+        val out = TopicItems.build(listOf(ui("z")), items, utc, folds)
+        assertEquals(listOf("day", "card:f1", "card:f2", "fold", "m:z"), kinds(out))
     }
 
     @Test fun anOlderPageJoinsAboveWithoutRepeatingWhatIsHeld() {
