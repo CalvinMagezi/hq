@@ -3,6 +3,7 @@ package example.hq.spike.ui.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,9 +47,9 @@ typealias OpenTopic = (TopicRef, String?) -> Unit
 
 /** One topic item of the list by its kind. A message is not drawn here: it is a bubble. */
 @Composable
-fun TopicRowView(item: TopicItem, lit: Boolean, onOpen: OpenTopic, onOpenGroup: (String) -> Unit) {
+fun TopicRowView(item: TopicItem, lit: Boolean, onOpen: OpenTopic, onOpenGroup: (String) -> Unit, onFix: (TopicRef) -> Unit = {}) {
     when (item) {
-        is TopicItem.Card -> TopicCardView(item, lit, onOpen)
+        is TopicItem.Card -> TopicCardView(item, lit, onOpen, onFix = onFix)
         is TopicItem.Marker -> TopicMarkerView(item, onOpen)
         is TopicItem.TagHeader -> TagHeaderView(item, onOpen)
         is TopicItem.Group -> TopicGroupView(item, onOpenGroup)
@@ -70,15 +71,17 @@ private fun stretchWords(first: String, last: String, count: Int): String {
 
 /** A folded topic at the place its work happened: its name, where it stands, when, and how many messages it holds. One button; the state is in words as well as a dot. */
 @Composable
-fun TopicCardView(item: TopicItem.Card, lit: Boolean, onOpen: OpenTopic, modifier: Modifier = Modifier) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun TopicCardView(item: TopicItem.Card, lit: Boolean, onOpen: OpenTopic, modifier: Modifier = Modifier, onFix: (TopicRef) -> Unit = {}) {
     val state = stringResource(if (item.needsOwner) R.string.topic_state_needs_you else if (item.running) R.string.topic_state_running else R.string.topic_state_quiet)
     val whenWords = stretchWords(item.firstAt, item.lastActivityAt, item.count)
     val line = item.line.orEmpty()
     val label = stringResource(R.string.topic_card_label, item.topic.name, state, line, whenWords)
+    val fixLabel = stringResource(R.string.topic_fix_action)
     Column(
         modifier.fillMaxWidth().clip(CardShape).background(if (lit) Mts.Surface200 else Mts.Surface100)
             .border(1.dp, if (item.needsOwner) Mts.Amber else Mts.Hairline, CardShape)
-            .clickable(role = Role.Button) { onOpen(item.topic, item.firstMessageId.ifBlank { null }) }
+            .combinedClickable(role = Role.Button, onLongClickLabel = fixLabel, onLongClick = { onFix(item.topic) }) { onOpen(item.topic, item.firstMessageId.ifBlank { null }) }
             .semantics(mergeDescendants = true) { contentDescription = label }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),

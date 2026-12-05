@@ -151,6 +151,20 @@ sealed interface TopicTarget {
     }
 }
 
+/** HQ's offer to fold messages into a topic (`meta.fold_offer`): a name and the messages. Anything else is not an offer. */
+data class FoldOffer(val name: String, val messageIds: List<String>) {
+    companion object {
+        fun from(o: JSONObject?): FoldOffer? {
+            if (o == null) return null
+            val name = o.optString("name", "").trim()
+            val ids = o.optJSONArray("message_ids").strings().filter { it.isNotBlank() }
+            return if (name.isNotEmpty() && name.length <= MAX_NAME && ids.isNotEmpty()) FoldOffer(name, ids) else null
+        }
+
+        private const val MAX_NAME = 80
+    }
+}
+
 /** The codes an action's `{"error": "<code>"}` answer carries, so the app can say what went wrong in words. */
 enum class TopicError(val code: String) {
     UnknownTopic("unknown_topic"), UnknownMessage("unknown_message"), TopicsOff("topics_off"), Changed("changed"), AlreadyUndone("already_undone"),

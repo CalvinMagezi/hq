@@ -33,7 +33,7 @@ class TopicActions(
      * Runs one action and tells the owner what came of it: [done] words it for the line, with Undo when the answer carries an event.
      * [onDone] runs after a success (closing a sheet, leaving selection mode).
      */
-    fun act(done: (TopicActionResult) -> String, onDone: () -> Unit = {}, run: suspend (opId: String) -> TopicActionResult) {
+    fun act(done: (TopicActionResult) -> String, onDone: () -> Unit = {}, onFail: () -> Unit = {}, run: suspend (opId: String) -> TopicActionResult) {
         scope.launch {
             try {
                 val result = run(UUID.randomUUID().toString())
@@ -41,6 +41,7 @@ class TopicActions(
                 say(done(result), result.undoEvent)
                 refresh()
             } catch (e: HqUnavailable) {
+                onFail()
                 say(app.getString(errorWords(e)))
             }
         }

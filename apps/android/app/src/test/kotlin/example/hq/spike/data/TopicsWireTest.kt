@@ -64,6 +64,24 @@ class TopicsWireTest {
         assertNull(bare.settledAt)
     }
 
+    @Test fun aFoldOfferAndTheTopicsAReplyDrewOnAreReadFromMeta() {
+        val m = StoredMessage.from(
+            JSONObject(
+                """{"message_id":"m9","thread_id":"main","role":"assistant","content":"Sure","created_at":"2026-12-05T10:00:00Z",
+                  "meta":{"fold_offer":{"name":" Supplier quote ","message_ids":["a","b"]},"from_topics":[{"id":"t1","tag":"rent","name":"Rent"},{"nope":1}]}}""",
+            ),
+        )
+        assertEquals(FoldOffer("Supplier quote", listOf("a", "b")), m.workMeta.foldOffer)
+        assertEquals(listOf("t1"), m.workMeta.fromTopics.map { it.id })
+    }
+
+    @Test fun anOfferWithNoNameOrNoMessagesIsNotAnOffer() {
+        assertNull(FoldOffer.from(JSONObject("""{"name":"","message_ids":["a"]}""")))
+        assertNull(FoldOffer.from(JSONObject("""{"name":"X","message_ids":[]}""")))
+        assertNull(FoldOffer.from(JSONObject("""{"name":"${"x".repeat(81)}","message_ids":["a"]}""")))
+        assertNull(FoldOffer.from(null))
+    }
+
     @Test fun aKindThisAppDoesNotKnowIsSkippedAndTheRestStays() {
         val v = TopicsWire.view(
             """{"view":"topics","rev":1,"items":[
