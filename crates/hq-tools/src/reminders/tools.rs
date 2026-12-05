@@ -1,7 +1,6 @@
 //! Agent tools over reminders: `remind_create`, `remind_list`, `remind_update`, `remind_cancel`.
-//! Registered for the owner's own sessions on every surface, and in the MCP gateway. A guest never
-//! gets them (the telegram guest profile denies them, and a Discord guest is refused here), and
-//! none of them can run from an unattended turn, so a firing cannot set reminders of its own.
+//! Registered for the owner's own sessions on every surface, and in the MCP gateway. None of them
+//! can run from an unattended turn, so a firing cannot set reminders of its own.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -32,8 +31,6 @@ pub const TAINTED_SESSION_ARG: &str = "_hq_tainted_session";
 pub struct ReminderOrigin {
     /// The mirrored `chat_threads` id, when the chat has one.
     pub thread_id: Option<String>,
-    /// A guest of the owner's chat: may not set reminders.
-    pub guest: bool,
     /// Set from the Reminders screen rather than a chat (the REST routes).
     pub ui: bool,
 }
@@ -52,7 +49,6 @@ impl ReminderOrigin {
         };
         Self {
             thread_id,
-            guest: identity.family_guest.is_some(),
             ui: false,
         }
     }
@@ -97,13 +93,6 @@ struct Shared {
 }
 
 impl Shared {
-    fn refuse_guest(&self) -> Result<()> {
-        if self.origin.as_ref().is_some_and(|o| o.guest) {
-            bail!("reminders are for the owner only");
-        }
-        Ok(())
-    }
-
     /// The zone the owner's times mean: the call's own `tz`, else their saved zone.
     fn zone(&self, args: &Value) -> Result<Tz> {
         if let Some(name) = str_arg(args, "tz") {
@@ -287,7 +276,6 @@ impl HqTool for RemindCreate {
         )
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        self.0.refuse_guest()?;
         let title = str_arg(&args, "title").ok_or_else(|| anyhow::anyhow!("title is required"))?;
         let tz = self.0.zone(&args)?;
         let now = Utc::now().timestamp();
@@ -360,7 +348,6 @@ impl HqTool for RemindList {
         true
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        self.0.refuse_guest()?;
         let statuses: &[&str] = match str_arg(&args, "status").unwrap_or("active") {
             "all" => &[],
             "done" => &[STATUS_DONE, "cancelled", "lapsed"],
@@ -418,7 +405,6 @@ impl HqTool for RemindUpdate {
         true
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        self.0.refuse_guest()?;
         let id = str_arg(&args, "id").ok_or_else(|| anyhow::anyhow!("id is required"))?;
         let current = find(&self.0.db, id)?;
         if current.status != STATUS_ACTIVE {
@@ -484,7 +470,6 @@ impl HqTool for RemindCancel {
         true
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        self.0.refuse_guest()?;
         let id = str_arg(&args, "id").ok_or_else(|| anyhow::anyhow!("id is required"))?;
         let current = find(&self.0.db, id)?;
         let now = Utc::now().timestamp();
@@ -648,23 +633,6 @@ mod tests {
                 .await
                 .is_ok()
         );
-    }
-
-    #[tokio::test]
-    async fn a_guest_cannot_set_list_or_change_reminders() {
-        let (_, t) = tools(Some(ReminderOrigin {
-            guest: true,
-            ..ReminderOrigin::default()
-        }));
-        for (name, args) in [
-            ("remind_create", json!({"title": "x", "in_minutes": 5})),
-            ("remind_list", json!({})),
-            ("remind_update", json!({"id": "x"})),
-            ("remind_cancel", json!({"id": "x"})),
-        ] {
-            let err = tool(&t, name).execute(args).await.unwrap_err();
-            assert!(err.to_string().contains("owner only"), "{name}: {err}");
-        }
     }
 
     #[tokio::test]

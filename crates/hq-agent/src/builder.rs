@@ -562,8 +562,6 @@ impl SessionBuilder {
         use hq_core::self_management::Provenance;
         if self.subagent_depth > 0 {
             Provenance::SubAgent
-        } else if !self.reads_owner_history() {
-            Provenance::Guest
         } else if self.ask_turn {
             Provenance::Ask
         } else if self.unattended {
@@ -704,7 +702,7 @@ impl SessionBuilder {
         };
         // The person's own sessions hear what HQ can do on this install, so the model can offer
         // something when it fits. Built without reading usage: adoption data stays on the device.
-        // Sub-agents, guests and custom prompts do not get it.
+        // Sub-agents and custom prompts do not get it.
         let capability_block = (self.subagent_depth == 0
             && self.system_prompt.is_none()
             && session_config.agent_name == hq_db::adoption::OWNER_AGENT)

@@ -7,7 +7,7 @@
 
 // The moved files name these as `crate::registry::...`; importing them here keeps every path in
 // them valid without edits.
-use hq_tool_api::{family_confirm, family_guest, registry};
+use hq_tool_api::registry;
 
 pub mod imagegen;
 pub mod remote_mcp;

@@ -38,20 +38,15 @@ use hq_db::harness_sessions_registry as registry;
 pub fn create_harness_session_tools(
     db: Arc<Database>,
     chat: Option<WatchingChat>,
-    family_guest: Option<crate::family_guest::FamilyGuestContext>,
 ) -> Vec<Box<dyn HqTool>> {
-    let family_guest_for_attach = family_guest.clone();
-    let family_guest_for_handoff = family_guest.clone();
     vec![
         Box::new(HarnessSessionHandoffTool {
             db: db.clone(),
             chat: chat.clone(),
-            family_guest: family_guest_for_handoff,
         }),
         Box::new(HarnessSessionSpawnTool {
             db: db.clone(),
             chat: chat.clone(),
-            family_guest,
         }),
         Box::new(HarnessSessionListTool { db: db.clone() }),
         Box::new(HarnessSessionStatusTool { db: db.clone() }),
@@ -106,7 +101,6 @@ pub fn create_harness_session_tools(
         Box::new(HarnessSessionAttachTool {
             db: db.clone(),
             chat: chat.clone(),
-            family_guest: family_guest_for_attach,
         }),
         Box::new(HarnessSessionResumeTool { db, chat }),
     ]

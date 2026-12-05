@@ -18,7 +18,6 @@ mod json;
 pub mod next_step;
 use crate::task_placement as placement;
 mod completed;
-mod scoped;
 mod tools_bulk;
 mod tools_graph;
 mod tools_lease;
@@ -45,7 +44,6 @@ pub use placement::{
     Placement, create_task_in, derive_id_prefix, find_or_create_folder, find_or_create_initiative,
     resolve_space_id, slug,
 };
-pub use scoped::{ensure_person_space, scope_task_tools};
 use tools_bulk::{TaskCreateManyTool, TaskUpdateManyTool};
 use tools_graph::TaskRelatedTool;
 use tools_lease::*;

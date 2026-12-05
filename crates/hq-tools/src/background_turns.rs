@@ -33,11 +33,6 @@ pub struct WatchOrigin {
     pub platform: &'static str,
     pub chat_id: String,
     pub user_id: String,
-    /// A restricted audience (a guest): it may not tie a watch to a task, since the watch writes onto it.
-    pub restricted: bool,
-    /// A Discord family guest. A watch fires later as an unattended owner turn, so a guest may
-    /// not create one. (A Telegram guest never gets `watch_create`: its profile denies it.)
-    pub guest: bool,
 }
 
 impl WatchOrigin {
@@ -56,8 +51,6 @@ impl WatchOrigin {
             platform,
             chat_id,
             user_id: identity.user_id.clone(),
-            restricted: !identity.scope.is_unrestricted(),
-            guest: identity.family_guest.is_some(),
         })
     }
 
@@ -124,8 +117,7 @@ fn row_summary(row: &BackgroundTurnRow) -> Value {
 
 pub struct BackgroundTurnStatusTool {
     db: Arc<Database>,
-    /// The chat this session answers, when it is a relay chat. A guest's chat must not read
-    /// the owner's turns (their prompts and results) by guessing a short ref.
+    /// The chat this session answers, when it is a relay chat.
     origin: Option<WatchOrigin>,
 }
 
@@ -211,9 +203,6 @@ impl HqTool for WatchCreateTool {
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let origin = require_origin(&self.origin)?;
-        if origin.guest {
-            anyhow::bail!("watches are for the owner only; a guest cannot create one");
-        }
         let prompt = arg_str(&args, "prompt");
         if prompt.trim().is_empty() {
             anyhow::bail!("prompt is required");
@@ -231,11 +220,6 @@ impl HqTool for WatchCreateTool {
         let id = uuid::Uuid::new_v4().to_string();
         let now = chrono::Utc::now().timestamp();
         let task_ref = arg_str(&args, "task_id");
-        if !task_ref.trim().is_empty() && origin.restricted {
-            anyhow::bail!(
-                "this chat cannot attach a watch to a task; ask the owner to set the watch up in their own chat"
-            );
-        }
         let (row, followed) = self.db.with_conn(|c| {
             hq_db::tasks::in_write_tx(c, |c| {
                 background_turns::insert_watch(
@@ -475,49 +459,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_restricted_chat_cannot_attach_a_watch_to_a_task() {
-        let db = Arc::new(Database::open_memory().unwrap());
-        db.with_conn(|c| {
-            hq_db::tasks::create_initiative(c, "in-1", "personal", None, "Work", "work", "WK")?;
-            hq_db::tasks::create_task(
-                c,
-                "tk-1",
-                "in-1",
-                &hq_db::tasks::NewTask {
-                    title: "Private",
-                    created_by: "t",
-                    ..Default::default()
-                },
-            )?;
-            Ok(())
-        })
-        .unwrap();
-        let mut origin = telegram_origin().unwrap();
-        origin.restricted = true;
-        let tools = create_watch_tools(db.clone(), Some(origin));
-        let err = tools[0]
-            .execute(json!({ "interval_minutes": 10, "prompt": "x", "task_id": "WK-001" }))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("cannot attach"), "{err}");
-        assert!(
-            !err.contains("Private") && !err.contains("WK-001"),
-            "the refusal says nothing about the task"
-        );
-        assert!(
-            db.with_conn(background_turns::list_running)
-                .unwrap()
-                .is_empty(),
-            "no watch was left behind"
-        );
-        let plain = tools[0]
-            .execute(json!({ "interval_minutes": 10, "prompt": "x" }))
-            .await;
-        assert!(plain.is_ok(), "a watch with no task is still fine");
-    }
-
-    #[tokio::test]
     async fn watch_create_reads_the_row_back_and_clamps() {
         let db = Arc::new(Database::open_memory().unwrap());
         let tools = create_watch_tools(db.clone(), telegram_origin());
@@ -548,29 +489,6 @@ mod tests {
         tools[2].execute(json!({ "id": short })).await.unwrap();
         let listed = tools[1].execute(json!({})).await.unwrap();
         assert!(listed["watches"].as_array().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_family_guest_cannot_create_a_watch() {
-        let db = Arc::new(Database::open_memory().unwrap());
-        let mut identity = RequestIdentity::from_discord(7);
-        identity.family_guest = Some(hq_core::identity::FamilyGuestInfo {
-            name: "Sam".into(),
-            origin_channel_id: 7,
-            owner_name: "the owner".into(),
-            allowed_harnesses: vec![],
-        });
-        let tools = create_watch_tools(db.clone(), WatchOrigin::from_identity(&identity));
-        let err = tools[0]
-            .execute(json!({ "interval_minutes": 10, "prompt": "x" }))
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("owner only"), "{err}");
-        assert!(
-            db.with_conn(background_turns::list_running)
-                .unwrap()
-                .is_empty()
-        );
     }
 
     #[tokio::test]

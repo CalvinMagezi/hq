@@ -88,15 +88,14 @@ impl Handler {
         allowed
     }
 
-    /// True if authorized as owner (DM/mention) or authorized as a family guest.
+    /// True if authorized as owner (DM/mention).
     pub(super) async fn authorized(&self, msg: &Message, bot_id: UserId) -> bool {
-        self.authorized_owner(msg, bot_id).await || self.family_authorized(msg).await
+        self.authorized_owner(msg, bot_id).await
     }
 
-    /// Persist the last active channel, read by the mailbox poller here and by
-    /// `hq notify-restart` through `DISCORD-PRESENCE.md`.
+    /// Persist the last active channel, read by `hq notify-restart` through
+    /// `DISCORD-PRESENCE.md`.
     pub(super) async fn record_presence(&self, channel: u64) {
-        *self.active_channel_id.lock().await = Some(channel);
         let presence_dir = self.vault_path.join("_system");
         let _ = std::fs::create_dir_all(&presence_dir);
         let content = format!(
@@ -106,8 +105,7 @@ impl Handler {
         let _ = std::fs::write(presence_dir.join("DISCORD-PRESENCE.md"), content);
     }
 
-    /// Only an allowlisted human in a DM gets the link. Checked here rather than
-    /// trusted from the message gate, which also admits family users.
+    /// Only an allowlisted human in a DM gets the link.
     async fn login_decision(
         &self,
         user_id: u64,
@@ -141,28 +139,6 @@ impl Handler {
             let reply = login_text(decision, "!login", LOGIN_DM_WARNING);
             let _ = effective_channel.say(&ctx.http, reply).await;
             return true;
-        }
-        if self.family_authorized(msg).await {
-            if lower == "!model"
-                || lower.starts_with("!model ")
-                || lower == "!backend"
-                || lower.starts_with("!backend ")
-            {
-                let owner = self.owner_name();
-                let reply = format!(
-                    "!model is only available to {owner}. You're a guest — ask me questions and I'll loop {owner} in when needed."
-                );
-                let _ = effective_channel.say(&ctx.http, reply).await;
-                return true;
-            }
-            if crate::chat_commands::is_permission_command(lower) {
-                let owner = self.owner_name();
-                let reply = format!(
-                    "!permission is only available to {owner}. You're a guest — ask me questions and I'll loop {owner} in when needed."
-                );
-                let _ = effective_channel.say(&ctx.http, reply).await;
-                return true;
-            }
         }
         let reply = if lower == "!model" || lower.starts_with("!model ") {
             let name = content.split_whitespace().nth(1).unwrap_or("");
@@ -200,18 +176,12 @@ impl Handler {
         content: &str,
         lower: &str,
     ) -> ControlFlow<(), Option<String>> {
-        // The family channel and its threads are guest chats, whoever types there.
-        let is_owner = !self.family_authorized(msg).await
-            && !self
-                .is_family_channel_or_thread(effective_channel.get())
-                .await;
         let reply = crate::chat_commands::registry_command(
             lower,
             content,
             "discord",
             effective_channel.get(),
             None,
-            is_owner,
             || {
                 let config = hq_core::config::HqConfig::load().ok()?;
                 Database::open(&config.db_path()).ok().map(Arc::new)
@@ -272,10 +242,6 @@ impl Handler {
             super::chat_place(msg, channel_key, &title),
             self.thread_sync.clone(),
         );
-        let guest_name = self
-            .family_user_name(msg.author.id.get())
-            .map(|s| s.to_string());
-        let scope = self.disclosure_scope(msg.author.id.get(), guest_name.is_some());
         // A quote of someone else's words is untrusted text in this turn.
         let bot_id = ctx.cache.current_user().id;
         let untrusted_input = self
@@ -291,8 +257,6 @@ impl Handler {
             placeholder.id,
             images,
             mirror.clone(),
-            guest_name,
-            scope,
             untrusted_input,
         )
         .await;
@@ -471,36 +435,6 @@ impl Handler {
                     tracing::warn!(error = %e, token, "discord: value-bus record_engagement failed");
                     format!("Failed to record: {e}")
                 }
-            }
-        } else if let Some((action, token)) = parse_family_button_id(id) {
-            if !self
-                .accept_button(ctx, &comp, token, "family-confirm")
-                .await
-            {
-                return;
-            }
-            let action = if action == "approve" {
-                hq_daemon::FamilyAction::Approve
-            } else {
-                hq_daemon::FamilyAction::Deny
-            };
-            if let Some((guest_reply, origin_channel_id)) =
-                hq_daemon::family_confirm::resolve_family_action(&self.vault_path, token, action)
-                    .await
-            {
-                let origin_channel = ChannelId::new(origin_channel_id);
-                for chunk in split_message(&guest_reply, DC_MESSAGE_CHARS) {
-                    if let Err(e) = origin_channel.say(&ctx.http, &chunk).await {
-                        tracing::warn!(
-                            error = %e,
-                            origin_channel_id,
-                            "failed to deliver family confirm reply to guest thread"
-                        );
-                    }
-                }
-                "Done — relayed to family thread.".to_string()
-            } else {
-                "This family request has already been handled or expired.".to_string()
             }
         } else {
             return;

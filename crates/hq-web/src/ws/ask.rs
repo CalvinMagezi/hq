@@ -762,7 +762,7 @@ mod tests {
         let runner: Arc<dyn AskRunner> = Arc::new(WebAskRunner::new(&state));
         cell.set(runner).ok();
         let db = Arc::new(state.db.clone());
-        let mut tools = create_ask_tools_with(db, cell, None);
+        let mut tools = create_ask_tools_with(db, cell);
         let result_tool = tools.pop().unwrap();
         let ask_tool = tools.pop().unwrap();
 
@@ -834,7 +834,7 @@ mod tests {
         let cell: RunnerCell = Arc::new(OnceLock::new());
         let runner: Arc<dyn AskRunner> = Arc::new(WebAskRunner::new(&state));
         cell.set(runner).ok();
-        let tool = create_ask_tools_with(Arc::new(state.db.clone()), cell, None)
+        let tool = create_ask_tools_with(Arc::new(state.db.clone()), cell)
             .pop()
             .unwrap();
         let got = tokio::time::timeout(

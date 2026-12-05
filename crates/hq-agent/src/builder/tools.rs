@@ -140,14 +140,6 @@ impl SessionBuilder {
             vault_path.to_path_buf(),
             shared_db.clone(),
         );
-        // Restricted audiences (FR-072) only see vault context labelled for them.
-        if let (Some(id), Ok(vault)) = (
-            self.identity.as_ref(),
-            hq_vault::VaultClient::new(vault_path.to_path_buf()),
-        ) {
-            tools =
-                hq_tools::vault::scope_vault_tools(tools, std::sync::Arc::new(vault), &id.scope);
-        }
 
         // The owner's own web chat may read its own thread's messages through `context_packet`.
         if let (Some(thread), Ok(vault)) = (
@@ -201,57 +193,46 @@ impl SessionBuilder {
         // drops the ones marked live_user_turn_only from unattended sessions.
         tools.extend(hq_tools_web::remote_mcp::create_remote_mcp_tools(
             &hq_db::bridge_setup::resolve_remote_mcp(&self.config),
-            self.identity
-                .as_ref()
-                .and_then(hq_tool_api::family_guest::FamilyGuestContext::from_identity),
             self.config.governance.remote_mcp_ask,
         ));
 
-        // Model control (Copilot catalog, primary switch) is for the owner only.
-        let owner_scope = self
-            .identity
-            .as_ref()
-            .is_none_or(|id| matches!(id.scope, hq_core::privacy::DisclosureScope::Unrestricted));
-        if owner_scope {
-            // Which of these this turn has comes from the self-management table, not from a list here.
-            let provenance = self.provenance();
-            tools.extend(
-                hq_tools::model_control::create_model_tools()
-                    .into_iter()
-                    .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
-            );
-            // Settings cards: the owner's own typed turn only, from the same table.
-            tools.extend(
-                hq_tools::settings_show::create_settings_show_tools()
-                    .into_iter()
-                    .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
-            );
-            // Notifications reach the owner's phone, so a restricted audience cannot send them.
-            if let Some(ref db) = shared_db {
-                tools.extend(hq_tools::notify::create_notify_tools(
-                    db.clone(),
-                    vault_path.to_path_buf(),
-                    Some(&self.config),
-                ));
-                // Clearing what no longer needs the owner: the tool refuses a launched helper and
-                // a background turn itself, and a restricted audience never reaches this block.
-                // It was registered over MCP only, so the owner's own chat could not call it.
-                tools.extend(hq_tools::inbox_clear::create_inbox_clear_tools(
-                    db.clone(),
-                    Some(&self.config),
-                ));
-                // Reminders ring the owner's phone, so only the owner's own sessions set them.
-                let origin = self
-                    .identity
-                    .as_ref()
-                    .map(|id| hq_tools::reminders::tools::ReminderOrigin::from_identity(db, id));
-                tools.extend(hq_tools::reminders::tools::create_remind_tools(
-                    db.clone(),
-                    vault_path.to_path_buf(),
-                    origin,
-                    &self.config.reminders,
-                ));
-            }
+        // Which of these this turn has comes from the self-management table, not from a list here.
+        let provenance = self.provenance();
+        tools.extend(
+            hq_tools::model_control::create_model_tools()
+                .into_iter()
+                .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
+        );
+        // Settings cards: the owner's own typed turn only, from the same table.
+        tools.extend(
+            hq_tools::settings_show::create_settings_show_tools()
+                .into_iter()
+                .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
+        );
+        if let Some(ref db) = shared_db {
+            tools.extend(hq_tools::notify::create_notify_tools(
+                db.clone(),
+                vault_path.to_path_buf(),
+                Some(&self.config),
+            ));
+            // Clearing what no longer needs the owner: the tool refuses a launched helper and
+            // a background turn itself.
+            // It was registered over MCP only, so the owner's own chat could not call it.
+            tools.extend(hq_tools::inbox_clear::create_inbox_clear_tools(
+                db.clone(),
+                Some(&self.config),
+            ));
+            // Reminders ring the owner's phone, so only the owner's own sessions set them.
+            let origin = self
+                .identity
+                .as_ref()
+                .map(|id| hq_tools::reminders::tools::ReminderOrigin::from_identity(db, id));
+            tools.extend(hq_tools::reminders::tools::create_remind_tools(
+                db.clone(),
+                vault_path.to_path_buf(),
+                origin,
+                &self.config.reminders,
+            ));
         }
 
         // Git / GitHub — these existed only in the MCP registry, so an agent
@@ -314,14 +295,6 @@ impl SessionBuilder {
         tools
     }
 
-    /// Whether this session may search and restore the owner's chats: no identity (CLI, daemon) or
-    /// the owner's own, unrestricted and not a family guest.
-    pub(super) fn reads_owner_history(&self) -> bool {
-        self.identity
-            .as_ref()
-            .is_none_or(hq_core::identity::RequestIdentity::acts_for_owner)
-    }
-
     /// Self-update, host harness sessions, background turns and native
     /// tasks, which all need the shared database.
     fn db_backed_tools(
@@ -331,29 +304,26 @@ impl SessionBuilder {
     ) -> Vec<Box<dyn hq_tools::HqTool>> {
         let mut tools: Vec<Box<dyn hq_tools::HqTool>> = Vec::new();
 
-        // Fold blocks and spill notes name these tools. They read every thread, so only the
-        // owner's own sessions get them, never a family guest or a restricted audience.
-        if self.reads_owner_history() {
-            tools.push(Box::new(hq_tools::session_search::SessionSearchTool::new(
+        // Fold blocks and spill notes name these tools. They read every thread.
+        tools.push(Box::new(hq_tools::session_search::SessionSearchTool::new(
+            db.clone(),
+        )));
+        tools.push(Box::new(hq_tools::session_search::HistoryRestoreTool::new(
+            db.clone(),
+        )));
+        tools.push(Box::new(hq_tools::spill::ToolOutputReadTool::new(
+            vault_path.to_path_buf(),
+        )));
+        // Opens one topic of the main chat, and tidies them when asked. Only while Topics is on, so a phone that never
+        // turned it on pays nothing for it; it is a deferred tool, found by its hint or by
+        // the topic list's own heading.
+        if hq_db::owner_prefs::topics_on(db, self.config.topics.enabled) {
+            tools.push(Box::new(hq_tools::topic_read::TopicReadTool::new(
                 db.clone(),
             )));
-            tools.push(Box::new(hq_tools::session_search::HistoryRestoreTool::new(
+            tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(
                 db.clone(),
             )));
-            tools.push(Box::new(hq_tools::spill::ToolOutputReadTool::new(
-                vault_path.to_path_buf(),
-            )));
-            // Opens one topic of the main chat, and tidies them when asked. Only while Topics is on, so a phone that never
-            // turned it on pays nothing for it; it is a deferred tool, found by its hint or by
-            // the topic list's own heading.
-            if hq_db::owner_prefs::topics_on(db, self.config.topics.enabled) {
-                tools.push(Box::new(hq_tools::topic_read::TopicReadTool::new(
-                    db.clone(),
-                )));
-                tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(
-                    db.clone(),
-                )));
-            }
         }
 
         // Self-update lifecycle — branch + test + reinstall of HQ's own binary
@@ -371,9 +341,6 @@ impl SessionBuilder {
                 self.identity
                     .as_ref()
                     .and_then(|i| watching_chat(i, &self.config.agent_host, db)),
-                self.identity
-                    .as_ref()
-                    .and_then(hq_tool_api::family_guest::FamilyGuestContext::from_identity),
             ),
         );
         hq_tools::a2a::install_delegation();
@@ -416,7 +383,7 @@ impl SessionBuilder {
                     db.clone(),
                     vault.clone(),
                 )));
-            } else if self.owner_approval.is_some() && self.reads_owner_history() {
+            } else if self.owner_approval.is_some() {
                 // Only a chat the owner drives, where a job can wait for their approval.
                 tools.push(Box::new(hq_tools::github::coder::HqCoderTool::new(
                     db.clone(),
@@ -429,11 +396,7 @@ impl SessionBuilder {
                 db.clone(),
                 origin_thread,
             );
-            // Restricted audiences (FR-073) only reach their own person-scoped task space.
-            tools.extend(match self.identity.as_ref() {
-                Some(id) => hq_tools::tasks::scope_task_tools(task_tools, db.clone(), &id.scope),
-                None => task_tools,
-            });
+            tools.extend(task_tools);
         }
         tools
     }
@@ -623,8 +586,7 @@ impl SessionBuilder {
         let preset = {
             let agent_name = &session_config.agent_name;
             if agent_name != "hq" && self.subagent_depth == 0 {
-                let profile = crate::tool_policy::load_vault_profile(vault_path, agent_name)
-                    .or_else(|| crate::tool_policy::default_profile_for_agent(agent_name));
+                let profile = crate::tool_policy::load_vault_profile(vault_path, agent_name);
                 if let Some(p) = profile {
                     crate::tool_policy::Preset::Named(p)
                 } else {

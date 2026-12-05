@@ -10,8 +10,6 @@ use teloxide::prelude::*;
 use teloxide::types::{BotCommand, BotCommandScope};
 use tokio::sync::Mutex as TokioMutex;
 
-use super::access::TelegramRole;
-use super::caller_context::CallerContext;
 use crate::relay_common::ChannelState;
 
 /// Publish HQ's slash-command list to Telegram so autocomplete reflects what
@@ -71,26 +69,7 @@ pub struct CommandContext<'a> {
     pub text_clean: &'a str,
     pub text_lower: &'a str,
     pub threads: Arc<TokioMutex<HashMap<i64, ChannelState>>>,
-    pub caller: &'a CallerContext,
     pub hq_cfg: &'a hq_core::config::HqConfig,
-}
-
-/// Guest-only commands return true when handled (caller should return early).
-pub async fn require_owner(ctx: &CommandContext<'_>, feature: &str) -> anyhow::Result<bool> {
-    use teloxide::prelude::Requester;
-    if ctx.caller.role == TelegramRole::Owner {
-        return Ok(false);
-    }
-    ctx.bot
-        .send_message(
-            ctx.msg.chat.id,
-            format!(
-                "{feature} is only available to {}. You're a guest — ask me questions and I'll loop {} in when needed.",
-                ctx.caller.owner_name, ctx.caller.owner_name
-            ),
-        )
-        .await?;
-    Ok(true)
 }
 
 /// Returns true if the message was a /model command.
@@ -109,9 +88,6 @@ pub async fn handle_model(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
         || trimmed.starts_with("!model ");
     if !is_model_cmd {
         return Ok(false);
-    }
-    if require_owner(ctx, "Model override").await? {
-        return Ok(true);
     }
 
     let name = ctx.text_clean.split_whitespace().nth(1).unwrap_or("");
@@ -133,9 +109,6 @@ pub async fn handle_backend(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
     let is_switch = lower.starts_with("/backend ") || lower.starts_with("!backend ");
     if !is_bare && !is_switch {
         return Ok(false);
-    }
-    if require_owner(ctx, "Backend switch").await? {
-        return Ok(true);
     }
 
     let config = hq_core::config::HqConfig::load().unwrap_or_default();
@@ -259,12 +232,11 @@ pub async fn handle_login(ctx: &CommandContext<'_>) -> anyhow::Result<bool> {
     if !crate::chat_commands::is_login_command(ctx.text_lower) {
         return Ok(false);
     }
-    let is_owner = ctx.caller.role == TelegramRole::Owner;
-    let decision = login_reply(ctx.msg.chat.is_private(), is_owner, || {
+    let decision = login_reply(ctx.msg.chat.is_private(), true, || {
         mint_login_link(ctx.hq_cfg, TELEGRAM_LOGIN_LABEL)
     });
     let reply = match decision {
-        LoginReply::NotOwner => return require_owner(ctx, "/login").await,
+        LoginReply::NotOwner => return Ok(false),
         LoginReply::NotPrivate => LOGIN_NOT_PRIVATE_REPLY.to_string(),
         LoginReply::NotConfigured => LOGIN_UNCONFIGURED_REPLY.to_string(),
         LoginReply::Link(link) => format!("{link}\n\n{LOGIN_LINK_WARNING}"),
@@ -307,9 +279,6 @@ pub async fn handle_permission_pin(ctx: &CommandContext<'_>) -> anyhow::Result<b
     use teloxide::prelude::Requester;
     if !crate::chat_commands::is_permission_command(ctx.text_lower) {
         return Ok(false);
-    }
-    if require_owner(ctx, "Permission preset pinning").await? {
-        return Ok(true);
     }
     let arg = crate::chat_commands::permission_arg(ctx.text_clean);
     let reply =

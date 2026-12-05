@@ -40,13 +40,8 @@ pub(crate) fn load_config(site: &str) -> HqConfig {
     })
 }
 
-/// The per-turn cap for someone other than the owner, who is not the one paying.
-pub(crate) fn guest_cap(config: &HqConfig) -> Option<f64> {
-    Some(config.budget.session_cap_usd)
-}
-
 /// Session settings for a relay turn, and the repo root it runs in. Someone chatting has no
-/// per-turn cap; an unattended turn does, and a guest's caller puts it back with [`guest_cap`].
+/// per-turn cap; an unattended turn does.
 pub(crate) fn relay_session(
     config: &HqConfig,
     live_user: bool,
@@ -318,14 +313,12 @@ pub(crate) fn fold_blocks(
     }
 }
 
-/// After a relay reply: fold the mirrored thread's older messages in the background. `guest`
-/// names the person when the chat is not the owner's own, so the summary does not call them the
-/// owner. The main thread folds with the web chat's settings, since the web reads it too.
+/// After a relay reply: fold the mirrored thread's older messages in the background. The main
+/// thread folds with the web chat's settings, since the web reads it too.
 pub(crate) fn fold_after_turn(
     db: Option<&Arc<Database>>,
     config: &HqConfig,
     place: &crate::thread_sync::ChatPlace,
-    guest: Option<&str>,
 ) {
     let cfg = if place.main {
         config.context_fold.clone()
@@ -337,11 +330,7 @@ pub(crate) fn fold_after_turn(
     };
     let thread = db.with_conn(|conn| place.existing_thread(conn));
     if let Ok(Some(thread)) = thread {
-        let speaker = guest.map_or_else(
-            || hq_agent::fold::OWNER_SPEAKER.to_string(),
-            hq_agent::fold::guest_speaker,
-        );
-        hq_agent::fold::spawn_fold((**db).clone(), thread, cfg, speaker);
+        hq_agent::fold::spawn_fold((**db).clone(), thread, cfg);
     }
 }
 
@@ -518,12 +507,11 @@ mod budget_tests {
     use super::*;
 
     #[test]
-    fn only_an_unattended_turn_or_a_guest_has_a_per_turn_cap() {
+    fn only_an_unattended_turn_has_a_per_turn_cap() {
         let config = HqConfig::default();
         let cap = Some(config.budget.session_cap_usd);
         assert_eq!(relay_session(&config, true).0.max_budget_usd, None);
         assert_eq!(relay_session(&config, false).0.max_budget_usd, cap);
-        assert_eq!(guest_cap(&config), cap);
     }
 }
 

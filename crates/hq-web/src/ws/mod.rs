@@ -1080,12 +1080,7 @@ impl ChatTurn {
         // After the reply is saved and the chat freed: fold older history if the thread grew
         // past its tail target. It never holds up this reply.
         if let Some(t) = &self.tid {
-            hq_agent::fold::spawn_fold(
-                self.db.clone(),
-                t.clone(),
-                config.context_fold.clone(),
-                hq_agent::fold::OWNER_SPEAKER.to_string(),
-            );
+            hq_agent::fold::spawn_fold(self.db.clone(), t.clone(), config.context_fold.clone());
         }
     }
 

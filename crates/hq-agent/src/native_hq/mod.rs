@@ -317,16 +317,9 @@ fn native_builder(
     }
 }
 
-/// What time it is for the owner, when this is the owner's own session and their zone is known:
+/// What time it is for the owner, when their zone is known:
 /// the phone's own report when the turn came from the phone, else the zone they saved.
 fn owner_clock_line(config: &HqConfig, hooks: &NativeHqHooks) -> Option<String> {
-    let owner = hooks
-        .identity
-        .as_ref()
-        .is_none_or(|id| matches!(id.scope, hq_core::privacy::DisclosureScope::Unrestricted));
-    if !owner {
-        return None;
-    }
     if let Some(link) = &hooks.device_link {
         return Some(link.context_line());
     }
@@ -335,16 +328,7 @@ fn owner_clock_line(config: &HqConfig, hooks: &NativeHqHooks) -> Option<String> 
     Some(hq_tools::reminders::clock_line(zone, chrono::Utc::now()))
 }
 
-/// The owner's own sessions only: a guest or an unverified audience is told nothing about the
-/// owner's computers.
-fn host_builds_line(config: &HqConfig, hooks: &NativeHqHooks) -> Option<String> {
-    let owner = hooks
-        .identity
-        .as_ref()
-        .is_none_or(|id| matches!(id.scope, hq_core::privacy::DisclosureScope::Unrestricted));
-    if !owner {
-        return None;
-    }
+fn host_builds_line(config: &HqConfig) -> Option<String> {
     let db = hq_db::Database::open(&config.db_path()).ok()?;
     hq_tools::host_builds::context_line(&db)
 }
@@ -382,8 +366,8 @@ pub async fn run_native_hq(
         session.set_turn_context(context);
     }
     // Memory is the owner's: only their own turns are learned from, and only they are shown what
-    // was learned. A guest, an unverified audience and an MCP question get neither.
-    if ingest::learns_from_turn(hooks.identity.as_ref(), hooks.skip_memory_ingestion) {
+    // was learned. An MCP question gets neither.
+    if !hooks.skip_memory_ingestion {
         wire_post_turn_ingestion(
             &mut session,
             &config.vault_path,
@@ -399,7 +383,7 @@ pub async fn run_native_hq(
     }
     let thread_identity = thread_identity(&hooks);
     // The owner's own time, in their zone, for words like "tomorrow at 4". It rides in the per-turn
-    // note, not the cached system prompt, and only the owner's own sessions get it.
+    // note, not the cached system prompt.
     if let Some(line) = owner_clock_line(config, &hooks) {
         let context = match session.turn_context() {
             Some(existing) => format!("{line}\n{existing}"),
@@ -409,7 +393,7 @@ pub async fn run_native_hq(
     }
     // Which computers answer and whether their builds match HQ's own, in one line and only when
     // something differs. Read from the device's own table: no call on the turn, nothing sent out.
-    if let Some(line) = host_builds_line(config, &hooks) {
+    if let Some(line) = host_builds_line(config) {
         let context = match session.turn_context() {
             Some(existing) => format!("{line}\n{existing}"),
             None => line,

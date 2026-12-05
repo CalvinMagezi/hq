@@ -37,7 +37,6 @@ export const links = {
     webFetch: `${REPO_BLOB}/docs/security/WEB_FETCH.md`,
     selfUpdate: `${REPO_BLOB}/docs/security/SELF_UPDATE.md`,
     agentEnv: `${REPO_BLOB}/docs/security/AGENT_ENV_EXPOSURE.md`,
-    identity: `${REPO_BLOB}/docs/security/IDENTITY_SCOPE.md`,
     releaseChecklist: `${REPO_BLOB}/docs/security/RELEASE_CHECKLIST.md`,
   },
   bun: 'https://bun.sh',

@@ -199,7 +199,6 @@ async fn host_hq_folder(host: &crate::agent_host::Host) -> Option<String> {
 pub struct HarnessSessionSpawnTool {
     pub(super) db: Arc<Database>,
     pub(super) chat: Option<WatchingChat>,
-    pub(crate) family_guest: Option<crate::family_guest::FamilyGuestContext>,
 }
 
 #[async_trait]
@@ -251,7 +250,7 @@ impl HqTool for HarnessSessionSpawnTool {
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
         // Before any card: a start that could never run is not put to the owner.
         let cfg = crate::harness_session::agent_host_config();
-        match unsandboxed::refusal(args, &cfg, self.family_guest.is_some()) {
+        match unsandboxed::refusal(args, &cfg) {
             Some(message) => hq_core::types::ValidationResult::Err {
                 message,
                 error_code: 0,
@@ -267,8 +266,7 @@ impl HqTool for HarnessSessionSpawnTool {
         // The same refusals again, for a caller that did not pass through `validate`, and the
         // approval itself: nothing starts unsandboxed on a model's say-so.
         let cfg = hq_core::config::HqConfig::load()?;
-        if let Some(why) = unsandboxed::refusal(&args, &cfg.agent_host, self.family_guest.is_some())
-        {
+        if let Some(why) = unsandboxed::refusal(&args, &cfg.agent_host) {
             anyhow::bail!(why);
         }
         if !unsandboxed::authorised(&args) {
@@ -300,9 +298,9 @@ impl HarnessSessionSpawnTool {
     /// Everything a start does once it is allowed to run.
     async fn start(&self, args: Value) -> Result<Value> {
         if let Some(from) = crate::harness_session::delegating_session(&args) {
-            // Only an agent inside a session delegates; a chat or a guest starting
-            // sessions keeps its own checks and caps below.
-            if self.chat.is_some() || self.family_guest.is_some() {
+            // Only an agent inside a session delegates; a chat starting sessions keeps its own
+            // checks and caps below.
+            if self.chat.is_some() {
                 anyhow::bail!(
                     "from_session is for an agent running inside an HQ session; a chat starts sessions without it"
                 );
@@ -315,24 +313,6 @@ impl HarnessSessionSpawnTool {
             let pick = self.choose_for(&args)?;
             harness = pick.harness.clone();
             chosen = Some(pick);
-        }
-        if let Some(guest) = &self.family_guest {
-            let canonical = |h: &str| {
-                if h == "antigravity" {
-                    "agy".to_string()
-                } else {
-                    h.to_string()
-                }
-            };
-            let allowed = &guest.allowed_harnesses;
-            if !allowed.is_empty() && !allowed.iter().any(|a| canonical(a) == canonical(&harness)) {
-                anyhow::bail!(
-                    "{} only has access to these coding-agent harnesses through me: {}. '{harness}' is not one of them, so it would need a separate request. Tell {} plainly which harnesses are available.",
-                    guest.name,
-                    allowed.join(", "),
-                    guest.name
-                );
-            }
         }
         let prompt = arg_str(&args, "prompt");
         let label = arg_str(&args, "label");
@@ -380,13 +360,12 @@ impl HarnessSessionSpawnTool {
         crate::harness_session::spec::resolve(&harness)?.with_model(model)?;
         let cfg = hq_core::config::HqConfig::load()?;
         // A helper cannot load HQ's skills, so the ones the chat names go into its first prompt.
-        // Not for a connector or a guest: that would read the owner's skills through a helper.
+        // Not for a connector: that would read the owner's skills through a helper.
         if !arg_str_list(&args, "skills").is_empty()
-            && (self.family_guest.is_some()
-                || !matches!(
-                    crate::harness_session::CwdBound::of(&args),
-                    crate::harness_session::CwdBound::Any
-                ))
+            && !matches!(
+                crate::harness_session::CwdBound::of(&args),
+                crate::harness_session::CwdBound::Any
+            )
         {
             anyhow::bail!(
                 "only the owner's own chat can give a helper skills; put what it needs in the prompt"
@@ -578,8 +557,8 @@ impl HarnessSessionSpawnTool {
 }
 
 impl HarnessSessionSpawnTool {
-    /// The agent for a start that named none (`agent_host.routing`). A family guest may only
-    /// use the agents it was granted; a reviewer avoids the agents of the sessions it observes.
+    /// The agent for a start that named none (`agent_host.routing`); a reviewer avoids the agents
+    /// of the sessions it observes.
     fn choose_for(&self, args: &Value) -> Result<crate::harness_session::choose::Choice> {
         let cfg = hq_core::config::HqConfig::load()?;
         let host = arg_str(args, "host");
@@ -597,19 +576,7 @@ impl HarnessSessionSpawnTool {
             })
             .map(|row| row.harness)
             .collect();
-        let granted = self
-            .family_guest
-            .as_ref()
-            .map(|g| g.allowed_harnesses.clone())
-            .filter(|a| !a.is_empty());
-        crate::harness_session::choose::resolve_auto(
-            &self.db,
-            &cfg,
-            &*host,
-            purpose,
-            &avoid,
-            granted.as_deref(),
-        )
+        crate::harness_session::choose::resolve_auto(&self.db, &cfg, &*host, purpose, &avoid, None)
     }
 
     /// A spawn from a caller that says it runs inside session `from`. The claim is
@@ -669,67 +636,6 @@ impl HarnessSessionSpawnTool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::family_guest::FamilyGuestContext;
-
-    #[tokio::test]
-    async fn family_guest_rejects_non_agy_harness() {
-        let db = Arc::new(Database::open_memory().unwrap());
-        let tool = HarnessSessionSpawnTool {
-            db,
-            chat: None,
-            family_guest: Some(FamilyGuestContext {
-                name: "Bob".into(),
-                origin_channel_id: 12345,
-                owner_name: "Owner".into(),
-                allowed_harnesses: vec!["agy".into()],
-            }),
-        };
-
-        let err = tool
-            .execute(json!({ "harness": "claude-code" }))
-            .await
-            .unwrap_err();
-        assert!(
-            err.to_string()
-                .contains("Bob only has access to these coding-agent harnesses through me: agy")
-        );
-        assert!(err.to_string().contains("'claude-code' is not one of them"));
-
-        let err_cursor = tool
-            .execute(json!({ "harness": "cursor" }))
-            .await
-            .unwrap_err();
-        assert!(
-            err_cursor
-                .to_string()
-                .contains("'cursor' is not one of them")
-        );
-    }
-
-    #[tokio::test]
-    async fn non_family_guest_allows_any_harness() {
-        let db = Arc::new(Database::open_memory().unwrap());
-        let tool = HarnessSessionSpawnTool {
-            db,
-            chat: None,
-            family_guest: None,
-        };
-
-        // A root cwd is refused after the guest check and before any host is asked, so the
-        // test never launches a real agent on the machine running it.
-        let err = tool
-            .execute(json!({ "harness": "claude-code", "cwd": "/" }))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(!err.contains("is not one of them"), "{err}");
-        assert!(err.contains("home or root directory"), "{err}");
-    }
-}
-
-#[cfg(test)]
 mod unsandboxed_tests {
     use super::*;
     use hq_core::types::ValidationResult;
@@ -738,7 +644,6 @@ mod unsandboxed_tests {
         HarnessSessionSpawnTool {
             db: Arc::new(Database::open_memory().unwrap()),
             chat: None,
-            family_guest: None,
         }
     }
 
@@ -785,7 +690,7 @@ mod unsandboxed_tests {
     }
 
     #[tokio::test]
-    async fn a_marker_never_lets_a_helper_a_team_a_connector_or_a_guest_ask_for_it() {
+    async fn a_marker_never_lets_a_helper_a_team_or_a_connector_ask_for_it() {
         for key in [
             "from_session",
             "_hq_caller_session",
@@ -798,19 +703,6 @@ mod unsandboxed_tests {
             let err = error_of(approved(a)).await;
             assert!(err.contains("normal sandbox"), "{key}: {err}");
         }
-        let mut guest = tool();
-        guest.family_guest = Some(crate::family_guest::FamilyGuestContext {
-            name: "Bob".into(),
-            origin_channel_id: 1,
-            owner_name: "Owner".into(),
-            allowed_harnesses: vec![],
-        });
-        let err = guest
-            .execute(approved(off()))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("Only the owner"), "{err}");
     }
 
     #[tokio::test]

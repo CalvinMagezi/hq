@@ -1,20 +1,3 @@
-use crate::privacy::DisclosureScope;
-
-/// Present on `RequestIdentity` when the caller is a Discord family guest
-/// (see `RelayConfig::discord_family_users`), not the owner. Read by the
-/// remote-MCP confirm gate and the agy-only the host gate.
-#[derive(Debug, Clone)]
-pub struct FamilyGuestInfo {
-    pub name: String,
-    /// The Discord channel/thread id the guest's turn is running in, so a
-    /// deferred/confirmed action can be delivered back to the right place.
-    pub origin_channel_id: u64,
-    /// Display name of the bot owner who approves the guest's risky actions.
-    pub owner_name: String,
-    /// host harnesses the guest may start; empty means unrestricted.
-    pub allowed_harnesses: Vec<String>,
-}
-
 /// Resolved identity for every request entering HQ.
 #[derive(Debug, Clone)]
 pub struct RequestIdentity {
@@ -24,10 +7,6 @@ pub struct RequestIdentity {
     pub session_key: String,
     pub vault_paths: Vec<String>,
     pub preferred_model: Option<String>,
-    pub family_guest: Option<FamilyGuestInfo>,
-    /// What context this request may read or disclose. Surfaces with their own
-    /// authenticated owner gate default to unrestricted; Discord defaults to deny.
-    pub scope: DisclosureScope,
 }
 
 #[derive(Debug, Clone)]
@@ -65,14 +44,6 @@ impl RequestSource {
 }
 
 impl RequestIdentity {
-    /// True when this request speaks for the owner: not a family guest and not restricted.
-    /// What HQ remembers, and the owner's chat history, belong to the owner, so only such a
-    /// request may read them or add to them. A caller with no identity (CLI, daemon) is the
-    /// owner's own and is handled by the caller, as `is_none_or(Self::acts_for_owner)`.
-    pub fn acts_for_owner(&self) -> bool {
-        self.family_guest.is_none() && matches!(self.scope, DisclosureScope::Unrestricted)
-    }
-
     pub fn local() -> Self {
         let user_name = std::env::var("USER")
             .or_else(|_| std::env::var("USERNAME"))
@@ -84,8 +55,6 @@ impl RequestIdentity {
             session_key: "hq-cli".into(),
             vault_paths: vec!["*".into()],
             preferred_model: None,
-            family_guest: None,
-            scope: DisclosureScope::Unrestricted,
         }
     }
 
@@ -97,8 +66,6 @@ impl RequestIdentity {
             session_key: format!("hq-tg-{chat_id}"),
             vault_paths: vec!["*".into()],
             preferred_model: None,
-            family_guest: None,
-            scope: DisclosureScope::Unrestricted,
         }
     }
 
@@ -110,8 +77,6 @@ impl RequestIdentity {
             session_key: format!("hq-dc-{channel_id}"),
             vault_paths: vec!["*".into()],
             preferred_model: None,
-            family_guest: None,
-            scope: DisclosureScope::deny_all(),
         }
     }
 
@@ -173,8 +138,6 @@ impl RequestIdentity {
             session_key: format!("hq-proxy-{name}"),
             vault_paths,
             preferred_model,
-            family_guest: None,
-            scope: DisclosureScope::Unrestricted,
         }
     }
 }
@@ -197,27 +160,13 @@ mod tests {
         assert_eq!(id.user_id, "telegram:1234567890");
         assert_eq!(id.session_key, "hq-tg-1234567890"); // gitleaks:allow
         assert_eq!(id.source.label(), "telegram");
-        assert!(id.family_guest.is_none());
     }
 
     #[test]
-    fn discord_identity_with_family_guest() {
-        let mut id = RequestIdentity::from_discord(123456789);
+    fn discord_identity() {
+        let id = RequestIdentity::from_discord(123456789);
         assert_eq!(id.user_id, "discord:123456789");
         assert_eq!(id.session_key, "hq-dc-123456789"); // gitleaks:allow
         assert_eq!(id.source.label(), "discord");
-        assert!(id.family_guest.is_none());
-
-        id.family_guest = Some(FamilyGuestInfo {
-            name: "Bob".into(),
-            origin_channel_id: 123456789,
-            owner_name: "Owner".into(),
-            allowed_harnesses: Vec::new(),
-        });
-        assert_eq!(id.family_guest.as_ref().unwrap().name, "Bob");
-        assert_eq!(
-            id.family_guest.as_ref().unwrap().origin_channel_id,
-            123456789
-        );
     }
 }

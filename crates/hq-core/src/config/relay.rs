@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
-/// Role for a Telegram user in the relay allowlist.
+/// Role for a Telegram user in the relay allowlist. Only `Owner` lets a chat reach HQ; `Guest` is
+/// kept so a config file written when guests existed still loads, and such an entry is ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum TelegramUserRole {
@@ -16,17 +17,6 @@ pub struct TelegramUserEntry {
     pub name: String,
     #[serde(default)]
     pub role: TelegramUserRole,
-}
-
-/// A named family member scoped to one Discord channel
-/// (`discord_family_channel_id`) rather than the bot-wide
-/// `discord_allowed_user_ids`. Full HQ tool access, but identity-tagged so
-/// the model knows who it's talking to and the guest-specific gates
-/// (remote-MCP confirm, agy-only the host) can key off it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DiscordFamilyUser {
-    pub user_id: u64,
-    pub name: String,
 }
 
 impl RelayConfig {
@@ -46,10 +36,6 @@ impl std::fmt::Debug for RelayConfig {
     }
 }
 
-fn default_discord_family_allowed_harnesses() -> Vec<String> {
-    vec!["agy".to_string()]
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RelayConfig {
     pub discord_token: Option<String>,
@@ -66,12 +52,8 @@ pub struct RelayConfig {
     /// When unset, the relay refuses everyone until an owner exists: set this,
     /// list an owner in `telegram_users`, or run `hq pair` and send `/pair <code>`.
     pub telegram_authorized_chat_id: Option<i64>,
-    /// Explicit allowlist of additional Telegram chat IDs that may interact with HQ.
-    /// Any ID in this list is accepted alongside `telegram_authorized_chat_id`.
-    /// Use this to add co-owners without changing the primary owner.
-    #[serde(default)]
-    pub telegram_allowed_chat_ids: Vec<i64>,
-    /// Named Telegram users (owner + guests). Preferred over bare allowlist IDs.
+    /// Named Telegram users. An entry with `role: owner` is the owner; any other entry is
+    /// ignored, since only the owner reaches HQ.
     #[serde(default)]
     pub telegram_users: Vec<TelegramUserEntry>,
 
@@ -123,26 +105,6 @@ pub struct RelayConfig {
     /// here by id to be answered.
     #[serde(default)]
     pub discord_allowed_user_ids: Vec<u64>,
-
-    /// Discord channel that family members (`discord_family_users`) are scoped
-    /// to. Messages from a family user are only ever authorized inside this
-    /// channel or a thread HQ created under it — never via DM, never via
-    /// @-mention elsewhere. `None` disables family-guest handling entirely.
-    #[serde(default)]
-    pub discord_family_channel_id: Option<u64>,
-
-    /// Family members scoped to `discord_family_channel_id`. Unlike
-    /// `discord_allowed_user_ids`, these users get full HQ tool access (not
-    /// gated by allowlist elsewhere) but are identity-tagged (see
-    /// `hq_core::identity::FamilyGuestInfo`) so the model addresses them by
-    /// name and the remote-MCP-confirm / agy-only-the host gates apply to them.
-    #[serde(default)]
-    pub discord_family_users: Vec<DiscordFamilyUser>,
-
-    /// host harnesses a family guest may start. Defaults to `["agy"]`;
-    /// set `[]` to let guests use any harness.
-    #[serde(default = "default_discord_family_allowed_harnesses")]
-    pub discord_family_allowed_harnesses: Vec<String>,
 }
 
 fn default_turn_ack_timeout_secs() -> u64 {
@@ -176,7 +138,6 @@ impl Default for RelayConfig {
             telegram_enabled: false,
             model: None,
             telegram_authorized_chat_id: None,
-            telegram_allowed_chat_ids: Vec::new(),
             telegram_users: Vec::new(),
             turn_ack_timeout_secs: default_turn_ack_timeout_secs(),
             background_turn_max_days: default_background_turn_max_days(),
@@ -185,9 +146,6 @@ impl Default for RelayConfig {
             summarize_session_exits: default_summarize_session_exits(),
             session_exit_summary_timeout_secs: default_session_exit_summary_timeout_secs(),
             discord_allowed_user_ids: Vec::new(),
-            discord_family_channel_id: None,
-            discord_family_users: Vec::new(),
-            discord_family_allowed_harnesses: default_discord_family_allowed_harnesses(),
         }
     }
 }
@@ -269,36 +227,5 @@ mod tests {
         assert!(serialized.contains("background_progress_secs: 120"));
         let reparsed: RelayConfig = serde_yaml::from_str(&serialized).unwrap();
         assert_eq!(reparsed.background_progress_secs, Some(120));
-    }
-
-    #[test]
-    fn relay_config_discord_family_fields_default() {
-        let yaml = "discord_enabled: false\ntelegram_enabled: true\n";
-        let config: RelayConfig = serde_yaml::from_str(yaml).unwrap();
-        assert_eq!(config.discord_family_channel_id, None);
-        assert!(config.discord_family_users.is_empty());
-        assert_eq!(config.discord_family_allowed_harnesses, vec!["agy"]);
-    }
-
-    #[test]
-    fn relay_config_discord_family_fields_round_trip() {
-        let yaml = "discord_enabled: true\ntelegram_enabled: false\ndiscord_family_channel_id: 100200300400500600\ndiscord_family_users:\n  - user_id: 123456\n    name: Bob\n  - user_id: 789012\n    name: Carol\n";
-        let config: RelayConfig = serde_yaml::from_str(yaml).unwrap();
-        assert_eq!(config.discord_family_channel_id, Some(100200300400500600));
-        assert_eq!(config.discord_family_users.len(), 2);
-        assert_eq!(config.discord_family_users[0].name, "Bob");
-        assert_eq!(config.discord_family_users[0].user_id, 123456);
-        assert_eq!(config.discord_family_users[1].name, "Carol");
-        assert_eq!(config.discord_family_users[1].user_id, 789012);
-
-        let serialized = serde_yaml::to_string(&config).unwrap();
-        assert!(serialized.contains("100200300400500600"));
-        assert!(serialized.contains("Bob"));
-        assert!(serialized.contains("Carol"));
-        let reparsed: RelayConfig = serde_yaml::from_str(&serialized).unwrap();
-        assert_eq!(reparsed.discord_family_channel_id, Some(100200300400500600));
-        assert_eq!(reparsed.discord_family_users.len(), 2);
-        assert_eq!(reparsed.discord_family_users[0].name, "Bob");
-        assert_eq!(reparsed.discord_family_users[1].name, "Carol");
     }
 }

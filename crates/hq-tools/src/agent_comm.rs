@@ -151,12 +151,6 @@ impl HqTool for AgentSendMessageTool {
         let sender = resolve_agent_id(&args, "sender");
         let subject = args.get("subject").and_then(|v| v.as_str());
 
-        // A reserved sender id is how the relay tells HQ's own messages from anyone's, so a
-        // caller may not claim one.
-        if mailbox::is_reserved_sender(&sender) {
-            anyhow::bail!("'{sender}' is a sender id only HQ itself uses; pick another sender");
-        }
-
         // The relay mailbox reaches no one: chat relays drop every notice. Saying so beats a
         // "sent" the owner never sees.
         if recipient.eq_ignore_ascii_case(hq_core::mailbox::RELAY_MAILBOX) {

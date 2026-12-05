@@ -23,7 +23,7 @@ After a chat turn, HQ may save a short summary of it. These are **not** markdown
 
 - A turn is only considered if HQ's reply is more than a short answer, and never if the chat read outside content such as a web page or email.
 - Secrets that match known shapes (API keys, tokens) are removed before anything is saved. Odd formats can slip through, so do not paste secrets into chat.
-- Only your own chats are learned from. A guest's messages, for example a family member on Discord, are not saved and do not see your memory.
+- Only your own chats are learned from; HQ answers nobody else.
 - Each chat shows HQ the most important saved summaries. They are picked by importance and age, not by what you just asked. Matching them to your message is planned.
 
 ### Consolidation

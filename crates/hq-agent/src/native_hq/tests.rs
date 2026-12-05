@@ -1,39 +1,5 @@
 use super::*;
 
-/// What HQ learns is the owner's. A family guest or an unverified audience is never learned
-/// from, the owner and a caller with no identity are, and the caller's own opt-out still wins.
-#[test]
-fn only_the_owners_turns_are_learned_from() {
-    use hq_core::identity::{FamilyGuestInfo, RequestIdentity};
-    use hq_core::privacy::DisclosureScope;
-
-    let mut owner = RequestIdentity::from_discord(7);
-    owner.scope = DisclosureScope::Unrestricted;
-    let mut guest = owner.clone();
-    guest.family_guest = Some(FamilyGuestInfo {
-        name: "Sam".into(),
-        origin_channel_id: 7,
-        owner_name: "owner".into(),
-        allowed_harnesses: Vec::new(),
-    });
-    let unverified = RequestIdentity::from_discord(7);
-
-    assert!(ingest::learns_from_turn(None, false), "CLI and daemon");
-    assert!(ingest::learns_from_turn(Some(&owner), false));
-    assert!(
-        !ingest::learns_from_turn(Some(&guest), false),
-        "a family guest"
-    );
-    assert!(
-        !ingest::learns_from_turn(Some(&unverified), false),
-        "an unverified Discord audience is restricted"
-    );
-    assert!(
-        !ingest::learns_from_turn(Some(&owner), true),
-        "the caller's own opt-out"
-    );
-}
-
 /// A memory keeps the interface, the person and the web chat it was learned in, so it can be
 /// traced and removed later. A turn with no identity (the terminal, the daemon) is the CLI's.
 #[test]
@@ -630,7 +596,7 @@ fn remember_that_in_an_assistant_line_is_not_a_request() {
 /// The owner's own sessions are told what time it is for them, in their zone, once they have one.
 /// A guest's session is not, so the owner's whereabouts do not reach a chat that is not theirs.
 #[test]
-fn the_owner_clock_line_goes_to_the_owner_only_and_only_with_a_zone() {
+fn the_owner_clock_line_needs_a_zone() {
     let vault = tempfile::tempdir().unwrap();
     let config = HqConfig {
         vault_path: vault.path().to_path_buf(),
@@ -653,51 +619,31 @@ fn the_owner_clock_line_goes_to_the_owner_only_and_only_with_a_zone() {
         line.contains("Africa/Kampala") && line.starts_with("It is "),
         "{line}"
     );
-
-    let mut guest = owner;
-    guest.scope = hq_core::privacy::DisclosureScope::deny_all();
-    assert!(
-        owner_clock_line(&config, &hooks(guest)).is_none(),
-        "a restricted audience is not told where the owner is"
-    );
 }
 
 /// The owner's chat is told when a host is behind HQ or not answering, in one line, from what the
-/// device recorded. A guest's chat is not, and a matching host adds nothing.
+/// device recorded. A matching host adds nothing.
 #[test]
-fn the_host_builds_line_goes_to_the_owner_only_and_only_when_something_differs() {
+fn the_host_builds_line_appears_only_when_something_differs() {
     let vault = tempfile::tempdir().unwrap();
     let config = HqConfig {
         vault_path: vault.path().to_path_buf(),
         ..Default::default()
     };
-    let owner =
-        hq_core::identity::RequestIdentity::from_proxy_user("owner", vec!["*".into()], None);
-    let hooks = |identity| NativeHqHooks {
-        identity: Some(identity),
-        ..Default::default()
-    };
-    assert!(host_builds_line(&config, &hooks(owner.clone())).is_none());
+    assert!(host_builds_line(&config).is_none());
 
     let db = hq_db::Database::open(&config.db_path()).unwrap();
     let now = chrono::Utc::now().timestamp();
     let own = hq_tools::host_builds::Build::own();
     // A host on HQ's own build is not worth a line.
     hq_db::host_builds::note_answered(&db, "mac", &own.version, &own.git_sha, now).unwrap();
-    assert!(host_builds_line(&config, &hooks(owner.clone())).is_none());
+    assert!(host_builds_line(&config).is_none());
 
     hq_db::host_builds::note_answered(&db, "mac", "0.0.1-main.1", "0000000000", now).unwrap();
-    let line = host_builds_line(&config, &hooks(owner.clone())).expect("a host differs");
+    let line = host_builds_line(&config).expect("a host differs");
     assert!(
         line.starts_with("Builds: HQ ") && line.contains("mac main.1"),
         "{line}"
-    );
-
-    let mut guest = owner;
-    guest.scope = hq_core::privacy::DisclosureScope::deny_all();
-    assert!(
-        host_builds_line(&config, &hooks(guest)).is_none(),
-        "a restricted audience is not told about the owner's computers"
     );
 }
 

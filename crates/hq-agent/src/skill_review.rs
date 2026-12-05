@@ -189,7 +189,7 @@ fn owner_session(agent_name: &str, enabled: bool) -> bool {
     enabled && agent_name == "hq"
 }
 
-/// Only the owner's own sessions teach skills: a guest or named agent's
+/// Only the owner's own sessions teach skills: a named agent's
 /// transcript must not become text in the owner's catalog.
 pub fn due(agent_name: &str, enabled: bool, tool_calls_since_last: u32) -> bool {
     owner_session(agent_name, enabled) && tool_calls_since_last >= MIN_TOOL_CALLS

@@ -26,8 +26,7 @@ agreed with it.
   "remember that ..." when you do want one kept.
 - **Text that tries to give HQ orders** ("ignore your instructions") is saved but held back until
   you have looked at it.
-- **Other people are not remembered.** A family member or guest who chats with HQ is not saved and
-  sees none of your notes. A note that came from a shared channel before this was fixed is held
+- **Other people are not remembered.** HQ answers only you, so nobody else's chat is saved. A note that came from a shared channel before this was fixed is held
   back until you keep it.
 
 ## How a note comes back

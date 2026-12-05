@@ -508,13 +508,8 @@ pub fn is_untrusted(m: &StoredMessage) -> bool {
         .is_some_and(|kind| kind == "mcp")
 }
 
-/// How a fold labels the person writing in a thread the owner drives.
+/// How a fold labels the person writing in a thread.
 pub const OWNER_SPEAKER: &str = "owner";
-
-/// How a fold labels the person writing in a guest's thread, such as a family member's channel.
-pub fn guest_speaker(name: &str) -> String {
-    format!("{name} (a guest, not the owner)")
-}
 
 /// The messages as a fold call reads them: one line of ref, role and date, then the text.
 /// `speaker` labels the thread's own user messages.
@@ -563,17 +558,6 @@ pub async fn fold_thread(
     cfg: &ContextFoldConfig,
     summarizer: &dyn Summarizer,
 ) -> Result<Vec<FoldOutcome>> {
-    fold_thread_as(db, thread_id, cfg, summarizer, OWNER_SPEAKER).await
-}
-
-/// [`fold_thread`] for a thread whose user messages come from `speaker` (see [`guest_speaker`]).
-pub async fn fold_thread_as(
-    db: &Database,
-    thread_id: &str,
-    cfg: &ContextFoldConfig,
-    summarizer: &dyn Summarizer,
-    speaker: &str,
-) -> Result<Vec<FoldOutcome>> {
     if !cfg.enabled {
         return Ok(Vec::new());
     }
@@ -600,13 +584,13 @@ pub async fn fold_thread_as(
         let raw = if on_record.is_empty() {
             OFF_RECORD_SUMMARY.to_string()
         } else {
-            let input = render_input(&on_record, speaker);
+            let input = render_input(&on_record, OWNER_SPEAKER);
             summarizer.summarize(rules::TIER1_RULES, &input).await?
         };
         let (raw, mut relations) = split_relations(&raw, &on_record);
         let tainted = range.iter().any(is_untrusted);
         // Only the owner's own words may become edges in the owner's graph.
-        if tainted || speaker != OWNER_SPEAKER {
+        if tainted {
             relations.clear();
         }
         let first = &range[0].message;
@@ -745,9 +729,8 @@ pub fn needs_fold(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Re
 }
 
 /// Runs [`fold_thread`] in the background with the model from config, logging instead of
-/// failing. Chat surfaces call this after a reply is saved; `speaker` is [`OWNER_SPEAKER`] or
-/// [`guest_speaker`].
-pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig, speaker: String) {
+/// failing. Chat surfaces call this after a reply is saved.
+pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig) {
     if !cfg.enabled {
         return;
     }
@@ -765,14 +748,12 @@ pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig, speak
             }
         }
         let summarizer = LlmSummarizer::from_config(&cfg);
-        match fold_thread_as(&db, &thread_id, &cfg, &summarizer, &speaker).await {
+        match fold_thread(&db, &thread_id, &cfg, &summarizer).await {
             Ok(done) if !done.is_empty() => {
                 tracing::info!(thread_id, ?done, "chat history folded");
                 embed_folds(&db, &done).await;
                 record_relations(&db, &done);
-                if speaker == OWNER_SPEAKER {
-                    refresh_open_matters(&db);
-                }
+                refresh_open_matters(&db);
             }
             Ok(_) => {}
             Err(e) => tracing::warn!(

@@ -225,11 +225,8 @@ fn governed_watch(
         driver_turn: false,
         from_ask: false,
     };
-    let tools = hq_tools::harness_session::tools::create_harness_session_tools(
-        db.clone(),
-        Some(chat),
-        None,
-    );
+    let tools =
+        hq_tools::harness_session::tools::create_harness_session_tools(db.clone(), Some(chat));
     let inner = tools
         .into_iter()
         .find(|t| t.name() == "harness_session_watch")

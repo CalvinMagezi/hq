@@ -290,24 +290,9 @@ pub fn new_message(
 /// invisible to them without any reader changes.
 pub const ARCHIVE_DIR: &str = "archive";
 
-/// The mailbox the chat relays empty. Only a family member's request (`family-confirm`) comes
-/// back out of it; every other message is dropped, since chat relays carry chat only.
+/// The mailbox the chat relays empty. Nothing writes to it any more; every message found there is
+/// dropped, since chat relays carry chat only.
 pub const RELAY_MAILBOX: &str = "relay";
-
-/// The sender of a family member's request, the one message the Discord relay posts from the
-/// relay mailbox. Only HQ's own runtime writes it.
-pub const FAMILY_CONFIRM_SENDER: &str = "family-confirm";
-
-/// Sender ids only HQ's runtime may use. A tool that lets a caller pick its sender id (such as
-/// `agent_send_message`) refuses these, so no model can pass a message off as one of them.
-pub const RESERVED_SENDERS: &[&str] = &[FAMILY_CONFIRM_SENDER];
-
-/// Whether `sender` is one of [`RESERVED_SENDERS`], ignoring ASCII case.
-pub fn is_reserved_sender(sender: &str) -> bool {
-    RESERVED_SENDERS
-        .iter()
-        .any(|r| r.eq_ignore_ascii_case(sender.trim()))
-}
 
 /// Mailboxes with live pollers. Moving their mail would drop work in flight.
 pub const RESERVED_MAILBOXES: &[&str] = &[RELAY_MAILBOX, "agent-worker"];
@@ -497,31 +482,17 @@ mod tests {
         assert_eq!(message_count(vault, "agent-a").unwrap(), 0);
     }
 
-    // The relay mailbox feeds the owner's Discord channel, so a broadcast
-    // (which any caller can make) must never land there.
+    // A broadcast (which any caller can make) must never land in the relay mailbox.
     #[test]
     fn a_broadcast_never_reaches_the_relay_mailbox() {
         let tmp = TempDir::new().unwrap();
         let vault = tmp.path();
         ensure_mailbox(vault, RELAY_MAILBOX).unwrap();
         ensure_mailbox(vault, "agent-b").unwrap();
-        let sent = broadcast(
-            vault,
-            FAMILY_CONFIRM_SENDER,
-            MailboxMessageType::Nudge,
-            "hello",
-        )
-        .unwrap();
+        let sent = broadcast(vault, "agent-a", MailboxMessageType::Nudge, "hello").unwrap();
         assert_eq!(sent, 1);
         assert_eq!(message_count(vault, RELAY_MAILBOX).unwrap(), 0);
         assert_eq!(message_count(vault, "agent-b").unwrap(), 1);
-    }
-
-    #[test]
-    fn reserved_senders_match_whatever_the_case() {
-        assert!(is_reserved_sender("family-confirm"));
-        assert!(is_reserved_sender(" Family-Confirm "));
-        assert!(!is_reserved_sender("agent"));
     }
 
     /// Write a message backdated past the archival cutoff.

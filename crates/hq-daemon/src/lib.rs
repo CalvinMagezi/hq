@@ -6,7 +6,6 @@ pub mod email_send;
 pub mod email_triage;
 pub mod embedding_worker;
 pub mod embeddings;
-pub mod family_confirm;
 pub mod instance_lock;
 pub mod machine_profile;
 pub mod memory;
@@ -19,7 +18,6 @@ pub mod vault_watch;
 
 pub use email_triage::{EmailAction, parse_email_command, resolve_email_action};
 pub use embeddings::process_embeddings;
-pub use family_confirm::{FamilyAction, parse_family_command, resolve_family_action};
 pub use machine_profile::spawn_machine_profile_loop;
 pub use memory::run_memory_cycle;
 pub use value_bus::{ValueAction, parse_value_command, record_engagement, run_value_bus_delivery};

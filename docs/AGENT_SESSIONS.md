@@ -1369,7 +1369,7 @@ Security, which is the point of running these agents through the host at all:
   general-purpose agent's own tool loop; what reaches the agent is what HQ types into it, and
   what comes back is read from its screen, which `harness_session_logs` treats as untrusted.
 - They count against the same origin and driven-session caps, their folders pass the same
-  deny and allow lists, and a family guest's harness allowlist does not include them.
+  deny and allow lists.
 - The host has no state rule file for them yet, so their state shows as `unknown` rather than
   `idle` or `working`: `harness_session_wait` cannot wait on them, the finished-turn alert does
   not fire for them, and a message for them is typed once the launch is over rather than at the

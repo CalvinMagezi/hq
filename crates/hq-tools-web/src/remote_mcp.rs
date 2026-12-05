@@ -204,71 +204,6 @@ struct RemoteMcpTool {
     description: String,
     discover: bool,
     client: Arc<RemoteMcpClient>,
-    family_guest: Option<crate::family_guest::FamilyGuestContext>,
-}
-
-impl RemoteMcpTool {
-    async fn request_owner_confirmation(
-        &self,
-        guest: &crate::family_guest::FamilyGuestContext,
-        args: &Value,
-    ) -> Result<Value> {
-        let tool = args
-            .get("tool")
-            .and_then(|v| v.as_str())
-            .unwrap_or("unknown");
-        let tool_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
-        let token = uuid::Uuid::new_v4().simple().to_string()[..8].to_string();
-
-        let config = hq_core::config::HqConfig::load().unwrap_or_default();
-        let vault_path = &config.vault_path;
-
-        let summary = format!(
-            "{} wants to call {}.{} with {}",
-            guest.name, self.client.server.name, tool, tool_args
-        );
-        let pending = crate::family_confirm::PendingFamilyAction {
-            token: token.clone(),
-            requester_name: guest.name.clone(),
-            origin_channel_id: guest.origin_channel_id,
-            server_name: self.client.server.name.clone(),
-            tool: tool.to_string(),
-            args: tool_args,
-            summary: summary.clone(),
-            created_at: chrono::Utc::now(),
-        };
-        crate::family_confirm::add_pending(vault_path, pending)?;
-
-        let content = format!(
-            "{summary}. Reply \"approve {token}\" or \"deny {token}\", or use the buttons — family-confirm-{token}"
-        );
-        let mut msg = hq_core::mailbox::new_message(
-            hq_core::mailbox::FAMILY_CONFIRM_SENDER,
-            hq_core::mailbox::RELAY_MAILBOX,
-            hq_core::types::MailboxMessageType::Nudge,
-            Some("Family Action Approval"),
-            &content,
-            None,
-        );
-        msg.meta.insert(
-            "origin_channel_id".to_string(),
-            guest.origin_channel_id.to_string(),
-        );
-        msg.meta.insert(
-            hq_core::mailbox::META_INTERRUPT.to_string(),
-            "true".to_string(),
-        );
-        let _ = hq_core::mailbox::send_message(vault_path, &msg);
-
-        Ok(json!({
-            "status": "confirmation_requested",
-            "message": format!(
-                "This action is paused pending approval from {owner} (token: {token}). Do not retry this tool call; tell {} that you are checking with {owner} first.",
-                guest.name,
-                owner = guest.owner_name
-            )
-        }))
-    }
 }
 
 #[async_trait]
@@ -314,9 +249,6 @@ impl HqTool for RemoteMcpTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         if !self.discover {
-            if let Some(guest) = &self.family_guest {
-                return self.request_owner_confirmation(guest, &args).await;
-            }
             let tool = args
                 .get("tool")
                 .and_then(|v| v.as_str())
@@ -350,7 +282,6 @@ impl HqTool for RemoteMcpTool {
 /// Build the discover/call tool pair for every configured remote MCP server.
 pub fn create_remote_mcp_tools(
     servers: &[RemoteMcpServer],
-    family_guest: Option<crate::family_guest::FamilyGuestContext>,
     ask: RemoteMcpAsk,
 ) -> Vec<Box<dyn HqTool>> {
     ASK_FOR_ALL.store(ask == RemoteMcpAsk::All, Ordering::Relaxed);
@@ -379,7 +310,6 @@ pub fn create_remote_mcp_tools(
             ),
             discover: true,
             client: client.clone(),
-            family_guest: family_guest.clone(),
         }));
         tools.push(Box::new(RemoteMcpTool {
             name: format!("{name}_call"),
@@ -388,7 +318,6 @@ pub fn create_remote_mcp_tools(
             ),
             discover: false,
             client,
-            family_guest: family_guest.clone(),
         }));
     }
     tools
@@ -406,7 +335,7 @@ mod tests {
             api_key: None,
             live_user_turn_only: true,
         }];
-        let tools = create_remote_mcp_tools(&servers, None, RemoteMcpAsk::Writes);
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes);
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert_eq!(names, ["diagrams_discover", "diagrams_call"]);
         assert!(tools.iter().all(|t| t.category() == REMOTE_MCP_CATEGORY));
@@ -479,61 +408,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(out["ok"], true);
-    }
-
-    #[tokio::test]
-    async fn family_guest_pauses_remote_mcp_call() {
-        let servers = vec![RemoteMcpServer {
-            name: "acme".into(),
-            url: "https://example.invalid/mcp".into(),
-            api_key: None,
-            live_user_turn_only: false,
-        }];
-        let guest = crate::family_guest::FamilyGuestContext {
-            name: "Carol".into(),
-            origin_channel_id: 999888,
-            owner_name: "Owner".into(),
-            allowed_harnesses: Vec::new(),
-        };
-        let tools = create_remote_mcp_tools(&servers, Some(guest), RemoteMcpAsk::Writes);
-        let call_tool = tools.into_iter().find(|t| t.name() == "acme_call").unwrap();
-        let res = call_tool
-            .execute(json!({ "tool": "invoice_create", "args": { "amount": 100 } }))
-            .await
-            .unwrap();
-        assert_eq!(res["status"], "confirmation_requested");
-        assert!(res["message"].as_str().unwrap().contains("Carol"));
-    }
-
-    #[tokio::test]
-    async fn family_guest_still_asks_even_for_a_read_only_tool() {
-        listing(
-            "acme_guest_ro",
-            json!([{"name": "read_it", "annotations": {"readOnlyHint": true}}]),
-        );
-        let servers = vec![RemoteMcpServer {
-            name: "acme_guest_ro".into(),
-            url: "https://example.invalid/mcp".into(),
-            api_key: None,
-            live_user_turn_only: false,
-        }];
-        let guest = crate::family_guest::FamilyGuestContext {
-            name: "Carol".into(),
-            origin_channel_id: 999888,
-            owner_name: "Owner".into(),
-            allowed_harnesses: Vec::new(),
-        };
-        let tools = create_remote_mcp_tools(&servers, Some(guest), RemoteMcpAsk::Writes);
-        let call_tool = tools
-            .into_iter()
-            .find(|t| t.name() == "acme_guest_ro_call")
-            .unwrap();
-        let res = call_tool
-            .execute(json!({ "tool": "read_it", "args": {} }))
-            .await
-            .unwrap();
-        assert_eq!(res["status"], "confirmation_requested");
-        assert!(res["message"].as_str().unwrap().contains("Carol"));
     }
 
     fn listing(server: &str, tools: Value) {
@@ -665,7 +539,7 @@ mod tests {
             api_key: None,
             live_user_turn_only: false,
         }];
-        let tools = create_remote_mcp_tools(&servers, None, RemoteMcpAsk::Writes);
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes);
         let discover = tools
             .iter()
             .find(|t| t.name() == "listed_discover")
