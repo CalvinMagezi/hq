@@ -112,6 +112,14 @@ impl ManageConnection for SqliteConnectionManager {
             }
 
             conn.execute_batch(PRAGMAS)?;
+            if self.is_memory {
+                // Shared-cache mode has no busy wait: a statement that meets another
+                // connection's table lock fails at once with "table is locked", where a file
+                // database would wait. Reading uncommitted rows takes no table locks, so a
+                // write is never refused because another connection is mid-read (and the
+                // reverse). Tests only: a file database never opens this way.
+                conn.execute_batch("PRAGMA read_uncommitted=1;")?;
+            }
             Ok(conn)
         })
     }
