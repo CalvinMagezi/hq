@@ -37,16 +37,34 @@ pub enum Home {
 pub enum Card {
     /// Which model every chat runs on.
     Model,
+    /// The weekly notes and nudges HQ sends on its own, one switch each.
+    Switches,
+    /// What HQ remembers and how it brings it up.
+    Memory,
+    /// Topics: on or off, the router and how long a quiet topic waits.
+    Topics,
+    /// Which kinds of update reach the phone, and a pause.
+    Notifications,
 }
 
 impl Card {
     /// Every card, in the order the "what can I change?" list gives them.
-    pub const ALL: &'static [Card] = &[Card::Model];
+    pub const ALL: &'static [Card] = &[
+        Card::Model,
+        Card::Switches,
+        Card::Memory,
+        Card::Topics,
+        Card::Notifications,
+    ];
 
     /// The id the tool, the routes and the apps use.
     pub fn id(self) -> &'static str {
         match self {
             Card::Model => "model",
+            Card::Switches => "switches",
+            Card::Memory => "memory",
+            Card::Topics => "topics",
+            Card::Notifications => "notifications",
         }
     }
 
@@ -60,6 +78,10 @@ impl Card {
     pub fn title(self) -> &'static str {
         match self {
             Card::Model => "Model",
+            Card::Switches => "Weekly notes and nudges",
+            Card::Memory => "Memory",
+            Card::Topics => "Topics",
+            Card::Notifications => "Notifications",
         }
     }
 
@@ -67,13 +89,19 @@ impl Card {
     pub fn what(self) -> &'static str {
         match self {
             Card::Model => "the model every chat runs on",
+            Card::Switches => "the weekly digests, tips and nudges HQ sends by itself",
+            Card::Memory => "what HQ saves about you and how it brings it up",
+            Card::Topics => "topics on or off, and how long a quiet topic waits",
+            Card::Notifications => "which kinds of update reach your phone, and a pause",
         }
     }
 
     /// Where the card's value lives.
     pub fn home(self) -> Home {
         match self {
-            Card::Model => Home::Server,
+            Card::Model | Card::Switches | Card::Memory | Card::Topics | Card::Notifications => {
+                Home::Server
+            }
         }
     }
 
@@ -82,6 +110,10 @@ impl Card {
     pub fn more_link(self) -> &'static str {
         match self {
             Card::Model => "hq://settings/keys",
+            Card::Switches => "hq://settings/suggests",
+            Card::Memory => "hq://settings/memory",
+            Card::Topics => "hq://settings/topics",
+            Card::Notifications => "hq://settings/notifications",
         }
     }
 }
@@ -185,9 +217,10 @@ impl Control {
             Control::Choice { options } => value
                 .as_str()
                 .is_some_and(|v| options.iter().any(|o| o.value == v)),
-            Control::Stepper { min, max, step, .. } => value
-                .as_i64()
-                .is_some_and(|n| (*min..=*max).contains(&n) && (n - min) % step.max(&1) == 0),
+            // `step` is only how far one tap moves; any whole number in the range is a value.
+            Control::Stepper { min, max, .. } => {
+                value.as_i64().is_some_and(|n| (*min..=*max).contains(&n))
+            }
         }
     }
 }
@@ -231,7 +264,10 @@ mod tests {
             unit: "minutes".into(),
         };
         assert!(stepper.accepts(&json!(30)));
-        assert!(!stepper.accepts(&json!(35)));
+        assert!(
+            stepper.accepts(&json!(35)),
+            "a step is a tap's size, not a grid"
+        );
         assert!(!stepper.accepts(&json!(110)));
         assert!(!stepper.accepts(&json!(0)));
         assert!(!stepper.accepts(&json!(30.5)));

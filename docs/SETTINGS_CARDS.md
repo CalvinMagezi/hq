@@ -1,3 +1,10 @@
+---
+audience: build
+order: 60
+summary: "How HQ shows a settings card in the chat and how a tap on it changes one setting."
+updated: 2026-12-05
+---
+
 # Settings cards
 
 Preferences change through cards under HQ's reply, shown when the owner asks ("turn off the weekly
@@ -25,6 +32,14 @@ Design: the vault note `Settings-In-Chat-and-Devices-Build-Brief-2026-12-05`.
 6. `expect` is what the card believed the row held. If the row has moved on the answer is 409
    `{error: "changed", card}` and nothing is written. That is how an old card, or an Undo from last
    week, re-reads before it applies.
+
+## The cards
+
+`model` (which model runs), `switches` (the weekly digests, tips and nudges), `memory` (save new
+notes, tidy with a model, how notes are brought up), `topics` (on or off, the router, fold and
+settle timings) and `notifications` (a pause, and which kinds of update reach the phone). Every row
+is a `config_edit` key or an owner preference, so a card offers nothing the chat tool could not
+change. Quiet hours do not exist yet, so there is no card for them.
 
 ## Rules
 

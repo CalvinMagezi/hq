@@ -16,15 +16,23 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use hq_core::settings_cards::{Applied, Card, CardView, Change, Home};
-use serde_json::json;
+use hq_core::settings_cards::{Applied, Card, CardView, Change, Home, Undo};
+use serde_json::{Value, json};
 
 use crate::WsState;
 use crate::error::ApiError;
 
+mod memory;
 mod model;
+mod notifications;
+mod rows;
+mod switches;
 #[cfg(test)]
 mod tests;
+mod topics;
+
+/// Two changes at once would each edit the same file or table from the same starting point.
+static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Why a change was not made.
 pub(super) enum Refusal {
@@ -59,13 +67,93 @@ impl IntoResponse for Refusal {
 async fn view_of(state: &WsState, card: Card) -> Option<CardView> {
     match card {
         Card::Model => Some(model::view(state).await),
+        Card::Switches => Some(switches::view(state)),
+        Card::Memory => Some(memory::view(state)),
+        Card::Topics => Some(topics::view(state)),
+        Card::Notifications => Some(notifications::view(state)),
     }
 }
 
 async fn apply_to(state: &WsState, card: Card, change: Change) -> Result<Applied, Refusal> {
-    match card {
-        Card::Model => model::apply(state, change).await,
+    let _one = ONE_AT_A_TIME.lock().await;
+    let write: fn(&WsState, &str, &Value) -> Result<(), String> = match card {
+        Card::Model => return model::apply(state, change).await,
+        Card::Switches => switches::write,
+        Card::Memory => memory::write,
+        Card::Topics => topics::write,
+        Card::Notifications => notifications::write,
+    };
+    apply_row(state, card, change, write).await
+}
+
+/// One row, one value: the engine every card but the model shares. The row must be on the card, the
+/// value one its control accepts and `expect` (when sent) what the row holds now. After the write
+/// the card is read again, and a value that did not take is an error, not a success: a switch the
+/// config file forces on says so instead of looking off.
+async fn apply_row(
+    state: &WsState,
+    card: Card,
+    change: Change,
+    write: fn(&WsState, &str, &Value) -> Result<(), String>,
+) -> Result<Applied, Refusal> {
+    let before = view_of(state, card).await.ok_or(Refusal::UnknownRow)?;
+    let row = before.row(&change.key).ok_or(Refusal::UnknownRow)?.clone();
+    if !row.control.accepts(&change.value) {
+        return Err(Refusal::BadValue(format!(
+            "that is not a choice for {}",
+            row.label
+        )));
     }
+    if change.expect.as_ref().is_some_and(|e| *e != row.value) {
+        return Err(Refusal::Changed(Box::new(before)));
+    }
+    if row.value == change.value {
+        return Ok(Applied {
+            summary: rows::summary(&row, &row.value),
+            card: before,
+            undo: None,
+        });
+    }
+    write(state, &change.key, &change.value).map_err(Refusal::Failed)?;
+    state.announce_change(crate::CHANGE_SETTINGS);
+    let after = view_of(state, card).await.ok_or(Refusal::UnknownRow)?;
+    let read = after.row(&change.key).map(|r| &r.value);
+    if !read.is_some_and(|r| took(card, &change.key, &change.value, r)) {
+        return Err(Refusal::Failed(format!(
+            "{} did not change. It may be set in the config file, which wins.",
+            row.label
+        )));
+    }
+    // What the row reads now, which is what the Undo must find still there (a pause reads
+    // "paused", whichever length was picked).
+    let now = after
+        .row(&change.key)
+        .map(|r| r.value.clone())
+        .unwrap_or_default();
+    Ok(Applied {
+        summary: rows::summary(&row, &change.value),
+        card: after,
+        undo: undoable(&change.key, &row.value, now),
+    })
+}
+
+/// Whether a row that now reads `read` took the value asked for. Equal, except a pause: it is asked
+/// for a length and reads "paused" while it runs.
+fn took(card: Card, key: &str, wanted: &Value, read: &Value) -> bool {
+    if card == Card::Notifications && key == "pause" && wanted.as_str() != Some("off") {
+        return read.as_str() == Some("paused");
+    }
+    wanted == read
+}
+
+/// What puts a change back. A value that no row option can name again (a pause that was running)
+/// has no Undo.
+fn undoable(key: &str, old: &Value, now: Value) -> Option<Undo> {
+    (old.as_str() != Some("paused")).then(|| Undo {
+        key: key.to_string(),
+        value: old.clone(),
+        expect: now,
+    })
 }
 
 fn server_card(id: &str) -> Result<Card, ApiError> {
@@ -93,10 +181,13 @@ pub(crate) async fn change_handler(
     State(state): State<Arc<WsState>>,
     Path(id): Path<String>,
     Json(change): Json<Change>,
-) -> Result<Json<Applied>, Response> {
-    let card = server_card(&id).map_err(IntoResponse::into_response)?;
-    apply_to(&state, card, change)
-        .await
-        .map(Json)
-        .map_err(IntoResponse::into_response)
+) -> Response {
+    let card = match server_card(&id) {
+        Ok(c) => c,
+        Err(e) => return e.into_response(),
+    };
+    match apply_to(&state, card, change).await {
+        Ok(applied) => Json(applied).into_response(),
+        Err(refusal) => refusal.into_response(),
+    }
 }

@@ -66,17 +66,8 @@ pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summ
     }
     summarize(state, &main.thread_id, summarizer).await;
     classify(state, &main.thread_id, summarizer).await;
-    let after_minutes = state
-        .hq_config
-        .as_ref()
-        .map(|c| c.topics.fold_after_minutes)
-        .unwrap_or(60);
+    let (after_minutes, settle_days) = crate::topics_api::timings(state);
     let after = chrono::Duration::minutes(i64::from(after_minutes.max(1)));
-    let settle_days = state
-        .hq_config
-        .as_ref()
-        .map(|c| c.topics.settle_after_days)
-        .unwrap_or(7);
     let settle_after = chrono::Duration::days(i64::from(settle_days.max(1)));
     let thread = main.thread_id.clone();
     let done = state
