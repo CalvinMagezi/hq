@@ -173,10 +173,6 @@ async fn web_chat_has_the_writers_and_the_shell() {
             "{writer} missing: {names:?}"
         );
     }
-    assert!(
-        !names.iter().any(|n| n == "config_manage"),
-        "config_manage is MCP-only today; it is not in the chat's list"
-    );
 }
 
 fn implementor_block(can_build_self: bool) -> String {

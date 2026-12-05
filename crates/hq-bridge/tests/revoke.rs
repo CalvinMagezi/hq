@@ -36,9 +36,13 @@ use tokio::{
 
 const LOOPBACK: &str = "127.0.0.1:0";
 const GIVE_UP: Duration = Duration::from_secs(20);
+/// How long a test stays quiet to see that something does not happen. It is a floor, not a
+/// ceiling: a test that waits for something to happen uses `WAIT_TIMEOUT`.
 const SETTLE: Duration = Duration::from_secs(8);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-const WAIT_TIMEOUT: Duration = Duration::from_secs(10);
+/// The ceiling for something that should happen. The wait returns the moment it does (about 60 ms
+/// on an idle machine), so a long ceiling costs nothing; a loaded CI runner can be slow by seconds.
+const WAIT_TIMEOUT: Duration = Duration::from_secs(60);
 
 async fn with_timeout<T>(f: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(GIVE_UP, f)
@@ -181,7 +185,7 @@ async fn round_trip(port: u16, msg: &[u8]) -> Option<Vec<u8>> {
 }
 
 async fn settles(port: u16, want: bool) -> bool {
-    let end = tokio::time::Instant::now() + SETTLE;
+    let end = tokio::time::Instant::now() + WAIT_TIMEOUT;
     loop {
         if round_trip(port, b"ping").await.is_some() == want {
             return true;
@@ -194,7 +198,7 @@ async fn settles(port: u16, want: bool) -> bool {
 }
 
 async fn refuses(port: u16) -> bool {
-    let end = tokio::time::Instant::now() + SETTLE;
+    let end = tokio::time::Instant::now() + WAIT_TIMEOUT;
     while tokio::time::Instant::now() < end {
         if TcpStream::connect(("127.0.0.1", port)).await.is_err() {
             return true;
@@ -342,6 +346,46 @@ async fn machine_revoking_the_hub_while_connected_cleans_the_hub_and_runs_callba
     assert!(cleaned, "hub did not clean up in time");
     assert!(refuses(hub_port).await, "hub forward closed");
     ran_once(&seen, &machine.id()).await;
+}
+
+/// The revoke a peer tells us about is one datagram that is never sent again, so a database that
+/// errors for a moment (a lock held by another task) must not cost us the cleanup.
+#[tokio::test]
+async fn a_revoke_learned_while_the_database_is_busy_is_still_acted_on() {
+    let (hub, machine, mine) = paired_and_set_up().await;
+    let hub_port = hub.row(&machine).unwrap().unwrap().local_port;
+    // Connected both ways first: the close that says "revoked" needs a connection to travel on.
+    assert!(settles(mine.local_port, true).await);
+    assert!(settles(hub_port, true).await);
+    let seen = count_callbacks(&hub);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // Readers and writers on the hub's list, so that its own revoke meets locked tables.
+    let busy: Vec<_> = (0..4)
+        .map(|_| {
+            let (db, stop, id) = (hub.db.clone(), stop.clone(), machine.id());
+            std::thread::spawn(move || {
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let _ = peers::touch(&db, &id);
+                    let _ = peers::list(&db, true);
+                    // Busy, not a wall: a lock that never lets go is not what this is about.
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            })
+        })
+        .collect();
+
+    assert!(machine.bridge.revoke(&hub.bridge.id()).await.unwrap());
+
+    let cleaned = wait_for(|| {
+        hub.row(&machine).as_ref().is_ok_and(|r| r.is_none()) && !seen.lock().unwrap().is_empty()
+    })
+    .await;
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    for thread in busy {
+        thread.join().unwrap();
+    }
+    assert!(cleaned, "the hub lost the revoke it was told about");
+    assert!(!peers::is_paired(&hub.db, &machine.id()).unwrap());
 }
 
 #[tokio::test]

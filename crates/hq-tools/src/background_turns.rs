@@ -232,7 +232,9 @@ impl HqTool for WatchCreateTool {
         let now = chrono::Utc::now().timestamp();
         let task_ref = arg_str(&args, "task_id");
         if !task_ref.trim().is_empty() && origin.restricted {
-            anyhow::bail!("this chat cannot attach a watch to a task");
+            anyhow::bail!(
+                "this chat cannot attach a watch to a task; ask the owner to set the watch up in their own chat"
+            );
         }
         let (row, followed) = self.db.with_conn(|c| {
             hq_db::tasks::in_write_tx(c, |c| {

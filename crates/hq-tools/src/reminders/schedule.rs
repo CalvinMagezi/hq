@@ -355,6 +355,7 @@ mod tests {
 
     fn reminder(due: i64, nudge: bool, repeat: Option<Repeat>) -> Reminder {
         Reminder {
+            file: None,
             id: "r1".into(),
             title: "Call Moses".into(),
             note: None,

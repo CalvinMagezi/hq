@@ -72,10 +72,10 @@ pub fn create_default_registry(
         db.clone(),
         format!("mcp-{}", uuid::Uuid::new_v4()),
     )));
-    tools.push(Box::new(skill_manage_tool::SkillManageTool::new(
-        skills_dir,
-        skills_write_approval,
-    )));
+    tools.push(Box::new(
+        skill_manage_tool::SkillManageTool::new(skills_dir, skills_write_approval)
+            .with_ask(db.clone()),
+    ));
     tools.push(Box::new(task_lifecycle_settings::TaskLifecycleSetTool));
     tools.push(Box::new(slash_commands::SlashCommandManageTool::new(
         vault_path.clone(),
@@ -123,6 +123,8 @@ pub fn create_default_registry(
     tools.push(Box::new(web::WebFetchHqTool));
 
     tools.extend(coding::create_coding_tools());
+    // Settings: `get` is free; `set` runs only on a call the owner approved (connector card).
+    tools.push(Box::new(hq_tools::config_edit::ConfigEditTool));
     let write_repos = config
         .map(|c| c.github_write.repos.clone())
         .unwrap_or_default();
@@ -138,6 +140,7 @@ pub fn create_default_registry(
     // MCP callers hold an owner's key and have no chat, so a reminder from here has no thread.
     tools.extend(hq_tools::reminders::tools::create_remind_tools(
         db.clone(),
+        vault_path.clone(),
         None,
         &config.map(|c| c.reminders.clone()).unwrap_or_default(),
     ));
@@ -565,7 +568,7 @@ mod tests {
             "imagegen",
             "hq_ask",
             "agent_message_send",
-            "config_manage",
+            "config_edit",
             "gws",
         ] {
             assert!(

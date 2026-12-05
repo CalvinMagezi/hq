@@ -61,7 +61,8 @@ impl AgentSession {
                     content: vec![ToolResultContent {
                         r#type: "text".to_string(),
                         text: format!(
-                            "[BLOCKED] '{}' requires a live user turn and cannot run in an autonomous session.",
+                            "[BLOCKED] '{}' requires a live user turn and cannot run in an autonomous session. Tell the owner what \
+                             you need so they can ask for it in chat.",
                             tc.name
                         ),
                     }],

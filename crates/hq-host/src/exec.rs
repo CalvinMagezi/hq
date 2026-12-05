@@ -54,7 +54,7 @@ const PASS_ENV: &[&str] = &[
     "SSH_AUTH_SOCK",
 ];
 /// Set for every command so nothing waits for a person at a terminal that is not there.
-const FIXED_ENV: &[(&str, &str)] = &[
+pub(crate) const FIXED_ENV: &[(&str, &str)] = &[
     ("TERM", "dumb"),
     ("NO_COLOR", "1"),
     ("GH_PROMPT_DISABLED", "1"),
@@ -92,7 +92,7 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
 }
 
 /// The directories to look for a program in, and to give the command as its PATH.
-fn search_path() -> OsString {
+pub(crate) fn search_path() -> OsString {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
@@ -105,7 +105,11 @@ fn search_path() -> OsString {
     std::env::join_paths(dirs).unwrap_or_default()
 }
 
-fn find_program(name: &str, path: &OsString, cwd: &Path) -> Result<PathBuf, WorktreeError> {
+pub(crate) fn find_program(
+    name: &str,
+    path: &OsString,
+    cwd: &Path,
+) -> Result<PathBuf, WorktreeError> {
     if name.contains('/') {
         if !Path::new(name).is_absolute() {
             return refuse(
@@ -216,12 +220,7 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
     cmd.args(&req.argv[1..])
         .current_dir(cwd)
         .env_clear()
-        .env("PATH", &path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        // Its own group, so the time limit ends everything it started.
-        .process_group(0);
+        .env("PATH", &path);
     for key in PASS_ENV {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
@@ -230,6 +229,28 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
     for (k, v) in FIXED_ENV {
         cmd.env(k, v);
     }
+    supervise(cmd, None, timeout_of(req), &program)
+}
+
+/// Starts a command whose program, arguments, folder and environment are already set, feeds it
+/// `input` on stdin (nothing when `None`), and waits for it up to `limit`. Its own process group,
+/// so the limit ends everything it started; output capped and scrubbed of secrets. Shared with the
+/// sandboxed run of a self-made tool (`tool_run`).
+pub(crate) fn supervise(
+    mut cmd: Command,
+    input: Option<Vec<u8>>,
+    limit: Duration,
+    program: &Path,
+) -> Result<Report, WorktreeError> {
+    cmd.stdin(if input.is_some() {
+        Stdio::piped()
+    } else {
+        Stdio::null()
+    })
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    // Its own group, so the time limit ends everything it started.
+    .process_group(0);
     let started = Instant::now();
     let mut child = cmd.spawn().map_err(|e| {
         WorktreeError::Step(
@@ -237,9 +258,16 @@ pub fn run(req: &Request) -> Result<Report, WorktreeError> {
             format!("could not start {}: {e}", program.display()),
         )
     })?;
+    if let (Some(bytes), Some(mut stdin)) = (input, child.stdin.take()) {
+        // A program that never reads its input must not hold this thread: the write runs on its own
+        // and ends when the pipe closes.
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let _ = stdin.write_all(&bytes);
+        });
+    }
     let out = child.stdout.take().map(drain);
     let err = child.stderr.take().map(drain);
-    let limit = timeout_of(req);
     let mut timed_out = false;
     let status = loop {
         match child.try_wait() {

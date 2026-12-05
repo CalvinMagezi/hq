@@ -94,7 +94,8 @@ pub use self_update::SelfUpdateConfig;
 pub use skills::{BuiltinSkillsConfig, SkillsConfig};
 pub use stack::{Specialist, StackConfig};
 pub use suite::{
-    DASHBOARD_REFRESH_MAX_NOTES, DASHBOARD_REFRESH_MIN_MINUTES, DashboardRefreshConfig, SuiteConfig,
+    DASHBOARD_REFRESH_FORMATS, DASHBOARD_REFRESH_MAX_FILES, DASHBOARD_REFRESH_MAX_NOTES,
+    DASHBOARD_REFRESH_MIN_MINUTES, DashboardRefreshConfig, RefreshFile, SuiteConfig,
 };
 pub use tasks::{
     ALL_TIERS, AutonomyGate, DEFAULT_LEASE_TTL_SECS, DEFAULT_STALE_AFTER_HOURS, LeaseMode,

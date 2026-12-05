@@ -507,7 +507,7 @@ async fn the_coding_worker_has_only_its_own_tools() {
         "read_file",
         "write_file",
         "task_create",
-        "config_manage",
+        "config_edit",
     ] {
         assert!(!worker.iter().any(|n| n == never), "{never}");
     }

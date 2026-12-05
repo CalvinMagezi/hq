@@ -742,6 +742,13 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Trust(commands::trust::TrustAction),
 
+    /// Write `HQ/Scorecard.md`: counts that say whether HQ is getting better (never chat text)
+    Scorecard {
+        /// Print the numbers instead of writing the note
+        #[arg(long)]
+        print: bool,
+    },
+
     /// How HQ is used on this machine: capabilities, corrections, return visits (counts only)
     Adoption {
         /// Print JSON

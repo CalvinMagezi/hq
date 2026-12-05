@@ -232,6 +232,7 @@ impl SessionBuilder {
                     .map(|id| hq_tools::reminders::tools::ReminderOrigin::from_identity(db, id));
                 tools.extend(hq_tools::reminders::tools::create_remind_tools(
                     db.clone(),
+                    vault_path.to_path_buf(),
                     origin,
                     &self.config.reminders,
                 ));
@@ -420,7 +421,7 @@ impl SessionBuilder {
         session_id: &str,
     ) -> Vec<Box<dyn AgentTool>> {
         let skills_dir = hq_core::skills_dir(vault_path);
-        let load: Box<dyn hq_tools::HqTool> = match shared_db {
+        let load: Box<dyn hq_tools::HqTool> = match shared_db.clone() {
             Some(db) => Box::new(hq_tools::skills::LoadSkillTool::with_telemetry(
                 skills_dir.clone(),
                 db,
@@ -428,10 +429,14 @@ impl SessionBuilder {
             )),
             None => Box::new(hq_tools::skills::LoadSkillTool::new(skills_dir.clone())),
         };
-        let manage = Box::new(hq_tools::skill_manage_tool::SkillManageTool::new(
+        let mut manage = hq_tools::skill_manage_tool::SkillManageTool::new(
             skills_dir,
             self.config.governance.skills_write_approval,
-        ));
+        );
+        if let Some(db) = shared_db {
+            manage = manage.with_ask(db);
+        }
+        let manage = Box::new(manage);
         vec![
             Box::new(HqToolAdapter { inner: load }),
             Box::new(HqToolAdapter { inner: manage }),

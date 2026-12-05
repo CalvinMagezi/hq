@@ -366,6 +366,22 @@ pub struct ExecAsk {
     pub timeout_secs: Option<u64>,
 }
 
+/// One self-made tool for a host to run in its sandbox (`my_tool`). The host recomputes `digest`
+/// from the files and refuses a mismatch, so what runs is what the owner approved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ToolRunAsk {
+    pub name: String,
+    pub digest: String,
+    pub interpreter: String,
+    pub entry: String,
+    pub files: Vec<hq_core::tool_bundle::SourceFile>,
+    pub input: String,
+    /// Folders on the host the tool may read and write. Each is checked again on the host.
+    pub read: Vec<String>,
+    pub write: Vec<String>,
+    pub timeout_secs: Option<u64>,
+}
+
 /// What running it did.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ExecOutcome {

@@ -118,12 +118,12 @@ async fn a_chat_cannot_flood_the_inbox() {
 fn reads_and_notes_never_need_the_owner() {
     assert!(needs_owner("bash", "coding", &json!({})));
     assert!(needs_owner(
-        "config_manage",
+        "config_edit",
         "config",
         &json!({"action": "set"})
     ));
     assert!(!needs_owner(
-        "config_manage",
+        "config_edit",
         "config",
         &json!({"action": "get"})
     ));

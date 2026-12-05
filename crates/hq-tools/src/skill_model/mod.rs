@@ -6,6 +6,7 @@
 //! `skills` re-exports every public item here under its old name.
 
 pub mod fixtures;
+pub mod helper_brief;
 pub mod hint_match;
 pub mod parse;
 pub mod shipped;
