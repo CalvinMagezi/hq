@@ -1479,6 +1479,7 @@ fn info_json(i: &PaneInfo) -> Value {
             "context_size": a.context_size,
             "result": a.result,
             "failure": a.failure,
+            "changes": a.changes,
         })),
     })
 }

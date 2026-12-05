@@ -5316,6 +5316,53 @@ fn a_finished_acp_turn_adds_its_report_to_a_session_view() {
 }
 
 #[test]
+fn a_turn_view_carries_what_git_shows_and_says_it_comes_from_git() {
+    let Liveness::Alive(mut agent) = alive("hs-changed") else {
+        unreachable!()
+    };
+    agent.acp = Some(crate::agent_host::AcpFacts {
+        touched: vec!["/w/said.rs".into()],
+        stop_reason: Some("turn done".into()),
+        changes: Some(hq_host::TurnChanges {
+            files: vec![hq_host::ChangedFile {
+                path: "src/did.rs".into(),
+                status: 'M',
+                added: Some(4),
+                removed: Some(0),
+            }],
+            added: 4,
+            claimed_unchanged: vec!["said.rs".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let mut view = json!({});
+    with_turn(&mut view, &agent);
+    assert_eq!(view["turn"]["changed"]["files"][0]["path"], "src/did.rs");
+    assert_eq!(
+        view["turn"]["changed"]["claimed_unchanged"],
+        json!(["said.rs"])
+    );
+    assert!(
+        view["turn"]["changed"]["source"]
+            .as_str()
+            .unwrap()
+            .contains("git")
+    );
+    assert_eq!(
+        view["turn"]["files_edited"],
+        json!(["/w/said.rs"]),
+        "the agent's report stays"
+    );
+    assert!(view["turn"]["changed"].get("outside_owns").is_none());
+    super::turn_changes::flag_owns(&mut view, &["docs".to_string()]);
+    assert_eq!(
+        view["turn"]["changed"]["outside_owns"],
+        json!(["src/did.rs"])
+    );
+}
+
+#[test]
 fn a_failed_turn_reports_why_and_only_a_lane_problem_names_a_next_lane() {
     let Liveness::Alive(mut agent) = alive("hs-failed") else {
         unreachable!()

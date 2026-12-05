@@ -11,8 +11,9 @@
 //! Most pins are fixed `-c` settings, which beat any repository or global value. Filter
 //! drivers are named per repository, so their names are read from the configuration first and
 //! each one is emptied for the command that follows. That leaves a window: an agent that adds a
-//! new filter driver between the two reads gets it run. The host never asks for a diff, so diff
-//! drivers (`textconv`, external diff) never fire. Closing the filter window for good means
+//! new filter driver between the two reads gets it run. The only diff the host asks for is
+//! `diff-tree --no-ext-diff --no-textconv` between two trees (`turn_changes`), so diff drivers
+//! (`textconv`, external diff) never fire. Closing the filter window for good means
 //! running host git inside the agent's own sandbox, which is not done yet
 //! (docs/AGENT_HOST.md, "Git the host runs").
 
