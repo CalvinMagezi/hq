@@ -82,8 +82,4 @@ object TopicItems {
         val have = held.mapTo(HashSet<String>()) { it.itemId }
         return held + newer.filter { it.itemId !in have }
     }
-
-    /** Folded after the owner left: the cards whose fold is newer than [leftAt] (epoch ms). */
-    fun foldedSince(items: List<TopicItem>, leftAt: Long): List<TopicItem.Card> =
-        items.filterIsInstance<TopicItem.Card>().filter { (Instants.parse(it.foldedAt)?.toEpochMilli() ?: 0L) > leftAt }
 }

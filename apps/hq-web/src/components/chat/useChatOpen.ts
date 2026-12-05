@@ -35,8 +35,8 @@ export function useChatOpen(active: boolean, threadId: string | undefined, activ
         const main = list.find((t) => t.main)?.threadId ?? null
         // A remembered chat that is gone opens the main chat (or, on an older HQ, the start screen).
         if (current && !list.some((t) => t.threadId === current)) setActiveThread(main)
-        // Opening Chat with nothing chosen lands in the main chat.
-        else if (!current && !linked && main) setActiveThread(main)
+        // Opening Chat with nothing chosen, or from "Ask HQ", lands in the main chat: that is where the words wait.
+        else if (!linked && main && (!current || compose)) setActiveThread(main)
       })
       .catch((err) => console.warn('ChatView: failed to list threads', err))
     focusInput()

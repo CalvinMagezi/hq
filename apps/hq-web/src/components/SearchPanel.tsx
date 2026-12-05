@@ -19,7 +19,7 @@ import { sessionTitle, statusInfo } from '~/lib/workbench'
 import { relTime } from '~/lib/time'
 import { toastUndo } from '~/lib/toast'
 import { currentHqId } from '~/lib/savedCopy'
-import { NEW_CHAT_KEY, restoreDraft } from '~/components/chat/draftStore'
+import { mainDraftKey, restoreDraft } from '~/components/chat/draftStore'
 import {
   ASK_MAX,
   LITE_SCOPES,
@@ -253,7 +253,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
 
   /** Nothing matched well, or the person wants HQ's answer: a new chat opens with the words ready to send. */
   const askQuestion = useCallback(() => {
-    restoreDraft(NEW_CHAT_KEY, query.trim())
+    restoreDraft(mainDraftKey(), query.trim())
     void navigate({ to: '/chat', search: { compose: '1' } })
   }, [query, navigate])
 
@@ -429,7 +429,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
   const askNotes = noteHits.slice(0, ASK_MAX)
   // Chat has no attach seam yet: the notes go into the new chat's draft as note references.
   const ask = () => {
-    restoreDraft(NEW_CHAT_KEY, askNotes.map((h) => `\`${h.notePath}\``).join('\n'))
+    restoreDraft(mainDraftKey(), askNotes.map((h) => `\`${h.notePath}\``).join('\n'))
     close()
     void navigate({ to: '/chat', search: { compose: '1' } })
   }
