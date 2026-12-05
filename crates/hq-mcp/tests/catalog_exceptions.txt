@@ -6,7 +6,6 @@ agents
 brand
 chat
 coding
-config
 context
 creative
 gateway
