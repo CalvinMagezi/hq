@@ -22,6 +22,78 @@ pub(super) struct ChatRequest {
     pub(super) off_record: bool,
     /// Where it was sent from, when it was sent from inside a topic.
     pub(super) topic: crate::topic_send::TopicSend,
+    /// Text the phone read off the screen under the voice sheet, for this one question.
+    pub(super) screen: Option<ScreenShare>,
+}
+
+/// The `screen` object of a chat frame, as the phone sent it.
+#[derive(serde::Deserialize)]
+pub(super) struct ScreenFrame {
+    /// The app's name as the phone shows it.
+    pub(super) app: Option<String>,
+    pub(super) text: Option<String>,
+}
+
+/// The most characters of screen text a question carries.
+pub(super) const MAX_SCREEN_CHARS: usize = 4_000;
+const MAX_APP_CHARS: usize = 60;
+
+/// Words an app drew on the screen, shared by the owner for one question. Another person's words
+/// (a web page, a message, a comment), so the model reads them inside the untrusted-source block and
+/// the turn starts tainted, as after a web fetch. They are never saved with the message.
+pub(super) struct ScreenShare {
+    app: String,
+    text: String,
+}
+
+impl ScreenShare {
+    /// What the phone sent, cleaned: a one-line app name, text without control characters and cut to
+    /// [`MAX_SCREEN_CHARS`]. `None` when there is no text.
+    pub(super) fn from_frame(frame: Option<ScreenFrame>) -> Option<Self> {
+        let frame = frame?;
+        let text: String = frame
+            .text?
+            .chars()
+            .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+            .take(MAX_SCREEN_CHARS)
+            .collect();
+        let text = text.trim().to_string();
+        if text.is_empty() {
+            return None;
+        }
+        let app: String = frame
+            .app
+            .unwrap_or_default()
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(MAX_APP_CHARS)
+            .collect();
+        let app = if app.is_empty() {
+            "another app".to_string()
+        } else {
+            app
+        };
+        Some(Self { app, text })
+    }
+
+    /// Why the turn is tainted, as the denial message names it.
+    pub(super) fn taint_source(&self) -> String {
+        "screen text".to_string()
+    }
+
+    /// The message the model reads: the owner's words, then the screen text in an untrusted block.
+    pub(super) fn append_to(&self, message: &str) -> String {
+        let label = format!("on-screen text from {}", self.app);
+        format!(
+            "{message}\n\n{}",
+            hq_agent::context::trust::wrap_untrusted(&label, &self.text)
+        )
+    }
 }
 
 /// The apps that talk to the chat socket. Anything else, or nothing, is the web app.

@@ -70,6 +70,9 @@ pub(super) struct TurnRecord {
     off_record: bool,
     /// The topic the turn's message was filed in, so its reply is filed there too.
     topic: Option<String>,
+    /// The turn's question carried text read off the owner's screen, so the turn starts tainted by
+    /// it (see `ScreenShare`). Not saved: the reply's own `taint` stamp is what later turns see.
+    screen_taint: Option<String>,
     /// Topics this reply read (`topic_read`, `history_restore` with a `#tag`), by id, in order. Each
     /// becomes a "From <topic>" chip and a `topic_links` row when the reply is saved.
     from_topics: Vec<String>,
@@ -134,6 +137,16 @@ impl TurnRecord {
     /// Marks the reply off the record, as its question was.
     pub(super) fn set_off_record(&mut self, off_record: bool) {
         self.off_record = off_record;
+    }
+
+    /// Marks the turn as one that read the owner's screen text.
+    pub(super) fn set_screen_taint(&mut self, source: Option<String>) {
+        self.screen_taint = source;
+    }
+
+    /// Why the turn starts tainted, when its question carried screen text.
+    pub(super) fn screen_taint(&self) -> Option<String> {
+        self.screen_taint.clone()
     }
 
     /// Files the reply where its question was filed.
