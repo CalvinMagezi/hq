@@ -531,6 +531,12 @@ impl GovernedTool {
             return Ok(text_result(refusal));
         }
 
+        // Filing messages into topics, and offering to, is for a clean chat the owner typed in.
+        if let Some(refusal) = super::tainted_calls::topic_refusal(tool_name, &args, &self.taint) {
+            info!(tool = tool_name, "refused by the topic policy");
+            return Ok(text_result(refusal));
+        }
+
         // The web is decided by code, never asked: see `web_refusal`. A site the owner allowed
         // (trusted domains and approvals) still goes through.
         if let Some(refusal) = self.web_refusal(&args) {

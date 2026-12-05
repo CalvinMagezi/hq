@@ -32,6 +32,23 @@ impl Actor {
         }
     }
 
+    /// Whose name a topic this actor makes carries: HQ's own never reaches a model (`trust`).
+    fn name_source(self) -> NameSource {
+        match self {
+            Self::Hq => NameSource::Hq,
+            Self::Owner | Self::Job => NameSource::Owner,
+        }
+    }
+
+    /// The `topic_messages.source` of a message this actor files: a model's choice is weaker than
+    /// the owner's, so a rule may still move it.
+    fn assigns_as(self) -> &'static str {
+        match self {
+            Self::Hq => "classifier",
+            Self::Owner | Self::Job => "owner",
+        }
+    }
+
     fn as_str(self) -> &'static str {
         match self {
             Self::Owner => "owner",
@@ -52,6 +69,10 @@ pub enum ActionError {
     BadTarget,
     SameTopic,
     NotSettled,
+    /// Settle on a topic that is not open (already settled).
+    NotOpen,
+    /// Unfold on a topic with nothing folded.
+    NotFolded,
     /// A later action touched the same topics, so Undo would undo more than asked.
     Changed,
     AlreadyUndone,
@@ -69,6 +90,8 @@ impl ActionError {
             Self::BadTarget => "bad_target",
             Self::SameTopic => "same_topic",
             Self::NotSettled => "not_settled",
+            Self::NotOpen => "not_open",
+            Self::NotFolded => "not_folded",
             Self::Changed => "changed",
             Self::AlreadyUndone => "already_undone",
             Self::Db(_) => "internal",
@@ -256,6 +279,7 @@ fn target_topic(
     thread_id: &str,
     target: &Target,
     created: &mut Vec<String>,
+    name_source: NameSource,
 ) -> Result<Option<TopicRow>> {
     match target {
         Target::Loose => Ok(None),
@@ -264,7 +288,7 @@ fn target_topic(
             .ok_or(ActionError::UnknownTopic),
         Target::New { name } => {
             let name = store::clean_name(name).ok_or(ActionError::BadName)?;
-            let t = store::create(conn, thread_id, &name, NameSource::Owner, None)?;
+            let t = store::create(conn, thread_id, &name, name_source, None)?;
             created.push(t.id.clone());
             Ok(Some(t))
         }
@@ -321,8 +345,8 @@ pub fn fold(conn: &Connection, ids: &[String], into: &Target, ctx: Ctx<'_>) -> R
         }
         let snap = snapshot::capture(conn, &scope)?;
         let mut created = Vec::new();
-        let target =
-            target_topic(conn, &thread, into, &mut created)?.ok_or(ActionError::BadTarget)?;
+        let target = target_topic(conn, &thread, into, &mut created, ctx.actor.name_source())?
+            .ok_or(ActionError::BadTarget)?;
         let at = now();
 
         let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -332,8 +356,8 @@ pub fn fold(conn: &Connection, ids: &[String], into: &Target, ctx: Ctx<'_>) -> R
                 None => {
                     conn.execute(
                         "INSERT INTO topic_messages (message_id, thread_id, topic_id, source, assigned_at)
-                         VALUES (?1, ?2, ?3, 'owner', ?4)",
-                        params![m, thread, target.id, at],
+                         VALUES (?1, ?2, ?3, ?5, ?4)",
+                        params![m, thread, target.id, at, ctx.actor.assigns_as()],
                     )?;
                     target.id.clone()
                 }
@@ -509,7 +533,13 @@ pub fn move_messages(
         }
         let snap = snapshot::capture(conn, &scope)?;
         let mut created = Vec::new();
-        let target = target_topic(conn, &from.thread_id, to, &mut created)?;
+        let target = target_topic(
+            conn,
+            &from.thread_id,
+            to,
+            &mut created,
+            ctx.actor.name_source(),
+        )?;
         let all: Vec<String> = messages.iter().map(|(m, _)| m.clone()).collect();
         leave_folds(conn, &all)?;
         for m in &all {
@@ -629,7 +659,85 @@ pub fn remove(conn: &Connection, topic: &str, ctx: Ctx<'_>) -> Result<Outcome> {
     })
 }
 
-/// A settled topic returns as open. (Settling itself is R5; this is the owner's tap.)
+/// An open topic settles: its cards and markers go and its stretches read in the chat at their own
+/// time under a `#tag` header. Nothing is moved or deleted, and Undo (or [`bring_back`]) reverses it.
+/// Whether the topic is *allowed* to settle (a quiet week, nothing waiting) is `settle::due`'s call;
+/// this only does it.
+pub fn settle(conn: &Connection, topic: &str, ctx: Ctx<'_>) -> Result<Outcome> {
+    if let Some(done) = replay(conn, ctx.op)? {
+        return Ok(done);
+    }
+    let t = store::resolve(conn, topic)?.ok_or(ActionError::UnknownTopic)?;
+    if t.state != TopicState::Open {
+        return Err(ActionError::NotOpen);
+    }
+    atomically(conn, || {
+        let scope = Scope {
+            topics: [t.id.clone()].into(),
+            ..Scope::default()
+        };
+        let snap = snapshot::capture(conn, &scope)?;
+        conn.execute(
+            "UPDATE topics SET state = 'settled', settled_at = ?2 WHERE id = ?1",
+            params![t.id, now()],
+        )?;
+        let detail = Detail {
+            snapshot: snap,
+            created: vec![],
+            fold_id: None,
+        };
+        let event = record(conn, &t.thread_id, "settle", ctx, &scope.topics, &detail)?;
+        Ok(Outcome {
+            event_id: Some(event),
+            topics: live_topics(conn, std::slice::from_ref(&t.id))?,
+            fold_id: None,
+            replay: false,
+        })
+    })
+}
+
+/// Every live fold of the topic is taken apart: its messages show in the chat again and nothing
+/// else changes. Undo folds them again. Refused when nothing is folded.
+pub fn unfold(conn: &Connection, topic: &str, ctx: Ctx<'_>) -> Result<Outcome> {
+    if let Some(done) = replay(conn, ctx.op)? {
+        return Ok(done);
+    }
+    let t = store::resolve(conn, topic)?.ok_or(ActionError::UnknownTopic)?;
+    let folded: bool = conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM topic_folds WHERE topic_id = ?1 AND undone_at IS NULL)",
+        params![t.id],
+        |r| r.get(0),
+    )?;
+    if !folded {
+        return Err(ActionError::NotFolded);
+    }
+    atomically(conn, || {
+        let scope = Scope {
+            topics: [t.id.clone()].into(),
+            whole: [t.id.clone()].into(),
+            ..Scope::default()
+        };
+        let snap = snapshot::capture(conn, &scope)?;
+        conn.execute(
+            "UPDATE topic_folds SET undone_at = ?2 WHERE topic_id = ?1 AND undone_at IS NULL",
+            params![t.id, now()],
+        )?;
+        let detail = Detail {
+            snapshot: snap,
+            created: vec![],
+            fold_id: None,
+        };
+        let event = record(conn, &t.thread_id, "unfold", ctx, &scope.topics, &detail)?;
+        Ok(Outcome {
+            event_id: Some(event),
+            topics: live_topics(conn, std::slice::from_ref(&t.id))?,
+            fold_id: None,
+            replay: false,
+        })
+    })
+}
+
+/// A settled topic returns as open: the owner's tap, or HQ when asked.
 pub fn bring_back(conn: &Connection, topic: &str, ctx: Ctx<'_>) -> Result<Outcome> {
     if let Some(done) = replay(conn, ctx.op)? {
         return Ok(done);

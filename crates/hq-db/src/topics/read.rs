@@ -117,6 +117,48 @@ pub fn from_topics(conn: &Connection, topic_ids: &[String]) -> Result<Vec<TopicR
     Ok(out)
 }
 
+/// Most related topics a topic page lists.
+const MAX_RELATED: usize = 5;
+
+/// Topics that HQ's own replies tied to this one: a reply filed in this topic that read another
+/// (`topic_links`), or a reply filed in another that read this one. Counted, strongest first; the
+/// score is the count over five, at most 1. This is what R5 "related" means until a topic has its
+/// own embedding; nothing here reads a message.
+pub fn related(conn: &Connection, topic_id: &str) -> Result<Vec<super::wire::RelatedTopic>> {
+    let mut stmt = conn.prepare(
+        "SELECT other, COUNT(*) FROM (
+            SELECT l.topic_id AS other FROM topic_links l
+              JOIN topic_messages tm ON tm.message_id = l.message_id AND tm.topic_id = ?1
+             WHERE l.topic_id <> ?1
+            UNION ALL
+            SELECT tm.topic_id AS other FROM topic_links l
+              JOIN topic_messages tm ON tm.message_id = l.message_id
+             WHERE l.topic_id = ?1 AND tm.topic_id <> ?1)
+         GROUP BY other ORDER BY COUNT(*) DESC, other",
+    )?;
+    let rows = stmt.query_map(params![topic_id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })?;
+    let mut out: Vec<super::wire::RelatedTopic> = Vec::new();
+    for row in rows {
+        let (id, n) = row?;
+        if let Some(t) = store::resolve(conn, &id)?
+            && t.id != topic_id
+            && !out.iter().any(|r| r.topic.id == t.id)
+        {
+            out.push(super::wire::RelatedTopic {
+                topic: t.as_ref(),
+                kind: "referenced".into(),
+                score: (n as f64 / 5.0).min(1.0),
+            });
+        }
+        if out.len() >= MAX_RELATED {
+            break;
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::store::NameSource;
@@ -255,5 +297,31 @@ mod tests {
             }]
         );
         let _ = ids;
+    }
+
+    #[test]
+    fn related_counts_replies_that_tied_two_topics_either_way() {
+        let conn = testkit::migrated();
+        let (a, _) = topic_with(&conn, 2, "Fees", NameSource::Owner);
+        let thread = crate::chat::main_thread(&conn).unwrap().thread_id;
+        let b = store::create(&conn, &thread, "Site", NameSource::Owner, None)
+            .unwrap()
+            .id;
+        for _ in 0..2 {
+            // A reply filed in Site that read Fees.
+            let reply = crate::chat::add_message(&conn, &thread, "assistant", "r").unwrap();
+            filing::file(&conn, &reply.message_id, &b, filing::Source::Turn).unwrap();
+            link(&conn, &reply.message_id, &thread, std::slice::from_ref(&a)).unwrap();
+        }
+        let from_fees = related(&conn, &a).unwrap();
+        assert_eq!(from_fees.len(), 1);
+        assert_eq!(
+            (from_fees[0].topic.tag.as_str(), from_fees[0].kind.as_str()),
+            ("site", "referenced")
+        );
+        assert!((from_fees[0].score - 0.4).abs() < 1e-9);
+        let from_site = related(&conn, &b).unwrap();
+        assert_eq!(from_site[0].topic.tag, "fees");
+        assert!(related(&conn, "nothing").unwrap().is_empty());
     }
 }

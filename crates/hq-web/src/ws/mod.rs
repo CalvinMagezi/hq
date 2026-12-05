@@ -1128,6 +1128,18 @@ impl ChatTurn {
             if let Some(msg) = session_event_json(&event, &tid, &runs) {
                 let _ = tx.send(msg);
             }
+            if let SessionEvent::ToolEnd {
+                tool_name, result, ..
+            } = &event
+                && let Some(frame) = crate::topic_send::sync_after_tool(
+                    &db,
+                    tid.as_deref().unwrap_or_default(),
+                    tool_name,
+                    result,
+                )
+            {
+                let _ = tx.send(frame);
+            }
             for msg in helpers::start_messages(&tid, &runs) {
                 let _ = tx.send(msg);
             }

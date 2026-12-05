@@ -230,3 +230,28 @@ async fn a_reply_that_read_a_topic_carries_a_from_chip_and_a_link() {
     assert_eq!(chips[0]["name"], "Site");
     assert_eq!(linked, 1);
 }
+
+#[test]
+fn a_topic_change_by_hq_tells_every_device_and_a_refusal_or_another_tool_does_not() {
+    let state = state();
+    let (thread, _, topic) = chat_with_topic(&state);
+    turn_on(&state);
+    let tag = state
+        .db
+        .with_conn(|c| Ok(hq_db::topics::store::get(c, &topic)?.unwrap().tag))
+        .unwrap();
+    let done = json!({"done": "unfold", "topic": tag, "event": 7}).to_string();
+    let frame: serde_json::Value = serde_json::from_str(
+        &crate::topic_send::sync_after_tool(&state.db, &thread, "topic_manage", &done)
+            .expect("a change is announced"),
+    )
+    .unwrap();
+    assert_eq!(frame["type"], "topics:sync");
+    assert_eq!(frame["thread_id"], thread);
+    assert_eq!(frame["topic_ids"], json!([topic]));
+    let refused = json!({"error": "not settled"}).to_string();
+    assert!(
+        crate::topic_send::sync_after_tool(&state.db, &thread, "topic_manage", &refused).is_none()
+    );
+    assert!(crate::topic_send::sync_after_tool(&state.db, &thread, "web_fetch", &done).is_none());
+}

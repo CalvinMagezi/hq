@@ -166,6 +166,7 @@ pub fn default_profile_for_agent(name: &str) -> Option<AgentProfile> {
                 "session_search".into(),
                 "history_restore".into(),
                 "topic_read".into(),
+                "topic_manage".into(),
                 "tool_output_read".into(),
             ],
             allow_tools: vec![],
@@ -392,6 +393,7 @@ mod tests {
             "session_search",
             "history_restore",
             "topic_read",
+            "topic_manage",
             "tool_output_read",
         ]);
         assert!(filter(t, Preset::Named(profile)).is_empty());

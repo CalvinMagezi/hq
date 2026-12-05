@@ -11,6 +11,7 @@
 //! * [`view`]: the mixed list a client draws (messages, cards, markers), paged by visible items.
 //! * [`initiative`]: starting work on an initiative opens its topic.
 //! * [`auto_fold`]: quiet topics fold by themselves once the owner has been away, with no model.
+//! * [`settle`]: a topic quiet for a week goes back into the chat under a `#tag` header.
 //! * [`seen`]: when the owner last had the chat in front of them.
 //! * [`index`]: the short topic list a model is shown each turn.
 //! * [`summary`]: a running summary per topic, for the topic page, the card line and the index.
@@ -33,6 +34,7 @@ pub mod quiet;
 pub mod read;
 pub mod search;
 pub mod seen;
+pub mod settle;
 mod snapshot;
 pub mod store;
 pub mod summary;
@@ -42,5 +44,7 @@ pub mod trust;
 pub mod view;
 pub mod wire;
 
+#[cfg(test)]
+mod settled_view_tests;
 #[cfg(test)]
 mod tests;
