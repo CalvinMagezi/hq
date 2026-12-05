@@ -23,6 +23,7 @@ never a record of what happened.
   pipeline: re-read the file, hash it, upsert or delete     .../pipeline.rs
           │                       │
           │ FTS5 index + sync_state + vault_cache     crates/hq-db/src/search/reconcile.rs
+          │ + note_index (the Vault's lists)          crates/hq-db/src/note_index/
           ▼
   embedding worker: re-embed notes whose hash changed       crates/hq-daemon/src/embedding_worker.rs
 ```
@@ -43,7 +44,32 @@ never a record of what happened.
   replaced by a single scan of everything, so a flood costs work, never correctness.
 - **Moves and deletes.** A rename is a delete at the old path and a create at the new one;
   graph links follow the note (`move_graph_links`). A delete clears the note's rows in
-  `notes_fts`, `embeddings`, `sync_state`, `vault_cache` and `graph_links`.
+  `notes_fts`, `embeddings`, `sync_state`, `vault_cache`, `note_index` and `graph_links`.
+
+### The note index
+
+`note_index` (migration 182) holds one row per note under `Notebooks/`: path, folder, title, file
+time, size, content hash, `pinned`, type, status, visibility, `decision_needed`, whether the note is
+listed, and the list JSON the apps show (`meta`, without `mtime`). The Vault's recent, work, review
+and pinned lists and its note count are queries on it, so they are right at any size and cost no
+disk walk. It is written by the same reconcile functions as the search index: a changed note, or a
+note whose row is missing or whose file time differs, is rewritten; a deleted note loses its row;
+a full scan also sweeps rows whose file is gone.
+
+- **Readers use it only after `note_index_state.complete_at` is set**, which a full scan does when
+  it finishes with no unreadable file and no unlistable folder. Until then (a fresh upgrade, a
+  rebuilt database) `/api/vault-signals` and `/api/pinned` walk the disk as before, so a half-filled
+  table is never shown.
+- **Who wrote a note is not stored.** It depends on the file's current hash against
+  `note_provenance`, which can change without the note changing (`note_marks`); the lists add it
+  per request.
+- **Not listed.** A note below one of HQ's own folders (`hq_db::note_index::meta::UNLISTED_DIRS`,
+  such as `_archive` and `_attachments`) is indexed for search but has `listed = 0`.
+- **Symlinks.** The scan never follows them, so a symlinked folder inside `Notebooks` is not in the
+  index (the old walk followed it).
+- **Freshness** is the watcher's, in seconds, with the 30-minute scan as the floor; a note edited
+  while the watcher is off shows in the lists after the next scan.
+- The activity list (`_system`, `_logs`) lives outside `Notebooks` and is still a small walk.
 
 ### Reconciliation is the floor
 

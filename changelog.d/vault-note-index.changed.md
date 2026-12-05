@@ -1,0 +1,1 @@
+**The Vault's lists no longer walk every note.** Recent, Work, Review and the pinned notes now come from an index kept in HQ's database, updated as notes change, so they stay quick and complete however many notes there are (they used to read at most the newest 2,500 files on every refresh). Until the first full scan after an update finishes, the Vault reads the folder as before.

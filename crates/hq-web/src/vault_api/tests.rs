@@ -1,5 +1,6 @@
 use super::*;
 use axum::http::StatusCode;
+use hq_db::note_index::meta::preview_text;
 
 /// The list `GET /api/pinned` carries.
 fn pinned_notes(vault: &Path, lite: bool, db: &hq_db::Database) -> Vec<Value> {
@@ -470,17 +471,25 @@ fn preview_drops_headings_code_and_wikilinks() {
 }
 
 #[test]
-fn signals_classify_work_review_and_done() {
+fn signals_classify_work_review_and_done_from_the_walk_and_from_the_index() {
     let v = vault();
     let nb = v.path().join("Notebooks");
     std::fs::write(nb.join("task.md"), "---\ntype: task\nstatus: open\n---\nx").unwrap();
     std::fs::write(nb.join("done.md"), "---\ntype: task\nstatus: Done\n---\nx").unwrap();
     std::fs::write(nb.join("rev.md"), "---\ntype: task\nstatus: review\n---\nx").unwrap();
     std::fs::write(nb.join("dec.md"), "---\ndecision_needed: true\n---\nx").unwrap();
+    std::fs::write(
+        nb.join("act.md"),
+        "---\ntype: task\nstatus: review\nvisibility: activity\n---\nx",
+    )
+    .unwrap();
+    std::fs::create_dir_all(nb.join("_archive")).unwrap();
+    std::fs::write(nb.join("_archive/old.md"), "old").unwrap();
     std::fs::create_dir_all(v.path().join("_logs")).unwrap();
     std::fs::write(v.path().join("_logs/log.md"), "entry").unwrap();
-    let s = vault_signals(v.path(), false);
-    let paths = |k: &str| -> Vec<String> {
+    let state = WsState::new(v.path().to_path_buf(), None);
+
+    let paths = |s: &Value, k: &str| -> Vec<String> {
         let mut p: Vec<String> = s[k]
             .as_array()
             .unwrap()
@@ -490,13 +499,35 @@ fn signals_classify_work_review_and_done() {
         p.sort();
         p
     };
-    assert_eq!(paths("work"), vec!["Notebooks/task.md"]);
+    // Before the index has had a full pass, the lists come from the walk.
+    let walked = vault_signals(v.path(), false, &state.db);
+    assert_eq!(paths(&walked, "work"), vec!["Notebooks/task.md"]);
     assert_eq!(
-        paths("review"),
-        vec!["Notebooks/dec.md", "Notebooks/rev.md"]
+        paths(&walked, "review"),
+        vec!["Notebooks/dec.md", "Notebooks/rev.md"],
+        "an activity note never asks for review"
     );
-    assert_eq!(paths("recent").len(), 4);
-    assert_eq!(paths("activity"), vec!["_logs/log.md"]);
+    assert_eq!(paths(&walked, "recent").len(), 5);
+    assert_eq!(paths(&walked, "activity"), vec!["_logs/log.md"]);
+
+    // After it, the same lists come from the index.
+    state
+        .db
+        .with_conn(|c| hq_db::search::sync_index(c, &nb))
+        .unwrap();
+    let indexed = vault_signals(v.path(), false, &state.db);
+    for bucket in ["work", "review", "recent", "activity"] {
+        assert_eq!(
+            paths(&indexed, bucket),
+            paths(&walked, bucket),
+            "{bucket} differs between the index and the walk"
+        );
+    }
+    assert_eq!(
+        indexed["total"], 5,
+        "HQ's own _archive folder is not counted"
+    );
+    assert_eq!(walked["total"], 5);
 }
 
 #[test]
@@ -755,4 +786,42 @@ fn recent_notes_come_from_the_whole_vault_not_the_first_files_walked() {
         .map(|n| n.value["path"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(got, vec!["Notebooks/z.md", "Notebooks/y.md"]);
+}
+
+#[test]
+fn pins_read_from_the_index_match_the_walk_and_follow_an_unpin() {
+    let v = vault();
+    let nb = v.path().join("Notebooks");
+    std::fs::write(nb.join("a.md"), "---\npinned: true\n---\n# A").unwrap();
+    std::fs::write(nb.join("b.md"), "---\npinned: true\ntitle: Bee\n---\n# B").unwrap();
+    std::fs::write(nb.join("c.md"), "# C").unwrap();
+    let state = WsState::new(v.path().to_path_buf(), None);
+    let titles = |notes: &[Value]| -> Vec<String> {
+        let mut t: Vec<String> = notes
+            .iter()
+            .map(|n| n["title"].as_str().unwrap().to_string())
+            .collect();
+        t.sort();
+        t
+    };
+    let walked = pinned_notes(v.path(), false, &state.db);
+    assert_eq!(titles(&walked), ["Bee", "a"]);
+
+    state
+        .db
+        .with_conn(|c| hq_db::search::sync_index(c, &nb))
+        .unwrap();
+    let indexed = pinned_notes(v.path(), false, &state.db);
+    assert_eq!(titles(&indexed), titles(&walked));
+    assert!(
+        indexed.iter().all(|n| n["written_by"] == "you"),
+        "marks are still added"
+    );
+
+    std::fs::write(nb.join("a.md"), "---\npinned: false\n---\n# A").unwrap();
+    state
+        .db
+        .with_conn(|c| hq_db::search::reconcile_path(c, v.path(), "Notebooks/a.md"))
+        .unwrap();
+    assert_eq!(titles(&pinned_notes(v.path(), false, &state.db)), ["Bee"]);
 }
