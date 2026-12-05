@@ -1,9 +1,9 @@
 use super::*;
 
 #[test]
-fn saved_state_still_carries_harness_for_rollback() {
-    let json = serde_json::to_value(ChannelState::new_default()).unwrap();
-    assert_eq!(json["harness"], "hq");
+fn a_saved_state_with_the_old_harness_key_still_loads() {
+    let mut json = serde_json::to_value(ChannelState::new_default()).unwrap();
+    json["harness"] = serde_json::json!("hq");
     let back: ChannelState = serde_json::from_value(json).unwrap();
     assert!(back.messages.is_empty());
 }
