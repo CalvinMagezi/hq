@@ -268,6 +268,20 @@ pub fn topic_of_message(conn: &Connection, message_id: &str) -> Result<Option<To
         .optional()?)
 }
 
+/// The topics of a chat that are still alive: not merged away, not removed, and either holding a
+/// message or tied to an initiative. Open and settled both, newest activity first.
+pub fn list_live(conn: &Connection, thread_id: &str) -> Result<Vec<TopicRow>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM topics t
+          WHERE t.thread_id = ?1 AND t.merged_into IS NULL AND t.removed_at IS NULL
+            AND (t.initiative_id IS NOT NULL
+                 OR EXISTS (SELECT 1 FROM topic_messages tm WHERE tm.topic_id = t.id))
+          ORDER BY t.last_activity_at DESC, t.id"
+    ))?;
+    let rows = stmt.query_map(params![thread_id], row_to_topic)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Whether the topic's latest stretch is folded: it has a live fold.
 fn is_folded(conn: &Connection, topic_id: &str) -> Result<bool> {
     Ok(conn.query_row(

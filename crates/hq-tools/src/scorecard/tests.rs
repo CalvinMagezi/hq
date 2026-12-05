@@ -72,6 +72,7 @@ fn an_empty_install_measures_nothing_and_says_so() {
         assert!(!m.note.is_empty(), "{id} must say why");
     }
     assert_eq!(find(&snap, "needs_you").value, Some(0.0));
+    assert_eq!(find(&snap, "topic_route").value, None);
     assert_eq!(find(&snap, "lines").value, None);
     assert_eq!(find(&snap, "scenarios").value, None);
 }
