@@ -12,6 +12,7 @@ pub mod ask;
 pub mod background_turns;
 pub mod harness_alias;
 pub mod lane_gate;
+pub mod lane_pace;
 pub mod lane_quotas;
 pub mod presence;
 pub mod subagent_runs;

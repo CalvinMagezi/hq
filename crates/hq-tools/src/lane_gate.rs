@@ -135,7 +135,7 @@ pub fn pressure(
     lane: &str,
     now: DateTime<Utc>,
 ) -> Option<Pressure> {
-    use crate::lane_quotas::pace;
+    use crate::lane_pace as pace;
     use hq_core::quota::WindowKind;
     if !cfg.lane_enabled(lane) {
         return None;
