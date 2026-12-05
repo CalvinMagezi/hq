@@ -197,7 +197,7 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
 
 fn fetch_refusal(raw: &str, taint: &TaintTracker) -> Option<String> {
     let Ok(url) = url::Url::parse(raw.trim()) else {
-        return Some("Not fetched: HQ cannot read that address.".into());
+        return Some("Not fetched: that is not a web address HQ can read (it needs a full http or https URL). Check the address, or ask the owner for the page text.".into());
     };
     if taint.url_seen(raw) {
         return None;

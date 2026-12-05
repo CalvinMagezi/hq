@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ValueKind {
     ActionNeeded,
-    Insight,
     Proposal,
     Fyi,
 }
@@ -14,7 +13,6 @@ impl ValueKind {
     pub fn as_str(&self) -> &'static str {
         match self {
             ValueKind::ActionNeeded => "action_needed",
-            ValueKind::Insight => "insight",
             ValueKind::Proposal => "proposal",
             ValueKind::Fyi => "fyi",
         }
@@ -23,7 +21,6 @@ impl ValueKind {
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
             "action_needed" => Some(ValueKind::ActionNeeded),
-            "insight" => Some(ValueKind::Insight),
             "proposal" => Some(ValueKind::Proposal),
             "fyi" => Some(ValueKind::Fyi),
             _ => None,
@@ -34,7 +31,6 @@ impl ValueKind {
         match self {
             ValueKind::ActionNeeded => 0.9,
             ValueKind::Proposal => 0.8,
-            ValueKind::Insight => 0.5,
             ValueKind::Fyi => 0.3,
         }
     }
@@ -161,6 +157,26 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     SCHEDULED_OFFER_SOURCE,
 ];
 
+/// Source of the weekly digest of tools that keep failing.
+pub const TOOL_FAILURE_DIGEST_SOURCE: &str = "tool_failure_digest";
+/// Source of the daily task stale pass report (HQ's own bookkeeping).
+pub const STALE_PASS_SOURCE: &str = "task_stale_pass";
+/// Source of the weekly task audit digest.
+pub const TASK_AUDIT_SOURCE: &str = "task_audit_digest";
+
+/// Digests that are not in [`DEVICE_ONLY_SOURCES`] but are the same kind of thing: HQ telling the
+/// owner about itself on a schedule.
+pub const DIGEST_SOURCES: &[&str] = &[
+    TOOL_FAILURE_DIGEST_SOURCE,
+    STALE_PASS_SOURCE,
+    TASK_AUDIT_SOURCE,
+];
+
+/// Most housekeeping items (every [`DEVICE_ONLY_SOURCES`] and [`DIGEST_SOURCES`] source together)
+/// that may be raised in a rolling 24 hours. `hq_db::value_items::emit` enforces it, so no
+/// producer has to know about the others. Items the owner has to answer are exempt.
+pub const NUDGE_DAILY_CAP: usize = 3;
+
 impl ValueItem {
     pub fn new(
         source_task: impl Into<String>,
@@ -213,10 +229,25 @@ impl ValueItem {
         self
     }
 
+    /// Whether this item is housekeeping that counts against [`NUDGE_DAILY_CAP`]: a nudge or digest
+    /// from one of HQ's scheduled producers. Anything the owner has to decide (an approval, a
+    /// proposal, an action-needed item, an owner-only item) is exempt, and so is a reminder the
+    /// owner set (its source is in neither list).
+    pub fn counts_against_nudge_budget(&self) -> bool {
+        !self.owner_only
+            && !matches!(self.kind, ValueKind::Proposal | ValueKind::ActionNeeded)
+            && is_budgeted_source(&self.source_task)
+    }
+
     /// Whether this item may only be shown on the owner's own devices ([`DEVICE_ONLY_SOURCES`]).
     pub fn is_device_only(&self) -> bool {
         DEVICE_ONLY_SOURCES.contains(&self.source_task.as_str())
     }
+}
+
+/// Whether `source` is one of the housekeeping sources the nudge budget covers.
+pub fn is_budgeted_source(source: &str) -> bool {
+    DEVICE_ONLY_SOURCES.contains(&source) || DIGEST_SOURCES.contains(&source)
 }
 
 #[cfg(test)]
@@ -224,13 +255,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_housekeeping_the_owner_need_not_answer_counts_against_the_budget() {
+        let nudge = ValueItem::new(BACKUP_DIGEST_SOURCE, ValueKind::Fyi, "t", "b");
+        assert!(nudge.counts_against_nudge_budget());
+        assert!(
+            ValueItem::new(STALE_PASS_SOURCE, ValueKind::Fyi, "t", "b")
+                .counts_against_nudge_budget()
+        );
+        // An approval, an owner-only item and a reminder the owner set are never held back.
+        let ask = ValueItem::new(VAULT_HEALTH_SOURCE, ValueKind::Proposal, "t", "b");
+        assert!(!ask.counts_against_nudge_budget());
+        assert!(!nudge.clone().owner_only(true).counts_against_nudge_budget());
+        assert!(
+            !ValueItem::new(REMINDER_SOURCE, ValueKind::Fyi, "t", "b")
+                .counts_against_nudge_budget()
+        );
+        assert!(
+            !ValueItem::new("agent_notify", ValueKind::Fyi, "t", "b").counts_against_nudge_budget()
+        );
+    }
+
+    #[test]
     fn kind_roundtrips_through_str() {
-        for k in [
-            ValueKind::ActionNeeded,
-            ValueKind::Insight,
-            ValueKind::Proposal,
-            ValueKind::Fyi,
-        ] {
+        for k in [ValueKind::ActionNeeded, ValueKind::Proposal, ValueKind::Fyi] {
             assert_eq!(ValueKind::from_str(k.as_str()), Some(k));
         }
         assert_eq!(ValueKind::from_str("nope"), None);
@@ -269,8 +316,8 @@ mod tests {
 
     #[test]
     fn builders_set_optional_fields() {
-        let item = ValueItem::new("memory-consolidation", ValueKind::Insight, "t", "b")
-            .with_dedup_key("k1");
+        let item =
+            ValueItem::new("memory-consolidation", ValueKind::Fyi, "t", "b").with_dedup_key("k1");
         assert_eq!(item.dedup_key.as_deref(), Some("k1"));
     }
 }

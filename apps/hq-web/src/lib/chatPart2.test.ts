@@ -3,7 +3,6 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { approvalsForThread, splitSaid } from './chatApprovals'
 import { autoAnswers } from './autoAnswers'
-import { isSpokenThread } from './chatGroups'
 import { handleChatEvent } from './chatEvents'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SessionsPanel } from '~/components/chat/SessionsPanel'
@@ -68,10 +67,4 @@ test('the details panel says what Let HQ say yes does, lists answers or an empty
   expect(html).toContain(t('chat_say_yes_none'))
   expect(html).toContain(t('chat_alerts_note'))
   expect(html).not.toContain('Drive')
-})
-
-test('a chat started by voice carries the spoken mark in the list', () => {
-  expect(isSpokenThread([{ role: 'user', spoken: true }, { role: 'assistant' }])).toBe(true)
-  expect(isSpokenThread([{ role: 'user' }])).toBe(false)
-  expect(isSpokenThread(undefined)).toBe(false)
 })

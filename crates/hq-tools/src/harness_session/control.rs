@@ -589,7 +589,9 @@ pub fn attach(
             )
         })?;
     let Some(name) = agent.name.clone() else {
-        bail!("that agent has no name in the host, so HQ cannot track it; name it there first");
+        bail!(
+            "that agent has no name in the host, so HQ cannot track it; name it in the host, then try again"
+        );
     };
     let Some(spec) = SPECS.iter().find(|s| s.kind == agent.kind) else {
         bail!("no supported harness runs host agent kind '{}'", agent.kind);

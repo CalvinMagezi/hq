@@ -1,6 +1,8 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use hq_core::types::{ValueItem, ValueKind, ValueState};
+use hq_core::types::{
+    DEVICE_ONLY_SOURCES, DIGEST_SOURCES, NUDGE_DAILY_CAP, ValueItem, ValueKind, ValueState,
+};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::Database;
@@ -113,10 +115,20 @@ pub fn find_active_by_dedup(
 
 /// Canonical emit: atomically insert unless an active or dismissed item with
 /// the same (kind, dedup_key) already exists, in which case collapse (skip).
+/// Housekeeping nudges and digests share one budget of [`NUDGE_DAILY_CAP`] per rolling
+/// 24 hours: past it the item is dropped, not queued, so a producer that retries on its own
+/// schedule says it again later. Items the owner has to answer are never held back.
 /// Best-effort callers ignore the result.
 pub fn emit(db: &Database, item: &ValueItem) -> Result<()> {
     db.with_conn(|c| {
         let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+        if item.counts_against_nudge_budget() && nudge_budget_spent(&tx)? {
+            tracing::debug!(
+                source = %item.source_task,
+                "inbox nudge budget spent for today; item not raised"
+            );
+            return Ok(());
+        }
         if let Some(key) = &item.dedup_key {
             let exists: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM value_items \
@@ -133,6 +145,26 @@ pub fn emit(db: &Database, item: &ValueItem) -> Result<()> {
         tx.commit()?;
         Ok(())
     })
+}
+
+/// Whether the housekeeping nudges raised in the last 24 hours already fill [`NUDGE_DAILY_CAP`].
+/// Dismissed and expired ones count: the budget is about what was raised, not what is still open.
+fn nudge_budget_spent(c: &rusqlite::Connection) -> Result<bool> {
+    let since = ts(&(Utc::now() - chrono::Duration::hours(24)));
+    let sources: Vec<&str> = DEVICE_ONLY_SOURCES
+        .iter()
+        .chain(DIGEST_SOURCES)
+        .copied()
+        .collect();
+    let marks = vec!["?"; sources.len()].join(",");
+    let sql = format!(
+        "SELECT COUNT(*) FROM value_items WHERE created_at >= ? AND owner_only = 0 \
+         AND kind NOT IN ('proposal','action_needed') AND source_task IN ({marks})"
+    );
+    let mut args: Vec<&dyn rusqlite::ToSql> = vec![&since];
+    args.extend(sources.iter().map(|s| s as &dyn rusqlite::ToSql));
+    let n: i64 = c.query_row(&sql, args.as_slice(), |r| r.get(0))?;
+    Ok(n as usize >= NUDGE_DAILY_CAP)
 }
 
 /// Dismiss every open item from `source_task` carrying `dedup_key` (never deletes).
@@ -1091,8 +1123,8 @@ mod tests {
     #[test]
     fn emit_collapses_duplicate_dedup_key() {
         let db = open_db();
-        let a = ValueItem::new("t", ValueKind::Insight, "a", "b").with_dedup_key("k");
-        let b = ValueItem::new("t", ValueKind::Insight, "c", "d").with_dedup_key("k");
+        let a = ValueItem::new("t", ValueKind::Fyi, "a", "b").with_dedup_key("k");
+        let b = ValueItem::new("t", ValueKind::Fyi, "c", "d").with_dedup_key("k");
         emit(&db, &a).unwrap();
         emit(&db, &b).unwrap();
         assert_eq!(list_by_state(&db, ValueState::Pending).unwrap().len(), 1);
@@ -1256,6 +1288,64 @@ mod tests {
         insert(&db, &old).unwrap();
         let since = Utc::now() - chrono::Duration::hours(1);
         assert!(list_unpushed(&db, &since).unwrap().is_empty());
+    }
+
+    #[test]
+    fn housekeeping_nudges_share_one_daily_budget() {
+        use hq_core::types::{BACKUP_DIGEST_SOURCE, NUDGE_DAILY_CAP, STALE_PASS_SOURCE};
+        let db = open_db();
+        let sources = [
+            BACKUP_DIGEST_SOURCE,
+            STALE_PASS_SOURCE,
+            "finance_nudge",
+            "vault_health",
+        ];
+        for source in sources {
+            emit(&db, &ValueItem::new(source, ValueKind::Fyi, "t", "b")).unwrap();
+        }
+        let raised: Vec<_> = list_by_state(&db, ValueState::Pending).unwrap();
+        assert_eq!(raised.len(), NUDGE_DAILY_CAP, "the fourth nudge is dropped");
+
+        // What the owner has to answer, a reminder they set, and any other source still go through.
+        emit(
+            &db,
+            &ValueItem::new("vault_health", ValueKind::Proposal, "fix links", "b"),
+        )
+        .unwrap();
+        emit(
+            &db,
+            &ValueItem::new("reminder", ValueKind::Fyi, "call", "b"),
+        )
+        .unwrap();
+        emit(
+            &db,
+            &ValueItem::new("agent_notify", ValueKind::Fyi, "done", "b"),
+        )
+        .unwrap();
+        assert_eq!(
+            list_by_state(&db, ValueState::Pending).unwrap().len(),
+            NUDGE_DAILY_CAP + 3
+        );
+    }
+
+    #[test]
+    fn nudges_older_than_a_day_do_not_use_up_the_budget() {
+        use hq_core::types::NUDGE_DAILY_CAP;
+        let db = open_db();
+        for i in 0..NUDGE_DAILY_CAP {
+            let mut old = ValueItem::new("backup_digest", ValueKind::Fyi, format!("old {i}"), "b");
+            old.created_at = Utc::now() - chrono::Duration::hours(30);
+            insert(&db, &old).unwrap();
+        }
+        emit(
+            &db,
+            &ValueItem::new("backup_digest", ValueKind::Fyi, "new", "b"),
+        )
+        .unwrap();
+        assert_eq!(
+            list_by_state(&db, ValueState::Pending).unwrap().len(),
+            NUDGE_DAILY_CAP + 1
+        );
     }
 
     #[test]

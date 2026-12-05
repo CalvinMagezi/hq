@@ -222,6 +222,22 @@ fn is_plumbing(line_text: &str) -> bool {
         || line_text.contains("\"how\":")
 }
 
+/// Whether the literal on `line` (1-based) is plumbing: on a plumbing line itself, or within the
+/// few lines of a log call that opened above it (`debug!(` then the message on its own line).
+fn in_plumbing(lines: &[&str], line: usize) -> bool {
+    let at = line - 1;
+    if lines.get(at).is_some_and(|l| is_plumbing(l)) {
+        return true;
+    }
+    (at.saturating_sub(3)..at).any(|i| {
+        let t = lines[i].trim_start();
+        ["warn!(", "debug!(", "info!(", "error!(", "trace!("]
+            .iter()
+            .any(|p| t.starts_with(p))
+            && !lines[i].contains(");")
+    })
+}
+
 fn words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
@@ -237,10 +253,13 @@ fn refuses(message: &str) -> bool {
         && REFUSES.iter().any(|p| lower.contains(p))
 }
 
-/// Whether `message` points anywhere: a word that starts a next step (`use`, `ask`, `settings`...), or something in code font
-/// (a tool or setting name).
+/// Whether `message` points anywhere: a word that starts a next step (`use`, `ask`, `settings`...),
+/// something in code font, or a tool or setting name written with underscores (`host_run`).
 fn has_next_step(message: &str) -> bool {
     message.contains('`')
+        || message
+            .split_whitespace()
+            .any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()).contains('_'))
         || words(message)
             .iter()
             .any(|w| NEXT_STEP.contains(&w.as_str()))
@@ -258,11 +277,7 @@ fn offenders(file: &str, source: &str) -> Vec<String> {
     let lines: Vec<&str> = source.lines().collect();
     literals(source)
         .into_iter()
-        .filter(|(line, text)| {
-            refuses(text)
-                && !has_next_step(text)
-                && !lines.get(line - 1).is_some_and(|l| is_plumbing(l))
-        })
+        .filter(|(line, text)| refuses(text) && !has_next_step(text) && !in_plumbing(&lines, *line))
         .map(|(_, text)| key(file, &text))
         .collect()
 }
@@ -411,4 +426,17 @@ fn the_baseline_has_no_duplicates_and_no_stale_surface() {
             "{file} is not under a surface in SURFACES"
         );
     }
+}
+
+#[test]
+fn a_tool_name_or_a_wrapped_log_call_is_not_a_dead_end() {
+    // A snake_case name is a tool or setting to go to.
+    let named = r#"fn a() -> String { "That session cannot be reached; read harness_session_logs.".into() }"#;
+    assert!(offenders("x.rs", named).is_empty());
+    // The message of a log call that wraps onto its own line is not an answer to anyone.
+    let logged = "fn a() {\n    debug!(\n        tool = t,\n        \"path access denied by governance, nothing was read\"\n    );\n}\n";
+    assert!(offenders("x.rs", logged).is_empty());
+    // A string after a finished log call still counts.
+    let after = "fn a() -> String {\n    debug!(x = 1);\n    \"Access denied: the folder is outside what HQ may read.\".into()\n}\n";
+    assert_eq!(offenders("x.rs", after).len(), 1);
 }

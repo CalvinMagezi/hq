@@ -32,7 +32,10 @@ const KINDS: &[(&str, &str)] = &[
         "credentials",
         "a login or credential HQ does not give helpers (for a cloud login folder such as ~/.azure the helper asks with sandbox_request; otherwise the owner signs in)",
     ),
-    ("command", "a command HQ's command policy refuses"),
+    (
+        "command",
+        "a command HQ's command policy refuses (the owner decides whether it runs)",
+    ),
     ("decision", "a decision or an answer from the owner"),
     ("other", "something else, in its own words"),
 ];

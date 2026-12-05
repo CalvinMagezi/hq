@@ -399,7 +399,9 @@ fn checked_url(raw: &str) -> Result<url::Url> {
         bail!("the URL has no host");
     }
     if !url.username().is_empty() || url.password().is_some() {
-        bail!("the URL carries a username or password; keys are never put in a chat");
+        bail!(
+            "the URL carries a username or password; keys are never put in a chat. Put the key in the config file yourself, then ask again"
+        );
     }
     if let Some(q) = url.query() {
         let q = q.to_lowercase();
@@ -408,7 +410,7 @@ fn checked_url(raw: &str) -> Result<url::Url> {
             .any(|w| q.contains(w))
         {
             bail!(
-                "the URL's query looks like it carries a credential; keys are never put in a chat"
+                "the URL's query looks like it carries a credential; keys are never put in a chat. Put the key in the config file yourself, then ask again"
             );
         }
     }
