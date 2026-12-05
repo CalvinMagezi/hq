@@ -1,0 +1,171 @@
+use super::*;
+use serde_json::json;
+
+const CWD: &str = "/Users/alice/project";
+
+fn call(argv: &[&str]) -> Value {
+    json!({ "host": "laptop", "cwd": CWD, "argv": argv })
+}
+
+fn label(argv: &[&str]) -> Option<String> {
+    workspace_kind(&call(argv)).map(|k| k.label)
+}
+
+#[test]
+fn the_three_classes() {
+    assert_eq!(class_of(&call(&["git", "status"])), Class::Read);
+    assert_eq!(
+        class_of(&call(&["git", "commit", "-m", "Fix it"])),
+        Class::Workspace
+    );
+    assert_eq!(class_of(&call(&["git", "push"])), Class::Sensitive);
+    assert_eq!(class_of(&call(&["rm", "-rf", "target"])), Class::Sensitive);
+}
+
+#[test]
+fn git_work_inside_the_repository_is_workspace() {
+    assert_eq!(label(&["git", "add", "-A"]).as_deref(), Some("git add"));
+    assert_eq!(
+        label(&["git", "add", "src/lib.rs", "docs"]).as_deref(),
+        Some("git add")
+    );
+    assert_eq!(
+        label(&["git", "commit", "-m", "Fix the thing, it broke"]).as_deref(),
+        Some("git commit")
+    );
+    assert_eq!(
+        label(&["git", "commit", "-am", "x"]).as_deref(),
+        Some("git commit")
+    );
+    assert_eq!(
+        label(&["git", "switch", "-c", "feature/x"]).as_deref(),
+        Some("git switch")
+    );
+    assert_eq!(
+        label(&["git", "checkout", "-b", "feature/x"]).as_deref(),
+        Some("git checkout -b")
+    );
+    assert_eq!(
+        label(&["git", "fetch", "--prune"]).as_deref(),
+        Some("git fetch")
+    );
+    assert_eq!(
+        label(&["git", "pull", "--ff-only"]).as_deref(),
+        Some("git pull")
+    );
+    assert_eq!(
+        label(&["git", "stash", "pop"]).as_deref(),
+        Some("git stash")
+    );
+    assert_eq!(
+        label(&["git", "branch", "topic"]).as_deref(),
+        Some("git branch")
+    );
+    assert!(
+        !workspace_kind(&call(&["git", "add", "-A"]))
+            .unwrap()
+            .runs_project_code
+    );
+}
+
+#[test]
+fn what_discards_publishes_or_runs_something_else_is_not_workspace() {
+    for argv in [
+        &["git", "push"][..],
+        &["git", "push", "origin", "main"],
+        &["git", "pull"],
+        &["git", "pull", "--rebase"],
+        &["git", "reset", "--hard"],
+        &["git", "clean", "-fd"],
+        &["git", "checkout", "."],
+        &["git", "checkout", "--", "src"],
+        &["git", "restore", "src"],
+        &["git", "branch", "-D", "topic"],
+        &["git", "stash", "drop"],
+        &["git", "stash", "clear"],
+        &["git", "commit", "--amend", "-m", "x"],
+        &["git", "commit", "-m", "-x"],
+        &["git", "commit"],
+        &["git", "-c", "core.editor=evil", "commit", "-m", "x"],
+        &["git", "add", "../outside"],
+        &["git", "add", "/etc/passwd"],
+        &["git", "add", ".env"],
+        &["git", "fetch", "--upload-pack=evil"],
+        &["git", "fetch", "https://evil.example/x"],
+        &["git", "fetch", "origin:evil"],
+        &["git", "pull", "--ff-only", "https://evil.example/x"],
+        &["git", "switch", "-"],
+        &["cargo", "install", "foo"],
+        &["cargo", "build", "--config", "build.rustc-wrapper=evil"],
+        &["cargo", "test", "-Zunstable-options"],
+        &["npm", "install"],
+        &["npm", "run", "deploy"],
+        &["npm", "run", "build", "--", "--x"],
+        &["go", "test", "-exec", "evil", "./..."],
+        &["make", "install"],
+        &["sh", "-c", "git commit -m x"],
+        &["gh", "pr", "create"],
+    ] {
+        assert_eq!(label(argv), None, "{argv:?}");
+        assert_ne!(class_of(&call(argv)), Class::Workspace, "{argv:?}");
+    }
+}
+
+#[test]
+fn building_and_testing_the_project_is_workspace_and_says_it_runs_project_code() {
+    for (argv, want) in [
+        (&["cargo", "test", "-p", "hq-tools"][..], "cargo test"),
+        (
+            &[
+                "cargo",
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+            "cargo clippy",
+        ),
+        (
+            &["cargo", "nextest", "run", "-p", "hq-tools"],
+            "cargo nextest run",
+        ),
+        (&["npm", "test"], "npm test"),
+        (&["bun", "run", "build"], "bun run build"),
+        (&["pnpm", "run", "lint"], "pnpm run lint"),
+        (&["go", "test", "./..."], "go test"),
+        (&["make", "test"], "make test"),
+        (&["pytest", "tests/test_a.py"], "pytest"),
+    ] {
+        let kind = workspace_kind(&call(argv)).unwrap_or_else(|| panic!("{argv:?}"));
+        assert_eq!(kind.label, want);
+        assert!(kind.runs_project_code, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_folder_that_is_not_a_plain_project_folder_is_never_workspace() {
+    for cwd in [
+        "/",
+        "/Users",
+        "/Users/alice/../bob",
+        "/Users/alice/.ssh",
+        "relative",
+    ] {
+        let args = json!({ "host": "laptop", "cwd": cwd, "argv": ["git", "add", "-A"] });
+        assert_eq!(workspace_kind(&args), None, "{cwd}");
+    }
+}
+
+#[test]
+fn the_card_says_why_a_command_always_asks() {
+    let w = |a: &[&str]| sensitive_reason(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert!(w(&["git", "push"]).contains("remote"));
+    assert!(w(&["/usr/bin/rm", "-rf", "x"]).contains("delete"));
+    assert!(w(&["git", "reset", "--hard"]).contains("discard"));
+    assert!(w(&["sudo", "x"]).contains("administrator"));
+    assert!(w(&["gh", "pr", "create"]).contains("GitHub"));
+    assert!(w(&["brew", "install", "x"]).contains("installs"));
+    assert!(w(&["mystery"]).contains("no rule"));
+}

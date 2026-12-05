@@ -297,6 +297,11 @@ pub(crate) async fn archive_thread_handler(
             {
                 tracing::warn!(%e, "revoking an archived chat's folder allows failed");
             }
+            if let Err(e) =
+                hq_db::owner_command_grants::revoke_all(&state.db, &format!("web:{thread_id}"))
+            {
+                tracing::warn!(%e, "revoking an archived chat's command allows failed");
+            }
             StatusCode::NO_CONTENT.into_response()
         }
         Err(e) => ApiError::internal(e).into_response(),

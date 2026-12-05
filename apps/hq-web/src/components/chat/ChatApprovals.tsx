@@ -31,6 +31,7 @@ type ApprovalAction =
   | 'allow_starter'
   | 'approve_site'
   | 'approve_folder'
+  | 'approve_pattern'
   | 'reject'
   | 'dismiss'
 
@@ -197,6 +198,7 @@ function ApprovalEntry({ item, grants, starters, busy, error, onAnswer }: EntryP
   const words = said?.replace(/^You said:\s*/, '').replace(/^[“"]|[”"]$/g, '') ?? null
   const site = item.metadata.approval?.site
   const folder = item.metadata.approval?.folder
+  const pattern = item.metadata.approval?.pattern
   const requests = item.metadata.approval?.recent_requests ?? 0
   const nudge = requests >= (item.metadata.approval?.nudge_at ?? Number.POSITIVE_INFINITY)
   return (
@@ -235,6 +237,17 @@ function ApprovalEntry({ item, grants, starters, busy, error, onAnswer }: EntryP
                 onClick={() => onAnswer('approve_folder')}
               >
                 {t('approval_allow_folder', { folder })}
+              </button>
+            )}
+            {pattern && (
+              <button
+                type="button"
+                className="a-btn secondary"
+                disabled={busy}
+                title={t(pattern.runs_code ? 'approval_pattern_note_code' : 'approval_pattern_note')}
+                onClick={() => onAnswer('approve_pattern')}
+              >
+                {t('approval_allow_pattern', { kind: pattern.label })}
               </button>
             )}
           </>

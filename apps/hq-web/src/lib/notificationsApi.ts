@@ -30,6 +30,8 @@ export interface ApprovalQuote {
   site?: string | null
   /** The folder this call works in, which the chat can be allowed to work in without asking. */
   folder?: string | null
+  /** The kind of command on a computer this chat can be allowed to run there without asking. */
+  pattern?: { label: string; runs_code: boolean } | null
   /** Approvals for commands and edits this chat raised lately, and when the card starts offering a way out. */
   recent_requests?: number
   nudge_at?: number

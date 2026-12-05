@@ -10,6 +10,11 @@
 //! arguments still match that digest runs. Change a word, the folder or the computer after the
 //! owner said yes and the digest differs, so nothing runs.
 //!
+//! A command is one of three classes (`class.rs`): a read (no card), a workspace command (works
+//! inside the project folder: the owner may allow that kind, in that folder, on that computer, for
+//! one chat, and it then runs with no card for eight hours), or sensitive (always asks, and the card
+//! says why).
+//!
 //! One exception, so HQ can look at a program before it asks for anything: a fixed set of read-only
 //! shapes (`probe`: `which`, `--version`, `--help`, `ls`/`cat`/`head` inside the folder, `git
 //! status|log|diff`, `gh ... view|list|status`) runs with no card, from the owner's own clean chat
@@ -32,7 +37,9 @@ use crate::agent_host::{AgentHostError, ExecAsk, Host, blocking};
 use crate::registry::HqTool;
 use crate::util::arg_str;
 
+mod class;
 mod probe;
+pub use class::Kind as WorkspaceKind;
 pub use probe::Kind as ProbeKind;
 
 pub const TOOL: &str = "host_run";
@@ -66,6 +73,12 @@ pub fn read_only_probe(args: &Value) -> Option<ProbeKind> {
 /// What a probe's output may taint: only a program's own help or version text leaves a chat clean.
 pub fn output_taints(args: &Value) -> bool {
     probe::classify(args) != Some(ProbeKind::Static)
+}
+
+/// The kind of command this is when the owner may allow it for a chat (a workspace command), or
+/// `None`: a read needs no allowing and a sensitive command always asks.
+pub fn workspace_kind(args: &Value) -> Option<WorkspaceKind> {
+    class::workspace_kind(args)
 }
 
 /// Longest a read-only probe runs.
@@ -237,13 +250,28 @@ pub fn authorised(args: &Value) -> bool {
 pub fn describe(args: &Value) -> Option<String> {
     let argv = words(args)?;
     let secs = timeout_of(args).unwrap_or(DEFAULT_TIMEOUT_SECS);
+    let kind = match class::workspace_kind(args) {
+        Some(k) => format!(
+            "\n\nThis kind (\"{}\") works inside that folder{}.",
+            k.label,
+            if k.runs_project_code {
+                " and runs the project's own code (build scripts, tests) with your logins"
+            } else {
+                ""
+            }
+        ),
+        None => format!(
+            "\n\nThis kind always asks: {}.",
+            class::sensitive_reason(&argv)
+        ),
+    };
     Some(format!(
         "This runs one command on {host}, in the folder {cwd}:\n\n    $ {command}\n\n\
          It runs exactly as written, with no shell around it, as you, with that computer's own \
          logins, and outside HQ's helper sandbox, so it can change files and accounts there. It is \
          stopped after {secs} seconds. HQ sees what it prints (secrets are replaced first) and how \
          it ended. This approval is for this one run: another command, folder or computer needs \
-         its own.",
+         its own.{kind}",
         host = host_of(args),
         cwd = arg_str(args, "cwd"),
         command = shown_command(&argv),
@@ -446,6 +474,7 @@ impl HqTool for HostRunTool {
         tracing::info!(
             host = %host_of(&args),
             command = %shown_command(&words(&args).unwrap_or_default()),
+            class = ?class::class_of(&args),
             ok = outcome["ok"].as_bool().unwrap_or(false),
             "host_run: ran a command the owner approved"
         );

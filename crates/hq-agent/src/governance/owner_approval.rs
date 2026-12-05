@@ -178,6 +178,14 @@ pub enum FolderCover {
     Bash(Vec<PathBuf>),
 }
 
+/// A kind of command the owner allowed for this chat on one computer and folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandCover {
+    pub host: String,
+    pub cwd: String,
+    pub kind: String,
+}
+
 /// The tools whose approvals count toward the nudge: the ones a folder allow or a helper spares.
 pub const STREAK_TOOLS: &[&str] = &[
     "bash",
@@ -269,6 +277,41 @@ impl OwnerApproval {
                 .then_some(FolderCover::Bash(roots));
         }
         super::folder_scope::file_call_root(tool, args, &roots).map(FolderCover::File)
+    }
+
+    /// Whether the owner allowed this kind of `host_run` command, on this computer, in this folder,
+    /// for this chat. Only a workspace kind can be allowed; a store that cannot be read covers
+    /// nothing.
+    pub fn command_cover(&self, tool: &str, args: &Value) -> Option<CommandCover> {
+        if tool != hq_tools::host_run::TOOL {
+            return None;
+        }
+        let kind = hq_tools::host_run::workspace_kind(args)?.label;
+        let text = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .map(|v| v.trim().to_string())
+        };
+        let (host, cwd) = (text("host")?, text("cwd")?);
+        hq_db::owner_command_grants::allows(&self.db, &self.scope, &host, &cwd, &kind)
+            .unwrap_or_else(|e| {
+                tracing::warn!(%e, "owner approval: reading command allows failed");
+                false
+            })
+            .then_some(CommandCover { host, cwd, kind })
+    }
+
+    /// Counts a call a command allow let through, for the chat's list.
+    pub fn note_command_use(&self, cover: &CommandCover) {
+        if let Err(e) = hq_db::owner_command_grants::record_use(
+            &self.db,
+            &self.scope,
+            &cover.host,
+            &cover.cwd,
+            &cover.kind,
+        ) {
+            tracing::warn!(%e, "owner approval: counting a command allow use failed");
+        }
     }
 
     /// Counts a call a folder allow let through, for the chat's list of folders.
