@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -223,5 +225,28 @@ fun FoldLineView(folds: AwayFolds, busy: Boolean, onUndo: () -> Unit, modifier: 
             ) { Text(stringResource(R.string.undo), style = HqType.BodySmBold, color = if (busy) Mts.InkMuted else Mts.BrandBlue) }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(Mts.Hairline))
+    }
+}
+
+/**
+ * Under a reply that drew on other topics: "From <name>" opens that topic, and with one source "Continue there" opens it and puts the
+ * cursor in the composer. The answer stays where it was asked.
+ */
+@Composable
+fun FromTopicChips(topics: List<TopicRef>, onOpen: (TopicRef, Boolean) -> Unit, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.layout.Row(modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        topics.forEach { ref ->
+            val label = stringResource(R.string.topic_from_label, ref.name)
+            Row(
+                Modifier.heightIn(min = 44.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClickLabel = label) { onOpen(ref, false) }.padding(horizontal = 12.dp).semantics { contentDescription = label },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(HqIcons.Topic, null, Modifier.size(16.dp), tint = Mts.InkMuted)
+                Text(stringResource(R.string.topic_from_chip, ref.name), style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (topics.size == 1) Box(Modifier.heightIn(min = 44.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { onOpen(topics[0], true) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.topic_continue_there), style = HqType.BodySmBold, color = Mts.BrandBlue, maxLines = 1)
+        }
     }
 }

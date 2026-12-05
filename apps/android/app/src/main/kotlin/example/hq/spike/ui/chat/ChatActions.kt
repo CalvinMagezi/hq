@@ -105,6 +105,8 @@ class ChatActions(
     val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
     /** Topics: opens a topic as a page (at a message when one is given), closes it, reads it again after a failure, and pages its messages. */
     val onOpenTopic: OpenTopic = { _, _ -> },
+    /** Puts the cursor in the composer: "Continue there" opens a topic and writes into it. */
+    val onFocusComposer: () -> Unit = {},
     val onCloseTopic: () -> Unit = {},
     val onRetryTopic: () -> Unit = {},
     val onTopicOlder: () -> Unit = {},
@@ -142,4 +144,7 @@ class TopicEditActions(
     val onMoveOut: (example.hq.spike.data.TopicRef) -> Unit = {},
     val onFoldOffer: (example.hq.spike.data.FoldOffer) -> Unit = {},
     val onDeclineOffer: (example.hq.spike.data.FoldOffer) -> Unit = {},
+    /** The edit that would remove messages kept in topics: send it anyway, or leave things as they are. */
+    val onDropGo: () -> Unit = {},
+    val onDropKeep: () -> Unit = {},
 )

@@ -144,6 +144,7 @@ internal fun icon(key: String): ImageVector = when (key) {
     HQ_CODER_ROW -> HqIcons.Code
     SUGGESTS_ROW -> HqIcons.Spark
     MEMORY_ROW -> HqIcons.Notes
+    TOPICS_ROW -> HqIcons.Topic
     WORK_TASKS_ROW -> HqIcons.Tasks
     REMINDERS_ROW -> HqIcons.Clock
     WORK_HELPERS_ROW -> HqIcons.Helpers
@@ -185,11 +186,12 @@ internal fun title(page: SettingsPage) = when (page) {
     SettingsPage.Memory -> stringResource(R.string.row_memory)
     SettingsPage.Reminders -> stringResource(R.string.reminders_title)
     SettingsPage.Access -> stringResource(R.string.grants_timeline_title)
+    SettingsPage.Topics -> stringResource(R.string.topic_set_title)
 }
 
 /** Settings over the whole shell, with its own pages: Back goes up one page, then closes. */
 @Composable
-fun SettingsHost(ui: SettingsUi, actions: SettingsActions) {
+fun SettingsHost(ui: SettingsUi, actions: SettingsActions, onTopicsChanged: () -> Unit = {}) {
     val owner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val retry = remember(actions) { { scope.launch { actions.onRefresh() }; Unit } }
@@ -231,6 +233,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions) {
                 SettingsPage.Memory -> MemoryPage()
                 SettingsPage.Reminders -> RemindersPage()
                 SettingsPage.Access -> AccessPage(ui, actions)
+                SettingsPage.Topics -> TopicsPage(onTopicsChanged)
                 SettingsPage.Noticed -> NoticedPage(Counters.get(androidx.compose.ui.platform.LocalContext.current))
                 SettingsPage.Origins -> ReadOnlyList(ui, stringResource(R.string.settings_none_origins)) { SettingsWords.originRows(ui.snap.settings).forEach { MonoRow(it) } }
                 SettingsPage.Computers -> ComputersAndTools(ui, actions.onSectionConsumed)

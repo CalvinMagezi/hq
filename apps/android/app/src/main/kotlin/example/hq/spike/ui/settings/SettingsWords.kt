@@ -38,7 +38,7 @@ data class SettingsSnapshot(
 )
 
 /** Keys on this phone, Speech model and Connected tools are sections inside Keys, Assistant and Computers; their old names live on in [SettingsRoutes]. */
-enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, Suggests, Reminders, Memory, Access }
+enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, Suggests, Reminders, Memory, Access, Topics }
 
 /** The Settings row that opens the GitHub connection. */
 const val HQ_CODER_ROW = "github"
@@ -46,6 +46,9 @@ const val HQ_CODER_ROW = "github"
 /** The Settings row that opens What HQ suggests; its line is fixed, it needs nothing from HQ to be worded. */
 const val SUGGESTS_ROW = "suggests"
 const val MEMORY_ROW = "memory"
+
+/** The Settings row that opens Topics; its line is fixed, it needs nothing from HQ to be worded. */
+const val TOPICS_ROW = "topics"
 
 /** The Settings rows that open Tasks and Helpers, which are off the bar. */
 const val WORK_TASKS_ROW = "work_tasks"
@@ -240,6 +243,7 @@ object SettingsWords {
         HomeRowSpec(SettingsPage.Devices, "phone", R.string.devices_title),
         HomeRowSpec(SettingsPage.Computers, "computer", R.string.settings_page_computers),
         HomeRowSpec(null, HQ_CODER_ROW, R.string.row_github),
+        HomeRowSpec(SettingsPage.Topics, TOPICS_ROW, R.string.topic_set_title),
     )
 
     val SAFETY_SPECS: List<HomeRowSpec> = listOf(
@@ -326,6 +330,7 @@ object SettingsWords {
                 row(w, CHATS_SPECS[1], devicesStatus(w, snap.devices, missing(w, snap, "devices"))),
                 row(w, CHATS_SPECS[2], computersHome(w, snap.settings, missing(w, snap, "settings"))),
                 row(w, CHATS_SPECS[3], githubStatus(w, snap.github), warn = githubWarns(snap.github)),
+                row(w, CHATS_SPECS[4], w.s(R.string.topic_set_switch)),
             ) + listOfNotNull(server),
             note = claudeViaLaptop(w),
             lead = strip,
@@ -363,7 +368,7 @@ object SettingsWords {
         if (loaded) groups else groups.map { g -> if (g.title == w.s(R.string.settings_group_phone)) g else g.copy(rows = g.rows.map { if (it.page in LOCAL_PAGES || it.key in FIXED_ROWS) it else it.copy(status = w.s(R.string.settings_checking)) }) }
 
     /** Rows whose line never comes from HQ, so it has nothing to check. */
-    private val FIXED_ROWS = setOf(WORK_TASKS_ROW, WORK_HELPERS_ROW, SUGGESTS_ROW, REMINDERS_ROW, MEMORY_ROW)
+    private val FIXED_ROWS = setOf(WORK_TASKS_ROW, WORK_HELPERS_ROW, SUGGESTS_ROW, REMINDERS_ROW, MEMORY_ROW, TOPICS_ROW)
 
     /** Pages whose line comes from this phone, not from HQ. */
     private val LOCAL_PAGES = setOf(SettingsPage.About, SettingsPage.Update, SettingsPage.Technical)

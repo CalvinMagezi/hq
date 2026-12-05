@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -285,6 +284,26 @@ fun FoldSuggestionView(offer: FoldOffer, actions: TopicEditActions, modifier: Mo
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             BarButton(R.string.topic_suggest_fold, filled = true) { actions.onFoldOffer(offer) }
             BarButton(R.string.topic_suggest_not_now, filled = false) { actions.onDeclineOffer(offer) }
+        }
+    }
+}
+
+/** The warning before an edit that would also remove messages kept in topics: it takes the place of the box until the owner chooses. */
+@Composable
+fun EditDropBar(drop: EditDrop, actions: TopicEditActions) {
+    BackHandler(onBack = actions.onDropKeep)
+    val line = pluralStringResource(
+        R.plurals.topic_edit_drop_line, drop.impact.messages, drop.impact.messages,
+        TopicWords.names(drop.impact.topics.map { it.name }, stringResource(R.string.topic_and), stringResource(R.string.topic_edit_drop_topics)),
+    )
+    BarFrame {
+        Row(Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Assertive }, verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(HqIcons.Warning, null, Modifier.size(20.dp), tint = Mts.Amber)
+            Text(line, style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f))
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+            BarButton(R.string.topic_edit_drop_keep, filled = false, onClick = actions.onDropKeep)
+            BarButton(R.string.topic_edit_drop_go, filled = true, onClick = actions.onDropGo)
         }
     }
 }

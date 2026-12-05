@@ -40,7 +40,7 @@ class SettingsPlacementTest {
         val titles = home().associate { it.title to it.rows.map { r -> r.title } }
         assertEquals(listOf("Tasks", "Reminders", "Helpers"), titles["Work"])
         assertEquals(listOf("AI service and keys", "Spending limits"), titles["AI and money"])
-        assertEquals(listOf("Messaging apps", "Other devices", "Computers and tools", "GitHub"), titles["Chats and devices"])
+        assertEquals(listOf("Messaging apps", "Other devices", "Computers and tools", "GitHub", "Topics"), titles["Chats and devices"])
         assertEquals(listOf("Safety and limits", "What HQ suggests", "What HQ remembers"), titles["Safety"])
         assertEquals(listOf("Backup and moving phones", "Updates", "Technical details"), titles["Your data and this app"])
     }
