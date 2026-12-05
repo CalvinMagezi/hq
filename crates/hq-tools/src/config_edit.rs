@@ -709,7 +709,7 @@ fn run_add(path: &Path, args: &Value) -> Result<Value> {
         "added": name,
         "url": url.as_str(),
         "backup": done.backup.map(|b| b.display().to_string()),
-        "note": "It has no key and its tools are off for turns the owner did not type. If it needs a key, add api_key to its entry in the config file. The tools appear in a new chat."
+        "note": "It has no key and its tools are off for turns the owner did not type. If it needs a key, add api_key to its entry in the config file. They should appear from your next message; no new chat is needed."
     }))
 }
 

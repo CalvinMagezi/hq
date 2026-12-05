@@ -824,6 +824,15 @@ chat gets no line. A build with a channel number is compared by its commit, then
 build has no order against a release, so it reads "different build". The update tool records the new
 build the moment an update is confirmed, so the line does not call a host behind for ten minutes after.
 
+**A host that cannot update itself.** A build made from source has no release key compiled in (a
+host with `agent_host.update.enabled: false`, or one run as root, cannot either). Such a host answers
+`update_unavailable` with the reason and the file it runs from, and `host.status` carries the same as
+`update_off`. `host_update check` turns that into one `host_run` command: the signed installer
+(`https://agent-hq.online/install.sh --channel main --prefix <dir of that file> --no-web`) and, for a
+host a launchd job runs, a detached restart a few seconds later. It goes through `host_run`, so the
+owner approves that exact command on a card, in a chat that read outside text too (the card says so).
+HQ then checks the version again. A host started by hand gets no restart step, and HQ says so.
+
 **Who may ask.** Only the owner's own chat, in its normal permission mode. `apply` is in the
 always-ask class, so it waits for a card in a clean chat and in a chat that has read outside text,
 never runs in a Drive, watch or follow-up turn with nobody to ask, and never runs in bypass mode.
@@ -870,7 +879,7 @@ build; both read the same checks.
 
 **Limits, said plainly.**
 
-- **Read-only looks need no card.** HQ cannot learn a program on your computer if every `--version` is a question for you, so a fixed list of shapes runs at once: `which <name>`, `<program> --version`, `<program> [sub] --help`, `ls`, `cat` and `head` on files inside the folder (a project folder under the home folder, nothing under `.ssh`, `.aws`, `.env*`, `.git`, key or token names, no `..`, links resolved on that computer first), `git status|log|diff` in their plain forms (git is run with the file watcher, hooks, external diff and text converters switched off), and `gh pr|issue|run|repo|release|workflow view|list|status`, `gh pr checks|diff` and `gh auth status`. The list is shapes matched word for word (`host_run/probe.rs`): a pipe, a redirect, a variable, a flag nobody listed or a path outside the folder is not a look and keeps its card. They run for at most 30 seconds, only from the owner's own chat before it read outside text, never on a turn with nobody to ask, and after one that reads files, history or GitHub the chat counts as having read outside text. A program's own version or help text does not.
+- **Read-only looks need no card.** HQ cannot learn a program on your computer if every `--version` is a question for you, so a fixed list of shapes runs at once: `which <name>`, `<program> --version`, `<program> [sub] --help`, `ls`, `cat` and `head` on files inside the folder (a project folder under the home folder, nothing under `.ssh`, `.aws`, `.env*`, `.git`, key or token names, no `..`, links resolved on that computer first), `git status|log|diff` in their plain forms (git is run with the file watcher, hooks, external diff and text converters switched off), and `gh pr|issue|run|repo|release|workflow view|list|status`, `gh pr checks|diff` and `gh auth status`. The list is shapes matched word for word (`host_run/probe.rs`): a pipe, a redirect, a variable, a flag nobody listed or a path outside the folder is not a look and keeps its card. They run for at most 30 seconds and never on a turn with nobody to ask. `which`, `--version` and `--help` also run once the chat read outside text, since there is one long chat that keeps a web page in view for a dozen turns and they carry nothing out; the ones that read files, history or GitHub ask after that, and after one of them the chat counts as having read outside text. A program's own version or help text does not. An approved look in a chat that read outside text runs, bound to those exact words like any approved command. The owner's Telegram or Discord chat shares the main chat's approvals and allows. Cards unanswered for more than three hours stop counting toward the five-waiting limit. Automatic follow-up turns stay at 48 per day (`collaboration.followups_per_chat_per_day`, off by default); raise it if one chat driving many helpers hits it.
 - `gh pr merge` is refused with a pointer to `pr_merge`.
 - A command is as powerful as the owner who approves it. The card is the control, not an allow list: `rm`, `git push --force` and `gh pr merge` are asked about, not refused. For merging, `pr_merge` is still the better path, because its card shows what GitHub reports for each pull request.
 - The first release with `host.exec` must be installed on the computer once (`host_update`, or `install-hq.sh`): an older host answers `unknown_method`, and the tool says to update it.

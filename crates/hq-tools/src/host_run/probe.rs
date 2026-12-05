@@ -10,8 +10,10 @@
 //! card. The check is pure and runs in the approval layer; the tool re-checks the folder against
 //! the computer's real paths before it reads a file (`run`), so a link cannot lead out.
 //!
-//! A probe never runs from a chat that has read outside text, or on a turn with nobody to ask
-//! (governance, `probe_runs_unasked`). The owner's own words are the only thing that starts one.
+//! A probe never runs on a turn with nobody to ask, and one that reads files, history or GitHub
+//! also asks once the chat read outside text (governance, `host_probe_unasked`). A look at a
+//! program's own words (`which`, `--version`, `--help`) runs in a tainted chat too: there is one
+//! long chat, and it cannot carry anything out.
 
 use serde_json::Value;
 

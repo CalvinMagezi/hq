@@ -396,6 +396,51 @@ impl Busy {
     }
 }
 
+/// Why a host cannot update itself, and what it runs from, so HQ can say what would fix it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Off {
+    /// Plain words: "this build has no release key (it was built from source)", "updates are off
+    /// in this host's config", and so on.
+    pub why: String,
+    /// The file this host runs from, links resolved.
+    pub exe: PathBuf,
+    pub service_managed: bool,
+}
+
+impl Off {
+    /// The message of `update_unavailable`: the reason, where it runs from and the way out.
+    pub fn message(&self) -> String {
+        format!(
+            "this host cannot update itself: {}. It runs from {} ({}). It can be moved to a release build once by installing one over that file and restarting the host; after that it updates from chat.",
+            self.why,
+            self.exe.display(),
+            if self.service_managed {
+                "started by its service manager"
+            } else {
+                "started by hand, so nothing would restart it"
+            }
+        )
+    }
+
+    /// What `host.status` shows, so HQ knows before it asks.
+    pub fn report(&self) -> Value {
+        json!({
+            "why": self.why,
+            "exe": self.exe.display().to_string(),
+            "service_managed": self.service_managed,
+        })
+    }
+}
+
+/// The `update_unavailable` answer: the reason when the host knows it.
+pub fn unavailable(off: Option<&Off>) -> ErrorBody {
+    let message = off.map_or_else(
+        || "this host was started without the ability to update itself".to_string(),
+        Off::message,
+    );
+    err("update_unavailable", message)
+}
+
 /// Everything the server needs to take part in an update.
 pub struct Support {
     pub updater: Arc<dyn Updater>,

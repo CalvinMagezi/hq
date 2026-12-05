@@ -145,7 +145,8 @@ rather than trying to work around it.{harness_rule}\n\n"
         &channel_key.to_string(),
         Some(&identity.user_id),
         content,
-    );
+    )
+    .in_main_chat(mirror.place.main);
     let (history, history_taint) =
         crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
     let (place, on_taint) = (mirror.place.clone(), mirror.taint_sink());
