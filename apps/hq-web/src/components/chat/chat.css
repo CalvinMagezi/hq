@@ -48,6 +48,13 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-now-item{display:inline-flex;align-items:center;gap:2px}
 .hq-quick{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .hq-quick-done{display:flex;align-items:center;gap:6px;margin-top:8px}
+.hq-scard{margin-top:10px;padding:8px 14px;display:flex;flex-direction:column;gap:2px}
+.hq-scard-title{margin:6px 0 2px;font-weight:600}
+.hq-scard-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px}
+.hq-scard-label{display:flex;flex-direction:column;min-width:0}
+.hq-scard-step{display:inline-flex;align-items:center;gap:8px}
+.hq-scard-done{display:flex;align-items:center;gap:8px;min-height:48px;margin:0}
+.hq-scard-done b{flex:1 1 auto}
 .hq-nextsteps{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:760px;margin:0 auto}
 .hq-offer>span:first-child{flex:1 1 12rem}
 .hq-start{display:flex;flex-direction:column;gap:24px;padding:24px 0}

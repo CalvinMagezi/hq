@@ -30,6 +30,8 @@ class BlockActions(
     val onOpenId: ((String) -> Unit)? = null,
     /** Opens a topic a reply drew on, and with true puts the cursor in the composer to continue there; null while topics are off, so no chip is drawn. */
     val onOpenTopic: ((example.hq.spike.data.TopicRef, Boolean) -> Unit)? = null,
+    /** Opens a link the app owns (a Settings page from a settings card). */
+    val onOpenLink: (String) -> Unit = {},
 )
 
 @Composable

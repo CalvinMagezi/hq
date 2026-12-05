@@ -43,6 +43,7 @@ harness_chunk = 1
 harness_usage = 1
 harness_usage_collect = 1
 model_control = 1
+settings_show = 1
 owner_attestation = 1
 config_edit = 1
 presence = 1

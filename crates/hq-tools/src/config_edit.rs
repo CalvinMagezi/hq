@@ -74,6 +74,16 @@ pub const KEYS: &[Key] = &[
         what: "work out which topic each message is about on this device (shadow: only write down the guess, card: also give HQ a short note of links for it)",
     },
     Key {
+        path: "topics.fold_after_minutes",
+        ty: Ty::Int(5, 1440),
+        what: "minutes of quiet before a topic folds out of the main chat",
+    },
+    Key {
+        path: "topics.settle_after_days",
+        ty: Ty::Int(1, 90),
+        what: "quiet days before a topic settles back into the chat",
+    },
+    Key {
         path: "daemon.collection_tip",
         ty: Ty::Bool,
         what: "the weekly inbox tip that brings up one saved note matching open tasks",
@@ -329,17 +339,12 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
                 bail!(REFUSED);
             }
             let (key, value) = requested(args)?;
-            let (rendered, yaml) = typed(key, &value)?;
-            let parts: Vec<&str> = key.path.split('.').collect();
-            let before = current(path, key.path);
-            let content = read_text(path)?;
-            let text = edit_config_text(&content, &[(&parts, rendered, yaml)])?;
-            let done = commit(path, &text)?;
+            let (before, now, done) = write_key(path, key, &value)?;
             Ok(json!({
                 "success": true,
                 "key": key.path,
                 "was": before,
-                "now": current(path, key.path),
+                "now": now,
                 "backup": done.backup.map(|b| b.display().to_string()),
                 "note": "The daemon reloads the config file by itself."
             }))
@@ -347,6 +352,28 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
         Some(other) => bail!("unknown action: {other}"),
         None => bail!("missing action"),
     }
+}
+
+/// Change one listed key in the config file, safely (see the module notes): the value is checked
+/// against the key's type, only that key changes, and the result must load. Returns the value
+/// before, the value now and what the commit kept.
+///
+/// This does not ask anyone. The chat tool calls it only after the owner approved the call; the
+/// settings cards call it from the owner's tap on the card, which is the approval.
+pub fn write_key(path: &Path, key: &Key, value: &Value) -> Result<(Value, Value, Committed)> {
+    let (rendered, yaml) = typed(key, value)?;
+    let parts: Vec<&str> = key.path.split('.').collect();
+    let before = current(path, key.path);
+    let content = read_text(path)?;
+    let text = edit_config_text(&content, &[(&parts, rendered, yaml)])?;
+    let done = commit(path, &text)?;
+    let now = current(path, key.path);
+    Ok((before, now, done))
+}
+
+/// The value in force for a listed key in the real config file, `null` when it cannot be read.
+pub fn read_key(key: &Key) -> Value {
+    current(&HqConfig::config_file_path(), key.path)
 }
 
 fn requested(args: &Value) -> Result<(&'static Key, Value)> {

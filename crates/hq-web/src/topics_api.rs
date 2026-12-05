@@ -35,12 +35,21 @@ pub(crate) fn enabled(state: &WsState) -> bool {
     hq_db::owner_prefs::topics_on(&state.db, config_on)
 }
 
+/// Minutes of quiet before a topic folds and days before it settles. Read from the config file as
+/// it is now, so a change made from the settings card applies without a restart; the copy taken at
+/// start is the fallback when the file cannot be read.
+pub(crate) fn timings(state: &WsState) -> (u32, u32) {
+    let from =
+        |c: &hq_core::config::HqConfig| (c.topics.fold_after_minutes, c.topics.settle_after_days);
+    hq_core::config::HqConfig::load()
+        .map(|c| from(&c))
+        .ok()
+        .or_else(|| state.hq_config.as_deref().map(from))
+        .unwrap_or((60, 7))
+}
+
 fn settings(state: &WsState) -> TopicsConfig {
-    let (fold, settle) = state
-        .hq_config
-        .as_ref()
-        .map(|c| (c.topics.fold_after_minutes, c.topics.settle_after_days))
-        .unwrap_or((60, 7));
+    let (fold, settle) = timings(state);
     TopicsConfig {
         contract: CONTRACT_VERSION,
         enabled: enabled(state),
@@ -101,23 +110,29 @@ pub(crate) struct ConfigBody {
     enabled: bool,
 }
 
+/// The owner's Topics switch, as the Settings page and the settings card both make it: stored as
+/// the owner's answer, history given its topics when it goes on, and every device told.
+pub(crate) fn set_enabled(state: &WsState, on: bool) -> Result<(), ApiError> {
+    let value = if on { "true" } else { "false" };
+    hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, value)
+        .map_err(ApiError::internal)?;
+    if on && let Err(e) = state.db.with_conn(initiative::backfill) {
+        tracing::warn!("topics: history could not be filed under its initiatives: {e:#}");
+    }
+    if let Ok(Some(main)) = state.db.with_conn(hq_db::chat::find_main_thread) {
+        let rev = state.db.with_conn(store::rev).unwrap_or(0);
+        broadcast_sync(state, &main.thread_id, rev, Vec::new());
+    }
+    Ok(())
+}
+
 /// `PUT /api/topics/config`: the owner's switch. Turning it on also gives history its topics.
 pub(crate) async fn set_config_handler(
     State(state): State<Arc<WsState>>,
     Json(body): Json<ConfigBody>,
 ) -> Response {
-    let value = if body.enabled { "true" } else { "false" };
-    if let Err(e) = hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, value) {
-        return ApiError::internal(e).into_response();
-    }
-    if body.enabled
-        && let Err(e) = state.db.with_conn(initiative::backfill)
-    {
-        tracing::warn!("topics: history could not be filed under its initiatives: {e:#}");
-    }
-    if let Ok(Some(main)) = state.db.with_conn(hq_db::chat::find_main_thread) {
-        let rev = state.db.with_conn(store::rev).unwrap_or(0);
-        broadcast_sync(&state, &main.thread_id, rev, Vec::new());
+    if let Err(e) = set_enabled(&state, body.enabled) {
+        return e.into_response();
     }
     Json(settings(&state)).into_response()
 }

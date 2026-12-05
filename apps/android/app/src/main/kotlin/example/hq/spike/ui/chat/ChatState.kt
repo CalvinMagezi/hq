@@ -27,6 +27,8 @@ data class UiMessage(
     val offer: Offer? = null,
     /** The answers this card offers as buttons, chosen at the source; a tap sends one as the reply to this card. */
     val quickReplies: List<String> = emptyList(),
+    /** The settings cards under this reply, by id; each is read from HQ when it is drawn. */
+    val settingsCards: List<String> = emptyList(),
     /** Waiting on this phone to be sent ([example.hq.spike.data.ChatOutbox]): offline, or behind a reply still running. */
     val queued: Boolean = false,
     /** A waiting message HQ would not take, with HQ's reason; it stays until Try again or Remove. */
@@ -46,9 +48,9 @@ data class UiMessage(
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
-        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta()): UiMessage {
+        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList()): UiMessage {
             // Only the user's own messages carry the marker; a model reply that contains one is just text.
-            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
+            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, settingsCards = settingsCards, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
             val (text, files) = Attachments.split(content)
             return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
         }

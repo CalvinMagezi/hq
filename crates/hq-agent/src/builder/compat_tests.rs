@@ -294,6 +294,7 @@ async fn every_advertised_tool_is_in_the_native_catalogue() {
 /// who is behind it (`hq_core::self_management`).
 const SELF_MANAGEMENT_IN_CHAT: &[&str] = &[
     "model_switch",
+    "settings_show",
     "task_lifecycle_set",
     "skill_manage",
     "slash_command_manage",

@@ -7,6 +7,7 @@ import { toOffer, type ApiOffer } from './offersApi'
 import { toReplyFiles } from './replyFiles'
 import { toNotice, toWorkStamp } from './workStamp'
 import { parseRef, type TopicRef } from './topicRef'
+import { toSettingsCards } from './settingsCards'
 
 /** A list preview without the attachment marker; a files-only message reads as its file count. */
 function cleanPreview(preview: string | undefined): string | undefined {
@@ -75,6 +76,7 @@ interface ApiMessageMeta {
   offer?: ApiOffer | null
   next_steps?: unknown
   quick_replies?: unknown
+  settings_cards?: unknown
   files?: unknown
   recalled?: unknown
   work?: unknown
@@ -208,6 +210,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     offer: toOffer(m.meta?.offer),
     nextSteps: toNextSteps(m.meta?.next_steps),
     quickReplies: toQuickReplies(m.meta?.quick_replies),
+    settingsCards: toSettingsCards(m.meta?.settings_cards),
     files: toReplyFiles(m.meta?.files),
     recalled: toRecalled(m.meta?.recalled),
     recordedVia: toRecordedVia(m.recorded_via),

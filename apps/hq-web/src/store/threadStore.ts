@@ -76,6 +76,8 @@ export interface ThreadMessage {
   nextSteps?: NextStep[]
   /** Two or three answers this card offers as buttons, chosen at the source (`meta.quick_replies`); a tap sends that text as the reply to this card. */
   quickReplies?: string[]
+  /** The settings cards this reply shows, by id (`meta.settings_cards`); HQ describes each card when it is drawn. */
+  settingsCards?: string[]
   /** Files this reply made, checked by the server. */
   files?: ReplyFile[]
   /** The notes HQ remembered and showed the model for this reply, by number. */

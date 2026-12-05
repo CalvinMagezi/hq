@@ -1127,7 +1127,7 @@ pub(crate) async fn notification_action_handler(
 }
 
 /// Tells every open tab that the inbox changed, with the counts its badge shows.
-fn announce_inbox(state: &WsState) {
+pub(crate) fn announce_inbox(state: &WsState) {
     state.announce_change(crate::CHANGE_INBOX);
     if let Ok(res) = aggregate_notifications(&state.db, Some("pending"), None, 50, false) {
         state.broadcast(

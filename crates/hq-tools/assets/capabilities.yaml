@@ -215,6 +215,14 @@
   tools: [config_edit]
   needs: [model]
 
+- id: change-by-card
+  group: work
+  says: Change a setting with one tap
+  example: What can I change?
+  tools: [settings_show]
+  needs: [model]
+  offer: false
+
 - id: connect-tool-server
   group: work
   says: Connect another tool server

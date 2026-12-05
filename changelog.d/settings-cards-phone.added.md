@@ -1,0 +1,1 @@
+**The phone and the web draw settings cards under a reply.** When HQ shows a card, the app reads the current value from HQ, shows switches, short choices and steppers, changes one setting per tap and collapses to one line with Undo. A card that has gone stale refuses the change and shows itself as it is now.

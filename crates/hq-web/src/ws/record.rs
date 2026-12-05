@@ -92,6 +92,9 @@ pub(super) struct TurnRecord {
     /// Topics this reply read (`topic_read`, `history_restore` with a `#tag`), by id, in order. Each
     /// becomes a "From <topic>" chip and a `topic_links` row when the reply is saved.
     from_topics: Vec<String>,
+    /// Settings cards this reply asked for (`settings_show`), by id, in order. Saved as
+    /// `meta.settings_cards`; the app asks the server for each card's rows when it draws it.
+    settings_cards: Vec<String>,
 }
 
 /// Wall-clock start of a reply (milliseconds since the epoch), taken when its record is made.
@@ -306,6 +309,13 @@ impl TurnRecord {
                         self.from_topics.push(id);
                     }
                 }
+                if let Some(card) = hq_tools::settings_show::cards_in_result(
+                    tool_name,
+                    result,
+                    &self.settings_cards,
+                ) {
+                    self.settings_cards.push(card);
+                }
                 if let Some(step) = self.steps.iter_mut().find(|s| &s.id == tool_call_id) {
                     step.result = Some(result_preview(result, MAX_STEP_RESULT_CHARS));
                     step.duration_ms = Some(step.started.elapsed().as_millis() as u64);
@@ -431,6 +441,11 @@ impl TurnRecord {
         }
         if !self.recalled.is_empty() {
             meta.insert("recalled".into(), json!(self.recalled));
+        }
+        // A stopped reply was cut short, so a card under it would answer a question it never
+        // finished.
+        if !self.settings_cards.is_empty() && !stopped {
+            meta.insert("settings_cards".into(), json!(self.settings_cards));
         }
         if stopped {
             meta.insert("stopped".into(), Value::Bool(true));
@@ -958,5 +973,51 @@ mod tests {
         rec.observe(&SessionEvent::TextDelta("hi".into()));
         let saved = rec.take(None, false).unwrap();
         assert!(saved.meta.is_none_or(|m| m.get("recalled").is_none()));
+    }
+    fn settings_start(id: &str, tool: &str) -> SessionEvent {
+        SessionEvent::ToolStart {
+            tool_name: tool.into(),
+            tool_call_id: id.into(),
+            arguments: json!({"setting": "model"}),
+        }
+    }
+
+    #[test]
+    fn a_reply_that_showed_a_settings_card_carries_its_id_and_no_values() {
+        let mut rec = TurnRecord::default();
+        rec.observe(&settings_start("c1", "settings_show"));
+        rec.observe(&end_for(
+            "settings_show",
+            "c1",
+            &json!({"settings_card": "model", "note": "x"}).to_string(),
+        ));
+        rec.observe(&SessionEvent::TextDelta("Here it is.".into()));
+        let meta = rec.take(None, false).unwrap().meta.unwrap();
+        assert_eq!(meta["settings_cards"], json!(["model"]));
+    }
+
+    #[test]
+    fn another_tool_naming_a_card_makes_none_and_a_stopped_reply_shows_none() {
+        let mut rec = TurnRecord::default();
+        rec.observe(&settings_start("c1", "web_fetch"));
+        rec.observe(&end_for(
+            "web_fetch",
+            "c1",
+            &json!({"settings_card": "model"}).to_string(),
+        ));
+        rec.observe(&SessionEvent::TextDelta("hi".into()));
+        let meta = rec.take(None, false).unwrap().meta.unwrap();
+        assert!(meta.get("settings_cards").is_none());
+
+        let mut rec = TurnRecord::default();
+        rec.observe(&settings_start("c2", "settings_show"));
+        rec.observe(&end_for(
+            "settings_show",
+            "c2",
+            &json!({"settings_card": "model"}).to_string(),
+        ));
+        rec.observe(&SessionEvent::TextDelta("hi".into()));
+        let meta = rec.take(None, true).unwrap().meta.unwrap();
+        assert!(meta.get("settings_cards").is_none());
     }
 }

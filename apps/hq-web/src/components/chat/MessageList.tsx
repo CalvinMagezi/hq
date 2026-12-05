@@ -158,6 +158,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                 offRecord: m.offRecord,
                 notice: m.notice,
                 fromTopics: m.fromTopics,
+                settingsCards: m.settingsCards,
               }}
               quoted={quotedFor(lookup, m.replyTo)}
               quick={isSaved(m) ? quickState(lookup, m) : null}
