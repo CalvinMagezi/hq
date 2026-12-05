@@ -20,6 +20,8 @@ pub(super) struct Scope {
     /// Topics taken whole: all their messages and folds as well.
     pub whole: BTreeSet<String>,
     pub messages: BTreeSet<String>,
+    /// Topics whose notes and bound folders the action may change (merge, and the note actions).
+    pub notes: BTreeSet<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -59,6 +61,22 @@ struct FoldCopy {
     undone_at: Option<String>,
 }
 
+/// An owner decision about a note (`topic_notes`), ids and paths only.
+#[derive(Debug, Serialize, Deserialize)]
+struct NoteCopy {
+    topic_id: String,
+    note_ref: String,
+    source: String,
+    created_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct FolderCopy {
+    topic_id: String,
+    folder_path: String,
+    created_at: String,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct Snapshot {
     topic_scope: Vec<String>,
@@ -68,6 +86,14 @@ pub(super) struct Snapshot {
     assignments: Vec<Assignment>,
     folds: Vec<FoldCopy>,
     fold_members: Vec<(String, String)>,
+    /// Topics whose notes and folders were captured. An older event has none, and Undo then leaves
+    /// notes and folders alone rather than wiping what came after it.
+    #[serde(default)]
+    note_scope: Vec<String>,
+    #[serde(default)]
+    notes: Vec<NoteCopy>,
+    #[serde(default)]
+    folders: Vec<FolderCopy>,
 }
 
 fn marks(n: usize) -> String {
@@ -185,6 +211,34 @@ pub(super) fn capture(conn: &Connection, scope: &Scope) -> Result<Snapshot> {
             snap.fold_members.push((fold.clone(), m?));
         }
     }
+    snap.note_scope = scope.notes.iter().cloned().collect();
+    for topic in &snap.note_scope {
+        let mut stmt = conn.prepare(
+            "SELECT topic_id, note_ref, source, created_at FROM topic_notes WHERE topic_id = ?1",
+        )?;
+        for n in stmt.query_map(params![topic], |r| {
+            Ok(NoteCopy {
+                topic_id: r.get(0)?,
+                note_ref: r.get(1)?,
+                source: r.get(2)?,
+                created_at: r.get(3)?,
+            })
+        })? {
+            snap.notes.push(n?);
+        }
+        let mut stmt = conn.prepare(
+            "SELECT topic_id, folder_path, created_at FROM topic_folders WHERE topic_id = ?1",
+        )?;
+        for f in stmt.query_map(params![topic], |r| {
+            Ok(FolderCopy {
+                topic_id: r.get(0)?,
+                folder_path: r.get(1)?,
+                created_at: r.get(2)?,
+            })
+        })? {
+            snap.folders.push(f?);
+        }
+    }
     Ok(snap)
 }
 
@@ -275,6 +329,32 @@ pub(super) fn restore(conn: &Connection, snap: &Snapshot) -> Result<()> {
             "INSERT OR IGNORE INTO topic_fold_messages (fold_id, message_id)
              SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM chat_messages WHERE message_id = ?2)",
             params![fold, message],
+        )?;
+    }
+    // 4. Notes and folders of the topics whose were captured, as they were. A topic the action
+    //    made is gone by now, and its rows went with it.
+    for topic in &snap.note_scope {
+        conn.execute(
+            "DELETE FROM topic_notes WHERE topic_id = ?1",
+            params![topic],
+        )?;
+        conn.execute(
+            "DELETE FROM topic_folders WHERE topic_id = ?1",
+            params![topic],
+        )?;
+    }
+    for n in &snap.notes {
+        conn.execute(
+            "INSERT OR REPLACE INTO topic_notes (topic_id, note_ref, source, created_at)
+             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM topics WHERE id = ?1)",
+            params![n.topic_id, n.note_ref, n.source, n.created_at],
+        )?;
+    }
+    for f in &snap.folders {
+        conn.execute(
+            "INSERT OR REPLACE INTO topic_folders (topic_id, folder_path, created_at)
+             SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM topics WHERE id = ?1)",
+            params![f.topic_id, f.folder_path, f.created_at],
         )?;
     }
     Ok(())

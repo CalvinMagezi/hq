@@ -56,9 +56,10 @@ fn off() -> ApiError {
 fn refuse(e: ActionError) -> ApiError {
     let code = e.code().to_string();
     match e {
-        ActionError::UnknownTopic | ActionError::UnknownMessage | ActionError::UnknownEvent => {
-            ApiError::NotFound(code)
-        }
+        ActionError::UnknownTopic
+        | ActionError::UnknownMessage
+        | ActionError::UnknownEvent
+        | ActionError::UnknownNote => ApiError::NotFound(code),
         ActionError::Changed
         | ActionError::AlreadyUndone
         | ActionError::NotSettled
@@ -67,6 +68,7 @@ fn refuse(e: ActionError) -> ApiError {
         ActionError::BadName
         | ActionError::BadMessages
         | ActionError::BadTarget
+        | ActionError::BadPath
         | ActionError::SameTopic => ApiError::unprocessable(code),
         ActionError::Db(e) => ApiError::internal(e),
     }

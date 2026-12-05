@@ -53,6 +53,11 @@ pub(crate) const MAPPED: &[Mapped] = &[
         Thing::ChatThread,
     ),
     m(
+        "topic_folders",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
+    m(
         "topic_tag_aliases",
         "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
         Thing::ChatThread,
@@ -77,6 +82,7 @@ pub(crate) const MAPPED: &[Mapped] = &[
     m("reminders", "id", Thing::Reminder),
     m("vault_cache", "path", Thing::Note),
     m("note_index", "path", Thing::Note),
+    m("topic_notes", "note_ref", Thing::Note),
     m("note_prev", "path", Thing::Note),
     m("note_provenance", "path", Thing::Note),
     m("link_captures", "path", Thing::Note),

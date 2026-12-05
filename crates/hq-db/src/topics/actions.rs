@@ -67,6 +67,10 @@ pub enum ActionError {
     BadName,
     BadMessages,
     BadTarget,
+    /// A note path or folder path that is not a note or folder under `Notebooks/`.
+    BadPath,
+    /// A note the vault does not hold.
+    UnknownNote,
     SameTopic,
     NotSettled,
     /// Settle on a topic that is not open (already settled).
@@ -88,6 +92,8 @@ impl ActionError {
             Self::BadName => "bad_name",
             Self::BadMessages => "bad_messages",
             Self::BadTarget => "bad_target",
+            Self::BadPath => "bad_path",
+            Self::UnknownNote => "unknown_note",
             Self::SameTopic => "same_topic",
             Self::NotSettled => "not_settled",
             Self::NotOpen => "not_open",
@@ -105,7 +111,7 @@ impl<E: Into<anyhow::Error>> From<E> for ActionError {
     }
 }
 
-type Result<T> = std::result::Result<T, ActionError>;
+pub(super) type Result<T> = std::result::Result<T, ActionError>;
 
 /// What an action did, for the answer.
 #[derive(Debug)]
@@ -136,19 +142,19 @@ impl<'a> Ctx<'a> {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Detail {
-    snapshot: Snapshot,
+pub(super) struct Detail {
+    pub(super) snapshot: Snapshot,
     /// Topics the action made; Undo deletes them.
-    created: Vec<String>,
-    fold_id: Option<String>,
+    pub(super) created: Vec<String>,
+    pub(super) fold_id: Option<String>,
 }
 
-fn now() -> String {
+pub(super) fn now() -> String {
     Utc::now().to_rfc3339()
 }
 
 /// An earlier run of the same `client_op_id`, as an outcome.
-fn replay(conn: &Connection, op: Option<&str>) -> Result<Option<Outcome>> {
+pub(super) fn replay(conn: &Connection, op: Option<&str>) -> Result<Option<Outcome>> {
     let Some(op) = op else { return Ok(None) };
     let found: Option<(i64, String, String)> = conn
         .query_row(
@@ -170,7 +176,7 @@ fn replay(conn: &Connection, op: Option<&str>) -> Result<Option<Outcome>> {
     }))
 }
 
-fn live_topics(conn: &Connection, ids: &[String]) -> Result<Vec<TopicRow>> {
+pub(super) fn live_topics(conn: &Connection, ids: &[String]) -> Result<Vec<TopicRow>> {
     let mut out = Vec::new();
     for id in ids {
         if let Some(t) = store::get(conn, id)?
@@ -184,7 +190,7 @@ fn live_topics(conn: &Connection, ids: &[String]) -> Result<Vec<TopicRow>> {
 }
 
 /// Writes the event and returns its id.
-fn record(
+pub(super) fn record(
     conn: &Connection,
     thread_id: &str,
     action: &str,
@@ -211,7 +217,7 @@ fn record(
 }
 
 /// Runs `f` in one transaction; an error rolls it all back.
-fn atomically<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(super) fn atomically<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
     conn.execute_batch("SAVEPOINT topic_action")?;
     match f() {
         Ok(v) => {
@@ -226,7 +232,7 @@ fn atomically<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> 
 }
 
 /// The main chat's id, which every topic belongs to.
-fn main_chat(conn: &Connection) -> Result<String> {
+pub(super) fn main_chat(conn: &Connection) -> Result<String> {
     Ok(crate::chat::main_thread(conn)?.thread_id)
 }
 
@@ -467,6 +473,7 @@ pub fn merge(conn: &Connection, from: &str, into: &str, ctx: Ctx<'_>) -> Result<
         let scope = Scope {
             topics: [from.id.clone(), into.id.clone()].into(),
             whole: [from.id.clone()].into(),
+            notes: [from.id.clone(), into.id.clone()].into(),
             ..Scope::default()
         };
         let snap = snapshot::capture(conn, &scope)?;
@@ -482,6 +489,7 @@ pub fn merge(conn: &Connection, from: &str, into: &str, ctx: Ctx<'_>) -> Result<
             "UPDATE topics SET merged_into = ?2 WHERE id = ?1",
             params![from.id, into.id],
         )?;
+        super::notes::carry(conn, &from.id, &into.id)?;
         touch(conn, &into.id, &from.last_activity_at)?;
         let topic_ids: BTreeSet<String> = scope.topics.clone();
         let detail = Detail {
