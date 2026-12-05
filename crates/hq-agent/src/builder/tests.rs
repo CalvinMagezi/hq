@@ -981,13 +981,36 @@ async fn prompt_breakdown() {
     }
 }
 
+/// What a phone request may weigh, in bytes, as the tool schemas and the system text it carries.
+///
+/// Measured 2026-12-05 on the standard phone profile at 23,994 + 17,720 = 41,714 (weak: 4,926 +
+/// 5,234). Each limit is that plus a margin: 4 KB in all for the standard profile (2 KB per half)
+/// and 1.5 KB per half for the weak one. CI runs about 130 bytes above a laptop.
+///
+/// The margin is the mechanism. A tool that sits in the deferred catalogue costs about 90 bytes
+/// (its name and the first sentence of its description), so a pull request that adds one or two
+/// needs no edit here, and two pull requests adding different tools no longer collide on one
+/// number. Only a change that spends the margin edits this block, and then it says why in its own
+/// description: a schema that rides every turn (an eager tool) or a new section of the system
+/// text is a real cost to every phone message and should be paid for by a cut elsewhere.
+/// The history of earlier bumps is in git; do not append it here.
+mod phone_budget {
+    /// Schemas plus system text, the standard profile.
+    pub const STANDARD_TOTAL: usize = 45_800;
+    /// The standard profile's halves, so a schema cannot be paid for by trimming the prompt.
+    pub const STANDARD_SCHEMAS: usize = 26_000;
+    pub const STANDARD_SYSTEM: usize = 19_800;
+    /// The weak profile's halves.
+    pub const WEAK_SCHEMAS: usize = 6_450;
+    pub const WEAK_SYSTEM: usize = 6_750;
+}
+
 /// Every tool schema rides in every request, so the fixed prompt is mostly tools. On a phone
 /// only the daily tools send schemas; this keeps that set (and the catalog that names the rest)
-/// from growing back unnoticed. Measured at 41.6 KB (25.3 KB schemas) against 121.6 KB for the
-/// full catalog, on 2026-11-02. The budget was raised from 45 KB to 46.5 KB on 2026-11-16 after main reached 45.1 KB through the deferred-tool catalog and prompt notes, with the schemas unchanged at 27 KB. Raised to 47 KB on 2026-11-20 for the three office tools, which a phone lists by name in the deferred catalog (46.54 KB) and loads with `tool_search`. Raised to 47.5 KB on 2026-11-30 for the planning block (about 260 bytes), which reached 47.2 KB in CI. Raised to 47.6 KB on 2026-12-04 for the two finished-helper tools (`harness_session_keep`, `report_done`), which sit in the deferred catalog by name and first sentence (47.55 KB). Raised to 47.8 KB on 2026-12-04 for the three settings tools (`config_edit`, `remote_mcp_add`, `remote_mcp_remove`), which a phone lists the same way (47.78 KB). Raised to 47.95 KB on 2026-12-04 for `harness_session_pr_checks`, listed the same way (47.90 KB). Raised to 48.05 KB on 2026-12-04 for `host_run`, listed the same way by name and an 80-character first sentence (about 70 bytes, 48.02 KB in CI). Raised to 48.15 KB on 2026-12-04 for `my_tool`, listed the same way by name and a 35-character first sentence (about 90 bytes, 48.08 KB in CI).
+/// from growing back unnoticed. The limit is `phone_budget::STANDARD_TOTAL`.
 #[tokio::test]
 async fn a_mobile_turn_sends_a_small_fixed_prompt() {
-    const MOBILE_REQUEST_BUDGET_BYTES: usize = 48_150;
+    const MOBILE_REQUEST_BUDGET_BYTES: usize = phone_budget::STANDARD_TOTAL;
     let session = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.profile = hq_core::config::Profile::Mobile;
     })
@@ -995,7 +1018,10 @@ async fn a_mobile_turn_sends_a_small_fixed_prompt() {
     let (tools, system) = session.first_request_bytes().await;
     assert!(
         tools + system <= MOBILE_REQUEST_BUDGET_BYTES,
-        "mobile request is {tools} schema + {system} system bytes"
+        "mobile request is {tools} schema + {system} system bytes, {} over the {MOBILE_REQUEST_BUDGET_BYTES} \
+         budget in `phone_budget`. Cut something that rides every turn before raising it; a tool in \
+         the deferred catalogue costs about 90 bytes and fits in the margin",
+        tools + system - MOBILE_REQUEST_BUDGET_BYTES
     );
     let deferred: Vec<String> = session
         .deferred_tool_catalog()
@@ -1012,16 +1038,22 @@ async fn a_mobile_turn_sends_a_small_fixed_prompt() {
 }
 
 /// The same request, held to a budget for each of its two halves, so a new tool schema cannot be
-/// paid for by trimming the prompt (or the reverse) and slip under the total above. Measured on
-/// 2026-12-04 at 27.58 KB of schemas and 20.31 KB of system text for the standard phone profile,
-/// and 5.92 KB and 6.38 KB for the weak one; each limit has about 200 bytes of room, since CI has
-/// run about 130 bytes above a laptop. Raise a limit only with the reason in this comment.
+/// paid for by trimming the prompt (or the reverse) and slip under the total above. The limits
+/// are in `phone_budget`.
 #[tokio::test]
 async fn each_half_of_a_phone_request_stays_inside_its_own_budget() {
     // (profile, schema budget, system budget)
     let budgets = [
-        (SessionProfile::Standard, 27_800, 20_550),
-        (SessionProfile::Weak, 6_100, 6_600),
+        (
+            SessionProfile::Standard,
+            phone_budget::STANDARD_SCHEMAS,
+            phone_budget::STANDARD_SYSTEM,
+        ),
+        (
+            SessionProfile::Weak,
+            phone_budget::WEAK_SCHEMAS,
+            phone_budget::WEAK_SYSTEM,
+        ),
     ];
     for (profile, schema_budget, system_budget) in budgets {
         let session = build_measurement_session_with(profile, |c| {
