@@ -1,6 +1,9 @@
 package example.hq.spike.ui.chat
 
+import androidx.annotation.StringRes
+import example.hq.spike.R
 import example.hq.spike.data.Instants
+import example.hq.spike.ui.shell.Words
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -56,4 +59,26 @@ object TopicWords {
         is ChatItem.Day -> item.at
         is ChatItem.Fold -> null
     }?.takeIf { it.isNotBlank() }
+
+    /** "Supplier quote", "Supplier quote and Portfolio", "A, B and C"; [fallback] when HQ named none. */
+    fun names(names: List<String>, and: String, fallback: String): String = when (names.size) {
+        0 -> fallback
+        1 -> names[0]
+        else -> names.dropLast(1).joinToString(", ") + " " + and + " " + names.last()
+    }
+
+    /** The words for a `chat_rejected` the topic guard sent; null for any other reason, which stays as the server wrote it. */
+    @StringRes
+    fun rejectionRes(reason: String): Int? = when (reason) {
+        "edit_blocked_by_topics" -> R.string.topic_edit_blocked
+        "edit_drops_topic_messages" -> R.string.topic_edit_drops
+        else -> null
+    }
+
+    /** "30 minutes", "1 hour", "2 hours": HQ's idle time before a quiet topic folds, whole hours said as hours. */
+    fun foldAfter(w: Words, minutes: Int): String =
+        if (minutes >= 60 && minutes % 60 == 0) w.n(R.plurals.topic_duration_hours, minutes / 60, minutes / 60) else w.n(R.plurals.topic_duration_minutes, minutes, minutes)
+
+    /** "7 days": how long a quiet topic waits before it settles. */
+    fun settleAfter(w: Words, days: Int): String = w.n(R.plurals.topic_duration_days, days, days)
 }

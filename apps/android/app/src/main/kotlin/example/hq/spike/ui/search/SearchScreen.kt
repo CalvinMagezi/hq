@@ -82,6 +82,10 @@ class SearchGoes(
     val onStartHq: () -> Unit,
     /** A message found by what it says: the chat opens at that message. */
     val onMessage: (example.hq.spike.data.MessageHit) -> Unit = {},
+    /** A topic found by search: its page opens over the chat. */
+    val onTopic: (example.hq.spike.data.TopicHit) -> Unit = {},
+    /** A settled topic found by search is brought back into the chat. */
+    val onBringBack: (example.hq.spike.data.TopicHit) -> Unit = {},
 )
 
 
@@ -100,6 +104,7 @@ fun SearchScreen(ui: SearchUi, actions: SearchActions, goes: SearchGoes, stopped
         FieldRow(ui, actions, focus)
         ScopeChips(ui, actions)
         if (ui.scope == SearchScope.Notes) FilterChips(ui, actions)
+        if (ui.scope == SearchScope.Chats && ui.topicsOn) TopicChips(ui, actions)
         if (ui.scope == SearchScope.Notes && ui.folder != null) FolderFrom(ui, actions)
         if (searching && ui.scope == SearchScope.Notes) FolderChips(ui, actions)
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -120,7 +125,7 @@ private fun FieldRow(ui: SearchUi, actions: SearchActions, focus: FocusRequester
             BasicTextField(
                 value = ui.query, onValueChange = actions.onQuery, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
                 modifier = Modifier.weight(1f).focusRequester(focus),
-                decorationBox = { inner -> Box { if (ui.query.isEmpty()) Text(SearchWords.field(w, ui.scope), style = HqType.Body, color = Mts.InkMuted); inner() } },
+                decorationBox = { inner -> Box { if (ui.query.isEmpty()) Text(SearchWords.field(w, ui.scope, ui.topicsOn), style = HqType.Body, color = Mts.InkMuted); inner() } },
             )
             if (ui.query.isNotEmpty()) Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = w.s(R.string.search_clear)) { actions.onQuery("") }.semantics { contentDescription = w.s(R.string.search_clear) }, contentAlignment = Alignment.Center) {
                 Icon(HqIcons.Close, null, Modifier.size(20.dp), tint = Mts.InkMuted)
@@ -163,6 +168,23 @@ private fun FilterChips(ui: SearchUi, actions: SearchActions) {
             }
         }
         if (hint && !can) Text(w.s(R.string.vault_filter_hint), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+    }
+}
+
+/** "All" and the tag of each topic found: the chosen one narrows the messages to that topic. */
+@Composable
+private fun TopicChips(ui: SearchUi, actions: SearchActions) {
+    val w = rememberWords()
+    val tags = SearchWords.topicChips(ui)
+    if (tags.isEmpty()) return
+    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        (listOf<String?>(null) + tags).forEach { tag ->
+            val on = ui.topicTag.equals(tag, ignoreCase = true)
+            Box(
+                Modifier.heightIn(min = 48.dp).clip(CircleShape).then(if (on) Modifier.background(Mts.Surface200) else Modifier.border(1.dp, Mts.Line, CircleShape)).semantics { selected = on }.clickable(role = Role.Tab) { actions.onTopicTag(tag) }.padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(if (tag == null) w.s(R.string.topic_search_all) else "#$tag", style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1) }
+        }
     }
 }
 
@@ -246,12 +268,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(ui: SearchUi,
         item(key = "h-tasks") { GroupHeader(SearchScope.Tasks, ui.tasks.size, ui.tasks.size > cap) { actions.onScope(SearchScope.Tasks) } }
         items(ui.tasks.take(cap).size, key = { "t-${ui.tasks[it].id}" }) { i -> TaskHitRow(ui.tasks[i]) { pick { goes.onTask(ui.tasks[i]) } } }
     }
-    if ((all || ui.scope == SearchScope.Chats) && (ui.chats.isNotEmpty() || ui.messages.isNotEmpty())) {
-        val total = ui.messages.size + ui.chats.size
+    if ((all || ui.scope == SearchScope.Chats) && (ui.chats.isNotEmpty() || ui.messages.isNotEmpty() || ui.topics.isNotEmpty())) {
+        val total = ui.messages.size + ui.chats.size + ui.topics.size
         item(key = "h-chats") { GroupHeader(SearchScope.Chats, total, total > cap) { actions.onScope(SearchScope.Chats) } }
         if (ui.messagesPartial && ui.messages.isNotEmpty()) item(key = "partial") { Text(stringResource(R.string.search_messages_partial), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
-        // What was said first, then chats whose name matches (the earlier ones; the main chat has no name worth searching).
-        val said = ui.messages.take(cap)
+        // Topics that match come first: they say where the matching messages live. Each is a row with its own two buttons.
+        val topics = ui.topics.take(cap)
+        items(topics.size, key = { "tp-${topics[it].topic.id}" }) { i -> TopicHitRow(topics[i], { pick { goes.onTopic(topics[i]) } }, { pick { goes.onBringBack(topics[i]) } }) }
+        // What was said next, then chats whose name matches (the earlier ones; the main chat has no name worth searching).
+        val said = ui.messages.take((cap - topics.size).coerceAtLeast(0))
         items(said.size, key = { "m-${said[it].messageId}" }) { i -> MessageHitRow(said[i]) { pick { goes.onMessage(said[i]) } } }
         val titled = ui.chats.take((cap - said.size).coerceAtLeast(0))
         items(titled.size, key = { "c-${titled[it].id}" }) { i -> ChatHitRow(titled[i]) { pick { goes.onChat(titled[i]) } } }
@@ -359,13 +384,34 @@ private fun ChatHitRow(chat: ChatRow, onClick: () -> Unit) {
     }
 }
 
+/** A topic that matches: its name, where it stands, and the two things to do with it. Bring back is only for one that settled. */
+@Composable
+private fun TopicHitRow(hit: example.hq.spike.data.TopicHit, onShow: () -> Unit, onBringBack: () -> Unit) {
+    val w = rememberWords()
+    Column(Modifier.fillMaxWidth().rowLine().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(hit.topic.name, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(SearchWords.topicLine(w, hit), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2)
+        Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (hit.settled) TopicHitButton(w.s(R.string.topic_search_bring_back), onBringBack)
+            TopicHitButton(w.s(R.string.topic_search_show), onShow)
+        }
+    }
+}
+
+@Composable
+private fun TopicHitButton(label: String, onClick: () -> Unit) {
+    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Text(label, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1)
+    }
+}
+
 /** One message found by what it says: the words that matched in bold, then who said it, when, and where it was written. */
 @Composable
 private fun MessageHitRow(hit: example.hq.spike.data.MessageHit, onClick: () -> Unit) {
     val w = rememberWords()
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).rowLine().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Text(snippetText(hit.snippet), style = HqType.Body, color = Mts.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        Text(SearchWords.messageLine(w, hit), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        Text(SearchWords.topicMessageLine(w, hit), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
     }
 }
 

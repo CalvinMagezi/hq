@@ -28,6 +28,8 @@ class BlockActions(
     val chipState: (String) -> ChipState = { ChipState.Ready },
     /** A tap on a long session or task id drawn as a short chip; null leaves ids as they are (a note's own text). */
     val onOpenId: ((String) -> Unit)? = null,
+    /** Opens a topic a reply drew on, and with true puts the cursor in the composer to continue there; null while topics are off, so no chip is drawn. */
+    val onOpenTopic: ((example.hq.spike.data.TopicRef, Boolean) -> Unit)? = null,
 )
 
 @Composable

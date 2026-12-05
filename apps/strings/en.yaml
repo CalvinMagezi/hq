@@ -5670,6 +5670,7 @@ topic_set_settle_after: "Settle after"
 topic_set_settle_after_line: "Quiet, with nothing waiting on you"
 topic_set_note: "Every fold can be undone, and a settled topic can be brought back."
 topic_set_failed: "Couldn't change this. Try again."
+topic_set_unavailable: "This HQ does not have topics yet."
 topic_duration_minutes:
   one: "{n} minute"
   other: "{n} minutes"

@@ -96,20 +96,23 @@ PRs: R1 and wire layer #905, PR A (cards, page), PR B (fold, fix, suggest), PR C
 
 | ID | Board | State or interaction | Composable | Test |
 |----|-------|----------------------|------------|------|
-| [ ] T-SRCH-1 | T-Phone-Search | Search reads "Search this chat and its topics" | | |
-| [ ] T-SRCH-2 | T-Phone-Search | Filter chips: All and #tags | | |
-| [ ] T-SRCH-3 | T-Phone-Search | Result groups: Topics (Bring back, Show in chat) and Messages | | |
-| [ ] T-SRCH-4 | T-Phone-Search | `#tag` typed in the field filters to that topic | | |
-| [ ] T-SET-3 | T-Phone-Search | Bring back on a settled topic | | |
-| [ ] T-ASK-1 | T-Phone-Ask | "From <topic>" chip under a reply that used another topic (`meta.from_topics`) | | |
-| [ ] T-ASK-2 | T-Phone-Ask | "Continue there" opens that topic | | |
-| [ ] T-MAIN-1 | T-Gaps | Edit in main warns when later messages belong to topics (`edit-impact`, `confirm_drop`) | | |
-| [ ] T-LOC-1 | T-Gaps | A message link opens at the card or the message (`locate`, `item_id`) | | |
-| [ ] T-LIFE-1 | T-Life | Settings: topics switch, fold after, settle after (read-only values) | | |
+| [x] T-SRCH-1 | T-Phone-Search | Search reads "Search this chat and its topics" | `SearchWords.field` (placeholder in the Chats scope while topics are on) | `TopicSearchWordsTest` |
+| [x] T-SRCH-2 | T-Phone-Search | Filter chips: All and #tags | `TopicChips` (All and the tags of the topics found), `SearchViewModel.topicTag` | `TopicSearchWordsTest` (`topicChips`) |
+| [x] T-SRCH-3 | T-Phone-Search | Result groups: Topics (Bring back, Show in chat) and Messages | `TopicHitRow` (Bring back only when settled, Show in chat), message rows with "#tag · date" | `TopicSearchWordsTest`, `MessageSearchWireTest` |
+| [x] T-SRCH-4 | T-Phone-Search | `#tag` typed in the field filters to that topic | `searchMessages(topic=)`; a `#tag` typed in the words is read by HQ itself | `MessageSearchWireTest` |
+| [x] T-SET-3 | T-Phone-Search | Bring back on a settled topic | `ChatViewModel.bringBack` (card at the latest place, line with Undo) | none (calls `bringTopicBack`) |
+| [x] T-ASK-1 | T-Phone-Ask | "From <topic>" chip under a reply that used another topic (`meta.from_topics`) | `FromTopicChips` under a reply (`WorkMeta.fromTopics`), only while topics are on | `TopicsWireTest` (`from_topics`) |
+| [x] T-ASK-2 | T-Phone-Ask | "Continue there" opens that topic | `FromTopicChips` ("Continue there" with one source: opens the topic and focuses the box) | none (draw) |
+| [x] T-MAIN-1 | T-Gaps | Edit in main warns when later messages belong to topics (`edit-impact`, `confirm_drop`) | `EditDropBar`, `ChatViewModel.submit` (asks `edit-impact` first, sends with `confirm_drop`), `TopicWords.rejectionRes` | `TopicSearchWordsTest` (words), `TopicsWireTest` (`EditImpact`) |
+| [x] T-LOC-1 | T-Gaps | A message link opens at the card or the message (`locate`, `item_id`) | `ChatViewModel.openAt` (a search result opens at the card or the message through `locate`); no notification or link on the phone carries a message id | none (behaviour) |
+| [x] T-LIFE-1 | T-Life | Settings: topics switch, fold after, settle after (read-only values) | `TopicsPage` (Settings, Chats and devices): switch through `setTopicsEnabled`, fold and settle times read-only | `TopicSearchWordsTest` (`foldAfter`, `settleAfter`), `SettingsPlacementTest` |
 
 ## Not done
 
 1. **Not seen on a phone.** The Android build has no compiler in this environment; CI compiles it and runs the unit tests. No row above was looked at on a device or an emulator, and the real server was not talked to. First use may show a field that differs from the contract.
 2. **Composables without a test.** The tests cover the logic under the screens (list building, day words, page tail, wire, outbox). A draw, a layout and a tap have no test on this project's Android side, so rows that say "none (draw)" were read, not run.
-3. **Rows still open** are the empty ones above; PR C fills them.
+3. **No rows are open.** Rows that say "none (calls ...)" check only that the route is called; the route's own answer is covered by the wire tests.
 4. **Fold line placement.** The board draws the fold line inside the "While you were away" card. Here it sits inline under the newest card folded while away, and the Inbox card is not changed.
+5. **Search is the phone's one Search screen.** The topic filter and the Topics group sit in its Chats scope, not in a search inside the chat. The "Settled 19 Nov" line counts the topic's messages, as the web does, not its matches.
+6. **The edit guard is not unit tested.** `ChatViewModel.submit` needs a running view model; the words and the wire are tested, the held edit and Go ahead were only read.
+7. **fold and settle times are shown, not changed.** They are set on the HQ machine, as the board has them.

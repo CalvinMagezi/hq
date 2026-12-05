@@ -108,7 +108,10 @@ fun ChatScreen(
                 SlashPalette(state.draft, actions.onSlash, Modifier.align(Alignment.BottomCenter))
             }
             val pick = state.topics.pick
-            if (pick != null) {
+            val drop = state.topics.drop
+            if (drop != null) {
+                EditDropBar(drop, actions.topicEdits)
+            } else if (pick != null) {
                 // Picking messages: the bar takes the place of the box until the owner folds, moves or cancels.
                 if (pick.mode == PickMode.Fold) FoldBar(pick, actions.topicEdits) else MoveBar(pick, actions.topicEdits)
             } else {
@@ -133,11 +136,12 @@ fun ChatScreen(
 @Composable
 private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): BlockActions {
     val go = LocalGoTo.current
-    return remember(state.openingNote, state.missingNotes, actions) {
+    return remember(state.openingNote, state.missingNotes, state.topics.on, actions) {
         BlockActions(
             onOpenNote = actions.onOpenNote, onOpenChart = actions.onOpenChart, onOpenTable = actions.onOpenTable,
             onOpenTasks = { go(Place.Tasks) }, onCopied = { actions.onNotice("Copied") }, onOpenFile = actions.onOpenFile, onExportFile = actions.onExportFile,
             onOpenId = { id -> actions.onNotice(id) },
+            onOpenTopic = if (state.topics.on) ({ ref, focus -> actions.onOpenTopic(ref, null); if (focus) actions.onFocusComposer() }) else null,
             chipState = { path ->
                 when {
                     path in state.missingNotes -> ChipState.Missing

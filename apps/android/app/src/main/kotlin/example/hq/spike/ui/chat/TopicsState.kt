@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.EditImpact
 import example.hq.spike.data.Topic
 import example.hq.spike.data.TopicDetail
 import example.hq.spike.data.TopicItem
@@ -52,6 +53,8 @@ data class TopicsUi(
     val choice: TopicChoice? = null,
     /** Subjects HQ offered to fold that were folded or refused (by [FoldDeclines.key]); the offer is not drawn again. */
     val offerGone: Set<String> = emptySet(),
+    /** An edit or a regenerate that would also remove messages kept in topics, waiting for the owner to say go ahead. */
+    val drop: EditDrop? = null,
 ) {
     val on: Boolean get() = config?.enabled == true
 }
@@ -83,4 +86,15 @@ data class TopicChoice(
     val query: String = "",
     val topics: List<Topic>? = null,
     val failed: Boolean = false,
+)
+
+/** An edit held back until the owner has seen what it removes (board T-Gaps): what to send again if they say go ahead. */
+data class EditDrop(
+    val impact: EditImpact,
+    val replaceFrom: String,
+    val text: String,
+    val files: List<example.hq.spike.ui.chat.blocks.Attachment>,
+    val contexts: List<ContextRef>,
+    /** It was typed in the box: sending it clears the box, as a plain send does. */
+    val fromComposer: Boolean,
 )

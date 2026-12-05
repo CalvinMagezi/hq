@@ -22,12 +22,17 @@ data class MessageHit(
     /** The summary this message was folded into: it is still found, and the row says so. */
     val folded: Boolean,
     val snippet: List<SnippetPart>,
+    /** The topic it is filed in, while topics are on; null for a loose message. */
+    val topic: TopicRef? = null,
 ) {
     val text: String get() = snippet.joinToString("") { it.text }
 }
 
-/** [partial]: no message held every word typed, so the hits hold some of them. */
-data class MessageSearch(val hits: List<MessageHit>, val partial: Boolean = false)
+/** A topic found by what it holds or what it is called (docs/TOPICS_CONTRACT.md section 8). [matches] is 0 when only its name matched. */
+data class TopicHit(val topic: TopicRef, val settled: Boolean, val messageCount: Int, val matches: Int, val lastActivityAt: String, val settledAt: String?)
+
+/** [partial]: no message held every word typed, so the hits hold some of them. [topics] is empty while topics are off. */
+data class MessageSearch(val hits: List<MessageHit>, val partial: Boolean = false, val topics: List<TopicHit> = emptyList())
 
 /** A stretch of a chat around one message. */
 data class MessageWindow(val messages: List<StoredMessage>, val hasOlder: Boolean, val hasNewer: Boolean)
@@ -43,11 +48,17 @@ internal object MessageSearchWire {
         recordedVia = o.optString("recorded_via", ""),
         folded = o.optStringOrNull("folded_into") != null,
         snippet = o.optJSONArray("snippet").objects().map { SnippetPart(it.optString("text", ""), it.optBoolean("match", false)) },
+        topic = TopicRef.from(o.optJSONObject("topic")),
     )
+
+    fun topicHit(o: JSONObject): TopicHit? {
+        val ref = TopicRef.from(o.optJSONObject("topic")) ?: return null
+        return TopicHit(ref, o.optString("state", "open") == "settled", o.optInt("message_count", 0), o.optInt("match_count", 0), o.optString("last_activity_at", ""), o.optStringOrNull("settled_at"))
+    }
 
     fun search(body: String): MessageSearch {
         val o = JSONObject(body)
-        return MessageSearch(o.optJSONArray("messages").objects().map(::hit), o.optBoolean("partial", false))
+        return MessageSearch(o.optJSONArray("messages").objects().map(::hit), o.optBoolean("partial", false), o.optJSONArray("topics").objectsLenient().mapNotNull(::topicHit))
     }
 
     fun window(body: String): MessageWindow {
@@ -56,9 +67,12 @@ internal object MessageSearchWire {
     }
 }
 
-/** Searches what was said, in the main chat and the earlier ones. The last word may be unfinished. Needs HQ: nothing is kept on the phone. */
-suspend fun HqClient.searchMessages(query: String, limit: Int = 30): MessageSearch =
-    send(authed("/api/threads/search?q=${java.net.URLEncoder.encode(query, "UTF-8")}&limit=$limit").build(), parse = MessageSearchWire::search)
+/**
+ * Searches what was said, in the main chat and the earlier ones. The last word may be unfinished. Needs HQ: nothing is kept on the phone.
+ * [topic] (an id or a tag) keeps only the messages filed in that topic; a `#tag` inside [query] does the same.
+ */
+suspend fun HqClient.searchMessages(query: String, limit: Int = 30, topic: String? = null): MessageSearch =
+    send(authed("/api/threads/search?q=${java.net.URLEncoder.encode(query, "UTF-8")}&limit=$limit" + (topic?.let { "&topic=${java.net.URLEncoder.encode(it, "UTF-8")}" } ?: "")).build(), parse = MessageSearchWire::search)
 
 /** [before] older and [after] newer neighbours of one message, oldest first. A 404 means the message is gone, a 423 that its chat is Private and locked. */
 suspend fun HqClient.messageWindow(threadId: String, messageId: String, before: Int, after: Int): MessageWindow =

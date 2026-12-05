@@ -50,4 +50,38 @@ class MessageSearchWireTest {
         assertTrue(w.hasOlder)
         assertFalse(w.hasNewer)
     }
+
+    private val withTopics = """
+        {"matters":[],"messages":[
+          {"message_id":"m1","thread_id":"main","in_main":true,"role":"user","created_at":"2026-11-12T13:58:00Z","topic":{"id":"tp1","tag":"portfolio-launch","name":"Portfolio launch"},
+           "snippet":[{"text":"merge","match":true}]},
+          {"message_id":"m2","thread_id":"main","in_main":true,"role":"user","created_at":"2026-11-13T08:00:00Z","snippet":[{"text":"merge","match":true}]}
+        ],
+        "topics":[
+          {"topic":{"id":"tp1","tag":"portfolio-launch","name":"Portfolio launch"},"state":"settled","message_count":52,"match_count":4,"last_activity_at":"2026-11-18T09:00:00Z","settled_at":"2026-11-19T10:00:00Z"},
+          {"topic":{"id":"tp2","tag":"taxes","name":"Taxes"},"state":"open","message_count":6,"match_count":0,"last_activity_at":"2026-12-04T09:00:00Z"},
+          {"state":"open"}
+        ]}
+    """.trimIndent()
+
+    @Test fun aMessageFiledInATopicSaysWhichOneAndALooseOneDoesNot() {
+        val hits = MessageSearchWire.search(withTopics).hits
+        assertEquals("portfolio-launch", hits[0].topic?.tag)
+        assertEquals(null, hits[1].topic)
+    }
+
+    @Test fun topicsFoundCarryTheirStateCountsAndWhenTheySettled() {
+        val topics = MessageSearchWire.search(withTopics).topics
+        assertEquals(listOf("tp1", "tp2"), topics.map { it.topic.id })
+        assertTrue(topics[0].settled)
+        assertEquals(52, topics[0].messageCount)
+        assertEquals(4, topics[0].matches)
+        assertEquals("2026-11-19T10:00:00Z", topics[0].settledAt)
+        assertFalse(topics[1].settled)
+        assertEquals(null, topics[1].settledAt)
+    }
+
+    @Test fun anAnswerFromAnHqWithoutTopicsHasNone() {
+        assertEquals(emptyList<TopicHit>(), MessageSearchWire.search(body).topics)
+    }
 }
