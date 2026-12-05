@@ -29,26 +29,23 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import org.json.JSONObject
 import example.hq.spike.data.restoreTask
-import example.hq.spike.data.unarchiveThread
 import example.hq.spike.data.restoreNotification
 import example.hq.spike.data.restoreBudgets
 
 /** What Undo puts back: each kind has its own restore route on HQ. */
-enum class UndoKind { Thread, Notification, Task, Budgets }
+enum class UndoKind { Notification, Task, Budgets }
 
 /** How a restore ended. [TooLate] is HQ's 409: past 10 minutes, or the item changed on another device. */
 enum class UndoResult { Done, TooLate, Unreachable }
 
 /** The restore calls behind one seam so tests can fake HQ. */
 interface UndoRestore {
-    suspend fun unarchiveThread(id: String)
     suspend fun restoreNotification(id: String)
     suspend fun restoreTask(id: String)
     suspend fun restoreBudgets(limits: JSONObject)
 }
 
 class ClientRestore(private val client: HqClient) : UndoRestore {
-    override suspend fun unarchiveThread(id: String) = client.unarchiveThread(id)
     override suspend fun restoreNotification(id: String) = client.restoreNotification(id)
     override suspend fun restoreTask(id: String) = client.restoreTask(id)
     override suspend fun restoreBudgets(limits: JSONObject) = client.restoreBudgets(limits)
@@ -72,7 +69,6 @@ object Undo {
     /** Sends the restore for [kind]; a 409 is [UndoResult.TooLate], any other failure [UndoResult.Unreachable]. */
     suspend fun restore(restore: UndoRestore, kind: UndoKind, id: String, limits: JSONObject? = null): UndoResult = try {
         when (kind) {
-            UndoKind.Thread -> restore.unarchiveThread(id)
             UndoKind.Notification -> restore.restoreNotification(id)
             UndoKind.Task -> restore.restoreTask(id)
             UndoKind.Budgets -> restore.restoreBudgets(requireNotNull(limits))

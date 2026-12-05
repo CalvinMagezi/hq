@@ -122,7 +122,7 @@ import example.hq.spike.data.lockStatus
  * The native shell and the launcher screen. The WebView app (MainActivity) stays as a fallback that only
  * adb opens: `adb shell am start -n example.hq.spike/.MainActivity` (never with -S: that force-stops the
  * app and hq with it). Extras for checking against the design, read only in a debuggable build:
- * `--es place notes`, `--ei badge 3`, `--es fixture empty|streaming|chats|offline|failed`.
+ * `--es place notes`, `--ei badge 3`, `--es fixture empty|streaming|offline|failed`.
  * This is the launcher, so any app can start it: a link extra is read only as a place to show, like LinkActivity's.
  */
 class ShellActivity : ComponentActivity() {
@@ -383,7 +383,6 @@ class ShellActivity : ComponentActivity() {
         settings.close()
         chat.actions.onCloseNote()
         chat.actions.onClosePage()
-        chat.actions.onCloseChats()
     }
 
     private fun openCapture() {

@@ -18,12 +18,6 @@ fun chatFixture(name: String?): ChatUiState? {
         UiMessage("r1", Speaker.Reply, "Open Settings, then Battery, find AgentHQ and choose Unrestricted. Also turn off \"Remove permissions if app is unused\".", listOf(checked, read)),
         UiMessage("u2", Speaker.User, "Write the steps down for me."),
     )
-    val rows = listOf(
-        ChatRow("t1", "Samsung battery steps", "3m ago · Nothing is blocking it", Group.Today, running = false, unread = false),
-        ChatRow("t2", "What is blocking the soak test?", "", Group.Today, running = true, unread = false),
-        ChatRow("t3", "Telegram check", "The relay is connected", Group.Yesterday, running = false, unread = true),
-        ChatRow("t4", "Backup prune", "It needs a yes from you", Group.Week, running = false, unread = false),
-    )
     val open = ChatUiState(threadId = "t1", title = "Samsung battery steps", messages = settled)
     return when (name) {
         "empty" -> ChatUiState()
@@ -31,12 +25,6 @@ fun chatFixture(name: String?): ChatUiState? {
             live = LiveReply(steps = listOf(LiveStep(checked, true), LiveStep(read, true), LiveStep(ToolStep("c3", "vault_write_note", null, null, null), false))),
         )
         "earlier" -> open.copy(earlier = true, messages = settled.take(2))
-        "chats" -> open.copy(messages = settled.take(2), chats = rows, chatsOpen = true, notice = Notice("Chat archived", "Undo"))
-        "chats-raw" -> open.copy(messages = settled.take(2), chats = listOf(
-            ChatRow("p1", "We're making more progress in the plan", ChatPreview.snippet("Yes, that\u2019s a stronger direction: **HQ on t"), Group.Yesterday, running = false, unread = false),
-            ChatRow("p2", "Help me read into reticulum", ChatPreview.snippet("# Deeper investigation: private networking"), Group.Week, running = false, unread = false),
-            ChatRow("p3", "Pinned note", ChatPreview.snippet("Pinned the note as `version 1`: **done**.\n\nNext, the roadmap."), Group.Week, running = false, unread = false),
-        ), chatsOpen = true)
         "offline" -> open.copy(messages = settled.take(2), connected = false, offlineSince = System.currentTimeMillis() - 60_000, draft = "Check the backup status")
         "failed" -> open.copy(failed = true)
         // Two messages waiting on the phone behind a reply still being written, and one HQ held for a day.

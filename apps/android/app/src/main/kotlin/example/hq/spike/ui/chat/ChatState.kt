@@ -82,10 +82,6 @@ data class LiveReply(val text: String = "", val steps: List<LiveStep> = emptyLis
 enum class Group(val label: String) { Today("Today"), Yesterday("Yesterday"), Week("Previous 7 days"), Older("Older") }
 
 data class ChatRow(val id: String, val title: String, val subtitle: String, val group: Group, val running: Boolean, val unread: Boolean, val spoken: Boolean = false,
-    /** Pinned on this phone; the chats sheet lists these first. */
-    val pinned: Boolean = false,
-    /** A message is typed in this chat and not sent; the sheet says "Draft". */
-    val hasDraft: Boolean = false,
     /** Marked Private: search on this phone leaves it out unless the app is unlocked. */
     val isPrivate: Boolean = false,
 )
@@ -114,9 +110,7 @@ data class ChatUiState(
     /** The empty chat's chips from HQ (`GET /api/capabilities`); null until it answers. */
     val suggestions: List<Suggestion>? = null,
     val notice: Notice? = null,
-    val chatsOpen: Boolean = false,
     val chats: List<ChatRow> = emptyList(),
-    val chatSearch: String = "",
     /** A chart or a table on its own page, over the whole shell. */
     val page: Page? = null,
     val note: NoteSheet? = null,

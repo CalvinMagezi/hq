@@ -12,8 +12,6 @@ import org.json.JSONObject
 // The inbox calls of [HqClient]: notifications, answers, session keys and the undo restores.
 
 /** Undo's restore calls: 200 puts the item back, 409 (surfaced as [HqUnavailable.status]) means it changed or 10 minutes passed. */
-suspend fun HqClient.unarchiveThread(id: String) { send(authed("/api/threads/${java.net.URLEncoder.encode(id, "UTF-8")}/unarchive").post(HqClient.EMPTY_JSON).build()) { } }
-
 suspend fun HqClient.restoreNotification(id: String) { send(authed("/api/notifications/${java.net.URLEncoder.encode(id, "UTF-8")}/restore").post(HqClient.EMPTY_JSON).build()) { } }
 
 /** Undoes a deleted spending limit by sending the limits as they were. */
