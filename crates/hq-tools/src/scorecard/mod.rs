@@ -10,6 +10,7 @@
 //! (a JSON comment at its end), so there is no table of its own and a restored vault keeps its
 //! history. `hq scorecard` and the daily daemon task both end in [`refresh`].
 
+pub mod review;
 mod sources;
 
 use std::path::PathBuf;

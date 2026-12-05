@@ -4,7 +4,8 @@
 //! retires them, only when asked, and only after showing what it would do:
 //!
 //! - **Snapshots.** `suite.dashboard_refresh` writes `Exports/<yyyy-mm>/<note>-<stamp>.pdf` and
-//!   `.png` on every run and never overwrites. For each configured dashboard and each format the
+//!   `.png` (and `.xlsx`, `.csv`, `.docx`, `.pptx` for its listed files) on every run and never
+//!   overwrites. For each configured note and each format the
 //!   newest [`DEFAULT_KEEP_SNAPSHOTS`] stay, and so does anything younger than
 //!   [`DEFAULT_MIN_AGE_DAYS`]. Only files named after a dashboard in `suite.dashboard_refresh.notes`
 //!   are looked at, so an export a person made by hand is never mistaken for a snapshot.
@@ -42,7 +43,8 @@ pub const LOG_REL: &str = "_data/suite/prune-log.jsonl";
 const EXPORTS_REL: &str = "Exports";
 const MEDIA_REL: &str = "_media";
 const WEB_UPLOADS_REL: &str = "_media/web";
-const SNAPSHOT_EXTS: [&str; 2] = ["pdf", "png"];
+/// Formats `suite.dashboard_refresh` writes: dashboard snapshots (pdf, png) and listed files.
+const SNAPSHOT_EXTS: [&str; 6] = ["pdf", "png", "xlsx", "csv", "docx", "pptx"];
 const NOTE_SCAN_SKIP: &[&str] = &["_media", "_trash", "_data"];
 const MAX_NOTES_SCANNED: usize = 200_000;
 const SECS_PER_DAY: u64 = 24 * 60 * 60;

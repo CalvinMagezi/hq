@@ -1,0 +1,1 @@
+**The weekly digest reviews HQ itself.** The weekly "How HQ was used" item now also names Scorecard measures that got worse since last week, and skills nobody has loaded in 28 days, with how to retire one. It adds lines to the existing item, not a new one.
