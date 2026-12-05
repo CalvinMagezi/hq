@@ -654,7 +654,9 @@ impl AgentTool for GovernedTool {
         // request says is.
         let stays_clean = (tool_name == hq_tools::host_run::TOOL
             && !hq_tools::host_run::output_taints(&args))
-            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args));
+            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args))
+            || (tool_name == hq_tools::topic_read::TOOL
+                && !hq_tools::topic_read::output_taints(&args));
         let mut result = self.execute_governed(id, args).await;
         if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {
             self.taint.mark(tool_name);

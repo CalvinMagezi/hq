@@ -351,10 +351,12 @@ fn save_reply_message(
     final_text: Option<&str>,
     stopped: bool,
 ) -> Option<hq_db::chat::ChatMessage> {
-    let reply = record
+    let mut reply = record
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take(final_text, stopped)?;
+    let from_topics = std::mem::take(&mut reply.from_topics);
+    crate::topic_send::add_from_topics(db, &mut reply.meta, &from_topics);
     let saved = db
         .with_conn(|conn| {
             hq_db::chat::add_message_marked(
@@ -376,6 +378,7 @@ fn save_reply_message(
         crate::offers_api::record_shown(db, &saved.message_id, kind);
     }
     crate::topic_send::file_reply(db, &saved.message_id, reply.topic.as_deref());
+    crate::topic_send::link_from_topics(db, &saved, &from_topics);
     Some(saved)
 }
 

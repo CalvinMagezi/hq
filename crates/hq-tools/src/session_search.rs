@@ -25,6 +25,10 @@ pub struct SearchFilters {
     pub role: Option<String>,
     pub after: Option<String>,
     pub before: Option<String>,
+    /// Only messages filed in this topic, by tag. A tag that names no topic finds nothing.
+    pub topic: Option<String>,
+    /// The topic's id once resolved (set by the provider, not by a caller).
+    pub topic_id: Option<String>,
     pub limit: i64,
 }
 
@@ -53,6 +57,21 @@ pub struct SqliteSessionSearchProvider {
 #[async_trait]
 impl SessionSearchProvider for SqliteSessionSearchProvider {
     async fn search(&self, filters: SearchFilters) -> Result<SearchOutcome> {
+        let mut filters = filters;
+        // A topic the model named: resolved to its id, or no results at all when no such topic
+        // exists or Topics is off. A search never quietly widens to the whole chat.
+        if let Some(tag) = filters.topic.take() {
+            let topic = if crate::topic_read::topics_on(&self.db) {
+                self.db
+                    .with_conn(|conn| hq_db::topics::store::resolve(conn, &tag))?
+            } else {
+                None
+            };
+            match topic {
+                Some(t) => filters.topic_id = Some(t.id),
+                None => return Ok(SearchOutcome::default()),
+            }
+        }
         let f = chat_search::Filters {
             thread_id: filters.thread_id.clone(),
             role: filters.role.clone(),
@@ -62,6 +81,7 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             has: None,
             // A Private chat brings up nothing in any other chat, so the model never searches one.
             include_private: false,
+            topic_id: filters.topic_id.clone(),
             limit: filters.limit,
             ..Default::default()
         };
@@ -80,8 +100,13 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             if messages.is_empty() {
                 messages = substring_scan(conn, &filters)?;
             }
-            let mut summaries = chat_search::search_folds(conn, &filters.query, &f)?;
-            if let Some((vector, model)) = &query_vector {
+            // Fold summaries are cut by date and mix subjects, so a topic search has none.
+            let mut summaries = if filters.topic_id.is_some() {
+                Vec::new()
+            } else {
+                chat_search::search_folds(conn, &filters.query, &f)?
+            };
+            if let (Some((vector, model)), None) = (&query_vector, &filters.topic_id) {
                 for hit in chat_search::search_folds_by_meaning(
                     conn,
                     vector,
@@ -120,11 +145,20 @@ fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<
             AND (?3 IS NULL OR m.role = ?3)
             AND (?4 IS NULL OR m.created_at > ?4)
             AND (?5 IS NULL OR m.created_at < ?5)
+            AND (?7 IS NULL OR m.message_id IN (SELECT message_id FROM topic_messages WHERE topic_id = ?7))
           ORDER BY m.created_at DESC
           LIMIT ?6",
     )?;
     let rows = stmt.query_map(
-        params![pattern, f.thread_id, f.role, f.after, f.before, f.limit],
+        params![
+            pattern,
+            f.thread_id,
+            f.role,
+            f.after,
+            f.before,
+            f.limit,
+            f.topic_id
+        ],
         |row| {
             Ok((
                 ChatMessage {
@@ -230,6 +264,10 @@ impl HqTool for SessionSearchTool {
                     "type": "string",
                     "description": "Only messages before this ISO-8601 time."
                 },
+                "topic": {
+                    "type": "string",
+                    "description": "Only this topic's messages: its tag from the topic list."
+                },
                 "limit": {
                     "type": "integer",
                     "default": 20,
@@ -267,6 +305,7 @@ impl HqTool for SessionSearchTool {
         if query.is_empty() {
             return Ok(json!({ "error": "missing required field: query" }));
         }
+        let topic_asked = args.get("topic").is_some();
         let text = |k: &str| args.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let limit = args
             .get("limit")
@@ -282,6 +321,8 @@ impl HqTool for SessionSearchTool {
                 role: text("role"),
                 after: text("after"),
                 before: text("before"),
+                topic: text("topic"),
+                topic_id: None,
                 limit,
             })
             .await?;
@@ -306,6 +347,11 @@ impl HqTool for SessionSearchTool {
             })
             .collect();
         let mut out = json!({ "results": results, "count": count });
+        if topic_asked && count == 0 {
+            out["note"] = json!(
+                "nothing found in that topic: the tag may be wrong (use one from the topic list) or the words may not appear there"
+            );
+        }
         if !outcome.summaries.is_empty() {
             out["summaries"] = json!(outcome.summaries);
         }
@@ -314,7 +360,7 @@ impl HqTool for SessionSearchTool {
 }
 
 /// Most messages one `history_restore` call returns.
-const MAX_RESTORE_MESSAGES: i64 = 60;
+pub(crate) const MAX_RESTORE_MESSAGES: i64 = 60;
 
 /// Characters of message text one `history_restore` call returns at most.
 const MAX_RESTORE_CHARS: usize = 40_000;
@@ -332,6 +378,16 @@ impl HistoryRestoreTool {
     fn restore(&self, reference: &str, thread_id: Option<&str>, around: i64) -> Result<Value> {
         let reference = reference.trim();
         self.db.with_conn(|conn| {
+            // A topic's tag (#website): its own messages, the same read as topic_read.
+            if let Some(tag) = reference.strip_prefix('#') {
+                if !crate::topic_read::topics_on(&self.db) {
+                    return Ok(json!({ "error": "topics are off" }));
+                }
+                return Ok(match hq_db::topics::store::resolve(conn, tag)? {
+                    Some(topic) => crate::topic_read::messages_result(conn, &topic, 20, None)?,
+                    None => json!({ "error": format!("no topic has the tag #{tag}") }),
+                });
+            }
             if let Some(fold) = thread_folds::find_by_ref(conn, thread_id, reference)? {
                 let messages = thread_folds::messages_between(
                     conn,
@@ -369,7 +425,7 @@ impl HistoryRestoreTool {
     }
 }
 
-fn find_message(
+pub(crate) fn find_message(
     conn: &rusqlite::Connection,
     thread_id: Option<&str>,
     reference: &str,
@@ -426,7 +482,7 @@ fn on_record(messages: Vec<hq_db::chat::StoredMessage>) -> Vec<ChatMessage> {
         .collect()
 }
 
-fn render(mut head: Value, messages: Vec<ChatMessage>, total: i64) -> Value {
+pub(crate) fn render(mut head: Value, messages: Vec<ChatMessage>, total: i64) -> Value {
     let mut used = 0usize;
     let mut out = Vec::new();
     let mut cut = false;
@@ -470,7 +526,7 @@ impl HqTool for HistoryRestoreTool {
             "properties": {
                 "ref": {
                     "type": "string",
-                    "description": "A fold ref (f:1a2b3c4d) from an \"Earlier in this chat\" summary or session_search, or a message ref (m:1a2b3c4d)."
+                    "description": "A fold ref (f:1a2b3c4d) from an \"Earlier in this chat\" summary or session_search, a message ref (m:1a2b3c4d), or a topic tag (#website)."
                 },
                 "thread_id": {
                     "type": "string",
@@ -704,6 +760,84 @@ mod tests {
         assert_eq!(results[0]["thread_id"], thread_id);
         assert_eq!(results[0]["message_id"], msg.message_id);
         Ok(())
+    }
+
+    /// Two topics in the main chat, each with a "rent" message, and one loose one.
+    fn two_topics(db: &Database) -> (String, String) {
+        hq_db::owner_prefs::set(db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        db.with_conn(|c| {
+            use hq_db::topics::{filing, store};
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let a = store::create(c, &main, "Office", store::NameSource::Owner, None)?;
+            let b = store::create(c, &main, "Home", store::NameSource::Owner, None)?;
+            for (t, text) in [
+                (Some(&a), "office rent is due"),
+                (Some(&b), "home rent is due"),
+                (None, "loose rent talk"),
+            ] {
+                let m = add_message(c, &main, "user", text)?;
+                if let Some(t) = t {
+                    filing::file(c, &m.message_id, &t.id, filing::Source::Composer)?;
+                }
+            }
+            Ok((a.tag, b.tag))
+        })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_topic_filter_keeps_to_that_topics_messages() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let (office, _home) = two_topics(&db);
+        let tool = SessionSearchTool::new(db);
+        let all = tool.execute(json!({"query": "rent"})).await.unwrap();
+        assert_eq!(all["count"], 3);
+        let one = tool
+            .execute(json!({"query": "rent", "topic": office}))
+            .await
+            .unwrap();
+        assert_eq!(one["count"], 1);
+        assert_eq!(one["results"][0]["content"], "office rent is due");
+        let none = tool
+            .execute(json!({"query": "rent", "topic": "no-such"}))
+            .await
+            .unwrap();
+        assert_eq!(none["count"], 0, "an unknown topic never widens the search");
+        assert!(none["note"].as_str().unwrap().contains("topic"));
+    }
+
+    #[tokio::test]
+    async fn a_topic_filter_finds_nothing_while_topics_are_off() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let (office, _) = two_topics(&db);
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
+        let tool = SessionSearchTool::new(db);
+        let out = tool
+            .execute(json!({"query": "rent", "topic": office}))
+            .await
+            .unwrap();
+        assert_eq!(out["count"], 0);
+    }
+
+    #[tokio::test]
+    async fn history_restore_reads_a_topic_by_its_tag() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let (_office, home) = two_topics(&db);
+        let tool = HistoryRestoreTool::new(db);
+        let out = tool
+            .execute(json!({"ref": format!("#{home}")}))
+            .await
+            .unwrap();
+        let texts: Vec<&str> = out["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["content"].as_str().unwrap())
+            .collect();
+        assert_eq!(texts, ["home rent is due"]);
+        assert!(out["topic_id"].is_string(), "the chip needs the id");
+        let missing = tool.execute(json!({"ref": "#nope"})).await.unwrap();
+        assert!(missing["error"].as_str().unwrap().contains("nope"));
     }
 
     #[tokio::test]
