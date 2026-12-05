@@ -136,14 +136,27 @@ impl AgentSession {
     /// and the tools not loaded yet (see `crate::tool_hint`). `None` for most turns. The tools it
     /// names are remembered so a later load of one can be counted as the hint being followed.
     pub(super) async fn tool_hint_line(&mut self, message: &str) -> Option<String> {
-        let deferred = self.tools.lock().await.deferred_catalog();
+        let (deferred, can_run_own) = {
+            let tools = self.tools.lock().await;
+            (
+                tools.deferred_catalog(),
+                tools.names().any(|n| n == hq_tools::my_tool::TOOL),
+            )
+        };
         let names = crate::tool_hint::likely_tools(message, &deferred);
         self.last_hinted = names.clone();
-        if names.is_empty() {
-            return None;
+        let own = can_run_own
+            .then_some(self.telemetry_db.as_ref())
+            .flatten()
+            .and_then(|db| hq_tools::my_tool::hint_line(db, message));
+        if !names.is_empty() {
+            self.note_routing(hq_db::tool_routing::HINT_SHOWN, &names.join(","));
         }
-        self.note_routing(hq_db::tool_routing::HINT_SHOWN, &names.join(","));
-        crate::tool_hint::hint_line(message, &deferred)
+        let found = crate::tool_hint::hint_line(message, &deferred);
+        match (found, own) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Count one tool-finding event (a search hit or miss, a tool loaded, a wrong tool name) in

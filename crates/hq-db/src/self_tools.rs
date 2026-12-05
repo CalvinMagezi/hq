@@ -243,9 +243,55 @@ pub fn turn_off_idle(db: &Database, before: i64, now: i64) -> Result<Vec<String>
         .map(|s| s.name)
         .collect();
     for name in &idle {
-        turn_off(db, name, "not used for a while", now)?;
+        turn_off(db, name, IDLE_REASON, now)?;
     }
     Ok(idle)
+}
+
+/// Why the daily sweep switches a tool off.
+pub const IDLE_REASON: &str = "not used for a while";
+
+/// Tools the sweep switched off and nobody has switched back on, by name.
+pub fn idled(db: &Database) -> Result<Vec<String>> {
+    Ok(list_states(db)?
+        .into_iter()
+        .filter(|s| s.is_off() && s.off_reason.as_deref() == Some(IDLE_REASON))
+        .map(|s| s.name)
+        .collect())
+}
+
+/// Counts over every tool, for the scorecard. Numbers only: nothing here names a tool.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Tools with an approval on this device.
+    pub approved: i64,
+    /// Of those, switched on.
+    pub on: i64,
+    /// Switched off by the idle sweep and still off.
+    pub idled: i64,
+    /// Used at least once since the given time.
+    pub used_since: i64,
+    pub runs: i64,
+    pub failures: i64,
+}
+
+pub fn tally(db: &Database, since: i64) -> Result<Tally> {
+    let mut t = Tally::default();
+    for s in list_states(db)? {
+        t.approved += 1;
+        if !s.is_off() {
+            t.on += 1;
+        }
+        if s.is_off() && s.off_reason.as_deref() == Some(IDLE_REASON) {
+            t.idled += 1;
+        }
+        if s.last_used_at.is_some_and(|at| at >= since) {
+            t.used_since += 1;
+        }
+        t.runs += s.uses;
+        t.failures += s.failures;
+    }
+    Ok(t)
 }
 
 #[cfg(test)]
@@ -333,5 +379,33 @@ mod tests {
         forget(&db, "demo").unwrap();
         assert!(latest_source(&db, "demo").unwrap().is_none());
         assert!(get_state(&db, "demo").unwrap().is_none());
+    }
+
+    #[test]
+    fn the_idle_sweep_names_what_it_switched_off_and_a_tally_only_counts() {
+        let db = Database::open_memory().unwrap();
+        start_state(&db, "old", 100).unwrap();
+        start_state(&db, "busy", 100).unwrap();
+        record_run(&db, "busy", 900, true).unwrap();
+        record_run(&db, "busy", 950, false).unwrap();
+        turn_off_idle(&db, 500, 1000).unwrap();
+        assert_eq!(idled(&db).unwrap(), vec!["old".to_string()]);
+        // Switching one off by hand is not the sweep.
+        turn_off(&db, "busy", "turned off", 1000).unwrap();
+        assert_eq!(idled(&db).unwrap(), vec!["old".to_string()]);
+        let t = tally(&db, 800).unwrap();
+        assert_eq!(
+            t,
+            Tally {
+                approved: 2,
+                on: 0,
+                idled: 1,
+                used_since: 1,
+                runs: 2,
+                failures: 1
+            }
+        );
+        turn_on(&db, "old", 2000).unwrap();
+        assert!(idled(&db).unwrap().is_empty());
     }
 }
