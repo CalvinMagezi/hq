@@ -11,7 +11,9 @@ use anyhow::{Result, bail};
 use std::path::{Component, Path};
 
 /// Folders that hold HQ's identity, threads and databases. Note tools never write here.
-// Keep in step with hq_convert::vault_guard::PRIVATE_FOLDERS (which adds _trash).
+///
+/// This is the one list. `hq_convert::vault_guard` sits below this crate and keeps a copy of it
+/// (plus `_trash`) that a test in `hq-suite-adapter` holds equal; everything else imports it.
 pub const PRIVATE_FOLDERS: &[&str] = &["_system", "_threads", "_data"];
 
 /// Folders whose files HQ loads as instructions or acts on as messages: skills (matched by
@@ -20,6 +22,21 @@ pub const PRIVATE_FOLDERS: &[&str] = &["_system", "_threads", "_data"];
 /// `slash_command_manage`, the mailbox tools), so generic note tools do not write here.
 pub const INSTRUCTION_FOLDERS: &[&str] =
     &["skills", "_skills", "_commands", "agents", "_mailboxes"];
+
+/// Where a note goes when it is deleted; kept for 30 days.
+pub const TRASH_FOLDER: &str = "_trash";
+
+/// Every folder a connector's vault write waits for approval in: the instruction folders, the
+/// private ones and the trash. A vault tool refuses writes into most of them itself; this is the
+/// second layer.
+pub fn system_folders() -> Vec<&'static str> {
+    PRIVATE_FOLDERS
+        .iter()
+        .chain(INSTRUCTION_FOLDERS)
+        .copied()
+        .chain([TRASH_FOLDER])
+        .collect()
+}
 
 /// The folder that holds keys, the database and other machine state. Note tools do not read it.
 pub const DATA_FOLDER: &str = "_data";
@@ -101,6 +118,25 @@ pub fn protected_folder<'a>(raw: &str, folders: &[&'a str]) -> Result<Option<&'a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_system_folders_are_the_private_ones_the_instruction_ones_and_the_trash() {
+        let mut got = system_folders();
+        got.sort_unstable();
+        let mut want = vec![
+            "skills",
+            "_skills",
+            "_commands",
+            "agents",
+            "_system",
+            "_threads",
+            "_data",
+            "_trash",
+            "_mailboxes",
+        ];
+        want.sort_unstable();
+        assert_eq!(got, want);
+    }
 
     #[test]
     fn spellings_of_one_path_parse_alike() {

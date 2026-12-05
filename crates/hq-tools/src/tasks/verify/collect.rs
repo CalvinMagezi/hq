@@ -3,6 +3,7 @@
 //! Each one records what it found, including that it found nothing readable. None of them
 //! decides anything; the verifier reads the log.
 
+use hq_vault::rel_path::PRIVATE_FOLDERS;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -612,12 +613,9 @@ pub fn record_diff_excerpts(log: &mut ObservationLog, diff: &str) -> usize {
     recorded
 }
 
-/// Folders the vault tools never hand out: identity, threads and databases. A produced note may
-/// not be in one, because its text goes into a reviewer's prompt and the stored observations.
-const PRIVATE_FOLDERS: [&str; 3] = ["_system", "_threads", "_data"];
-
 /// Why `rel` may not be read as a produced note, if it may not: it leaves the vault (by its
-/// spelling or through a symlink) or sits in a private folder.
+/// spelling or through a symlink) or sits in a private folder (identity, threads and databases:
+/// a note's text goes into a reviewer's prompt and the stored observations).
 pub(super) fn note_path_problem(vault_root: &Path, rel_path: &str) -> Option<String> {
     let rel = rel_path.trim();
     let escapes = rel.is_empty()

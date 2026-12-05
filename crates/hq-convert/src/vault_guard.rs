@@ -5,9 +5,11 @@
 //! checked after symlinks are resolved, so `./`, `//`, `..`, an absolute path or a link all end up
 //! judged by where the file really is. `_media` and `_attachments` stay open: they hold pictures.
 //!
-//! The folder names repeat `hq_vault::rel_path::PRIVATE_FOLDERS` plus `_trash`. This crate sits
-//! below `hq-vault` (it has no HQ dependency, and `hq-export` reaches it only through here), so
-//! the list is kept in step by hand rather than pulling the vault crate under every converter.
+//! The folder names repeat `hq_vault::rel_path::PRIVATE_FOLDERS` plus `_trash`, the one list. This
+//! crate sits below `hq-vault` (it has no HQ dependency, and `hq-export` reaches it only through
+//! here), so it keeps a copy rather than pulling the vault crate under every converter; a test in
+//! `hq-suite-adapter` (`the_picture_guard_and_the_vault_agree_on_the_private_folders`) fails when
+//! the two differ in either direction.
 
 use std::path::{Component, Path};
 

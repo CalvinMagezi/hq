@@ -696,7 +696,7 @@ const MARKED_DENIED_TOOLS: &[&str] = &["config_edit"];
 /// the HQ host. Only tools the gateway serves belong here; a registry test checks each name.
 /// Coding-agent session tools are deliberately absent (`docs/plans/claude-connector.md`), and so
 /// are everyday vault and task writes: a vault call waits only when it touches a system folder
-/// ([`SYSTEM_VAULT_FOLDERS`]), and a task call never does.
+/// (`hq_vault::rel_path::system_folders`), and a task call never does.
 pub const CONNECTOR_CONFIRM_TOOLS: &[&str] = &[
     "google_workspace",
     "agent_send_message",
@@ -736,17 +736,6 @@ pub const CONNECTOR_CONFIRM_TOOLS: &[&str] = &[
 /// `hq_vault::rel_path::RelPath` reads it.
 /// Everything else in the vault is the owner's notes, which Claude may create, change, move and
 /// trash freely: a delete there is a move into `_trash/`, kept for 30 days.
-pub const SYSTEM_VAULT_FOLDERS: &[&str] = &[
-    "skills",
-    "_skills",
-    "_commands",
-    "agents",
-    "_system",
-    "_threads",
-    "_data",
-    "_trash",
-    "_mailboxes",
-];
 /// Vault tools that create, change, move or trash a note at `path` (or move one from `from` to
 /// `to`). They wait for approval only when one of those paths is in a system folder.
 const VAULT_WRITE_TOOLS: &[&str] = &[
@@ -827,7 +816,7 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
         )
 }
 
-/// Whether `path` is, or is inside, one of [`SYSTEM_VAULT_FOLDERS`], however it is spelled
+/// Whether `path` is, or is inside, one of `hq_vault::rel_path::system_folders`, however it is spelled
 /// (`./Skills/x`, `.//./skills/x`, `/_System/x`, or the folder alone). The path is read through
 /// the same parser the vault tools use, so a spelling cannot open the file for the tool and
 /// still look ordinary here. A path that does not parse waits too: the tool would refuse it, and
@@ -837,7 +826,7 @@ fn in_system_folder(path: &str) -> bool {
     // still decides.
     let relative = path.trim().trim_start_matches('/');
     !matches!(
-        hq_vault::rel_path::protected_folder(relative, SYSTEM_VAULT_FOLDERS),
+        hq_vault::rel_path::protected_folder(relative, &hq_vault::rel_path::system_folders()),
         Ok(None)
     )
 }
