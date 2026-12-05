@@ -529,6 +529,95 @@ mod tests {
         assert_eq!(audit(&conn), 1);
     }
 
+    /// Running work that points at an earlier chat is moved to the main chat; the earlier chat, a
+    /// Private chat, a relay's chat and work that already finished stay as they were.
+    #[test]
+    fn running_work_in_an_earlier_chat_moves_to_the_main_chat() {
+        let conn = rusqlite::Connection::open_in_memory().unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "188_live_work_to_main_chat")
+            .unwrap();
+        super::apply(&conn, &super::MIGRATIONS[..idx]).unwrap();
+        let thread = |id: &str, kind: &str, private: i64| {
+            conn.execute(
+                "INSERT INTO chat_threads (thread_id, title, thread_type, initiated_by, status, created_at, updated_at, private)
+                 VALUES (?1, ?1, ?2, 'user', 'active', '2026-12-01', '2026-12-01', ?3)",
+                rusqlite::params![id, kind, private],
+            )
+            .unwrap();
+        };
+        thread("old", "user", 0);
+        thread("secret", "user", 1);
+        thread("tg", "relay", 0);
+        let session = |id: &str, owner: &str, status: &str| {
+            conn.execute(
+                "INSERT INTO harness_sessions (id, harness, label, host, agent_name, workspace_id, pane_id, cwd, logfile, purpose, status, owner_thread)
+                 VALUES (?1, 'claude-code', ?1, 'local', ?1, 'w', 'w:p', '/w', '', '', ?3, ?2)",
+                rusqlite::params![id, owner, status],
+            )
+            .unwrap();
+        };
+        session("hs-old", "old", "running");
+        session("hs-done", "old", "exited");
+        session("hs-secret", "secret", "running");
+        session("hs-tg", "tg", "running");
+        let owner_of = |c: &rusqlite::Connection, id: &str| -> String {
+            c.query_row(
+                "SELECT owner_thread FROM harness_sessions WHERE id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+
+        // No main chat yet: nothing moves.
+        super::run(&conn).unwrap();
+        assert_eq!(owner_of(&conn, "hs-old"), "old");
+
+        // The statements again, with a main chat in place (the migration itself has run once).
+        thread("main", "main", 0);
+        let (_, sql) = super::MIGRATIONS[idx];
+        conn.execute_batch(sql).unwrap();
+        assert_eq!(owner_of(&conn, "hs-old"), "main");
+        assert_eq!(
+            owner_of(&conn, "hs-done"),
+            "old",
+            "finished work keeps its chat"
+        );
+        assert_eq!(
+            owner_of(&conn, "hs-secret"),
+            "secret",
+            "a Private chat keeps its work"
+        );
+        assert_eq!(owner_of(&conn, "hs-tg"), "tg");
+        let chats: i64 = conn
+            .query_row("SELECT COUNT(*) FROM chat_threads", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(chats, 4, "no chat is removed");
+
+        // A coder job still working reports to the main chat too; a finished one does not.
+        conn.execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             INSERT INTO coder_jobs (task_id, repo, budget_usd, phase, origin_thread, created_at, updated_at)
+               VALUES ('tk-w', 'o/r', 1, 'working', 'old', 'a', 'a'),
+                      ('tk-d', 'o/r', 1, 'done', 'old', 'a', 'a');
+             PRAGMA foreign_keys = ON;",
+        )
+        .unwrap();
+        conn.execute_batch(sql).unwrap();
+        let origin = |id: &str| -> String {
+            conn.query_row(
+                "SELECT origin_thread FROM coder_jobs WHERE task_id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(origin("tk-w"), "main");
+        assert_eq!(origin("tk-d"), "old");
+    }
+
     #[test]
     fn web_device_tokens_reach_a_fresh_and_an_existing_database() {
         let tables = |c: &rusqlite::Connection| -> i64 {

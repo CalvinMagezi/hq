@@ -16,6 +16,8 @@ use tracing::info;
 
 mod ask;
 mod helpers;
+#[cfg(test)]
+mod main_chat_tests;
 mod record;
 mod request;
 #[cfg(test)]
@@ -574,11 +576,11 @@ fn open_thread(
 ) {
     let (message, files) = (req.text.as_str(), req.files.as_slice());
     let db = &state.db;
+    // A message that names no chat goes to the one main chat, as every surface does. It used to
+    // open a chat of its own, which nothing lists any more, so it would have sat out of view.
     let tid = req.thread_id.clone().or_else(|| {
-        db.with_conn(|conn| {
-            hq_db::chat::create_thread(conn, "New Chat", "user", "user").map(|t| t.thread_id)
-        })
-        .ok()
+        db.with_conn(|conn| hq_db::chat::main_thread(conn).map(|t| t.thread_id))
+            .ok()
     });
     let history = tid
         .as_deref()
