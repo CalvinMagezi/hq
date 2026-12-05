@@ -12,18 +12,23 @@ use hq_db::owner_prefs::{
     CHAT_AUTO_TITLE, HELPERS_ASK_LEVEL, MEMORY_CONSOLIDATION, MEMORY_LEARNING, OWNER_TIMEZONE,
 };
 
-/// The effective value of every pref: what the owner chose, else what HQ does without a choice.
-pub(crate) fn effective(state: &WsState) -> Value {
-    let auto_title = hq_db::owner_prefs::auto_title_on(&state.db);
-    let ask = hq_db::owner_prefs::get(&state.db, HELPERS_ASK_LEVEL)
+/// Which helper requests reach the owner: what the owner chose, else the config file's rule, which is
+/// "nothing" unless it says otherwise. The one answer behind `/api/prefs` and `/api/settings`.
+pub(crate) fn helper_ask_level(db: &hq_db::Database) -> String {
+    hq_db::owner_prefs::get(db, HELPERS_ASK_LEVEL)
         .ok()
         .flatten()
         .unwrap_or_else(|| {
-            // Without a choice the config file's rule stands, which is "nothing" unless it says otherwise.
             hq_core::config::HqConfig::load()
                 .map(|c| c.inbox.fleet.helper_policy.as_str().to_string())
                 .unwrap_or_else(|_| "nothing".to_string())
-        });
+        })
+}
+
+/// The effective value of every pref: what the owner chose, else what HQ does without a choice.
+pub(crate) fn effective(state: &WsState) -> Value {
+    let auto_title = hq_db::owner_prefs::auto_title_on(&state.db);
+    let ask = helper_ask_level(&state.db);
     let zone = hq_db::owner_prefs::timezone(&state.db).map(|z| z.name());
     let consolidation_default = state
         .hq_config

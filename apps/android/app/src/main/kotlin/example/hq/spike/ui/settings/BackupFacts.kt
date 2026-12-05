@@ -262,10 +262,8 @@ object BackupWords {
         val ofNewest = f.status?.takeIf { f.newestName != null && it.path.substringAfterLast('/') == f.newestName }
         val files = ofNewest?.files?.takeIf { it > 0 }
         val left = ofNewest?.leftOut?.takeIf { it > 0 }?.let { w.n(R.plurals.bk_left_out, it, it) }
-        if (onlyHere(f, now)) {
-            val first = files?.let { w.n(R.plurals.bk_body_here, it, newestAge, it) } ?: w.s(R.string.bk_body_here_plain, newestAge)
-            return Card(tone, w.s(R.string.bk_title_here), listOfNotNull(first, w.s(R.string.bk_here_ask).takeIf { save.isNotEmpty() }), lock = lock, actions = save)
-        }
+        // Right after a backup the warning is one line: the title says where it is, the line says what is missing.
+        if (onlyHere(f, now)) return Card(tone, w.s(R.string.bk_title_here), listOf(w.s(R.string.bk_body_here_one, newestAge)), lock = lock, actions = save)
         val hours = c?.everyHours ?: DEFAULT_EVERY_HOURS
         val keep = c?.keep ?: DEFAULT_KEEP
         val first = files?.let { w.n(R.plurals.bk_body_recent, it, newestAge, it, hours, keep) } ?: w.s(R.string.bk_body_recent_plain, newestAge, hours, keep)

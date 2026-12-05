@@ -71,6 +71,13 @@ class SettingsWordsTest {
         assertEquals("deepseek-flash · No key set", rows[3].text)
     }
 
+    @Test fun anAccountBelowZeroIsNotShownAsWorkingOnEitherPage() {
+        val drained = JSONObject(providerRows.toString().replace("\"status\":\"ok\",\"provider\":{\"balance\":{\"amount\":4.2", "\"status\":\"empty\",\"provider\":{\"balance\":{\"amount\":-1.2"))
+        val snap = snapOnCopilot.copy(providers = drained)
+        assertEquals("claude-haiku-5.5 · Out of credit", SettingsWords.aiRows(testWords(), snap)[2].text)
+        assertEquals("Out of credit", SettingsWords.serviceRows(testWords(), snap)[1].value)
+    }
+
     @Test fun spendingIsShownPerServiceWithWhatIsLeft() {
         val rows = SettingsWords.serviceRows(testWords(), snapOnCopilot)
         assertEquals(listOf("GitHub Copilot", "OpenRouter", "DeepSeek"), rows.map { it.title })
@@ -247,6 +254,14 @@ class SettingsWordsTest {
         assertEquals("Signed in Oct 19 · used 3 h ago", list[0].line)
         assertEquals("Signed in Oct 20", list[1].line)
         assertEquals("2 signed in", SettingsWords.devicesStatus(testWords(), d))
+    }
+
+    @Test fun aSignInNobodyHasUsedForAMonthIsListedLastAndMarkedStale() {
+        val day = 86_400L
+        val d = JSONObject("""{"devices":[{"id":"old","label":"Firefox on Windows","created_at":${nowSec - 90 * day},"last_used_at":${nowSec - 45 * day},"expires_at":null},{"id":"never","label":"Signed in with a code","created_at":${nowSec - 40 * day},"last_used_at":null,"expires_at":null},{"id":"used","label":"MacBook","created_at":${nowSec - 90 * day},"last_used_at":${nowSec - 2 * day},"expires_at":null},{"id":"me","label":"Phone","created_at":${nowSec - 90 * day},"last_used_at":null,"expires_at":null,"current":true}]}""")
+        val list = SettingsWords.devices(testWords(), d, now, ZoneOffset.UTC)
+        assertEquals(listOf("used", "me", "old", "never"), list.map { it.id })
+        assertEquals(listOf(false, false, true, true), list.map { it.stale })
     }
 
     @Test fun aTimeIsReadFromSecondsMillisecondsDigitsAndText() {
