@@ -80,11 +80,15 @@ fn snapshot_names_parse_the_way_the_task_writes_them() {
         p("Q3 Sales-2026-11-20.pdf"),
         want("Q3 Sales", "pdf", "2026-11-20", "0000", 1)
     );
+    assert_eq!(
+        p("Sales-2026-11-20.xlsx"),
+        want("Sales", "xlsx", "2026-11-20", "0000", 1)
+    );
     for no in [
         "Sales.pdf",
         "Sales-2026-11.pdf",
         "2026-11-20.pdf",
-        "Sales-2026-11-20.docx",
+        "Sales-2026-11-20.exe",
     ] {
         assert_eq!(p(no), None, "{no}");
     }

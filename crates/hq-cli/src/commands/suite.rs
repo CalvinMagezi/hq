@@ -139,7 +139,7 @@ pub enum SuiteCommand {
     },
     /// Move old dashboard snapshots and exact duplicate uploads to the trash (a dry run unless --apply)
     ///
-    /// Looks at the dashboards listed in `suite.dashboard_refresh.notes`: the newest snapshots of
+    /// Looks at the notes listed in `suite.dashboard_refresh` (`notes` and `files`): the newest exports of
     /// each stay, and nothing younger than 7 days is touched. Of files in `_media/<date>/` and
     /// `_media/web/<date>/` with identical bytes, one stays; the others go only when no note and
     /// no chat message mentions them. Files move to `_trash/<day>/` (kept 30 days) and each move
@@ -317,13 +317,18 @@ fn prune(config: &HqConfig, apply: bool, keep: usize) -> Result<()> {
                 .ok()
         }
     }
+    // A note listed twice (a dashboard that is also exported to a file) is one note, not a clash.
+    let refresh = &config.suite.dashboard_refresh;
+    let notes: std::collections::BTreeSet<&str> = refresh
+        .notes
+        .iter()
+        .map(String::as_str)
+        .chain(refresh.files.iter().map(|f| f.note.as_str()))
+        .collect();
     let (stems, shared) = prune::split_ambiguous(
-        config
-            .suite
-            .dashboard_refresh
-            .notes
-            .iter()
-            .map(|n| hq_tool_api::files::dashboard_snapshot_stem(n))
+        notes
+            .into_iter()
+            .map(hq_tool_api::files::dashboard_snapshot_stem)
             .collect(),
     );
     let settings = prune::settings(stems, Some(keep));

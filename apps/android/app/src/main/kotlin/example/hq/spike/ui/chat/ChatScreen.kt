@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -97,19 +99,32 @@ fun ChatScreen(
             }
             away()
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (state.messages.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
+                val topicPage = state.topics.page
+                // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
+                Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
+                }
+                if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
                 SlashPalette(state.draft, actions.onSlash, Modifier.align(Alignment.BottomCenter))
             }
-            // Follow-up pills are not drawn here: they sit in the conversation, after the last message, so they never take room from a reply.
-            when (slot) {
-                SlotItem.Approval -> needs()
-                SlotItem.Offer -> OfferSlot(state, actions)
-                SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
-                SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
-                SlotItem.Chips, SlotItem.None -> {}
+            val pick = state.topics.pick
+            if (pick != null) {
+                // Picking messages: the bar takes the place of the box until the owner folds, moves or cancels.
+                if (pick.mode == PickMode.Fold) FoldBar(pick, actions.topicEdits) else MoveBar(pick, actions.topicEdits)
+            } else {
+                // Follow-up pills are not drawn here: they sit in the conversation, after the last message, so they never take room from a reply.
+                when (slot) {
+                    SlotItem.Approval -> needs()
+                    SlotItem.Offer -> OfferSlot(state, actions)
+                    SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
+                    SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
+                    SlotItem.Chips, SlotItem.None -> {}
+                }
+                // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot.
+                if (slot == SlotItem.Chips || slot == SlotItem.None) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
+                problemBar?.let { ProblemBarView(it, onSignIn) }
+                Composer(state, actions, onVoice)
             }
-            problemBar?.let { ProblemBarView(it, onSignIn) }
-            Composer(state, actions, onVoice)
         }
     }
 }
@@ -122,6 +137,7 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
         BlockActions(
             onOpenNote = actions.onOpenNote, onOpenChart = actions.onOpenChart, onOpenTable = actions.onOpenTable,
             onOpenTasks = { go(Place.Tasks) }, onCopied = { actions.onNotice("Copied") }, onOpenFile = actions.onOpenFile, onExportFile = actions.onExportFile,
+            onOpenId = { id -> actions.onNotice(id) },
             chipState = { path ->
                 when {
                     path in state.missingNotes -> ChipState.Missing
@@ -162,14 +178,22 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (Strin
         if (state.sessions.open) SessionsSheet(state.sessions, actions)
         if (state.addOpen) AddSheet(actions, pickers)
         state.picker?.let { PickerSheet(it, actions) }
-        state.pressed?.let { id -> state.messages.firstOrNull { it.id == id }?.let { MessageActionsSheet(state, it, blocks, actions) } }
+        state.pressed?.let { id -> state.findMessage(id)?.let { MessageActionsSheet(state, it, blocks, actions) } }
+        state.topics.fix?.let { TopicFixSheet(it, actions.topicEdits) }
+        state.topics.choice?.let { c ->
+            val title = if (c.purpose == ChoosePurpose.MergeInto) stringResource(R.string.topic_fix_merge_title, state.topics.fix?.ref?.name.orEmpty()) else stringResource(R.string.topic_pick_title)
+            TopicChooserSheet(c, title, actions.topicEdits)
+        }
+        state.topics.groupOpen?.let { id ->
+            (state.topics.items.firstOrNull { it.itemId == id } as? example.hq.spike.data.TopicItem.Group)?.let { TopicGroupSheet(it, actions.onOpenTopic, actions.onCloseGroup) }
+        }
         state.used?.let { id ->
-            state.messages.firstOrNull { it.id == id }?.let { m ->
+            state.findMessage(id)?.let { m ->
                 UsedSheet(ReplyUsages.of(m.tools), onOpenNote = { path -> actions.onCloseUsed(); actions.onOpenNote(path) }, onOpenPage = actions.onOpenLink, onClose = actions.onCloseUsed)
             }
         }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
-        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null
+        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null || state.topics.groupOpen != null || state.topics.fix != null || state.topics.choice != null
         androidx.compose.runtime.CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides coversBar) {
             state.notice?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }
@@ -193,23 +217,31 @@ private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<Int> = emptyList()) {
     // The list runs from the bottom, so the newest item is first and the failed card sits under a half-written reply.
-    val (waiting, shown) = state.messages.partition { it.queued }
-    val newestFirst = shown.asReversed()
-    val waitingFirst = waiting.asReversed()
+    // A message waiting for a topic is drawn on that topic's page, not here.
+    val waitingFirst = remember(state.messages) { state.messages.filter { it.queued && it.topic == null }.asReversed() }
+    // Helper lines of one piece of work fold into one row; everything else is a bubble. With topics on, the server's cards and markers stand in the list too.
+    val folds = remember(state.topics.items, state.topics.away) { state.topics.away?.let { TopicAway.folds(state.topics.items, it.leftAt, it.now) } }
+    val newestFirst = remember(state.messages, state.topics.items, folds) { TopicItems.build(state.messages.filterNot { it.queued }, state.topics.items, folds = folds).asReversed() }
+    val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
     val list = rememberLazyListState()
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > LATEST_AFTER } }
+    val foldPick = state.topics.pick?.takeIf { it.mode == PickMode.Fold }
     val scope = rememberCoroutineScope()
     // A search result opened here: scroll to the message and mark it for a moment.
     var lit by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.focus) {
         val id = state.focus?.id ?: return@LaunchedEffect
-        val at = newestFirst.indexOfFirst { it.id == id }
+        // A message a card or marker hides is found by the item that stands for it.
+        val byItem = state.focus.itemId?.let { TopicItems.indexOfItem(newestFirst, it) } ?: -1
+        val at = if (byItem >= 0) byItem else WorkRows.indexOfMessage(newestFirst, id)
         if (at < 0) return@LaunchedEffect
+        // A result inside a folded row opens the row, so the message it found is the one on screen.
+        (newestFirst[at] as? ChatItem.Work)?.let { opened[it.key] = true }
         // The list runs from the bottom: a negative offset lifts the message off the bottom edge so what came after it shows too.
         list.scrollToItem(waitingFirst.size + at, -list.layoutInfo.viewportSize.height / 3)
-        lit = id
+        lit = (newestFirst[at] as? ChatItem.Topic)?.item?.itemId ?: id
         delay(LIT_MS)
         lit = null
     }
@@ -226,7 +258,9 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index to list.layoutInfo.totalItemsCount }
             .collect { (last, total) -> if (last != null && last >= total - OLDER_AHEAD) actions.onLoadOlder() }
     }
-    Box(Modifier.fillMaxSize()) {
+    // The way back to the latest sits in its own row under the list, so it never lies over a message.
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
         LazyColumn(
             Modifier.fillMaxSize(), state = list, reverseLayout = true, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
@@ -234,19 +268,46 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
             // Follow-up pills come last in the flow, just under the newest reply, and scroll away with it.
             if (chips.isNotEmpty()) item(key = "chips") { FollowUpChipsSlot(chips, state.messages.lastOrNull()?.id.orEmpty(), actions.onFollowUp) }
             // Messages waiting on the phone sit below a reply that is still being written: they go after it.
-            items(waitingFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks) }
+            items(waitingFirst, key = { it.id }) { m -> PickableMessage(m.id, TopicPicks.pickable(m), foldPick, actions.topicEdits.onToggle) { MessageItem(m, state, actions, blocks) } }
             if (state.failed && state.live == null) item(key = "failed") { FailedCard(actions.onRetry) }
             state.live?.let { item(key = "live") { LiveReplyBubble(it, blocks) } }
-            items(newestFirst, key = { it.id }) { m -> MessageItem(m, state, actions, blocks, lit = m.id == lit) }
+            items(newestFirst, key = { it.key }) { entry ->
+                when (entry) {
+                    is ChatItem.Bubble -> PickableMessage(entry.message.id, TopicPicks.pickable(entry.message), foldPick, actions.topicEdits.onToggle) {
+                        MessageItem(entry.message, state, actions, blocks, lit = entry.message.id == lit)
+                    }
+                    is ChatItem.Work -> WorkRowView(
+                        entry, WorkRows.info(state.sessions.sessions, entry.sessionId), opened[entry.key] == true,
+                        { opened[entry.key] = opened[entry.key] != true }, blocks,
+                    )
+                    is ChatItem.Topic -> TopicRowView(entry.item, entry.item.itemId == lit, actions.onOpenTopic, actions.onOpenGroup, actions.topicEdits.onOpenFix)
+                    is ChatItem.Day -> DayLabelView(entry.at)
+                    is ChatItem.Fold -> FoldLineView(entry.folds, state.topics.away?.busy == true, actions.onUndoFolds)
+                }
+            }
         }
-        if (state.hasNewer) LatestPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), R.string.chat_back_to_latest, actions.onToLatest)
-        else if (away) LatestPill(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), R.string.chat_latest) { scope.launch { list.animateScrollToItem(0) } }
+        // Reading old history: the day the top of the screen is on, so a long scroll back keeps its bearings.
+        if (state.topics.on) {
+            val backDay by remember(newestFirst) { derivedStateOf {
+                val key = list.layoutInfo.visibleItemsInfo.lastOrNull()?.key
+                newestFirst.firstOrNull { it.key == key }?.let { TopicWords.timeOf(it) }
+            } }
+            val shown = backDay?.takeIf { away && TopicWords.isEarlierDay(it, java.time.Instant.now(), java.time.ZoneId.systemDefault()) }
+            if (shown != null) ScrolledBackLabel(remember(shown) { TopicWords.longDate(shown) }, Modifier.align(Alignment.TopCenter).padding(top = 6.dp))
+        }
+        }
+        if (state.hasNewer || away) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
+                if (state.hasNewer) LatestPill(Modifier, R.string.chat_back_to_latest, actions.onToLatest)
+                else LatestPill(Modifier, R.string.chat_latest) { scope.launch { list.animateScrollToItem(0) } }
+            }
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions, lit: Boolean = false) {
+internal fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions, lit: Boolean = false) {
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = !m.id.startsWith("local-") && !m.sending && !m.queued
     Column(
@@ -276,7 +337,7 @@ private fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, 
 @Composable
 private fun LatestPill(modifier: Modifier, label: Int, onClick: () -> Unit) {
     Row(
-        modifier.heightIn(min = 36.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
+        modifier.heightIn(min = 44.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(label), style = HqType.ToolLine, color = Mts.Ink)

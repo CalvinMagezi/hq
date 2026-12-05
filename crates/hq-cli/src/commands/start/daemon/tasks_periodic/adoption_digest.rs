@@ -164,6 +164,10 @@ pub async fn run_adoption_digest(db: &Database, config: &HqConfig) -> Result<()>
             item.body.push('\n');
             item.body.push_str(&line);
         }
+        for line in hq_tools::scorecard::review::lines(&config.vault_path, db, now) {
+            item.body.push('\n');
+            item.body.push_str(&line);
+        }
         hq_db::value_items::emit(db, &item)?;
         info!(
             used = r.used_this_week.len(),

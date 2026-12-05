@@ -2,6 +2,7 @@ package example.hq.spike.ui.chat
 
 import example.hq.spike.data.Offer
 import example.hq.spike.data.ToolStep
+import example.hq.spike.data.WorkMeta
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.chat.blocks.Attachments
 
@@ -38,20 +39,29 @@ data class UiMessage(
     val starred: Boolean = false,
     /** Sent off the record, or HQ's reply to such a message: kept out of HQ's memory, summaries and search. */
     val offRecord: Boolean = false,
+    /** The piece of work that wrote this message and whether it is an owner-facing notice; the chat groups helper lines by it. */
+    val work: WorkMeta = WorkMeta(),
+    /** The topic a waiting message was written in, so it is sent into it and drawn on its page. */
+    val topic: String? = null,
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
-        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList()): UiMessage {
+        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta()): UiMessage {
             // Only the user's own messages carry the marker; a model reply that contains one is just text.
-            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord)
+            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
             val (text, files) = Attachments.split(content)
-            return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord)
+            return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
         }
     }
 }
 
 /** The message a search result opened at; [nonce] changes on each open so the same message can be asked for twice. */
-data class Focus(val id: String, val nonce: Int = 0)
+data class Focus(
+    val id: String,
+    val nonce: Int = 0,
+    /** The `item_id` of the card or marker that stands for the message when topics hide it. */
+    val itemId: String? = null,
+)
 
 /** A saved message's marks as the server stored them. */
 data class Marks(val replyTo: String? = null, val starred: Boolean = false, val offRecord: Boolean = false)
@@ -156,7 +166,16 @@ data class ChatUiState(
     val finishedReplyId: String? = null,
     /** Reply id whose follow-up chips were dismissed by typing; keeps them hidden even if the draft is cleared. */
     val dismissedFollowUpId: String? = null,
+    /** Topics: the mixed list of the main chat, and the topic open as a page. Empty and null while topics are off. */
+    val topics: TopicsUi = TopicsUi(),
 ) {
+    /** A message by id, from the chat or from the page of the open topic (which can hold messages the chat's window does not). */
+    fun findMessage(id: String): UiMessage? = messages.firstOrNull { it.id == id } ?: topics.page?.messages?.firstOrNull { it.id == id }
+
+    /** Applies [f] to every message held, in the chat and on the open topic page, so a star shows wherever the message is drawn. */
+    fun mapMessages(f: (UiMessage) -> UiMessage): ChatUiState =
+        copy(messages = messages.map(f), topics = topics.page?.let { p -> topics.copy(page = p.copy(messages = p.messages.map(f))) } ?: topics)
+
     /** The newest message when it is a finished reply carrying an offer that is still open. */
     val offered: UiMessage? get() = messages.lastOrNull()?.takeIf { it.speaker == Speaker.Reply && it.offer != null && live == null && !failed }
 
