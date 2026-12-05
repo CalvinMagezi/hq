@@ -713,7 +713,14 @@ fn policy_verdict(
 ) -> Option<serde_json::Value> {
     use hq_core::command_policy::Decision;
     let call: Option<serde_json::Value> = input.and_then(|i| serde_json::from_str(i).ok());
+    let tool = call.as_ref().and_then(|c| c["tool_name"].as_str());
+    let is_edit = matches!(tool, Some("Edit" | "Write" | "MultiEdit" | "NotebookEdit"));
     let reason = match (policy, &call) {
+        // A policy that allows no file edit refuses Claude Code's edit tools outright.
+        (Some(p), Some(_)) if is_edit && p.edits == hq_core::command_policy::Edits::Deny => format!(
+            "HQ declined that: the '{}' command policy this session runs under allows no file write or edit. Put what you found in your reply or in `report_review`.",
+            p.name
+        ),
         (_, Some(c)) if c["tool_name"] != "Bash" => return None,
         (None, _) => "HQ could not read the command policy this session runs under, so it runs no shell command. Tell the owner.".to_string(),
         (Some(_), None) => "HQ could not read this command whole, so its command policy refuses it. Run it in smaller steps.".to_string(),
@@ -816,6 +823,32 @@ mod tests {
             "an unread call: closed"
         );
         assert!(policy_verdict(Some(&builder), Some("not json")).is_some());
+        // A verifier refuses every shell command and every edit tool, and nothing else (the
+        // `report_review` HQ tool is an MCP call the hook never matches).
+        let verifier = hq_core::command_policy::resolve("verifier", &Default::default())
+            .unwrap()
+            .unwrap();
+        for cmd in [
+            "ls",
+            "git -c core.pager=x log",
+            "rg --pre x y",
+            "echo a > b",
+        ] {
+            assert!(
+                policy_verdict(Some(&verifier), Some(&call(cmd))).is_some(),
+                "{cmd}"
+            );
+        }
+        for tool in ["Edit", "Write", "MultiEdit", "NotebookEdit"] {
+            let c = json!({ "tool_name": tool, "tool_input": {} }).to_string();
+            assert!(
+                policy_verdict(Some(&verifier), Some(&c)).is_some(),
+                "{tool}"
+            );
+            assert!(policy_verdict(Some(&builder), Some(&c)).is_none(), "{tool}");
+        }
+        let report = json!({ "tool_name": "mcp__hq__report_review", "tool_input": {} }).to_string();
+        assert!(policy_verdict(Some(&verifier), Some(&report)).is_none());
     }
 
     use super::*;

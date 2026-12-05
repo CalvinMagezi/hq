@@ -22,7 +22,7 @@ pub fn claude_settings(report_command: &str) -> Value {
 }
 
 /// `claude_settings`, plus a `PreToolUse` hook on the shell tool that runs `policy_command`
-/// before every command. Hooks run whatever the permission mode, so a deny holds under
+/// before every command and file edit. Hooks run whatever the permission mode, so a deny holds under
 /// `--dangerously-skip-permissions` too. Its output is the decision, so it is not silenced.
 pub fn claude_settings_with(report_command: &str, policy_command: Option<&str>) -> Value {
     let silent = format!("{report_command} >/dev/null 2>&1 || true");
@@ -34,7 +34,7 @@ pub fn claude_settings_with(report_command: &str, policy_command: Option<&str>) 
     if let Some(check) = policy_command {
         hooks.insert(
             "PreToolUse".into(),
-            json!([{ "matcher": "Bash", "hooks": [{ "type": "command", "command": check }] }]),
+            json!([{ "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit", "hooks": [{ "type": "command", "command": check }] }]),
         );
     }
     json!({ "hooks": hooks })
@@ -330,7 +330,7 @@ mod tests {
         assert!(plain["hooks"].get("PreToolUse").is_none());
         let s = claude_settings_with("/bin/hq host report", Some("/bin/hq host policy-check /p"));
         let pre = &s["hooks"]["PreToolUse"][0];
-        assert_eq!(pre["matcher"], "Bash");
+        assert_eq!(pre["matcher"], "Bash|Edit|Write|MultiEdit|NotebookEdit");
         assert_eq!(pre["hooks"][0]["command"], "/bin/hq host policy-check /p");
     }
 

@@ -31,9 +31,7 @@ use super::contract::{Contract, contract_of};
 use super::observation::ObservationLog;
 use super::probe::{ProbePolicy, probe_url};
 use super::remote::GitHubRead;
-use super::reviewer::{
-    Answer, Judgement, ReviewRequest, ReviewTask, Reviewer, family_of, parse_answer,
-};
+use super::reviewer::{Answer, Judgement, ReviewRequest, ReviewTask, Reviewer, parse_answer};
 
 /// Pull requests read per task; a task with more is a task that should have been split.
 const MAX_PRS: usize = 3;
@@ -618,6 +616,17 @@ pub(super) fn merge(
         .collect()
 }
 
+/// The coding agents that worked on a task, by canonical name.
+fn worker_harnesses(env: &Env<'_>, task_id: &str) -> Vec<String> {
+    let id = task_id.to_string();
+    env.db
+        .with_conn(move |c| hq_db::harness_sessions_registry::list_for_mission(c, &id))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| crate::harness_alias::canonical_name(&r.harness).to_string())
+        .collect()
+}
+
 /// Asks the reviewer to judge the criteria against the recorded observations. A tier 2 task needs
 /// two reviewers from different model families; if only one family is available it is left
 /// undecided rather than passed on a single opinion.
@@ -628,8 +637,14 @@ pub async fn review(
     reviewer: &dyn Reviewer,
 ) -> Resolution {
     let ceiling = env.cfg.reviewer_monthly_ceiling_usd.unwrap_or(0.0);
-    match env.db.with_conn(t::reviewer_spend_this_month) {
-        Ok(spent) if spent >= ceiling => {
+    // A helper review costs lane quota, which the lanes themselves limit; no USD ceiling applies.
+    let spend = if env.cfg.reviewer_helpers {
+        Ok(0.0)
+    } else {
+        env.db.with_conn(t::reviewer_spend_this_month)
+    };
+    match spend {
+        Ok(spent) if !env.cfg.reviewer_helpers && spent >= ceiling => {
             return Resolution::defer(
                 format!("the reviewer ceiling for this month (${ceiling:.2}) is used"),
                 WaitingFor::Budget,
@@ -664,9 +679,49 @@ pub async fn review(
     let mut families: Vec<String> = Vec::new();
     let mut models_used: Vec<String> = Vec::new();
     let mut unusable: Option<String> = None;
-    for model in reviewer.models().into_iter().take(MAX_REVIEW_CALLS) {
+    let mut models = reviewer.models();
+    // Prefer a reviewer that did not do the work: stable, so the owner's order holds inside each group.
+    let worker = worker_harnesses(env, &ev.task.id);
+    models.sort_by_key(|m| worker.contains(&crate::harness_alias::canonical_name(m).to_string()));
+    if models.is_empty() {
+        unusable = reviewer.unavailable();
+    }
+    // A task whose set-up lanes can never give the families it needs is a matter for the owner,
+    // not a lane that will have quota again.
+    if reviewer.waits_on_lanes() && need_families > 1 {
+        let pool: std::collections::BTreeSet<String> = reviewer
+            .lane_pool()
+            .iter()
+            .map(|m| reviewer.family(m))
+            .collect();
+        if pool.len() < need_families {
+            return Resolution::defer(
+                format!(
+                    "a tier {} task needs reviews from {need_families} model families, but the lanes that are set up give only {} (declare a lane's family in tasks.verification.reviewer_lane_families, or set up a lane of another family)",
+                    ev.tier,
+                    pool.into_iter().collect::<Vec<_>>().join(", ")
+                ),
+                WaitingFor::Owner,
+                REVIEWER_RETRY_SECS * 6,
+            );
+        }
+    }
+    let started = std::time::Instant::now();
+    for model in models.into_iter().take(MAX_REVIEW_CALLS) {
         if families.len() >= need_families {
             break;
+        }
+        if reviewer
+            .time_budget()
+            .is_some_and(|b| started.elapsed() >= b)
+        {
+            unusable.get_or_insert_with(|| "this task used its time for reviews".to_string());
+            break;
+        }
+        // A lane of a family already counted would only repeat that opinion, and it would use
+        // a lane's quota to do it.
+        if reviewer.waits_on_lanes() && families.contains(&reviewer.family(&model)) {
+            continue;
         }
         let reply = match reviewer.review(&request(&model)).await {
             Ok(r) => r,
@@ -675,7 +730,7 @@ pub async fn review(
                 continue;
             }
         };
-        let family = family_of(&reply.model);
+        let family = reviewer.family(&reply.model);
         if families.contains(&family) {
             // The same family again is the same opinion, not a second one.
             continue;
@@ -706,6 +761,17 @@ pub async fn review(
     if answers.is_empty() {
         return Resolution::defer(
             unusable.unwrap_or_else(|| "no reviewer answered".to_string()),
+            WaitingFor::Verifier,
+            REVIEWER_RETRY_SECS,
+        );
+    }
+    if families.len() < need_families && reviewer.waits_on_lanes() {
+        return Resolution::defer(
+            format!(
+                "a tier {} task needs reviews from {need_families} model families and only {} could be had: waiting for another lane with quota",
+                ev.tier,
+                families.join(", ")
+            ),
             WaitingFor::Verifier,
             REVIEWER_RETRY_SECS,
         );
@@ -1238,7 +1304,47 @@ pub async fn verify_task_as(
             "shadow mode: the reviewer sample is used up, so only the machine evidence was recorded",
             WaitingFor::Verifier,
         ),
-        Gate::NeedsReview { level } => review(env, &mut ev, level, reviewer).await,
+        Gate::NeedsReview { level } => match store_review_wait(env, &ev, reviewer, disposition) {
+            Some(deferred) => deferred,
+            None => review(env, &mut ev, level, reviewer).await,
+        },
     };
     finish_as(env, &ev, resolution, disposition).await
+}
+
+/// A review by a helper takes minutes. On the dispatch path (`Act`) the wait is stored before the
+/// first one starts, so a pass that is cut off or a daemon that restarts mid-review does not begin
+/// another a minute later; the verdict or the deferral that follows replaces it. A sweep records
+/// and a second opinion asks again about a task that already waits for the owner, so neither
+/// stores one: it would overwrite the wait that is really there. `Some` is a deferral when the
+/// wait could not be stored.
+fn store_review_wait(
+    env: &Env<'_>,
+    ev: &Evidence,
+    reviewer: &dyn Reviewer,
+    disposition: Disposition,
+) -> Option<Resolution> {
+    if disposition != Disposition::Act || !reviewer.waits_on_lanes() || reviewer.models().is_empty()
+    {
+        return None;
+    }
+    let id = ev.task.id.clone();
+    let stored = env.db.with_conn(move |c| {
+        t::record_wait(
+            c,
+            &id,
+            t::WAIT_VERIFIER,
+            "a helper review is running",
+            REVIEWER_RETRY_SECS,
+            chrono::Utc::now().timestamp(),
+        )
+        .map(|_| ())
+    });
+    stored.err().map(|e| {
+        Resolution::defer(
+            format!("the wait for a helper review could not be stored ({e})"),
+            WaitingFor::Verifier,
+            REVIEWER_RETRY_SECS,
+        )
+    })
 }

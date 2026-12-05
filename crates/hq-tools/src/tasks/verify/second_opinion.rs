@@ -33,6 +33,21 @@ impl Reviewer for Excluding<'_> {
     async fn review(&self, request: &ReviewRequest) -> Result<ReviewReply> {
         self.inner.review(request).await
     }
+    fn unavailable(&self) -> Option<String> {
+        self.inner.unavailable()
+    }
+    fn lane_pool(&self) -> Vec<String> {
+        self.inner.lane_pool()
+    }
+    fn waits_on_lanes(&self) -> bool {
+        self.inner.waits_on_lanes()
+    }
+    fn family(&self, model: &str) -> String {
+        self.inner.family(model)
+    }
+    fn time_budget(&self) -> Option<std::time::Duration> {
+        self.inner.time_budget()
+    }
 }
 
 /// How a resolution compares with a verdict: a pass agrees with a pass, and anything else with
