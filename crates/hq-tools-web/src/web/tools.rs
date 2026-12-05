@@ -90,7 +90,7 @@ impl HqTool for WebSearchHqTool {
     }
 
     fn description(&self) -> &str {
-        "Search the web for current information. Works out of the box through a built-in keyless engine pool (Google, DuckDuckGo, Brave, Wikipedia; Bing News and Hacker News for news; arXiv, OpenAlex and Europe PMC for science; Google Images, Wikimedia Commons and Openverse for images; GitHub, Stack Overflow, Ask Ubuntu, Super User, MDN, crates.io and npm for code), merged and de-duplicated. A configured SearxNG instance is tried first and the paid Brave Search API last. Optional filters: freshness (day/week/month/year), language, country, category (general/news/science/images/code), include_domains/exclude_domains, and page for later results. Returns titles, URLs, snippets, source metadata, the answering backend, next_page, and any filter that backend could not apply. Example: {\"query\": \"tokio release notes\", \"freshness\": \"month\", \"include_domains\": [\"github.com\"]}."
+        "Search the web for current information, no key needed (a built-in pool of general, news, science, image and code engines, merged and de-duplicated; a configured SearxNG instance is tried first, Brave Search API last). Optional filters: freshness, language, country, category (general/news/science/images/code), include_domains/exclude_domains, page. Returns titles, URLs, snippets, the answering backend, next_page, and any filter that backend could not apply. Example: {\"query\": \"tokio release notes\", \"freshness\": \"month\"}."
     }
 
     fn parameters(&self) -> Value {

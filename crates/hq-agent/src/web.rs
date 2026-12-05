@@ -49,27 +49,13 @@ impl AgentTool for WebSearchTool {
 
     fn description(&self) -> &str {
         concat!(
-            "Search the web for current information. Works out of the box through a ",
-            "built-in keyless engine pool (Google, DuckDuckGo, Brave, Wikipedia; Bing News ",
-            "and Hacker News for news; arXiv, OpenAlex and Europe PMC for science; Google Images, Wikimedia Commons and Openverse for images; GitHub, Stack Overflow, Ask Ubuntu, Super User, MDN, crates.io and npm for code), merged and ",
-            "de-duplicated. A configured SearxNG instance is tried first and the paid ",
-            "Brave Search API last.\n\n",
-            "Use this tool when you need:\n",
-            "- Current documentation or API references\n",
-            "- Error message lookups and troubleshooting\n",
-            "- Package/library information and versions\n",
-            "- General knowledge that may have changed since training\n\n",
-            "Parameters:\n",
-            "- query (required): The search query, at least 2 characters\n",
-            "- max_results (optional): Number of results, default 5, max 20\n",
-            "- page (optional): 1-based page, use next_page from a previous search\n",
-            "- freshness (optional): day, week, month or year\n",
-            "- language / country (optional): 2-letter codes, e.g. en / US\n",
-            "- category (optional): general, news, science, images (freely licensed images with their direct URL) or code (GitHub, Stack Overflow, crates.io, npm)\n",
-            "- include_domains / exclude_domains (optional): up to 10 domains each\n\n",
-            "Filters and paging depend on the backend; any filter it could not apply is ",
-            "listed in the output, as is the backend that answered.\n\n",
-            "Returns formatted search results with titles, URLs, snippets and source metadata.",
+            "Search the web for current information, no key needed (a built-in pool of general, ",
+            "news, science, image and code engines, merged and de-duplicated; a configured SearxNG ",
+            "instance is tried first, Brave Search API last). Use it for current documentation, ",
+            "error messages, package versions and anything that may have changed since training. ",
+            "Filters and paging depend on the backend; any filter it could not apply is listed in ",
+            "the output, as is the backend that answered. Returns titles, URLs, snippets and ",
+            "source metadata.",
         )
     }
 
@@ -199,6 +185,45 @@ impl AgentTool for WebFetchTool {
         match web::web_fetch(url, max_chars).await {
             Ok(page) => Ok(text_result(page.to_text())),
             Err(e) => Ok(text_result(format!("Fetch failed: {}", e))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The schema rides in every phone request, so the description is short; the filters are
+    /// described once, in the parameters, and the description keeps what only it can say.
+    #[test]
+    fn the_short_search_description_keeps_its_instructions_and_every_filter() {
+        let tool = WebSearchTool::new(None, None, true);
+        let description = tool.description();
+        for phrase in [
+            "no key needed",
+            "SearxNG",
+            "Brave",
+            "could not apply",
+            "since training",
+        ] {
+            assert!(
+                description.contains(phrase),
+                "lost \"{phrase}\": {description}"
+            );
+        }
+        let schema = tool.parameters();
+        for param in [
+            "query",
+            "max_results",
+            "page",
+            "freshness",
+            "language",
+            "country",
+            "category",
+            "include_domains",
+            "exclude_domains",
+        ] {
+            assert!(schema["properties"].get(param).is_some(), "lost `{param}`");
         }
     }
 }
