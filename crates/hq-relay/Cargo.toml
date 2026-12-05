@@ -14,7 +14,6 @@ teloxide = { workspace = true, optional = true }
 hq-core = { workspace = true }
 hq-vault = { workspace = true }
 hq-db = { workspace = true }
-hq-llm = { workspace = true }
 hq-tools = { workspace = true }
 hq-convert = { workspace = true }
 hq-agent = { workspace = true }
