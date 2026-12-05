@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/ask_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg" android:gravity="center_vertical" android:orientation="horizontal" android:padding="12dp">
+    <ImageView android:id="@+id/ask_mic" android:layout_width="48dp" android:layout_height="48dp" android:background="@drawable/widget_circle_green"
+        android:contentDescription="@string/widget_ask_text" android:padding="12dp" android:src="@drawable/ic_widget_mic_black"/>
+    <TextView android:id="@+id/ask_text" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:layout_weight="1"
+        android:text="@string/widget_ask_text" android:textColor="#D0D2D3" android:textSize="16sp" android:maxLines="1" android:ellipsize="end"/>
+</LinearLayout>
