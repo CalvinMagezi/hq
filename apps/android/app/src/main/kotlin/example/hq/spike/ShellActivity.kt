@@ -801,7 +801,7 @@ class ShellActivity : ComponentActivity() {
         // A question asked from a note is a message in the thread that names the note, so its card is read from there each time.
         val noteAsks = androidx.compose.runtime.remember(chatState.messages) { example.hq.spike.ui.chat.NoteAsks.cards(chatState.messages) }
         val ask = example.hq.spike.ui.notes.NoteAskHooks(noteAsks, onAsk = chat.actions.onAskNote, onOpenChat = { notes.closeAll(); go(Place.Chat) })
-        NotesOverlays(notesState, notes.actions, ask) { items ->
+        NotesOverlays(notesState, notes.actions, ask, onTopicChat = { ref -> notes.closeAll(); go(Place.Chat); chat.showTopic(ref) }) { items ->
             notes.closeAll()
             chat.startChatWith(items.map { (path, title) -> ContextRef(ContextRef.Kind.Note, path, title) })
             go(Place.Chat)

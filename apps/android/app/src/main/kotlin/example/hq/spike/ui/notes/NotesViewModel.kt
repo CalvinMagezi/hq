@@ -11,6 +11,8 @@ import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.TopicRef
+import example.hq.spike.data.folderTopics
 import example.hq.spike.data.NoteChanged
 import example.hq.spike.data.NoteNotFound
 import example.hq.spike.measure.Counter
@@ -42,7 +44,7 @@ import example.hq.spike.data.undoVaultRepair
 import example.hq.spike.data.vaultHealth
 import example.hq.spike.data.markNoteSeen
 import example.hq.spike.data.keepNote
-import example.hq.spike.data.pinnedNotes
+import example.hq.spike.data.pinnedReport
 import example.hq.spike.data.savedMessages
 import example.hq.spike.data.messageText
 import example.hq.spike.data.folders
@@ -135,6 +137,18 @@ class NotesActions(
     /** Opens the page of every pinned note, and unpins one there. */
     val onOpenPins: () -> Unit = {},
     val onUnpin: (String) -> Unit = {},
+    /** A topic chip or a topic row: its page in the Vault. */
+    val onOpenTopic: (TopicRef) -> Unit = {},
+    val onAreaRetry: () -> Unit = {},
+    val onAreaMore: () -> Unit = {},
+    /** Takes a note out of the open topic, or stops a folder belonging to it. Each says so in the Undo line. */
+    val onRemoveNote: (String) -> Unit = {},
+    val onUnbindFolder: (String) -> Unit = {},
+    /** Opens the sheet that adds a note (false) or a folder (true) to a topic: the path, then whether it is a folder. */
+    val onTopicPick: (String, Boolean) -> Unit = { _, _ -> },
+    val onTopicPickClose: () -> Unit = {},
+    val onTopicChoose: (String) -> Unit = {},
+    val onTopicCreate: (String) -> Unit = {},
 )
 
 class NotesViewModel(app: Application) : AndroidViewModel(app) {
@@ -143,6 +157,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val drafts = app.getSharedPreferences("note_drafts", Context.MODE_PRIVATE)
     private val _state = MutableStateFlow(NotesUi())
     val state: StateFlow<NotesUi> = _state
+    private val topics = NotesTopics(app, client, _state, viewModelScope, ::push, ::reloadTop)
     private val exporter = NoteExporter(app, client, viewModelScope)
     private var frozen = false
     private var undoJob: Job? = null
@@ -175,6 +190,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         onHealthSetAside = ::setAsideHealth, onHealthCountAgain = ::countHealthAgain,
         onSort = ::setSort, onPathSheet = ::pathSheet, onMoveStart = ::moveStart, onMoveBack = ::moveBack, onMovePick = ::movePick, onMoveConfirm = ::moveConfirm,
         onStep = ::step, onOpenPins = { push(NotesRoute.Pins) }, onUnpin = ::unpin,
+        onOpenTopic = topics::open, onAreaRetry = topics::retry, onAreaMore = topics::more, onRemoveNote = topics::removeNote, onUnbindFolder = topics::unbindFolder,
+        onTopicPick = topics::pick, onTopicPickClose = topics::closePick, onTopicChoose = topics::choose, onTopicCreate = topics::create,
     )
 
     /** How many dialogs over the open note are up, and whether the note changed while one was. */
@@ -211,8 +228,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val body = try { client.note(path) } catch (e: NoteNotFound) { return@launch } catch (e: HqUnavailable) { return@launch }
             _state.update { s ->
                 val ready = s.reader as? ReaderPhase.Ready
-                if (s.top != NotesRoute.Reader(path) || ready == null || (body.hash != null && ready.note.hash == body.hash)) s
-                else s.copy(reader = ready.copy(note = ready.note.copy(body = body.content, truncated = body.truncated, hash = body.hash, writtenBy = body.writtenBy, review = body.review, why = body.why, tags = body.tags)))
+                if (s.top != NotesRoute.Reader(path) || ready == null || (body.hash != null && ready.note.hash == body.hash && ready.note.topics == body.topics)) s
+                else s.copy(reader = ready.copy(note = ready.note.copy(body = body.content, truncated = body.truncated, hash = body.hash, writtenBy = body.writtenBy, review = body.review, why = body.why, tags = body.tags, topics = body.topics)))
             }
         }
     }
@@ -237,6 +254,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         when (val top = _state.value.top) {
             is NotesRoute.Folder -> if (_state.value.folder?.path != top.path) loadFolder(top.path)
             is NotesRoute.Reader -> if ((_state.value.reader as? ReaderPhase.Ready)?.note?.path != top.path) loadReader(top.path)
+            is NotesRoute.Topic -> if (_state.value.area?.ref?.id != top.ref.id) topics.loadArea(top.ref)
             else -> {}
         }
         if (_state.value.stack.isEmpty()) refresh()
@@ -256,11 +274,12 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { if (it.loaded) it else it.copy(slow = true) }
             }
         }
+        topics.loadRow()
         viewModelScope.launch {
             var status = 0
             suspend fun <T> guard(call: suspend () -> T): T? = try { call() } catch (e: HqUnavailable) { status = if (status == 0) e.status else status; null }
             val signals = async { guard { client.vaultSignals() } }
-            val pinned = async { guard { client.pinnedNotes() } }
+            val pinned = async { guard { client.pinnedReport() } }
             val folders = async { guard { client.folders() } }
             val trash = async { guard { client.trash().first.size } }
             val health = async { guard { client.vaultHealth() } }
@@ -280,7 +299,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 if (sig == null && pin == null && fol == null) it.copy(loaded = true, slow = false, offline = VaultRules.isOffline(status), error = !VaultRules.isOffline(status))
                 else {
                     val base = if (sig != null) VaultReducer.signals(it, sig.recent, sig.hasNew, VaultRules.dotCleared(visible, fresh, it.dotCleared)) else it
-                    base.copy(loaded = true, slow = false, offline = false, error = false, pinned = pin ?: it.pinned, folders = fol ?: it.folders, trashCount = tr ?: it.trashCount, health = checked ?: it.health,
+                    base.copy(loaded = true, slow = false, offline = false, error = false, pinned = pin?.notes ?: it.pinned, pinReads = pin?.let { r -> PinReads(r.cap, r.reads.filterNot { read -> read.listed }) } ?: it.pinReads, folders = fol ?: it.folders, trashCount = tr ?: it.trashCount, health = checked ?: it.health,
                         matters = if (mattersNow is Matters.Unknown) it.matters else (mattersNow as? Matters.Count)?.n,
                         starred = if (savedNow == null) it.starred else it.starred.copy(items = savedNow, loaded = true, failed = false))
                 }
@@ -370,10 +389,13 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadFolder(path: String) {
         _state.update { it.copy(folder = FolderView(path)) }
         viewModelScope.launch {
+            // The topics are asked beside the listing; a failed ask only means no chip.
+            val inTopics = async { try { client.folderTopics(path) } catch (e: HqUnavailable) { null } }
             val listing = try { client.folderListing(path) } catch (e: HqUnavailable) { null }
+            val chips = inTopics.await()
             _state.update { s ->
                 if ((s.folder?.path) != path) s
-                else s.copy(folder = FolderView(path, listing?.folders.orEmpty(), listing?.notes.orEmpty(), loading = false, mtimes = listing?.mtimes.orEmpty()), offline = s.offline || listing == null)
+                else s.copy(folder = FolderView(path, listing?.folders.orEmpty(), listing?.notes.orEmpty(), loading = false, mtimes = listing?.mtimes.orEmpty(), topics = chips), offline = s.offline || listing == null)
             }
         }
     }
@@ -423,7 +445,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 val pins = try { client.pinned() } catch (e: HqUnavailable) { emptySet() }
                 val sheet = NoteSheet(
                     body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, body.path in pins, body.hash,
-                    body.writtenBy, body.review, body.why, body.tags,
+                    body.writtenBy, body.review, body.why, body.tags, body.topics,
                 )
                 if (body.review == "new") markSeen(body.path)
                 val edited = (_state.value.recent + _state.value.pinned).firstOrNull { it.path == body.path }?.let { NoteTime.edited(it.mtime) }.orEmpty()
@@ -622,6 +644,17 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Reads the page on top again (and the home row) after a change made from a topic's page or a note's chips. */
+    private fun reloadTop() {
+        when (val t = _state.value.top) {
+            is NotesRoute.Topic -> topics.loadArea(t.ref, quiet = true)
+            is NotesRoute.Reader -> quietReload(t.path)
+            is NotesRoute.Folder -> loadFolder(t.path)
+            else -> Unit
+        }
+        topics.loadRow()
+    }
+
     /** After a delete or a restore: the home lists and the folder showing behind the page are out of date. */
     private fun reloadBehind() {
         refresh()
@@ -676,6 +709,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                         if (_state.value.top == NotesRoute.Reader(what.from)) loadReader(what.from)
                         refresh()
                     }
+                    is PendingUndo.TopicChange -> topics.undo(what.event)
                     PendingUndo.None -> Unit
                 }
             } catch (e: HqUnavailable) {
@@ -904,7 +938,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val phase = try {
                 val body = client.note(path)
-                ReaderPhase.Ready(NoteSheet(body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, pinned, body.hash, body.writtenBy, body.review, body.why, body.tags), "edited just now")
+                ReaderPhase.Ready(NoteSheet(body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, pinned, body.hash, body.writtenBy, body.review, body.why, body.tags, body.topics), "edited just now")
             } catch (e: NoteNotFound) { ReaderPhase.Gone } catch (e: HqUnavailable) { ReaderPhase.Failed }
             _state.update { if (it.top == NotesRoute.Reader(path)) it.copy(reader = phase) else it }
         }

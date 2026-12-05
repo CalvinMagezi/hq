@@ -122,6 +122,8 @@ fun quickRepliesFrom(a: JSONArray?): List<String> {
 data class NoteBody(
     val path: String, val content: String, val truncated: Boolean, val hash: String? = null,
     val writtenBy: String = WRITTEN_BY_YOU, val review: String? = null, val why: String? = null, val tags: List<String> = emptyList(),
+    /** The topics this note is in (Vault V3); null while Topics is off or on an HQ without them, which is not the same as in none. */
+    val topics: List<TopicRef>? = null,
 )
 
 /** [mainThreadId]: the one chat every app, Telegram and Discord append to; null from an HQ older than that change. */
@@ -186,11 +188,11 @@ internal object NoteWire {
 
     fun item(o: JSONObject): HqClient.NoteItem = HqClient.NoteItem(
         o.getString("path"), o.optString("title", ""), o.optString("preview", ""), o.optString("mtime", ""), o.optBoolean("pinned", false),
-        writtenBy(o), review(o), text(o, "why"), tags(o),
+        writtenBy(o), review(o), text(o, "why"), tags(o), o.optBoolean("hqReads", false),
     )
 
     fun body(o: JSONObject, path: String): NoteBody = NoteBody(
         o.optString("path", path), o.optString("content", ""), o.optBoolean("truncated", false), o.optString("hash", "").ifBlank { null },
-        writtenBy(o), review(o), text(o, "why"), tags(o),
+        writtenBy(o), review(o), text(o, "why"), tags(o), TopicNotesWire.topicsOf(o),
     )
 }

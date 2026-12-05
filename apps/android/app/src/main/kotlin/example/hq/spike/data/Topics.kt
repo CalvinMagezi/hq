@@ -127,6 +127,8 @@ data class RelatedTopic(val topic: TopicRef, val kind: String, val score: Double
 data class TopicDetail(
     val topic: Topic, val stretches: Int, val tasks: List<LinkedTask>, val sessions: List<LinkedSession>, val pullRequests: List<String>,
     val related: List<RelatedTopic>, val summary: String?,
+    /** The first notes of the topic and the folders bound to it (Vault V3); null and empty from a server that does not send them. */
+    val notes: TopicNotes? = null, val folders: List<String> = emptyList(),
 )
 
 /** The answer to every topic action. [undoEvent] is what the undo route takes; [topics] are the topics the action changed. */
@@ -168,7 +170,7 @@ data class FoldOffer(val name: String, val messageIds: List<String>) {
 /** The codes an action's `{"error": "<code>"}` answer carries, so the app can say what went wrong in words. */
 enum class TopicError(val code: String) {
     UnknownTopic("unknown_topic"), UnknownMessage("unknown_message"), TopicsOff("topics_off"), Changed("changed"), AlreadyUndone("already_undone"),
-    BadName("bad_name"), BadMessages("bad_messages"), SameTopic("same_topic"), OwnerOnly("owner_only");
+    BadName("bad_name"), BadMessages("bad_messages"), SameTopic("same_topic"), OwnerOnly("owner_only"), BadPath("bad_path"), UnknownNote("unknown_note");
 
     companion object {
         fun of(code: String?): TopicError? = entries.firstOrNull { it.code == code }
@@ -232,6 +234,8 @@ object TopicsWire {
             o.optJSONArray("pull_requests").strings(),
             o.optJSONArray("related").objectsLenient().mapNotNull { r -> TopicRef.from(r.optJSONObject("topic"))?.let { RelatedTopic(it, r.optString("kind"), r.optDouble("score", 0.0)) } },
             o.optStringOrNull("summary")?.takeIf { it.isNotBlank() },
+            TopicNotesWire.notes(o.optJSONObject("notes")),
+            o.optJSONArray("folders").strings(),
         )
     }
 

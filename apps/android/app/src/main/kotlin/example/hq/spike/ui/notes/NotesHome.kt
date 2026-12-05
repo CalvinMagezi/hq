@@ -86,6 +86,15 @@ private fun NotesList(ui: NotesUi, actions: NotesActions) {
             item { VaultHealthCard(ui, actions) }
             val chips = VaultRules.chips(ui.topFolders, ui.trashCount)
             item { FolderChips(chips, { actions.onOpenFolder("Notebooks/$it") }, actions.onOpenTrash) { actions.onMoreFolders(true) } }
+            // The open topics, as one row of chips: no list screen. Drawn only while Topics is on and something is open.
+            if (ui.topicRow.isNotEmpty()) {
+                item { SectionLabel(stringResource(R.string.vault_topics)) }
+                item {
+                    LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ui.topicRow, key = { it.id }) { t -> TopicChip(t) { actions.onOpenTopic(t) } }
+                    }
+                }
+            }
             // Recent first: it answers "what was I just using"; Pinned follows and is gone when empty.
             if (ui.recent.isNotEmpty()) item { SectionLabel(stringResource(R.string.notes_home_recent)) }
             if (!ui.loaded) item { LoadingLine(ui.slow) }
@@ -208,7 +217,8 @@ private fun PinnedCard(item: NoteItem, onClick: () -> Unit) {
     ) {
         Text(item.title.ifBlank { NoteRefs.title(item.path) }, style = HqType.ChipTitle, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val age = NoteTime.short(item.mtime).let { if (it == "now") "just now" else if (it.isEmpty()) "" else "$it ago" }
-        Text(listOf(NoteRefs.folderTrail(item.path).substringBefore(" › "), age).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1)
+        val reads = if (item.hqReads) stringResource(R.string.vault_pins_hq_reads) else ""
+        Text(listOf(NoteRefs.folderTrail(item.path).substringBefore(" › "), age, reads).filter { it.isNotBlank() }.joinToString(" · "), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -105,6 +105,8 @@ class TopicActions(
             TopicError.SameTopic -> R.string.topic_err_same_topic
             TopicError.Changed -> R.string.topic_err_changed
             TopicError.AlreadyUndone -> R.string.topic_err_already_undone
+            TopicError.BadPath -> R.string.topic_err_bad_path
+            TopicError.UnknownNote -> R.string.topic_err_unknown_note
             else -> R.string.topic_err_generic
         }
     }

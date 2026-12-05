@@ -361,6 +361,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val review: String? = null,
         val why: String? = null,
         val tags: List<String> = emptyList(),
+        /** HQ loads this pin into every chat (`GET /api/pinned`); false on a list that carries no such mark. */
+        val hqReads: Boolean = false,
     )
 
     internal fun noteItems(array: JSONArray?) = array.objects().map(NoteWire::item)

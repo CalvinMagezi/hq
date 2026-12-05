@@ -107,6 +107,24 @@ PRs: R1 and wire layer #905, PR A (cards, page), PR B (fold, fix, suggest), PR C
 | [x] T-LOC-1 | T-Gaps | A message link opens at the card or the message (`locate`, `item_id`) | `ChatViewModel.openAt` (a search result opens at the card or the message through `locate`); no notification or link on the phone carries a message id | none (behaviour) |
 | [x] T-LIFE-1 | T-Life | Settings: topics switch, fold after, settle after (read-only values) | `TopicsPage` (Settings, Chats and devices): switch through `setTopicsEnabled`, fold and settle times read-only | `TopicSearchWordsTest` (`foldAfter`, `settleAfter`), `SettingsPlacementTest` |
 
+## Vault V3 (phone): topics in the Vault
+
+Boards `V-Phone-Home`, `V-Phone-Folder`, `V-Phone-Note`, `V-Phone-Area`, `V-Phone-Pins` of the "HQ Surfaces" artifact; spec `Vault-Navigation-and-Topics-Build-Spec-2026-12-05` section 5; wire `docs/TOPICS_CONTRACT.md` section 10 and `docs/PINNED_NOTES.md`. Same key and tick rules as above.
+
+| ID | Board | State or interaction | Composable | Test |
+|----|-------|----------------------|------------|------|
+| [x] V-PIN-1 | V-Phone-Pins | All pinned page: "HQ reads" on each pin HQ loads, one line with the cap, and "HQ also reads" for pins in HQ's own folders | `PinsPage`, `PinnedWire` | `TopicNotesWireTest` |
+| [x] V-PIN-2 | V-Phone-Home | The pinned card says "HQ reads" | `PinnedCard` (`NotesHome`) | none (draw) |
+| [x] V-HOME-1 | V-Phone-Home | One row of the open topics under the folder chips, no list screen; nothing while Topics is off | `NotesHome` row, `NotesTopics.loadRow` | `AreaRulesTest` (`noTopics`) |
+| [x] V-NOTE-1 | V-Phone-Note | Topic chips beside Ask HQ and the tags; a chip opens the topic's page | `TopicChip`, `ReaderHeader` | `TopicNotesWireTest` (`topicsOf`) |
+| [x] V-FOLD-1 | V-Phone-Folder | The folder's topic chips under its path; the Vault root has none | `FolderTopicChips`, `NotesViewModel.loadFolder` | `TopicNotesWireTest` |
+| [x] V-AREA-1 | V-Phone-Area | A topic's page: where it stands, notes with how each got in (task, folder, you), folders, Open in Chat | `AreaPage` | `TopicNotesWireTest` |
+| [x] V-AREA-2 | contract s10 | More notes a page at a time; a note index still filling is said | `NotesTopics.more`, `AreaPage` | `AreaRulesTest` (`append`) |
+| [x] V-ADD-1 | contract s10 | Add a note, or bind a folder, to an open topic or a new one | `TopicPickSheet`, `NotesTopics.pick/choose/create` | `AreaRulesTest` (`nameOk`) |
+| [x] V-ADD-2 | contract s10 | Remove a note, stop a folder, each with Undo | `AreaPage`, `PendingUndo.TopicChange` | none (calls the routes) |
+
+Not done here: the Work row and Related on the topic page (the board has them; tasks and helpers are reached through Open in Chat), and "Not opened in 14 days, unpin?" on the pins page (needs device-only open tracking). Nothing above was seen on a phone.
+
 ## Not done
 
 1. **Not seen on a phone.** The Android build has no compiler in this environment; CI compiles it and runs the unit tests. No row above was looked at on a device or an emulator, and the real server was not talked to. First use may show a field that differs from the contract.
