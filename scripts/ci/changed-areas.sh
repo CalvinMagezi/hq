@@ -58,7 +58,7 @@ while IFS= read -r f; do
         .github/*) ;;
 
         # The Rust workspace and everything that feeds a Rust build or test.
-        crates/* | Cargo.toml | Cargo.lock) rust=true android=true ;;
+        crates/* | third_party/* | Cargo.toml | Cargo.lock) rust=true android=true ;;
         .cargo/* | deny.toml | .config/*) rust=true ;;
         # hq-web embeds the built app; hq-desktop tests read apps/desktop.
         apps/hq-web/*) rust=true web_app=true ;;
