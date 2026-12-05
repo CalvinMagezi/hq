@@ -541,7 +541,7 @@ fn a_host_that_cannot_update_itself_gets_a_command_the_owner_can_approve() {
     // A path with a space or a quote, or a file that is not named hq, gets no command at all.
     for exe in [
         "/Users/alice/My Tools/hq",
-        "/Users/al'ice/bin/hq",
+        "/Users/alice/it's/bin/hq",
         "/Users/alice/bin/hq-host",
         "hq",
     ] {
