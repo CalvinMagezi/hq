@@ -125,7 +125,7 @@ pub fn detail(conn: &Connection, topic: &TopicRow) -> Result<TopicDetail> {
         tasks,
         pull_requests: pull_requests(conn, &topic.id)?,
         related: Vec::new(),
-        summary: None,
+        summary: super::summary::valid(conn, &topic.id)?.map(|s| s.summary),
     })
 }
 

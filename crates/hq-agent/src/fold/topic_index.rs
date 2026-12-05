@@ -22,7 +22,10 @@ pub fn render(index: &TopicIndex) -> Option<String> {
     }
     let mut out = String::from(HEADING);
     for e in &index.entries {
-        out.push_str(&format!("\n- {} (#{})", e.name, e.tag));
+        match &e.line {
+            Some(line) => out.push_str(&format!("\n- {} (#{}): {line}", e.name, e.tag)),
+            None => out.push_str(&format!("\n- {} (#{})", e.name, e.tag)),
+        }
     }
     if index.more > 0 {
         out.push_str(&format!("\n- and {} more", index.more));
@@ -129,12 +132,13 @@ mod tests {
             index.entries.push(index::Entry {
                 tag: tag.into(),
                 name: tag.to_uppercase(),
+                line: (tag == "b").then(|| "waiting on the quote".to_string()),
             });
         }
         index.more = 3;
         let first = render(&index).unwrap();
         assert_eq!(first, render(&index.clone()).unwrap());
-        assert!(first.ends_with("- A (#a)\n- B (#b)\n- and 3 more"));
+        assert!(first.ends_with("- A (#a)\n- B (#b): waiting on the quote\n- and 3 more"));
         assert!(render(&TopicIndex::default()).is_none());
     }
 

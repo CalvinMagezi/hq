@@ -142,7 +142,7 @@ pub enum Item {
         undo_event: Option<i64>,
         /// Earlier stretches of the topic, shown as markers.
         stretches: i64,
-        /// One line of where it stands. Empty until summaries exist (R4).
+        /// One line of where it stands, once the topic has a summary (R4).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         line: Option<String>,
         needs_owner: bool,
@@ -252,7 +252,7 @@ pub struct TopicDetail {
     pub pull_requests: Vec<String>,
     /// Related topics (R5). Empty before then.
     pub related: Vec<RelatedTopic>,
-    /// Where it stands, one paragraph (R4). `None` before then.
+    /// Where it stands, once a model has written a summary (R4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
 }

@@ -41,7 +41,8 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | `GET /api/topics/config`, `view=topics`, topic routes, actions, `topics:sync`, edit guard, `topic` on the send frame | R2 |
 | Search by `#tag` and topic, topic id on search hits | R3 |
 | Quiet topics fold by themselves after `fold_after_minutes` away (`folded_by: idle`, a `job` event, Undo works, `topics:sync` follows); no wire change | R4 |
-| `line` on cards, `summary` on a topic, `meta.from_topics` on replies | R4 |
+| `meta.fold_offer` from the classifier (`topics.classify`, off by default): a notice at the end of the chat, at most one a day; loose messages it is sure of are filed with `source: classifier` | R4 |
+| `line` on cards and `summary` on a topic (a model writes them once a topic has been quiet 15 minutes; they appear on the next fetch, no sync frame), `meta.from_topics` on replies | R4 |
 | Settle, bring back, `group` items, `related` | R5 |
 
 Until a piece lands the route answers 404 (or the field is absent), which is the "old server"
@@ -141,7 +142,8 @@ type Item =
 * `card`: a folded topic's latest stretch. `count` messages are hidden behind it. `stretches` is
   how many earlier stretches the topic has (each one a `marker` at its own time). `needs_owner`
   and `running` drive the card's state; a card that needs the owner is never inside a `group`.
-  `line` is one line of where the topic stands and is absent until R4. `first_at` is when the
+  `line` is one line of where the topic stands, under 100 characters, absent until a summary exists
+  (and while the summary is out of date: a message left the topic or was deleted). `first_at` is when the
   stretch's first message was written. `undo_event` is the event that made the fold, present only
   while `POST /api/topics/events/{id}/undo` would still be accepted: draw "Undo" when it is there
   and not otherwise (a later action on the topic, or the undo itself, removes it).
@@ -314,7 +316,7 @@ not narrowed by a `topic` filter.
 * `meta.from_topics: TopicRef[]` on an assistant reply that used another topic: draw a "From
   <name>" chip, and offer "Continue there" (open that topic).
 * `line` on cards, `summary` on topic pages, `related` on topic pages.
-* `meta.fold_offer` (R6): an assistant message that offers to fold a new subject carries
+* `meta.fold_offer` (written by the classifier from R4, by a tool in R6): an assistant message that offers to fold a new subject carries
   `{ name: string, message_ids: string[] }` in its meta. `name` is HQ's proposed topic name (1 to
   80 characters, shown as text and never trusted as anything else), `message_ids` are main-chat
   messages on the record, oldest first. The client draws "New subject. Fold "name" (N messages)
