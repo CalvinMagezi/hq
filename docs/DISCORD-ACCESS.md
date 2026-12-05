@@ -8,10 +8,9 @@ updated: 2026-11-19
 # Discord authorization
 
 HQ's Discord relay supports one **owner** via an explicit allowlist, or via a
-one-time pairing code if you leave the allowlist unset. Unlike Telegram,
-there is currently no separate guest role — the allowlist/owner governs
-**both** direct messages and @-mentions in a guild, with no way to scope one
-without the other.
+one-time pairing code if you leave the allowlist unset. HQ talks only to its owner:
+the allowlist/owner governs **both** direct messages and @-mentions in a guild, with
+no way to scope one without the other, and nobody else is answered.
 
 ## Connect from the web app
 
@@ -49,9 +48,8 @@ Turn on Message Content Intent as in step 2 above.
 ```yaml
 relay:
   discord_token: "..."
-  # Discord user IDs allowed to send the bot regular chat messages, act on
-  # family request buttons (Approve/Deny), and click component interactions
-  # generally. Discord carries chat only: notifications go to the web inbox.
+  # Discord user IDs allowed to send the bot regular chat messages and click
+  # component interactions. Discord carries chat only: notifications go to the web inbox.
   discord_allowed_user_ids:
     - 123456789012345678
 ```
@@ -105,24 +103,11 @@ confirm identity on your behalf.
 - **`!login`** and the **`/login`** slash command reply with the owner's web login link
   (`<first web_allowed_origins entry>/vault#token=<token>`), carrying a new device token that
   Settings, Devices lists as "Discord /login" and can sign out on its own. Only an allowlisted or paired
-  owner gets it, and only in a direct message. In any server channel, including the family
-  channel and its threads, the reply is just "Send !login to me in a direct message.", and
-  family users never get the link. `/login` answers with a reply only you can see, which
+  owner gets it, and only in a direct message. In any server channel the reply is just
+  "Send !login to me in a direct message.". `/login` answers with a reply only you can see, which
   Discord doesn't keep; `!login`'s reply stays in the DM, and only the bot can delete it.
 - Any I/O failure while claiming or reading the owner file fails **closed**
   (rejects), not open.
 - A live test — an actual unauthorized Discord account attempting a DM or
   @-mention, confirmed rejected — is also a manual verification step, not
   something automated tests can substitute for.
-
-## Family guest harness limit
-
-`relay.discord_family_allowed_harnesses` lists the host harnesses a family guest may start. It defaults to `["agy"]`. Set it to `[]` to allow any harness. Approval prompts address the Telegram owner by the name in `relay.telegram_users`.
-
-## No watches in the family channel
-
-A watch firing and a sub-agent follow-up run later as unattended turns with the owner's tools, so
-neither runs in the family channel or its threads. `/watch` and `resume` are refused there (for
-the owner too), a family guest's `watch_create` is refused, a watch already stored for one of those
-chats is stopped at its next firing with a notice, and a follow-up for one goes to the owner's
-inbox instead. `/unwatch` still works.

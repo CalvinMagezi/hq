@@ -6,7 +6,6 @@ use teloxide::prelude::*;
 use teloxide::types::MessageId;
 use tokio::sync::Mutex as TokioMutex;
 
-use super::access::TelegramRole;
 use super::caller_context::CallerContext;
 use crate::heartbeat::SharedActivityFeed;
 use crate::native_run::{AbortOnDrop, Mirror, TurnRow};
@@ -90,13 +89,8 @@ pub(super) async fn dispatch_hq(
 ) -> String {
     let config = crate::native_run::load_config("telegram dispatch");
     let inputs = crate::native_run::turn_inputs(&threads, chat_key).await;
-    // A live person is driving this turn; a guest is further restricted by
-    // tool_policy's category deny-list, not by this flag.
-    let (mut session, repo_root) = crate::native_run::relay_session(&config, true);
-    if caller.role == TelegramRole::Guest {
-        session.agent_name = "telegram_guest".to_string();
-        session.max_budget_usd = crate::native_run::guest_cap(&config);
-    }
+    // A live person is driving this turn.
+    let (session, repo_root) = crate::native_run::relay_session(&config, true);
     let instructions = match inputs.system_prompt.as_deref() {
         Some(sp) => crate::session_runner::strip_loaded_soul(sp, &config.vault_path),
         None => enriched_prompt.to_string(),
@@ -176,12 +170,7 @@ pub(super) async fn dispatch_hq(
     row.close(&run);
     drop(_ticker);
     crate::native_run::clear_cancel(&threads, chat_key).await;
-    crate::native_run::fold_after_turn(
-        row.db.as_ref(),
-        &config,
-        &place,
-        (caller.role == TelegramRole::Guest).then_some(caller.display_name.as_str()),
-    );
+    crate::native_run::fold_after_turn(row.db.as_ref(), &config, &place);
 
     let result_text = match run {
         Ok(r) => r.text,

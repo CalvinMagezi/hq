@@ -1,19 +1,12 @@
-//! Telegram owner/guest access control and notification routing.
+//! Telegram owner access control: only the owner's chat reaches HQ.
 
-use hq_core::config::{HqConfig, RelayConfig, TelegramUserRole};
+use hq_core::config::{HqConfig, RelayConfig};
 use hq_core::identity::RequestIdentity;
 use hq_core::pairing::{self, PairPlatform};
 use hq_core::telegram_access::owner_chat_id as core_owner_chat_id;
 use std::path::Path;
 
 use super::caller_context::{CallerContext, InstanceMeta};
-
-/// Resolved role for an incoming Telegram chat.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TelegramRole {
-    Owner,
-    Guest,
-}
 
 /// Read owner chat ID from config or vault auth file.
 pub fn owner_chat_id(vault_path: &Path, relay: &RelayConfig) -> Option<i64> {
@@ -84,9 +77,8 @@ fn authorize_chat_at(
     text: &str,
     now: i64,
 ) -> ChatGate {
-    let is_allowed = relay.telegram_allowed_chat_ids.contains(&chat_id);
     match owner_chat_id(vault_path, relay) {
-        Some(owner) if owner != chat_id && !is_allowed => {
+        Some(owner) if owner != chat_id => {
             tracing::warn!(
                 chat_id,
                 authorized = owner,
@@ -94,8 +86,8 @@ fn authorize_chat_at(
             );
             ChatGate::Drop
         }
-        None if !is_allowed => try_pair(vault_path, chat_id, is_private, text, now),
-        _ => ChatGate::Proceed,
+        None => try_pair(vault_path, chat_id, is_private, text, now),
+        Some(_) => ChatGate::Proceed,
     }
 }
 
@@ -133,39 +125,9 @@ fn try_pair(vault_path: &Path, chat_id: i64, is_private: bool, text: &str, now: 
     ChatGate::Paired
 }
 
-/// True if this chat may use the bot (owner or allowlisted guest).
-pub fn is_chat_allowed(chat_id: i64, relay: &RelayConfig, owner_id: Option<i64>) -> bool {
-    if owner_id == Some(chat_id) {
-        return true;
-    }
-    if relay.telegram_allowed_chat_ids.contains(&chat_id) {
-        return true;
-    }
-    relay.telegram_users.iter().any(|u| u.chat_id == chat_id)
-}
-
-/// Role for an allowed chat.
-pub fn role_for_chat(chat_id: i64, relay: &RelayConfig, owner_id: Option<i64>) -> TelegramRole {
-    if owner_id == Some(chat_id) {
-        return TelegramRole::Owner;
-    }
-    if let Some(entry) = relay.telegram_users.iter().find(|u| u.chat_id == chat_id) {
-        return match entry.role {
-            TelegramUserRole::Owner => TelegramRole::Owner,
-            TelegramUserRole::Guest => TelegramRole::Guest,
-        };
-    }
-    TelegramRole::Guest
-}
-
-/// Whether `chat_id` is an owner's chat right now. Asked before an unattended
-/// turn (a watch firing, a sub-agent follow-up) runs there, since those carry
-/// the owner's tools and no guest role.
+/// Whether `chat_id` is the owner's chat right now.
 pub fn is_owner_chat(vault_path: &Path, relay: &RelayConfig, chat_id: i64) -> bool {
-    let Some(owner) = owner_chat_id(vault_path, relay) else {
-        return false;
-    };
-    role_for_chat(chat_id, relay, Some(owner)) == TelegramRole::Owner
+    owner_chat_id(vault_path, relay) == Some(chat_id)
 }
 
 /// HQ's own Telegram user id. A bot token is `<bot id>:<secret>`.
@@ -208,17 +170,8 @@ pub fn display_name_for_chat(chat_id: i64, relay: &RelayConfig) -> String {
         .unwrap_or_else(|| format!("tg-{chat_id}"))
 }
 
-/// Owner display name from config (first owner entry, else a generic fallback).
-pub fn owner_display_name(relay: &RelayConfig) -> String {
-    relay
-        .telegram_users
-        .iter()
-        .find(|u| u.role == TelegramUserRole::Owner)
-        .map(|u| u.name.clone())
-        .unwrap_or_else(|| "the owner".to_string())
-}
-
-/// Build full caller context for an inbound Telegram message.
+/// Build full caller context for an inbound Telegram message. `None` unless the chat is the
+/// owner's.
 pub fn resolve_caller_context(
     caller_chat_id: i64,
     vault_path: &Path,
@@ -226,13 +179,11 @@ pub fn resolve_caller_context(
 ) -> Option<CallerContext> {
     let relay = &config.relay;
     let owner_id = owner_chat_id(vault_path, relay)?;
-    if !is_chat_allowed(caller_chat_id, relay, Some(owner_id)) {
+    if owner_id != caller_chat_id {
         return None;
     }
 
-    let role = role_for_chat(caller_chat_id, relay, Some(owner_id));
     let display_name = display_name_for_chat(caller_chat_id, relay);
-    let owner_name = owner_display_name(relay);
 
     let mut identity = RequestIdentity::from_telegram(caller_chat_id);
     identity.user_name = display_name.clone();
@@ -244,9 +195,8 @@ pub fn resolve_caller_context(
 
     Some(CallerContext {
         identity,
-        role,
         display_name,
-        owner_name,
+        owner_name: relay.owner_name(),
         owner_chat_id: owner_id,
         caller_chat_id,
         instance: InstanceMeta {
@@ -258,23 +208,6 @@ pub fn resolve_caller_context(
             relay_model,
         },
     })
-}
-
-/// Whether the first message in this chat should get a guest intro line.
-/// Uses a dedicated marker file written immediately after the intro is sent,
-/// not the channel state file (which is only written after the full response).
-pub fn guest_thread_is_new(vault_path: &Path, caller_chat_id: i64) -> bool {
-    let path = vault_path
-        .join("_gateway/channels")
-        .join(format!(".tg-{caller_chat_id}-intro-sent"));
-    !path.exists()
-}
-
-/// Write the intro-sent marker. Call immediately after sending the guest intro.
-pub fn mark_guest_intro_sent(vault_path: &Path, caller_chat_id: i64) {
-    let dir = vault_path.join("_gateway/channels");
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join(format!(".tg-{caller_chat_id}-intro-sent")), "");
 }
 
 #[cfg(test)]
@@ -297,7 +230,6 @@ mod tests {
 
         let relay = RelayConfig {
             telegram_authorized_chat_id: Some(111),
-            telegram_allowed_chat_ids: vec![999],
             ..Default::default()
         };
         assert_eq!(
@@ -307,26 +239,17 @@ mod tests {
     }
 
     #[test]
-    fn role_owner_vs_guest() {
+    fn a_chat_is_named_from_telegram_users() {
         let relay = RelayConfig {
-            telegram_authorized_chat_id: Some(1),
-            telegram_users: vec![
-                TelegramUserEntry {
-                    chat_id: 1,
-                    name: "Alex".into(),
-                    role: TelegramUserRole::Owner,
-                },
-                TelegramUserEntry {
-                    chat_id: 2,
-                    name: "Bob".into(),
-                    role: TelegramUserRole::Guest,
-                },
-            ],
+            telegram_users: vec![TelegramUserEntry {
+                chat_id: 1,
+                name: "Alex".into(),
+                role: hq_core::config::TelegramUserRole::Owner,
+            }],
             ..Default::default()
         };
-        assert_eq!(role_for_chat(1, &relay, Some(1)), TelegramRole::Owner);
-        assert_eq!(role_for_chat(2, &relay, Some(1)), TelegramRole::Guest);
-        assert_eq!(display_name_for_chat(2, &relay), "Bob");
+        assert_eq!(display_name_for_chat(1, &relay), "Alex");
+        assert_eq!(display_name_for_chat(2, &relay), "tg-2");
     }
 
     #[test]
@@ -359,21 +282,19 @@ mod tests {
     }
 
     #[test]
-    fn only_an_owners_chat_may_run_unattended_turns() {
+    fn only_the_owners_chat_is_the_owners() {
         let v = vault();
         let relay = RelayConfig {
             telegram_authorized_chat_id: Some(1),
-            telegram_allowed_chat_ids: vec![3],
             telegram_users: vec![TelegramUserEntry {
                 chat_id: 2,
                 name: "Bob".into(),
-                role: TelegramUserRole::Guest,
+                role: hq_core::config::TelegramUserRole::Guest,
             }],
             ..Default::default()
         };
         assert!(is_owner_chat(v.path(), &relay, 1));
         assert!(!is_owner_chat(v.path(), &relay, 2), "a named guest");
-        assert!(!is_owner_chat(v.path(), &relay, 3), "an allowlisted guest");
         assert!(!is_owner_chat(v.path(), &relay, 4), "a stranger");
         assert!(
             !is_owner_chat(v.path(), &RelayConfig::default(), 1),
@@ -408,7 +329,6 @@ mod tests {
         let v = vault();
         let relay = RelayConfig {
             telegram_authorized_chat_id: Some(1),
-            telegram_allowed_chat_ids: vec![2],
             ..Default::default()
         };
         assert!(callback_sender_allowed(v.path(), &relay, 1));
@@ -530,25 +450,35 @@ mod tests {
     }
 
     #[test]
-    fn configured_owner_allowlist_and_users_flows_are_unchanged() {
+    fn only_the_configured_owner_gets_through() {
         let v = vault();
         let relay = RelayConfig {
             telegram_authorized_chat_id: Some(1),
-            telegram_allowed_chat_ids: vec![2],
             ..Default::default()
         };
         assert_eq!(gate(v.path(), &relay, 1, "x", 0), ChatGate::Proceed);
-        assert_eq!(gate(v.path(), &relay, 2, "x", 0), ChatGate::Proceed);
-        assert_eq!(gate(v.path(), &relay, 3, "x", 0), ChatGate::Drop);
+        assert_eq!(gate(v.path(), &relay, 2, "x", 0), ChatGate::Drop);
         let by_users = RelayConfig {
-            telegram_users: vec![TelegramUserEntry {
-                chat_id: 4,
-                name: "A".into(),
-                role: TelegramUserRole::Owner,
-            }],
+            telegram_users: vec![
+                TelegramUserEntry {
+                    chat_id: 4,
+                    name: "A".into(),
+                    role: hq_core::config::TelegramUserRole::Owner,
+                },
+                TelegramUserEntry {
+                    chat_id: 6,
+                    name: "B".into(),
+                    role: hq_core::config::TelegramUserRole::Guest,
+                },
+            ],
             ..Default::default()
         };
         assert_eq!(gate(v.path(), &by_users, 4, "x", 0), ChatGate::Proceed);
         assert_eq!(gate(v.path(), &by_users, 5, "x", 0), ChatGate::Drop);
+        assert_eq!(
+            gate(v.path(), &by_users, 6, "x", 0),
+            ChatGate::Drop,
+            "a guest entry"
+        );
     }
 }

@@ -362,11 +362,6 @@ impl RemoteChat {
         })
     }
 
-    /// Start a fresh server-side chat on the next turn.
-    pub fn new_thread(&mut self) {
-        self.thread_id = None;
-    }
-
     async fn send(&mut self, v: Value) -> Result<()> {
         self.ws
             .send(Message::text(v.to_string()))
@@ -538,12 +533,12 @@ pub async fn run_oneshot(target: &ServerTarget, prompt: &str) -> Result<()> {
     }
 }
 
-/// Line-based REPL against the daemon. `/new` starts a fresh server chat.
+/// Line-based REPL against the daemon.
 pub async fn run_interactive(target: &ServerTarget) -> Result<()> {
     let mut chat = RemoteChat::connect(target).await?;
     let theme = Theme::dark();
     println!(
-        "\x1b[{}m Type /new for a fresh chat, /quit to exit. Ctrl+C stops a running reply.\x1b[0m\n",
+        "\x1b[{}m Type /quit to exit. Ctrl+C stops a running reply.\x1b[0m\n",
         render::fg(&theme.text_muted)
     );
     loop {
@@ -567,14 +562,8 @@ pub async fn run_interactive(target: &ServerTarget) -> Result<()> {
             println!();
             return Ok(());
         }
-        match input {
-            "" => continue,
-            "/new" | "/reset" => {
-                chat.new_thread();
-                println!("  new chat");
-                continue;
-            }
-            _ => {}
+        if input.is_empty() {
+            continue;
         }
         let mut printer = Printer::new(false);
         let outcome = chat.turn(input, |e| printer.show(e)).await?;

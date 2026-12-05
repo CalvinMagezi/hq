@@ -1,38 +1,12 @@
 use anyhow::Result;
 use hq_core::config::HqConfig;
 use hq_vault::VaultClient;
-use std::path::PathBuf;
 
-use super::mcp::{self, Scope};
-
-/// List, inspect, link, and setup agent definitions and multi-agent CLI federation.
+/// List and inspect agent definitions.
 pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
     let vault = VaultClient::new(config.vault_path.clone())?;
 
     match sub {
-        "link" => {
-            let path = args.first().map(PathBuf::from);
-            let scope = Scope {
-                target: Some("project".into()),
-                path,
-                ..Scope::default()
-            };
-            mcp::run_deprecated(config, "agents link", "install", scope).await?;
-        }
-        "install" => {
-            let scope = Scope {
-                global: true,
-                ..Scope::default()
-            };
-            mcp::run_deprecated(config, "agents install", "install", scope).await?;
-        }
-        "setup" => {
-            let scope = Scope {
-                path: args.first().map(PathBuf::from),
-                ..Scope::default()
-            };
-            mcp::run_deprecated(config, "agents setup", "install", scope).await?;
-        }
         "list" | "ls" | "" => {
             println!("Agent Definitions");
             println!("=================\n");

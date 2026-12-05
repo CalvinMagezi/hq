@@ -439,7 +439,7 @@ mod tests {
     #[test]
     fn is_registered_read_only() {
         let db = Arc::new(Database::open_memory().unwrap());
-        let tools = super::tools::create_harness_session_tools(db, None, None);
+        let tools = super::tools::create_harness_session_tools(db, None);
         let tool = tools
             .iter()
             .find(|t| t.name() == "harness_fleet_status")

@@ -45,7 +45,6 @@ pub fn create_default_registry(
     tools.extend(harness_session::tools::create_harness_session_tools(
         db.clone(),
         None,
-        None,
     ));
     tools.extend(hq_tools::host_overview::create_host_tools_with_extras(
         db.clone(),
@@ -96,7 +95,7 @@ pub fn create_default_registry(
     )));
     tools.extend(agent_comm::create_agent_comm_tools(vault_path.clone()));
     tools.extend(a2a::create_a2a_tools(db.clone()));
-    tools.extend(ask::create_ask_tools(db.clone(), None));
+    tools.extend(ask::create_ask_tools(db.clone()));
 
     // web_search: SearxNG when configured, then the built-in keyless engines, then Brave.
     let (searxng_url, brave_api_key, native) = config
@@ -164,7 +163,7 @@ pub fn create_default_registry(
         let ask = config
             .map(|c| c.governance.remote_mcp_ask)
             .unwrap_or_default();
-        tools.extend(remote_mcp::create_remote_mcp_tools(remotes, None, ask));
+        tools.extend(remote_mcp::create_remote_mcp_tools(remotes, ask));
     }
 
     let mut registry = ToolRegistry::new();

@@ -16,7 +16,6 @@ mod import;
 mod person;
 mod read;
 mod review;
-mod scoped;
 mod write;
 
 pub use context::*;
@@ -29,7 +28,6 @@ pub use import::{
 pub use person::PersonRecordFactTool;
 pub use read::*;
 pub use review::{NoteProvenanceTool, NoteReviewTool, Reviewed, Reviewer, review_note};
-pub use scoped::scope_vault_tools;
 pub use write::*;
 
 // ─── Helpers ────────────────────────────────────────────────────
@@ -112,10 +110,7 @@ pub fn create_vault_tools(
         Box::new(VaultLinksTool::new(vault.clone())),
         Box::new(VaultBacklinksTool::new(vault.clone())),
         Box::new(VaultHealthTool::new(vault.clone(), db.clone())),
-        Box::new(
-            PersonRecordFactTool::new(vault.clone(), db.clone())
-                .with_registered_people(person::configured_people()),
-        ),
+        Box::new(PersonRecordFactTool::new(vault.clone(), db.clone())),
         write_tool,
         Box::new(ContextPacketTool::new(vault.clone(), db.clone())),
         Box::new(VaultInventoryTool::new(importer.clone())),

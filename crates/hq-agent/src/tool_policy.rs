@@ -6,8 +6,8 @@
 //! Cloud models get everything. Nested sub-agents see only core tools so
 //! they can't recursively escalate.
 //!
-//! Named agents (e.g. "telegram_guest") can additionally restrict
-//! tools by category or name via `AgentProfile`.
+//! Named agents can additionally restrict tools by category or name via `AgentProfile`, set in
+//! the vault's `_system/AGENT_PROFILES.yaml`.
 
 use crate::tools::AgentTool;
 use std::path::Path;
@@ -103,61 +103,6 @@ pub fn filter(tools: Vec<Box<dyn AgentTool>>, preset: Preset) -> Vec<Box<dyn Age
             }
         })
         .collect()
-}
-
-/// Hardcoded default capability profile for a named agent.
-/// Returns None if the agent has no restrictions (full Cloud access).
-pub fn default_profile_for_agent(name: &str) -> Option<AgentProfile> {
-    match name {
-        "telegram_guest" => Some(AgentProfile {
-            // Remote MCP servers are excluded even though a guest message is
-            // a live turn (see LiveUserTurn): they act on the operator's own
-            // external accounts, which only the operator should drive.
-            deny_categories: vec![
-                "computer_use".into(),
-                "audio".into(),
-                "meetings".into(),
-                hq_tools_web::remote_mcp::REMOTE_MCP_CATEGORY.into(),
-            ],
-            deny_tools: vec![
-                "skill_manage".into(),
-                hq_tools::task_lifecycle_settings::TOOL.into(),
-                "github_write".into(),
-                "hq_coder".into(),
-                "bash".into(),
-                "shell_exec".into(),
-                "write".into(),
-                "write_file".into(),
-                "edit".into(),
-                "edit_file".into(),
-                "file_write".into(),
-                "file_edit".into(),
-                "vault_write_note".into(),
-                "spawn_subagent".into(),
-                "spawn_subagents".into(),
-                "coordinate".into(),
-                "dev_start".into(),
-                "dev_cancel".into(),
-                "native_code".into(),
-                "notify_owner".into(),
-                // A watch fires later as an unattended owner turn.
-                "watch_create".into(),
-                // A reminder rings the owner's phone.
-                "remind_create".into(),
-                "remind_list".into(),
-                "remind_update".into(),
-                "remind_cancel".into(),
-                // The owner's own chats and tool output, across every thread.
-                "session_search".into(),
-                "history_restore".into(),
-                "topic_read".into(),
-                "topic_manage".into(),
-                "tool_output_read".into(),
-            ],
-            allow_tools: vec![],
-        }),
-        _ => None,
-    }
 }
 
 /// Load per-agent capability overrides from `.vault/_system/AGENT_PROFILES.yaml`.
@@ -327,53 +272,6 @@ mod tests {
             .iter()
             .map(|(n, c)| Box::new(CatTool { name: n, cat: c }) as Box<dyn AgentTool>)
             .collect()
-    }
-
-    #[test]
-    fn telegram_guest_profile_denies_bash() {
-        let profile = default_profile_for_agent("telegram_guest").unwrap();
-        let t = tools(&["bash", "github_write", "watch_create", "vault_search"]);
-        let filtered = filter(t, Preset::Named(profile));
-        let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
-        assert!(!names.contains(&"bash".into()));
-        assert!(
-            !names.contains(&"github_write".into()),
-            "a guest never publishes to GitHub"
-        );
-        assert!(
-            !names.contains(&"watch_create".into()),
-            "a guest never schedules an unattended turn"
-        );
-        assert!(names.contains(&"vault_search".into()));
-    }
-
-    #[test]
-    fn telegram_guest_cannot_set_or_read_reminders() {
-        let profile = default_profile_for_agent("telegram_guest").unwrap();
-        let names = [
-            "remind_create",
-            "remind_list",
-            "remind_update",
-            "remind_cancel",
-        ];
-        let filtered = filter(tools(&names), Preset::Named(profile));
-        assert!(
-            filtered.is_empty(),
-            "a guest cannot ring the owner's phone or read their reminders"
-        );
-    }
-
-    #[test]
-    fn telegram_guest_cannot_read_the_owners_chats() {
-        let profile = default_profile_for_agent("telegram_guest").unwrap();
-        let t = tools(&[
-            "session_search",
-            "history_restore",
-            "topic_read",
-            "topic_manage",
-            "tool_output_read",
-        ]);
-        assert!(filter(t, Preset::Named(profile)).is_empty());
     }
 
     #[test]

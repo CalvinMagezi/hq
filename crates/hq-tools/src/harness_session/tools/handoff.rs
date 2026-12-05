@@ -14,7 +14,6 @@ use crate::util::arg_str;
 pub struct HarnessSessionHandoffTool {
     pub(super) db: Arc<Database>,
     pub(super) chat: Option<WatchingChat>,
-    pub(super) family_guest: Option<crate::family_guest::FamilyGuestContext>,
 }
 
 #[async_trait]
@@ -59,12 +58,6 @@ impl HqTool for HarnessSessionHandoffTool {
         crate::harness_session::refuse_if_spawned(&args)?;
         if self.chat.as_ref().is_some_and(|c| c.driver_turn) {
             anyhow::bail!("a driver turn cannot start sessions; tell the user what you need");
-        }
-        if let Some(guest) = &self.family_guest {
-            anyhow::bail!(
-                "{} cannot hand work to coding agents; only the owner can",
-                guest.name
-            );
         }
         let origin = crate::harness_session::call_origin(self.chat.as_ref(), &args);
         crate::harness_session::check_origin_cap(&self.db, origin)?;

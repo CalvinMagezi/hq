@@ -197,8 +197,8 @@ pub fn close_after_turn(db: &Database, run_ids: &[String]) {
     }
 }
 
-/// The surface will not run a follow-up turn in this chat (a guest's chat, where an
-/// unattended turn would carry the owner's tools). Acknowledged so it is not retried,
+/// The surface will not run a follow-up turn in this chat (a chat that is no longer the
+/// owner's, where an unattended turn would carry the owner's tools). Acknowledged so it is not retried,
 /// and handed to the owner's inbox instead.
 pub fn refused(db: &Database, f: &Followup, why: &str) {
     if !delivered(db, f) {

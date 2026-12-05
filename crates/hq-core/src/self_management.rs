@@ -7,7 +7,7 @@
 //!
 //! The rule is about provenance, never about a role or about the words of a message: a tool
 //! that changes HQ is listed only on a turn the owner typed. A turn that is automated, answers
-//! an outside question, belongs to a helper or belongs to a guest does not have it, and says so
+//! an outside question or belongs to a helper does not have it, and says so
 //! (see [`withheld_note`]). On the owner's own typed turn a change still waits for the owner's
 //! approval card; that part lives in `hq_agent::governance`.
 
@@ -23,8 +23,6 @@ pub enum Provenance {
     Ask,
     /// A helper HQ started from a chat.
     SubAgent,
-    /// A guest or a restricted audience, not the owner.
-    Guest,
 }
 
 impl Provenance {
@@ -35,7 +33,6 @@ impl Provenance {
             Provenance::Automated => "this is an automated turn",
             Provenance::Ask => "this turn answers a question from outside the chat",
             Provenance::SubAgent => "this is a helper's turn",
-            Provenance::Guest => "this chat is not the owner's",
         }
     }
 }
@@ -63,10 +60,10 @@ pub struct Entry {
     pub instead: &'static str,
 }
 
-use Provenance::{Ask, Automated, Guest, SubAgent};
+use Provenance::{Ask, Automated, SubAgent};
 
 /// Every provenance but the owner's own typed turn.
-const NOT_TYPED: &[Provenance] = &[Automated, Ask, SubAgent, Guest];
+const NOT_TYPED: &[Provenance] = &[Automated, Ask, SubAgent];
 
 /// Every tool that changes HQ itself, or reads the part of it only the owner sees.
 pub const TOOLS: &[Entry] = &[
@@ -80,7 +77,7 @@ pub const TOOLS: &[Entry] = &[
     Entry {
         tool: "copilot_models",
         class: Class::Read,
-        withheld_on: &[Guest],
+        withheld_on: &[],
         in_chat: true,
         instead: "ask in the main chat which models are available",
     },
@@ -251,12 +248,7 @@ mod tests {
             if e.withheld_on.is_empty() {
                 continue;
             }
-            for p in [
-                Provenance::Automated,
-                Provenance::Ask,
-                Provenance::SubAgent,
-                Provenance::Guest,
-            ] {
+            for p in [Provenance::Automated, Provenance::Ask, Provenance::SubAgent] {
                 assert!(e.withheld_on.contains(&p), "{} on {p:?}", e.tool);
             }
         }
@@ -278,7 +270,7 @@ mod tests {
         assert!(is_withheld("task_lifecycle_set", Provenance::Ask));
         assert!(!is_withheld("task_lifecycle_set", Provenance::OwnerTyped));
         assert!(!is_withheld("vault_search", Provenance::Ask));
-        assert!(withheld_names(Provenance::Guest).contains(&"copilot_models"));
+        assert!(!withheld_names(Provenance::Ask).contains(&"copilot_models"));
         assert!(!withheld_names(Provenance::Automated).contains(&"copilot_models"));
     }
 }

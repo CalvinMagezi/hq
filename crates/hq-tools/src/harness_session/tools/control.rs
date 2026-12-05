@@ -469,7 +469,6 @@ impl HqTool for HarnessSessionModeTool {
 pub struct HarnessSessionAttachTool {
     pub(super) db: Arc<Database>,
     pub(super) chat: Option<WatchingChat>,
-    pub(super) family_guest: Option<crate::family_guest::FamilyGuestContext>,
 }
 
 #[async_trait]
@@ -495,12 +494,6 @@ impl HqTool for HarnessSessionAttachTool {
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         crate::harness_session::refuse_attach(self.chat.as_ref())?;
-        if let Some(guest) = &self.family_guest {
-            anyhow::bail!(
-                "{} cannot attach to existing sessions; only the owner can",
-                guest.name
-            );
-        }
         let Some(chat) = self.chat.clone() else {
             anyhow::bail!(
                 "harness_session_attach only works from a web chat; this session has no chat thread"

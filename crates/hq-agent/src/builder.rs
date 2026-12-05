@@ -230,9 +230,6 @@ pub struct SessionBuilder {
     owner_approval: Option<std::sync::Arc<crate::governance::OwnerApproval>>,
     /// If set, limits sub-agent spawning depth.
     subagent_depth: u32,
-    /// Deprecated: skip context assembly. All callers should use unified context.
-    /// Kept for backward compatibility; will be removed in a future release.
-    skip_context: bool,
     /// If true, load recent thread from _threads/ for cross-session continuity
     /// (default: true).
     enable_thread_continuity: bool,
@@ -297,7 +294,6 @@ impl SessionBuilder {
             owner_approval: None,
             subagent_depth: 0,
             enable_thread_continuity: true,
-            skip_context: false,
             identity: None,
             exclude_own_interface_thread: false,
             session_profile: SessionProfile::Standard,
@@ -466,12 +462,6 @@ impl SessionBuilder {
         self
     }
 
-    /// Skip context assembly (use for lightweight relay chat sessions).
-    pub fn skip_context(mut self) -> Self {
-        self.skip_context = true;
-        self
-    }
-
     /// Set harness-specific instructions that are appended after the soul.
     ///
     /// Unlike `system_prompt()` which replaces the entire system prompt,
@@ -572,8 +562,6 @@ impl SessionBuilder {
         use hq_core::self_management::Provenance;
         if self.subagent_depth > 0 {
             Provenance::SubAgent
-        } else if !self.reads_owner_history() {
-            Provenance::Guest
         } else if self.ask_turn {
             Provenance::Ask
         } else if self.unattended {
@@ -714,7 +702,7 @@ impl SessionBuilder {
         };
         // The person's own sessions hear what HQ can do on this install, so the model can offer
         // something when it fits. Built without reading usage: adoption data stays on the device.
-        // Sub-agents, guests and custom prompts do not get it.
+        // Sub-agents and custom prompts do not get it.
         let capability_block = (self.subagent_depth == 0
             && self.system_prompt.is_none()
             && session_config.agent_name == hq_db::adoption::OWNER_AGENT)

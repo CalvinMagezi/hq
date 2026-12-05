@@ -33,22 +33,13 @@ pub fn parse_reaction_callback_data(data: &str) -> Option<(String, &'static str)
     }
 }
 
-const POLL_EVERY: tokio::time::Duration = tokio::time::Duration::from_secs(45);
-
 /// Where notices waited for a chat before relays stopped carrying them.
 const LEGACY_PENDING_NOTIFS: &str = "_gateway/pending_notifs.jsonl";
 
-/// Background task: empties `_mailboxes/relay/` every 45s so it cannot grow, and sends nothing.
-/// A chat flow Discord owns is put back for Discord's poller.
+/// Background task: drops the old pending-notices file once, then drains the relay mailbox.
 pub async fn run_mailbox_poller(vault_path: Arc<std::path::PathBuf>) {
     let _ = std::fs::remove_file(vault_path.join(LEGACY_PENDING_NOTIFS));
-    let mut interval = tokio::time::interval(POLL_EVERY);
-    loop {
-        interval.tick().await;
-        for msg in crate::relay_common::take_chat_flows(&vault_path) {
-            let _ = hq_core::mailbox::send_message(&vault_path, &msg);
-        }
-    }
+    crate::relay_common::run_mailbox_drain(vault_path).await;
 }
 
 #[cfg(test)]

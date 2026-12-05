@@ -28,53 +28,15 @@ const TEXT_SOURCE_SEPARATOR: &str = " _(";
 pub struct PersonRecordFactTool {
     vault: Arc<VaultClient>,
     db: Option<Arc<Database>>,
-    /// People known from config or the identity registry even without a folder yet.
-    registered: Vec<PersonId>,
 }
 
 impl PersonRecordFactTool {
     pub fn new(vault: Arc<VaultClient>, db: Option<Arc<Database>>) -> Self {
-        Self {
-            vault,
-            db,
-            registered: Vec::new(),
-        }
-    }
-
-    pub fn with_registered_people(mut self, registered: Vec<PersonId>) -> Self {
-        self.registered = registered;
-        self
-    }
-
-    fn is_registered(&self, person: &str) -> bool {
-        self.registered.contains(&PersonId::from_name(person))
+        Self { vault, db }
     }
 }
 
-/// Set by the scope wrapper once it has proven the caller is this registered person.
-pub(super) const PERSON_REGISTERED_ARG: &str = "person_registered";
-pub(super) const CREATE_PERSON_ARG: &str = "create_person";
-pub(super) const CREATE_PERSON_OWNER_ONLY: &str =
-    "Only the owner can create a new person profile. Ask the owner to add this person first.";
-
-/// People named in relay config, so a family member without a folder yet still counts as existing.
-pub(super) fn configured_people() -> Vec<PersonId> {
-    let Ok(config) = hq_core::config::HqConfig::load() else {
-        return Vec::new();
-    };
-    let family = config.relay.discord_family_users.iter().map(|u| &u.name);
-    let telegram = config.relay.telegram_users.iter().map(|u| &u.name);
-    family
-        .chain(telegram)
-        .map(|name| PersonId::from_name(name))
-        .collect()
-}
-
-/// A path inside the person's folder, used by the scope wrapper to reuse its write gate.
-pub(super) fn person_probe_path(person: &str) -> Option<String> {
-    let slug = PersonId::from_name(person);
-    (!slug.as_str().is_empty()).then(|| format!("{PEOPLE_DIR}/{}/{PROFILE_NOTE}.md", slug.as_str()))
-}
+const CREATE_PERSON_ARG: &str = "create_person";
 
 struct FactRequest<'a> {
     person: &'a str,
@@ -85,8 +47,6 @@ struct FactRequest<'a> {
     corrects: bool,
     /// The owner deliberately allows a brand new profile.
     create_person: bool,
-    /// The person is known from config or the identity registry.
-    registered: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -313,11 +273,11 @@ fn record_fact_locked(
 ) -> Result<(String, Outcome, hq_vault::note_lock::NoteGuard)> {
     validate(req)?;
     let person = PersonId::from_name(req.person);
-    if !req.create_person && !req.registered && !person_has_notes(vault, &person) {
+    if !req.create_person && !person_has_notes(vault, &person) {
         bail!(
-            "No existing person matches '{}': there is no {PEOPLE_DIR}/{}/ folder with notes and they are not a registered person. \
-             Either use the name of someone who already exists (check the spelling), or, if you are the owner and \
-             really mean to add a new person, call again with create_person=true.",
+            "No existing person matches '{}': there is no {PEOPLE_DIR}/{}/ folder with notes. \
+             Either use the name of someone who already exists (check the spelling), or, if the owner \
+             really means to add a new person, call again with create_person=true.",
             req.person.trim(),
             person.as_str()
         );
@@ -361,9 +321,8 @@ impl HqTool for PersonRecordFactTool {
          Needs a source. Facts are stored with provenance and date; inferences are labelled, a differing fact on \
          the same topic is kept as a visible conflict unless corrects=true, and sensitive categories (health, \
          religion, politics, finances, credentials and similar) are refused. The person must already exist \
-         (a people folder with notes, or a registered person); an unknown name is refused, never created. Only the \
-         owner can create a new profile, and only by passing create_person=true deliberately. Family members can \
-         only record to their own note. Only mention recorded facts in a conversation when they are relevant to it."
+         (a people folder with notes); an unknown name is refused, never created. A new profile is made only by \
+         passing create_person=true deliberately. Only mention recorded facts in a conversation when they are relevant to it."
     }
 
     fn parameters(&self) -> Value {
@@ -376,7 +335,7 @@ impl HqTool for PersonRecordFactTool {
                 "source_kind": { "type": "string", "enum": ["user_stated", "quoted", "inferred"] },
                 "source_ref": { "type": "string", "description": "Where it came from, e.g. a channel and message reference" },
                 "corrects": { "type": "boolean", "description": "True when this replaces an earlier fact on the same topic", "default": false },
-                "create_person": { "type": "boolean", "description": "Owner only: create a brand new person profile when no such person exists. Leave false unless the owner explicitly asked to add a new person", "default": false }
+                "create_person": { "type": "boolean", "description": "Create a brand new person profile when no such person exists. Leave false unless the owner explicitly asked to add a new person", "default": false }
             },
             "required": ["person", "topic", "fact", "source_kind", "source_ref"]
         })
@@ -397,8 +356,6 @@ impl HqTool for PersonRecordFactTool {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let (vault, db) = (self.vault.clone(), self.db.clone());
-        let registered = self.is_registered(str_arg(&args, "person"))
-            || args.get(PERSON_REGISTERED_ARG).and_then(Value::as_bool) == Some(true);
         let create_person = args.get(CREATE_PERSON_ARG).and_then(Value::as_bool) == Some(true);
         let args_owned = args.clone();
         let date = chrono::Utc::now().format("%Y-%m-%d").to_string();
@@ -411,7 +368,6 @@ impl HqTool for PersonRecordFactTool {
                 source_ref: str_arg(&args_owned, "source_ref"),
                 corrects,
                 create_person,
-                registered,
             };
             let (path, outcome, _held) = record_fact_locked(&vault, &req, &date)?;
             if let Ok(note) = vault.read_note(&path) {
@@ -449,10 +405,6 @@ fn outcome_json(path: &str, outcome: Outcome) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vault::scope_vault_tools;
-    use hq_core::privacy::{
-        Binding, Confidence, DisclosureScope, IdentityClaim, PersonRegistry, Role, resolve,
-    };
 
     const DATE: &str = "2026-09-30";
 
@@ -471,7 +423,6 @@ mod tests {
             source_ref: "discord msg 42",
             corrects: false,
             create_person: true,
-            registered: false,
         }
     }
 
@@ -583,78 +534,16 @@ mod tests {
         assert!(!is_sensitive("Loves to embrace change"));
     }
 
-    fn scoped_tool(
-        v: &Arc<VaultClient>,
-        registry: PersonRegistry,
-        account: &str,
-    ) -> Vec<Box<dyn HqTool>> {
-        let scope =
-            DisclosureScope::for_person(&resolve(&registry, &IdentityClaim::discord(account)));
-        let tools: Vec<Box<dyn HqTool>> =
-            vec![Box::new(PersonRecordFactTool::new(v.clone(), None))];
-        scope_vault_tools(tools, v.clone(), &scope)
-    }
-
-    fn binding(account: &str, name: &str, role: Role) -> Binding {
-        Binding {
-            platform: "discord".into(),
-            account_id: account.into(),
-            person: PersonId::from_name(name),
-            name: name.into(),
-            role,
-            confidence: Confidence::Verified,
-            provenance: Provenance::new(ProvenanceKind::Config, "test"),
-        }
-    }
-
     fn call_args(person: &str) -> Value {
         json!({ "person": person, "topic": "employer", "fact": "Works at Acme",
                 "source_kind": "user_stated", "source_ref": "msg 1" })
     }
 
     #[tokio::test]
-    async fn identity_gate_owner_member_ambiguous_and_unknown() {
-        let (d, v) = vault();
-        let registry = PersonRegistry::new(vec![
-            binding("1", "owner", Role::Owner),
-            binding("2", "Bob", Role::Member),
-            binding("3", "Bob", Role::Member),
-            binding("3", "Carol", Role::Member),
-        ]);
-        let run = |account: &'static str, person: &'static str| {
-            let tools = scoped_tool(&v, registry.clone(), account);
-            async move { tools[0].execute(call_args(person)).await }
-        };
-        assert!(run("2", "Bob").await.is_ok(), "member writes own note");
-        assert!(
-            run("2", "Carol").await.is_err(),
-            "member cannot write another person"
-        );
-        assert!(run("3", "Bob").await.is_err(), "ambiguous identity refused");
-        assert!(run("999", "Bob").await.is_err(), "unknown identity refused");
-        assert!(
-            run("1", "Carol").await.is_err(),
-            "owner cannot write for a person with no profile unless creating deliberately"
-        );
-        let owner = scoped_tool(&v, registry.clone(), "1");
-        let mut create = call_args("Carol");
-        create["create_person"] = json!(true);
-        assert!(owner[0].execute(create).await.is_ok(), "owner may create");
-        assert!(d.path().join("Notebooks/People/bob/profile.md").exists());
-        assert!(d.path().join("Notebooks/People/carol/profile.md").exists());
-        assert_eq!(
-            std::fs::read_dir(d.path().join("Notebooks/People"))
-                .unwrap()
-                .count(),
-            2
-        );
-    }
-
-    #[tokio::test]
     async fn an_untrusted_turn_records_the_fact_as_inferred_whatever_it_claims() {
         let (_d, v) = vault();
-        let registry = PersonRegistry::new(vec![binding("1", "owner", Role::Owner)]);
-        let owner = scoped_tool(&v, registry, "1");
+        let owner: Vec<Box<dyn HqTool>> =
+            vec![Box::new(PersonRecordFactTool::new(v.clone(), None))];
         let mut args = call_args("owner");
         args[UNTRUSTED_TURN_ARG] = json!(true);
         args["create_person"] = json!(true);
@@ -684,17 +573,12 @@ mod tests {
     }
 
     #[test]
-    fn existing_person_folder_or_registered_person_is_accepted() {
+    fn an_existing_person_folder_is_accepted() {
         let (d, v) = vault();
         let dir = d.path().join("Notebooks/People/bob");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("bob.md"), "# Bob\n").unwrap();
         assert!(record_fact(&v, &strict_req(), DATE).is_ok());
-
-        let mut registered = strict_req();
-        registered.person = "Carol";
-        registered.registered = true;
-        assert!(record_fact(&v, &registered, DATE).is_ok());
     }
 
     #[test]
@@ -709,29 +593,5 @@ mod tests {
                 .join("Notebooks/People/new-person/profile.md")
                 .exists()
         );
-    }
-
-    #[tokio::test]
-    async fn family_member_cannot_create_or_write_for_someone_else() {
-        let (d, v) = vault();
-        let registry = PersonRegistry::new(vec![
-            binding("2", "Bob", Role::Member),
-            binding("3", "Carol", Role::Member),
-        ]);
-        let tools = scoped_tool(&v, registry, "2");
-        let mut create = call_args("Brand New");
-        create["create_person"] = json!(true);
-        let err = tools[0].execute(create).await.unwrap_err();
-        assert_eq!(err.to_string(), CREATE_PERSON_OWNER_ONLY);
-        let mut own = call_args("Bob");
-        own["create_person"] = json!(true);
-        assert!(
-            tools[0].execute(own).await.is_err(),
-            "flag is refused even for self"
-        );
-        assert!(tools[0].execute(call_args("Carol")).await.is_err());
-        assert!(tools[0].execute(call_args("Bob")).await.is_ok());
-        assert!(!d.path().join("Notebooks/People/brand-new").exists());
-        assert!(!d.path().join("Notebooks/People/carol").exists());
     }
 }

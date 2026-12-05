@@ -55,9 +55,9 @@ impl std::fmt::Display for NotOwnerChat {
 
 impl std::error::Error for NotOwnerChat {}
 
-/// Why a watch in a guest's chat was stopped instead of fired.
+/// Why a watch in a chat that is not the owner's was stopped instead of fired.
 pub(crate) const NOT_OWNER_CHAT_REASON: &str =
-    "Watches run only in the owner's chat, and this one is a guest's.";
+    "Watches run only in the owner's chat, and this one is not.";
 
 /// Default poll cadence for the watch scheduler.
 pub const DEFAULT_POLL_SECS: u64 = 30;
@@ -232,8 +232,8 @@ pub(crate) struct WatchSurface<K> {
     pub files: Option<Arc<dyn Fn(K) -> FileTarget + Send + Sync>>,
     /// Whether this chat is the owner's, asked again before every watch firing
     /// and sub-agent follow-up. Those turns run unattended with the owner's
-    /// tools, so a guest's chat (a Telegram guest, the Discord family channel
-    /// and its threads) never gets one, whoever created the row.
+    /// tools, so a chat that is no longer the owner's never gets one, whoever
+    /// created the row.
     pub owner_chat: Arc<dyn Fn(K) -> bool + Send + Sync>,
 }
 

@@ -1418,7 +1418,7 @@ async fn the_watch_tool_defaults_drive_on_and_never_turns_it_back_on() {
         Ok(())
     })
     .unwrap();
-    let tools = tools::create_harness_session_tools(db.clone(), Some(chat(true)), None);
+    let tools = tools::create_harness_session_tools(db.clone(), Some(chat(true)));
     let watch_tool = tools
         .iter()
         .find(|t| t.name() == "harness_session_watch")
@@ -1496,8 +1496,7 @@ async fn the_watch_tool_defaults_drive_on_and_never_turns_it_back_on() {
         "and it is stamped with the work it is about"
     );
 
-    let strict_tools =
-        tools::create_harness_session_tools(db.clone(), Some(strict_chat(true)), None);
+    let strict_tools = tools::create_harness_session_tools(db.clone(), Some(strict_chat(true)));
     let strict_watch = strict_tools
         .iter()
         .find(|t| t.name() == "harness_session_watch")
@@ -2814,7 +2813,7 @@ fn tool(
     chat: Option<WatchingChat>,
     name: &str,
 ) -> Box<dyn crate::registry::HqTool> {
-    tools::create_harness_session_tools(db.clone(), chat, None)
+    tools::create_harness_session_tools(db.clone(), chat)
         .into_iter()
         .find(|t| t.name() == name)
         .unwrap()
@@ -3945,7 +3944,7 @@ async fn a_connection_reads_the_state_of_only_the_sessions_it_may_drive() {
     }
     db.with_conn(|c| registry::set_parent(c, "hs-worker", "hs-claude", 1))
         .unwrap();
-    let tools = tools::create_harness_session_tools(db.clone(), None, None);
+    let tools = tools::create_harness_session_tools(db.clone(), None);
     let tool = |name: &str| tools.iter().find(|t| t.name() == name).unwrap();
     let connector = json!({ CONNECTOR_ARG: "Claude" });
     let listed = |v: Value| {
@@ -5301,7 +5300,7 @@ async fn a_tainted_turn_types_only_into_a_session_its_own_chat_watches() {
         Ok(())
     })
     .unwrap();
-    let tools = tools::create_harness_session_tools(db.clone(), Some(chat(false)), None);
+    let tools = tools::create_harness_session_tools(db.clone(), Some(chat(false)));
     let args = |target: &str| json!({"session_id": target, "text": "push it", "seq": 1, "option": 1, UNTRUSTED_TURN_ARG: true});
     for name in ["harness_session_send", "harness_session_answer"] {
         let tool = tools.iter().find(|t| t.name() == name).unwrap();
@@ -5321,7 +5320,7 @@ async fn a_tainted_turn_types_only_into_a_session_its_own_chat_watches() {
         }
     }
     // With no web chat (a relay, an MCP client) a tainted turn types into nothing.
-    let relay = tools::create_harness_session_tools(db.clone(), None, None);
+    let relay = tools::create_harness_session_tools(db.clone(), None);
     let send = relay
         .iter()
         .find(|t| t.name() == "harness_session_send")

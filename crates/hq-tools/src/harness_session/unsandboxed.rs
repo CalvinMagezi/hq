@@ -81,7 +81,7 @@ fn plain(s: &str) -> bool {
 
 /// Why this call may not be asked about at all, or `None` when the owner may be asked. Checked
 /// before any card is made and again in the tool, so a refusal never costs the owner an approval.
-pub fn refusal(args: &Value, cfg: &AgentHostConfig, guest: bool) -> Option<String> {
+pub fn refusal(args: &Value, cfg: &AgentHostConfig) -> Option<String> {
     if let Some(v) = args.get(ARG).filter(|v| !v.is_null()) {
         let ok = v.as_str().is_some_and(|s| {
             matches!(
@@ -103,9 +103,6 @@ pub fn refusal(args: &Value, cfg: &AgentHostConfig, guest: bool) -> Option<Strin
         return Some(
             "Starting a helper with no sandbox at all is turned off (agent_host.unsandboxed.full_enabled). Use sandbox \"off\", or ask the owner to turn it on.".into(),
         );
-    }
-    if guest {
-        return Some("Only the owner can start a helper without its sandbox.".into());
     }
     // A helper, a connector, the handoff key and a team all start helpers on behalf of someone
     // else. None of them may ask for a wider sandbox than their own, whatever a marker says.
@@ -534,10 +531,10 @@ mod tests {
         assert!(requested(&call()));
         assert!(!requested(&json!({"sandbox": "on"})));
         assert!(!requested(&json!({})));
-        assert_eq!(refusal(&json!({"sandbox": "on"}), &cfg(), false), None);
-        assert!(refusal(&json!({"sandbox": "full"}), &cfg(), false).is_some());
-        assert!(refusal(&json!({"sandbox": true}), &cfg(), false).is_some());
-        assert_eq!(refusal(&call(), &cfg(), false), None);
+        assert_eq!(refusal(&json!({"sandbox": "on"}), &cfg()), None);
+        assert!(refusal(&json!({"sandbox": "full"}), &cfg()).is_some());
+        assert!(refusal(&json!({"sandbox": true}), &cfg()).is_some());
+        assert_eq!(refusal(&call(), &cfg()), None);
     }
 
     #[test]
@@ -546,15 +543,11 @@ mod tests {
         a["sandbox"] = json!("none");
         assert_eq!(level(&a), Some(Lift::Full));
         assert_eq!(level(&call()), Some(Lift::Wide));
-        assert_eq!(refusal(&a, &cfg(), false), None);
+        assert_eq!(refusal(&a, &cfg()), None);
         let mut no_full = cfg();
         no_full.unsandboxed.full_enabled = false;
-        assert!(
-            refusal(&a, &no_full, false)
-                .unwrap()
-                .contains("full_enabled")
-        );
-        assert_eq!(refusal(&call(), &no_full, false), None);
+        assert!(refusal(&a, &no_full).unwrap().contains("full_enabled"));
+        assert_eq!(refusal(&call(), &no_full), None);
         let card = describe(&a).unwrap();
         for part in [
             "NO SANDBOX AT ALL",
@@ -570,15 +563,10 @@ mod tests {
     }
 
     #[test]
-    fn a_global_off_a_guest_and_every_proxy_for_someone_else_are_refused_before_asking() {
+    fn a_global_off_and_every_proxy_for_someone_else_are_refused_before_asking() {
         let mut off = cfg();
         off.unsandboxed.enabled = false;
-        assert!(
-            refusal(&call(), &off, false)
-                .unwrap()
-                .contains("turned off")
-        );
-        assert!(refusal(&call(), &cfg(), true).is_some());
+        assert!(refusal(&call(), &off).unwrap().contains("turned off"));
         for key in [
             "from_session",
             "_hq_caller_session",
@@ -589,7 +577,7 @@ mod tests {
         ] {
             let mut a = call();
             a[key] = json!("x");
-            assert!(refusal(&a, &cfg(), false).is_some(), "{key}");
+            assert!(refusal(&a, &cfg()).is_some(), "{key}");
         }
     }
 
@@ -603,23 +591,23 @@ mod tests {
         ] {
             let mut a = call();
             a[REASON_ARG] = bad;
-            assert!(refusal(&a, &cfg(), false).is_some());
+            assert!(refusal(&a, &cfg()).is_some());
         }
         let mut a = call();
         a.as_object_mut().unwrap().remove(REASON_ARG);
-        assert!(refusal(&a, &cfg(), false).is_some());
+        assert!(refusal(&a, &cfg()).is_some());
         for h in [json!("auto"), json!("")] {
             let mut a = call();
             a["harness"] = h;
-            assert!(refusal(&a, &cfg(), false).unwrap().contains("harness"));
+            assert!(refusal(&a, &cfg()).unwrap().contains("harness"));
         }
         let mut a = call();
         a["harness"] = json!("codex");
-        assert_eq!(refusal(&a, &cfg(), false), None);
+        assert_eq!(refusal(&a, &cfg()), None);
         a["policy"] = json!("None");
-        assert!(refusal(&a, &cfg(), false).unwrap().contains("policy"));
+        assert!(refusal(&a, &cfg()).unwrap().contains("policy"));
         a["policy"] = json!("builder");
-        assert_eq!(refusal(&a, &cfg(), false), None);
+        assert_eq!(refusal(&a, &cfg()), None);
     }
 
     #[test]

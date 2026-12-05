@@ -1,0 +1,1 @@
+**`/new`, `/reset` and `/focus` are gone from Telegram, Discord and the terminal chat.** They only cleared a relay's own short window, and HQ now reads the one main chat, so they no longer changed what it sees. Use an off-the-record message, an edit, or a topic instead. The web socket also stops filtering a literal `/reset`.

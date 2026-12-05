@@ -46,14 +46,6 @@ pub(crate) struct ChannelState {
     /// this field existed still deserializes cleanly.
     #[serde(default)]
     pub pinned_permission_preset: Option<hq_core::types::PermissionPreset>,
-    /// Always "hq". Only written, for one release, so a rollback to a binary
-    /// that still requires `harness` keeps loading chats saved by this one.
-    #[serde(rename = "harness", default = "legacy_harness", skip_deserializing)]
-    legacy_harness: String,
-}
-
-fn legacy_harness() -> String {
-    "hq".to_string()
 }
 
 impl ChannelState {
@@ -64,7 +56,6 @@ impl ChannelState {
             turn_in_flight: false,
             pending_steer: None,
             pinned_permission_preset: None,
-            legacy_harness: legacy_harness(),
         }
     }
 
@@ -856,32 +847,31 @@ pub(crate) fn progress_sink(
 #[cfg(test)]
 mod tests;
 
-/// Mailbox senders that are part of a chat, not notifications: a family member's request in a
-/// Discord chat waits for the owner's answer in that chat. Each is reserved
-/// (`hq_core::mailbox::RESERVED_SENDERS`), so no tool can send as one, and the relay mailbox
-/// takes no broadcasts.
-const CHAT_FLOW_SENDERS: &[&str] = &[hq_core::mailbox::FAMILY_CONFIRM_SENDER];
-
-/// Empties the relay mailbox. Notices are dropped, since chat relays carry chat only; the chat
-/// flows among them are returned to the caller.
-pub fn take_chat_flows(vault_path: &Path) -> Vec<hq_core::types::MailboxMessage> {
-    let messages = match hq_core::mailbox::receive_messages(vault_path, "relay") {
-        Ok(messages) => messages,
+/// Empties the relay mailbox, which chat relays do not carry: notices are dropped, and the
+/// inbox (web, web push and the phone app) is where the owner sees what needs them.
+pub fn drain_relay_mailbox(vault_path: &Path) -> usize {
+    match hq_core::mailbox::receive_messages(vault_path, "relay") {
+        Ok(messages) => messages.len(),
         Err(e) => {
             tracing::debug!(error = %e, "relay: could not read the relay mailbox");
-            return Vec::new();
+            0
         }
-    };
-    let (flows, notices): (Vec<_>, Vec<_>) = messages
-        .into_iter()
-        .partition(|m| CHAT_FLOW_SENDERS.contains(&m.from.as_str()));
-    if !notices.is_empty() {
-        tracing::debug!(
-            dropped = notices.len(),
-            "relay: dropped notices; chat relays carry chat only"
-        );
     }
-    flows
+}
+
+/// Drains the relay mailbox every 45 seconds so it cannot grow. Sends nothing.
+pub async fn run_mailbox_drain(vault_path: std::sync::Arc<std::path::PathBuf>) {
+    let mut interval = tokio::time::interval(std::time::Duration::from_secs(45));
+    loop {
+        interval.tick().await;
+        let dropped = drain_relay_mailbox(&vault_path);
+        if dropped > 0 {
+            tracing::debug!(
+                dropped,
+                "relay: dropped notices; chat relays carry chat only"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -889,14 +879,9 @@ mod chat_only_tests {
     use super::*;
 
     #[test]
-    fn the_relay_mailbox_is_emptied_and_only_chat_flows_come_back() {
+    fn the_relay_mailbox_is_emptied() {
         let vault = tempfile::tempdir().unwrap();
-        for from in [
-            "value-bus",
-            "session-supervisor",
-            "family-confirm",
-            "agent-host",
-        ] {
+        for from in ["value-bus", "session-supervisor", "agent-host"] {
             let msg = hq_core::mailbox::new_message(
                 from,
                 "relay",
@@ -907,20 +892,11 @@ mod chat_only_tests {
             );
             hq_core::mailbox::send_message(vault.path(), &msg).unwrap();
         }
-        let flows = take_chat_flows(vault.path());
-        let senders: Vec<&str> = flows.iter().map(|m| m.from.as_str()).collect();
-        assert_eq!(senders, ["family-confirm"]);
+        assert_eq!(drain_relay_mailbox(vault.path()), 3);
         assert!(
             hq_core::mailbox::peek_messages(vault.path(), "relay")
                 .unwrap()
                 .is_empty()
         );
-    }
-
-    #[test]
-    fn every_chat_flow_sender_is_one_no_tool_can_claim() {
-        for sender in CHAT_FLOW_SENDERS {
-            assert!(hq_core::mailbox::is_reserved_sender(sender), "{sender}");
-        }
     }
 }

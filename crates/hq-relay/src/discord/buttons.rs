@@ -1,4 +1,4 @@
-//! Status embed, the family request buttons, and parsers for buttons on older messages.
+//! Status embed and parsers for buttons on older messages.
 
 use super::*;
 
@@ -15,8 +15,6 @@ const EMAIL_SEND_PREFIX: &str = "email_send_";
 const EMAIL_SKIP_PREFIX: &str = "email_skip_";
 const VALUE_APPROVE_PREFIX: &str = "value_approve_";
 const VALUE_DISMISS_PREFIX: &str = "value_dismiss_";
-const FAMILY_APPROVE_PREFIX: &str = "family_approve_";
-const FAMILY_DENY_PREFIX: &str = "family_deny_";
 
 /// Parse an email-triage button custom_id back to (action, token).
 pub(crate) fn parse_email_button_id(custom_id: &str) -> Option<(&str, &str)> {
@@ -38,46 +36,6 @@ pub(crate) fn parse_value_button_id(custom_id: &str) -> Option<(&str, &str)> {
     } else {
         None
     }
-}
-
-/// Build a Discord button custom_id for a family-action approve action.
-pub(crate) fn make_family_approve_button_id(token: &str) -> String {
-    format!("{FAMILY_APPROVE_PREFIX}{token}")
-}
-
-/// Build a Discord button custom_id for a family-action deny action.
-pub(crate) fn make_family_deny_button_id(token: &str) -> String {
-    format!("{FAMILY_DENY_PREFIX}{token}")
-}
-
-/// Parse a family-action button custom_id back to (action, token).
-pub(crate) fn parse_family_button_id(custom_id: &str) -> Option<(&str, &str)> {
-    if let Some(id) = custom_id.strip_prefix(FAMILY_APPROVE_PREFIX) {
-        Some(("approve", id))
-    } else if let Some(id) = custom_id.strip_prefix(FAMILY_DENY_PREFIX) {
-        Some(("deny", id))
-    } else {
-        None
-    }
-}
-
-/// Build a Discord message for a family-action confirmation with Approve/Deny buttons.
-pub(crate) fn build_family_action_message(
-    text: &str,
-    token: &str,
-) -> serenity::builder::CreateMessage {
-    use serenity::builder::{CreateActionRow, CreateButton};
-    use serenity::model::application::ButtonStyle;
-
-    let approve_btn = CreateButton::new(make_family_approve_button_id(token))
-        .label("Approve")
-        .style(ButtonStyle::Success);
-    let deny_btn = CreateButton::new(make_family_deny_button_id(token))
-        .label("Deny")
-        .style(ButtonStyle::Danger);
-    let row = CreateActionRow::Buttons(vec![approve_btn, deny_btn]);
-
-    CreateMessage::new().content(text).components(vec![row])
 }
 
 /// Bounds and character-class validation for tokens embedded in Discord button
@@ -121,28 +79,6 @@ mod tests {
         );
         assert_eq!(parse_value_button_id("email_send_a1b2c3d4"), None);
         assert_eq!(parse_value_button_id("skip_prop-1"), None);
-    }
-
-    #[test]
-    fn family_button_id_round_trips() {
-        assert_eq!(
-            make_family_approve_button_id("a1b2c3d4"),
-            "family_approve_a1b2c3d4"
-        );
-        assert_eq!(
-            make_family_deny_button_id("a1b2c3d4"),
-            "family_deny_a1b2c3d4"
-        );
-        assert_eq!(
-            parse_family_button_id("family_approve_a1b2c3d4"),
-            Some(("approve", "a1b2c3d4"))
-        );
-        assert_eq!(
-            parse_family_button_id("family_deny_a1b2c3d4"),
-            Some(("deny", "a1b2c3d4"))
-        );
-        assert_eq!(parse_family_button_id("email_send_a1b2c3d4"), None);
-        assert_eq!(parse_family_button_id("value_approve_a1b2c3d4"), None);
     }
 
     #[test]

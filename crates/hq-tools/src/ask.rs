@@ -16,7 +16,6 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::family_guest::FamilyGuestContext;
 use crate::registry::HqTool;
 use crate::util::arg_str;
 
@@ -235,16 +234,6 @@ impl RateLimiter {
         }
         calls.push_back(now);
         Ok(())
-    }
-}
-
-fn refuse_family_guest(guest: &Option<FamilyGuestContext>) -> Result<()> {
-    match guest {
-        Some(g) => bail!(
-            "{} cannot ask HQ through this tool: it is for the owner's own MCP clients.",
-            g.name
-        ),
-        None => Ok(()),
     }
 }
 
@@ -467,7 +456,6 @@ pub struct HqAskTool {
     db: Arc<Database>,
     runner: RunnerCell,
     limiter: RateLimiter,
-    family_guest: Option<FamilyGuestContext>,
     job: Option<AskJob>,
 }
 
@@ -500,7 +488,6 @@ impl HqTool for HqAskTool {
         "chat"
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        refuse_family_guest(&self.family_guest)?;
         let req = AskArgs::parse(&args)?;
         let runner = self
             .runner
@@ -645,7 +632,6 @@ impl HqAskTool {
 pub struct HqAskResultTool {
     db: Arc<Database>,
     runner: RunnerCell,
-    family_guest: Option<FamilyGuestContext>,
 }
 
 #[async_trait]
@@ -670,7 +656,6 @@ impl HqTool for HqAskResultTool {
         "chat"
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        refuse_family_guest(&self.family_guest)?;
         let ask_id = arg_str(&args, "ask_id");
         let scope = AskScope::from_args(&args);
         let row = self
@@ -685,32 +670,19 @@ impl HqTool for HqAskResultTool {
     }
 }
 
-/// `family_guest` is the calling Discord guest, if any; guests are refused.
-pub fn create_ask_tools(
-    db: Arc<Database>,
-    family_guest: Option<FamilyGuestContext>,
-) -> Vec<Box<dyn HqTool>> {
-    create_ask_tools_with(db, shared_runner_cell(), family_guest)
+pub fn create_ask_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
+    create_ask_tools_with(db, shared_runner_cell())
 }
 
-pub fn create_ask_tools_with(
-    db: Arc<Database>,
-    runner: RunnerCell,
-    family_guest: Option<FamilyGuestContext>,
-) -> Vec<Box<dyn HqTool>> {
+pub fn create_ask_tools_with(db: Arc<Database>, runner: RunnerCell) -> Vec<Box<dyn HqTool>> {
     vec![
         Box::new(HqAskTool {
             db: db.clone(),
             runner: runner.clone(),
             limiter: RateLimiter::new(ASKS_PER_WINDOW, RATE_WINDOW),
-            family_guest: family_guest.clone(),
             job: None,
         }),
-        Box::new(HqAskResultTool {
-            db,
-            runner,
-            family_guest,
-        }),
+        Box::new(HqAskResultTool { db, runner }),
     ]
 }
 
@@ -725,7 +697,6 @@ pub(crate) fn create_worker_ask_tool(
         db,
         runner,
         limiter: RateLimiter::new(ASKS_PER_WINDOW, RATE_WINDOW),
-        family_guest: None,
         job: Some(job),
     })
 }

@@ -561,17 +561,6 @@ pub(crate) enum Commands {
         url: Option<String>,
     },
 
-    /// Deprecated: `hq mcp install --target project [path]`
-    #[command(hide = true)]
-    Link { path: Option<String> },
-
-    /// Deprecated: `hq mcp install|status|remove --target project [path]`
-    #[command(hide = true)]
-    Cursor {
-        #[command(subcommand)]
-        action: CursorAction,
-    },
-
     /// Start the MCP stdio server (used by Claude Desktop / editors)
     #[command(name = "mcp-serve", hide = true)]
     McpServe {
@@ -770,23 +759,4 @@ pub(crate) enum Commands {
 
     /// Show version and build info
     Version,
-}
-
-#[derive(Subcommand)]
-pub(crate) enum CursorAction {
-    Link {
-        path: Option<String>,
-        /// Ignored; kept so old scripts still parse.
-        #[arg(long)]
-        gitignore_rules: bool,
-    },
-    Status {
-        path: Option<String>,
-    },
-    Refresh {
-        path: Option<String>,
-    },
-    Unlink {
-        path: Option<String>,
-    },
 }

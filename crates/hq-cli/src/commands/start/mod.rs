@@ -172,20 +172,9 @@ fn spawn_discord(config: &HqConfig, vault: &Arc<VaultClient>, db: &Arc<Database>
     };
     let (vault, db) = (vault.clone(), db.clone());
     let allowed_user_ids = config.relay.discord_allowed_user_ids.clone();
-    let family_channel_id = config.relay.discord_family_channel_id;
-    let family_users = config.relay.discord_family_users.clone();
     tokio::spawn(async move {
         info!("discord: starting relay");
-        let result = relay::run_discord_relay(
-            &token,
-            vault,
-            db,
-            allowed_user_ids,
-            family_channel_id,
-            family_users,
-            None,
-        )
-        .await;
+        let result = relay::run_discord_relay(&token, vault, db, allowed_user_ids, None).await;
         if let Err(e) = result {
             tracing::error!("discord relay error: {e}");
         }
@@ -415,8 +404,6 @@ async fn start_discord(
         vault,
         db,
         config.relay.discord_allowed_user_ids.clone(),
-        config.relay.discord_family_channel_id,
-        config.relay.discord_family_users.clone(),
         None,
     )
     .await

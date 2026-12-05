@@ -86,57 +86,15 @@ async fn dispatch_hq_native(
     discord_ctx: serenity::prelude::Context,
     placeholder_id: serenity::model::prelude::MessageId,
     mirror: Mirror,
-    guest_name: Option<String>,
-    scope: hq_core::privacy::DisclosureScope,
     untrusted_input: Option<String>,
 ) -> Result<String> {
     let config = crate::native_run::load_config("discord dispatch");
     // A Discord message was just received; a live person is driving this turn.
-    let (mut session, repo_root) = crate::native_run::relay_session(&config, true);
-    if guest_name.is_some() {
-        session.max_budget_usd = crate::native_run::guest_cap(&config);
-    }
-    let mut instructions = strip_loaded_soul(system_prompt, &config.vault_path);
-    let owner = config.relay.owner_name();
-    let allowed = config.relay.discord_family_allowed_harnesses.clone();
-    if let Some(ref name) = guest_name {
-        let harness_rule = if allowed.is_empty() {
-            String::new()
-        } else {
-            format!(
-                " If {name} asks for development/coding work through the host, you may only \
-launch these harnesses: {}. Tell {name} plainly if that limits what you can do.",
-                allowed.join(", ")
-            )
-        };
-        let block = format!(
-            "You're talking with {name}, a trusted family member of {owner}'s (not {owner} \
-themselves) with full access to your tools. Before doing anything genuinely \
-risky, irreversible, or externally-visible on {owner}'s behalf (spending \
-money, sending something in their name, deleting or changing real data, \
-infrastructure changes), stop and check with {owner} first rather than \
-proceeding. Any remote MCP tool call is handled automatically: it will pause \
-and ask {owner} for you, so just tell {name} you're checking with {owner} \
-rather than trying to work around it.{harness_rule}\n\n"
-        );
-        instructions = format!("{block}{instructions}");
-    }
-    if let Some(notice) = scope.prompt_notice() {
-        instructions = format!("{notice}{instructions}");
-    }
+    let (session, repo_root) = crate::native_run::relay_session(&config, true);
+    let instructions = strip_loaded_soul(system_prompt, &config.vault_path);
     let inputs = crate::native_run::turn_inputs(threads, channel_key).await;
 
-    let mut identity = hq_core::identity::RequestIdentity::from_discord(channel_key);
-    identity.scope = scope;
-    if let Some(ref name) = guest_name {
-        identity.user_name = name.clone();
-        identity.family_guest = Some(hq_core::identity::FamilyGuestInfo {
-            name: name.clone(),
-            origin_channel_id: channel_key,
-            owner_name: owner,
-            allowed_harnesses: allowed,
-        });
-    }
+    let identity = hq_core::identity::RequestIdentity::from_discord(channel_key);
     let channel = ChannelId::new(channel_key);
     let send = dc_sender(discord_ctx.http.clone(), channel);
     let row = TurnRow::register(
@@ -150,7 +108,7 @@ rather than trying to work around it.{harness_rule}\n\n"
     let (history, history_taint) =
         crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
     let (place, on_taint) = (mirror.place.clone(), mirror.taint_sink());
-    // A long turn's files go on to the owner's own chat only, never a guest's.
+    // A long turn's files go on to the owner's own chat only.
     let files = crate::turn_files::FileDelivery::for_turn(
         &config,
         place
@@ -207,7 +165,7 @@ rather than trying to work around it.{harness_rule}\n\n"
     drop(_ticker);
     crate::native_run::clear_cancel(threads, channel_key).await;
     row.close(&run);
-    crate::native_run::fold_after_turn(row.db.as_ref(), &config, &place, guest_name.as_deref());
+    crate::native_run::fold_after_turn(row.db.as_ref(), &config, &place);
     run.map(|r| r.text)
 }
 
@@ -283,8 +241,6 @@ pub(super) async fn dispatch_hq(
     placeholder_id: serenity::model::prelude::MessageId,
     images: Vec<hq_core::types::ImageAttachment>,
     mirror: Mirror,
-    guest_name: Option<String>,
-    scope: hq_core::privacy::DisclosureScope,
     untrusted_input: Option<String>,
 ) -> Result<Result<String>, &'static str> {
     {
@@ -304,8 +260,6 @@ pub(super) async fn dispatch_hq(
         discord_ctx,
         placeholder_id,
         mirror,
-        guest_name,
-        scope,
         untrusted_input,
     )
     .await;

@@ -89,7 +89,7 @@ pub mod write_policy;
 
 // These modules now live in `hq-tool-api` (they depend only on `hq-core`). Re-exported under the
 // same names so `hq_tools::registry::...` and `crate::registry::...` keep resolving.
-pub use hq_tool_api::{family_confirm, family_guest, registry, util};
+pub use hq_tool_api::{registry, util};
 
 pub use external_runner::run_external_cli_harness_strict;
 pub use registry::{HqTool, ToolRegistry, ToolSummary};

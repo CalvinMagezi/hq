@@ -171,7 +171,7 @@ and so on), the same rule as other vault writes. Whoever calls it, an import nev
 writes a note into `skills/`, `_skills/`, `_commands/`, `agents/` or `_mailboxes/`
 (their files become instructions) or into `_system/`, `_threads/` or `_data/`. A session that has run an import
 counts as having read untrusted content, because the preview is the document's
-text. Restricted audiences (family members, guests) cannot use either tool.
+text.
 
 `convert_to_markdown` accepts an absolute path or one relative to the vault, returns
 `markdown`, `title` and a `report`, and writes nothing. Use it to read a file without

@@ -113,7 +113,7 @@ Claude). Three rules cut it:
 - The full key (`AGENTHQ_API_KEY`) may use both modes. The handoff key
   (`AGENTHQ_HANDOFF_API_KEY`) may ask only in `read_only` mode and can read back only the asks
   it made. A connector grant asks in its own `connector` scope and reads back only connector asks.
-  The Spark key cannot call either tool. Both tools refuse a Discord family guest.
+  The Spark key cannot call either tool.
 - At most 3 questions per key may be waiting at once (checked in the same transaction that files
   the ask), 6 new ones may start per minute (in memory), and 200 per 24 hours. A repeat call with a known
   `external_id` does not count.

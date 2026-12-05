@@ -18,15 +18,11 @@ use teloxide::types::{ChatAction, MessageId, ReactionType as TgReactionType, Rep
 use tokio::sync::Mutex as TokioMutex;
 use tracing::info;
 
-use super::access::{
-    ChatGate, TelegramRole, authorize_chat, guest_thread_is_new, mark_guest_intro_sent,
-    resolve_caller_context,
-};
-use super::caller_context::{CallerContext, build_caller_block, guest_intro_line};
+use super::access::{ChatGate, authorize_chat, resolve_caller_context};
+use super::caller_context::{CallerContext, build_caller_block};
 use super::commands::{
-    CommandContext, handle_backend, handle_cancel, handle_focus, handle_help, handle_login,
-    handle_model, handle_permission_pin, handle_reset, handle_status, normalize_command,
-    register_hq_commands,
+    CommandContext, handle_backend, handle_cancel, handle_help, handle_login, handle_model,
+    handle_permission_pin, handle_status, normalize_command, register_hq_commands,
 };
 use super::dispatch::{
     TG_MESSAGE_CHARS, TG_PROGRESS_CHARS, dispatch_hq, tg_file_target, tg_sender,
@@ -52,8 +48,8 @@ type Threads = Arc<TokioMutex<HashMap<i64, ChannelState>>>;
 /// thread title. Prefers group/channel title, then username, then first name,
 /// falling back to the raw chat id.
 /// Where a Telegram chat's messages are kept. Only the paired owner's own private chat appends
-/// to the main thread: a group, a co-owner listed in `telegram_users` or an allowed guest chat
-/// keeps a thread of its own, so nobody else's words land in the owner's main chat.
+/// to the main thread: a group keeps a thread of its own, so nobody else's words land in the
+/// owner's main chat.
 fn chat_place(chat: &teloxide::types::Chat, owner_chat: Option<i64>) -> ChatPlace {
     ChatPlace {
         platform: "telegram",
@@ -212,7 +208,7 @@ fn spawn_watch_scheduler(
         files: Some(Arc::new(move |chat: i64| {
             tg_file_target(file_bot.clone(), teloxide::types::ChatId(chat))
         })),
-        // Read fresh each time, so a chat demoted to guest stops getting firings.
+        // Read fresh each time, so an old watch in a chat that is no longer the owner's stops firing.
         owner_chat: Arc::new(|chat: i64| {
             let config = crate::native_run::load_config("telegram owner check");
             super::access::is_owner_chat(&config.vault_path, &config.relay, chat)
@@ -319,7 +315,6 @@ impl TgRelay {
             text_clean: &text_clean,
             text_lower: &text_lower,
             threads: self.threads.clone(),
-            caller: &caller,
             hq_cfg: &self.hq_cfg,
         };
         if run_commands(&cmd_ctx).await {
@@ -333,7 +328,7 @@ impl TgRelay {
             ControlFlow::Break(()) => return,
             ControlFlow::Continue(prompt) => prompt.unwrap_or(text),
         };
-        if self.token_reply(&bot, &msg, &caller, &raw_text).await {
+        if self.token_reply(&bot, &msg, &raw_text).await {
             return;
         }
         self.run_turn(&bot, &msg, caller, text, &text_clean, media.images)
@@ -381,7 +376,7 @@ impl TgRelay {
         Some(merge_album(parts))
     }
 
-    /// Log the caller, record owner presence, greet a new guest, and react 👀.
+    /// Log the caller, record owner presence and react 👀.
     async fn announce_caller(
         &self,
         bot: &Bot,
@@ -391,32 +386,23 @@ impl TgRelay {
         let chat_key = msg.chat.id.0;
         tracing::info!(
             chat_id = caller.caller_chat_id,
-            caller_role = ?caller.role,
             caller_name = %caller.display_name,
             "telegram: caller context"
         );
-        if caller.role == TelegramRole::Owner {
-            let detail = format!("chat: {chat_key}");
-            write_relay_status_fresh(
-                &self.vault_path,
-                "telegram",
-                "connected",
-                Some(&detail),
-                None,
-                Some(crate::relay_health::CONNECTED_FRESH_SECS),
-            );
-        }
-        if caller.role == TelegramRole::Guest && guest_thread_is_new(&self.vault_path, chat_key) {
-            let _ = bot
-                .send_message(msg.chat.id, guest_intro_line(caller))
-                .await;
-            mark_guest_intro_sent(&self.vault_path, chat_key);
-        }
+        let detail = format!("chat: {chat_key}");
+        write_relay_status_fresh(
+            &self.vault_path,
+            "telegram",
+            "connected",
+            Some(&detail),
+            None,
+            Some(crate::relay_health::CONNECTED_FRESH_SECS),
+        );
         react(bot, msg, "\u{1F440}").await;
     }
 
     /// While a turn runs, everything except /cancel is input for that turn, so
-    /// no command (not even /reset) runs against the busy ChannelState. This is
+    /// no command runs against the busy ChannelState. This is
     /// best-effort; `claim_turn` in `run_turn` is the authoritative check.
     async fn reply_if_busy(
         &self,
@@ -463,7 +449,6 @@ impl TgRelay {
             "telegram",
             msg.chat.id.0,
             Some(&caller.identity.user_id),
-            caller.role == TelegramRole::Owner,
             || Some(self.db.clone()),
         );
         match reply {
@@ -484,23 +469,8 @@ impl TgRelay {
 
     /// Email send/skip and value-bus approve/dismiss replies.
     /// Each acts only when its token matches something real; true when answered.
-    async fn token_reply(
-        &self,
-        bot: &Bot,
-        msg: &teloxide::types::Message,
-        caller: &CallerContext,
-        raw_text: &str,
-    ) -> bool {
-        let is_guest = caller.role == TelegramRole::Guest;
+    async fn token_reply(&self, bot: &Bot, msg: &teloxide::types::Message, raw_text: &str) -> bool {
         if let Some((action, token, revision)) = hq_daemon::parse_email_command(raw_text) {
-            if is_guest {
-                let reply = format!("Email approvals are for {} only.", caller.owner_name);
-                let _ = bot
-                    .send_message(msg.chat.id, reply)
-                    .link_preview_options(super::send::no_link_preview())
-                    .await;
-                return true;
-            }
             let resolved =
                 hq_daemon::resolve_email_action(&self.vault_path, &token, action, revision).await;
             if let Some(reply) = resolved {
@@ -511,7 +481,7 @@ impl TgRelay {
                 return true;
             }
         }
-        if !is_guest && let Some((action, token)) = hq_daemon::parse_value_command(raw_text) {
+        if let Some((action, token)) = hq_daemon::parse_value_command(raw_text) {
             match hq_daemon::record_engagement(&self.vault_path, &token, action) {
                 Ok(true) => {
                     let _ = bot.send_message(msg.chat.id, "Recorded.").await;
@@ -667,9 +637,7 @@ impl TgRelay {
 
 /// Built-in slash commands, in order. True when one of them consumed the message.
 async fn run_commands(ctx: &CommandContext<'_>) -> bool {
-    handle_reset(ctx).await.unwrap_or(false)
-        || handle_cancel(ctx).await.unwrap_or(false)
-        || handle_focus(ctx).await.unwrap_or(false)
+    handle_cancel(ctx).await.unwrap_or(false)
         || handle_model(ctx).await.unwrap_or(false)
         || handle_backend(ctx).await.unwrap_or(false)
         || handle_permission_pin(ctx).await.unwrap_or(false)

@@ -80,7 +80,7 @@ fn rig(plan: Plan) -> Rig {
     let cell: RunnerCell = Arc::new(OnceLock::new());
     let as_dyn: Arc<dyn AskRunner> = runner.clone();
     cell.set(as_dyn).ok();
-    let mut tools = create_ask_tools_with(db.clone(), cell, None);
+    let mut tools = create_ask_tools_with(db.clone(), cell);
     let result = tools.pop().unwrap();
     let ask = tools.pop().unwrap();
     Rig {
@@ -425,7 +425,7 @@ async fn a_failed_start_leaves_nothing_behind_and_the_call_can_be_retried() {
     let cell: RunnerCell = Arc::new(OnceLock::new());
     let as_dyn: Arc<dyn AskRunner> = refusing;
     cell.set(as_dyn).ok();
-    let ask = create_ask_tools_with(db.clone(), cell, None).remove(0);
+    let ask = create_ask_tools_with(db.clone(), cell).remove(0);
     let args = json!({"question": "q", "external_id": "retry-me", "wait_secs": 0});
     let err = ask.execute(args.clone()).await.unwrap_err();
     assert!(format!("{err:#}").contains("still running"), "{err:#}");
@@ -448,7 +448,7 @@ async fn a_failed_start_leaves_nothing_behind_and_the_call_can_be_retried() {
 async fn without_a_running_web_server_the_tool_says_so() {
     let db = Arc::new(Database::open_memory().unwrap());
     let cell: RunnerCell = Arc::new(OnceLock::new());
-    let ask = create_ask_tools_with(db.clone(), cell, None).remove(0);
+    let ask = create_ask_tools_with(db.clone(), cell).remove(0);
     let err = ask.execute(json!({"question": "q"})).await.unwrap_err();
     assert!(err.to_string().contains("running HQ web server"), "{err}");
     assert!(
@@ -456,25 +456,6 @@ async fn without_a_running_web_server_the_tool_says_so() {
             .unwrap()
             .is_empty()
     );
-}
-
-#[tokio::test]
-async fn family_guests_are_refused_by_both_tools() {
-    let db = Arc::new(Database::open_memory().unwrap());
-    let guest = FamilyGuestContext {
-        name: "Carol".into(),
-        origin_channel_id: 1,
-        owner_name: "Owner".into(),
-        allowed_harnesses: Vec::new(),
-    };
-    let tools = create_ask_tools_with(db, Arc::new(OnceLock::new()), Some(guest));
-    for tool in tools {
-        let err = tool
-            .execute(json!({"question": "q", "ask_id": "a"}))
-            .await
-            .unwrap_err();
-        assert!(err.to_string().contains("Carol cannot ask HQ"), "{err}");
-    }
 }
 
 #[test]
