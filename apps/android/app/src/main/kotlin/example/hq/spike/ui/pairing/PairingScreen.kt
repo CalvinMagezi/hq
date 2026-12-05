@@ -79,6 +79,7 @@ import example.hq.spike.R
 import example.hq.spike.ui.shell.ConfirmCopy
 import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.bridge.BridgePeer
+import example.hq.spike.bridge.BridgeSupervisor
 import example.hq.spike.bridge.BridgeState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
@@ -204,6 +205,7 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
             )
         }
         PairingWords.relayLine(bridge.relay)?.let { Text(it, style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(top = 4.dp)) }
+        RelayRow()
         BatteryNotice(bridge)
         Spacer(Modifier.height(20.dp))
         PillButton("Show a code", tag = "show-code") { vm.showCode() }
@@ -223,6 +225,50 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
             else -> peers.forEach { PeerRow(it) { vm.askRemove(it) } }
         }
     }
+}
+
+/** The owner's own relay: none by default, so nothing a third party runs carries even encrypted traffic. */
+@Composable
+private fun RelayRow() {
+    val context = LocalContext.current
+    var current by remember { mutableStateOf(BridgeSupervisor.relay(context)) }
+    var editing by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(PairingWords.RELAY_TITLE, style = HqType.BodyBold, color = Mts.Ink)
+            Text(PairingWords.relayValue(current), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.testTag("relay-value"))
+        }
+        TextButton(onClick = { editing = true }, modifier = Modifier.testTag("relay-edit")) {
+            Text(if (current == "none") PairingWords.RELAY_SET else PairingWords.RELAY_CHANGE, color = Mts.Ink, style = HqType.BodySmBold)
+        }
+    }
+    if (editing) {
+        RelayDialog(current, onSave = { text -> BridgeSupervisor.setRelay(context, text).also { if (it) current = BridgeSupervisor.relay(context) } }, onClose = { editing = false })
+    }
+}
+
+@Composable
+private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: () -> Unit) {
+    var text by remember { mutableStateOf(if (current == "none") "" else current) }
+    var bad by remember { mutableStateOf(false) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(PairingWords.RELAY_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
+        text = {
+            Column {
+                Text(PairingWords.RELAY_HELP, style = HqType.BodySm, color = Mts.InkMuted)
+                androidx.compose.material3.OutlinedTextField(
+                    value = text, onValueChange = { text = it.take(PairingWords.RELAY_MAX_CHARS); bad = false }, singleLine = true,
+                    placeholder = { Text(PairingWords.RELAY_HINT) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("relay-field"),
+                )
+                if (bad) Text(PairingWords.RELAY_BAD, style = HqType.BodySm, color = Mts.DangerText, modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { if (onSave(text.trim().ifEmpty { null })) onClose() else bad = true }) { Text(PairingWords.RELAY_SAVE, style = HqType.BodyBold, color = Mts.BrandBlue) } },
+        dismissButton = { TextButton(onClick = onClose) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
+        containerColor = Mts.Surface100,
+    )
 }
 
 /** Android may pause a sleeping app; the owner can allow this one to run freely (the same page as Settings, Keep running). */
@@ -401,7 +447,7 @@ private fun Joining(vm: PairingViewModel, bridge: BridgeState) {
                 PillButton("Done", tag = "joined-done") { vm.home() }
             }
             is JoinState.Failed -> {
-                Body(join.why, Modifier.testTag("join-failed"))
+                Body(PairingWords.joinFailed(join.why, bridge.relay), Modifier.testTag("join-failed"))
                 Spacer(Modifier.height(16.dp))
                 PillButton("Back", tag = "join-back") { vm.home() }
             }
