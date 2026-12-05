@@ -16,13 +16,13 @@ rules:
   # `env.SRC_SHA` is a commit id taken from our own workflow_run on main, never free text.
   template-injection:
     ignore:
-      - windows-lite.yml:80
+      - windows-lite.yml:83
 
   # `install-tools.sh` prints the directory it just created under RUNNER_TEMP; the job holds the
   # signing key but runs no build code (the same pattern as release.yml, which zizmor accepts).
   github-env:
     ignore:
-      - windows-lite.yml:134
+      - windows-lite.yml:137
 
   # setup-bun caches its own download of the bun binary, keyed by version. The desktop release
   # job builds with whatever bun it gets; moving to `no-cache: true` is on the follow-up list.

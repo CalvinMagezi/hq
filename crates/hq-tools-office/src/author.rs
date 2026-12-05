@@ -37,13 +37,29 @@ pub fn create_author_tools(
 /// and the one-line statement of what was kept. The agent's `office_export` and the apps' Export
 /// sheet both call this, so they make the same bytes.
 pub async fn export_to_exports(vault: &Path, path: &str, format: &str) -> Result<Value> {
+    export_to_exports_stamped(vault, path, format, None).await
+}
+
+/// [`export_to_exports`] with a date or time added to the file name (`<name>-<stamp>.<ext>`), for
+/// an export a schedule makes again and again.
+pub async fn export_to_exports_stamped(
+    vault: &Path,
+    path: &str,
+    format: &str,
+    stamp: Option<&str>,
+) -> Result<Value> {
     let stem = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("export");
     let dir = vault.join(hq_tool_api::files::exports_month_dir());
     std::fs::create_dir_all(&dir)?;
-    let out = hq_tool_api::files::unique_path(&dir, &hq_tool_api::files::clean_stem(stem), format);
+    let stem = hq_tool_api::files::clean_stem(stem);
+    let stem = match stamp {
+        Some(stamp) => format!("{stem}-{stamp}"),
+        None => stem,
+    };
+    let out = hq_tool_api::files::unique_path(&dir, &stem, format);
     let (vault_owned, note, fmt, dest) = (
         vault.to_path_buf(),
         path.to_string(),

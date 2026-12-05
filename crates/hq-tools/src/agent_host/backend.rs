@@ -245,6 +245,23 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// Runs a self-made tool in the host's sandbox, with no network and only the folders it names.
+    /// Only the built-in host can.
+    fn tool_run(&self, _ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot run a self-made tool", self.name()),
+        })
+    }
+
+    /// Empties a self-made tool's scratch folder on the host.
+    fn tool_clear(&self, _name: &str) -> Result<(), AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot clear a self-made tool", self.name()),
+        })
+    }
+
     /// The commit `target`'s folder is at; `None` outside a repository.
     fn head(&self, _target: &str) -> Result<Option<GitHead>, AgentHostError> {
         Err(AgentHostError::Api {
@@ -558,6 +575,12 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn exec(&self, ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
         (**self).exec(ask)
+    }
+    fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
+        (**self).tool_run(ask)
+    }
+    fn tool_clear(&self, name: &str) -> Result<(), AgentHostError> {
+        (**self).tool_clear(name)
     }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         (**self).head(target)

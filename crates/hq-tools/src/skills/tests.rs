@@ -628,6 +628,129 @@ fn required_bins_are_read_from_both_frontmatter_shapes_and_checked_on_path() {
 }
 
 #[test]
+fn bins_on_another_computer_are_checked_there_and_never_fail_a_write() {
+    let dir = tempdir().unwrap();
+    let body = "line\n".repeat(MIN_SKILL_BODY_LINES);
+    let hints = "hints:\n  - widgetctl panes\n";
+    write_skill(
+        dir.path(),
+        "widgetctl-tool",
+        &format!(
+            "description: \"D\"\n{hints}metadata:\n  requires:\n    host: laptop\n    bins:\n      - widgetctl\n      - hq-no-such-bin-xyz\n"
+        ),
+        &body,
+    );
+    write_skill(
+        dir.path(),
+        "on-default",
+        &format!("description: \"D\"\n{hints}requires:\n  host: default\n  bins:\n    - gh\n"),
+        &body,
+    );
+    write_skill(
+        dir.path(),
+        "here",
+        &format!("description: \"D\"\n{hints}requires:\n  bins:\n    - sh\n"),
+        &body,
+    );
+    // A bad host name is ignored, so the bins are looked for here again.
+    write_skill(
+        dir.path(),
+        "odd-host",
+        &format!("description: \"D\"\n{hints}requires:\n  host: \"a b; c\"\n  bins:\n    - sh\n"),
+        &body,
+    );
+    let tool = parse_skill(dir.path(), "widgetctl-tool").unwrap();
+    assert_eq!(tool.requires_host.as_deref(), Some("laptop"));
+    assert_eq!(parse_skill(dir.path(), "here").unwrap().requires_host, None);
+    assert_eq!(
+        parse_skill(dir.path(), "odd-host").unwrap().requires_host,
+        None
+    );
+
+    // The phone hub that holds the skill does not need the tool: no error, and a write passes.
+    assert!(
+        validate_skills(dir.path())
+            .iter()
+            .all(|i| i.severity != Severity::Error)
+    );
+    assert!(validate_skill(dir.path(), "widgetctl-tool").is_empty());
+
+    // What the laptop has decides the warnings.
+    let asked = std::cell::RefCell::new(Vec::new());
+    let issues = host_bin_issues(dir.path(), "mac", |host, bins| {
+        asked.borrow_mut().push(host.to_string());
+        match host {
+            "laptop" => Some(vec!["widgetctl".to_string()]),
+            _ => {
+                assert_eq!(bins, ["gh"]);
+                None
+            }
+        }
+    });
+    let mut asked = asked.into_inner();
+    asked.sort();
+    assert_eq!(
+        asked,
+        ["laptop", "mac"],
+        "only skills that name a computer are sent there"
+    );
+    assert_eq!(issues.len(), 2, "{issues:?}");
+    assert!(issues.iter().all(|i| i.severity == Severity::Warning));
+    let text: Vec<&str> = issues.iter().map(|i| i.message.as_str()).collect();
+    assert!(
+        text.iter().any(|m| m.contains("hq-no-such-bin-xyz")
+            && m.contains("laptop")
+            && !m.contains("widgetctl,")),
+        "{text:?}"
+    );
+    assert!(
+        text.iter()
+            .any(|m| m.contains("could not check") && m.contains("mac")),
+        "{text:?}"
+    );
+}
+
+#[test]
+fn a_skill_about_a_computer_costs_a_catalog_line_only_where_that_computer_is_connected() {
+    let dir = tempdir().unwrap();
+    let body = "line\n".repeat(MIN_SKILL_BODY_LINES);
+    let hints = "hints:\n  - widget\n";
+    write_skill(
+        dir.path(),
+        "plain",
+        &format!("description: \"P\"\n{hints}"),
+        &body,
+    );
+    write_skill(
+        dir.path(),
+        "on-laptop",
+        &format!("description: \"L\"\n{hints}requires:\n  host: laptop\n"),
+        &body,
+    );
+    write_skill(
+        dir.path(),
+        "on-any",
+        &format!("description: \"A\"\n{hints}requires:\n  host: default\n"),
+        &body,
+    );
+    let has =
+        |index: &SkillHintIndex, name: &str| index.catalog_block().contains(&format!("**{name}**"));
+
+    // The phone with no computer connected: only the plain skill is in the prompt.
+    let phone = SkillHintIndex::build_for_hosts(dir.path(), &[]);
+    assert!(has(&phone, "plain") && !has(&phone, "on-laptop") && !has(&phone, "on-any"));
+    assert_eq!(phone.matching("widget").collect::<Vec<_>>(), ["plain"]);
+    // Another computer is not the laptop; `default` is any computer.
+    let other = SkillHintIndex::build_for_hosts(dir.path(), &["server".to_string()]);
+    assert!(!has(&other, "on-laptop") && has(&other, "on-any"));
+    let both = SkillHintIndex::build_for_hosts(dir.path(), &["laptop".to_string()]);
+    assert!(has(&both, "on-laptop") && has(&both, "on-any") && has(&both, "plain"));
+    // The old constructor keeps everything, and a hidden skill still loads by name.
+    assert!(has(&SkillHintIndex::build(dir.path()), "on-laptop"));
+    assert!(parse_skill(dir.path(), "on-laptop").is_some());
+}
+
+#[test]
 fn a_skill_without_hints_gets_a_warning_not_an_error() {
     let dir = tempdir().unwrap();
     write_skill(

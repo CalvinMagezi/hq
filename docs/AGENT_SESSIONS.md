@@ -896,7 +896,7 @@ in `mode: full` (`read_only` still works).
   (`~/.claude.json`, and `.claude.json` in each `CLAUDE_CONFIG_DIR`); HQ does not edit client config.
 - **stdio `hq mcp`**: reads `HQ_SESSION_ID` from its own environment when the client passes it on.
 
-A marked call also cannot use `harness_session_resume` or `config_manage`, and can type
+A marked call also cannot use `harness_session_resume` or `config_edit`, and can type
 (`harness_session_send`, `host_send`) only into its own session.
 
 **This depends on that client config, which HQ does not write, so containment fails open
@@ -905,7 +905,7 @@ these caps still hold, whatever the client says about itself: a watch past
 `agent_host.max_driven_sessions` does not drive; a session started from a chat that `hq_ask` created
 never starts driven, and is capped at `agent_host.max_ask_spawned_sessions`; sessions an MCP client
 starts with no chat are capped at `agent_host.max_mcp_started_sessions`; full-mode asks wait at most
-`agent_host.max_full_asks` at a time; an `hq_ask` reply loses `config_manage`.
+`agent_host.max_full_asks` at a time; an `hq_ask` reply loses `config_edit`.
 
 ### The Workbench page
 

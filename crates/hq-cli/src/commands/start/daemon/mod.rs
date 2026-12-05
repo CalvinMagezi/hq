@@ -540,6 +540,8 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("helper-setup-offer", Duration::from_secs(1800)),
         // How HQ was used (capabilities, corrections, return), once a week; `daemon.adoption_digest`.
         DaemonTask::with_default_timeout("adoption-digest", Duration::from_secs(604800)),
+        // `HQ/Scorecard.md` from local counts, once a day; `daemon.scorecard`.
+        DaemonTask::with_default_timeout("scorecard", Duration::from_secs(86400)),
         // One item when there is no backup or the newest is over two days old, once a week;
         // `daemon.backup_digest`. Reads the backup folder only.
         DaemonTask::with_default_timeout("backup-digest", Duration::from_secs(604800)),
@@ -741,6 +743,7 @@ async fn dispatch_task(
         "daily-brief" => tasks_periodic::run_daily_brief(db, config).await,
         "tool-failure-digest" => tasks_periodic::run_tool_failure_digest(db, config).await,
         "adoption-digest" => tasks_periodic::run_adoption_digest(db, config).await,
+        "scorecard" => tasks_periodic::run_scorecard(db, config).await,
         "backup-digest" => tasks_periodic::run_backup_digest(db, config).await,
         "finance-nudge" => tasks_periodic::run_finance_nudge(db, config, vault_path).await,
         "helper-setup-offer" => tasks_periodic::run_helper_setup_offer(db, config).await,

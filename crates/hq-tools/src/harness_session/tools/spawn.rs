@@ -230,6 +230,7 @@ impl HqTool for HarnessSessionSpawnTool {
                 "team": { "type": "string", "description": "A root session id: the new session joins that session's team as a worker under it, with the team's roster, messages between members, stop-with-root and limits. For the owner, a web chat and a claude.ai connection (on a team it started); an agent inside a session uses agent_delegate. A reviewer joining a team observes its running coding sessions unless observe names others." },
                 "observe": { "type": "array", "items": { "type": "string" }, "description": "Session ids a monitor or reviewer watches (at most 10; needs task_id). When one finishes a turn, blocks or exits, this session gets a message on its task thread, typed in when it is next idle." },
                 "prompt": { "type": "string", "description": "Initial prompt typed into the session after it starts" },
+                "skills": { "type": "array", "items": { "type": "string" }, "description": "Names of HQ skills (list_skills) whose text is added to the first prompt, at most 3. A helper cannot load skills itself." },
                 "host": { "type": "string", "description": "host to run on, from host_list (default: the configured default host)" },
                 "cwd": { "type": "string", "description": "Project directory on that host. Optional: when omitted, or when the folder does not exist there, the session starts in a folder inside that machine's own HQ folder (Documents/HQ), created if needed. A home or root directory is refused. A claude.ai connector (and the handoff key while agent_host.handoff_cwd_allow lists anything) may use only the host's HQ folder, that list and folders the owner approved. Asking for any other folder sends the owner an approval request and this call waits up to 30 seconds for their answer: it starts the session if they approve, and otherwise fails with BLOCKED and starts nothing. Tell the user you are waiting, then call again with the same arguments. Never start elsewhere and cd into it." },
                 "label": { "type": "string", "description": "Short human label, e.g. 'auth-refactor'", "default": "" },
@@ -378,6 +379,26 @@ impl HarnessSessionSpawnTool {
         // Before a start folder is chosen or made, so a refused model leaves nothing behind.
         crate::harness_session::spec::resolve(&harness)?.with_model(model)?;
         let cfg = hq_core::config::HqConfig::load()?;
+        // A helper cannot load HQ's skills, so the ones the chat names go into its first prompt.
+        // Not for a connector or a guest: that would read the owner's skills through a helper.
+        if !arg_str_list(&args, "skills").is_empty()
+            && (self.family_guest.is_some()
+                || !matches!(
+                    crate::harness_session::CwdBound::of(&args),
+                    crate::harness_session::CwdBound::Any
+                ))
+        {
+            anyhow::bail!(
+                "only the owner's own chat can give a helper skills; put what it needs in the prompt"
+            );
+        }
+        let prompt = format!(
+            "{prompt}{}",
+            crate::skill_model::helper_brief::block(
+                &hq_core::skills_dir(&cfg.vault_path),
+                &arg_str_list(&args, "skills"),
+            )?
+        );
         if self.chat.as_ref().is_some_and(|c| c.driver_turn) {
             anyhow::bail!("a driver turn cannot start sessions; tell the user what you need");
         }

@@ -1,6 +1,6 @@
 # Tools that change things and are zone A by name: no approval for the tool as such.
 # inbox_clear only moves requests the owner does not decide into a restorable "no longer waiting" list, refuses everything the owner must decide, and is closed to helpers and background turns.
-# config_manage, helper_setup, host_update (apply), vault_export, hq_coder and the office tool ask for some arguments;
+# config_edit, helper_setup, host_update (apply), vault_export, hq_coder and the office tool ask for some arguments;
 # harness_session_send and _publish ask once the chat has read outside text.
 # sandbox_request is itself the gate: it approves under the owner's profile, asks the owner, or refuses.
 # context_note_write is reachable only with a helper's session token and is bounded by its task's notes: it creates a new note (never overwrites) or appends a dated section, so an owner prompt per write would stop an unattended helper at the last step.
@@ -12,7 +12,6 @@ agent_delegate
 agent_message_send
 agent_read_inbox
 brand_assets_add
-config_manage
 context_note_write
 convert_from_markdown
 file_deliver

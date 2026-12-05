@@ -52,7 +52,12 @@ async fn run_tool(state: &WsState, name: &str, args: Value) -> Result<Value, Api
         ui: true,
         ..ReminderOrigin::default()
     };
-    let tools = create_remind_tools(Arc::new(state.db.clone()), Some(origin), &config);
+    let tools = create_remind_tools(
+        Arc::new(state.db.clone()),
+        state.vault_path.clone(),
+        Some(origin),
+        &config,
+    );
     let tool = tools
         .iter()
         .find(|t| t.name() == name)

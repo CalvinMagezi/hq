@@ -92,6 +92,7 @@ pub fn run(config: &HqConfig, action: RemindersAction) -> Result<()> {
             let r = reminders::create(
                 &db,
                 &NewReminder {
+                    file: None,
                     title: &title,
                     note: note.as_deref(),
                     due_at: due,

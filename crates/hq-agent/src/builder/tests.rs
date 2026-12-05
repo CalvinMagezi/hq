@@ -201,7 +201,7 @@ async fn build_measurement_session(profile: SessionProfile) -> AgentSession {
 }
 
 /// The same session, with the config adjusted first (an edition, a feature switched on).
-async fn build_measurement_session_with(
+pub(super) async fn build_measurement_session_with(
     profile: SessionProfile,
     adjust: impl FnOnce(&mut HqConfig),
 ) -> AgentSession {
@@ -1044,6 +1044,7 @@ async fn each_half_of_a_phone_request_stays_inside_its_own_budget() {
 /// list only shrinks: an entry that now passes fails the test, so the change that fixes it deletes
 /// its line. A new capability that fails is not added here without a reason a reviewer accepts;
 /// fix its tool's `search_hint` instead (see `office_create`).
+#[cfg(feature = "suite")]
 const EXAMPLE_NOT_HINTED: &[(&str, &str)] = &[(
     "tasks-from-list",
     "the hint ranker drops \"make\", \"list\" and \"from\", which leaves the one word \"tasks\", and \

@@ -104,11 +104,14 @@ these:
 - it widens nothing (`skills::widening`): no added wording that skips approval, confirmation or a
   check ("without asking", "skip the confirmation", "auto-approve"); no removed line that states a
   safety, approval or privacy rule (a line rewritten stronger is fine); no new pointer to a tool that
-  changes HQ's settings or starts other agents (`config_manage`, `skill_manage`, `harness_session`,
+  changes HQ's settings or starts other agents (`config_edit`, `skill_manage`, `harness_session`,
   `agent_send_message`); no frontmatter change beyond wording and hints (required binaries, chained
   skills and the like); and no change over 2,000 characters added or removed, or one that removes
   half the skill;
-- it passes the skill's fixtures, and `governance.skills_write_approval` is off.
+- it passes the skill's fixtures, and `governance.skills_write_approval` is off. With it on, a
+  `skill_manage` change is staged in `_proposed/` and raises the same Needs you request as a held
+  review change (the new text is on the card; Approve puts it live, Decline drops it), so the
+  phone and the web settle it, not only `hq skills approve`.
 
 A change that passes goes live: the old text is archived (`hq skills revert <name>` restores it, and
 asking HQ to revert the skill does the same), the audit line says what and why, and one quiet FYI
@@ -183,6 +186,14 @@ It prints what it would delete and changes nothing until `--yes` is added. A pur
 skill or date is refused. Roll-up months that lie entirely inside a date range go with it.
 Skills, their versions and `_audit.jsonl` are never touched.
 
+## Programs a skill needs
+
+`requires.bins` lists programs the skill shells out to. Without more, `hq skills validate` looks for them on the machine HQ runs on and calls a missing one an error, which is wrong for a skill about a tool on the owner's laptop when HQ runs on a phone. `requires.host: <name>` (a host as `host_list` shows it, or `default`) moves the check to that computer: validation and saving no longer look at HQ's own PATH, and `hq skills validate` and `hq doctor` ask that computer through `installed_programs`. A program it lacks, or a computer that does not answer, is a warning. `skill_model::validate::host_bin_issues` is the pure part; `all_skill_issues` in `hq-cli` wires it to the hosts.
+
+Two more things follow from `requires.host`. A skill that names a computer is left out of a chat's catalog and auto-load while that computer is not connected (`SkillHintIndex::build_for_hosts`, fed from the host-build table in `builder/prompt.rs`; `default` stands for any connected computer), so a phone chat with no laptop pays nothing for laptop skills, and `load_skill` by name still works. And a helper cannot load skills (the vault's `skills` folder is read-only to it, `load_skill` is not among its tools), so `harness_session_spawn` takes `skills: [names]` (at most 3, 6,000 characters each, the owner's own chat only) and puts their text after the prompt (`skill_model::helper_brief`). Nothing about the helper's sandbox changes.
+
+`learn-a-tool` is the shipped procedure for adding such a skill: find the program on a computer with `host_run`'s read-only looks (no card), draft a skill with `requires.host`, a `Verified:` line and a `Do not:` list, try it, save it with `skill_manage`. It is `bundleOnly`, so it has no catalog line; `host_run`'s description points at it.
+
 ## Skills HQ ships
 
 Some skills come with HQ itself (`crates/hq-tools/assets/skills/`, listed in `BUILTIN_SKILLS` in
@@ -222,7 +233,7 @@ skills:
 The next sync removes HQ's copy (only files that are exactly a text HQ shipped) and keeps its
 archive. The name is then released: a skill of
 your own under that name loads and behaves like any other, and sync leaves it alone. The setting
-is yours alone: `config_manage` refuses the `skills` key, and agents cannot write the config file.
+is yours alone: `config_edit` refuses the `skills` key, and agents cannot write the config file.
 A name in `off` that no built-in has is reported at start, because it is most likely a typo.
 
 **Shipping a new skill.** Add its folder under `assets/skills/` and an entry in `BUILTIN_SKILLS`,

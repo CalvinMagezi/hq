@@ -11,7 +11,9 @@ use super::injection::{injection_denial, without_default_drive};
 use super::paths::{PATH_TOOLS, path_values};
 use super::taint::{TaintTracker, is_untrusted_source};
 use super::tainted_calls::drive_after_untrusted_reads;
-use super::tainted_calls::{always_ask_reason, tainted_reason_for, unasked_denial_for};
+use super::tainted_calls::{
+    always_ask_reason, host_probe_asks, host_probe_unasked, tainted_reason_for, unasked_denial_for,
+};
 use super::{DenialNotifier, DenialTracker, FolderCover, RepeatCallTracker};
 use crate::coding::text_result;
 use crate::tools::AgentTool;
@@ -330,17 +332,33 @@ impl GovernedTool {
             && approval.drives_target(args)
     }
 
+    /// A read-only look on a computer that needs no card gets the same marker an approval earns,
+    /// so the tool never runs on its own word: only this layer sets it, after the same checks.
+    fn mark_unasked_probe(&self, args: &mut Value) {
+        if host_probe_unasked(self.inner.name(), args, &self.taint)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(hq_tools::host_run::MARKER_ARG.into(), Value::String(digest));
+        }
+    }
+
     /// In `PermissionMode::Default`, a call that needs the owner runs only once they approve
     /// exactly it; so does, in any mode but bypass, a call a tainted session needs the owner for
     /// (`tainted_reason`) or always (`always_ask_reason`). `Some` carries what the model gets instead.
     async fn owner_decision(&self, args: &mut Value) -> Option<String> {
         let Some(approval) = self.owner_approval.as_ref() else {
-            return self.unasked_denial(args);
+            let denial = self.unasked_denial(args);
+            if denial.is_none() {
+                self.mark_unasked_probe(args);
+            }
+            return denial;
         };
         let tool_name = self.inner.name();
         let default_ask =
             matches!(self.permission_mode, PermissionMode::Default) && self.needs_owner(args);
-        let always_ask = always_ask_reason(tool_name, args).is_some();
+        let always_ask = always_ask_reason(tool_name, args).is_some()
+            || host_probe_asks(tool_name, args, &self.taint);
         let tainted_ask = tainted_reason_for(tool_name, self.inner.category(), args, &self.taint)
             .is_some()
             && !self.sends_to_own_driven_session(approval, args);
@@ -369,6 +387,7 @@ impl GovernedTool {
         let site_allowed = super::tainted_calls::fetch_site(tool_name, args)
             .is_some_and(|s| approval.site_allowed(&s));
         if !asks || site_allowed {
+            self.mark_unasked_probe(args);
             return None;
         }
         // Taint alone is what asked when no rule of the tool's own did.
@@ -628,8 +647,12 @@ impl AgentTool for GovernedTool {
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
+        // A program's own version or help text is not outside content; what a repository or a pull
+        // request says is.
+        let stays_clean =
+            tool_name == hq_tools::host_run::TOOL && !hq_tools::host_run::output_taints(&args);
         let mut result = self.execute_governed(id, args).await;
-        if is_untrusted_source(tool_name, self.inner.category()) {
+        if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {
             self.taint.mark(tool_name);
         }
         if SEEN_URL_SOURCES.contains(&tool_name)

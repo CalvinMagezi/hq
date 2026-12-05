@@ -79,6 +79,24 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     hq_tools::device_actions::always_ask_reason(tool, args)
 }
 
+/// Whether this is a read-only look on a computer (`host_run`'s probe shapes) that may run with no
+/// card: only in the owner's own clean chat, never once it read outside text and never on a turn
+/// with nobody to ask.
+pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
+    tool == hq_tools::host_run::TOOL
+        && hq_tools::host_run::read_only_probe(args).is_some()
+        && !taint.is_tainted()
+        && !taint.is_unattended()
+}
+
+/// A probe that must ask after all: the same shape, but the chat read outside text or nobody is
+/// here. It then goes to the owner like any other command on a computer.
+pub(super) fn host_probe_asks(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
+    tool == hq_tools::host_run::TOOL
+        && hq_tools::host_run::read_only_probe(args).is_some()
+        && (taint.is_tainted() || taint.is_unattended())
+}
+
 /// Why this call from a tainted session needs the owner although the same call from a clean
 /// session would not, or `None`. Says nothing about a clean session.
 #[cfg(test)]
@@ -224,7 +242,10 @@ pub(super) fn unasked_denial_for(
     taint: &TaintTracker,
     needs_owner: bool,
 ) -> Option<String> {
-    if let Some(why) = always_ask_reason(tool, args) {
+    let probe_asks = host_probe_asks(tool, args, taint);
+    if let Some(why) = always_ask_reason(tool, args).or_else(|| {
+        probe_asks.then(|| "would run a command on a computer with its own logins".to_string())
+    }) {
         return Some(format!(
             "Not run: '{tool}' {why}, and nobody is here to approve it. It was left for the \
              owner: say what you wanted to change and why, and they can ask you again from \
