@@ -1,6 +1,6 @@
 //! One call that turns a request from outside HQ (an MCP client) into tracked
-//! work: an HQ task, a coding-agent session linked to it, and a web chat
-//! thread that owns the session so its finished turns, blocks and Drive land in
+//! work: an HQ task, a coding-agent session linked to it, and the owner's one
+//! main chat watching the session so its finished turns, blocks and Drive land in
 //! the UI instead of the relay. Calling it again for the same work returns what
 //! exists rather than starting a second session.
 
@@ -219,21 +219,10 @@ fn live_session_for(
         }))
 }
 
-/// Archive a thread nothing came to own, unless a session row already took it.
-fn drop_unused_thread(db: &Arc<Database>, thread: &str) {
-    let owned = db
-        .with_conn(|c| registry::list_for_thread(c, thread))
-        .map(|rows| !rows.is_empty())
-        .unwrap_or(true);
-    if !owned {
-        let _ = db.with_conn(|c| hq_db::chat::archive_thread(c, thread));
-    }
-}
-
-/// Session ids a thread already owns, so a failed call can tell "nothing was
-/// started" from "a session exists but the call failed after creating it".
-fn sessions_of_thread(db: &Arc<Database>, thread: &str) -> Vec<String> {
-    db.with_conn(|c| registry::list_for_thread(c, thread))
+/// Ids of the sessions working on a task, so a failed call can tell "nothing was started" from
+/// "a session exists but the call failed after creating it".
+fn sessions_of_task(db: &Arc<Database>, task_id: &str) -> Vec<String> {
+    db.with_conn(|c| registry::list_for_mission(c, task_id))
         .map(|rows| rows.into_iter().map(|r| r.id).collect())
         .unwrap_or_default()
 }
@@ -266,8 +255,7 @@ fn existing_report(
     report
 }
 
-/// File (or find) the task, then start one session for it under a new chat
-/// thread. Everything that can fail before a session exists is checked first.
+/// File (or find) the task, then start one session for it, watched by the main chat. Everything that can fail before a session exists is checked first.
 /// The caller vets `req.cwd` against the config (`require_cwd_in`) before calling.
 /// A failure after the task exists leaves it in place and says so, so a retry
 /// with the same `external_id` picks it up.
@@ -306,10 +294,10 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
         return Ok(existing_report(&task, created, live));
     }
 
-    let title = format!("{} {}", task.display_id, task.title);
-    let thread = db
-        .with_conn(|c| hq_db::chat::create_thread(c, &title, "user", "user"))?
-        .thread_id;
+    // The one main chat, not a chat per session: there is no chat list to find a new one in, so a
+    // session's finished turns and questions would sit where the owner never looks.
+    let thread = db.with_conn(hq_db::chat::main_thread)?.thread_id;
+    let sessions_before = sessions_of_task(db, &task.id);
     let prompt = non_blank(&req.prompt)
         .map_or_else(|| default_prompt(&task, &req.acceptance), str::to_string);
     let spawned = super::spawn_on(
@@ -346,7 +334,15 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
     .await;
     let mut session = match spawned {
         Ok(session) => session,
-        Err(e) => return Err(launch_failure(db, &thread, &task_ref, &e)),
+        Err(e) => {
+            return Err(launch_failure(
+                db,
+                &task.id,
+                &sessions_before,
+                &task_ref,
+                &e,
+            ));
+        }
     };
 
     let blocked = session.get("blocked").is_some();
@@ -371,24 +367,26 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
     Ok(report)
 }
 
-/// Settle what a failed launch left behind and say what is true. Usually
-/// nothing was started: the thread is archived; the task was never moved, because only a recorded launch starts it. If
-/// a session row exists anyway (the failure came after it was recorded) the
-/// thread stays with it and the error says so.
+/// Say what a failed launch left behind. Usually nothing was started: the task was never moved,
+/// because only a recorded launch starts it. If a session row appeared anyway (the failure came
+/// after it was recorded) it stays tracked and the error says so.
 fn launch_failure(
     db: &Arc<Database>,
-    thread: &str,
+    task_id: &str,
+    sessions_before: &[String],
     task_ref: &str,
     cause: &anyhow::Error,
 ) -> anyhow::Error {
-    let sessions = sessions_of_thread(db, thread);
-    if !sessions.is_empty() {
+    let started: Vec<String> = sessions_of_task(db, task_id)
+        .into_iter()
+        .filter(|id| !sessions_before.contains(id))
+        .collect();
+    if !started.is_empty() {
         return anyhow!(
             "session {} was started for task {task_ref} but the call failed afterwards: {cause:#}. The session is tracked; check it with harness_session_status before retrying.",
-            sessions.join(", ")
+            started.join(", ")
         );
     }
-    drop_unused_thread(db, thread);
     anyhow!(
         "no session was started for task {task_ref}: {cause:#}. Retry the same call to reuse the task; nothing has run."
     )

@@ -2039,7 +2039,7 @@ fn count(db: &Database, sql: &str) -> i64 {
 }
 
 #[tokio::test]
-async fn a_handoff_files_a_task_starts_a_session_and_gives_a_thread_that_owns_it() {
+async fn a_handoff_files_a_task_starts_a_session_and_the_main_chat_watches_it() {
     let (dir, host) = startable_host();
     let db = Arc::new(Database::open_memory().unwrap());
 
@@ -2053,6 +2053,13 @@ async fn a_handoff_files_a_task_starts_a_session_and_gives_a_thread_that_owns_it
     let task_id = report["task"]["id"].as_str().unwrap();
     let session_id = report["session_id"].as_str().unwrap();
     let thread = report["thread_id"].as_str().unwrap();
+    let main = db
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .unwrap();
+    assert_eq!(
+        thread, main,
+        "the one main chat watches it, not a chat of its own"
+    );
     assert_eq!(report["links"]["chat"], format!("/chat/{thread}"));
     assert_eq!(report["links"]["task"], format!("/tasks/{task_id}"));
 
@@ -2142,7 +2149,7 @@ async fn a_session_marked_running_that_its_host_no_longer_has_does_not_block_a_n
 }
 
 #[tokio::test]
-async fn an_unreachable_host_is_reported_and_leaves_no_session_or_dangling_thread() {
+async fn an_unreachable_host_is_reported_and_leaves_no_session_or_extra_chat() {
     let (_dir, host) = fake_host(&[(
         "workspace create",
         String::new(),
@@ -2163,9 +2170,10 @@ async fn an_unreachable_host_is_reported_and_leaves_no_session_or_dangling_threa
     assert_eq!(
         count(
             &db,
-            "SELECT COUNT(*) FROM chat_threads WHERE status = 'active'"
+            "SELECT COUNT(*) FROM chat_threads WHERE thread_type <> 'main'"
         ),
-        0
+        0,
+        "a handoff opens no chat of its own"
     );
     assert_eq!(
         count(&db, "SELECT COUNT(*) FROM tasks"),
@@ -2555,7 +2563,7 @@ async fn a_caller_that_disconnects_mid_launch_still_gets_the_session_recorded() 
 }
 
 #[tokio::test]
-async fn a_cancelled_handoff_for_a_stuck_harness_still_settles_the_thread_and_task() {
+async fn a_cancelled_handoff_for_a_stuck_harness_still_settles_the_workspace_and_task() {
     let (dir, host) = stuck_host();
     slow_down(&dir, "agent start");
     let db = Arc::new(Database::open_memory().unwrap());
@@ -2567,15 +2575,18 @@ async fn a_cancelled_handoff_for_a_stuck_harness_still_settles_the_thread_and_ta
     .await;
     assert!(cancelled.is_err());
 
-    eventually("the thread to be archived", || {
+    eventually("the orphan workspace to be closed", || {
         calls(&dir).contains("workspace close w9")
-            && count(
-                &db,
-                "SELECT COUNT(*) FROM chat_threads WHERE status = 'active'",
-            ) == 0
     })
     .await;
     assert_eq!(count(&db, "SELECT COUNT(*) FROM harness_sessions"), 0);
+    assert_eq!(
+        count(
+            &db,
+            "SELECT COUNT(*) FROM chat_threads WHERE thread_type <> 'main'"
+        ),
+        0
+    );
 }
 
 #[tokio::test]
@@ -2597,9 +2608,10 @@ async fn a_handoff_to_a_host_whose_harness_never_starts_leaves_nothing_behind() 
     assert_eq!(
         count(
             &db,
-            "SELECT COUNT(*) FROM chat_threads WHERE status = 'active'"
+            "SELECT COUNT(*) FROM chat_threads WHERE thread_type <> 'main'"
         ),
-        0
+        0,
+        "a handoff opens no chat of its own"
     );
     let status: String = db
         .with_conn(|c| Ok(c.query_row("SELECT status FROM tasks", [], |r| r.get(0))?))
