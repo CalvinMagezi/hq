@@ -114,6 +114,32 @@ async fn a_chat_cannot_flood_the_inbox() {
     assert!(reply.contains("already waiting"), "{reply}");
 }
 
+/// There is one long chat that never ends, so cards nobody answered for hours (an owner who was
+/// away) must not stop every later ask in it.
+#[tokio::test]
+async fn cards_left_unanswered_for_hours_do_not_count_toward_the_cap() {
+    let (db, approval) = approval();
+    for n in 0..MAX_WAITING_APPROVALS {
+        approval.check("bash", &json!({"command": n})).await;
+    }
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE value_items SET created_at = ?1 WHERE dedup_key LIKE 'owner-approval%'",
+            [
+                (chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS + 1))
+                    .to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let reply = approval
+        .check("bash", &json!({"command": "one more"}))
+        .await
+        .unwrap();
+    assert!(!reply.contains("already waiting"), "{reply}");
+}
+
 #[test]
 fn reads_and_notes_never_need_the_owner() {
     assert!(needs_owner("bash", "coding", &json!({})));

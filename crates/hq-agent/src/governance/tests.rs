@@ -1149,11 +1149,17 @@ async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outsid
                 .await
                 .contains("Waiting for the owner")
         );
+        // A program's own version text cannot carry anything out, so it still runs in a tainted chat
+        // (there is one long chat); a look at files or history asks.
         assert!(
-            run_on_computer(&guardian, &version)
+            run_on_computer(&guardian, &version).await.contains(marker),
+            "{mode:?}: a tainted chat still lets a version look run"
+        );
+        assert!(
+            run_on_computer(&guardian, &status)
                 .await
                 .contains("Waiting for the owner"),
-            "{mode:?}: a tainted chat asks even for a version"
+            "{mode:?}: a tainted chat asks before reading files or history"
         );
     }
 }
@@ -1167,7 +1173,7 @@ async fn an_approved_look_in_a_tainted_chat_runs() {
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     let guardian = guardian_for(PermissionMode::Default, Some(&db));
     guardian.taint().mark("web_fetch");
-    let which = probe_call(serde_json::json!(["which", "hq"]));
+    let which = probe_call(serde_json::json!(["git", "status"]));
     let text = run_on_computer(&guardian, &which).await;
     assert!(text.contains("Waiting for the owner"), "{text}");
     let id: String = db
@@ -1190,7 +1196,7 @@ async fn an_approved_look_in_a_tainted_chat_runs() {
         })
         .unwrap();
     assert!(body.contains("read outside text"), "{body}");
-    assert!(body.contains("which"), "{body}");
+    assert!(body.contains("git status"), "{body}");
     assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
     let ran = run_on_computer(&guardian, &which).await;
     let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{ran}"));
@@ -1205,7 +1211,7 @@ async fn an_approved_look_in_a_tainted_chat_runs() {
             .await
             .contains("Waiting for the owner")
     );
-    let other = probe_call(serde_json::json!(["which", "gh"]));
+    let other = probe_call(serde_json::json!(["git", "log"]));
     assert!(
         run_on_computer(&guardian, &other)
             .await

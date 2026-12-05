@@ -120,7 +120,8 @@ pub(super) async fn dispatch_hq(
         &chat_id.0.to_string(),
         Some(&caller.identity.user_id),
         text,
-    );
+    )
+    .in_main_chat(mirror.place.main);
     let (history, history_taint) =
         crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
     let (place, on_taint) = (mirror.place.clone(), mirror.taint_sink());

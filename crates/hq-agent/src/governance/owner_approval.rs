@@ -97,6 +97,10 @@ const APPROVAL_POLL: Duration = if cfg!(test) {
 const APPROVAL_TTL_HOURS: i64 = 24;
 /// Requests one chat may have waiting at once, so a looping model cannot flood the inbox.
 const MAX_WAITING_APPROVALS: i64 = 5;
+/// Only requests from the last few hours count toward that cap. There is one long chat that never
+/// ends, so five cards left unanswered over a day would otherwise stop every later ask in it; a
+/// loop floods in seconds, and an owner who has been away for hours has not looped.
+const WAITING_COUNT_HOURS: i64 = 3;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
 const WEB_SCOPE_PREFIX: &str = "web:";
 const SOURCE: &str = "owner-approval";
@@ -476,7 +480,8 @@ impl OwnerApproval {
         stored: Option<&str>,
         because: AskedBecause,
     ) -> Result<(), String> {
-        let waiting = value_items::count_waiting_with_prefix(&self.db, &self.prefix())
+        let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
+        let waiting = value_items::count_waiting_since_with_prefix(&self.db, &self.prefix(), since)
             .map_err(|_| lookup_failed())?;
         if waiting >= MAX_WAITING_APPROVALS {
             return Err(format!(

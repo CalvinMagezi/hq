@@ -80,21 +80,28 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
 }
 
 /// Whether this is a read-only look on a computer (`host_run`'s probe shapes) that may run with no
-/// card: only in the owner's own clean chat, never once it read outside text and never on a turn
-/// with nobody to ask.
+/// card. Never on a turn with nobody to ask. A look at a program's own words (`which`, `--version`,
+/// `--help`) also runs once the chat read outside text: there is one long chat, so one web page in
+/// the last few messages would otherwise put a card in front of every `which`. It cannot carry
+/// anything out (no URL, no file, no program that runs another) and its output stays clean. A look
+/// at files, history or GitHub (text other people wrote) still needs a chat that read none.
 pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
-    tool == hq_tools::host_run::TOOL
-        && hq_tools::host_run::read_only_probe(args).is_some()
-        && !taint.is_tainted()
-        && !taint.is_unattended()
+    if tool != hq_tools::host_run::TOOL || taint.is_unattended() {
+        return false;
+    }
+    match hq_tools::host_run::read_only_probe(args) {
+        Some(hq_tools::host_run::ProbeKind::Static) => true,
+        Some(hq_tools::host_run::ProbeKind::Reads) => !taint.is_tainted(),
+        None => false,
+    }
 }
 
-/// A probe that must ask after all: the same shape, but the chat read outside text or nobody is
-/// here. It then goes to the owner like any other command on a computer.
+/// A probe that must ask after all: the same shape, but it reads text other people wrote in a chat
+/// that read outside text, or nobody is here. It then goes to the owner like any other command.
 pub(super) fn host_probe_asks(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
     tool == hq_tools::host_run::TOOL
         && hq_tools::host_run::read_only_probe(args).is_some()
-        && (taint.is_tainted() || taint.is_unattended())
+        && !host_probe_unasked(tool, args, taint)
 }
 
 /// Why this call from a tainted session needs the owner although the same call from a clean

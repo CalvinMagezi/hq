@@ -476,6 +476,28 @@ pub fn count_waiting_with_prefix(db: &Database, prefix: &str) -> Result<i64> {
     })
 }
 
+/// Like [`count_waiting_with_prefix`], counting only requests created at or after `since`. A request
+/// nobody answered for hours is an owner who is away, not a model in a loop.
+pub fn count_waiting_since_with_prefix(
+    db: &Database,
+    prefix: &str,
+    since: DateTime<Utc>,
+) -> Result<i64> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT COUNT(*) FROM value_items
+             WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
+               AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3",
+            params![
+                format!("{}%", escape_like(prefix)),
+                ts(&Utc::now()),
+                ts(&since)
+            ],
+            |r| r.get(0),
+        )?)
+    })
+}
+
 /// The creation time and id of the oldest request still waiting under `prefix`.
 pub fn oldest_waiting_with_prefix(db: &Database, prefix: &str) -> Result<Option<(String, String)>> {
     db.with_conn(|c| {
