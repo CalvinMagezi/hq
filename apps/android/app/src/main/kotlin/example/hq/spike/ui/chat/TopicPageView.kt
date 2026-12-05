@@ -83,7 +83,7 @@ fun TopicPageView(state: ChatUiState, page: TopicPage, actions: ChatActions, blo
             TopicPhase.Loading -> Centered { Text(stringResource(R.string.topic_loading), style = HqType.BodySm, color = Mts.InkMuted) }
             TopicPhase.Failed -> Centered {
                 Text(stringResource(R.string.topic_failed), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
-                TextButton(R.string.topic_retry, actions.onRetryTopic)
+                RetryButton(R.string.topic_retry, actions.onRetryTopic)
             }
             TopicPhase.Gone -> Centered { Text(stringResource(R.string.topic_gone), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center) }
             TopicPhase.Ready -> TopicMessages(state, page, actions, blocks)
@@ -97,7 +97,7 @@ private fun Centered(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun TextButton(label: Int, onClick: () -> Unit) {
+private fun RetryButton(label: Int, onClick: () -> Unit) {
     val shape = RoundedCornerShape(24.dp)
     Box(
         Modifier.heightIn(min = 48.dp).clip(shape).border(1.dp, Mts.Line, shape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),

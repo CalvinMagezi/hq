@@ -175,7 +175,7 @@ fun MoveBar(pick: TopicPick, actions: TopicEditActions) {
 }
 
 @Composable
-private fun SearchField(value: String, placeholder: Int, onChange: (String) -> Unit) {
+private fun TopicSearchField(value: String, placeholder: Int, onChange: (String) -> Unit) {
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface000).border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
@@ -188,7 +188,7 @@ private fun SearchField(value: String, placeholder: Int, onChange: (String) -> U
 fun TopicChooserSheet(choice: TopicChoice, title: String, actions: TopicEditActions) {
     SheetFrame(actions.onCloseChoice, top = ChooserTop) {
         Text(title, style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
-        SearchField(choice.query, R.string.topic_pick_search, actions.onQuery)
+        TopicSearchField(choice.query, R.string.topic_pick_search, actions.onQuery)
         val hint = when {
             choice.failed -> R.string.topic_pick_failed
             choice.topics == null -> R.string.topic_pick_loading
