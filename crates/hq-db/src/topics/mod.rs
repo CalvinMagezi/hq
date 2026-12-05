@@ -10,18 +10,24 @@
 //!   single transaction that records what it changed, so Undo is exact.
 //! * [`view`]: the mixed list a client draws (messages, cards, markers), paged by visible items.
 //! * [`initiative`]: starting work on an initiative opens its topic.
+//! * [`auto_fold`]: quiet topics fold by themselves once the owner has been away, with no model.
+//! * [`seen`]: when the owner last had the chat in front of them.
+//! * [`index`]: the short topic list a model is shown each turn.
 //! * [`quiet`]: topics that went quiet with something still open, for the "Now" suggestions.
 //! * [`filing`]: what is sent from inside a topic, and the guard on edits.
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
 //! * [`trust`]: which topic names a model may ever be shown.
 
 pub mod actions;
+pub mod auto_fold;
 pub mod cascade;
 pub mod detail;
 pub mod filing;
+pub mod index;
 pub mod initiative;
 pub mod quiet;
 pub mod search;
+pub mod seen;
 mod snapshot;
 pub mod store;
 #[cfg(test)]

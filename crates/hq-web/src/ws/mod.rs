@@ -262,6 +262,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             state
                 .reply_notices
                 .presence(&client, looking, std::time::Instant::now());
+            crate::topic_idle::note_presence(state, looking).await;
         }
         ClientMsg::Other => info!(msg = %text, "ws client message"),
     }

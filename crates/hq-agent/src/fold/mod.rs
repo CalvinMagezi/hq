@@ -18,6 +18,7 @@
 pub mod history;
 pub mod open_matters;
 pub mod rules;
+pub mod topic_index;
 
 pub use history::{
     ATTACHMENTS_CLOSE, ATTACHMENTS_OPEN, History, history_from, history_of, history_text,

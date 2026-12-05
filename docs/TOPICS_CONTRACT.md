@@ -40,6 +40,7 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | `meta.work` on messages, drive-on notice once per session | R1 |
 | `GET /api/topics/config`, `view=topics`, topic routes, actions, `topics:sync`, edit guard, `topic` on the send frame | R2 |
 | Search by `#tag` and topic, topic id on search hits | R3 |
+| Quiet topics fold by themselves after `fold_after_minutes` away (`folded_by: idle`, a `job` event, Undo works, `topics:sync` follows); no wire change | R4 |
 | `line` on cards, `summary` on a topic, `meta.from_topics` on replies | R4 |
 | Settle, bring back, `group` items, `related` | R5 |
 

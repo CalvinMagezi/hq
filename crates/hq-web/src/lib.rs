@@ -73,6 +73,7 @@ mod tasks_watch;
 mod thread_search_api;
 mod threads_api;
 pub mod tls;
+mod topic_idle;
 mod topic_send;
 mod topics_api;
 mod usage_forecast_api;
