@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use hq_llm::provider::LlmProvider;
 
-use super::{CAPABILITY_FLOOR, HqToolAdapter, SessionBuilder, inbox_denial_notifier};
+use super::{
+    CAPABILITY_FLOOR, HqToolAdapter, SessionBuilder, SessionProfile, inbox_denial_notifier,
+};
 use crate::governance::{GovernedRegistry, ToolGuardian};
 use crate::session::SessionConfig;
 use crate::tools::AgentTool;
@@ -222,6 +224,14 @@ impl SessionBuilder {
             if let Some(ref db) = shared_db {
                 tools.extend(hq_tools::notify::create_notify_tools(
                     db.clone(),
+                    vault_path.to_path_buf(),
+                    Some(&self.config),
+                ));
+                // Clearing what no longer needs the owner: the tool refuses a launched helper and
+                // a background turn itself, and a restricted audience never reaches this block.
+                // It was registered over MCP only, so the owner's own chat could not call it.
+                tools.extend(hq_tools::inbox_clear::create_inbox_clear_tools(
+                    db.clone(),
                     Some(&self.config),
                 ));
                 // Reminders ring the owner's phone, so only the owner's own sessions set them.
@@ -231,6 +241,7 @@ impl SessionBuilder {
                     .map(|id| hq_tools::reminders::tools::ReminderOrigin::from_identity(db, id));
                 tools.extend(hq_tools::reminders::tools::create_remind_tools(
                     db.clone(),
+                    vault_path.to_path_buf(),
                     origin,
                     &self.config.reminders,
                 ));
@@ -326,6 +337,17 @@ impl SessionBuilder {
             tools.push(Box::new(hq_tools::spill::ToolOutputReadTool::new(
                 vault_path.to_path_buf(),
             )));
+            // Opens one topic of the main chat, and tidies them when asked. Only while Topics is on, so a phone that never
+            // turned it on pays nothing for it; it is a deferred tool, found by its hint or by
+            // the topic list's own heading.
+            if hq_db::owner_prefs::topics_on(db, self.config.topics.enabled) {
+                tools.push(Box::new(hq_tools::topic_read::TopicReadTool::new(
+                    db.clone(),
+                )));
+                tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(
+                    db.clone(),
+                )));
+            }
         }
 
         // Self-update lifecycle — branch + test + reinstall of HQ's own binary
@@ -419,7 +441,7 @@ impl SessionBuilder {
         session_id: &str,
     ) -> Vec<Box<dyn AgentTool>> {
         let skills_dir = hq_core::skills_dir(vault_path);
-        let load: Box<dyn hq_tools::HqTool> = match shared_db {
+        let load: Box<dyn hq_tools::HqTool> = match shared_db.clone() {
             Some(db) => Box::new(hq_tools::skills::LoadSkillTool::with_telemetry(
                 skills_dir.clone(),
                 db,
@@ -427,10 +449,14 @@ impl SessionBuilder {
             )),
             None => Box::new(hq_tools::skills::LoadSkillTool::new(skills_dir.clone())),
         };
-        let manage = Box::new(hq_tools::skill_manage_tool::SkillManageTool::new(
+        let mut manage = hq_tools::skill_manage_tool::SkillManageTool::new(
             skills_dir,
             self.config.governance.skills_write_approval,
-        ));
+        );
+        if let Some(db) = shared_db {
+            manage = manage.with_ask(db);
+        }
+        let manage = Box::new(manage);
         vec![
             Box::new(HqToolAdapter { inner: load }),
             Box::new(HqToolAdapter { inner: manage }),
@@ -561,6 +587,12 @@ impl SessionBuilder {
         let tools = tools
             .into_iter()
             .filter(|t| t.tool_policy() <= profile_policy || CAPABILITY_FLOOR.contains(&t.name()))
+            // A model that can call `vault_find`, `vault_note` and `vault_log` by name has no use
+            // for the alias that forwards to them, and its schema and note ride in every request.
+            .filter(|t| {
+                matches!(self.session_profile, SessionProfile::Weak)
+                    || !WEAK_ONLY_TOOLS.contains(&t.name())
+            })
             .collect::<Vec<_>>();
         let tools = tools
             .into_iter()
@@ -629,6 +661,9 @@ impl SessionBuilder {
     }
 }
 
+/// Tools only a weak session gets: they point a small model at tools a standard one calls by name.
+const WEAK_ONLY_TOOLS: &[&str] = &["hq"];
+
 /// On a phone, the tools whose schemas go out with every turn: the daily work of reading and
 /// writing notes, tasks, the web and running sessions. Every other tool is listed by name and
 /// loaded with `tool_search` when needed, which keeps the fixed prompt small for a phone's
@@ -662,6 +697,7 @@ const MOBILE_EAGER_TOOLS: &[&str] = &[
     // Every fold block names history_restore, so the model calls it without a search first.
     "session_search",
     "history_restore",
+    // Only a weak session has it (`WEAK_ONLY_TOOLS`); kept here so that one stays eager.
     "hq",
 ];
 

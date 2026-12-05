@@ -61,7 +61,8 @@ impl AgentSession {
                     content: vec![ToolResultContent {
                         r#type: "text".to_string(),
                         text: format!(
-                            "[BLOCKED] '{}' requires a live user turn and cannot run in an autonomous session.",
+                            "[BLOCKED] '{}' requires a live user turn and cannot run in an autonomous session. Tell the owner what \
+                             you need so they can ask for it in chat.",
                             tc.name
                         ),
                     }],
@@ -135,14 +136,27 @@ impl AgentSession {
     /// and the tools not loaded yet (see `crate::tool_hint`). `None` for most turns. The tools it
     /// names are remembered so a later load of one can be counted as the hint being followed.
     pub(super) async fn tool_hint_line(&mut self, message: &str) -> Option<String> {
-        let deferred = self.tools.lock().await.deferred_catalog();
+        let (deferred, can_run_own) = {
+            let tools = self.tools.lock().await;
+            (
+                tools.deferred_catalog(),
+                tools.names().any(|n| n == hq_tools::my_tool::TOOL),
+            )
+        };
         let names = crate::tool_hint::likely_tools(message, &deferred);
         self.last_hinted = names.clone();
-        if names.is_empty() {
-            return None;
+        let own = can_run_own
+            .then_some(self.telemetry_db.as_ref())
+            .flatten()
+            .and_then(|db| hq_tools::my_tool::hint_line(db, message));
+        if !names.is_empty() {
+            self.note_routing(hq_db::tool_routing::HINT_SHOWN, &names.join(","));
         }
-        self.note_routing(hq_db::tool_routing::HINT_SHOWN, &names.join(","));
-        crate::tool_hint::hint_line(message, &deferred)
+        let found = crate::tool_hint::hint_line(message, &deferred);
+        match (found, own) {
+            (Some(a), Some(b)) => Some(format!("{a}\n{b}")),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Count one tool-finding event (a search hit or miss, a tool loaded, a wrong tool name) in
@@ -297,6 +311,20 @@ impl AgentSession {
                     .unwrap_or("");
                 output.push_str(&format!("- {shape}: {hint}\n"));
             }
+        }
+        // The usage notes of tools that were not loaded stay out of the system message (it is
+        // the cached front of every request); the ones just loaded arrive here instead.
+        let notes: Vec<String> = found
+            .iter()
+            .filter_map(|name| {
+                tools
+                    .behavioral_note_for(name, crate::tools::MAX_BEHAVIORAL_NOTE_CHARS)
+                    .map(|note| format!("- **{name}**: {note}\n"))
+            })
+            .collect();
+        if !notes.is_empty() {
+            output.push_str("\nUsage notes:\n");
+            notes.iter().for_each(|n| output.push_str(n));
         }
 
         Ok(hq_core::types::ToolResult {

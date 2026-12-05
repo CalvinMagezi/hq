@@ -25,7 +25,7 @@ describe('Chat on the panes', () => {
   test('the one chat is the detail pane and the work pane the side pane; search is a sheet, and there is no chats list', () => {
     const view = read('ChatView.tsx')
     expect(view).toContain('<Panes')
-    expect(view).toMatch(/detail=\{detail\}[\s\S]*side=\{pane\.open \? side : undefined\}/)
+    expect(view).toMatch(/detail=\{detail\}[\s\S]*side=\{topicSide \?\? \(pane\.open \? side : undefined\)\}/)
     expect(view).not.toMatch(/list=\{|ChatList|NewChatButton|startNewThread|a-ib a-back/)
     expect(view).toContain('<ChatFind')
     expect(read('ChatFind.tsx')).toContain('placement="bottom"')
@@ -116,7 +116,7 @@ describe('A reply reads result first', () => {
   })
   test('the offer is not in the bubble: it has the one slot above the box', () => {
     expect(read('ChatBubble.tsx')).not.toContain('OfferLine')
-    expect(read('ChatView.tsx')).toMatch(/<ChatApprovals[\s\S]*?otherwise=\{slotOffer \?\? slotNow\}/)
+    expect(read('ChatView.tsx')).toMatch(/<ChatApprovals[\s\S]*?otherwise=\{slotFold \?\? slotOffer \?\? slotNow\}/)
     expect(read('ChatView.tsx')).toContain('!liveTurn && messages.length > 0')
   })
 })

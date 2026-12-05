@@ -79,6 +79,24 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     hq_tools::device_actions::always_ask_reason(tool, args)
 }
 
+/// Whether this is a read-only look on a computer (`host_run`'s probe shapes) that may run with no
+/// card: only in the owner's own clean chat, never once it read outside text and never on a turn
+/// with nobody to ask.
+pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
+    tool == hq_tools::host_run::TOOL
+        && hq_tools::host_run::read_only_probe(args).is_some()
+        && !taint.is_tainted()
+        && !taint.is_unattended()
+}
+
+/// A probe that must ask after all: the same shape, but the chat read outside text or nobody is
+/// here. It then goes to the owner like any other command on a computer.
+pub(super) fn host_probe_asks(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
+    tool == hq_tools::host_run::TOOL
+        && hq_tools::host_run::read_only_probe(args).is_some()
+        && (taint.is_tainted() || taint.is_unattended())
+}
+
 /// Why this call from a tainted session needs the owner although the same call from a clean
 /// session would not, or `None`. Says nothing about a clean session.
 #[cfg(test)]
@@ -110,9 +128,41 @@ pub(super) fn tainted_reason_for(
         hq_tools::github::coder::CODER_TOOL if coder_write(args) => {
             Some("would start or steer a coding job".into())
         }
+        // A tool the owner allowed to read or write folders may carry what the injected text
+        // chose in its input; one with no folders can only turn input into output.
+        hq_tools::my_tool::TOOL if hq_tools::my_tool::run_touches_folders(args) => {
+            Some("would run a tool that can read or write folders on a computer".into())
+        }
         // `web_fetch` and `web_search` never ask: `web_refusal` decides them mechanically.
         _ => hq_tools::device_actions::tainted_reason(tool, args),
     }
+}
+
+/// Why a write to HQ's identity note is refused, or `None`. The note shows the owner what HQ
+/// believes about itself, so nothing may reach it from a session that has read outside text, and
+/// nothing from a turn nobody typed. Refused by code, never asked: the owner writes their own
+/// sections in the vault, and HQ's lines come only from a clean chat.
+pub(super) fn identity_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    if tool != hq_tools::identity_note::TOOL {
+        return None;
+    }
+    let reads = args.get("action").and_then(Value::as_str) == Some("read");
+    (!reads && (taint.is_tainted() || taint.is_unattended())).then(|| {
+        "Not changed: HQ's identity note takes lines only from a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Tell the owner what you learned in your reply instead.".to_string()
+    })
+}
+
+/// Why folding messages into a topic, suggesting a fold or settling a topic is refused, or `None`.
+/// They file the owner's messages, hide a topic and put HQ's words on their screen, so, like HQ's
+/// identity note, they are refused by code to a chat that has read outside text and to a turn
+/// nobody typed. Unfolding and bringing back only show more, and the owner can undo every change.
+pub(super) fn topic_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    if tool != hq_tools::topic_manage::TOOL || !hq_tools::topic_manage::needs_clean_chat(args) {
+        return None;
+    }
+    (taint.is_tainted() || taint.is_unattended()).then(|| {
+        "Not done: HQ files messages into topics, and offers to, only in a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Say in your reply what you would group, and the owner can ask again.".to_string()
+    })
 }
 
 fn coder_write(args: &Value) -> bool {
@@ -165,6 +215,9 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
                 )
             })
         }
+        // Making a tool that reaches folders, in a chat that read outside text, is refused by
+        // code: the owner would read the code, but the model can ask for less.
+        hq_tools::my_tool::TOOL => hq_tools::my_tool::tainted_refusal(args),
         "web_search" => {
             let chars = args.get("query").and_then(Value::as_str)?.chars().count();
             (chars > MAX_QUERY_CHARS).then(|| {
@@ -179,7 +232,7 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
 
 fn fetch_refusal(raw: &str, taint: &TaintTracker) -> Option<String> {
     let Ok(url) = url::Url::parse(raw.trim()) else {
-        return Some("Not fetched: HQ cannot read that address.".into());
+        return Some("Not fetched: that is not a web address HQ can read (it needs a full http or https URL). Check the address, or ask the owner for the page text.".into());
     };
     if taint.url_seen(raw) {
         return None;
@@ -210,7 +263,10 @@ pub(super) fn unasked_denial_for(
     taint: &TaintTracker,
     needs_owner: bool,
 ) -> Option<String> {
-    if let Some(why) = always_ask_reason(tool, args) {
+    let probe_asks = host_probe_asks(tool, args, taint);
+    if let Some(why) = always_ask_reason(tool, args).or_else(|| {
+        probe_asks.then(|| "would run a command on a computer with its own logins".to_string())
+    }) {
         return Some(format!(
             "Not run: '{tool}' {why}, and nobody is here to approve it. It was left for the \
              owner: say what you wanted to change and why, and they can ask you again from \
@@ -601,5 +657,51 @@ mod tests {
                 .is_some(),
             "tainted unattended session must deny a marked read-only remote tool"
         );
+    }
+
+    #[test]
+    fn the_identity_note_takes_lines_only_from_a_clean_typed_chat() {
+        let learn = json!({ "action": "learn", "entry": "Prefers short answers." });
+        let read = json!({ "action": "read" });
+        let tool = hq_tools::identity_note::TOOL;
+        let clean = TaintTracker::new();
+        assert_eq!(identity_refusal(tool, &learn, &clean), None);
+        // Reading is always fine, and no other tool is judged here.
+        assert_eq!(identity_refusal(tool, &read, &tainted()), None);
+        assert_eq!(identity_refusal("vault_write", &learn, &tainted()), None);
+        for refused in [tainted(), {
+            let t = TaintTracker::new();
+            t.set_unattended();
+            t
+        }] {
+            assert!(identity_refusal(tool, &learn, &refused).is_some());
+            assert!(identity_refusal(tool, &json!({ "action": "refresh" }), &refused).is_some());
+        }
+    }
+
+    #[test]
+    fn folding_suggesting_and_settling_need_a_clean_typed_chat_and_the_rest_do_not() {
+        let tool = hq_tools::topic_manage::TOOL;
+        let fold = json!({ "action": "fold", "name": "X", "messages": ["m:aaaa"] });
+        let suggest = json!({ "action": "suggest", "name": "X", "messages": ["m:aaaa"] });
+        assert_eq!(topic_refusal(tool, &fold, &TaintTracker::new()), None);
+        assert_eq!(topic_refusal("vault_write", &fold, &tainted()), None);
+        let unattended = TaintTracker::new();
+        unattended.set_unattended();
+        for refused in [tainted(), unattended] {
+            assert!(topic_refusal(tool, &fold, &refused).is_some());
+            assert!(topic_refusal(tool, &suggest, &refused).is_some());
+            assert!(
+                topic_refusal(tool, &json!({ "action": "settle", "topic": "x" }), &refused)
+                    .is_some()
+            );
+            for action in ["unfold", "bring_back"] {
+                assert_eq!(
+                    topic_refusal(tool, &json!({ "action": action, "topic": "x" }), &refused),
+                    None,
+                    "{action}"
+                );
+            }
+        }
     }
 }

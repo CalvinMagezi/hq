@@ -1,0 +1,1 @@
+**A document is a file by default.** Asking HQ for a report, proposal, letter, quote, invoice, minutes or a deck now points it to the office tools, with a short rule for when a file beats pasting text into chat (anything with sections, a table or more than about 250 words) and when chat is the right answer. Files you already have are changed with the edit tool, not rebuilt.

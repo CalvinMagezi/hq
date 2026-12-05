@@ -80,7 +80,12 @@ data class InboxCard(
     val sourceTask: String? = null,
     /** HQ read a helper's question in it, so the Helpers chip counts it. */
     val fromHelper: Boolean = false,
+    /** A vault file this item hands over, as a path from the vault root. Opened through [InboxActions.onOpenFile]. */
+    val file: String? = null,
 ) {
+    /** The file's name, for the button. */
+    val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
+
     val ids: List<String> get() = listOf(id) + alsoIds
 
     /** The whole-site offer: with no count from HQ (an older one) as before; with a count, only from the third ask. */
@@ -115,7 +120,7 @@ object InboxWords {
         c.copy(
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
-            openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null,
+            openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
         )
     }
 

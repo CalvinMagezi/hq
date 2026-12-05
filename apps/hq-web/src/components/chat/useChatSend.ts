@@ -14,6 +14,7 @@ import { appVia } from '~/lib/appVia'
 import { parseSlashCommand, isSlashInput } from './SlashCommandPalette'
 import { isSaved } from './MessageList'
 import { type useChatOutbox } from './useChatOutbox'
+import { type useEditGuard } from './useEditGuard'
 import { type useDraft } from './draftStore'
 import { type Editing, type SendMarks } from './chatViewTypes'
 
@@ -35,12 +36,14 @@ interface Args {
   offRecord: boolean
   setFollowSignal: Dispatch<SetStateAction<number>>
   focusInput: () => void
+  /** Asks what an edit would delete from topics, before it is sent (topics on only). */
+  guard: ReturnType<typeof useEditGuard>
 }
 
 /** Everything that puts a message on its way: the send, the offline wait, edit, regenerate and stop. */
 export function useChatSend(a: Args) {
   const { activeThreadId, mainThreadId, setActiveThread, messages, liveTurn, connected, connState, send, draft, outboxChat, editing, setEditing } = a
-  const { replyTo, setReplyTo, offRecord, setFollowSignal, focusInput } = a
+  const { replyTo, setReplyTo, offRecord, setFollowSignal, focusInput, guard } = a
   const { attachments, takeReady } = draft
   const input = draft.text
 
@@ -57,7 +60,7 @@ export function useChatSend(a: Args) {
   }
 
   /** Shows the message at once and starts the reply; the server's copy replaces it on turn_start. */
-  const sendChat = (tid: string, content: string, files: ChatAttachment[], replaceFrom?: string, marks: SendMarks = {}) => {
+  const sendChat = (tid: string, content: string, files: ChatAttachment[], replaceFrom?: string, marks: SendMarks = {}, confirmDrop = false) => {
     const store = useThreadStore.getState()
     if (replaceFrom) store.removeFrom(tid, replaceFrom)
     // `local-` marks it unsaved here; the random rest keeps two devices from ever sharing one, since HQ drops repeats.
@@ -81,6 +84,7 @@ export function useChatSend(a: Args) {
       attachments: files,
       client_id: clientId,
       replace_from: replaceFrom,
+      confirm_drop: confirmDrop || undefined,
       via: appVia(),
       reply_to: marks.replyTo,
       off_record: marks.offRecord || undefined,
@@ -100,6 +104,14 @@ export function useChatSend(a: Args) {
     if (!content && kept.length === 0 && !attachments.some((a) => a.status === 'ready')) return
     const files = overrideContent ? [] : [...kept, ...takeReady()]
     const replaceFrom = overrideContent ? undefined : editing?.messageId
+    // An edit that would also remove messages kept in topics asks first, while the text is still in the box.
+    if (replaceFrom) {
+      const impact = await guard.check(replaceFrom)
+      if (impact) {
+        guard.ask(impact, () => void handleSend())
+        return
+      }
+    }
     // An edit keeps what the edited message answered and how it was sent; a new message takes the
     // composer's reply and switch.
     const marks: SendMarks = editing && !overrideContent
@@ -120,7 +132,7 @@ export function useChatSend(a: Args) {
       }
     }
     if (!replaceFrom && files.length === 0 && isSlashInput(content) && runSlashCommand(content)) return
-    sendChat(tid, content, files, replaceFrom, marks)
+    sendChat(tid, content, files, replaceFrom, marks, replaceFrom ? guard.take() : false)
   }
 
   /** Puts a typed message in "Waiting to send" while HQ cannot be reached. Returns whether it did. */
@@ -149,14 +161,16 @@ export function useChatSend(a: Args) {
   }
 
   /** Runs the last question again: it and the reply after it are replaced. */
-  const regenerate = () => {
+  const regenerate = async () => {
     if (!activeThreadId || !connected || liveTurn) return
     const question = [...messages].reverse().find((m) => m.role === 'user' && isSaved(m))
     if (question) {
-      sendChat(activeThreadId, question.content, question.attachments ?? [], question.messageId, {
-        replyTo: question.replyTo,
-        offRecord: question.offRecord,
-      })
+      const impact = await guard.check(question.messageId)
+      if (impact) {
+        guard.ask(impact, () => void regenerate())
+        return
+      }
+      sendChat(activeThreadId, question.content, question.attachments ?? [], question.messageId, { replyTo: question.replyTo, offRecord: question.offRecord }, guard.take())
     }
   }
 

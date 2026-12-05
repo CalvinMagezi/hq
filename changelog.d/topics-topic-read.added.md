@@ -1,0 +1,1 @@
+HQ can open a topic. With Topics on, `topic_read` returns a topic's running summary (it never marks the chat as having read outside text) or its own messages, `session_search` takes a `topic` and `history_restore` takes a `#tag`, and a reply that read a topic carries a "From <topic>" chip.

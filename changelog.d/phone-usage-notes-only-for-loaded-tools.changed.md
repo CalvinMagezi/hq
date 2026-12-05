@@ -1,0 +1,1 @@
+**The phone sends about 2.4 KB less with every message.** Usage notes for tools the phone does not load (the shell and the file tools, for example) no longer ride in the fixed prompt. When a chat loads such a tool with `tool_search`, its note arrives with the result instead, so the guidance is still there when the tool can be called.

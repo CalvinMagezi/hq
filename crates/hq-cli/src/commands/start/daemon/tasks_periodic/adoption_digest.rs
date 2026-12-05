@@ -129,6 +129,19 @@ pub fn digest_item(r: &AdoptionReport, week: &str) -> Option<ValueItem> {
     Some(item.with_dedup_key(format!("adoption-{week}")))
 }
 
+/// The tools that switched themselves off after `IDLE_DAYS` unused, or `None`. Names only: how
+/// often each was used stays on the device.
+pub fn idled_tools_line(names: &[String]) -> Option<String> {
+    if names.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Tools HQ made that switched themselves off after {} days unused: {}. Say \"turn <name> back on\" and approve the card to bring one back, or \"remove <name>\" to delete it.",
+        hq_core::config::IDLE_DAYS,
+        named(names)
+    ))
+}
+
 /// Weekly adoption digest. Reports only, from local records.
 pub async fn run_adoption_digest(db: &Database, config: &HqConfig) -> Result<()> {
     if !config.daemon.adoption_digest {
@@ -146,7 +159,11 @@ pub async fn run_adoption_digest(db: &Database, config: &HqConfig) -> Result<()>
     let r = db.with_conn(|c| report(c, now.timestamp(), &offers))?;
     let iso = now.iso_week();
     let week = format!("{}-W{:02}", iso.year(), iso.week());
-    if let Some(item) = digest_item(&r, &week) {
+    if let Some(mut item) = digest_item(&r, &week) {
+        if let Some(line) = idled_tools_line(&hq_db::self_tools::idled(db).unwrap_or_default()) {
+            item.body.push('\n');
+            item.body.push_str(&line);
+        }
         hq_db::value_items::emit(db, &item)?;
         info!(
             used = r.used_this_week.len(),
@@ -185,6 +202,15 @@ mod tests {
                 muted: true,
             }],
         }
+    }
+
+    #[test]
+    fn tools_that_turned_themselves_off_are_named_without_counts() {
+        assert!(idled_tools_line(&[]).is_none());
+        let line = idled_tools_line(&["momo-total".into(), "csv-tidy".into()]).unwrap();
+        assert!(line.contains("momo-total; csv-tidy"), "{line}");
+        assert!(line.contains("14 days"), "{line}");
+        assert!(line.contains("back on"), "{line}");
     }
 
     #[test]

@@ -267,7 +267,7 @@ pub const TASK_BRIEFING_SOURCE: &str = "task_briefing";
 /// The value source of the one daily alert about the verification queue.
 pub const TASK_QUEUE_ALERT_SOURCE: &str = "task_queue_alert";
 /// The value source of the weekly audit digest.
-pub const TASK_AUDIT_SOURCE: &str = "task_audit_digest";
+pub const TASK_AUDIT_SOURCE: &str = hq_core::types::TASK_AUDIT_SOURCE;
 
 /// Best-effort: tells the owner, in the web inbox, about one task that verification returned to its
 /// worker as often as it allows. This is the "exception" of the exception-first model; it is

@@ -3,6 +3,7 @@ import { t, type StringKey } from '~/strings'
 import { readEnterSends, writeEnterSends } from '~/lib/enterRule'
 import { PANE_MODES, readPaneMode, writePaneMode, type PaneMode } from '~/lib/paneMode'
 import { usePrefs } from '~/lib/prefsApi'
+import { TopicsSettings } from './TopicsSettings'
 
 const PANE_TEXT: Record<PaneMode, { title: StringKey; line: StringKey }> = {
   auto: { title: 'chat_set_pane_auto_title', line: 'chat_set_pane_auto_line' },
@@ -133,6 +134,8 @@ export function ChatSettings() {
           {t('prefs_failed')}
         </p>
       )}
+
+      <TopicsSettings />
 
       <h3 className="a-grp">{t('chat_set_keys_title')}</h3>
       <p className="a-muted a-body-sm">{t('chat_set_keys_line')}</p>

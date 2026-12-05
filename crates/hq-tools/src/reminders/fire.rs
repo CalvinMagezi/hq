@@ -84,6 +84,10 @@ pub fn build_item(r: &Reminder, plan: &Plan, now: i64) -> ValueItem {
     // A reminder made after reading outside text carries no link, so it cannot send the owner anywhere.
     if !r.tainted {
         item = item.with_link(format!("/reminders?id={}", r.id));
+        // Same for the file: the ping opens nothing a tainted session picked.
+        if let Some(file) = r.file.as_deref() {
+            item = item.with_file(file);
+        }
     }
     item
 }
@@ -194,6 +198,7 @@ mod tests {
         reminders::create(
             db,
             &NewReminder {
+                file: None,
                 title: "Call Moses about the 50,000",
                 note: None,
                 due_at: due,
@@ -334,6 +339,7 @@ mod tests {
         let r = reminders::create(
             &db,
             &NewReminder {
+                file: None,
                 title: "Collect",
                 note: None,
                 due_at: due,
@@ -377,6 +383,20 @@ mod tests {
             item.link.as_deref(),
             Some(format!("/reminders?id={}", r.id).as_str())
         );
+    }
+
+    #[test]
+    fn a_reminder_with_a_file_opens_it_unless_it_is_tainted() {
+        let db = Database::open_memory().unwrap();
+        let due = t(26, 16, 0);
+        let mut r = make(&db, due, false, None);
+        r.file = Some("Exports/2026-12/report.xlsx".into());
+        let plan = plan_fire(&r, due, &RemindersConfig::default());
+        let item = build_item(&r, &plan, due);
+        assert_eq!(item.artifact_path.as_deref(), r.file.as_deref());
+        r.tainted = true;
+        let item = build_item(&r, &plan, due);
+        assert!(item.artifact_path.is_none());
     }
 
     #[test]

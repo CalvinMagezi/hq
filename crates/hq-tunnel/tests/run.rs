@@ -537,6 +537,7 @@ fn a_flood_that_carries_the_endpoints_address_is_not_read_flat_out() {
         true,
     );
     echo_through(&mut r, b"warm up");
+    let flood_began = Instant::now();
     // Sent from the hub's own address and port, so the connected socket lets all of it in. Read
     // flat out that is hundreds of thousands of refusals a second; the loop must stop reading.
     let junk = r.b.udp.try_clone().unwrap();
@@ -558,9 +559,24 @@ fn a_flood_that_carries_the_endpoints_address_is_not_read_flat_out() {
     assert!(sent > AT_LEAST, "only {sent} datagrams: not a flood");
     echo_through(&mut r, b"alive after the flood");
     let summary = r.finish();
+    let flood_seconds = flood_began.elapsed().as_secs_f64();
     assert!(summary.read_pauses >= 1, "reading never stopped");
+    // What the refusal budget lets through is set by the clock, not by the machine: it refills at
+    // 2,000 a second (`throttle.rs`) from a full burst of 512, plus a receive pass of slack. The
+    // time is measured, so a runner that is slow to schedule the loop gets proportionally more
+    // time, and a flood read flat out (hundreds of thousands a second) is still far over.
+    let allowed = (2_000.0 * flood_seconds) as u64 + 1_500;
     assert!(
-        summary.wakeups < 400,
+        summary.refused <= allowed,
+        "{} refused in {flood_seconds:.1} s ({sent} datagrams sent, {} pauses): the flood was read flat out",
+        summary.refused,
+        summary.read_pauses
+    );
+    // A loop that wakes for every datagram wakes thousands of times; on a loaded runner a few
+    // hundred is ordinary (the rig's own thread and timers wake it too), so the line is far above
+    // that and far below flat out.
+    assert!(
+        summary.wakeups < 2_000,
         "{} wakeups, {} pauses, {} refused for {sent} datagrams: the flood was read flat out",
         summary.wakeups,
         summary.read_pauses,

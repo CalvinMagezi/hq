@@ -32,7 +32,10 @@ const KINDS: &[(&str, &str)] = &[
         "credentials",
         "a login or credential HQ does not give helpers (for a cloud login folder such as ~/.azure the helper asks with sandbox_request; otherwise the owner signs in)",
     ),
-    ("command", "a command HQ's command policy refuses"),
+    (
+        "command",
+        "a command HQ's command policy refuses (the owner decides whether it runs)",
+    ),
     ("decision", "a decision or an answer from the owner"),
     ("other", "something else, in its own words"),
 ];
@@ -190,7 +193,9 @@ impl HqTool for ReportBlockedTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let Some(session) = super::caller_session(&args).map(str::to_string) else {
-            bail!("only a session HQ launched can report that it is blocked");
+            bail!(
+                "only a session HQ launched can report that it is blocked; tell the owner in your reply instead"
+            );
         };
         let replies: Vec<String> = args["replies"]
             .as_array()

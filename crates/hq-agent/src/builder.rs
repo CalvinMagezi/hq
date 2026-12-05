@@ -18,19 +18,20 @@ use hq_core::types::{PermissionMode, PermissionPreset, SecurityProfile};
 use hq_llm::provider::LlmProvider;
 
 use crate::session::{AgentSession, SessionConfig};
-use crate::tools::AgentTool;
+use crate::tools::{AgentTool, MAX_BEHAVIORAL_NOTE_CHARS};
 
 pub(crate) mod prompt;
 mod provider;
 mod tools;
+
+#[cfg(test)]
+use prompt::*;
 
 /// The model provider a session built from `config` talks to, with no ledger attached, for
 /// one-off checks such as `hq doctor`'s live model probe.
 pub fn provider_for(config: &HqConfig) -> Result<Arc<dyn LlmProvider>> {
     Ok(provider::resolve_backends(config, None, None)?.provider)
 }
-
-use prompt::*;
 
 /// Controls which tool tier is injected into a session.
 ///
@@ -774,7 +775,6 @@ impl SessionBuilder {
                 vault_path: &vault_path,
                 shared_db,
                 preset,
-                tool_count,
                 tool_notes: tool_notes.as_deref(),
                 weak_catalog: weak_catalog.as_deref(),
                 capability_block,
@@ -805,7 +805,11 @@ impl SessionBuilder {
 }
 
 #[cfg(test)]
+mod cache_prefix_tests;
+#[cfg(test)]
 mod compat_tests;
+#[cfg(all(test, feature = "suite"))]
+mod scenarios;
 #[cfg(test)]
 mod tests;
 

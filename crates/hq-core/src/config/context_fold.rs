@@ -32,10 +32,12 @@ pub struct ContextFoldConfig {
     pub model: String,
 
     /// Keep the system prompt the same from turn to turn: what changes every message (recent
-    /// memories, matching concept pages) goes in a note just before the message instead, so a
+    /// memories, matching concept pages) and the list of deferred tools (which differs between a
+    /// typed turn and one HQ started) go in a note just before the message instead, so a
     /// provider's prompt cache can reuse the system prompt and the history behind it. Off by
-    /// default: measured on a real vault, the note costs more cache writes per turn than the old
-    /// layout loses (`docs/plans/context-fold.md`, phase 0).
+    /// default: measured on a real vault whose memories stayed put, the note costs more cache
+    /// writes per turn than the old layout loses (`docs/plans/context-fold.md`, phase 0). A young
+    /// vault, or a chat that helpers drive, changes the front far more often.
     #[serde(default)]
     pub stable_prompt: bool,
 }

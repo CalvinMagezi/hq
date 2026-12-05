@@ -1,0 +1,1 @@
+**An inbox item can hand you a file.** `notify_owner` takes a `file` (an export under `Exports/`, such as a spreadsheet or PDF), and the inbox item on the web and on the phone then has a button that opens or saves it. The push only says "A file is ready" and opens the item in the app, where you are signed in, so the file's name and contents never cross a push service.

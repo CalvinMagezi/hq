@@ -10,19 +10,41 @@
 //!   single transaction that records what it changed, so Undo is exact.
 //! * [`view`]: the mixed list a client draws (messages, cards, markers), paged by visible items.
 //! * [`initiative`]: starting work on an initiative opens its topic.
+//! * [`auto_fold`]: quiet topics fold by themselves once the owner has been away, with no model.
+//! * [`settle`]: a topic quiet for a week goes back into the chat under a `#tag` header.
+//! * [`seen`]: when the owner last had the chat in front of them.
+//! * [`index`]: the short topic list a model is shown each turn.
+//! * [`summary`]: a running summary per topic, for the topic page, the card line and the index.
+//! * [`loose`]: messages that belong to no topic, for the classifier, and the offer to fold a new subject.
+//! * [`read`]: what HQ reads when it opens a topic, and the links a reply keeps to topics it drew on.
+//! * [`quiet`]: topics that went quiet with something still open, for the "Now" suggestions.
+//! * [`filing`]: what is sent from inside a topic, and the guard on edits.
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
 //! * [`trust`]: which topic names a model may ever be shown.
 
 pub mod actions;
+pub mod auto_fold;
 pub mod cascade;
+pub mod detail;
+pub mod filing;
+pub mod index;
 pub mod initiative;
+pub mod loose;
+pub mod quiet;
+pub mod read;
+pub mod search;
+pub mod seen;
+pub mod settle;
 mod snapshot;
 pub mod store;
+pub mod summary;
 #[cfg(test)]
 pub(crate) mod testkit;
 pub mod trust;
 pub mod view;
 pub mod wire;
 
+#[cfg(test)]
+mod settled_view_tests;
 #[cfg(test)]
 mod tests;

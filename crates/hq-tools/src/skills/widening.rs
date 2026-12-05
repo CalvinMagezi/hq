@@ -57,7 +57,7 @@ static RULE_LINE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static SETTINGS_TOOL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(config_manage|skill_manage|harness_session|agent_send_message|permission[ _]mode|governance\.)")
+    Regex::new(r"(?i)\b(config_edit|skill_manage|harness_session|agent_send_message|permission[ _]mode|governance\.)")
         .expect("static pattern must compile")
 });
 
@@ -261,12 +261,12 @@ mod tests {
 
     #[test]
     fn a_tool_that_changes_settings_is_caught_only_when_new() {
-        let why = widening(Some(OLD), &with("Use config_manage to turn it on."));
+        let why = widening(Some(OLD), &with("Use config_edit to turn it on."));
         assert!(
             why.iter().any(|w| w.starts_with(REACHES_SETTINGS)),
             "{why:?}"
         );
-        let old_with = with("Use config_manage to turn it on.");
+        let old_with = with("Use config_edit to turn it on.");
         assert!(widening(Some(&old_with), &format!("{old_with}6. Done.\n")).is_empty());
     }
 

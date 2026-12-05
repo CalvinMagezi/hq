@@ -8,7 +8,7 @@ use axum::extract::{
 };
 use axum::response::IntoResponse;
 use futures::{SinkExt, StreamExt};
-use hq_core::types::{ChatMessage as AgentMsg, MessageRole, SessionEvent};
+use hq_core::types::SessionEvent;
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,7 +17,11 @@ use tracing::info;
 mod ask;
 mod helpers;
 mod record;
+mod request;
+#[cfg(test)]
+mod topic_tests;
 use record::{SharedRecord, TurnRecord};
+use request::{ChatRequest, app_via, spoken_source, stored_text, user_meta};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
 
@@ -82,6 +86,11 @@ enum ClientMsg {
         /// of the model's view once an ordinary message follows.
         #[serde(default)]
         off_record: bool,
+        /// A topic (id or tag) the message was sent from inside; filed there. Topics only.
+        topic: Option<String>,
+        /// An edit that drops messages filed in topics goes through when this is set.
+        #[serde(default)]
+        confirm_drop: bool,
     },
     Stop {
         thread_id: Option<String>,
@@ -215,6 +224,8 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             via,
             reply_to,
             off_record,
+            topic,
+            confirm_drop,
         } => {
             let text = chat_uploads::strip_marker(&content);
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
@@ -233,6 +244,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         via: app_via(via.as_deref()),
                         reply_to,
                         off_record,
+                        topic: crate::topic_send::TopicSend::new(topic, confirm_drop),
                     },
                 )
                 .await;
@@ -250,6 +262,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             state
                 .reply_notices
                 .presence(&client, looking, std::time::Instant::now());
+            crate::topic_idle::note_presence(state, looking).await;
         }
         ClientMsg::Other => info!(msg = %text, "ws client message"),
     }
@@ -338,10 +351,12 @@ fn save_reply_message(
     final_text: Option<&str>,
     stopped: bool,
 ) -> Option<hq_db::chat::ChatMessage> {
-    let reply = record
+    let mut reply = record
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .take(final_text, stopped)?;
+    let from_topics = std::mem::take(&mut reply.from_topics);
+    crate::topic_send::add_from_topics(db, &mut reply.meta, &from_topics);
     let saved = db
         .with_conn(|conn| {
             hq_db::chat::add_message_marked(
@@ -362,55 +377,9 @@ fn save_reply_message(
     if let Some(kind) = reply.offer_kind {
         crate::offers_api::record_shown(db, &saved.message_id, kind);
     }
+    crate::topic_send::file_reply(db, &saved.message_id, reply.topic.as_deref());
+    crate::topic_send::link_from_topics(db, &saved, &from_topics);
     Some(saved)
-}
-
-/// One chat message as the browser sent it, after its files were resolved.
-struct ChatRequest {
-    text: String,
-    thread_id: Option<String>,
-    files: Vec<ResolvedAttachment>,
-    client_id: Option<String>,
-    replace_from: Option<String>,
-    /// `Some(VOICE_SOURCE)` for a question asked by voice.
-    source: Option<&'static str>,
-    /// What the phone reported with this message; dropped after the turn starts.
-    device: Option<crate::device_actions_api::DeviceInfo>,
-    /// Which app wrote it; see [`app_via`].
-    via: &'static str,
-    /// The message it answers, if the owner swiped one.
-    reply_to: Option<String>,
-    /// Sent off the record.
-    off_record: bool,
-}
-
-/// The apps that talk to the chat socket. Anything else, or nothing, is the web app.
-fn app_via(raw: Option<&str>) -> &'static str {
-    match raw {
-        Some("android") => "android",
-        Some("desktop") => "desktop",
-        _ => "web",
-    }
-}
-
-/// The one source a chat message may carry: it marks a spoken question in every app (D7).
-pub(crate) const VOICE_SOURCE: &str = "voice";
-
-fn spoken_source(raw: Option<&str>) -> Option<&'static str> {
-    (raw == Some(VOICE_SOURCE)).then_some(VOICE_SOURCE)
-}
-
-/// What HQ keeps about a user message beyond its text: where it came from and the sender's id, so a
-/// watcher that missed `turn_start` still finds its thread. `None` when there is nothing to keep.
-fn user_meta(req: &ChatRequest) -> Option<serde_json::Value> {
-    let mut meta = serde_json::Map::new();
-    if let Some(source) = req.source {
-        meta.insert("source".into(), json!(source));
-    }
-    if let Some(id) = hq_db::client_ids::usable(req.client_id.as_deref()) {
-        meta.insert("client_id".into(), json!(id));
-    }
-    (!meta.is_empty()).then_some(serde_json::Value::Object(meta))
 }
 
 /// Tells every tab a send was refused; only the sender has the local copy to drop.
@@ -444,6 +413,10 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
                 );
                 return;
             }
+            if let Some(r) = crate::topic_send::guard_edit(state, t, from, &req.topic) {
+                crate::topic_send::refuse(state, t, req.client_id.as_deref(), r);
+                return;
+            }
             keep_replaced_marks(state, t, from, &mut req);
             let deleted = state
                 .db
@@ -460,7 +433,7 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         None => return,
     };
     let asked_at = chrono::Utc::now().timestamp();
-    let (tid, history) = open_thread(state, &req, claimed.as_deref());
+    let (tid, history, topic) = open_thread(state, &req, claimed.as_deref());
     let Some(config) = load_config(state, &tid) else {
         return;
     };
@@ -471,6 +444,7 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         let mut r = record.lock().unwrap_or_else(|e| e.into_inner());
         r.set_vault(state.vault_path.clone());
         r.set_off_record(req.off_record);
+        r.set_topic(topic);
     }
     let message = with_quote(state, tid.as_deref(), &req);
     let turn = ChatTurn {
@@ -572,7 +546,7 @@ fn open_thread(
     state: &WsState,
     req: &ChatRequest,
     claimed: Option<&str>,
-) -> (Option<String>, ThreadHistory) {
+) -> (Option<String>, ThreadHistory, Option<String>) {
     let (message, files) = (req.text.as_str(), req.files.as_slice());
     let db = &state.db;
     let tid = req.thread_id.clone().or_else(|| {
@@ -593,7 +567,7 @@ fn open_thread(
                 .with_conn(|c| hq_db::client_ids::release(c, hq_db::client_ids::KIND_MESSAGE, id));
         }
         state.broadcast(&json!({"type": "turn_start", "thread_id": tid}).to_string());
-        return (tid, history);
+        return (tid, history, None);
     };
     let user_clean = hq_agent::threads::strip_hq_context(message);
     let metas: Vec<ChatAttachment> = files.iter().map(|f| f.meta.clone()).collect();
@@ -627,6 +601,9 @@ fn open_thread(
             tracing::warn!("chat: could not note the client id: {e:#}");
         }
     }
+    let topic = saved.as_ref().and_then(|m| {
+        crate::topic_send::file_sent(state, &m.message_id, &req.topic, req.reply_to.as_deref())
+    });
     // Ack before the first token. Carrying the saved message lets every other
     // tab show the question, and the sender swap its local copy for this one;
     // `replace_from` tells the other tabs which messages an edit replaced.
@@ -639,6 +616,7 @@ fn open_thread(
             "client_id": req.client_id,
             "replace_from": req.replace_from,
             "source": req.source,
+            "topic": topic,
         })
         .to_string(),
     );
@@ -667,28 +645,19 @@ fn open_thread(
             &json!({"type": "thread_title", "thread_id": t, "title": title}).to_string(),
         );
     }
-    (tid, history)
-}
-
-/// The person's message as it is saved: without the ephemeral `<hq-context>` block (the model
-/// still gets it), with the attachment marker.
-fn stored_text(req: &ChatRequest) -> String {
-    let user_clean = hq_agent::threads::strip_hq_context(&req.text);
-    let metas: Vec<ChatAttachment> = req.files.iter().map(|f| f.meta.clone()).collect();
-    format!("{user_clean}{}", chat_uploads::marker(&metas))
-        .trim_start()
-        .to_string()
+    (tid, history, topic)
 }
 
 /// A thread's history as the model sees it, and its taint: its fold blocks (`hq_agent::fold`), then the
-/// messages after the newest block. With folding off, the newest messages only.
+/// messages after the newest block. With folding off, the newest messages only. The relays build
+/// theirs with the same function (`hq_agent::fold::history_from`), so the two cannot drift.
 fn thread_history(
     db: &hq_db::Database,
     thread_id: &str,
     fold: &hq_core::config::ContextFoldConfig,
 ) -> ThreadHistory {
     let view = hq_agent::fold::load_view(db, thread_id, fold);
-    history_from(db, thread_id, view)
+    hq_agent::fold::history_from(db, thread_id, view)
 }
 
 /// [`thread_history`] for the owner's message about to be saved, sent on or off the record: an
@@ -700,67 +669,7 @@ fn thread_history_before(
     off_record: bool,
 ) -> ThreadHistory {
     let view = hq_agent::fold::load_view_before(db, thread_id, fold, off_record);
-    history_from(db, thread_id, view)
-}
-
-fn history_from(
-    db: &hq_db::Database,
-    thread_id: &str,
-    view: anyhow::Result<hq_agent::fold::ThreadView>,
-) -> ThreadHistory {
-    let view = view
-        .inspect_err(|e| tracing::warn!(thread_id, "could not load chat history: {e:#}"))
-        .unwrap_or_default();
-    // From the same view the model is sent, so a fold landing in between cannot hide a reply.
-    let taint = hq_agent::fold::view_taint(&view, legacy_thread_taint(db, thread_id));
-    let shown: std::collections::HashMap<String, String> = view
-        .tail
-        .iter()
-        .map(|m| (m.message.message_id.clone(), m.message.content.clone()))
-        .collect();
-    let tail = view.tail.into_iter().map(|stored| {
-        let (m, meta) = (stored.message, stored.meta);
-        let mut text = chat_uploads::history_text(&m.content);
-        // A reply-to quotes only what is itself in view, so a quote never brings back a message
-        // that left it (an ended off-the-record stretch, or one folded away).
-        if let Some(quoted) = stored.marks.reply_to.as_ref().and_then(|id| shown.get(id)) {
-            text = quote_prefix(quoted, &text);
-        }
-        let content = match (m.role.as_str(), ask::mcp_caller(meta.as_ref())) {
-            ("user", Some(caller)) => ask::untrusted_question(&caller, &text),
-            _ => text,
-        };
-        AgentMsg {
-            image_parts: Vec::new(),
-            role: if m.role == "user" {
-                MessageRole::User
-            } else {
-                MessageRole::Assistant
-            },
-            content,
-            tool_calls: Vec::new(),
-            tool_call_id: None,
-            reasoning_content: None,
-        }
-    });
-    let messages = hq_agent::fold::block_messages(&view.blocks)
-        .into_iter()
-        .chain(tail)
-        .collect();
-    ThreadHistory { messages, taint }
-}
-
-/// Most characters of a quoted message the model is shown with a reply.
-const QUOTE_CHARS: usize = 300;
-
-/// The owner's words with the message they answered quoted in front.
-fn quote_prefix(quoted: &str, text: &str) -> String {
-    let quoted = chat_uploads::history_text(quoted);
-    let mut short: String = quoted.trim().chars().take(QUOTE_CHARS).collect();
-    if quoted.trim().chars().count() > QUOTE_CHARS {
-        short.push_str("...");
-    }
-    format!("[Replying to: \"{short}\"]\n{text}")
+    hq_agent::fold::history_from(db, thread_id, view)
 }
 
 /// The turn's text for the model, with the message it answers quoted. The quote is dropped when
@@ -777,31 +686,14 @@ fn with_quote(state: &WsState, thread_id: Option<&str>, req: &ChatRequest) -> St
         .flatten();
     match quoted {
         Some(q) if !q.marks.off_record || req.off_record => {
-            quote_prefix(&q.message.content, &req.text)
+            hq_agent::fold::quote_prefix(&q.message.content, &req.text)
         }
         _ => req.text.clone(),
     }
 }
 
-/// The thread-wide mark older builds wrote (`hq_db::thread_taint`), which `view_taint` still
-/// honours while a reply saved before replies were stamped is in view. `Err` when unreadable.
-fn legacy_thread_taint(db: &hq_db::Database, thread_id: &str) -> Result<Option<String>, ()> {
-    db.with_conn(|conn| hq_db::thread_taint::source(conn, thread_id))
-        .map_err(|e| {
-            tracing::warn!(
-                thread_id,
-                "thread taint unreadable; treating it as tainted: {e:#}"
-            )
-        })
-}
-
 /// What a turn is sent from its thread's past, and the taint that past puts in the model's view.
-#[derive(Default)]
-pub(super) struct ThreadHistory {
-    pub(super) messages: Vec<AgentMsg>,
-    /// The source a turn starts tainted with (`hq_agent::fold::view_taint`), if any.
-    pub(super) taint: Option<String>,
-}
+pub(super) type ThreadHistory = hq_agent::fold::History;
 
 /// The fold settings for a turn, read fresh so an edit applies without a restart.
 fn fold_config(state: &WsState) -> hq_core::config::ContextFoldConfig {
@@ -873,7 +765,7 @@ pub(crate) async fn start_driver_turn(
 }
 
 /// Tool only a session-driver turn lacks: `harness_session_send` is the metered path for typing
-/// into a pane. Every driver-started turn also loses `config_manage`.
+/// into a pane. Every driver-started turn also loses `config_edit`.
 const DRIVER_DENIED_TOOL: &str = "host_send";
 
 /// What `start_driver_turn` did.
@@ -1236,6 +1128,18 @@ impl ChatTurn {
             if let Some(msg) = session_event_json(&event, &tid, &runs) {
                 let _ = tx.send(msg);
             }
+            if let SessionEvent::ToolEnd {
+                tool_name, result, ..
+            } = &event
+                && let Some(frame) = crate::topic_send::sync_after_tool(
+                    &db,
+                    tid.as_deref().unwrap_or_default(),
+                    tool_name,
+                    result,
+                )
+            {
+                let _ = tx.send(frame);
+            }
             for msg in helpers::start_messages(&tid, &runs) {
                 let _ = tx.send(msg);
             }
@@ -1510,6 +1414,75 @@ mod tests {
     }
 
     #[test]
+    fn the_web_builds_the_same_history_the_relays_do_from_the_golden_chat() {
+        let state = test_state();
+        let (main, expected) = seed_golden(&state.db);
+        let h = thread_history(&state.db, &main, &Default::default());
+        assert_eq!(role_and_text(&h.messages), expected);
+        assert_eq!(
+            h.taint.as_deref(),
+            Some(hq_agent::fold::UNTRUSTED_QUESTION_SOURCE)
+        );
+    }
+
+    /// Seeds the golden chat (`hq_agent::fold`'s `history_golden.json`) into the main thread and
+    /// returns what every surface must build from it.
+    fn seed_golden(db: &hq_db::Database) -> (String, Vec<(String, String)>) {
+        let golden: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../hq-agent/src/fold/history_golden.json"
+        ))
+        .unwrap();
+        let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
+        let mut ids: Vec<String> = Vec::new();
+        for m in golden["messages"].as_array().unwrap() {
+            let reply_to = m["reply_to"].as_u64().map(|i| ids[i as usize].clone());
+            let saved = db
+                .with_conn(|c| {
+                    hq_db::chat::add_message_marked(
+                        c,
+                        &main,
+                        m["role"].as_str().unwrap(),
+                        m["content"].as_str().unwrap(),
+                        m.get("meta"),
+                        Some("web"),
+                        &hq_db::chat::Marks {
+                            reply_to: reply_to.clone(),
+                            off_record: false,
+                            starred_at: None,
+                        },
+                    )
+                })
+                .unwrap();
+            ids.push(saved.message_id);
+        }
+        let expected = golden["expected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["role"].as_str().unwrap().to_string(),
+                    m["content"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        (main, expected)
+    }
+
+    fn role_and_text(messages: &[hq_core::types::ChatMessage]) -> Vec<(String, String)> {
+        messages
+            .iter()
+            .map(|m| {
+                let role = match m.role {
+                    hq_core::types::MessageRole::User => "user",
+                    _ => "assistant",
+                };
+                (role.to_string(), m.content.clone())
+            })
+            .collect()
+    }
+
+    #[test]
     fn an_offer_under_a_reply_never_reaches_the_models_history() {
         let state = test_state();
         let tid = state
@@ -1608,6 +1581,7 @@ mod tests {
             via: "web",
             reply_to: None,
             off_record: false,
+            topic: Default::default(),
         }
     }
 

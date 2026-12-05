@@ -1,0 +1,3 @@
+# Refusals that name no next step yet. This list only shrinks: fix a message, delete its line.
+# A new refusal is not added here; it says what to do next instead.
+# Print the current list with REFUSAL_PRINT=1 (see refusal_next_step.rs).

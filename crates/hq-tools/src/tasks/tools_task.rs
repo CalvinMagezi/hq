@@ -62,13 +62,11 @@ impl HqTool for TaskCreateTool {
         "task_create"
     }
     fn description(&self) -> &str {
-        "Create a task: something to do and track to completion. Knowledge and notes belong in the vault, \
-         not here (task_create_from_note promotes a note). Say who it is for in `assignees` and what it is \
-         about in `tags`. Put an `Acceptance` section in the description, one checkable line per thing \
-         that must be true when it is done: finished work is judged against those lines. Optional: parent_id \
-         for a sub-task, depends_on, start_date and due_date, estimate_minutes, `links` to what it came \
-         from, external_id so a retry is safe. The reply lists similar open tasks if there are any. Several \
-         at once: task_create_many."
+        "Create a task: something to do and track to completion. Notes belong in the vault \
+         (task_create_from_note promotes one). Say who it is for in `assignees` and what it is about \
+         in `tags`. Put an `Acceptance` section in the description, one checkable line per thing that \
+         must be true when it is done: finished work is judged against those lines. The reply lists \
+         similar open tasks. Several at once: task_create_many."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -76,23 +74,23 @@ impl HqTool for TaskCreateTool {
             "properties": {
                 "title": { "type": "string", "description": "Task title" },
                 "description": { "type": "string", "description": "Longer description (optional)" },
-                "initiative_id": { "type": "string", "description": "Initiative to file this under, if known" },
-                "space_id": { "type": "string", "description": "Space slug (e.g. 'personal', 'professional') when resolving by name instead of initiative_id", "default": "personal" },
-                "folder": { "type": "string", "description": "Optional folder name to find-or-create the initiative under (Space > Folder > Initiative). Omit for a folderless initiative directly under the space." },
-                "initiative": { "type": "string", "description": "Initiative name to find-or-create, when initiative_id is not given", "default": "Inbox" },
-                "priority": { "type": "string", "enum": ["urgent", "high", "normal", "low"], "description": "Optional priority" },
-                "due_date": { "type": "string", "description": "Optional due date, YYYY-MM-DD" },
-                "start_date": { "type": "string", "description": "Optional start date, YYYY-MM-DD (not after due_date)" },
-                "estimate_minutes": { "type": "integer", "minimum": 1, "description": "Planned effort in minutes. Time you actually spend is recorded from your lease, so set an estimate when you can and it will be compared." },
-                "long_horizon": { "type": "boolean", "description": "Work that runs over many turns or days. A session finishing a turn or exiting then does not move the task to review or blocked; you do that yourself.", "default": false },
-                "links": { "type": "array", "description": "Links to record with the task, each {kind, ref, label?, direction?}: kind is vault_note, chat_thread, session, commit, pr, url or task. Link the note or conversation the task came from.", "items": { "type": "object", "properties": { "kind": { "type": "string" }, "ref": { "type": "string" }, "label": { "type": "string" }, "direction": { "type": "string", "enum": ["origin", "related", "produced"] } }, "required": ["kind", "ref"] } },
-                "parent_id": { "type": "string", "description": "Make this a sub-task of that task (id or display id). The parent must be top level." },
-                "depends_on": { "type": "array", "items": { "type": "string" }, "description": "Ids or display ids of tasks that must complete before this one" },
-                "assignees": { "type": "array", "items": { "type": "string" }, "description": "Who the task is for: agent ids or people (e.g. 'hq', 'reviewer'). An assignee is mailed when added and finds it with task_list assignee or task_next." },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "What the task is about (topical). Tags that match an agent mailbox still route to it unless tasks.route_tags is off, but use assignees to hand work to an agent." },
-                "created_by": { "type": "string", "description": "Who is filing this (agent id or a name). Ignored when a valid `lease` is given.", "default": "unknown" },
-                "lease": { "type": "string", "description": "Your lease token from task_claim, to attribute this to you" },
-                "external_id": { "type": "string", "description": "Idempotency key, unique per space (up to 200 characters). Calling again with the same external_id in the same space returns the existing task with deduplicated=true instead of creating a duplicate, so a retried or repeated request is safe." }
+                "initiative_id": { "type": "string", "description": "Initiative to file under" },
+                "space_id": { "type": "string", "description": "Space slug, when resolving by name", "default": "personal" },
+                "folder": { "type": "string", "description": "Folder to find-or-create the initiative under; omit for none" },
+                "initiative": { "type": "string", "description": "Initiative to find-or-create when no initiative_id", "default": "Inbox" },
+                "priority": { "type": "string", "enum": ["urgent", "high", "normal", "low"] },
+                "due_date": { "type": "string", "description": "YYYY-MM-DD" },
+                "start_date": { "type": "string", "description": "YYYY-MM-DD, not after due_date" },
+                "estimate_minutes": { "type": "integer", "minimum": 1, "description": "Planned minutes; time spent is recorded from your lease and compared" },
+                "long_horizon": { "type": "boolean", "description": "Runs over many turns or days: a session ending does not move it to review or blocked; you do", "default": false },
+                "links": { "type": "array", "description": "Each {kind, ref, label?, direction?}; kind is vault_note, chat_thread, session, commit, pr, url or task. Link where it came from.", "items": { "type": "object", "properties": { "kind": { "type": "string" }, "ref": { "type": "string" }, "label": { "type": "string" }, "direction": { "type": "string", "enum": ["origin", "related", "produced"] } }, "required": ["kind", "ref"] } },
+                "parent_id": { "type": "string", "description": "Parent task (id or display id), must be top level" },
+                "depends_on": { "type": "array", "items": { "type": "string" }, "description": "Tasks (ids or display ids) that must complete first" },
+                "assignees": { "type": "array", "items": { "type": "string" }, "description": "Who it is for: agent ids or people (e.g. 'hq'). Mailed when added; found with task_list assignee or task_next." },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "What it is about. A tag matching an agent mailbox still routes to it; use assignees to hand work over." },
+                "created_by": { "type": "string", "description": "Who is filing; ignored with a valid `lease`", "default": "unknown" },
+                "lease": { "type": "string", "description": "Your lease token from task_claim" },
+                "external_id": { "type": "string", "description": "Idempotency key, unique per space (max 200 chars): the same key returns the existing task with deduplicated=true" }
             },
             "required": ["title"]
         })
@@ -313,13 +311,11 @@ impl HqTool for TaskListTool {
         "task_list"
     }
     fn description(&self) -> &str {
-        "List tasks, filtered by any combination of space, initiative, status, tag, or priority. \
-         `tag` is also how you find your own queue: agents are routed by tag (see task_create), so \
-         `{\"tag\": \"reviewer\"}` returns every task tagged for the agent \"reviewer\" regardless of \
-         which Space/List it's filed under. Use parent_id to list one task's sub-tasks, or \
-         top_level_only to hide sub-tasks. Rows leave out `description` unless include_description \
-         is true; task_get returns one task in full. Replies are paged: check `has_more` and pass \
-         `offset` for the rest, never assume one reply is the whole list."
+        "List tasks, filtered by space, initiative, status, tag or priority. `tag` also finds an \
+         agent's queue: agents are routed by tag, so `{\"tag\": \"reviewer\"}` returns every task \
+         tagged for \"reviewer\". Rows leave out `description` unless include_description is true; \
+         task_get returns one task in full. Replies are paged: check `has_more` and pass `offset` for \
+         the rest, never assume one reply is the whole list."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -328,19 +324,19 @@ impl HqTool for TaskListTool {
                 "space_id": { "type": "string" },
                 "initiative_id": { "type": "string" },
                 "status": { "type": "string", "enum": ["to_do", "in_progress", "blocked", "ready_for_review", "complete"] },
-                "tag": { "type": "string", "description": "Exact tag match, e.g. an agent id like \"reviewer\" or \"hq\" to find that agent's routed tasks" },
+                "tag": { "type": "string", "description": "Exact tag, e.g. an agent id like \"reviewer\"" },
                 "priority": { "type": "string", "enum": ["urgent", "high", "normal", "low"] },
-                "parent_id": { "type": "string", "description": "Only the sub-tasks of this task (id or display id)" },
+                "parent_id": { "type": "string", "description": "Only this task's sub-tasks" },
                 "top_level_only": { "type": "boolean", "description": "Exclude sub-tasks" },
-                "include_description": { "type": "boolean", "description": "Include each task's full description (large lists may then be cut by the MCP gateway)" },
-                "assignee": { "type": "string", "description": "Only tasks assigned to this agent or person. This is your queue." },
-                "search": { "type": "string", "description": "Words that must all appear in the title, description or display id" },
-                "updated_since": { "type": "string", "description": "Only tasks changed after this UTC time (2026-10-09T12:00:00Z, 2026-10-09 12:00:00 or a date). Pass the previous reply's `as_of` to poll for changes." },
-                "sort": { "type": "string", "enum": ["updated", "created", "priority"], "description": "Order: latest activity (default), newest, or most urgent first" },
-                "archived": { "type": "boolean", "description": "List deleted tasks (see task_delete) instead of the rest" },
-                "shelf": { "type": "string", "enum": ["include", "exclude", "only"], "description": "Shelved tasks (see task_shelve): include them (default), leave them out, or list only them. They are never otherwise hidden from you." },
-                "stale": { "type": "boolean", "description": "Only in-progress tasks nobody holds that look abandoned (see task_stale for why and what to do)" },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Page size (default 100). The reply has `total` and `has_more`; read the next page with `offset`." },
+                "include_description": { "type": "boolean", "description": "Include each full description" },
+                "assignee": { "type": "string", "description": "Only tasks assigned to this agent or person (your queue)" },
+                "search": { "type": "string", "description": "Words that must all appear in the title, description or id" },
+                "updated_since": { "type": "string", "description": "Only tasks changed after this UTC time or date. Pass the previous reply's `as_of` to poll." },
+                "sort": { "type": "string", "enum": ["updated", "created", "priority"], "description": "Latest activity (default), newest or most urgent first" },
+                "archived": { "type": "boolean", "description": "List deleted tasks instead of the rest" },
+                "shelf": { "type": "string", "enum": ["include", "exclude", "only"], "description": "Shelved tasks (task_shelve): include (default), leave out or list only them" },
+                "stale": { "type": "boolean", "description": "Only in-progress tasks nobody holds that look abandoned (see task_stale)" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Page size (default 100); reply has `total` and `has_more`" },
                 "offset": { "type": "integer", "minimum": 0, "description": "Rows to skip, for the next page" }
             }
         })
@@ -684,36 +680,35 @@ impl HqTool for TaskUpdateTool {
         "task_update"
     }
     fn description(&self) -> &str {
-        "Update a task's fields. Only fields present in the call are changed (pass a field as null \
-         to clear priority/due_date). Set expected_status to make a status change claim-safe: if the \
-         task isn't in that status anymore (e.g. another agent already claimed it), the update is \
-         rejected instead of silently overwriting. Only tags newly added by this call are notified; \
-         any other edit is silent. Dependencies are soft: starting or completing a task with open \
-         dependencies succeeds but returns a warning, and completing a task notifies the agents on \
-         any task it unblocked. parent_id moves a task under a parent (null promotes it to top level)."
+        "Update a task. Only fields present in the call change (null clears priority, dates, \
+         estimate, parent). Set expected_status to make a status change claim-safe: if the task is no \
+         longer in that status (another agent claimed it) the update is rejected, not overwritten. \
+         Only newly added tags and assignees are notified. Dependencies are soft: starting or \
+         completing a task with open ones succeeds with a warning, and completing a task notifies the \
+         agents on any task it unblocked."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "id": { "type": "string", "description": "Internal id or display id (id and task_id both work)" },
+                "id": { "type": "string", "description": "Id or display id (task_id also works)" },
                 "title": { "type": "string" },
                 "description": { "type": "string" },
                 "status": { "type": "string", "enum": ["to_do", "in_progress", "blocked", "ready_for_review", "complete"] },
                 "priority": { "type": ["string", "null"], "enum": ["urgent", "high", "normal", "low", null] },
-                "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD, null clears" },
-                "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD, null clears" },
-                "estimate_minutes": { "type": ["integer", "null"], "minimum": 1, "description": "Planned effort in minutes, null clears" },
-                "blocked_reason": { "type": ["string", "null"], "description": "Why the task is blocked. Required when you move a task to blocked; clears when it leaves blocked." },
-                "waiting_on": { "type": ["string", "null"], "description": "What it waits on: a person, a task id, an outside thing" },
-                "long_horizon": { "type": "boolean", "description": "See task_create. Set true for work that spans many turns or days." },
-                "parent_id": { "type": ["string", "null"], "description": "New parent (id or display id), null promotes to top level" },
-                "add_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Tasks this one should wait for" },
+                "due_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
+                "start_date": { "type": ["string", "null"], "description": "YYYY-MM-DD" },
+                "estimate_minutes": { "type": ["integer", "null"], "minimum": 1, "description": "Planned minutes" },
+                "blocked_reason": { "type": ["string", "null"], "description": "Why it is blocked. Required when moving to blocked; clears when it leaves blocked." },
+                "waiting_on": { "type": ["string", "null"], "description": "A person, task id or outside thing it waits on" },
+                "long_horizon": { "type": "boolean", "description": "See task_create" },
+                "parent_id": { "type": ["string", "null"], "description": "New parent, null promotes to top level" },
+                "add_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Tasks to wait for" },
                 "remove_depends_on": { "type": "array", "items": { "type": "string" }, "description": "Dependencies to drop" },
-                "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces the full tag set" },
-                "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces the full assignee list. Newly added assignees are mailed." },
-                "expected_status": { "type": "string", "description": "Claim-safe: only apply if the task is currently in this status" },
-                "lease": { "type": "string", "description": "Your lease token from task_claim. Attributes the change to you, and is required to start a task when the instance asks for leases." },
+                "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces the tag set" },
+                "assignees": { "type": "array", "items": { "type": "string" }, "description": "Replaces the assignee list" },
+                "expected_status": { "type": "string", "description": "Apply only if the task is in this status now" },
+                "lease": { "type": "string", "description": "Your lease token from task_claim; required to start a task when the instance asks for leases" },
                 "actor": { "type": "string", "description": "Your name, used only when you have no lease" }
             },
             "required": ["id"]

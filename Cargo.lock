@@ -3468,6 +3468,7 @@ dependencies = [
  "hq-suite-adapter",
  "hq-tool-api",
  "hq-tools",
+ "hq-tools-office",
  "hq-tools-web",
  "hq-tunnel",
  "hq-update",

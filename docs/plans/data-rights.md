@@ -139,7 +139,7 @@ The table pass reads every stored column of every table from the schema at run t
 
 | Tables | Thing the person opens | Reach |
 |---|---|---|
-| `chat_threads`, `chat_messages`, `thread_folds` | chat thread, by thread id (no code deletes a thread yet; messages and folds go with it) | L |
+| `chat_threads`, `chat_messages`, `thread_folds`, `topics`, `topic_messages`, `topic_folds`, `topic_fold_messages`, `topic_events`, `topic_tag_aliases` | chat thread, by thread id (no code deletes a thread yet; messages, folds and topics go with it; a topic is a view over the main chat, so deleting a message removes its topic rows by cascade) | L |
 | `tasks`, `task_comments`, `task_events`, `task_checkpoints` | task, by display id (`tasks/archive.rs::purge_task` removes them together) | L |
 | `memories` | memory, by number (`hq-memory/src/forget.rs`) | L |
 | `reminders` | reminder, by id (`reminders.rs::cancel`) | L |

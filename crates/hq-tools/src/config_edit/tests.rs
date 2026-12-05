@@ -288,3 +288,12 @@ fn the_server_card_names_the_exact_server() {
             .contains("`diagrams`")
     );
 }
+
+#[test]
+fn the_owner_can_switch_on_the_stable_prompt_from_the_chat() {
+    let (_dir, path) = file_with("theme: dark\n");
+    let out = set(&path, "context_fold.stable_prompt", json!(true)).unwrap();
+    assert_eq!(out["now"], json!(true));
+    let config = HqConfig::load_from_path(&path).unwrap();
+    assert!(config.context_fold.stable_prompt);
+}

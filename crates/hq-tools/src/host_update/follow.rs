@@ -180,7 +180,7 @@ pub fn begin(link: &impl Link, from: &str, to: &str, force: bool) -> Result<Star
     }
     if !found["can_update"].as_bool().unwrap_or(false) {
         bail!(
-            "The host cannot update now: {}",
+            "The host cannot update now: {}. Fix that and run `host_update` check again, or ask the owner",
             found["cannot_because"]
                 .as_str()
                 .unwrap_or("the host did not say why")

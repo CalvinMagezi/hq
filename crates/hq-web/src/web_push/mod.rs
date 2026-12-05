@@ -417,6 +417,7 @@ const TASK_SOURCE_PREFIX: &str = "task_";
 /// The supervisor's dedup keys name the session: a blocked one, and one stuck at a prompt.
 const BLOCKED_KEY_PREFIX: &str = "session-blocked-";
 const STUCK_KEY_PREFIX: &str = "session-dismiss-cap-";
+const FILE_BODY: &str = "Open HQ to get it.";
 const NEEDS_BODY: &str = "Open HQ to see what it wants to do.";
 /// A push with details on carries at most this much of the item's first line.
 const DETAIL_CHARS: usize = 120;
@@ -471,6 +472,11 @@ fn words(item: &ValueItem, who: Option<&str>, details: bool) -> (String, String)
         .is_some_and(|k| k.starts_with(STUCK_KEY_PREFIX));
     let (title, body) = if item.source_task == crate::device_auth::DEVICE_SIGN_IN_SOURCE {
         ("A new sign-in to your HQ".to_string(), "Open HQ to see it.")
+    } else if hides_content(item) {
+        // A file's name and the item's headline can say what the file is about (a client, a
+        // figure), so a push says only that one is ready. The file itself is fetched in the app.
+        // A reminder is the exception: its title is the owner's own words, pushed already.
+        ("A file is ready".to_string(), FILE_BODY)
     } else if stuck {
         ("A helper is stuck".to_string(), "Open HQ to see which one.")
     } else if PushKind::of(item) == PushKind::Updates {
@@ -483,7 +489,7 @@ fn words(item: &ValueItem, who: Option<&str>, details: bool) -> (String, String)
     };
     let first_line = item.body.lines().map(str::trim).find(|l| !l.is_empty());
     let body = match first_line {
-        Some(line) if details => clip(line, DETAIL_CHARS),
+        Some(line) if details && !hides_content(item) => clip(line, DETAIL_CHARS),
         _ => body.to_string(),
     };
     (title, body)
@@ -497,10 +503,29 @@ pub(crate) fn payload(item: &ValueItem, who: Option<&str>, details: bool) -> Vec
         "title": title,
         "body": body,
         "kind": PushKind::of(item).name(),
-        "url": item.link.as_deref().filter(|l| is_app_path(l)).unwrap_or(DEFAULT_LINK),
+        "url": open_path(item),
         "tag": format!("hq-inbox-{}", item.id),
     });
     serde_json::to_vec(&body).unwrap_or_default()
+}
+
+/// A file item's push says only that a file is ready, so its first line never goes in either.
+fn hides_content(item: &ValueItem) -> bool {
+    item.artifact_path.is_some() && item.source_task != hq_core::types::REMINDER_SOURCE
+}
+
+/// The page a tap opens. An item with a file opens its own inbox page, never the file's address:
+/// a browser navigating to `/api/vault-asset` sends no bearer token and gets a 401, so the app
+/// fetches the file itself, signed in, from the item.
+fn open_path(item: &ValueItem) -> String {
+    if item.artifact_path.is_some() {
+        return format!("/inbox/val_{}", item.id);
+    }
+    item.link
+        .as_deref()
+        .filter(|l| is_app_path(l))
+        .unwrap_or(DEFAULT_LINK)
+        .to_string()
 }
 
 /// Tag and topic of a reply notice: one on the lock screen and one at the push service, so the
@@ -726,7 +751,7 @@ mod tests {
             "v1.2 is live",
         )
         .with_link("/tasks");
-        let notice = ValueItem::new("task_stale_digest", ValueKind::Fyi, "Stale tasks", "3");
+        let notice = ValueItem::new("task_stale_pass", ValueKind::Fyi, "Stale tasks", "3");
         let approval = ValueItem::new("self-update", ValueKind::ActionNeeded, "Approve", "b");
         for item in [&agent, &notice, &approval] {
             hq_db::value_items::emit(&db, item).unwrap();
@@ -894,6 +919,47 @@ mod tests {
         );
         item.link = Some("/chat?thread=t1".into());
         assert_eq!(parsed(&item, None, false)["url"], "/chat?thread=t1");
+    }
+
+    #[test]
+    fn a_push_for_a_file_names_neither_the_file_nor_the_headline() {
+        let item = ValueItem::new(
+            "agent_notify",
+            ValueKind::Fyi,
+            "Acme Ltd payroll for November",
+            "Totals inside.\nSecond line.",
+        )
+        .with_link("/tasks")
+        .with_file("Exports/2026-12/Acme-payroll.xlsx");
+        for details in [false, true] {
+            let v = parsed(&item, None, details);
+            let text = v.to_string();
+            assert_eq!(v["title"], "A file is ready");
+            assert_eq!(v["body"], FILE_BODY);
+            assert!(!text.contains("Acme"), "{text}");
+            assert!(!text.contains("xlsx"), "{text}");
+            assert!(!text.contains("Exports"), "{text}");
+            assert!(!text.contains("vault-asset"), "{text}");
+            // It opens the item inside the app, where the owner is signed in.
+            assert_eq!(v["url"], format!("/inbox/val_{}", item.id));
+        }
+    }
+
+    #[test]
+    fn a_reminder_with_a_file_keeps_its_own_words_and_opens_the_inbox_item() {
+        let item = ValueItem::new(
+            hq_core::types::REMINDER_SOURCE,
+            ValueKind::Fyi,
+            "Send the payroll report",
+            "Due 4:00 pm today.",
+        )
+        .with_file("Exports/2026-12/Acme-payroll.xlsx");
+        let v = parsed(&item, None, false);
+        let text = v.to_string();
+        assert_ne!(v["title"], "A file is ready");
+        assert!(!text.contains("xlsx"), "{text}");
+        assert!(!text.contains("Exports"), "{text}");
+        assert_eq!(v["url"], format!("/inbox/val_{}", item.id));
     }
 
     fn blocked_item() -> ValueItem {

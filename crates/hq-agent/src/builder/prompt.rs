@@ -13,7 +13,6 @@ pub(super) struct PromptInputs<'a> {
     pub(super) vault_path: &'a Path,
     pub(super) shared_db: Option<Arc<hq_db::Database>>,
     pub(super) preset: crate::tool_policy::Preset,
-    pub(super) tool_count: usize,
     pub(super) tool_notes: Option<&'a str>,
     pub(super) weak_catalog: Option<&'a str>,
     /// Capabilities the model may offer (`hq_tools::capabilities::prompt_block`). Built from the
@@ -81,7 +80,6 @@ impl SessionBuilder {
                 self.harness_instructions.as_deref(),
                 inputs.preset,
                 self.working_dir.as_deref(),
-                inputs.tool_count,
                 DerivedPromptBlocks {
                     machine_block: machine_block.as_deref(),
                     tool_notes: inputs.tool_notes,
@@ -148,6 +146,7 @@ impl SessionBuilder {
                     if self.config.context_fold.stable_prompt {
                         let (stable, volatile) = split_volatile(&blocks);
                         session.set_turn_context(volatile);
+                        session.set_catalog_in_note(true);
                         stable
                     } else {
                         blocks_to_system_prompt(&blocks)
@@ -161,7 +160,10 @@ impl SessionBuilder {
 
             // Enrich with skill hints
             let skills_dir = hq_core::skills_dir(vault_path);
-            let skill_index = hq_tools::skills::SkillHintIndex::build(&skills_dir);
+            // A skill about a computer costs prompt bytes only in a chat that can reach one.
+            let connected = connected_hosts(&inputs.shared_db);
+            let skill_index =
+                hq_tools::skills::SkillHintIndex::build_for_hosts(&skills_dir, &connected);
             // Catalog only: hint matching needs the user's instruction, which
             // does not exist yet. The session runs the match itself on the
             // first turn (`enrich_with_matching_skills`) — passing an empty
@@ -461,9 +463,6 @@ those go through an approval, never a button.";
 pub(super) const MACHINE_PROFILE_MAX_AGE: std::time::Duration =
     std::time::Duration::from_secs(6 * 3600);
 
-/// Longest per-tool behavioral note admitted into the prompt.
-pub(super) const MAX_BEHAVIORAL_NOTE_CHARS: usize = 280;
-
 /// Ceiling on auto-loaded skill content injected into the system prompt.
 pub(crate) const MAX_SKILL_TOKENS: usize = 3000;
 
@@ -517,7 +516,6 @@ pub(super) fn build_harness_block(
     caller_instructions: Option<&str>,
     preset: crate::tool_policy::Preset,
     working_dir: Option<&std::path::Path>,
-    tool_count: usize,
     derived: DerivedPromptBlocks<'_>,
 ) -> String {
     let DerivedPromptBlocks {
@@ -529,8 +527,9 @@ pub(super) fn build_harness_block(
     } = derived;
     let mut parts = Vec::new();
     parts.push(format!(
-        "## Environment\n\n- Platform: {}\n- Date: {}\n- Tools: {} available\n- Model routing: HQ harness with multi-provider LLM router\n",
-        std::env::consts::OS, chrono::Local::now().format("%Y-%m-%d"), tool_count,
+        "## Environment\n\n- Platform: {}\n- Date: {}\n- Model routing: HQ harness with multi-provider LLM router\n",
+        std::env::consts::OS,
+        chrono::Local::now().format("%Y-%m-%d"),
     ));
     if let Some(wd) = working_dir {
         parts.push(format!("- Working directory: {}\n", wd.display()));
@@ -630,4 +629,18 @@ pub(super) fn split_volatile(blocks: &[crate::context::block::ContextBlock]) -> 
 
 pub(super) fn truncate_to_chars(s: &str, max_chars: usize) -> String {
     hq_core::text::truncate_chars_with(s, max_chars, "...")
+}
+
+/// The computers HQ last reached, from the table the host-build check keeps. Empty when there is
+/// no database or nothing has answered yet.
+fn connected_hosts(db: &Option<Arc<hq_db::Database>>) -> Vec<String> {
+    let Some(db) = db else {
+        return Vec::new();
+    };
+    hq_db::host_builds::list(db)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|h| h.reachable)
+        .map(|h| h.host)
+        .collect()
 }

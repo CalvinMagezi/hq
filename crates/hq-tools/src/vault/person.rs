@@ -349,6 +349,13 @@ impl HqTool for PersonRecordFactTool {
         "vault_person_record_fact"
     }
 
+    /// Read by the phone's per-turn hint ranker, which loads this tool on request: the words a person asks with.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Remember a fact about a person or contact: what a supplier, customer, friend or colleague prefers, likes, phone, birthday, notes about someone",
+        )
+    }
+
     fn description(&self) -> &str {
         "Record one durable, relevant fact about a person in their people note under Notebooks/People/<slug>/. \
          Needs a source. Facts are stored with provenance and date; inferences are labelled, a differing fact on \

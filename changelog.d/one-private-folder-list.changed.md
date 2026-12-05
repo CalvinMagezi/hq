@@ -1,0 +1,1 @@
+**One list of the vault's private folders.** The connector's approval check and two task checks each carried their own copy of the folder names, and a new private folder could be missed by one of them. They now read the vault's list, and a test fails if the picture reader's copy (it sits below the vault crate and cannot import it) ever differs.

@@ -1,0 +1,1 @@
+**HQ can tidy your topics when you ask.** With Topics on, `topic_manage` lets HQ fold messages into a topic, suggest a fold for you to tap, unfold, settle a quiet topic or bring one back. Every change can be undone, HQ never moves or deletes a message, and folding, suggesting and settling are refused once the chat has read outside text.

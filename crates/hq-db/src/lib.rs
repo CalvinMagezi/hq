@@ -54,6 +54,7 @@ pub mod push_subscriptions;
 pub mod reminders;
 pub mod sandbox_grants;
 pub mod search;
+pub mod self_tools;
 pub mod self_update_runs;
 pub mod session_checkouts;
 pub mod session_events;

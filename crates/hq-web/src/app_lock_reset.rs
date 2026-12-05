@@ -138,7 +138,7 @@ pub(crate) async fn reset_handler(
     if !take_challenge(&state, &body.challenge, Instant::now()) {
         return json(
             StatusCode::FORBIDDEN,
-            serde_json::json!({ "error": "the challenge is unknown, used or too old" }),
+            serde_json::json!({ "error": "the challenge is unknown, used or too old; start the reset again on the phone" }),
         );
     }
     let Some(signature) = b64(&body.signature) else {
@@ -157,7 +157,7 @@ pub(crate) async fn reset_handler(
     if !verify(&key, &body.challenge, &signature) {
         return json(
             StatusCode::FORBIDDEN,
-            serde_json::json!({ "error": "the signature does not match this phone's key" }),
+            serde_json::json!({ "error": "the signature does not match this phone's key; start the reset again on the phone" }),
         );
     }
     let pin = body.pin;

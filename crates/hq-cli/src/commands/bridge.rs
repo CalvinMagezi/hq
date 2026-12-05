@@ -649,8 +649,12 @@ async fn join(net: &NetArgs, db: Database, link: &str) -> Result<()> {
             after_pairing(&bridge, &joined.card.id, role).await;
             Ok(())
         }
-        Ok(JoinResult::Refused(why)) => Err(anyhow!("refused: {why}")),
-        Ok(JoinResult::Declined { .. }) => Err(anyhow!("the other machine did not accept")),
+        Ok(JoinResult::Refused(why)) => Err(anyhow!(
+            "refused: {why}. Ask the other side for a new pairing and try again"
+        )),
+        Ok(JoinResult::Declined { .. }) => Err(anyhow!(
+            "the other machine did not accept; ask them to try the pairing again"
+        )),
         Err(e) => Err(e),
     };
     // Close the endpoint on every path, so a failure does not end in a second, noisy error.
@@ -693,8 +697,12 @@ async fn register(net: &NetArgs, db: Database, link: &str, replace: bool) -> Res
                 "To let Claude connect, enable the connector's TLS door for that name: see docs/CLAUDE_CONNECTOR.md. Run `hq bridge serve --relay auto` to stay reachable."
             );
         }
-        JoinResult::Refused(why) => bail!("refused: {why}"),
-        JoinResult::Declined { .. } => bail!("the edge did not accept"),
+        JoinResult::Refused(why) => {
+            bail!("refused: {why}. Ask the other side for a new pairing and try again")
+        }
+        JoinResult::Declined { .. } => {
+            bail!("the edge did not accept; check the pairing with its owner and try again")
+        }
     }
     Ok(())
 }

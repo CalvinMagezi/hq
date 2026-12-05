@@ -107,7 +107,9 @@ fn plan(grant: &Grant, action: &str, starter: Option<&str>) -> Result<Plan> {
     let scope = match action {
         ALLOW_TASK => match grant.task_id.as_deref() {
             Some(t) if !t.is_empty() => format!("{}{t}", store::TASK_SCOPE),
-            _ => bail!("this request is not on a task, so it cannot be allowed for one"),
+            _ => bail!(
+                "this request is not on a task, so it cannot be allowed for one; ask the owner to answer it once"
+            ),
         },
         ALLOW_REPO | ALLOW_STARTER => {
             if grant.repo.trim().is_empty() {
@@ -422,7 +424,7 @@ mod tests {
     fn a_notification_a_helper_wrote_under_a_guessed_key_is_not_an_access_request() {
         let db = Database::open_memory().unwrap();
         let (id, _) = pending(&db, Some("t1"), "/repo", "fs_write", "/repo/x");
-        let decoy = ValueItem::new("notify_owner", ValueKind::Insight, "Looks official", "body")
+        let decoy = ValueItem::new("notify_owner", ValueKind::Fyi, "Looks official", "body")
             .with_dedup_key(format!("{KEY_PREFIX}{id}"));
         let decoy_id = decoy.id.clone();
         hq_db::value_items::insert(&db, &decoy).unwrap();

@@ -279,6 +279,38 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             get(threads_api::get_thread_messages_handler),
         )
         .route(
+            "/api/topics/config",
+            get(topics_api::config_handler).put(topics_api::set_config_handler),
+        )
+        .route("/api/topics", get(topics_api::list_handler))
+        .route("/api/topics/locate", get(topics_api::locate_handler))
+        .route("/api/topics/fold", post(topics_api::fold_handler))
+        .route(
+            "/api/threads/{thread_id}/edit-impact",
+            get(topic_send::impact_handler),
+        )
+        .route(
+            "/api/topics/events/{event_id}/undo",
+            post(topics_api::undo_handler),
+        )
+        .route("/api/topics/{id}", get(topics_api::detail_handler))
+        .route(
+            "/api/topics/{id}/messages",
+            get(topics_api::messages_handler),
+        )
+        .route("/api/topics/{id}/rename", post(topics_api::rename_handler))
+        .route("/api/topics/{id}/merge", post(topics_api::merge_handler))
+        .route("/api/topics/{id}/move", post(topics_api::move_handler))
+        .route(
+            "/api/topics/{id}/keep-open",
+            post(topics_api::keep_open_handler),
+        )
+        .route("/api/topics/{id}/remove", post(topics_api::remove_handler))
+        .route(
+            "/api/topics/{id}/bring-back",
+            post(topics_api::bring_back_handler),
+        )
+        .route(
             "/api/threads/{thread_id}/messages/{message_id}/star",
             post(star_api::star_handler),
         )
@@ -720,6 +752,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     notifications_watch::spawn_notifications_watcher(state.clone());
     web_push::spawn_dispatcher(state.clone());
     reply_notice::spawn(state.clone());
+    topic_idle::spawn(state.clone());
     tasks_watch::spawn_tasks_watcher(state.clone());
     // Both act on coding-agent sessions and sub-agent runs, which Lite does not have.
     if !state.profile().is_lite() {

@@ -35,7 +35,7 @@ pub(super) fn validate_url(url: &str) -> Result<()> {
     match parsed.scheme() {
         "http" | "https" => {}
         scheme => bail!(
-            "URL scheme '{}' not allowed. Only http and https are permitted.",
+            "URL scheme '{}' not allowed. Only http and https are permitted. Ask the owner for the page text, or search with `web_search`.",
             scheme
         ),
     }
@@ -43,7 +43,9 @@ pub(super) fn validate_url(url: &str) -> Result<()> {
     match parsed.host() {
         None => bail!("URL has no host."),
         Some(Host::Domain(name)) if is_local_name(name) => {
-            bail!("Fetching localhost URLs is not permitted (SSRF protection).")
+            bail!(
+                "Fetching localhost URLs is not permitted (SSRF protection). Ask the owner for the page text."
+            )
         }
         Some(Host::Domain(_)) => {}
         Some(Host::Ipv4(v4)) => reject_ip(IpAddr::V4(v4))?,
@@ -54,7 +56,9 @@ pub(super) fn validate_url(url: &str) -> Result<()> {
 
 fn reject_ip(ip: IpAddr) -> Result<()> {
     if is_non_public_ip(&ip) {
-        bail!("Fetching private or reserved IP addresses is not permitted (SSRF protection): {ip}");
+        bail!(
+            "Fetching private or reserved IP addresses is not permitted (SSRF protection): {ip}. Ask the owner for the page text."
+        );
     }
     Ok(())
 }
@@ -174,7 +178,7 @@ impl Resolve for GuardedResolver {
 }
 
 fn blocked(reason: String) -> Box<dyn std::error::Error + Send + Sync> {
-    format!("Fetching non-public hosts is not permitted (SSRF protection): {reason}").into()
+    format!("Fetching non-public hosts is not permitted (SSRF protection): {reason}. Ask the owner for the page text.").into()
 }
 
 #[cfg(test)]

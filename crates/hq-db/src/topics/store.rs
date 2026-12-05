@@ -278,7 +278,7 @@ fn is_folded(conn: &Connection, topic_id: &str) -> Result<bool> {
 }
 
 /// Tasks of the topic: its initiative's, and any a message of the topic is stamped with.
-fn task_ids(conn: &Connection, topic: &TopicRow) -> Result<Vec<String>> {
+pub(super) fn task_ids(conn: &Connection, topic: &TopicRow) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(
         "SELECT id FROM tasks WHERE initiative_id = ?1 AND archived_at IS NULL
          UNION

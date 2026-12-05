@@ -207,6 +207,13 @@ impl HqTool for HarnessSessionSpawnTool {
     fn name(&self) -> &str {
         "harness_session_spawn"
     }
+
+    /// Read by the phone's per-turn hint ranker, which loads this tool on request: the words a person asks with.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Send a helper, a coding agent such as Claude Code or Codex, to do longer work like fix a failing test, build a feature or change a repository on the laptop",
+        )
+    }
     fn description(&self) -> &str {
         "Spawn a long-lived interactive session for an agent in the host, on this machine or a remote host such as the user's laptop (see host_list). Two categories of agent run there. Coding agents (claude-code, cursor, opencode, pi, kimi, codex, qwen, antigravity, github-copilot) take code and repository changes. General-purpose agents (hermes, openclaw) are full assistants with their own tools and memory: they take `purpose` monitor (watch other sessions and report), research (parallel reading and searching), review (peer review of another agent's work) or general, and they refuse `purpose` code, so never send them a coding task. A monitor or reviewer linked to a task can be given sessions to `observe`: their finished turns, blocks and exits are relayed to it. Returns a session_id for status/logs/wait/send/stop/resume. If the agent stops at a dialog the result carries the screen and no prompt is typed. A configured profile name (agent_host.harness_profiles, such as a named Claude account) is accepted as the harness and reported back as `harness`. Pass task_id to make an HQ task the durable record of the work: the supervisor then comments on it and moves its status as the session starts, finishes a turn, blocks or exits (never to complete: the owner does, or HQ's task verification when it is on). A monitor or reviewer comments on its task but never moves it. Aliases: agy = antigravity."
     }
@@ -223,6 +230,7 @@ impl HqTool for HarnessSessionSpawnTool {
                 "team": { "type": "string", "description": "A root session id: the new session joins that session's team as a worker under it, with the team's roster, messages between members, stop-with-root and limits. For the owner, a web chat and a claude.ai connection (on a team it started); an agent inside a session uses agent_delegate. A reviewer joining a team observes its running coding sessions unless observe names others." },
                 "observe": { "type": "array", "items": { "type": "string" }, "description": "Session ids a monitor or reviewer watches (at most 10; needs task_id). When one finishes a turn, blocks or exits, this session gets a message on its task thread, typed in when it is next idle." },
                 "prompt": { "type": "string", "description": "Initial prompt typed into the session after it starts" },
+                "skills": { "type": "array", "items": { "type": "string" }, "description": "Names of HQ skills (list_skills) whose text is added to the first prompt, at most 3. A helper cannot load skills itself." },
                 "host": { "type": "string", "description": "host to run on, from host_list (default: the configured default host)" },
                 "cwd": { "type": "string", "description": "Project directory on that host. Optional: when omitted, or when the folder does not exist there, the session starts in a folder inside that machine's own HQ folder (Documents/HQ), created if needed. A home or root directory is refused. A claude.ai connector (and the handoff key while agent_host.handoff_cwd_allow lists anything) may use only the host's HQ folder, that list and folders the owner approved. Asking for any other folder sends the owner an approval request and this call waits up to 30 seconds for their answer: it starts the session if they approve, and otherwise fails with BLOCKED and starts nothing. Tell the user you are waiting, then call again with the same arguments. Never start elsewhere and cd into it." },
                 "label": { "type": "string", "description": "Short human label, e.g. 'auth-refactor'", "default": "" },
@@ -371,6 +379,26 @@ impl HarnessSessionSpawnTool {
         // Before a start folder is chosen or made, so a refused model leaves nothing behind.
         crate::harness_session::spec::resolve(&harness)?.with_model(model)?;
         let cfg = hq_core::config::HqConfig::load()?;
+        // A helper cannot load HQ's skills, so the ones the chat names go into its first prompt.
+        // Not for a connector or a guest: that would read the owner's skills through a helper.
+        if !arg_str_list(&args, "skills").is_empty()
+            && (self.family_guest.is_some()
+                || !matches!(
+                    crate::harness_session::CwdBound::of(&args),
+                    crate::harness_session::CwdBound::Any
+                ))
+        {
+            anyhow::bail!(
+                "only the owner's own chat can give a helper skills; put what it needs in the prompt"
+            );
+        }
+        let prompt = format!(
+            "{prompt}{}",
+            crate::skill_model::helper_brief::block(
+                &hq_core::skills_dir(&cfg.vault_path),
+                &arg_str_list(&args, "skills"),
+            )?
+        );
         if self.chat.as_ref().is_some_and(|c| c.driver_turn) {
             anyhow::bail!("a driver turn cannot start sessions; tell the user what you need");
         }

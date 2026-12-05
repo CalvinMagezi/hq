@@ -2737,6 +2737,55 @@ fn a_cut_tool_output_names_where_its_full_text_is() {
     assert!(full.contains("line 3000"));
 }
 
+/// A deferred tool with a usage note, for the `tool_search` result that now carries it.
+struct NotedTool;
+
+#[async_trait]
+impl crate::tools::AgentTool for NotedTool {
+    fn name(&self) -> &str {
+        "guarded_tool"
+    }
+    fn description(&self) -> &str {
+        "Do the guarded thing"
+    }
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+    fn behavioral_prompt(&self) -> Option<&str> {
+        Some("Always pass the dry-run flag first.")
+    }
+    async fn execute(&self, _id: &str, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        unreachable!("not called")
+    }
+}
+
+#[tokio::test]
+async fn loading_a_deferred_tool_hands_over_its_usage_note() {
+    let tools: Vec<Box<dyn crate::tools::AgentTool>> = vec![Box::new(NotedTool)];
+    let mut registry = crate::governance::ToolGuardian::with_default_mode(
+        vec![std::env::current_dir().unwrap()],
+        SecurityProfile::Guarded,
+    )
+    .build_registry(tools, crate::governance::LiveUserTurn::unattended());
+    registry.keep_eager_only(Vec::new());
+    assert!(
+        registry.behavioral_block(280).is_empty(),
+        "no note in the system message for a tool that is not loaded"
+    );
+    let agent = AgentSession::new(idle_provider(), registry, SessionConfig::default());
+
+    let result = agent
+        .handle_tool_search(&serde_json::json!({"query": "guarded"}))
+        .await
+        .unwrap();
+    let text: String = result.content.iter().map(|c| c.text.as_str()).collect();
+    assert!(text.contains("guarded_tool"), "{text}");
+    assert!(
+        text.contains("Always pass the dry-run flag first."),
+        "the note arrives with the tool: {text}"
+    );
+}
+
 #[tokio::test]
 async fn a_message_that_needs_a_deferred_tool_gets_one_line_naming_it() {
     let (mut agent, provider, db) = deferred_catalog_session(vec![
@@ -2879,4 +2928,43 @@ async fn nothing_shown_means_no_recalled_event() {
             .iter()
             .any(|e| matches!(e, SessionEvent::Recalled { .. }))
     );
+}
+
+/// The deferred tools are listed at the end of the system message by default, and in the turn's
+/// note when the system message must stay byte-stable (`context_fold.stable_prompt`): the list
+/// differs with who is behind a turn, and anything that differs in the system message costs the
+/// whole history behind it in a provider's cache.
+#[tokio::test]
+async fn the_deferred_tool_list_rides_in_the_note_when_the_system_message_must_stay_stable() {
+    for in_note in [false, true] {
+        let (mut agent, provider, _db) =
+            deferred_catalog_session(vec![BufferedReply::Complete("ok".to_string())]);
+        agent.set_system_prompt("SOUL".to_string());
+        agent.set_catalog_in_note(in_note);
+        agent.prompt("hello").await.unwrap();
+
+        let requests = provider.requests.lock().unwrap();
+        let system = &requests[0]
+            .messages
+            .iter()
+            .find(|m| m.role == MessageRole::System)
+            .expect("a system message")
+            .content;
+        let note = requests[0]
+            .messages
+            .iter()
+            .find(|m| m.content.starts_with(TURN_CONTEXT_HEADER))
+            .map(|m| m.content.clone());
+        if in_note {
+            assert_eq!(system, "SOUL", "the system message still lists tools");
+            let note = note.expect("the list needs a note to ride in");
+            assert!(
+                note.contains("## Deferred Tools") && note.contains("- office_create:"),
+                "{note}"
+            );
+        } else {
+            assert!(system.contains("- office_create:"), "{system}");
+            assert!(note.is_none(), "{note:?}");
+        }
+    }
 }

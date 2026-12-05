@@ -17,6 +17,8 @@ const NOTICED_VERSION = 'web'
 
 export interface ChatPayload {
   content: string
+  /** A message written inside a topic keeps its topic while it waits (contract section 7); the server follows a merge. */
+  topic?: string
 }
 
 /** The outbox's line for a connection state; Connected and the rest show "It is next." */
@@ -65,7 +67,7 @@ export function useChatOutbox(threadId: string | null) {
           if (msg.type === 'chat_rejected') finish(msg.running === true ? 'busy' : 'gone')
         })
         const timer = setTimeout(() => finish('retry'), ACK_TIMEOUT_MS)
-        const left = send({ type: 'chat', content: payload.content, thread_id: entry.thread_id, client_id: entry.client_id, via: appVia() })
+        const left = send({ type: 'chat', content: payload.content, thread_id: entry.thread_id, client_id: entry.client_id, via: appVia(), topic: payload.topic })
         if (!left) finish('retry')
       }),
     [send, subscribe],
@@ -110,7 +112,7 @@ export function useChatOutbox(threadId: string | null) {
 
   /** Puts a message in the outbox; the refusal sentence when 100 already wait. */
   const queue = useCallback(
-    async (tid: string, content: string): Promise<string | null> => {
+    async (tid: string, content: string, topic?: string): Promise<string | null> => {
       const id = currentHqId()
       if (!id) return null
       const added = await outbox.add({
@@ -118,7 +120,7 @@ export function useChatOutbox(threadId: string | null) {
         kind: 'message',
         hq_id: id,
         thread_id: tid,
-        payload: { content } satisfies ChatPayload,
+        payload: topic ? ({ content, topic } satisfies ChatPayload) : ({ content } satisfies ChatPayload),
         created_at: Date.now(),
         attempts: 0,
       })

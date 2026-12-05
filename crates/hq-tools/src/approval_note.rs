@@ -17,6 +17,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::pr_merge::TOOL => crate::pr_merge::describe(args),
         crate::helper_setup::TOOL => crate::helper_setup::describe(args),
         crate::host_run::TOOL => crate::host_run::describe(args),
+        crate::my_tool::TOOL => crate::my_tool::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
             crate::harness_session::unsandboxed::describe(args)
@@ -41,6 +42,8 @@ pub fn stored_text(
         // The pull requests as HQ read them. An error here is a `pr_merge::Refusal`: the call
         // names something HQ has not checked, so the owner is not asked.
         crate::pr_merge::TOOL => crate::pr_merge::card_text(args),
+        // The draft a `register` asks the owner to approve, whole.
+        crate::my_tool::TOOL => crate::my_tool::card_text(db, args),
         _ => Ok(None),
     }
 }
@@ -69,7 +72,23 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
              HQ merges it, that one is skipped and not merged."
         );
     }
+    if tool == crate::my_tool::TOOL {
+        return format!(
+            "The tool as HQ stored it:\n\n{stored}\n\nThis is all of its code. If it changes \
+             before it is registered, it needs a new approval."
+        );
+    }
     stored_note(stored)
+}
+
+/// How many characters of arguments and stored text an approval request may carry. A tool's
+/// code can be longer than most requests, and a card that cut it would not be a review.
+pub fn card_limit(tool: &str) -> usize {
+    if tool == crate::my_tool::TOOL {
+        crate::my_tool::CARD_CHARS
+    } else {
+        3000
+    }
 }
 
 /// How the owner reads the stored text in an approval request.

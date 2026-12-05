@@ -31,8 +31,13 @@ pub const MEMORY_LEARNING: &str = "memory.learning";
 /// `false`). Without an answer the config key `daemon.memory_consolidation` decides, and that is off.
 pub const MEMORY_CONSOLIDATION: &str = "memory.consolidation";
 
+/// Whether the main chat shows topics (`true` or `false`). Off until the owner says so; the config
+/// key `topics.enabled` turns it on too, and either is enough.
+pub const TOPICS_ENABLED: &str = "topics.enabled";
+
 /// Every key that may be stored.
-pub const KNOWN: [&str; 7] = [
+pub const KNOWN: [&str; 8] = [
+    TOPICS_ENABLED,
     MEMORY_LEARNING,
     MEMORY_CONSOLIDATION,
     CHAT_AUTO_TITLE,
@@ -45,7 +50,8 @@ pub const KNOWN: [&str; 7] = [
 /// Whether `value` is one this key accepts.
 pub fn valid(key: &str, value: &str) -> bool {
     match key {
-        CHAT_AUTO_TITLE | MEMORY_LEARNING | MEMORY_CONSOLIDATION | VAULT_AUTO_FIX => {
+        CHAT_AUTO_TITLE | MEMORY_LEARNING | MEMORY_CONSOLIDATION | VAULT_AUTO_FIX
+        | TOPICS_ENABLED => {
             matches!(value, "true" | "false")
         }
         HELPERS_ASK_LEVEL => matches!(value, "nothing" | "loses_work" | "everything"),
@@ -80,6 +86,11 @@ pub fn set(db: &Database, key: &str, value: &str) -> Result<()> {
         )?;
         Ok(())
     })
+}
+
+/// Whether topics are on: the owner's answer, or the config key.
+pub fn topics_on(db: &Database, config_on: bool) -> bool {
+    config_on || matches!(get(db, TOPICS_ENABLED), Ok(Some(v)) if v == "true")
 }
 
 /// Whether the owner said HQ may fix the links it is certain about. Off until they say so.

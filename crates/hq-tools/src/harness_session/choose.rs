@@ -3,7 +3,9 @@
 //! A chat or a session that leaves `harness` out (or passes `auto`) gets the first agent of the
 //! owner's list for the work's purpose (`agent_host.routing`) that can take it right now: known,
 //! allowed for the purpose, installed where it would run, not at its quota block line, not at its
-//! live cap. When the first choice already runs `spread_after` sessions, the next one is
+//! live cap. An agent whose fresh quota reading says it runs out before its allowance resets goes
+//! behind the ones that do not, so the week's budget is spent across the fleet and not on one
+//! lane. When the first choice already runs `spread_after` sessions, the next one is
 //! preferred, so a fan-out uses the fleet and not one lane. A reviewer avoids the agents whose
 //! work it reviews when another is usable. Naming a harness skips all of this.
 //!
@@ -38,6 +40,9 @@ pub struct Lane {
     pub running: usize,
     /// `Some(why)` when the agent cannot take this start.
     pub unusable: Option<String>,
+    /// `Some(words)` when a fresh reading says its allowance runs out before it resets
+    /// (`lane_gate::pressure`): it still takes work, but after an agent that is not in that state.
+    pub pressure: Option<String>,
 }
 
 /// The agent chosen, why, what was passed over, and the usable agents after it (tried in turn if
@@ -71,6 +76,19 @@ pub fn pick(lanes: &[Lane], spread_after: usize, avoid: &[String]) -> Option<Cho
     let mut usable: Vec<&Lane> = lanes.iter().filter(|l| l.unusable.is_none()).collect();
     let mut reason = String::from("first usable agent in your routing list");
     // Stable: agents keep their order inside each group.
+    let (calm, pressed): (Vec<&Lane>, Vec<&Lane>) =
+        usable.iter().partition(|l| l.pressure.is_none());
+    if !calm.is_empty()
+        && let Some(first) = usable.first().filter(|l| l.pressure.is_some())
+    {
+        reason = format!(
+            "{} is on course to run out of allowance ({}), so {} goes first",
+            first.name,
+            first.pressure.as_deref().unwrap_or_default(),
+            calm[0].name
+        );
+        usable = calm.into_iter().chain(pressed).collect();
+    }
     let (apart, shared): (Vec<&Lane>, Vec<&Lane>) =
         usable.iter().partition(|l| !avoid.contains(&l.name));
     if !avoid.is_empty() && !apart.is_empty() && !shared.is_empty() {
@@ -125,6 +143,15 @@ fn running_by_agent(db: &Database) -> std::collections::HashMap<String, usize> {
     counts
 }
 
+/// The stored quota readings a start may weigh, or none when the sampler is off.
+fn stored_readings(db: &Database, cfg: &HqConfig) -> Vec<hq_db::lane_quota_samples::Sample> {
+    if !cfg.quota.enabled {
+        return Vec::new();
+    }
+    db.with_conn(hq_db::lane_quota_samples::latest_per_lane)
+        .unwrap_or_default()
+}
+
 /// Whether `harness` can start on `host` now, and if not, why in a few words.
 fn why_not(
     db: &Arc<Database>,
@@ -166,6 +193,8 @@ pub fn lanes_for(
 ) -> Vec<Lane> {
     let order = cfg.agent_host.routing.order_for(purpose.as_str());
     let counts = running_by_agent(db);
+    let stored = stored_readings(db, cfg);
+    let now = chrono::Utc::now();
     let canon = |n: &str| super::spec::canonical_name(n).to_string();
     let mut order: Vec<String> = order
         .into_iter()
@@ -185,10 +214,16 @@ pub fn lanes_for(
                 Err(_) => Some("not a known agent".to_string()),
                 Ok(h) => why_not(db, cfg, host, &h, purpose, running),
             };
+            let pressure = crate::lane_gate::lane_for(&cfg.agent_host, &name)
+                .and_then(|lane| {
+                    crate::lane_gate::pressure(&cfg.quota, &stored, host.name(), &lane, now)
+                })
+                .map(|p| p.words());
             Lane {
                 name,
                 running,
                 unusable,
+                pressure,
             }
         })
         .collect()
@@ -242,6 +277,7 @@ mod tests {
             name: name.into(),
             running,
             unusable: unusable.map(str::to_string),
+            pressure: None,
         }
     }
 
@@ -290,6 +326,41 @@ mod tests {
             lane("codex", 0, Some("not installed")),
         ];
         assert_eq!(pick(&only, 3, &writers).unwrap().harness, "claude-code");
+    }
+
+    fn pressed(name: &str, running: usize) -> Lane {
+        Lane {
+            pressure: Some("week at 40%, heading for 140%".into()),
+            ..lane(name, running, None)
+        }
+    }
+
+    #[test]
+    fn an_agent_running_out_of_allowance_goes_behind_one_that_is_not() {
+        let lanes = [pressed("claude-code", 0), lane("codex", 0, None)];
+        let c = pick(&lanes, 3, &[]).unwrap();
+        assert_eq!(c.harness, "codex");
+        assert!(
+            c.reason.contains("claude-code") && c.reason.contains("heading for 140%"),
+            "{}",
+            c.reason
+        );
+        assert_eq!(c.then, ["claude-code"]);
+        // Everything pressed: the owner's order stands, nothing is refused.
+        let all = [pressed("claude-code", 0), pressed("codex", 0)];
+        let c = pick(&all, 3, &[]).unwrap();
+        assert_eq!(c.harness, "claude-code");
+        assert_eq!(c.reason, "first usable agent in your routing list");
+        // A calm first choice is never moved because a later one is pressed.
+        let calm = [lane("claude-code", 0, None), pressed("codex", 0)];
+        assert_eq!(pick(&calm, 3, &[]).unwrap().harness, "claude-code");
+    }
+
+    #[test]
+    fn a_reviewer_still_avoids_the_writer_when_the_other_agent_is_pressed() {
+        let lanes = [lane("claude-code", 0, None), pressed("codex", 0)];
+        let writers = ["claude-code".to_string()];
+        assert_eq!(pick(&lanes, 3, &writers).unwrap().harness, "codex");
     }
 
     #[test]
@@ -341,6 +412,47 @@ mod db_tests {
         let c = resolve_auto(&db, &cfg, &host(), None, &[], None).unwrap();
         assert_eq!(c.harness, "codex", "{c:?}");
         assert!(c.then.contains(&"claude-code".to_string()));
+    }
+
+    fn store_week(db: &Database, lane: &str, used: f64, days_left: i64) {
+        use chrono::Duration;
+        use hq_core::quota::{Confidence, LaneQuota, QuotaSource, QuotaWindow, WindowKind};
+        let now = chrono::Utc::now();
+        let q = LaneQuota {
+            lane: lane.into(),
+            account: None,
+            windows: vec![QuotaWindow {
+                label: "week".into(),
+                kind: WindowKind::Weekly,
+                used_percent: Some(used),
+                remaining: None,
+                resets_at: Some(now + Duration::days(days_left)),
+            }],
+            source: QuotaSource::Api,
+            observed_at: now,
+            confidence: Confidence::Live,
+            reason: None,
+        };
+        db.with_conn(|c| hq_db::lane_quota_samples::insert(c, "local", &q))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_week_being_spent_too_fast_sends_the_next_start_to_the_next_agent() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let cfg = HqConfig::default();
+        // 20% used one day into the week: heading for 140%.
+        store_week(&db, "claude", 20.0, 6);
+        // 5% used one day in is well under pace.
+        store_week(&db, "codex", 5.0, 6);
+        let c = resolve_auto(&db, &cfg, &host(), None, &[], None).unwrap();
+        assert_eq!(c.harness, "codex", "{c:?}");
+        assert!(c.reason.contains("claude-code"), "{}", c.reason);
+        // On pace, the owner's first choice stands.
+        let db = Arc::new(Database::open_memory().unwrap());
+        store_week(&db, "claude", 10.0, 3);
+        let c = resolve_auto(&db, &cfg, &host(), None, &[], None).unwrap();
+        assert_eq!(c.harness, "claude-code");
     }
 
     #[test]

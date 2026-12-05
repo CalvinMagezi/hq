@@ -13,7 +13,9 @@ use hq_core::merge_check::parse_pr_ref;
 fn host_refusal(e: AgentHostError) -> anyhow::Error {
     match e {
         AgentHostError::Api { code, message } => {
-            anyhow::anyhow!("pr checks refused ({code}): {message}")
+            anyhow::anyhow!(
+                "pr checks refused ({code}): {message}. Try again later, or ask the owner."
+            )
         }
         other => anyhow::anyhow!("pr checks failed: {other}"),
     }

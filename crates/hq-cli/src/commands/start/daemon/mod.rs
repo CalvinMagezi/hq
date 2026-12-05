@@ -529,8 +529,6 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("vault-cap-enforcer", Duration::from_secs(21600)), // 6 hours
         // Enforce the background-turn age ceiling between restarts (idempotent)
         DaemonTask::with_default_timeout("turn-reconcile", Duration::from_secs(21600)), // every 6h
-        // In-progress tasks nobody holds or has touched; a once-a-day digest, never a status change.
-        DaemonTask::with_default_timeout("task-stale-digest", Duration::from_secs(21600)),
         // One card a day: the next step of each focus lane; `daemon.daily_brief`.
         DaemonTask::with_default_timeout("daily-brief", Duration::from_secs(21600)),
         // Recurring tool failures from local telemetry, once a week; `daemon.tool_failure_digest`.
@@ -540,6 +538,8 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("helper-setup-offer", Duration::from_secs(1800)),
         // How HQ was used (capabilities, corrections, return), once a week; `daemon.adoption_digest`.
         DaemonTask::with_default_timeout("adoption-digest", Duration::from_secs(604800)),
+        // `HQ/Scorecard.md` from local counts, once a day; `daemon.scorecard`.
+        DaemonTask::with_default_timeout("scorecard", Duration::from_secs(86400)),
         // One item when there is no backup or the newest is over two days old, once a week;
         // `daemon.backup_digest`. Reads the backup folder only.
         DaemonTask::with_default_timeout("backup-digest", Duration::from_secs(604800)),
@@ -565,11 +565,16 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("link-capture", Duration::from_secs(120)),
         // One saved note that matches open tasks, chosen on the device; `daemon.collection_tip`.
         DaemonTask::with_default_timeout("collection-tip", Duration::from_secs(604800)),
+        // HQ's identity note: rebuilt from the capability list and task counts, plus a weekly
+        // digest of what changed; `daemon.identity_note`.
+        DaemonTask::with_default_timeout("identity-note", Duration::from_secs(21600)),
         DaemonTask::with_default_timeout("verify-audit", Duration::from_secs(21600)),
         DaemonTask::with_default_timeout("verify-briefing", Duration::from_secs(3600)),
         // Archives old completed tasks when `tasks.auto_archive_after_days` is set; display only.
         DaemonTask::with_default_timeout("task-auto-archive", Duration::from_secs(86400)),
         DaemonTask::with_default_timeout("task-stale-pass", Duration::from_secs(86400)),
+        // Switches off self-made tools unused for 14 days; the weekly digest says which.
+        DaemonTask::with_default_timeout("self-tools-idle", Duration::from_secs(86400)),
     ]
 }
 
@@ -711,7 +716,7 @@ async fn dispatch_task(
         "disk-watchdog" => tasks_periodic::run_disk_watchdog(vault_path, db, config).await,
         "suite-governor" => tasks_periodic::run_suite_governor(vault_path, config).await,
         "suite-dashboard-refresh" => {
-            tasks_periodic::run_suite_dashboard_refresh(vault_path, config).await
+            tasks_periodic::run_suite_dashboard_refresh(vault_path, db, config).await
         }
         "backup" => tasks_periodic::run_backup(config).await,
         "copilot-usage" => tasks_periodic::run_copilot_usage(db, config).await,
@@ -734,10 +739,10 @@ async fn dispatch_task(
         "db-vacuum" => tasks_slow::run_db_vacuum(vault_path, db).await,
         "vault-cap-enforcer" => tasks_slow::run_vault_cap_enforcer(vault_path, db).await,
         "turn-reconcile" => tasks_periodic::run_turn_reconcile(vault_path, db, config).await,
-        "task-stale-digest" => tasks_periodic::run_task_stale_digest(db, config).await,
         "daily-brief" => tasks_periodic::run_daily_brief(db, config).await,
         "tool-failure-digest" => tasks_periodic::run_tool_failure_digest(db, config).await,
         "adoption-digest" => tasks_periodic::run_adoption_digest(db, config).await,
+        "scorecard" => tasks_periodic::run_scorecard(db, config).await,
         "backup-digest" => tasks_periodic::run_backup_digest(db, config).await,
         "finance-nudge" => tasks_periodic::run_finance_nudge(db, config, vault_path).await,
         "helper-setup-offer" => tasks_periodic::run_helper_setup_offer(db, config).await,
@@ -748,8 +753,10 @@ async fn dispatch_task(
         "reminders" => tasks_periodic::run_reminders(db, config).await,
         "link-capture" => tasks_periodic::run_link_capture(vault_path, db, config).await,
         "collection-tip" => tasks_periodic::run_collection_tip(db, config).await,
+        "identity-note" => tasks_periodic::run_identity_note(vault_path, db, config).await,
         "task-auto-archive" => tasks_periodic::run_task_auto_archive(db, config).await,
         "task-stale-pass" => tasks_periodic::run_task_stale_pass(db, config).await,
+        "self-tools-idle" => tasks_periodic::run_self_tools_idle(db).await,
 
         unknown => {
             warn!(task = unknown, "daemon: unknown task");

@@ -428,6 +428,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Focus(action) => commands::focus::run(config, action),
         Commands::Inbox(action) => commands::inbox::run(config, action),
         Commands::Trust(action) => commands::trust::run(config, action),
+        Commands::Scorecard { print } => commands::scorecard::run(config, print),
         Commands::Adoption { json } => commands::adoption::run_adoption(config, json),
         Commands::Approvals(action) => commands::approvals::run(config, action),
         Commands::Lock(action) => commands::lock::run(config, action),

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::Result;
 use rusqlite::{Connection, params};
 
+use super::actions;
 use super::store::{self, TopicRow};
 use super::wire::{CONTRACT_VERSION, Item, MessagesView, TopicRef, ViewKind};
 use crate::chat::{STORED_COLUMNS, StoredMessage, stored_row};
@@ -74,6 +75,8 @@ struct FoldInfo {
     folded_at: String,
     count: i64,
     first_message_id: String,
+    /// When the stretch's first message was written.
+    first_at: String,
     last_message_id: String,
     last: Pos,
 }
@@ -88,6 +91,7 @@ fn folds(conn: &Connection, thread_id: &str) -> Result<BTreeMap<String, FoldInfo
                    COUNT(*) OVER (PARTITION BY fm.fold_id) AS cnt
               FROM topic_fold_messages fm
               JOIN topic_folds f ON f.id = fm.fold_id AND f.undone_at IS NULL AND f.thread_id = ?1
+              JOIN topics tt ON tt.id = f.topic_id AND tt.state = 'open'
               JOIN chat_messages m ON m.message_id = fm.message_id)
          SELECT fold_id, message_id, created_at, rid, topic_id, folded_at, cnt, rn_last, rn_first
            FROM mem WHERE rn_last = 1 OR rn_first = 1",
@@ -115,6 +119,7 @@ fn folds(conn: &Connection, thread_id: &str) -> Result<BTreeMap<String, FoldInfo
             folded_at,
             count,
             first_message_id: String::new(),
+            first_at: String::new(),
             last_message_id: String::new(),
             last: Pos {
                 created_at: String::new(),
@@ -123,6 +128,7 @@ fn folds(conn: &Connection, thread_id: &str) -> Result<BTreeMap<String, FoldInfo
         });
         if rn_first == 1 {
             e.first_message_id = message.clone();
+            e.first_at = created_at.clone();
         }
         if rn_last == 1 {
             e.last_message_id = message;
@@ -146,8 +152,9 @@ fn cards(folds: &BTreeMap<String, FoldInfo>) -> BTreeMap<String, String> {
     best.into_iter().map(|(t, f)| (t, f.id.clone())).collect()
 }
 
-/// A scanned message with its place, its topic id and the fold hiding it.
-type Row = (StoredMessage, Pos, Option<String>, Option<String>);
+/// A scanned message with its place, its topic id, the fold hiding it, and whether it starts a
+/// stretch of a settled topic (so a `#tag` header goes above it).
+type Row = (StoredMessage, Pos, Option<String>, Option<String>, bool);
 
 struct Scan<'a> {
     conn: &'a Connection,
@@ -208,7 +215,14 @@ impl Scan<'_> {
             "SELECT {cols}, m.rowid,
                     (SELECT tm.topic_id FROM topic_messages tm WHERE tm.message_id = m.message_id),
                     (SELECT fm.fold_id FROM topic_fold_messages fm JOIN topic_folds f ON f.id = fm.fold_id
-                      WHERE fm.message_id = m.message_id AND f.undone_at IS NULL LIMIT 1)
+                      WHERE fm.message_id = m.message_id AND f.undone_at IS NULL LIMIT 1),
+                    (?6 = 1 AND EXISTS (
+                        SELECT 1 FROM topic_messages tm JOIN topics t ON t.id = tm.topic_id AND t.state = 'settled'
+                         WHERE tm.message_id = m.message_id
+                           AND COALESCE((SELECT tp.topic_id FROM chat_messages p
+                                           LEFT JOIN topic_messages tp ON tp.message_id = p.message_id
+                                          WHERE p.thread_id = m.thread_id AND (p.created_at, p.rowid) < (m.created_at, m.rowid)
+                                          ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1), '') <> t.id))
                FROM chat_messages m
               WHERE m.thread_id = ?1 AND (?2 IS NULL OR (m.created_at, m.rowid) {cmp} (?2, ?3)) {only_topic}
               ORDER BY m.created_at {order}, m.rowid {order} LIMIT ?4",
@@ -221,7 +235,8 @@ impl Scan<'_> {
                 from.map(|p| p.created_at.as_str()),
                 from.map(|p| p.rowid),
                 size,
-                topic_id
+                topic_id,
+                i64::from(matches!(self.mode, Mode::Topics))
             ],
             |r| {
                 let msg = stored_row(r)?;
@@ -230,7 +245,7 @@ impl Scan<'_> {
                     created_at: msg.message.created_at.clone(),
                     rowid,
                 };
-                Ok((msg, pos, r.get(11)?, r.get(12)?))
+                Ok((msg, pos, r.get(11)?, r.get(12)?, r.get::<_, i64>(13)? != 0))
             },
         )?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -256,16 +271,22 @@ impl Scan<'_> {
             let Some(last) = rows.last().map(|r| r.1.clone()) else {
                 break;
             };
-            for (msg, pos, topic_id, fold_id) in rows {
+            for (msg, pos, topic_id, fold_id, starts_stretch) in rows {
                 if !seen.insert(msg.message.message_id.clone()) {
                     continue;
                 }
-                let item = self.item(msg, topic_id, fold_id, &pos)?;
-                if let Some(item) = item {
-                    out.push((pos, item));
-                    if out.len() >= want {
-                        return Ok(out);
-                    }
+                let mut made = self.item(msg, topic_id, fold_id, starts_stretch)?;
+                // Nearest first when scanning back, so the header ends up above its message once
+                // the page is turned around. The two are never split across a page.
+                if backwards {
+                    made.reverse();
+                }
+                let any = !made.is_empty();
+                for item in made {
+                    out.push((pos.clone(), item));
+                }
+                if any && out.len() >= want {
+                    return Ok(out);
                 }
             }
             if !full {
@@ -276,13 +297,39 @@ impl Scan<'_> {
         Ok(out)
     }
 
-    /// The item a message becomes, or `None` when it is hidden behind a fold shown elsewhere.
+    /// The items a message becomes, in reading order: nothing when it is hidden behind a fold shown
+    /// elsewhere, a `#tag` header and then the message when it opens a stretch of a settled topic,
+    /// else one item.
     fn item(
         &mut self,
         msg: StoredMessage,
         topic_id: Option<String>,
         fold_id: Option<String>,
-        _pos: &Pos,
+        starts_stretch: bool,
+    ) -> Result<Vec<Item>> {
+        let header = if starts_stretch && let Some(id) = topic_id.as_deref() {
+            match self.topic(id)? {
+                Some(t) => Some(Item::TagHeader {
+                    item_id: format!("tag:{}", msg.message.message_id),
+                    topic: t.as_ref(),
+                    at: msg.message.created_at.clone(),
+                    message_count: store::message_count(self.conn, &t.id)?,
+                    settled_at: t.settled_at.clone(),
+                }),
+                None => None,
+            }
+        } else {
+            None
+        };
+        let main = self.main_item(msg, topic_id, fold_id)?;
+        Ok(header.into_iter().chain(main).collect())
+    }
+
+    fn main_item(
+        &mut self,
+        msg: StoredMessage,
+        topic_id: Option<String>,
+        fold_id: Option<String>,
     ) -> Result<Option<Item>> {
         if matches!(self.mode, Mode::Topics)
             && let Some(fold) = fold_id.as_deref().and_then(|f| self.folds.get(f)).cloned()
@@ -302,6 +349,7 @@ impl Scan<'_> {
                     count: fold.count,
                     first_message_id: fold.first_message_id,
                     last_message_id: fold.last_message_id,
+                    first_at: fold.first_at,
                     at: fold.last.created_at,
                 }));
             }
@@ -326,8 +374,10 @@ impl Scan<'_> {
                 count: fold.count,
                 first_message_id: fold.first_message_id,
                 last_message_id: fold.last_message_id,
+                first_at: fold.first_at,
+                undo_event: actions::fold_undo_event(self.conn, &fold.topic_id)?,
                 stretches,
-                line: None,
+                line: super::summary::valid(self.conn, &fold.topic_id)?.map(|s| s.line),
                 needs_owner,
                 running,
                 folded_at: fold.folded_at,
@@ -346,9 +396,131 @@ impl Scan<'_> {
         }))
     }
 
+    /// Makes a page hold every run of quiet cards whole, so a group is the same group whichever page
+    /// shows it: while the page's first or last item is a quiet card and the next one beyond it is
+    /// too, that one is taken in as well. A page may then be a few items over its limit.
+    fn whole_runs(&mut self, items: &mut Vec<(Pos, Item)>) -> Result<()> {
+        for _ in 0..MAX_RUN {
+            let Some((pos, item)) = items.last() else {
+                break;
+            };
+            if !is_quiet_card(item) {
+                break;
+            }
+            let next = self.items(Some(&pos.clone()), false, false, 1)?;
+            match next.into_iter().next() {
+                Some((p, it)) if is_quiet_card(&it) => items.push((p, it)),
+                _ => break,
+            }
+        }
+        for _ in 0..MAX_RUN {
+            let Some((pos, item)) = items.first() else {
+                break;
+            };
+            if !is_quiet_card(item) {
+                break;
+            }
+            let prev = self.items(Some(&pos.clone()), false, true, 1)?;
+            match prev.into_iter().next() {
+                Some((p, it)) if is_quiet_card(&it) => items.insert(0, (p, it)),
+                _ => break,
+            }
+        }
+        Ok(())
+    }
+
     fn any_beyond(&self, from: &Pos, backwards: bool) -> Result<bool> {
         Ok(!self.chunk(Some(from), false, backwards, 1)?.is_empty())
     }
+}
+
+/// The longest run of quiet cards a page pulls in whole.
+const MAX_RUN: usize = 50;
+
+/// A card with nothing waiting on the owner and nothing running: the only kind that may be grouped.
+fn is_quiet_card(item: &Item) -> bool {
+    matches!(
+        item,
+        Item::Card {
+            needs_owner: false,
+            running: false,
+            ..
+        }
+    )
+}
+
+/// Two or more neighbouring quiet cards become one "N topics" row. A card that needs the owner or
+/// has a helper running is never inside one. Cursors are taken before this, from the first and last
+/// card of the run, so paging is unaffected.
+fn group_quiet_cards(items: Vec<(Pos, Item)>) -> Vec<(Pos, Item)> {
+    let mut out: Vec<(Pos, Item)> = Vec::with_capacity(items.len());
+    let mut run: Vec<(Pos, Item)> = Vec::new();
+    fn flush(run: &mut Vec<(Pos, Item)>, out: &mut Vec<(Pos, Item)>) {
+        match run.len() {
+            0 => {}
+            1 => out.append(run),
+            _ => {
+                let cards = std::mem::take(run);
+                let last_pos = cards
+                    .last()
+                    .map(|(p, _)| p.clone())
+                    .expect("a run has cards");
+                let mut topics = Vec::new();
+                let mut fold_ids = Vec::new();
+                let mut first_at: Option<String> = None;
+                for (_, card) in cards.iter().rev() {
+                    if let Item::Card {
+                        topic,
+                        fold_id,
+                        first_at: f,
+                        ..
+                    } = card
+                    {
+                        if topics.len() < 3 {
+                            topics.push(topic.clone());
+                        }
+                        fold_ids.push(fold_id.clone());
+                        if first_at.as_ref().is_none_or(|cur| f < cur) {
+                            first_at = Some(f.clone());
+                        }
+                    }
+                }
+                let oldest = fold_ids.last().cloned().unwrap_or_default();
+                out.push((
+                    last_pos.clone(),
+                    Item::Group {
+                        item_id: format!("group:{oldest}"),
+                        count: fold_ids.len() as i64,
+                        topics,
+                        fold_ids,
+                        first_at: first_at.unwrap_or_default(),
+                        last_at: last_pos.created_at,
+                    },
+                ));
+            }
+        }
+    }
+    for entry in items {
+        if is_quiet_card(&entry.1) {
+            run.push(entry);
+        } else {
+            flush(&mut run, &mut out);
+            out.push(entry);
+        }
+    }
+    flush(&mut run, &mut out);
+    out
+}
+
+/// Whether the chat has a settled topic with messages: its stretches carry `#tag` headers.
+fn has_settled(conn: &Connection, thread_id: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM topics t WHERE t.thread_id = ?1 AND t.state = 'settled'
+                          AND t.merged_into IS NULL AND t.removed_at IS NULL
+                          AND EXISTS (SELECT 1 FROM topic_messages tm WHERE tm.topic_id = t.id))",
+        params![thread_id],
+        |r| r.get(0),
+    )?)
 }
 
 /// One page of the list.
@@ -409,6 +581,9 @@ pub fn page(
         }
     };
     items.truncate(MAX_ITEMS * 2);
+    if matches!(mode, Mode::Topics) {
+        scan.whole_runs(&mut items)?;
+    }
     let older = match items.first() {
         Some((p, _)) if scan.any_beyond(p, true)? => Some(p.encode()),
         _ => None,
@@ -417,7 +592,13 @@ pub fn page(
         Some((p, _)) if scan.any_beyond(p, false)? => Some(p.encode()),
         _ => None,
     };
-    let any_fold = !scan.folds.is_empty();
+    // Folds, or a settled topic whose stretches carry a header, make the list a topics list.
+    let any_fold = !scan.folds.is_empty() || has_settled(conn, thread_id)?;
+    let items = if matches!(mode, Mode::Topics) {
+        group_quiet_cards(items)
+    } else {
+        items
+    };
     Ok(MessagesView {
         contract: CONTRACT_VERSION,
         view: if matches!(mode, Mode::Flat) || (matches!(mode, Mode::Topics) && !any_fold) {
@@ -463,9 +644,20 @@ fn anchor_of(
     }))
 }
 
-/// What a deep link to a message should open (`GET /api/topics/locate`).
-pub fn locate(conn: &Connection, message_id: &str) -> Result<super::wire::Placement> {
+/// What a deep link to a message should open (`GET /api/topics/locate`). `None` when there is no
+/// such message.
+pub fn locate(conn: &Connection, message_id: &str) -> Result<Option<super::wire::Placement>> {
     use rusqlite::OptionalExtension;
+    let thread_id: Option<String> = conn
+        .query_row(
+            "SELECT thread_id FROM chat_messages WHERE message_id = ?1",
+            params![message_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(thread_id) = thread_id else {
+        return Ok(None);
+    };
     let topic = store::topic_of_message(conn, message_id)?;
     let fold_id: Option<String> = conn
         .query_row(
@@ -481,9 +673,22 @@ pub fn locate(conn: &Connection, message_id: &str) -> Result<super::wire::Placem
         }
         None => false,
     };
-    Ok(super::wire::Placement {
+    let item_id = match (&fold_id, &topic) {
+        (Some(fold), Some(t)) => {
+            let live = folds(conn, &thread_id)?;
+            if cards(&live).get(&t.id) == Some(fold) {
+                format!("card:{fold}")
+            } else {
+                format!("marker:{fold}")
+            }
+        }
+        _ => format!("m:{message_id}"),
+    };
+    Ok(Some(super::wire::Placement {
+        thread_id,
+        item_id,
         topic,
         fold_id,
         settled,
-    })
+    }))
 }

@@ -256,7 +256,7 @@ fn existing_report(
     });
     if unreachable {
         report["note"] = json!(
-            "A session is recorded as running on this task but its host cannot be reached right now, so no second one was started. Its state is unknown, not confirmed running."
+            "A session is recorded as running on this task but its host cannot be reached right now, so no second one was started. Its state is unknown, not confirmed running. Try again in a minute, or ask the owner to check that computer."
         );
     }
     if row.owner_thread.is_none() {

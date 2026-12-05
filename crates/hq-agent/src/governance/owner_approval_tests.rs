@@ -118,12 +118,12 @@ async fn a_chat_cannot_flood_the_inbox() {
 fn reads_and_notes_never_need_the_owner() {
     assert!(needs_owner("bash", "coding", &json!({})));
     assert!(needs_owner(
-        "config_manage",
+        "config_edit",
         "config",
         &json!({"action": "set"})
     ));
     assert!(!needs_owner(
-        "config_manage",
+        "config_edit",
         "config",
         &json!({"action": "get"})
     ));
@@ -571,6 +571,7 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
     let by_arguments = [
         ("host_update", json!({"action": "apply", "host": "mac"})),
         ("helper_setup", json!({"action": "install"})),
+        ("my_tool", json!({"action": "remove", "name": "tally"})),
     ];
     for entry in TOOLS.iter().filter(|e| e.class == Class::Change) {
         let asks = if let Some((_, args)) = by_arguments.iter().find(|(t, _)| *t == entry.tool) {
@@ -586,6 +587,27 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
             entry.tool
         );
     }
+}
+
+/// A tool HQ made for itself: running, listing and turning one off ask nobody here; bringing one
+/// back and removing one wait for the owner.
+#[test]
+fn only_bringing_a_made_tool_back_or_removing_it_waits_for_the_owner() {
+    for action in ["enable", "remove"] {
+        assert!(needs_owner(
+            "my_tool",
+            "harness",
+            &json!({"action": action, "name": "t"})
+        ));
+    }
+    for action in ["list", "show", "run", "disable"] {
+        assert!(!needs_owner(
+            "my_tool",
+            "harness",
+            &json!({"action": action, "name": "t"})
+        ));
+    }
+    assert_eq!(zone_of("my_tool"), Zone::C);
 }
 
 /// Reading through a tool that also changes HQ asks nobody; only the change asks.
@@ -733,4 +755,20 @@ async fn reading_the_pull_request_again_after_the_yes_asks_again() {
         2,
         "a second card, for what HQ read now"
     );
+}
+
+// Tidying topics never waits for the owner: nothing is deleted or moved, each change is an event
+// the owner can undo, and the two actions that put HQ's words on screen are refused by code once
+// the chat read outside text (`tainted_calls::topic_refusal`).
+#[test]
+fn opening_and_tidying_topics_never_waits_for_the_owner() {
+    for tool in ["topic_read", "topic_manage"] {
+        assert_eq!(zone_of(tool), Zone::A, "{tool}");
+        for action in ["fold", "suggest", "unfold", "settle", "bring_back"] {
+            assert!(
+                !needs_owner(tool, "memory", &json!({"action": action, "topic": "x"})),
+                "{tool} {action}"
+            );
+        }
+    }
 }

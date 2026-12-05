@@ -5,7 +5,8 @@ use chrono::{DateTime, Utc};
 use hq_core::config::HqConfig;
 use hq_core::quota::Confidence;
 use hq_db::Database;
-use hq_tools::lane_quotas::{self, LaneView, Options, Report, WindowView, pace::PaceStatus};
+use hq_tools::lane_pace::PaceStatus;
+use hq_tools::lane_quotas::{self, LaneView, Options, Report, WindowView};
 use std::io::Write;
 
 const NONE: &str = "-";

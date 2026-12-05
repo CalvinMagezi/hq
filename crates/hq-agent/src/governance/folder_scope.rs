@@ -67,7 +67,9 @@ pub fn grantable(folder: &Path, vault: Option<&Path>) -> Result<PathBuf, String>
     if let Some(Component::Normal(top)) = canonical.components().nth(1)
         && SYSTEM_TOP_FOLDERS.iter().any(|t| top == *t)
     {
-        return Err("system and scratch folders cannot be allowed".into());
+        return Err(
+            "system and scratch folders cannot be allowed; pick a folder of your own".into(),
+        );
     }
     if let Some(home) = dirs::home_dir().and_then(|h| h.canonicalize().ok()) {
         if home.starts_with(&canonical) {
@@ -77,7 +79,10 @@ pub fn grantable(folder: &Path, vault: Option<&Path>) -> Result<PathBuf, String>
             && let Some(Component::Normal(first)) = inside.components().next()
             && (first.to_string_lossy().starts_with('.') || first == "Library")
         {
-            return Err("settings and credential folders cannot be allowed".into());
+            return Err(
+                "settings and credential folders cannot be allowed; pick a folder of your own"
+                    .into(),
+            );
         }
     }
     if let Some(dir) = hq_core::config::HqConfig::config_file_path()
@@ -85,7 +90,10 @@ pub fn grantable(folder: &Path, vault: Option<&Path>) -> Result<PathBuf, String>
         .and_then(|p| p.canonicalize().ok())
         && (canonical.starts_with(&dir) || dir.starts_with(&canonical))
     {
-        return Err("HQ's own configuration folder cannot be allowed".into());
+        return Err(
+            "HQ's own configuration folder cannot be allowed; change settings with `config_edit`"
+                .into(),
+        );
     }
     if let Some(vault) = vault.and_then(|v| v.canonicalize().ok())
         && canonical.starts_with(&vault)

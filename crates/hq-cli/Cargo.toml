@@ -19,7 +19,7 @@ tunnel = ["dep:hq-tunnel", "dep:libc", "dep:zeroize"]
 # only: the dependencies are not pulled on Windows, where the commands are compiled out.
 bridge = ["dep:hq-bridge", "hq-edge/invite"]
 # `hq suite`: the HQ Suite (docs/suite/README.md). Needs a C compiler for libwebp.
-suite = ["dep:hq-suite-adapter", "hq-web/suite", "hq-mcp/suite", "hq-agent/suite"]
+suite = ["dep:hq-suite-adapter", "dep:hq-tools-office", "hq-web/suite", "hq-mcp/suite", "hq-agent/suite"]
 
 [dependencies]
 hq-core = { workspace = true }
@@ -36,6 +36,7 @@ async-trait = { workspace = true }
 hq-backup = { workspace = true }
 hq-finance = { workspace = true }
 hq-suite-adapter = { workspace = true, optional = true }
+hq-tools-office = { workspace = true, optional = true }
 hq-host = { workspace = true }
 hq-acp = { path = "../hq-acp" }
 tokio = { workspace = true }
