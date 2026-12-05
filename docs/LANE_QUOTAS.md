@@ -119,6 +119,15 @@ without one shares its base's lane; anything else has no lane and is never check
   marked `stale: true`.
 - `quota.enabled: false` or `quota.lanes.<lane>: false`: no check.
 
+**Routing.** A start that names no agent (`harness: auto`, `harness_session/choose.rs`) also reads these
+readings. A lane whose fresh reading says its allowance runs out before it resets goes behind the
+agents that do not, so the week is spent across the fleet and not on one lane. That is a budget
+window (week, month, credits, dollars) whose projected use reaches `quota.warn_percent`, or a
+five-hour window already at that line (using a burst window fast is what it is for). The owner's
+`agent_host.routing` order still decides among lanes in the same state, a stale or unknown reading
+moves nothing, and when every lane is under pressure the order stands. The reason of the choice
+(`reason`, `skipped`) says which lane was passed over and why.
+
 **Driver prompt.** It tells the driver to call `lane_quotas` before choosing a lane or moving a failed
 turn. No balance is put in the prompt.
 
