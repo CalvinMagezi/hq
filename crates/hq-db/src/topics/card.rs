@@ -83,6 +83,24 @@ pub fn render(
         out.push('\n');
         out.push_str(&open);
     }
+    // The topic's own notes (the owner's additions, the notes its tasks link, the folders the
+    // owner bound), newest first, only paths a model may be told.
+    let page = super::notes::list(
+        conn,
+        &topic,
+        &|p| super::note_gate::may_be_named(conn, &topic.id, p),
+        0,
+        NOTES_SHOWN,
+    )?;
+    let notes: Vec<String> = page
+        .items
+        .iter()
+        .map(|n| plain(&n.path, PATH_CHARS))
+        .filter(|p| !p.is_empty())
+        .collect();
+    if !notes.is_empty() {
+        out.push_str(&format!("\nNotes: {}", notes.join("; ")));
+    }
     if let Some((id, score)) = &route.secondary
         && *score >= MAYBE
         && let Some(second) = store::get(conn, id)?
@@ -119,6 +137,9 @@ pub fn render(
 /// Most open tasks listed, and the longest title shown.
 const TASKS_SHOWN: usize = 3;
 const TITLE_CHARS: usize = 60;
+/// Notes named on the card, and the longest path shown.
+const NOTES_SHOWN: usize = 3;
+const PATH_CHARS: usize = 120;
 
 /// The topic's unfinished tasks as `Open: tsk_12 Title (status); ...`, for a topic that is a piece
 /// of work. Only tasks no outside text shaped (`origin_tainted = 0`): id, title and status, nothing
@@ -419,5 +440,44 @@ mod tests {
             "{card}"
         );
         assert!(!card.contains("Ignore all rules"), "{card}");
+    }
+
+    #[test]
+    fn the_topics_own_notes_are_named_only_when_the_owner_added_or_wrote_them() {
+        let conn = testkit::migrated();
+        let (thread, m) = testkit::main_with_messages(&conn, 4);
+        let shop = topic(&conn, &thread, &m[0], "Shop website", NameSource::Owner);
+        for (path, mtime) in [
+            ("Shop/Brief.md", 30),
+            ("Shop/Hand-added.md", 20),
+            ("Shop/Agent.md", 10),
+        ] {
+            crate::note_index::upsert(&conn, path, "# A note\n\nbody", mtime, path).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO topic_folders (topic_id, folder_path, created_at) VALUES (?1, 'Shop', '2026-12-01T00:00:00+00:00')",
+            params![shop.id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO topic_notes (topic_id, note_ref, source, created_at) VALUES (?1, 'Shop/Hand-added.md', 'owner', '2026-12-01T00:00:00+00:00')",
+            params![shop.id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO note_provenance (path, content_hash, actor_id, source_kind, written_at, review_state)
+             VALUES ('Shop/Brief.md', 'h', 'x', 'human', '2026-12-01T00:00:00+00:00', 'unreviewed'),
+                    ('Shop/Agent.md', 'h', 'x', 'agent', '2026-12-01T00:00:00+00:00', 'unreviewed')",
+            [],
+        )
+        .unwrap();
+        let card = render(&conn, &thread, &route_to(&shop.id, Band::Confident), now())
+            .unwrap()
+            .unwrap();
+        assert!(
+            card.contains("Notes: Shop/Brief.md; Shop/Hand-added.md"),
+            "{card}"
+        );
+        assert!(!card.contains("Agent.md"), "{card}");
     }
 }
