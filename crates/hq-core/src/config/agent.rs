@@ -58,6 +58,11 @@ pub struct DaemonConfig {
     #[serde(default = "default_true")]
     pub collection_tip: bool,
 
+    /// Keep HQ's identity note (`_system/IDENTITY.md`) current: rebuild what HQ can do and is doing
+    /// every few hours and put one inbox item a week saying what changed. No model is used.
+    #[serde(default = "default_true")]
+    pub identity_note: bool,
+
     /// Summarise links the owner shares into a note. Page text goes to the configured model.
     #[serde(default = "default_true")]
     pub link_capture: bool,
@@ -182,6 +187,7 @@ impl Default for DaemonConfig {
             memory_consolidation: false,
             memory_recall: MemoryRecall::default(),
             collection_tip: true,
+            identity_note: true,
             link_capture: true,
             tool_failure_digest: true,
             adoption_digest: true,

@@ -524,6 +524,13 @@ impl GovernedTool {
             )));
         }
 
+        // HQ's own identity note takes nothing from a session that read outside text.
+        if let Some(refusal) = super::tainted_calls::identity_refusal(tool_name, &args, &self.taint)
+        {
+            info!(tool = tool_name, "refused by the identity note policy");
+            return Ok(text_result(refusal));
+        }
+
         // The web is decided by code, never asked: see `web_refusal`. A site the owner allowed
         // (trusted domains and approvals) still goes through.
         if let Some(refusal) = self.web_refusal(&args) {

@@ -6,6 +6,7 @@
 # context_note_write is reachable only with a helper's session token and is bounded by its task's notes: it creates a new note (never overwrites) or appends a dated section, so an owner prompt per write would stop an unattended helper at the last step.
 # report_blocked moves only the caller's own task, and only from in progress to blocked, which asks the owner for something.
 # report_done records the caller's own finished report and moves only its own task from in progress to ready for review; harness_session_keep sets one flag that stops HQ closing a finished helper, as harness_session_stop is the opposite flag, and closing is reversible.
+# identity_note adds one short plain sentence to HQ's own identity note, which the owner can read with its history. It is refused to a session that has read outside text or runs unattended (governance::tainted_calls::identity_refusal), to helpers and outside callers (in the tool), and cannot touch the owner's sections or SOUL.md. A card per line would defeat the point.
 # Add a line only after deciding the tool needs no approval.
 agent_delegate
 agent_message_send
@@ -39,6 +40,7 @@ host_update
 hq
 hq_ask
 hq_ask_result
+identity_note
 inbox_clear
 initiative_create
 initiative_shelve

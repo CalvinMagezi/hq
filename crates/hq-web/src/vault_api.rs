@@ -44,6 +44,11 @@ const SIGNALS_WORK: usize = 20;
 const SIGNALS_REVIEW: usize = 20;
 const SIGNALS_ACTIVITY: usize = 12;
 const PINNED_LIMIT: usize = 50;
+/// HQ's own notes the owner may read in the Notes app, listed with the pinned notes (full profile
+/// only) while they are marked `pinned: true`. They sit outside Notebooks, so no folder walk finds
+/// them. `SOUL.md` holds HQ's values and boundaries; `IDENTITY.md` says what it is, can do, is
+/// doing and has learned (`hq_tools::identity_note`).
+const PINNED_SYSTEM_NOTES: &[&str] = &["_system/SOUL.md", "_system/IDENTITY.md"];
 const SIGNALS_TTL: Duration = Duration::from_secs(20);
 const WORK_TYPES: &[&str] = &["task", "decision"];
 const DONE_STATUSES: &[&str] = &["done", "complete", "completed", "archived", "cancelled"];
@@ -1260,10 +1265,19 @@ pub(crate) fn vault_signals(vault: &Path, lite: bool) -> Value {
     })
 }
 
-/// `GET /api/pinned`: notes with `pinned: true` under Notebooks, newest first.
+/// `GET /api/pinned`: notes with `pinned: true` under Notebooks, newest first, then HQ's own
+/// readable notes ([`PINNED_SYSTEM_NOTES`]) on the full profile.
 /// A note an agent pinned carries `suggestedBy` until the owner pins it themselves.
 pub(crate) fn pinned_notes(vault: &Path, lite: bool, db: &hq_db::Database) -> Vec<Value> {
-    collect_notes(vault, PROJECT_ROOTS, usize::MAX, lite)
+    let mut found = collect_notes(vault, PROJECT_ROOTS, usize::MAX, lite);
+    if !lite {
+        found.extend(
+            PINNED_SYSTEM_NOTES
+                .iter()
+                .filter_map(|rel| note_meta(vault, &vault.join(rel))),
+        );
+    }
+    found
         .into_iter()
         .filter(|n| n.pinned)
         .take(PINNED_LIMIT)

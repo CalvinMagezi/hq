@@ -565,6 +565,9 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("link-capture", Duration::from_secs(120)),
         // One saved note that matches open tasks, chosen on the device; `daemon.collection_tip`.
         DaemonTask::with_default_timeout("collection-tip", Duration::from_secs(604800)),
+        // HQ's identity note: rebuilt from the capability list and task counts, plus a weekly
+        // digest of what changed; `daemon.identity_note`.
+        DaemonTask::with_default_timeout("identity-note", Duration::from_secs(21600)),
         DaemonTask::with_default_timeout("verify-audit", Duration::from_secs(21600)),
         DaemonTask::with_default_timeout("verify-briefing", Duration::from_secs(3600)),
         // Archives old completed tasks when `tasks.auto_archive_after_days` is set; display only.
@@ -748,6 +751,7 @@ async fn dispatch_task(
         "reminders" => tasks_periodic::run_reminders(db, config).await,
         "link-capture" => tasks_periodic::run_link_capture(vault_path, db, config).await,
         "collection-tip" => tasks_periodic::run_collection_tip(db, config).await,
+        "identity-note" => tasks_periodic::run_identity_note(vault_path, db, config).await,
         "task-auto-archive" => tasks_periodic::run_task_auto_archive(db, config).await,
         "task-stale-pass" => tasks_periodic::run_task_stale_pass(db, config).await,
 
