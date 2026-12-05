@@ -260,6 +260,7 @@ pub(super) fn delete_content_rows(conn: &Connection, path: &str) -> Result<usize
         removed += conn.execute("DELETE FROM embeddings WHERE note_path = ?1", [path])?;
         removed += conn.execute("DELETE FROM sync_state WHERE path = ?1", [path])?;
         removed += conn.execute("DELETE FROM vault_cache WHERE path = ?1", [path])?;
+        removed += crate::note_index::remove(conn, path)?;
         Ok(removed)
     })
 }
@@ -321,7 +322,12 @@ fn reconcile_file(
         Err(e) => return Err(e.into()),
     };
     let hash = content_hash(&raw);
+    let mtime = file_mtime_secs(abs);
+    let now = chrono::Utc::now().timestamp();
     if known == Some(hash.as_str()) {
+        // The search rows are current. The note index may still lack the note (first pass after
+        // it was added) or hold an older file time.
+        index_listing(conn, rel, &raw, mtime.unwrap_or(now), &hash);
         return Ok(PathOutcome::Unchanged);
     }
 
@@ -332,8 +338,6 @@ fn reconcile_file(
         .to_string();
     let content = strip_frontmatter(&raw);
     let tags = extract_tags_from_frontmatter(&raw);
-    let mtime = file_mtime_secs(abs);
-    let now = chrono::Utc::now().timestamp();
     in_savepoint(conn, |conn| {
         index_note(conn, rel, &title, &content, &tags)?;
         conn.execute(
@@ -362,7 +366,16 @@ fn reconcile_file(
     ) {
         tracing::debug!(path = %rel, error = %e, "vault_cache write failed during sync");
     }
+    index_listing(conn, rel, &raw, mtime.unwrap_or(now), &hash);
     Ok(PathOutcome::Indexed)
+}
+
+/// Keep the Vault's note index (`note_index`) in step with this file. Like the cache it only
+/// saves work later, so a failure is logged and the reconcile goes on: the next pass retries.
+fn index_listing(conn: &Connection, rel: &str, raw: &str, mtime: i64, hash: &str) {
+    if let Err(e) = crate::note_index::ensure(conn, rel, raw, mtime, hash) {
+        tracing::debug!(path = %rel, error = %e, "note index write failed during sync");
+    }
 }
 
 /// Bring the index in step with one path under `vault_path`.
@@ -419,6 +432,7 @@ fn load_indexed_paths(conn: &Connection, prefix: &str) -> Result<BTreeSet<String
         "SELECT path FROM notes_fts_rows WHERE path >= ?1 AND path < ?2",
         "SELECT note_path FROM embeddings WHERE note_path >= ?1 AND note_path < ?2",
         "SELECT path FROM vault_cache WHERE path >= ?1 AND path < ?2",
+        "SELECT path FROM note_index WHERE path >= ?1 AND path < ?2",
     ] {
         let mut stmt = conn.prepare(sql)?;
         for path in stmt.query_map([&lower, &upper], |r| r.get::<_, String>(0))? {
@@ -494,6 +508,15 @@ fn sync_tree(conn: &Connection, notebooks_dir: &Path, subtree: Option<&str>) -> 
                 report.failed += 1;
             }
         }
+    }
+    // Only a pass over everything, with nothing unread or unlisted, proves the note index holds
+    // every note; a folder pass or a pass that skipped something proves nothing.
+    if subtree.is_none()
+        && report.failed == 0
+        && report.unlisted_dirs == 0
+        && let Err(e) = crate::note_index::mark_complete(conn)
+    {
+        tracing::debug!(error = %e, "note index: could not record a complete pass");
     }
     Ok(report)
 }

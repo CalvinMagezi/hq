@@ -76,6 +76,7 @@ pub(crate) const MAPPED: &[Mapped] = &[
     m("memories", "CAST(id AS TEXT)", Thing::Memory),
     m("reminders", "id", Thing::Reminder),
     m("vault_cache", "path", Thing::Note),
+    m("note_index", "path", Thing::Note),
     m("note_prev", "path", Thing::Note),
     m("note_provenance", "path", Thing::Note),
     m("link_captures", "path", Thing::Note),

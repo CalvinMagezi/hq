@@ -7,6 +7,9 @@ use crate::error::ApiError;
 use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
+use hq_db::note_index::meta::{
+    FRONT_MATTER_CAP, HEAD_BYTES, UNLISTED_DIRS, fields_from_head, tags_of_text,
+};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -15,27 +18,13 @@ use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_TREE_ROOT: &str = "Notebooks";
 const DEFAULT_NOTE_FOLDER: &str = "Notebooks/Inbox";
-const PREVIEW_CHARS: usize = 150;
-const HEAD_BYTES: usize = 4096;
 const TEXT_MAX_BYTES: u64 = 500 * 1024;
 const LOG_MAX_BYTES: u64 = 50 * 1024;
 const BINARY_MAX_BYTES: u64 = 1024 * 1024;
 const TEXT_EXTENSIONS: &[&str] = &[
     "md", "json", "ts", "js", "sh", "yaml", "yml", "env", "txt", "csv", "log", "html", "htm",
 ];
-const SCAN_SKIP: &[&str] = &[
-    "_data",
-    "_embeddings",
-    "_archive",
-    "_attachments",
-    "_media",
-    "_metrics",
-    "_agent-sessions",
-    "_history",
-    "_events",
-    "_browser",
-    "node_modules",
-];
+const SCAN_SKIP: &[&str] = UNLISTED_DIRS;
 const PROJECT_ROOTS: &[&str] = &["Notebooks"];
 const ACTIVITY_ROOTS: &[&str] = &["_system", "_logs"];
 const PROJECT_SCAN_CAP: usize = 2500;
@@ -988,61 +977,6 @@ pub(crate) async fn folders_handler(State(state): State<Arc<WsState>>) -> Respon
     Json(json!({"folders": folders})).into_response()
 }
 
-fn yaml_str(fm: &serde_yaml::Mapping, key: &str) -> Option<String> {
-    fm.get(key)
-        .and_then(|v| v.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-fn yaml_true(fm: &serde_yaml::Mapping, key: &str) -> bool {
-    matches!(fm.get(key), Some(serde_yaml::Value::Bool(true)))
-        || yaml_str(fm, key).as_deref() == Some("true")
-}
-
-fn yaml_str_list(fm: &serde_yaml::Mapping, key: &str) -> Vec<String> {
-    match fm.get(key) {
-        Some(serde_yaml::Value::Sequence(items)) => items
-            .iter()
-            .filter_map(|v| match v {
-                serde_yaml::Value::String(s) => Some(s.clone()),
-                serde_yaml::Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            })
-            .collect(),
-        _ => yaml_str(fm, key).into_iter().collect(),
-    }
-}
-
-/// Body text for a preview: drops headings, fenced code and `[[wikilinks]]`.
-pub(crate) fn preview_text(body: &str) -> String {
-    let mut in_fence = false;
-    let mut kept = String::new();
-    for line in body.lines() {
-        if line.trim_start().starts_with("```") {
-            in_fence = !in_fence;
-            continue;
-        }
-        if in_fence || line.trim_start().starts_with('#') {
-            continue;
-        }
-        kept.push_str(line);
-        kept.push('\n');
-    }
-    let mut out = String::new();
-    let mut rest = kept.as_str();
-    while let Some(start) = rest.find("[[") {
-        out.push_str(&rest[..start]);
-        rest = match rest[start..].find("]]") {
-            Some(end) => &rest[start + end + 2..],
-            None => "",
-        };
-    }
-    out.push_str(rest);
-    out.trim().chars().take(PREVIEW_CHARS).collect()
-}
-
 struct NoteMeta {
     value: Value,
     note_type: Option<String>,
@@ -1063,42 +997,8 @@ fn read_head(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&buf).into_owned())
 }
 
-/// Most bytes of a note read to find its front matter and tags.
-const FRONT_MATTER_CAP: usize = 64 * 1024;
-/// Deepest `[` / `{` nesting a front matter may have before it is not parsed.
-const FRONT_MATTER_MAX_DEPTH: usize = 8;
 /// Largest file hashed to tell whether HQ's record is still the version on disk.
 const MARK_HASH_CAP: u64 = 4 * 1024 * 1024;
-
-/// Whether front matter is safe to hand to the YAML parser: small, shallow, and without
-/// anchors or aliases, which can expand a few hundred bytes into gigabytes.
-fn front_matter_is_plain(text: &str) -> bool {
-    if text.len() > FRONT_MATTER_CAP {
-        return false;
-    }
-    let (mut depth, mut deepest) = (0usize, 0usize);
-    for c in text.chars() {
-        match c {
-            '[' | '{' => {
-                depth += 1;
-                deepest = deepest.max(depth);
-            }
-            ']' | '}' => depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
-    deepest <= FRONT_MATTER_MAX_DEPTH
-        && !text
-            .split(|c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']' | '{' | '}' | ':'))
-            .any(|token| token.starts_with('&') || token.starts_with('*'))
-}
-
-/// The front matter as a mapping; empty when it is missing, too big, anchored or not YAML.
-fn parse_front_matter(text: Option<&str>) -> serde_yaml::Mapping {
-    text.filter(|t| front_matter_is_plain(t))
-        .and_then(|t| serde_yaml::from_str(t).ok())
-        .unwrap_or_default()
-}
 
 /// The one reading of a note's `tags` that every list, payload and search filter uses. Read only.
 pub(crate) fn tags_of_file(path: &Path) -> Vec<String> {
@@ -1110,7 +1010,7 @@ pub(crate) fn tags_of_file(path: &Path) -> Vec<String> {
         return Vec::new();
     }
     let text = String::from_utf8_lossy(&buf);
-    yaml_str_list(&parse_front_matter(split_frontmatter(&text).0), "tags")
+    tags_of_text(&text)
 }
 
 /// Whether `tags` holds `wanted` as a whole tag, ignoring case and a leading `#`.
@@ -1151,48 +1051,16 @@ fn note_meta(vault: &Path, path: &Path) -> Option<NoteMeta> {
     let meta = std::fs::metadata(path).ok()?;
     let mtime = meta.modified().ok()?;
     let head = read_head(path)?;
-    let (fm_text, body) = split_frontmatter(&head);
-    let fm = parse_front_matter(fm_text);
-    // A front matter longer than the head read is parsed from the whole file for its tags.
-    let tags = if fm_text.is_none() && head.starts_with("---") {
+    let fields = fields_from_head(&rel_to_vault(vault, path), meta.len(), &head, || {
         tags_of_file(path)
-    } else {
-        yaml_str_list(&fm, "tags")
-    };
-    let status = yaml_str(&fm, "status").map(|s| s.to_lowercase());
-    let decision_needed = yaml_true(&fm, "decision_needed");
-    let pinned = yaml_true(&fm, "pinned");
-    let title = yaml_str(&fm, "title").unwrap_or_else(|| {
-        path.file_stem()
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default()
-    });
-    let value = json!({
-        "path": rel_to_vault(vault, path),
-        "title": title,
-        "preview": preview_text(body),
-        "tags": tags,
-        "mtime": chrono::DateTime::<chrono::Utc>::from(mtime).to_rfc3339(),
-        "size": meta.len(),
-        "type": yaml_str(&fm, "type"),
-        "status": status,
-        "domain": yaml_str(&fm, "domain"),
-        "primaryAgent": yaml_str(&fm, "primary_agent"),
-        "secondaryAgents": yaml_str_list(&fm, "secondary_agents"),
-        "createdBy": yaml_str(&fm, "created_by"),
-        "updatedBy": yaml_str(&fm, "updated_by"),
-        "project": yaml_str(&fm, "project"),
-        "visibility": yaml_str(&fm, "visibility"),
-        "decisionNeeded": decision_needed,
-        "pinned": pinned,
     });
     Some(NoteMeta {
-        value,
-        note_type: yaml_str(&fm, "type"),
-        status,
-        visibility: yaml_str(&fm, "visibility"),
-        decision_needed,
-        pinned,
+        value: fields.value_at(chrono::DateTime::<chrono::Utc>::from(mtime)),
+        note_type: fields.note_type,
+        status: fields.status,
+        visibility: fields.visibility,
+        decision_needed: fields.decision_needed,
+        pinned: fields.pinned,
     })
 }
 
@@ -1250,15 +1118,50 @@ fn is_work(n: &NoteMeta) -> bool {
         && !is_review(n)
 }
 
-/// The home page's recent, work, review and activity buckets.
-pub(crate) fn vault_signals(vault: &Path, lite: bool) -> Value {
-    let project = collect_notes(vault, PROJECT_ROOTS, PROJECT_SCAN_CAP, lite);
+const BUCKETS: hq_db::note_index::Buckets<'static> = hq_db::note_index::Buckets {
+    review_statuses: REVIEW_STATUSES,
+    work_types: WORK_TYPES,
+    done_statuses: DONE_STATUSES,
+};
+
+/// The home page's recent, work, review and activity buckets, and `total`, the notes listed.
+///
+/// Read from the note index once a full pass of it has finished (a query, right at any size);
+/// until then, and when the database cannot answer, from a walk of the disk.
+pub(crate) fn vault_signals(vault: &Path, lite: bool, db: &hq_db::Database) -> Value {
     // The activity bucket reads HQ's own `_system` and `_logs` folders, which Lite does not show.
     let activity = if lite {
         Vec::new()
     } else {
         collect_notes(vault, ACTIVITY_ROOTS, ACTIVITY_SCAN_CAP, lite)
     };
+    let activity: Vec<Value> = activity
+        .iter()
+        .take(SIGNALS_ACTIVITY)
+        .map(|m| m.value.clone())
+        .collect();
+    let indexed = db
+        .with_conn(|c| {
+            if !hq_db::note_index::is_complete(c) {
+                return Ok(None);
+            }
+            Ok(Some(json!({
+                "recent": hq_db::note_index::recent(c, SIGNALS_RECENT)?,
+                "work": hq_db::note_index::work(c, &BUCKETS, SIGNALS_WORK)?,
+                "review": hq_db::note_index::review(c, &BUCKETS, SIGNALS_REVIEW)?,
+                "total": hq_db::note_index::count(c)?,
+            })))
+        })
+        .ok()
+        .flatten();
+    let mut signals = indexed.unwrap_or_else(|| walked_signals(vault, lite));
+    signals["activity"] = json!(activity);
+    signals
+}
+
+/// The disk walk behind [`vault_signals`] for a vault the note index does not cover yet.
+fn walked_signals(vault: &Path, lite: bool) -> Value {
+    let project = collect_notes(vault, PROJECT_ROOTS, PROJECT_SCAN_CAP, lite);
     let pick = |filter: &dyn Fn(&NoteMeta) -> bool, n: usize| -> Vec<Value> {
         project
             .iter()
@@ -1271,7 +1174,7 @@ pub(crate) fn vault_signals(vault: &Path, lite: bool) -> Value {
         "recent": pick(&|_| true, SIGNALS_RECENT),
         "work": pick(&is_work, SIGNALS_WORK),
         "review": pick(&is_review, SIGNALS_REVIEW),
-        "activity": activity.iter().take(SIGNALS_ACTIVITY).map(|m| m.value.clone()).collect::<Vec<_>>(),
+        "total": project.len(),
     })
 }
 
@@ -1320,20 +1223,35 @@ fn pinned_with_reads(
     db: &hq_db::Database,
     reads: &[(String, String)],
 ) -> Vec<Value> {
-    let mut found = collect_notes(vault, PROJECT_ROOTS, usize::MAX, lite);
+    let mut pins: Vec<Value> = db
+        .with_conn(|c| {
+            if hq_db::note_index::is_complete(c) {
+                Ok(Some(hq_db::note_index::pinned(c, PINNED_LIMIT)?))
+            } else {
+                Ok(None)
+            }
+        })
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| {
+            collect_notes(vault, PROJECT_ROOTS, usize::MAX, lite)
+                .into_iter()
+                .filter(|n| n.pinned)
+                .map(|n| n.value)
+                .collect()
+        });
     if !lite {
-        found.extend(
+        pins.extend(
             PINNED_SYSTEM_NOTES
                 .iter()
-                .filter_map(|rel| note_meta(vault, &vault.join(rel))),
+                .filter_map(|rel| note_meta(vault, &vault.join(rel)))
+                .filter(|n| n.pinned)
+                .map(|n| n.value),
         );
     }
-    found
-        .into_iter()
-        .filter(|n| n.pinned)
+    pins.into_iter()
         .take(PINNED_LIMIT)
-        .map(|n| {
-            let mut value = n.value;
+        .map(|mut value| {
             let rel = value["path"].as_str().unwrap_or_default().to_string();
             let suggested_by = std::fs::read_to_string(vault.join(&rel))
                 .ok()
@@ -1366,7 +1284,10 @@ pub(crate) async fn signals_handler(State(state): State<Arc<WsState>>) -> Respon
     if let Some(cached) = cached {
         return marked_signals(state, cached).await;
     }
-    let value = match tokio::task::spawn_blocking(move || vault_signals(&vault, lite)).await {
+    let for_walk = state.clone();
+    let value = match tokio::task::spawn_blocking(move || vault_signals(&vault, lite, &for_walk.db))
+        .await
+    {
         Ok(v) => v,
         Err(e) => return ApiError::internal(e).into_response(),
     };
