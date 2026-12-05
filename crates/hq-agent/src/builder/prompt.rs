@@ -43,11 +43,8 @@ impl SessionBuilder {
             // Layers: System (soul) -> UserMessage -> Memory -> Thread -> Injections.
             // Token-budgeted via priority knapsack, with reducer pipeline fallback.
             // A pin an agent wrote is only a suggestion until the owner makes it theirs.
-            let owner_pin = |path: &str, raw: &str| match &inputs.shared_db {
-                Some(db) => db
-                    .with_conn(|c| hq_db::provenance::pin_suggested_by(c, path, raw))
-                    .map_or(true, |by| by.is_none()),
-                None => true,
+            let owner_pin = |path: &str, raw: &str| {
+                hq_db::provenance::pin_is_trusted(inputs.shared_db.as_deref(), path, raw)
             };
             let sys_ctx = hq_vault::system::get_system_context_keeping(vault_path, &owner_pin)
                 .unwrap_or_default();

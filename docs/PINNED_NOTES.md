@@ -9,8 +9,8 @@ updated: 2026-11-19
 
 A note is pinned when its frontmatter has `pinned: true` (or `yes`). The words
 anywhere else in the file, in the body, a quoted mail or a code block, do not
-pin it. Pinned notes show at
-the top of the vault in the web app (up to 50), and up to 10 of them are loaded
+pin it. The web app's Vault home shows a row of four pins and "All N pinned", which opens a
+page of every pin (up to 50) grouped by top project folder, with Unpin. Up to 10 pins are loaded
 into the context of every HQ chat turn, wrapped as vault data
 (`hq_vault::system::get_system_context_keeping`, the context engine's
 injection layer). A pin is therefore a standing note to HQ itself, which is why
@@ -44,3 +44,32 @@ unattributed caller included, so a pin made through the tool is always a
 suggestion. An agent may unpin its own suggestions but not the owner's pins.
 Pinning a note in a system folder through a claude.ai connector waits for the
 owner's approval, like any other write there.
+
+## Which pins HQ reads
+
+HQ loads at most 10 pins into a chat (`hq_vault::system::PINNED_CAP`), found by one walk,
+`hq_vault::system::get_pinned_notes_report`, over `Notebooks`, `_system`, `_plans` and `_moc` in that
+order and in directory order inside each. With more than 10 pins, which ten depends on that order, not
+on recency, so the apps ask the same function instead of guessing. `hq_db::provenance::pin_is_trusted`
+is the owner filter both the prompt and the apps pass to it, so a suggested pin is never read.
+
+`GET /api/pinned` (additive; a client that does not know the fields ignores them):
+
+```json
+{
+  "notes": [{ "path": "...", "title": "...", "suggestedBy": null, "hqReads": true }],
+  "hqReads": [{ "path": "Notebooks/Projects/x/a.md", "title": "A", "listed": true },
+              { "path": "_plans/p.md", "title": "A plan", "listed": false }],
+  "hqReadsCap": 10
+}
+```
+
+- `notes[].hqReads`: HQ loads this pin. A client draws the "HQ reads" mark from it.
+- `hqReads`: every pin HQ loads, in loading order. `listed` is false for a pin in HQ's own folders
+  that `notes` does not carry (a plan or a map of content); the web All pins page lists those under
+  "HQ also reads". HQ Lite leaves out anything outside `Notebooks`.
+- `hqReadsCap`: the most HQ ever loads.
+
+The walk reads the pinned notes it finds, so the call costs about what building a chat's context
+costs. The tests in `crates/hq-web/src/vault_api/tests.rs`
+fail if the marks and the prompt's pinned notes ever differ.

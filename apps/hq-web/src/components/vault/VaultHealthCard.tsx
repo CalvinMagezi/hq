@@ -30,6 +30,8 @@ interface ViewProps {
   onSetAside?: () => void
   /** Count what was set aside again. */
   onCountAgain?: () => void
+  /** One short row: what needs a look, Fix and Review. The detail lives on the check page. */
+  compact?: boolean
 }
 
 /**
@@ -38,7 +40,7 @@ interface ViewProps {
  * or when this HQ cannot answer: a card that is always there becomes furniture, and one that
  * appears means something.
  */
-export function VaultHealthCardView({ health, busy = false, nowMs, onFix, onUndo, onSetAside, onCountAgain }: ViewProps) {
+export function VaultHealthCardView({ health, busy = false, nowMs, onFix, onUndo, onSetAside, onCountAgain, compact = false }: ViewProps) {
   if (!health?.checked || !health.report) return null
   const c = health.report.counts
   const n = problemCount(c)
@@ -48,6 +50,36 @@ export function VaultHealthCardView({ health, busy = false, nowMs, onFix, onUndo
   const offerLeaveAlone = onSetAside !== undefined && unfixableCount(health) >= LEAVE_ALONE_FROM
   const hasAside = setAside > 0
   const showAsideRow = hasAside || offerLeaveAlone
+
+  if (compact) {
+    const text = n > 0 ? tn('notes_health_title', n) : tn('notes_health_card_fixed', undoable?.fixes ?? 0)
+    if (n === 0 && !undoable) return null
+    return (
+      <div className="a-set an-shortrow" role="group" aria-label={t('notes_health_card_label')} data-vault-health>
+        <div className="a-row">
+          {n > 0 ? <AlertTriangle className="a-ic a-warn-t" aria-hidden="true" /> : <CheckCircle2 className="a-ic" aria-hidden="true" />}
+          <span className="a-row-main">
+            <b>{text}</b>
+          </span>
+          {n > 0 && onFix && certain > 0 && (
+            <button type="button" className="a-btn compact" disabled={busy} onClick={onFix}>
+              {busy ? t('notes_health_fixing') : tn('notes_health_fix_count', certain)}
+            </button>
+          )}
+          {n === 0 && undoable && onUndo && (
+            <button type="button" className="a-btn compact secondary" disabled={busy} onClick={() => onUndo(undoable.run_id)}>
+              {t('notes_health_undo')}
+            </button>
+          )}
+          {n > 0 && (
+            <Link to="/notes/health" className="a-btn compact secondary">
+              {t('notes_health_review')}
+            </Link>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   if (n === 0) {
     if (!undoable) return null
@@ -130,13 +162,14 @@ export function VaultHealthCardView({ health, busy = false, nowMs, onFix, onUndo
 }
 
 /** The card with its data: refetched when a scan, an ignore or a fix changes the report. */
-export function VaultHealthCard() {
+export function VaultHealthCard({ compact = false }: { compact?: boolean }) {
   const q = useQuery(vaultHealthQuery)
   const { busyKey, change } = useHealthChange()
   useRefreshOn(['vault-health:change'], () => void q.refetch())
   return (
     <VaultHealthCardView
       health={q.data}
+      compact={compact}
       busy={busyKey !== null}
       onFix={() =>
         void change(

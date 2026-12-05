@@ -8,6 +8,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -1043,7 +1044,6 @@ pub(crate) fn preview_text(body: &str) -> String {
 }
 
 struct NoteMeta {
-    mtime: SystemTime,
     value: Value,
     note_type: Option<String>,
     status: Option<String>,
@@ -1187,7 +1187,6 @@ fn note_meta(vault: &Path, path: &Path) -> Option<NoteMeta> {
         "pinned": pinned,
     });
     Some(NoteMeta {
-        mtime,
         value,
         note_type: yaml_str(&fm, "type"),
         status,
@@ -1197,31 +1196,35 @@ fn note_meta(vault: &Path, path: &Path) -> Option<NoteMeta> {
     })
 }
 
+/// The newest `cap` notes under `roots`, newest first. The whole tree is walked for file times
+/// (one `stat` each) and only the newest `cap` are read, so a vault past the cap still shows its
+/// newest notes, not whichever the walk reached first.
 fn collect_notes(vault: &Path, roots: &[&str], cap: usize, lite: bool) -> Vec<NoteMeta> {
-    fn walk(vault: &Path, dir: &Path, cap: usize, lite: bool, out: &mut Vec<NoteMeta>) {
+    fn walk(dir: &Path, lite: bool, out: &mut Vec<(SystemTime, PathBuf)>) {
         for entry in sorted_entries(dir, lite) {
-            if out.len() >= cap {
-                return;
-            }
             let name = entry.file_name().to_string_lossy().to_string();
             let path = entry.path();
             if path.is_dir() {
                 if !SCAN_SKIP.contains(&name.as_str()) {
-                    walk(vault, &path, cap, lite, out);
+                    walk(&path, lite, out);
                 }
             } else if name.ends_with(".md")
-                && let Some(note) = note_meta(vault, &path)
+                && let Ok(mtime) = std::fs::metadata(&path).and_then(|m| m.modified())
             {
-                out.push(note);
+                out.push((mtime, path));
             }
         }
     }
-    let mut notes = Vec::new();
+    let mut files = Vec::new();
     for root in roots {
-        walk(vault, &vault.join(root), cap, lite, &mut notes);
+        walk(&vault.join(root), lite, &mut files);
     }
-    notes.sort_by_key(|a| std::cmp::Reverse(a.mtime));
-    notes
+    files.sort_by_key(|(mtime, _)| std::cmp::Reverse(*mtime));
+    files
+        .into_iter()
+        .filter_map(|(_, path)| note_meta(vault, &path))
+        .take(cap)
+        .collect()
 }
 
 fn is_review(n: &NoteMeta) -> bool {
@@ -1272,10 +1275,51 @@ pub(crate) fn vault_signals(vault: &Path, lite: bool) -> Value {
     })
 }
 
-/// `GET /api/pinned`: notes with `pinned: true` under Notebooks, newest first, then HQ's own
-/// readable notes ([`PINNED_SYSTEM_NOTES`]) on the full profile.
-/// A note an agent pinned carries `suggestedBy` until the owner pins it themselves.
-pub(crate) fn pinned_notes(vault: &Path, lite: bool, db: &hq_db::Database) -> Vec<Value> {
+/// The pinned notes HQ loads into a chat, as vault paths with their titles, from the same walk
+/// the context builder runs (`hq_vault::system::get_pinned_notes_report` with the same owner
+/// filter), so the apps' "HQ reads" marks cannot differ from the prompt. The loading order and
+/// the cap are that function's, not ours. Pins outside Notebooks (`_system`, `_plans`, `_moc`)
+/// are included; Lite never shows those.
+pub(crate) fn hq_reads(vault: &Path, lite: bool, db: &hq_db::Database) -> Vec<(String, String)> {
+    let owner_pin = |path: &str, raw: &str| hq_db::provenance::pin_is_trusted(Some(db), path, raw);
+    let Ok((notes, _)) = hq_vault::system::get_pinned_notes_report(vault, &owner_pin) else {
+        return Vec::new();
+    };
+    notes
+        .into_iter()
+        .filter(|n| !lite || !lite_hides(&n.path))
+        .map(|n| (n.path, n.title))
+        .collect()
+}
+
+/// The `GET /api/pinned` body. `notes`: notes with `pinned: true` under Notebooks, newest first,
+/// then HQ's own readable notes ([`PINNED_SYSTEM_NOTES`]) on the full profile; a note an agent
+/// pinned carries `suggestedBy` until the owner pins it themselves, and each carries `hqReads`
+/// (see [`hq_reads`]). `hqReads`, every pin HQ loads
+/// (`{path, title, listed}`), in loading order, `listed` saying whether it is also in `notes`.
+/// A pin from outside Notebooks that the list does not carry (a plan, a map of content) shows
+/// only here, so a client can still say what HQ reads. `hqReadsCap` is the most it ever loads.
+pub(crate) fn pinned_response(vault: &Path, lite: bool, db: &hq_db::Database) -> Value {
+    let reads = hq_reads(vault, lite, db);
+    let notes = pinned_with_reads(vault, lite, db, &reads);
+    let listed: HashSet<&str> = notes.iter().filter_map(|n| n["path"].as_str()).collect();
+    let reads_out: Vec<Value> = reads
+        .iter()
+        .map(|(path, title)| json!({"path": path, "title": title, "listed": listed.contains(path.as_str())}))
+        .collect();
+    json!({
+        "notes": notes,
+        "hqReads": reads_out,
+        "hqReadsCap": hq_vault::system::PINNED_CAP,
+    })
+}
+
+fn pinned_with_reads(
+    vault: &Path,
+    lite: bool,
+    db: &hq_db::Database,
+    reads: &[(String, String)],
+) -> Vec<Value> {
     let mut found = collect_notes(vault, PROJECT_ROOTS, usize::MAX, lite);
     if !lite {
         found.extend(
@@ -1299,6 +1343,7 @@ pub(crate) fn pinned_notes(vault: &Path, lite: bool, db: &hq_db::Database) -> Ve
                         .flatten()
                 });
             value["suggestedBy"] = json!(suggested_by);
+            value["hqReads"] = json!(reads.iter().any(|(p, _)| *p == rel));
             add_mark(db, vault, &mut value);
             value
         })
