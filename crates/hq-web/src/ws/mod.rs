@@ -19,6 +19,8 @@ mod helpers;
 mod record;
 mod request;
 #[cfg(test)]
+mod screen_tests;
+#[cfg(test)]
 mod topic_tests;
 use record::{SharedRecord, TurnRecord};
 use request::{ChatRequest, app_via, spoken_source, stored_text, user_meta};
@@ -91,6 +93,9 @@ enum ClientMsg {
         /// An edit that drops messages filed in topics goes through when this is set.
         #[serde(default)]
         confirm_drop: bool,
+        /// Text the phone read off the screen under the voice sheet, for this question only.
+        /// Voice questions only; it is another person's text, never an instruction.
+        screen: Option<request::ScreenFrame>,
     },
     Stop {
         thread_id: Option<String>,
@@ -226,6 +231,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             off_record,
             topic,
             confirm_drop,
+            screen,
         } => {
             let text = chat_uploads::strip_marker(&content);
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
@@ -245,6 +251,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         reply_to,
                         off_record,
                         topic: crate::topic_send::TopicSend::new(topic, confirm_drop),
+                        screen: request::ScreenShare::from_frame(screen),
                     },
                 )
                 .await;
@@ -445,8 +452,13 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         r.set_vault(state.vault_path.clone());
         r.set_off_record(req.off_record);
         r.set_topic(topic);
+        r.set_screen_taint(req.screen.as_ref().map(request::ScreenShare::taint_source));
     }
     let message = with_quote(state, tid.as_deref(), &req);
+    let message = match &req.screen {
+        Some(screen) => screen.append_to(&message),
+        None => message,
+    };
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),
@@ -907,12 +919,13 @@ impl ChatTurn {
         let (message, image_parts) = chat_uploads::build_prompt(&message, &files).await;
         let streamed = Arc::new(AtomicBool::new(false));
         let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let (driver_turn, session_driver, followup_turn_id) = {
+        let (driver_turn, session_driver, followup_turn_id, screen_taint) = {
             let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
             (
                 record.is_driver_turn(),
                 record.is_session_driver_turn(),
                 record.followup_turn_id(),
+                record.screen_taint(),
             )
         };
         let is_followup = followup_turn_id.is_some();
@@ -958,7 +971,8 @@ impl ChatTurn {
                 .ask
                 .as_ref()
                 .and_then(ask::AskTurn::untrusted_source)
-                .or_else(|| outsider_taint.clone()),
+                .or_else(|| outsider_taint.clone())
+                .or_else(|| screen_taint.clone()),
             history_taint: reply_taint,
             on_taint: Some(self.taint_sink()),
             pinned_model: self.ask.as_ref().and_then(|a| a.model.clone()),
@@ -1585,6 +1599,7 @@ mod tests {
             reply_to: None,
             off_record: false,
             topic: Default::default(),
+            screen: None,
         }
     }
 

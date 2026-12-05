@@ -954,6 +954,7 @@ mod tests {
                 reply_to: None,
                 off_record: false,
                 topic: Default::default(),
+                screen: None,
             },
         )
         .await;
