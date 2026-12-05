@@ -86,6 +86,14 @@ pub const BUILTIN_SKILLS: &[Shipped] = &[
         applies: every_install,
     },
     Shipped {
+        name: "video-transcript",
+        files: &[(
+            SKILL_FILE,
+            include_str!("../../assets/skills/video-transcript/SKILL.md"),
+        )],
+        applies: every_install,
+    },
+    Shipped {
         name: "hq-wayfinder",
         files: &[(
             SKILL_FILE,

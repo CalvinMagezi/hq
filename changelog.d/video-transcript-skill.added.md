@@ -1,0 +1,1 @@
+**Ask what a video says.** Hold Home on a YouTube video and ask "what did he just say" or "summarise this": HQ reads the title and description, and when a connected computer has `yt-dlp` it can fetch the English captions through one command you approve on a card. Without that computer it tells you it only read the title and description, and does not guess.
