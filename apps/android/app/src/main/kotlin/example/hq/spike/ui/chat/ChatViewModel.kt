@@ -14,9 +14,6 @@ import example.hq.spike.data.messageWindow
 import example.hq.spike.R
 import org.json.JSONObject
 import example.hq.spike.data.HqServices
-import example.hq.spike.ui.shell.ClientRestore
-import example.hq.spike.ui.shell.Undo
-import example.hq.spike.ui.shell.UndoKind
 import example.hq.spike.data.Connection
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.SendMarks
@@ -34,13 +31,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import example.hq.spike.data.createNote
 import example.hq.spike.data.note
-import example.hq.spike.data.pinned
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val services = HqServices.get(app)
     private val client = services.client
     private val drafts = app.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
-    private val pins = app.getSharedPreferences(PIN_PREFS, Context.MODE_PRIVATE)
     private val starToasts = StarToastCount(app.getSharedPreferences(StarToastCount.PREFS, Context.MODE_PRIVATE))
     private var resultTimer: Job? = null
     private val _state = MutableStateFlow(ChatUiState())
@@ -80,7 +75,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Waiting messages the owner removed, so their bubble goes instead of turning into a send. */
     private val removedQueued = mutableSetOf<String>()
-    private var archiving: Pair<String, Job>? = null
     private var frozen = false
     var onLocalOfferAccepted: (LocalOfferKind) -> Unit = {}
     /** Set by the shell: where the Shelf opens. */
@@ -89,9 +83,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = ChatActions(
         onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
-        onBackToMain = ::backToMain, onOpenChats = ::openChats, onCloseChats = { _state.update { it.copy(chatsOpen = false) } }, onNewChat = { newChat() },
-        onOpenChat = ::openThread, onSearchChats = { q -> _state.update { it.copy(chatSearch = q) } },
-        onArchive = ::archive, onUndo = ::noticeAction, onDismissNotice = { commitArchive(); _state.update { it.copy(notice = null) } },
+        onBackToMain = ::backToMain, onOpenChat = ::openThread,
+        onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
         onOpenNote = noteFiles::open, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = noteFiles::askAbout,
         onOpenChart = { spec -> _state.update { it.copy(page = Page.Chart(spec)) } }, onOpenTable = noteFiles::openTable,
@@ -105,7 +98,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onNoteMenu = { open -> _state.update { it.copy(noteMenu = open) } }, onTogglePin = noteFiles::togglePin,
         onExport = { _state.value.note?.let { n -> _state.update { it.copy(noteMenu = false) }; exporter.choose(n.path, n.title, n.body) } }, onExportFormat = exporter::start, onExportClose = exporter::close, onExportAgain = exporter::again,
         onLoadOlder = ::loadOlder, onLoadNewer = ::loadNewer, onToLatest = { viewModelScope.launch { toLatest() } }, onOffer = ::answerOffer, onScheduleOffer = ::scheduleOffer, onFewer = { id -> tellHq(id, "fewer", R.string.chat_pill_fewer_done) }, onNever = { id -> tellHq(id, "never", R.string.chat_pill_never_done) },
-        onPinChat = ::pinChat,
         onOpenSessions = sessions::open, onCloseSessions = sessions::close, onRefreshSessions = sessions::refreshOnce, onSessionDrive = sessions::setDrive, onStopWatching = sessions::stopWatching,
         onSlash = { name -> setDraft(if (name == "/topic") "/topic " else name) },
         onLocalOfferAnswer = localOffers::answer,
@@ -490,7 +482,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The word at the end of the line at the bottom: Undo for an archived chat or a star, Open for a note just saved. */
+    /** The word at the end of the line at the bottom: Undo for a star or a topic change, Open for a note just saved. */
     private fun noticeAction() {
         val notice = _state.value.notice
         when {
@@ -507,7 +499,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(notice = null) }
                 noteFiles.open(notice.openNote)
             }
-            else -> undoArchive()
+            else -> Unit
         }
     }
 
@@ -597,7 +589,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     threadId = threadId, earlier = mainThreadId != null && threadId != mainThreadId, title = row?.title ?: it.title,
                     messages = shown, hasOlder = if (found != null) found.view.older != null else w?.hasOlder == true, hasNewer = if (found != null) found.view.newer != null else w?.hasNewer == true,
                     focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null), found) else it.topics,
-                    live = null, failed = false, chatsOpen = false, draft = drafts.getString(draftKey(threadId), "").orEmpty(), contexts = emptyList(), files = emptyList(),
+                    live = null, failed = false, draft = drafts.getString(draftKey(threadId), "").orEmpty(), contexts = emptyList(), files = emptyList(),
                     editing = null, replyingTo = null, offRecord = false, pressed = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(),
                 )
             }
@@ -677,7 +669,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** There is one long chat, so "a new chat" is the main chat when HQ has one; a blank chat only on an HQ that has none. */
-    private fun newChat(keepSheet: Boolean = false) {
+    private fun newChat() {
         val main = mainThreadId
         if (main != null) {
             if (_state.value.threadId != main) openThread(main)
@@ -685,7 +677,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         sessions.cancelPoll()
         _state.update {
-            ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, chatsOpen = keepSheet && it.chatsOpen, suggestions = it.suggestions, now = it.now, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
+            ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, suggestions = it.suggestions, now = it.now, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
         }
         mergeQueued()
     }
@@ -693,7 +685,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun openThread(id: String) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
-            it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false, chatsOpen = false,
+            it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false,
                 draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone))
         }
         sessions.cancelPoll()
@@ -753,8 +745,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val page = try { client.messages(id) } catch (e: HqUnavailable) {
-            // HQ says the chat is gone: its pin goes too. Any other failure keeps everything as it was.
-            if (e.status == HTTP_NOT_FOUND) forgetPin(id)
+            // HQ may say the chat is gone; any failure keeps everything as it was.
             return
         }
         val shown = OfferFlow.strip(page.sortedBy { it.createdAt }.map(::toUi), _state.value.answeredOffers)
@@ -826,32 +817,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Pins or unpins a chat; the six pins are kept in this phone's preferences and nowhere else. */
-    private fun pinChat(id: String) {
-        val app = getApplication<Application>()
-        when (val change = Pins.toggle(Pins.parse(pins.getString(PIN_KEY, null)), id)) {
-            Pins.Change.Full -> _state.update { it.copy(notice = Notice(app.getString(R.string.chat_pin_full, Pins.MAX))) }
-            is Pins.Change.Done -> {
-                pins.edit().putString(PIN_KEY, Pins.encode(change.ids)).apply()
-                _state.update { it.copy(chats = Pins.apply(it.chats, change.ids), notice = Notice(app.getString(if (change.pinned) R.string.chat_pinned_done else R.string.chat_unpinned_done))) }
-            }
-        }
-    }
-
-    private fun forgetPin(id: String) {
-        val now = Pins.parse(pins.getString(PIN_KEY, null))
-        if (id !in now) return
-        val left = Pins.forget(now, id)
-        pins.edit().putString(PIN_KEY, Pins.encode(left)).apply()
-        _state.update { it.copy(chats = Pins.apply(it.chats, left)) }
-    }
-
-    /** The archive window closed without Undo (the notice went, or another archive began): the chat is gone for good, and so is its pin. */
-    private fun commitArchive() {
-        archiving?.first?.let(::forgetPin)
-        archiving = null
-    }
-
     /** Hides the line at once; the person is told whether it was scheduled. */
     private fun scheduleOffer(id: String, at: Long) {
         _state.update { s -> s.copy(messages = s.messages.map { if (it.id == id) it.copy(offer = null) else it }) }
@@ -900,11 +865,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mainThreadId?.let(::openThread)
     }
 
-    private fun openChats() {
-        _state.update { it.copy(chatsOpen = true, chatSearch = "") }
-        viewModelScope.launch { refreshChats() }
-    }
-
     private var openedLatest = false
 
     private suspend fun openLatest() {
@@ -912,7 +872,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         refreshNow()
         refreshChats()
         val s = _state.value
-        val untouched = s.threadId == null && s.messages.isEmpty() && s.draft.isBlank() && !s.chatsOpen
+        val untouched = s.threadId == null && s.messages.isEmpty() && s.draft.isBlank()
         // The main chat when HQ has one, else the newest chat as before.
         val first = mainThreadId ?: s.chats.firstOrNull()?.id
         if (!openedLatest && untouched) first?.let { openedLatest = true; openThread(it) }
@@ -924,7 +884,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(suggestions = picked, pillsCleared = false) }
     }
 
-    /** The main chat's id, once the list said which it is. Opened by default; never archived. */
+    /** The main chat's id, once the list said which it is. Opened by default. */
     private var mainThreadId: String? = null
 
     private suspend fun refreshChats() {
@@ -939,52 +899,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val spoken = t.id in spokenIds
             val body = if (group == Group.Today && snippet.isNotEmpty()) "${ChatTime.age(t.updatedAt)} · $snippet" else snippet
             val subtitle = if (spoken) listOf(getApplication<Application>().getString(R.string.chat_spoken), body).filter { it.isNotEmpty() }.joinToString(" · ") else body
-            ChatRow(t.id, t.title.ifBlank { ChatUiState.NEW_CHAT }, subtitle, group, t.id in list.running, t.unread > 0, spoken, hasDraft = drafts.getString(draftKey(t.id), "").orEmpty().isNotBlank(), isPrivate = t.isPrivate)
+            ChatRow(t.id, t.title.ifBlank { ChatUiState.NEW_CHAT }, subtitle, group, t.id in list.running, t.unread > 0, spoken, isPrivate = t.isPrivate)
         }
-        val shown = Pins.apply(rows.filter { it.id != archiving?.first }, Pins.parse(pins.getString(PIN_KEY, null)))
-        _state.update { s -> s.copy(chats = shown, earlier = s.threadId != null && mainThreadId != null && s.threadId != mainThreadId) }
-    }
-
-    /** The server is told at once; Undo inside the window asks it to bring the chat back. */
-    private fun archive(id: String) {
-        // HQ refuses to archive the main chat; do not hide it for the length of the undo.
-        if (id == mainThreadId) return
-        archiving?.second?.cancel()
-        commitArchive()
-        val app = getApplication<Application>()
-        _state.update { it.copy(chats = it.chats.filter { row -> row.id != id }, notice = Notice(app.getString(R.string.undo_chat_archived), app.getString(R.string.undo), timeoutMs = ARCHIVE_UNDO_MS)) }
-        archiving = id to viewModelScope.launch {
-            try { client.archive(id) } catch (e: HqUnavailable) {
-                _state.update { it.copy(notice = null) }
-                refreshChats()
-                return@launch
-            }
-            if (_state.value.threadId == id) newChat(keepSheet = true)
-        }
-    }
-
-    private fun undoArchive() {
-        val (id, timer) = archiving ?: return
-        timer.cancel()
-        archiving = null
-        val app = getApplication<Application>()
-        viewModelScope.launch {
-            val result = Undo.restore(ClientRestore(client), UndoKind.Thread, id)
-            _state.update { it.copy(notice = Undo.failLine(app, result)?.let(::Notice)) }
-            refreshChats()
-        }
+        _state.update { s -> s.copy(chats = rows, earlier = s.threadId != null && mainThreadId != null && s.threadId != mainThreadId) }
     }
 
     private fun draftKey(threadId: String?) = threadId ?: NEW_CHAT_KEY
 
     private companion object {
         const val DRAFT_PREFS = "chat_drafts"
-        const val PIN_PREFS = "chat_pins"
         const val AWAY_PREFS = "chat_away"
         const val AWAY_LEFT = "left_at"
-        const val PIN_KEY = "ids"
         const val RESULT_MS = 6_000L
-        const val ARCHIVE_UNDO_MS = 8_000L
         const val HTTP_NOT_FOUND = 404
         const val HTTP_LOCKED = 423
         /** Neighbours shown on each side of a search result. */

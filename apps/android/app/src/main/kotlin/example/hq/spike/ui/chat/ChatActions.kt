@@ -24,12 +24,7 @@ class ChatActions(
     val onRetry: () -> Unit = {},
     /** The way back to the main chat from an earlier one. */
     val onBackToMain: () -> Unit = {},
-    val onOpenChats: () -> Unit = {},
-    val onCloseChats: () -> Unit = {},
-    val onNewChat: () -> Unit = {},
     val onOpenChat: (String) -> Unit = {},
-    val onSearchChats: (String) -> Unit = {},
-    val onArchive: (String) -> Unit = {},
     val onUndo: () -> Unit = {},
     val onDismissNotice: () -> Unit = {},
     val onNotice: (String) -> Unit = {},
@@ -75,8 +70,6 @@ class ChatActions(
     /** "Fewer like this" and "Never show this" on a pill, by HQ's capability id. */
     val onFewer: (String) -> Unit = {},
     val onNever: (String) -> Unit = {},
-    /** Pins or unpins a chat in the chats sheet; the pins live on this phone only. */
-    val onPinChat: (String) -> Unit = {},
     val onOpenSessions: () -> Unit = {},
     val onCloseSessions: () -> Unit = {},
     /** Reads the watched agents once, without opening the sheet: the Helpers pane in Needs you asks for it when it shows. */

@@ -4,7 +4,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 
-/** Time words for the chats sheet. */
+/** Time words for chat rows. */
 object ChatTime {
     fun group(updatedAt: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): Group {
         val day = parse(updatedAt)?.atZone(zone)?.toLocalDate() ?: return Group.Older

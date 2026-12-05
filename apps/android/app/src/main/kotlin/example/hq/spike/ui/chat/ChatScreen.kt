@@ -153,7 +153,7 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
     }
 }
 
-/** What sits over the whole shell, bars included: pages, the note sheet, the chats sheet and the line at the bottom. */
+/** What sits over the whole shell, bars included: pages, the note sheet and the line at the bottom. */
 @Composable
 fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (String) -> Unit = {}) {
     val go = LocalGoTo.current

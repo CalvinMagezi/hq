@@ -84,49 +84,4 @@ class ChatSlotTest {
         assertEquals(OfferFailure.Kind.Transient, OfferFailure.classify(0))
         assertEquals(OfferFailure.Kind.Transient, OfferFailure.classify(503))
     }
-
-    private fun row(id: String) = ChatRow(id, id, "", Group.Today, running = false, unread = false)
-
-    @Test fun pinsStartWithTheNewestFirstAndStopAtSix() {
-        var ids = emptyList<String>()
-        for (i in 1..Pins.MAX) ids = (Pins.toggle(ids, "c$i") as Pins.Change.Done).ids
-        assertEquals(listOf("c6", "c5", "c4", "c3", "c2", "c1"), ids)
-        assertEquals(Pins.Change.Full, Pins.toggle(ids, "c7"))
-        val unpinned = Pins.toggle(ids, "c3") as Pins.Change.Done
-        assertFalse(unpinned.pinned)
-        assertEquals(listOf("c6", "c5", "c4", "c2", "c1"), unpinned.ids)
-    }
-
-    @Test fun aPinOlderThanTheFirstPageOfChatsIsNeverPrunedByAToggle() {
-        // HQ lists 50 chats; "old" is pinned but not in that page. Pinning another must keep it.
-        val done = Pins.toggle(listOf("old"), "new") as Pins.Change.Done
-        assertEquals(listOf("new", "old"), done.ids)
-    }
-
-    @Test fun onlyAChatHqSaysIsGoneLosesItsPin() {
-        assertEquals(listOf("a"), Pins.forget(listOf("a", "b"), "b"))
-        assertEquals(listOf("a", "b"), Pins.forget(listOf("a", "b"), "zzz"))
-    }
-
-    @Test fun aPinnedRowHiddenDuringTheArchiveWindowKeepsItsPinForUndo() {
-        val ids = listOf("a", "b")
-        // The sheet drops the archived row from the list; the stored ids are untouched until the window closes.
-        val shown = Pins.apply(listOf(row("b"), row("c")), ids)
-        assertEquals(listOf("b", "c"), shown.map { it.id })
-        assertEquals(ids, Pins.parse(Pins.encode(ids)))
-        assertEquals(listOf("a", "b"), Pins.apply(listOf(row("a"), row("b")), ids).map { it.id })
-    }
-
-    @Test fun pinnedRowsComeFirstInPinOrderAndTheRestKeepTheirOrder() {
-        val rows = listOf(row("a"), row("b"), row("c"), row("d"))
-        val out = Pins.apply(rows, listOf("c", "a"))
-        assertEquals(listOf("c", "a", "b", "d"), out.map { it.id })
-        assertEquals(listOf(true, true, false, false), out.map { it.pinned })
-    }
-
-    @Test fun pinsRoundTripThroughThePreferencesString() {
-        assertEquals(listOf("a", "b"), Pins.parse(Pins.encode(listOf("a", "b"))))
-        assertEquals(emptyList<String>(), Pins.parse(null))
-        assertEquals(listOf("a"), Pins.parse(",a,,a"))
-    }
 }

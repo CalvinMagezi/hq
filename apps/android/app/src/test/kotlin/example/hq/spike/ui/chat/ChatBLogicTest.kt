@@ -138,13 +138,4 @@ class ChatBLogicTest {
         assertFalse(ChatHaptics.shouldTick(touchFeedbackEnabled = true, animatorDurationScale = 0.0f))
         assertFalse(ChatHaptics.shouldTick(touchFeedbackEnabled = false, animatorDurationScale = 0.0f))
     }
-
-    @Test fun chatsFilterMatchesTitleOnly() {
-        val rows = listOf(
-            ChatRow("1", "Weekly review", "subtitle match", Group.Today, running = false, unread = false),
-            ChatRow("2", "Grocery list", "Weekly", Group.Today, running = false, unread = false),
-        )
-        assertEquals(listOf("1"), ChatsFilter.byTitle(rows, "weekly").map { it.id })
-        assertEquals(listOf("1", "2"), ChatsFilter.byTitle(rows, "  ").map { it.id })
-    }
 }

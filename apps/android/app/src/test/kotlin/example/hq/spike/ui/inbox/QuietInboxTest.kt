@@ -239,7 +239,6 @@ class QuietInboxTest {
     @Test fun restoringACardOutOfDoneCallsTheNotificationRestoreAndReportsTooLate() = kotlinx.coroutines.runBlocking {
         val seen = mutableListOf<String>()
         val ok = object : example.hq.spike.ui.shell.UndoRestore {
-            override suspend fun unarchiveThread(id: String) {}
             override suspend fun restoreNotification(id: String) { seen += id }
             override suspend fun restoreTask(id: String) {}
             override suspend fun restoreBudgets(limits: org.json.JSONObject) {}
