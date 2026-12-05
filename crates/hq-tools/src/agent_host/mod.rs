@@ -176,6 +176,10 @@ pub struct AcpFacts {
     /// Why the last turn failed, when it did: `auth`, `billing` or `other`.
     #[serde(default)]
     pub failure: Option<String>,
+    /// What the last turn changed in its folder, read from git by the host and not reported by
+    /// the agent. None for an agent outside a repository, and while a turn runs.
+    #[serde(default)]
+    pub changes: Option<hq_host::TurnChanges>,
 }
 
 /// A dialog an agent waits at, as the host read it off the screen.
