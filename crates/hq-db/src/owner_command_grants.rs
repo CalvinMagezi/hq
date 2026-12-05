@@ -1,5 +1,5 @@
 //! Kinds of command the owner allowed on one computer, in one folder, for one chat
-//! (`sql/177_owner_command_grants.sql`). Inside a live grant, that chat's `host_run` calls of that
+//! (`sql/180_owner_command_grants.sql`). Inside a live grant, that chat's `host_run` calls of that
 //! kind run without an approval each. Written only by the owner's answer route and revoked only
 //! through the owner's web routes; no tool a model can call reaches either. The caller decides
 //! what a "kind" is (`hq_tools::host_run`); this module stores and matches it.
