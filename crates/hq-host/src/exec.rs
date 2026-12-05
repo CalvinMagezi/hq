@@ -39,6 +39,16 @@ const EXTRA_BIN_DIRS: &[&str] = &[
     "/usr/sbin",
     "/sbin",
 ];
+/// Folders under the home folder where the helpers and tools the owner installs for themselves
+/// land (`claude`, `codex` and `cursor-agent` in `.local/bin`, `bun`, `cargo`, `npm -g`, HQ's own
+/// `bin`). A host started by a service manager has none of them on its PATH.
+const HOME_BIN_DIRS: &[&str] = &[
+    ".local/bin",
+    ".bun/bin",
+    ".cargo/bin",
+    ".npm-global/bin",
+    "bin",
+];
 /// Variables the command inherits from the host. Nothing else does: the host's own environment
 /// can hold tokens of its own.
 const PASS_ENV: &[&str] = &[
@@ -93,16 +103,26 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
 
 /// The directories to look for a program in, and to give the command as its PATH.
 pub(crate) fn search_path() -> OsString {
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
         .unwrap_or_default();
-    for extra in EXTRA_BIN_DIRS {
-        let extra = PathBuf::from(extra);
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    std::env::join_paths(with_extras(dirs, home.as_deref())).unwrap_or_default()
+}
+
+/// `dirs` and then the folders a service manager's PATH often lacks: the system ones first, so a
+/// program of the owner's own never shadows `git` or `gh`, then the owner's own bin folders.
+fn with_extras(mut dirs: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
+    let homes = home
+        .filter(|h| h.is_absolute())
+        .into_iter()
+        .flat_map(|h| HOME_BIN_DIRS.iter().map(move |d| h.join(d)));
+    for extra in EXTRA_BIN_DIRS.iter().map(PathBuf::from).chain(homes) {
         if !dirs.contains(&extra) {
             dirs.push(extra);
         }
     }
-    std::env::join_paths(dirs).unwrap_or_default()
+    dirs
 }
 
 pub(crate) fn find_program(
@@ -319,6 +339,20 @@ mod tests {
 
     fn words(w: &[&str]) -> Vec<String> {
         w.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_owners_own_bin_folders_are_searched_after_the_system_ones() {
+        let dirs = with_extras(vec![], Some(Path::new("/Users/alice")));
+        let at = |p: &str| dirs.iter().position(|d| d == Path::new(p));
+        assert!(at("/Users/alice/.local/bin") > at("/usr/bin"));
+        assert!(at("/usr/bin").is_some() && at("/Users/alice/.cargo/bin").is_some());
+        // No home, or a relative one, adds nothing of the owner's.
+        assert!(with_extras(vec![], None).iter().all(|d| d.starts_with("/")));
+        assert_eq!(
+            with_extras(vec![], Some(Path::new("rel"))),
+            with_extras(vec![], None)
+        );
     }
 
     fn tmp() -> tempfile::TempDir {

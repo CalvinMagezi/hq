@@ -631,11 +631,16 @@ fn note_helper_offer_answer(
             |r| r.get(0),
         )?)
     })?;
-    let Some(host) = key.as_deref().and_then(hq_tools::helper_setup::offer_host) else {
+    let Some(key) = key.as_deref() else {
         return Ok(());
     };
+    let Some(host) = hq_tools::helper_setup::offer_host(key) else {
+        return Ok(());
+    };
+    // Only the helpers the offer named, which the owner saw on the card.
+    let ids = hq_tools::helper_setup::offer_helpers(key);
     let host = hq_tools::agent_host::host(Some(host))?;
-    hq_tools::helper_setup::start(db.clone(), host, "setup", &[])?;
+    hq_tools::helper_setup::start(db.clone(), host, "setup", &ids)?;
     Ok(())
 }
 
