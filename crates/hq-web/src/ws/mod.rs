@@ -363,6 +363,10 @@ fn save_reply_message(
         .unwrap_or_else(|e| e.into_inner())
         .take(final_text, stopped)?;
     let from_topics = std::mem::take(&mut reply.from_topics);
+    let (focus_topic, notes_used) = (
+        reply.focus_topic.take(),
+        std::mem::take(&mut reply.notes_used),
+    );
     crate::topic_send::add_from_topics(db, &mut reply.meta, &from_topics);
     let saved = db
         .with_conn(|conn| {
@@ -386,6 +390,9 @@ fn save_reply_message(
     }
     crate::topic_send::file_reply(db, &saved.message_id, reply.topic.as_deref());
     crate::topic_send::link_from_topics(db, &saved, &from_topics);
+    if let Some(topic) = focus_topic.as_deref() {
+        crate::topic_send::note_seen(db, topic, &notes_used);
+    }
     Some(saved)
 }
 
@@ -939,10 +946,24 @@ impl ChatTurn {
         // note carries in place of the topic list, built on the device and bounded in time.
         let topic_card = match (self.tid.as_deref(), user_message) {
             (Some(t), Some(m)) if self.is_owner_reply() => {
-                hq_agent::fold::topic_card::for_turn(&self.db, config.topics.route, t, &m).await
+                hq_agent::fold::topic_card::for_turn(
+                    &self.db,
+                    config.topics.route,
+                    &config.context_fold,
+                    t,
+                    &m,
+                )
+                .await
             }
             _ => None,
         };
+        if let Some(card) = &topic_card {
+            self.record
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .set_focus_topic(Some(card.topic_id.clone()));
+        }
+        let topic_card = topic_card.map(|c| c.text);
         let is_followup = followup_turn_id.is_some();
         let automated = driver_turn || session_driver || is_followup;
         let hooks = hq_agent::native_hq::NativeHqHooks {

@@ -214,6 +214,9 @@ pub struct AcpFacts {
     pub result: Option<String>,
     /// Why the last turn failed, when it did: `auth`, `billing` or `other`.
     pub failure: Option<String>,
+    /// What the last turn changed in the folder, read from git and not from the agent; None
+    /// outside a repository, while a turn runs, or when git could not be read.
+    pub changes: Option<crate::turn_record::TurnChanges>,
 }
 
 /// Most agents the host runs at once, and the most bytes of command line one

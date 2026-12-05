@@ -543,8 +543,24 @@ would run with the host's reach rather than the agent's. So host git runs with
 `core.fsmonitor=false`, no hooks (`core.hooksPath=/dev/null`, which also stops
 `post-checkout` on `worktree add`), no transport at all (`protocol.allow=never`, so no lazy
 fetch, `core.sshCommand` or remote helper), `log.showSignature=false` (no `gpg.program`), and
-every filter driver the configuration names emptied for that command. The host never asks
-for a diff, so `textconv` and external diff drivers never run.
+every filter driver the configuration names emptied for that command. The only diff the host
+asks for is `git diff-tree --no-ext-diff --no-textconv` between two trees, so `textconv` and
+external diff drivers never run.
+
+#### What a turn changed
+
+For an agent driven over ACP, the host looks at the agent's folder before its first turn and
+after each turn ends (`crates/hq-host/src/turn_changes.rs`). A picture is a tree object of every
+file git does not ignore, made with `git add -A` and `git write-tree` against a private copy of
+the index, so the repository's own index, branch and files are never touched. The difference
+between two pictures is what the turn changed: files with a status and line counts, how far HEAD
+moved, the files the agent said it edited that git shows no change for (`claimed_unchanged`), and
+the files that changed without an edit report (`unreported`). It rides on the pane's `acp.changes`
+and reaches the task comment (`mission::turn_note`) and the session status (`turn.changed`, with
+`outside_owns` when the session owns paths in a shared folder). Counts and paths only; no file
+content leaves the host. The only write into the repository is the objects for new or changed
+files, which git prunes on its own. A folder that is not a repository, a repository git cannot
+read in 20 seconds, and a terminal agent have no record, and HQ falls back to the agent's own list.
 
 The one operation that does use the network is `worktree.publish`, which pushes a branch the
 host has checked and opens its pull request. Its own checks and limits are in

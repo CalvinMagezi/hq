@@ -21,6 +21,7 @@ pub mod rules;
 pub mod topic_card;
 pub mod topic_classify;
 pub mod topic_index;
+pub mod topic_resume;
 pub mod topic_route;
 pub mod topic_summary;
 

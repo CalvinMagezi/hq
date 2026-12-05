@@ -91,3 +91,86 @@ fn a_declined_edit_is_not_reported_and_a_terminal_agent_has_no_facts() {
     assert!(host.info("fact3").unwrap().acp.is_none());
     host.kill("fact3").unwrap();
 }
+
+fn git(dir: &std::path::Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args([
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn repo_spec(name: &str, dir: &std::path::Path) -> SpawnSpec {
+    let mut s = spec(name, "permission");
+    s.cwd = dir.to_path_buf();
+    s
+}
+
+#[test]
+fn a_finished_turn_reports_what_git_shows_changed_in_its_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    std::fs::write(dir.join("kept.txt"), "before\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "start"]);
+
+    let host = Host::new();
+    host.spawn(repo_spec("fact5", &dir)).unwrap();
+    assert!(host.info("fact5").unwrap().acp.unwrap().changes.is_none());
+    host.prompt("fact5", "write").unwrap();
+    until("the dialog", || {
+        host.info("fact5").unwrap().pending_seq.is_some()
+    });
+    // The fake agent only says it edited a file; the change itself is made here, as a shell
+    // command inside a real agent's turn would, so git sees what the agent never reported.
+    std::fs::write(dir.join("made.txt"), "one\ntwo\n").unwrap();
+    let seq = host.info("fact5").unwrap().pending_seq.unwrap();
+    host.answer("fact5", seq, Some(1)).unwrap();
+    until("the turn", || host.info("fact5").unwrap().done);
+    let changes = host.info("fact5").unwrap().acp.unwrap().changes.unwrap();
+    let files: Vec<(&str, char, Option<u64>)> = changes
+        .files
+        .iter()
+        .map(|f| (f.path.as_str(), f.status, f.added))
+        .collect();
+    assert_eq!(files, vec![("made.txt", 'A', Some(2))]);
+    assert_eq!(changes.unreported, vec!["made.txt"]);
+
+    // The next prompt clears the record until that turn ends.
+    host.prompt("fact5", "write").unwrap();
+    until("the second dialog", || {
+        host.info("fact5").unwrap().pending_seq.is_some()
+    });
+    assert!(host.info("fact5").unwrap().acp.unwrap().changes.is_none());
+    host.kill("fact5").unwrap();
+}
+
+#[test]
+fn a_folder_that_is_not_a_repository_has_no_change_record() {
+    let tmp = tempfile::tempdir().unwrap();
+    let host = Host::new();
+    host.spawn(repo_spec("fact6", tmp.path())).unwrap();
+    host.prompt("fact6", "write").unwrap();
+    until("the dialog", || {
+        host.info("fact6").unwrap().pending_seq.is_some()
+    });
+    let seq = host.info("fact6").unwrap().pending_seq.unwrap();
+    host.answer("fact6", seq, Some(1)).unwrap();
+    until("the turn", || host.info("fact6").unwrap().done);
+    assert!(host.info("fact6").unwrap().acp.unwrap().changes.is_none());
+    host.kill("fact6").unwrap();
+}
