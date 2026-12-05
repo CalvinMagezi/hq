@@ -2,6 +2,10 @@ package example.hq.spike.ui.notes
 
 import androidx.compose.ui.text.input.TextFieldValue
 import example.hq.spike.data.HqClient
+import example.hq.spike.data.Topic
+import example.hq.spike.data.TopicDetail
+import example.hq.spike.data.TopicNote
+import example.hq.spike.data.TopicRef
 import example.hq.spike.data.HqClient.NoteItem
 import example.hq.spike.ui.chat.ExportState
 import example.hq.spike.ui.chat.Notice
@@ -23,6 +27,9 @@ sealed interface PendingUndo {
 
     /** The note moved from [from] to [to]; moving it back undoes it. */
     data class NoteMoved(val from: String, val to: String) : PendingUndo
+
+    /** A note or folder joined or left a topic; undoing is the topic event [event] (the same Undo every topic action has). */
+    data class TopicChange(val event: Long) : PendingUndo
 }
 
 /** A page pushed over the Notes home. Back pops one. */
@@ -40,7 +47,29 @@ sealed interface NotesRoute {
 
     /** Every pinned note, by project. */
     data object Pins : NotesRoute
+
+    /** A topic seen from the Vault: its notes and folders (board V-Phone-Area). */
+    data class Topic(val ref: TopicRef) : NotesRoute
 }
+
+enum class AreaPhase { Loading, Ready, Failed, Gone }
+
+/** A topic's page in the Vault. [notes] is what has been read so far of [total]; [partial] means HQ's note index is still filling. */
+data class AreaView(
+    val ref: TopicRef,
+    val phase: AreaPhase = AreaPhase.Loading,
+    val detail: TopicDetail? = null,
+    val notes: List<TopicNote> = emptyList(),
+    val total: Int = 0,
+    val partial: Boolean = false,
+    val paging: Boolean = false,
+)
+
+/**
+ * The sheet that puts a note, or a folder, in a topic. [path] is the note or the folder; [topics] is the open topics to choose from
+ * (null while they load, [failed] when HQ did not answer); [busy] while a choice is being sent.
+ */
+data class TopicPick(val path: String, val folder: Boolean, val topics: List<Topic>? = null, val failed: Boolean = false, val busy: Boolean = false)
 
 /** What the reader is showing for a note: still fetching, ready, gone (a 404), or HQ not answering. */
 sealed interface ReaderPhase {
@@ -62,7 +91,11 @@ data class StarredView(
 )
 
 /** A folder's listing; [mtimes] holds when each note changed (empty from an HQ that does not say), for the newest-first order. */
-data class FolderView(val path: String, val folders: List<Pair<String, Int>> = emptyList(), val notes: List<String> = emptyList(), val loading: Boolean = true, val mtimes: Map<String, String> = emptyMap())
+data class FolderView(
+    val path: String, val folders: List<Pair<String, Int>> = emptyList(), val notes: List<String> = emptyList(), val loading: Boolean = true, val mtimes: Map<String, String> = emptyMap(),
+    /** The topics the folder is in; null while Topics is off or on an HQ without them, so no chip is drawn. */
+    val topics: List<TopicRef>? = null,
+)
 
 /**
  * The sheet the path bar's down arrow opens. [counts] is every folder with the notes in it (null while it loads, [failed]
@@ -78,6 +111,9 @@ data class PathSheetView(
 
 /** [folder] was chosen to move a note into; [referrers] is how many notes link to it (null until HQ says). */
 data class MovePick(val folder: String, val referrers: Int? = null)
+
+/** Which pins HQ reads, as it says (docs/PINNED_NOTES.md). [cap] is the most it loads into a chat; [unlisted] are reads in HQ's own folders that the pinned list does not carry. */
+data class PinReads(val cap: Int = 0, val unlisted: List<example.hq.spike.data.PinRead> = emptyList())
 
 data class SearchHit(val path: String, val title: String, val notebook: String, val snippet: String)
 
@@ -114,6 +150,7 @@ data class NotesUi(
     val offline: Boolean = false,
     val recent: List<NoteItem> = emptyList(),
     val pinned: List<NoteItem> = emptyList(),
+    val pinReads: PinReads = PinReads(),
     val folders: List<String> = emptyList(),
     /** How many open matters HQ lists; null when it has written no such note yet, so the home draws no row. */
     val matters: Int? = null,
@@ -144,6 +181,11 @@ data class NotesUi(
     val nearby: FolderView? = null,
     /** The path bar's down-arrow sheet, when open. */
     val pathSheet: PathSheetView? = null,
+    /** A topic open from the Vault, and the topics on the home row (open ones only; empty draws no row). */
+    val area: AreaView? = null,
+    val topicRow: List<TopicRef> = emptyList(),
+    /** The sheet that adds a note or a folder to a topic. */
+    val topicPick: TopicPick? = null,
     /** The full folder list opened by the More chip. */
     val foldersOpen: Boolean = false,
     /** The New sheet. */

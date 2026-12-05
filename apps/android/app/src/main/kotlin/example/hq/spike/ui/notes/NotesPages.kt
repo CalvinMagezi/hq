@@ -94,7 +94,7 @@ private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp
 
 /** The pages pushed over Notes, one at a time, with the note menu, the export steps and the line at the bottom. */
 @Composable
-fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAskHooks(), onAskHq: (List<Pair<String, String>>) -> Unit) {
+fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAskHooks(), onTopicChat: (example.hq.spike.data.TopicRef) -> Unit = {}, onAskHq: (List<Pair<String, String>>) -> Unit) {
     val top = ui.top
     if (top != null) {
         BackHandler(onBack = actions.onBack)
@@ -107,11 +107,13 @@ fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAs
                 is NotesRoute.Health -> HealthPage(ui, actions)
                 is NotesRoute.Starred -> StarredPage(ui, actions)
                 is NotesRoute.Pins -> PinsPage(ui, actions)
+                is NotesRoute.Topic -> AreaPage(ui, actions, onTopicChat)
             }
         }
     }
     // The path bar's down arrow, over whichever page opened it. Drawn after the page, so Back closes it first.
     PathSheetHost(ui, actions)
+    ui.topicPick?.let { TopicPickSheet(it, actions) }
     val ready = ui.reader as? ReaderPhase.Ready
     if (ui.menu && ready != null && top is NotesRoute.Reader) {
         NoteMenuSheet(
@@ -128,6 +130,7 @@ fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAs
         is PendingUndo.TaskAdded -> stringResource(R.string.vault_task_added)
         is PendingUndo.NoteDeleted -> stringResource(R.string.note_deleted)
         is PendingUndo.NoteMoved -> stringResource(R.string.vault_note_moved)
+        is PendingUndo.TopicChange -> stringResource(R.string.vault_topic_changed)
     }
     if (undoLine != null) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -277,7 +280,7 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
             HoldReload(actions.onHoldReload)
             CommentsDialog(note.path) { commentsOpen = false }
         }
-        ReaderHeader(note, onAsk)
+        ReaderHeader(note, actions, onAsk)
         if (kind == "slides") {
             SlidesView(note.path, note.hash, actions.onNotice, actions.onHoldReload, Modifier.weight(1f))
         } else {
@@ -311,11 +314,16 @@ private fun ChangedBar(onKeep: () -> Unit) {
 /** Under the bar: Ask HQ, the note's tags as read-only chips (each one starts a search with that tag), and the line that says why the note exists. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ReaderHeader(note: NoteSheet, onAsk: () -> Unit) {
+private fun ReaderHeader(note: NoteSheet, actions: NotesActions, onAsk: () -> Unit) {
     val openSearch = example.hq.spike.ui.shell.LocalOpenSearch.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ReaderChip(HqIcons.Spark, stringResource(R.string.notes_ask_hq), Mts.BrandBlue, onAsk)
+            // The topics this note is in, and a way to add it to another. Both wait for HQ to say it has topics on.
+            note.topics?.let { inTopics ->
+                inTopics.forEach { t -> TopicChip(t) { actions.onOpenTopic(t) } }
+                AddTopicChip { actions.onTopicPick(note.path, false) }
+            }
             note.tags.forEach { tag ->
                 val label = "#" + tag.trimStart('#')
                 Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.vault_search_tag, label)) { openSearch(example.hq.spike.ui.search.SearchStart(example.hq.spike.ui.search.SearchScope.Notes, null, tag.trimStart('#'), tag = tag.trimStart('#'))) }, contentAlignment = Alignment.Center) {
@@ -391,6 +399,7 @@ private fun FolderPage(ui: NotesUi, actions: NotesActions) {
     Column(Modifier.fillMaxSize()) {
         TopBar(name, null, actions.onBack)
         PathBar(view.path, lastIsCurrent = true, onOpen = actions.onOpenFolder, onSheet = { actions.onPathSheet(true) })
+        FolderTopicChips(view.path, view.topics, actions)
         Box(Modifier.weight(1f)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
                 item {

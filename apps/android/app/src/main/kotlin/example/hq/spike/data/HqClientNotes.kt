@@ -107,8 +107,6 @@ suspend fun HqClient.keepNote(path: String) {
     send(authed("/api/note/review").post(json(JSONObject().put("path", path).put("verdict", "accepted"))).build()) { }
 }
 
-suspend fun HqClient.pinnedNotes(): List<HqClient.NoteItem> = send(authed("/api/pinned").build()) { noteItems(JSONObject(it).optJSONArray("notes")) }
-
 /** Every folder under Notebooks, Inbox first, as vault paths. */
 suspend fun HqClient.folders(): List<String> = send(authed("/api/vault/folders").build()) { JSONObject(it).optJSONArray("folders").strings() }
 
