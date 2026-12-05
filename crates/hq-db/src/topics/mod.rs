@@ -13,6 +13,7 @@
 //! * [`auto_fold`]: quiet topics fold by themselves once the owner has been away, with no model.
 //! * [`seen`]: when the owner last had the chat in front of them.
 //! * [`index`]: the short topic list a model is shown each turn.
+//! * [`summary`]: a running summary per topic, for the topic page, the card line and the index.
 //! * [`quiet`]: topics that went quiet with something still open, for the "Now" suggestions.
 //! * [`filing`]: what is sent from inside a topic, and the guard on edits.
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
@@ -30,6 +31,7 @@ pub mod search;
 pub mod seen;
 mod snapshot;
 pub mod store;
+pub mod summary;
 #[cfg(test)]
 pub(crate) mod testkit;
 pub mod trust;

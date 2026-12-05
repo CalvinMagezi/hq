@@ -8,6 +8,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use hq_agent::fold::{LlmSummarizer, Summarizer, topic_summary};
 use hq_db::topics::{auto_fold, seen, store};
 
 use crate::WsState;
@@ -35,9 +36,15 @@ pub(crate) async fn note_presence(state: &Arc<WsState>, looking: bool) {
     }
 }
 
-/// One pass: fold what has been quiet, tell every device if anything changed. Returns how many
-/// topics folded.
+/// One pass: write summaries for topics that went quiet, then fold what has been quiet long
+/// enough and tell every device if anything changed. Returns how many topics folded.
 pub(crate) async fn tick(state: &Arc<WsState>) -> usize {
+    tick_with(state, None).await
+}
+
+/// [`tick`] with the summary writer given (a test passes a fixed one; `None` builds the real model
+/// client, and only when a topic is actually due).
+pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summarizer>) -> usize {
     if !crate::topics_api::enabled(state) {
         return 0;
     }
@@ -45,12 +52,6 @@ pub(crate) async fn tick(state: &Arc<WsState>) -> usize {
     if state.reply_notices.is_looking(now) {
         return 0;
     }
-    let after_minutes = state
-        .hq_config
-        .as_ref()
-        .map(|c| c.topics.fold_after_minutes)
-        .unwrap_or(60);
-    let after = chrono::Duration::minutes(i64::from(after_minutes.max(1)));
     let Ok(Some(main)) = state.db.with_conn(hq_db::chat::find_main_thread) else {
         return 0;
     };
@@ -62,6 +63,13 @@ pub(crate) async fn tick(state: &Arc<WsState>) -> usize {
     {
         return 0;
     }
+    summarize(state, &main.thread_id, summarizer).await;
+    let after_minutes = state
+        .hq_config
+        .as_ref()
+        .map(|c| c.topics.fold_after_minutes)
+        .unwrap_or(60);
+    let after = chrono::Duration::minutes(i64::from(after_minutes.max(1)));
     let thread = main.thread_id.clone();
     let done = state
         .db_blocking(move |c| {
@@ -86,6 +94,38 @@ pub(crate) async fn tick(state: &Arc<WsState>) -> usize {
             tracing::warn!("topics: the quiet-topic pass failed: {e:#}");
             0
         }
+    }
+}
+
+/// Writes the summaries that are due (`topics.summaries`, on by default). A failure is logged and
+/// the next pass tries again.
+async fn summarize(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn Summarizer>) {
+    let config = hq_core::config::HqConfig::load()
+        .ok()
+        .or_else(|| state.hq_config.as_deref().cloned());
+    if config.as_ref().is_some_and(|c| !c.topics.summaries) {
+        return;
+    }
+    let due = match topic_summary::due(&state.db, thread_id, chrono::Utc::now()) {
+        Ok(d) if !d.is_empty() => d,
+        Ok(_) => return,
+        Err(e) => {
+            tracing::debug!("topics: could not look for summaries to write: {e:#}");
+            return;
+        }
+    };
+    let built;
+    let writer: &dyn Summarizer = match summarizer {
+        Some(s) => s,
+        None => {
+            let fold = config.map(|c| c.context_fold).unwrap_or_default();
+            built = LlmSummarizer::from_config(&fold);
+            &built
+        }
+    };
+    let written = topic_summary::write(&state.db, due, writer).await;
+    if !written.is_empty() {
+        tracing::info!(topics = written.len(), "topics: summaries written");
     }
 }
 
@@ -192,6 +232,55 @@ mod tests {
         assert_eq!(tick(&state).await, 1);
         assert_eq!(folds(&state), 1);
         assert_eq!(tick(&state).await, 0, "already folded");
+    }
+
+    struct Fixed;
+
+    #[async_trait::async_trait]
+    impl Summarizer for Fixed {
+        fn model(&self) -> String {
+            "fixed".into()
+        }
+        async fn summarize(&self, _: &str, _: &str) -> anyhow::Result<String> {
+            Ok("LINE: waiting on the quote\nThe quote is due Friday.".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_quiet_topic_is_summarized_before_it_is_folded_and_its_card_shows_the_line() {
+        let state = state();
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        old_chat_with_a_topic(&state);
+        // The topic's own activity clock is "now" in this fixture; age it so it counts as quiet.
+        state
+            .db
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE topics SET last_activity_at = '2026-11-01T10:04:00+00:00'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(tick_with(&state, Some(&Fixed)).await, 1);
+        let line = state
+            .db
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                let view = hq_db::topics::view::page(
+                    c,
+                    &main,
+                    &hq_db::topics::view::Mode::Topics,
+                    &hq_db::topics::view::Dir::Newest,
+                    50,
+                )?;
+                Ok(view.items.into_iter().find_map(|i| match i {
+                    hq_db::topics::wire::Item::Card { line, .. } => line,
+                    _ => None,
+                }))
+            })
+            .unwrap();
+        assert_eq!(line.as_deref(), Some("waiting on the quote"));
     }
 
     #[tokio::test]

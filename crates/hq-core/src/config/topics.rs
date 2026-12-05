@@ -15,6 +15,12 @@ pub struct TopicsConfig {
     #[serde(default = "default_fold_after_minutes")]
     pub fold_after_minutes: u32,
 
+    /// Let a model write each quiet topic's running summary (its card line, its page, and the line
+    /// HQ sees in the topic index). The messages go to the provider that `context_fold.model`
+    /// uses, as a chat fold already does. Off keeps every topic summary-free.
+    #[serde(default = "default_summaries")]
+    pub summaries: bool,
+
     /// Quiet days before a topic settles back into the chat (R5; read-only until then).
     #[serde(default = "default_settle_after_days")]
     pub settle_after_days: u32,
@@ -22,6 +28,10 @@ pub struct TopicsConfig {
 
 fn default_fold_after_minutes() -> u32 {
     60
+}
+
+fn default_summaries() -> bool {
+    true
 }
 
 fn default_settle_after_days() -> u32 {
@@ -33,6 +43,7 @@ impl Default for TopicsConfig {
         Self {
             enabled: false,
             fold_after_minutes: default_fold_after_minutes(),
+            summaries: default_summaries(),
             settle_after_days: default_settle_after_days(),
         }
     }
@@ -49,6 +60,7 @@ mod tests {
         assert_eq!((d.fold_after_minutes, d.settle_after_days), (60, 7));
         let parsed: TopicsConfig = serde_yaml::from_str("{}").unwrap();
         assert!(!parsed.enabled);
+        assert!(parsed.summaries);
         assert_eq!(parsed.fold_after_minutes, 60);
         let on: TopicsConfig = serde_yaml::from_str("enabled: true").unwrap();
         assert!(on.enabled && on.settle_after_days == 7);

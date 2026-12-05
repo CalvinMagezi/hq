@@ -189,7 +189,14 @@ With Topics on, the main chat's history ends with one short message listing the 
 text would taint every turn, so a name gets in only through `hq_db::topics::trust::model_name`: the
 owner's own words, or an initiative none of whose tasks is `origin_tainted`. A name HQ made up never
 gets in, and names are flattened to one plain line (no quotes, brackets or line breaks). The index
-goes into HQ's own turns only, never into a helper's brief. Nothing in it comes from a message body.
+goes into HQ's own turns only, never into a helper's brief. A name never comes from a message body.
+
+Each topic can also carry a model-written summary (`hq_db::topics::summary`). It is `tainted` when any
+message it read was a question from someone other than the owner, a reply written after untrusted
+reading, or about a task marked `origin_tainted`, and it stays tainted until rebuilt. Only the
+line of an untainted, current summary is added to the index; the owner's card and page show every
+summary. A summary is ignored (and deleted on the next pass) as soon as a message leaves its topic
+or is deleted, so it never outlives what it was written from. Secrets are redacted before storage.
 
 ## Tests
 

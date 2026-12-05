@@ -41,7 +41,7 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | `GET /api/topics/config`, `view=topics`, topic routes, actions, `topics:sync`, edit guard, `topic` on the send frame | R2 |
 | Search by `#tag` and topic, topic id on search hits | R3 |
 | Quiet topics fold by themselves after `fold_after_minutes` away (`folded_by: idle`, a `job` event, Undo works, `topics:sync` follows); no wire change | R4 |
-| `line` on cards, `summary` on a topic, `meta.from_topics` on replies | R4 |
+| `line` on cards and `summary` on a topic (a model writes them once a topic has been quiet 15 minutes; they appear on the next fetch, no sync frame), `meta.from_topics` on replies | R4 |
 | Settle, bring back, `group` items, `related` | R5 |
 
 Until a piece lands the route answers 404 (or the field is absent), which is the "old server"
@@ -141,7 +141,8 @@ type Item =
 * `card`: a folded topic's latest stretch. `count` messages are hidden behind it. `stretches` is
   how many earlier stretches the topic has (each one a `marker` at its own time). `needs_owner`
   and `running` drive the card's state; a card that needs the owner is never inside a `group`.
-  `line` is one line of where the topic stands and is absent until R4. `first_at` is when the
+  `line` is one line of where the topic stands, under 100 characters, absent until a summary exists
+  (and while the summary is out of date: a message left the topic or was deleted). `first_at` is when the
   stretch's first message was written. `undo_event` is the event that made the fold, present only
   while `POST /api/topics/events/{id}/undo` would still be accepted: draw "Undo" when it is there
   and not otherwise (a later action on the topic, or the undo itself, removes it).

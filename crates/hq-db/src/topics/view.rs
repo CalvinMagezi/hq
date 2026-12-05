@@ -335,7 +335,7 @@ impl Scan<'_> {
                 first_at: fold.first_at,
                 undo_event: actions::fold_undo_event(self.conn, &fold.topic_id)?,
                 stretches,
-                line: None,
+                line: super::summary::valid(self.conn, &fold.topic_id)?.map(|s| s.line),
                 needs_owner,
                 running,
                 folded_at: fold.folded_at,

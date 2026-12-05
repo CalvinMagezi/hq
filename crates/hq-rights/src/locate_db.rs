@@ -46,6 +46,11 @@ pub(crate) const MAPPED: &[Mapped] = &[
         Thing::ChatThread,
     ),
     m(
+        "topic_summaries",
+        "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
+        Thing::ChatThread,
+    ),
+    m(
         "topic_tag_aliases",
         "(SELECT t.thread_id FROM topics t WHERE t.id = topic_id)",
         Thing::ChatThread,
