@@ -17,6 +17,7 @@
 //! * [`summary`]: a running summary per topic, for the topic page, the card line and the index.
 //! * [`loose`]: messages that belong to no topic, for the classifier, and the offer to fold a new subject.
 //! * [`read`]: what HQ reads when it opens a topic, and the links a reply keeps to topics it drew on.
+//! * [`notes`] and [`note_actions`]: the vault notes and folders a topic holds (`docs/TOPICS_CONTRACT.md` section 10).
 //! * [`quiet`]: topics that went quiet with something still open, for the "Now" suggestions.
 //! * [`filing`]: what is sent from inside a topic, and the guard on edits.
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
@@ -30,6 +31,8 @@ pub mod filing;
 pub mod index;
 pub mod initiative;
 pub mod loose;
+pub mod note_actions;
+pub mod notes;
 pub mod quiet;
 pub mod read;
 pub mod search;
@@ -44,6 +47,8 @@ pub mod trust;
 pub mod view;
 pub mod wire;
 
+#[cfg(test)]
+mod notes_tests;
 #[cfg(test)]
 mod settled_view_tests;
 #[cfg(test)]

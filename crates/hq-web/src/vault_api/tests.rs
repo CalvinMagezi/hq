@@ -825,3 +825,54 @@ fn pins_read_from_the_index_match_the_walk_and_follow_an_unpin() {
         .unwrap();
     assert_eq!(titles(&pinned_notes(v.path(), false, &state.db)), ["Bee"]);
 }
+
+#[tokio::test]
+async fn moving_a_note_or_a_folder_keeps_its_place_in_a_topic() {
+    use hq_db::topics::{actions::Ctx, note_actions, notes};
+    let v = vault();
+    let state = Arc::new(WsState::new(v.path().to_path_buf(), None));
+    let nb = v.path().join("Notebooks");
+    std::fs::create_dir_all(nb.join("Inbox/Old")).unwrap();
+    std::fs::write(nb.join("Inbox/Old/A.md"), "# A\n").unwrap();
+    std::fs::write(nb.join("Inbox/Idea.md"), "# Idea\n").unwrap();
+    let topic = state
+        .db
+        .with_conn(|c| {
+            let t = note_actions::create_topic(c, "Site", Ctx::owner(None))
+                .unwrap()
+                .topics[0]
+                .id
+                .clone();
+            note_actions::bind_folder(c, &t, "Notebooks/Inbox/Old", Ctx::owner(None)).unwrap();
+            note_actions::add_note(c, &t, "Notebooks/Inbox/Idea.md", Ctx::owner(None)).unwrap();
+            Ok(t)
+        })
+        .unwrap();
+    let ask = |from: &str, to: &str| json!({ "from": from, "to": to });
+    let moved_folder = folder_move_handler(
+        State(state.clone()),
+        Json(ask("Notebooks/Inbox/Old", "Notebooks/Projects/Old")),
+    )
+    .await;
+    assert_eq!(moved_folder.status(), StatusCode::OK);
+    let moved_note = note_move_handler(
+        State(state.clone()),
+        Json(ask("Notebooks/Inbox/Idea.md", "Notebooks/Projects/Idea.md")),
+    )
+    .await;
+    assert_eq!(moved_note.status(), StatusCode::OK);
+    state
+        .db
+        .with_conn(|c| {
+            assert_eq!(
+                notes::folders(c, &topic).unwrap(),
+                ["Notebooks/Projects/Old"]
+            );
+            let of = notes::topics_of_note(c, "Notebooks/Projects/Idea.md").unwrap();
+            assert_eq!(of.len(), 1, "the owner's note follows its move");
+            let of = notes::topics_of_note(c, "Notebooks/Projects/Old/A.md").unwrap();
+            assert_eq!(of.len(), 1, "a note in the bound folder follows the folder");
+            Ok(())
+        })
+        .unwrap();
+}
