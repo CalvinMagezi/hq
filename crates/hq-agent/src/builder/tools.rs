@@ -554,14 +554,6 @@ impl SessionBuilder {
             tools.push(Box::new(
                 crate::agents::ReportProgressTool::new().with_context(child_ctx.clone()),
             ));
-
-            // Pre-bound escalation catalog (call_code_reasoner,
-            // ...). Filtered out for cloud models by
-            // tool_policy. Now built over the shared `AgentService` so each
-            // pre-bound specialist is a single-child plan on the unified path.
-            for t in crate::callable_agents::build_catalog(agent_service, child_ctx) {
-                tools.push(t);
-            }
         }
         tools
     }

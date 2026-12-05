@@ -2,14 +2,13 @@
 //!
 //! The same session machinery powers both local Gemma and cloud premium
 //! models, but they shouldn't see the same tool set. Local Gemma gets a
-//! curated "escalation toolkit" — core read/write + pre-bound specialists.
+//! curated toolkit: core read/write plus `spawn_subagents` for delegation.
 //! Cloud models get everything. Nested sub-agents see only core tools so
 //! they can't recursively escalate.
 //!
 //! Named agents (e.g. "telegram_guest") can additionally restrict
 //! tools by category or name via `AgentProfile`.
 
-use crate::callable_agents::catalog_tool_names;
 use crate::tools::AgentTool;
 use std::path::Path;
 
@@ -28,15 +27,12 @@ pub struct AgentProfile {
 /// Which policy preset to apply for a given `(model, depth)` pair.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Preset {
-    /// Local small models (Gemma, Phi, Qwen3 via Ollama). Core tools + the
-    /// escalation catalog; no raw spawn_subagent (redundant with pre-bound
-    /// specialists).
+    /// Local small models (Gemma, Phi, Qwen3 via Ollama). Core tools and
+    /// `spawn_subagents`; no raw spawn_subagent or coordinate.
     LocalGemma,
     /// Cloud premium models. Full tool access including spawn_subagent.
-    /// Drops escalate_to_* tools to avoid self-referential calls.
     Cloud,
-    /// Nested sub-agents. Core tools only — no escalation machinery so a
-    /// child can't loop back up.
+    /// Nested sub-agents. Core tools only, so a child can't loop back up.
     Subagent,
     /// Named agent with an explicit capability profile.
     Named(AgentProfile),
@@ -68,32 +64,21 @@ fn is_local_small_model(model: &str) -> bool {
 /// Filter a tool list according to the preset. Consumes and returns the
 /// vector so the caller keeps ownership.
 pub fn filter(tools: Vec<Box<dyn AgentTool>>, preset: Preset) -> Vec<Box<dyn AgentTool>> {
-    let escalation: Vec<&'static str> = catalog_tool_names();
     tools
         .into_iter()
         .filter(|t| match &preset {
             Preset::LocalGemma => {
-                // Local Gemma sees core + escalation catalog. Drop the raw
-                // spawn_subagent / coordinator duplicates and the unified
-                // spawn_subagents surface.
-                t.name() != "spawn_subagent"
-                    && t.name() != "coordinate"
-                    && t.name() != "spawn_subagents"
+                // Local Gemma sees the core tools and spawn_subagents. Drop the raw
+                // spawn_subagent / coordinator duplicates.
+                t.name() != "spawn_subagent" && t.name() != "coordinate"
             }
-            Preset::Cloud => {
-                // Cloud premium sees everything except the pre-bound
-                // escalation specialists (they'd just loop back into cloud
-                // anyway; the raw spawn_subagent is kept so cloud can still
-                // fan out). Note: core tools like `generate_image` from
-                // hq-tools are NOT in the escalation list, so they stay.
-                !escalation.contains(&t.name())
-            }
+            // Cloud premium sees everything.
+            Preset::Cloud => true,
             Preset::Subagent => {
-                // Subagents only get core tools (no escalation, no nesting).
+                // Subagents only get core tools (no nesting).
                 t.name() != "spawn_subagent"
                     && t.name() != "coordinate"
                     && t.name() != "spawn_subagents"
-                    && !escalation.contains(&t.name())
             }
             Preset::Named(profile) => {
                 let name = t.name();
@@ -257,37 +242,30 @@ mod tests {
     }
 
     #[test]
-    fn local_gemma_drops_spawn_subagent_keeps_escalation() {
+    fn local_gemma_drops_spawn_subagent_keeps_spawn_subagents() {
         let t = tools(&[
             "bash",
             "spawn_subagent",
-            "call_code_reasoner",
+            "spawn_subagents",
             "generate_image",
         ]);
         let filtered = filter(t, Preset::LocalGemma);
         let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
         assert!(names.contains(&"bash".into()));
-        assert!(names.contains(&"call_code_reasoner".into()));
+        assert!(names.contains(&"spawn_subagents".into()));
         // Core hq-tools (e.g. generate_image) stay visible to local Gemma.
         assert!(names.contains(&"generate_image".into()));
         assert!(!names.contains(&"spawn_subagent".into()));
     }
 
     #[test]
-    fn cloud_drops_escalation_specialists() {
-        let t = tools(&[
-            "bash",
-            "spawn_subagent",
-            "call_code_reasoner",
-            "generate_image",
-        ]);
+    fn cloud_keeps_everything() {
+        let t = tools(&["bash", "spawn_subagent", "generate_image"]);
         let filtered = filter(t, Preset::Cloud);
         let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
         assert!(names.contains(&"bash".into()));
         assert!(names.contains(&"spawn_subagent".into()));
-        // core hq-tools like generate_image are not escalation; they stay.
         assert!(names.contains(&"generate_image".into()));
-        assert!(!names.contains(&"call_code_reasoner".into()));
     }
 
     #[test]
@@ -295,16 +273,15 @@ mod tests {
         let t = tools(&[
             "bash",
             "spawn_subagent",
-            "call_code_reasoner",
+            "spawn_subagents",
             "generate_image",
         ]);
         let filtered = filter(t, Preset::Subagent);
         let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
-        // Core hq-tools (e.g. generate_image) are not escalation; they stay.
         assert!(names.contains(&"bash".into()));
         assert!(names.contains(&"generate_image".into()));
         assert!(!names.contains(&"spawn_subagent".into()));
-        assert!(!names.contains(&"call_code_reasoner".into()));
+        assert!(!names.contains(&"spawn_subagents".into()));
     }
 
     #[test]
@@ -465,7 +442,7 @@ mod tests {
     #[test]
     fn vault_and_claude_code_tools_survive_cloud_filter() {
         // Cloud preset (used by Qwen3/relay at depth=0) must never strip vault
-        // or claude_code tools — only escalation-catalog entries are dropped.
+        // or claude_code tools.
         let t = tools(&[
             "vault_search",
             "vault_read",
@@ -473,7 +450,6 @@ mod tests {
             "claude_code_spawn",
             "claude_code_status",
             "spawn_subagent",
-            "call_code_reasoner",
         ]);
         let filtered = filter(t, Preset::Cloud);
         let names: Vec<_> = filtered.iter().map(|t| t.name().to_string()).collect();
@@ -483,6 +459,5 @@ mod tests {
         assert!(names.contains(&"claude_code_spawn".into()));
         assert!(names.contains(&"claude_code_status".into()));
         assert!(names.contains(&"spawn_subagent".into()));
-        assert!(!names.contains(&"call_code_reasoner".into()));
     }
 }

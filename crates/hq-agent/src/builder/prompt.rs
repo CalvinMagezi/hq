@@ -565,10 +565,7 @@ pub(super) fn build_harness_block(
         parts.push(PLANNING_BLOCK.to_string());
     }
     let delegation = match preset {
-        crate::tool_policy::Preset::LocalGemma => {
-            "**Delegation:** Use `call_code_reasoner`, `call_planner_strong`, `call_verifier_cheap`, `call_web_researcher`.\n"
-        }
-        crate::tool_policy::Preset::Cloud => {
+        crate::tool_policy::Preset::LocalGemma | crate::tool_policy::Preset::Cloud => {
             "**Delegation:** `spawn_subagents` for parallel research.\n"
         }
         crate::tool_policy::Preset::Subagent => "",
