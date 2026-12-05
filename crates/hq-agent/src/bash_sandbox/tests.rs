@@ -143,7 +143,9 @@ async fn passthrough_vars_reach_the_child() {
 
 #[tokio::test]
 async fn child_env_is_exactly_the_allowlist() {
-    let out = run_bash(unsandboxed(&[]), "env | cut -d= -f1").await;
+    // Names only, from the shell itself: `env | cut` would take the continuation line of a
+    // multi-line value (an exported function, say) for a variable name.
+    let out = run_bash(unsandboxed(&[]), "compgen -e").await;
     for line in out.lines() {
         let key = line.trim();
         let allowed = key.is_empty()
@@ -151,7 +153,7 @@ async fn child_env_is_exactly_the_allowlist() {
             || ["PWD", "SHLVL", "_", "OLDPWD"].contains(&key)
             || crate::bash_policy::build_child_env([(key.to_string(), String::new())], &[]).len()
                 == 1;
-        assert!(allowed, "unexpected var in child env: {key}");
+        assert!(allowed, "unexpected var in child env: {key:?}, in {out:?}");
     }
 }
 

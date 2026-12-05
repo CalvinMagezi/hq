@@ -1004,10 +1004,12 @@ mod tests {
             hq_tools::notify::NOTIFY_SOURCE,
             ValueKind::Fyi,
             "Payment",
-            "Your card ending 4242 was charged",
+            "Your card ending in the secret-tail was charged",
         );
         let raw = payload(&item, None, false);
-        assert!(!String::from_utf8_lossy(&raw).contains("4242"));
+        // A word no generated id can contain: the push tag holds a random id, and a run of
+        // digits such as a card number turns up in one now and then.
+        assert!(!String::from_utf8_lossy(&raw).contains("secret-tail"));
         let v: serde_json::Value = serde_json::from_slice(&raw).unwrap();
         assert_eq!(v["title"], "Payment");
         assert_eq!(v["body"], "");
