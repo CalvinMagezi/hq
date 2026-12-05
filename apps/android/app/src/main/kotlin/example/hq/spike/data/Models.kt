@@ -80,6 +80,8 @@ data class StoredMessage(
     val replyTo: String? = null,
     val starredAt: String? = null,
     val offRecord: Boolean = false,
+    /** The piece of work that wrote this message, the owner-facing notice mark and a driver's session, for the work rows. */
+    val workMeta: WorkMeta = WorkMeta(),
 ) {
     val spoken: Boolean get() = role == "user" && source == SPOKEN
 
@@ -104,6 +106,7 @@ data class StoredMessage(
                 replyTo = o.optStringOrNull("reply_to"),
                 starredAt = o.optStringOrNull("starred_at"),
                 offRecord = o.optBoolean("off_record", false),
+                workMeta = WorkMeta.from(meta),
             )
         }
     }

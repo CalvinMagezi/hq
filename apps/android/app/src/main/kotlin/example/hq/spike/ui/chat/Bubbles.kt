@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -20,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -146,33 +146,33 @@ fun ReplyBubble(
     val cards = remember(message.tools) { StepCards.of(message.tools) }
     message.files.forEach { f -> FileCardView(f, { blocks.onOpenFile(f) }, Modifier.padding(top = 12.dp), onExport = { format -> blocks.onExportFile(f, format) }) }
     ReplyCards(cards, message.createdAt.let { if (it.isBlank()) "just now" else ChatTime.since(it) }, blocks, Modifier.padding(top = 12.dp))
-    if (message.tools.isNotEmpty()) ToolLine(message.tools)
+    // A notice is an owner-facing line, not an answer: it carries no footer.
+    if (message.tools.isNotEmpty() && message.work.notice == null) QuietFooter(message.tools, if (onUsed != null && !lifted) ({ onUsed(message.id) }) else null)
     if (quick != null) QuickReplyRow(quick, { text -> onQuickReply(message.id, text) }, { onQuickOther(message.id) })
-    if (onUsed != null && !lifted) WhatUsedLink { onUsed(message.id) }
 }
 
-/** "What HQ used", under a finished reply: opens the sheet of the notes and pages it drew on. */
+/**
+ * The one quiet line under a finished reply ("3 steps · sources"). The steps part opens the steps in plain words and the sources part
+ * opens the sheet of what HQ used; each is its own 44 dp target. Replaces the two separate footers the design retired (board T-Rules).
+ */
 @Composable
-private fun WhatUsedLink(onClick: () -> Unit) {
-    Box(Modifier.padding(top = 4.dp).minimumInteractiveComponentSize().clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.CenterStart) {
-        Text(stringResource(R.string.chat_what_used), style = HqType.ToolLine, color = Mts.BrandBlue)
-    }
-}
-
-/** The collapsed "What I did" line under a finished reply; one tap shows the steps in plain words. */
-@Composable
-private fun ToolLine(tools: List<ToolStep>) {
+private fun QuietFooter(tools: List<ToolStep>, onUsed: (() -> Unit)?) {
     var open by remember { mutableStateOf(false) }
     val lines = remember(tools) { ToolWords.lines(tools) }
-    val count = androidx.compose.ui.res.pluralStringResource(R.plurals.chat_steps, lines.size, lines.size)
-    Column(Modifier.padding(top = 8.dp)) {
-        Row(
-            Modifier.fillMaxWidth().minimumInteractiveComponentSize().clickable { open = !open }
-                .semantics { role = Role.Button; stateDescription = if (open) "Expanded" else "Collapsed" },
-            horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("What I did · $count", style = HqType.ToolLine, color = Mts.InkMuted)
-            Icon(HqIcons.ChevronDown, null, Modifier.size(18.dp).rotate(if (open) 180f else 0f), tint = Mts.InkMuted)
+    val steps = androidx.compose.ui.res.pluralStringResource(R.plurals.chat_quiet_steps, lines.size, lines.size)
+    val expanded = stringResource(if (open) R.string.inbox_update_expanded else R.string.inbox_update_collapsed)
+    Column(Modifier.padding(top = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).clickable(role = Role.Button) { open = !open }.semantics { stateDescription = expanded },
+                contentAlignment = Alignment.CenterStart,
+            ) { Text(steps, style = HqType.ToolLine, color = Mts.InkMuted) }
+            if (onUsed != null) {
+                Text("\u00B7", style = HqType.ToolLine, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 6.dp))
+                Box(Modifier.defaultMinSize(minWidth = 44.dp, minHeight = 44.dp).clickable(role = Role.Button, onClick = onUsed), contentAlignment = Alignment.CenterStart) {
+                    Text(stringResource(R.string.chat_quiet_sources), style = HqType.ToolLine, color = Mts.BrandBlue)
+                }
+            }
         }
         if (open) lines.forEach { Step(it.text(), done = true) }
     }

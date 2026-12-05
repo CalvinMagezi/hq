@@ -5481,6 +5481,7 @@
     <string name="id_chip_label">Show the whole id %1$s</string>
     <string name="id_chip_hide_label">Show the short id</string>
     <string name="chat_table_full_title">Table</string>
+    <string name="chat_table_expand_label">open the table full screen</string>
     <string name="topic_word">Topic</string>
     <string name="topic_day_today">Today</string>
     <string name="topic_day_yesterday">Yesterday</string>

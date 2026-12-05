@@ -5499,6 +5499,7 @@ chat_quiet_sources: "sources"
 id_chip_label: "Show the whole id {id}"
 id_chip_hide_label: "Show the short id"
 chat_table_full_title: "Table"
+chat_table_expand_label: "open the table full screen"
 
 # Topics: cards, markers, groups and tag headers in the one chat
 topic_word: "Topic"

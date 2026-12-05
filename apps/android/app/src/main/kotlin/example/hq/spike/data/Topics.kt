@@ -1,0 +1,236 @@
+package example.hq.spike.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/*
+ * The wire of Topics, contract version 1 (docs/TOPICS_CONTRACT.md; the Rust shapes are hq_db::topics::wire and its tests pin each
+ * JSON). A topic is a view over messages of the one main chat, never a chat: the word in the code and the API is `topic`, and
+ * `thread` keeps meaning a chat. Everything here reads defensively: a field or an item kind this app does not know is skipped.
+ */
+
+/** The objects of an array, skipping any element that is not one: a malformed entry is dropped, never an error. */
+internal fun JSONArray?.objectsLenient(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }
+
+/** A topic named inside another object. [tag] has no `#`. */
+data class TopicRef(val id: String, val tag: String, val name: String) {
+    companion object {
+        fun from(o: JSONObject?): TopicRef? {
+            if (o == null) return null
+            val id = o.optString("id", "").ifBlank { return null }
+            return TopicRef(id, o.optString("tag", ""), o.optString("name", ""))
+        }
+
+        fun listFrom(a: JSONArray?): List<TopicRef> = a.objectsLenient().mapNotNull(::from)
+    }
+}
+
+enum class TopicState { Open, Settled }
+
+data class Topic(
+    val ref: TopicRef,
+    val state: TopicState,
+    val keptOpen: Boolean,
+    val initiativeId: String?,
+    val createdAt: String,
+    val lastActivityAt: String,
+    val settledAt: String?,
+    val messageCount: Int,
+    /** The latest stretch is folded into a card. */
+    val folded: Boolean,
+    /** Something in it waits on the owner; such a card is never collapsed into a group. */
+    val needsOwner: Boolean,
+    /** A helper or task of this topic is running. */
+    val running: Boolean,
+) {
+    val id: String get() = ref.id
+    val name: String get() = ref.name
+    val tag: String get() = ref.tag
+
+    companion object {
+        /** A topic page object: the topic's own fields sit beside the ref's (`id`, `tag`, `name`). */
+        fun from(o: JSONObject?): Topic? {
+            val ref = TopicRef.from(o) ?: return null
+            return Topic(
+                ref = ref,
+                state = if (o!!.optString("state") == "settled") TopicState.Settled else TopicState.Open,
+                keptOpen = o.optBoolean("kept_open", false),
+                initiativeId = o.optStringOrNull("initiative_id"),
+                createdAt = o.optString("created_at", ""),
+                lastActivityAt = o.optString("last_activity_at", ""),
+                settledAt = o.optStringOrNull("settled_at"),
+                messageCount = o.optInt("message_count", 0),
+                folded = o.optBoolean("folded", false),
+                needsOwner = o.optBoolean("needs_owner", false),
+                running = o.optBoolean("running", false),
+            )
+        }
+
+        fun listFrom(a: JSONArray?): List<Topic> = a.objectsLenient().mapNotNull(::from)
+    }
+}
+
+/** `GET /api/topics/config`. A 404 means an old server: the app shows the flat chat and no topic UI. */
+data class TopicsConfig(val contract: Int, val enabled: Boolean, val foldAfterMinutes: Int, val settleAfterDays: Int) {
+    companion object {
+        fun from(o: JSONObject) = TopicsConfig(o.optInt("contract", 0), o.optBoolean("enabled", false), o.optInt("fold_after_minutes", 60), o.optInt("settle_after_days", 7))
+    }
+}
+
+/** One entry of the mixed list `view=topics` returns, oldest first. Render by [itemId]. */
+sealed interface TopicItem {
+    val itemId: String
+
+    /** A message exactly as the flat chat sends it; [topic] is set when it belongs to one (for a `#tag` label). */
+    data class Msg(override val itemId: String, val message: StoredMessage, val topic: TopicRef?) : TopicItem
+
+    /** A folded topic's latest stretch: [count] messages are hidden behind it. [stretches] earlier stretches show as [Marker]s. */
+    data class Card(
+        override val itemId: String, val topic: TopicRef, val foldId: String, val count: Int, val firstMessageId: String, val lastMessageId: String,
+        val stretches: Int, val line: String?, val needsOwner: Boolean, val running: Boolean, val foldedAt: String, val lastActivityAt: String,
+        /** Time of the stretch's first message; empty from a server that does not send it yet. */
+        val firstAt: String = "",
+        /** Present only while the undo route would still accept it: show Undo only when it is set. */
+        val undoEvent: Long? = null,
+    ) : TopicItem
+
+    /** An earlier folded stretch of a topic, one line at its own time. */
+    data class Marker(
+        override val itemId: String, val topic: TopicRef, val foldId: String, val count: Int, val firstMessageId: String, val lastMessageId: String, val at: String,
+        /** Time of the stretch's first message ([at] stays the last one's); empty from an older server. */
+        val firstAt: String = "",
+    ) : TopicItem
+
+    /** Above each stretch of a settled topic, so its messages read under their `#tag`. */
+    data class TagHeader(override val itemId: String, val topic: TopicRef, val at: String) : TopicItem
+
+    /** Neighbouring quiet cards collapsed into one "N topics" row; [topics] is at most three, newest first. */
+    data class Group(override val itemId: String, val count: Int, val topics: List<TopicRef>, val foldIds: List<String>, val firstAt: String, val lastAt: String) : TopicItem
+}
+
+/** `GET /api/threads/{id}/messages?view=topics` and `GET /api/topics/{id}/messages`. [flat] means every item is a message. */
+data class TopicsView(val flat: Boolean, val rev: Long, val items: List<TopicItem>, val older: String?, val newer: String?) {
+    val messages: List<StoredMessage> get() = items.filterIsInstance<TopicItem.Msg>().map { it.message }
+}
+
+/** What to open for a deep link to one message. [topic] is null when the message is loose; [foldId] when nothing hides it. */
+data class Placement(val topic: TopicRef?, val foldId: String?, val settled: Boolean)
+
+data class LinkedTask(val id: String, val displayId: String, val title: String, val status: String)
+data class LinkedSession(val id: String, val name: String, val state: String)
+data class RelatedTopic(val topic: TopicRef, val kind: String, val score: Double)
+
+/** `GET /api/topics/{id}`: a topic's page. [summary] and [related] are empty until the server builds them (R4, R5). */
+data class TopicDetail(
+    val topic: Topic, val stretches: Int, val tasks: List<LinkedTask>, val sessions: List<LinkedSession>, val pullRequests: List<String>,
+    val related: List<RelatedTopic>, val summary: String?,
+)
+
+/** The answer to every topic action. [undoEvent] is what the undo route takes; [topics] are the topics the action changed. */
+data class TopicActionResult(val rev: Long, val undoEvent: Long?, val topics: List<Topic>, val foldId: String?)
+
+/** What an edit from main would drop: messages that belong to topics (`GET /api/threads/{id}/edit-impact`). */
+data class EditImpact(val messages: Int, val topics: List<TopicRef>)
+
+/** `topics:sync`: topics of [threadId] changed; a client holding a smaller [rev] refetches what it shows. */
+data class TopicsSyncFrame(val threadId: String?, val rev: Long, val topicIds: List<String>)
+
+/** Where a folded or moved message goes. */
+sealed interface TopicTarget {
+    data class Existing(val id: String) : TopicTarget
+    data class Named(val name: String) : TopicTarget
+    data object Loose : TopicTarget
+
+    fun toJson(): Any = when (this) {
+        is Existing -> JSONObject().put("topic", JSONObject().put("id", id))
+        is Named -> JSONObject().put("new", JSONObject().put("name", name))
+        Loose -> "loose"
+    }
+}
+
+/** The codes an action's `{"error": "<code>"}` answer carries, so the app can say what went wrong in words. */
+enum class TopicError(val code: String) {
+    UnknownTopic("unknown_topic"), UnknownMessage("unknown_message"), TopicsOff("topics_off"), Changed("changed"), AlreadyUndone("already_undone"),
+    BadName("bad_name"), BadMessages("bad_messages"), SameTopic("same_topic"), OwnerOnly("owner_only");
+
+    companion object {
+        fun of(code: String?): TopicError? = entries.firstOrNull { it.code == code }
+        fun of(e: HqUnavailable): TopicError? = of(e.serverMessage)
+    }
+}
+
+/** Reads the JSON of the topics routes. Pure, so every shape is tested without a phone. */
+object TopicsWire {
+    fun config(body: String): TopicsConfig = TopicsConfig.from(JSONObject(body))
+
+    fun item(o: JSONObject): TopicItem? = try {
+        val id = o.optString("item_id", "").ifBlank { null }
+        when (o.optString("kind")) {
+            "message" -> id?.let { i -> o.optJSONObject("message")?.let { TopicItem.Msg(i, StoredMessage.from(it), TopicRef.from(o.optJSONObject("topic"))) } }
+            "card" -> id?.let { i -> TopicRef.from(o.optJSONObject("topic"))?.let { t ->
+                TopicItem.Card(
+                    i, t, o.optString("fold_id", ""), o.optInt("count", 0), o.optString("first_message_id", ""), o.optString("last_message_id", ""),
+                    o.optInt("stretches", 0), o.optStringOrNull("line")?.takeIf { it.isNotBlank() }, o.optBoolean("needs_owner", false), o.optBoolean("running", false),
+                    o.optString("folded_at", ""), o.optString("last_activity_at", ""),
+                    o.optString("first_at", ""), if (o.has("undo_event") && !o.isNull("undo_event")) o.optLong("undo_event") else null,
+                )
+            } }
+            "marker" -> id?.let { i -> TopicRef.from(o.optJSONObject("topic"))?.let { t ->
+                TopicItem.Marker(i, t, o.optString("fold_id", ""), o.optInt("count", 0), o.optString("first_message_id", ""), o.optString("last_message_id", ""), o.optString("at", ""), o.optString("first_at", ""))
+            } }
+            "tag_header" -> id?.let { i -> TopicRef.from(o.optJSONObject("topic"))?.let { TopicItem.TagHeader(i, it, o.optString("at", "")) } }
+            "group" -> id?.let { i ->
+                TopicItem.Group(i, o.optInt("count", 0), TopicRef.listFrom(o.optJSONArray("topics")), o.optJSONArray("fold_ids").strings(), o.optString("first_at", ""), o.optString("last_at", ""))
+            }
+            // A kind this app does not know is skipped, never an error (contract rule 1).
+            else -> null
+        }
+    } catch (e: org.json.JSONException) {
+        null
+    }
+
+    fun view(body: String): TopicsView {
+        val o = JSONObject(body)
+        return TopicsView(
+            flat = o.optString("view") != "topics",
+            rev = o.optLong("rev", 0),
+            items = o.optJSONArray("items").objectsLenient().mapNotNull(::item),
+            older = o.optStringOrNull("older"),
+            newer = o.optStringOrNull("newer"),
+        )
+    }
+
+    fun placement(body: String): Placement {
+        val o = JSONObject(body)
+        return Placement(TopicRef.from(o.optJSONObject("topic")), o.optStringOrNull("fold_id"), o.optBoolean("settled", false))
+    }
+
+    fun detail(body: String): TopicDetail? {
+        val o = JSONObject(body)
+        val topic = Topic.from(o.optJSONObject("topic")) ?: return null
+        return TopicDetail(
+            topic, o.optInt("stretches", 0),
+            o.optJSONArray("tasks").objectsLenient().map { LinkedTask(it.optString("id"), it.optString("display_id"), it.optString("title"), it.optString("status")) },
+            o.optJSONArray("sessions").objectsLenient().map { LinkedSession(it.optString("id"), it.optString("name"), it.optString("state")) },
+            o.optJSONArray("pull_requests").strings(),
+            o.optJSONArray("related").objectsLenient().mapNotNull { r -> TopicRef.from(r.optJSONObject("topic"))?.let { RelatedTopic(it, r.optString("kind"), r.optDouble("score", 0.0)) } },
+            o.optStringOrNull("summary")?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    fun topics(body: String): List<Topic> = Topic.listFrom(JSONObject(body).optJSONArray("topics"))
+
+    fun action(o: JSONObject) = TopicActionResult(
+        rev = o.optLong("rev", 0),
+        undoEvent = if (o.has("undo_event") && !o.isNull("undo_event")) o.optLong("undo_event") else null,
+        topics = Topic.listFrom(o.optJSONArray("topics")),
+        foldId = o.optStringOrNull("fold_id"),
+    )
+
+    fun editImpact(body: String): EditImpact {
+        val o = JSONObject(body)
+        return EditImpact(o.optInt("messages", 0), TopicRef.listFrom(o.optJSONArray("topics")))
+    }
+
+    fun sync(thread: String?, o: JSONObject) = TopicsSyncFrame(thread, o.optLong("rev", 0), o.optJSONArray("topic_ids").strings())
+}

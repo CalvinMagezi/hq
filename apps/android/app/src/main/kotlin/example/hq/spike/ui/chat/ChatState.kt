@@ -2,6 +2,7 @@ package example.hq.spike.ui.chat
 
 import example.hq.spike.data.Offer
 import example.hq.spike.data.ToolStep
+import example.hq.spike.data.WorkMeta
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.chat.blocks.Attachments
 
@@ -38,14 +39,16 @@ data class UiMessage(
     val starred: Boolean = false,
     /** Sent off the record, or HQ's reply to such a message: kept out of HQ's memory, summaries and search. */
     val offRecord: Boolean = false,
+    /** The piece of work that wrote this message and whether it is an owner-facing notice; the chat groups helper lines by it. */
+    val work: WorkMeta = WorkMeta(),
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
-        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList()): UiMessage {
+        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta()): UiMessage {
             // Only the user's own messages carry the marker; a model reply that contains one is just text.
-            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord)
+            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
             val (text, files) = Attachments.split(content)
-            return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord)
+            return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
         }
     }
 }

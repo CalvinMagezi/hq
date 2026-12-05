@@ -37,6 +37,7 @@ import androidx.compose.ui.text.withStyle
 import example.hq.spike.ui.theme.Mts
 
 private val INLINE = Regex("\\*\\*(.+?)\\*\\*|`{1,2}([^`]+)`{1,2}|\\[\\[([^\\]]+)]]|\\[([^\\]]+)]\\(([^)]+)\\)")
+private val IdLinkStyle = TextLinkStyles(SpanStyle(color = Mts.BrandBlue, fontFamily = FontFamily.Monospace, background = Mts.Surface200))
 private val LinkStyle = TextLinkStyles(SpanStyle(color = Mts.BrandBlue, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline))
 
 /**
@@ -44,10 +45,10 @@ private val LinkStyle = TextLinkStyles(SpanStyle(color = Mts.BrandBlue, fontWeig
  * recognises (a backticked vault path, a link to a `.md` file). A note reference is a blue, bold, underlined
  * link that calls [onOpenNote]; any other link opens in the browser.
  */
-fun inlineText(text: String, onOpenNote: (String) -> Unit, onOpenUrl: (String) -> Unit, onOpenCalendar: (CalendarLink) -> Unit = {}, onOpenContact: (ContactLink) -> Unit = {}): AnnotatedString = buildAnnotatedString {
+fun inlineText(text: String, onOpenNote: (String) -> Unit, onOpenUrl: (String) -> Unit, onOpenCalendar: (CalendarLink) -> Unit = {}, onOpenContact: (ContactLink) -> Unit = {}, onOpenId: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
     var at = 0
     for (m in INLINE.findAll(text)) {
-        append(text.substring(at, m.range.first))
+        appendWords(text.substring(at, m.range.first), onOpenId)
         at = m.range.last + 1
         val bold = m.groups[1]?.value
         val code = m.groups[2]?.value
@@ -61,7 +62,21 @@ fun inlineText(text: String, onOpenNote: (String) -> Unit, onOpenUrl: (String) -
             else -> externalOrNote(label!!, href!!, onOpenNote, onOpenUrl, onOpenCalendar, onOpenContact)
         }
     }
-    append(text.substring(at))
+    appendWords(text.substring(at), onOpenId)
+}
+
+/**
+ * Plain words, with a long session or task id drawn as a short chip when [onOpenId] is set. The whole id is behind a tap.
+ * Code spans and links are not passed through here, so a path or a command that holds an id still copies exactly.
+ */
+private fun AnnotatedString.Builder.appendWords(words: String, onOpenId: ((String) -> Unit)?) {
+    if (onOpenId == null || words.isEmpty()) { append(words); return }
+    for (part in IdChips.split(words)) {
+        when (part) {
+            is IdChips.Part.Words -> append(part.text)
+            is IdChips.Part.Id -> withLink(LinkAnnotation.Clickable("id:${part.full}", IdLinkStyle) { onOpenId(part.full) }) { append(IdChips.short(part.full)) }
+        }
+    }
 }
 
 private fun AnnotatedString.Builder.codeSpan(code: String, onOpenNote: (String) -> Unit) {
@@ -100,10 +115,10 @@ private val ExternalIcon = mapOf(
 
 /** A paragraph of reply text with its links live. */
 @Composable
-fun RichText(text: String, style: TextStyle, color: Color, onOpenNote: (String) -> Unit, modifier: Modifier = Modifier) {
+fun RichText(text: String, style: TextStyle, color: Color, onOpenNote: (String) -> Unit, modifier: Modifier = Modifier, onOpenId: ((String) -> Unit)? = null) {
     val uri = LocalUriHandler.current
     val context = LocalContext.current
-    val annotated = remember(text, onOpenNote) { inlineText(text, onOpenNote, { uri.openUri(it) }, { openCalendarEvent(context, it) }, { openContact(context, it) }) }
+    val annotated = remember(text, onOpenNote, onOpenId) { inlineText(text, onOpenNote, { uri.openUri(it) }, { openCalendarEvent(context, it) }, { openContact(context, it) }, onOpenId) }
     Text(annotated, style = style, color = color, modifier = modifier, inlineContent = ExternalIcon)
 }
 
