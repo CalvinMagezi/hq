@@ -62,10 +62,6 @@
     <string name="fail_stop_reply_unreachable">Couldn\'t stop the reply. Your HQ can\'t be reached. Try again when it\'s back.</string>
     <string name="fail_stop_reply_offline">Couldn\'t stop the reply. You\'re offline. Try again when you\'re back online.</string>
     <string name="fail_stop_reply_no_reply">Couldn\'t stop the reply. HQ didn\'t answer in time. Try again.</string>
-    <string name="fail_archive_chat_starting">Couldn\'t archive this chat. HQ is still starting. Try again in a moment.</string>
-    <string name="fail_archive_chat_unreachable">Couldn\'t archive this chat. Your HQ can\'t be reached. Try again when it\'s back.</string>
-    <string name="fail_archive_chat_offline">Couldn\'t archive this chat. You\'re offline. Try again when you\'re back online.</string>
-    <string name="fail_archive_chat_no_reply">Couldn\'t archive this chat. HQ didn\'t answer in time. Try again.</string>
     <string name="fail_undo_too_late">Couldn\'t undo, too late or changed elsewhere.</string>
     <string name="fail_load_recent_no_reply">Couldn\'t load Recent. HQ didn\'t answer in time. Try again.</string>
     <string name="fail_load_pinned_no_reply">Couldn\'t load Pinned. HQ didn\'t answer in time. Try again.</string>
@@ -1242,8 +1238,6 @@
     <string name="chat_set_titles_item">Let HQ name chats</string>
     <string name="chat_set_titles_line">HQ writes a short title after a chat\'s first reply. Click a chat\'s title to rename it.</string>
     <string name="chat_set_titles_shared">This one applies to HQ itself, on every device.</string>
-    <string name="chat_rename_label">Chat name</string>
-    <string name="chat_rename_failed">Could not rename the chat. Try again.</string>
     <string name="chat_private_label">Keep this chat out of what HQ remembers</string>
     <string name="chat_private_note">Private chat. HQ brings up no notes here and learns nothing from it.</string>
     <string name="chat_private_failed">Could not change that. Try again.</string>
@@ -1370,7 +1364,6 @@
     <string name="data_idle_body">HQ aims for under 1 MB an hour.</string>
     <string name="data_note">HQ gets changes over one link and pauses while this tab is hidden. It follows your browser\'s data saver. Big readers, like PDF and spreadsheets, load only when opened.</string>
     <string name="newer_hq">A newer HQ is running. Reload to keep going.</string>
-    <string name="fail_archive_chat_newer">Couldn\'t archive this chat. A newer HQ is running. Reload to keep going.</string>
     <string name="fail_clear_updates_newer">Couldn\'t clear the updates. A newer HQ is running. Reload to keep going.</string>
     <string name="fail_delete_limit_newer">Couldn\'t delete the limit. A newer HQ is running. Reload to keep going.</string>
     <string name="data_chat_first">Opening Chat</string>
@@ -1460,7 +1453,6 @@
     <string name="approval_more">Shortened here. The whole request is in its details.</string>
     <string name="approval_other_answers">Other answers</string>
     <string name="approval_answer_on_page">Answer on its page</string>
-    <string name="restored_chat">Chat restored</string>
     <string name="restored_updates">Updates restored</string>
     <string name="restored_task">Task restored</string>
     <string name="restored_limit">Limit restored</string>
@@ -2232,7 +2224,6 @@
     <string name="chat_group_today">Today</string>
     <string name="chat_show_chats">Show your chats</string>
     <string name="chat_row_unread">New reply</string>
-    <string name="chat_row_archive">Archive chat</string>
     <string name="chat_table_size">%1$s rows · %2$s columns</string>
     <string name="chat_table_copy">Copy table</string>
     <string name="chat_table_expand">Expand table</string>

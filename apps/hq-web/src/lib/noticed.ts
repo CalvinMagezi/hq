@@ -2,7 +2,6 @@
 const KEY = 'hq-noticed'
 
 export const NOTICED_NAMES = [
-  'undo.chat_archived',
   'undo.inbox_cleared',
   'undo.limit_deleted',
   'undo.note_deleted',

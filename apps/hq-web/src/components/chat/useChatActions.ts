@@ -1,13 +1,9 @@
-import { useCallback } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useThreadStore, type ThreadMessage } from '~/store/threadStore'
-import { toastUndo, toastAlert, useToasts } from '~/lib/toast'
+import { toastAlert, useToasts } from '~/lib/toast'
 import { makeTaskDraft, saveReplyToVault } from '~/lib/saveReply'
-import { failureLine } from '~/lib/version'
 import { t } from '~/strings'
-import { sharedConnectionNow } from '~/lib/connection'
-import { archiveChatKey } from '~/lib/failureWords'
-import { threadApi, refreshThreads } from '~/lib/threadApi'
+import { threadApi } from '~/lib/threadApi'
 import { nextStarToast, rememberStarToast } from '~/lib/starToast'
 import { type MadeNote } from '~/lib/replySources'
 import { useVaultNoteStore } from '~/store/vaultNoteStore'
@@ -21,34 +17,10 @@ interface Args {
   focusInput: () => void
 }
 
-/** What the person does to one message or to the chat itself: star, keep, make a task, rename, close off, archive, open a made note. */
+/** What the person does to one message or to the chat itself: star, keep, make a task, close off, open a made note. */
 export function useChatActions({ activeThreadId, setShelfOpen, draft, focusInput }: Args) {
   const navigate = useNavigate()
-  const setActiveThread = useThreadStore((s) => s.setActiveThread)
   const threads = useThreadStore((s) => s.threads)
-
-  const archiveThread = useCallback(async (id: string) => {
-    // The main chat is never archived (HQ refuses it too): every app writes to it.
-    if (useThreadStore.getState().threads.some((x) => x.threadId === id && x.main)) return
-    try {
-      await threadApi.archiveThread(id)
-      const next = useThreadStore.getState().threads.filter((t) => t.threadId !== id)
-      useThreadStore.getState().setThreads(next)
-      if (useThreadStore.getState().activeThreadId === id) setActiveThread(next.find((x) => x.main)?.threadId ?? next[0]?.threadId ?? null)
-      toastUndo(
-        t('undo_chat_archived'),
-        async () => {
-          await threadApi.unarchiveThread(id)
-          await refreshThreads()
-        },
-        t('restored_chat'),
-        'undo.chat_archived',
-      )
-    } catch (err) {
-      console.error('ChatView: failed to archive chat', err)
-      toastAlert(failureLine(err, 'fail_archive_chat_newer', t(archiveChatKey(sharedConnectionNow()))))
-    }
-  }, [setActiveThread])
 
   /** Stars or unstars a message: shown at once, put back if HQ refuses. The first few stars say where the message went. */
   const starMessage = (m: ThreadMessage) => {
@@ -98,18 +70,6 @@ export function useChatActions({ activeThreadId, setShelfOpen, draft, focusInput
     focusInput()
   }
 
-  /** The person names the chat. It shows at once; if HQ refuses, the old name comes back. */
-  const renameChat = (next: string) => {
-    if (!activeThreadId) return
-    const id = activeThreadId
-    const before = threads.find((x) => x.threadId === id)?.title
-    useThreadStore.getState().updateThread(id, { title: next })
-    threadApi.renameThread(id, next).catch(() => {
-      if (before !== undefined) useThreadStore.getState().updateThread(id, { title: before })
-      toastAlert(t('chat_rename_failed'))
-    })
-  }
-
   /** The person closes the chat off from memory, or opens it again. It shows at once; if HQ refuses, it goes back. */
   const togglePrivate = () => {
     if (!activeThreadId) return
@@ -129,5 +89,5 @@ export function useChatActions({ activeThreadId, setShelfOpen, draft, focusInput
     else useVaultNoteStore.getState().openNote(note.path)
   }
 
-  return { archiveThread, starMessage, saveReply, makeTaskFrom, renameChat, togglePrivate, openMade }
+  return { starMessage, saveReply, makeTaskFrom, togglePrivate, openMade }
 }

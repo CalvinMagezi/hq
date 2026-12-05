@@ -38,8 +38,7 @@ describe('chat titles', () => {
     expect(html).toContain('Let HQ name chats')
     expect(html).toMatch(/aria-checked="true"[^>]*aria-labelledby="st-titles-label"/)
   })
-  test('a title can be pressed to rename it, but only when the chat exists', () => {
-    expect(renderToStaticMarkup(createElement(ChatTitle, { title: 'Shop stock', onRename: () => undefined }))).toContain('hq-title-btn')
-    expect(renderToStaticMarkup(createElement(ChatTitle, { title: 'New chat' }))).not.toContain('hq-title-btn')
+  test('the title is only read: there is one long chat, so nothing renames it', () => {
+    expect(renderToStaticMarkup(createElement(ChatTitle, { title: 'Shop stock' }))).not.toContain('<button')
   })
 })

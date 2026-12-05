@@ -50,8 +50,8 @@ describe('a newer HQ than the open page', () => {
     const err = await readJson(res).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(HqHttpError)
     expect(useToasts.getState().toasts.map((x) => x.text)).toEqual([NEWER_TEXT])
-    expect(failureLine(err, 'fail_archive_chat_newer', 'other')).toBe("Couldn't archive this chat. A newer HQ is running. Reload to keep going.")
-    expect(failureLine(new HqHttpError('x', 500), 'fail_archive_chat_newer', 'other')).toBe('other')
+    expect(failureLine(err, 'fail_delete_limit_newer', 'other')).toBe("Couldn't delete the limit. A newer HQ is running. Reload to keep going.")
+    expect(failureLine(new HqHttpError('x', 500), 'fail_delete_limit_newer', 'other')).toBe('other')
   })
 })
 
