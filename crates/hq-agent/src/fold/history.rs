@@ -67,7 +67,10 @@ pub fn history_from(db: &Database, thread_id: &str, view: Result<ThreadView>) ->
                 "thread taint unreadable; treating it as tainted: {e:#}"
             )
         });
-    history_of(&view, legacy)
+    let mut history = history_of(&view, legacy);
+    // The main chat's topic list goes last, so a change in topics never rewrites what came before.
+    super::topic_index::append(&mut history, db, thread_id);
+    history
 }
 
 /// The view as history messages: its fold blocks, oldest first, then the messages after the

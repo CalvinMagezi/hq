@@ -182,6 +182,15 @@ fetch for the rest of its life; it asks while the reply that read outside text i
 the model. The addresses a chat saw arrive (`hq_db::thread_seen_urls`) are still kept per thread
 for seven days, unchanged.
 
+### The topic index
+
+With Topics on, the main chat's history ends with one short message listing the open topics
+(`hq_agent::fold::topic_index`, built from `hq_db::topics::index`). One line written from outside
+text would taint every turn, so a name gets in only through `hq_db::topics::trust::model_name`: the
+owner's own words, or an initiative none of whose tasks is `origin_tainted`. A name HQ made up never
+gets in, and names are flattened to one plain line (no quotes, brackets or line breaks). The index
+goes into HQ's own turns only, never into a helper's brief. Nothing in it comes from a message body.
+
 ## Tests
 
 `crates/hq-agent/src/governance/injection_tests.rs` stubs a `web_fetch` that

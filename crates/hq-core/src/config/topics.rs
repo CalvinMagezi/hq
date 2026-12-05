@@ -10,8 +10,8 @@ pub struct TopicsConfig {
     #[serde(default)]
     pub enabled: bool,
 
-    /// Minutes with nothing from the owner on any device before quiet topics fold by themselves
-    /// (R4; read-only until then).
+    /// Minutes with nothing from the owner on any device before quiet topics fold by themselves.
+    /// Messages the owner has not seen are never folded.
     #[serde(default = "default_fold_after_minutes")]
     pub fold_after_minutes: u32,
 

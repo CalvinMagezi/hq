@@ -39,6 +39,7 @@ pub(crate) const MAPPED: &[Mapped] = &[
     m("topic_messages", "thread_id", Thing::ChatThread),
     m("topic_folds", "thread_id", Thing::ChatThread),
     m("topic_events", "thread_id", Thing::ChatThread),
+    m("chat_seen", "thread_id", Thing::ChatThread),
     m(
         "topic_fold_messages",
         "(SELECT f.thread_id FROM topic_folds f WHERE f.id = fold_id)",

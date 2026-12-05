@@ -71,7 +71,7 @@ fn refuse(e: ActionError) -> ApiError {
 }
 
 /// Tells every device a topic changed so each refetches what it shows.
-fn broadcast_sync(state: &WsState, thread_id: &str, rev: i64, topic_ids: Vec<String>) {
+pub(crate) fn broadcast_sync(state: &WsState, thread_id: &str, rev: i64, topic_ids: Vec<String>) {
     let frame = SyncFrame {
         kind: SYNC_FRAME_TYPE.into(),
         thread_id: thread_id.to_string(),
