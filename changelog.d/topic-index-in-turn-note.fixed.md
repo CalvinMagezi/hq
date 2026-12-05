@@ -1,0 +1,1 @@
+**The topic list no longer breaks the prompt cache.** With Topics on, the short list of your topics rode at the end of the chat history, in front of the point where a provider's cache stops. It now goes in the per-turn note after that point, so the history behind it can be reused from one message to the next.
