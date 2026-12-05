@@ -128,6 +128,42 @@ pub(crate) fn file_reply(db: &hq_db::Database, message_id: &str, topic: Option<&
     }
 }
 
+/// Puts the topics a reply read into its meta as `from_topics` (the chips), as the owner sees them.
+/// Nothing is added for a topic that is gone or removed.
+pub(crate) fn add_from_topics(
+    db: &hq_db::Database,
+    meta: &mut Option<serde_json::Value>,
+    topic_ids: &[String],
+) {
+    if topic_ids.is_empty() {
+        return;
+    }
+    let refs = db
+        .with_conn(|c| hq_db::topics::read::from_topics(c, topic_ids))
+        .unwrap_or_default();
+    if refs.is_empty() {
+        return;
+    }
+    let meta = meta.get_or_insert_with(|| serde_json::Value::Object(Default::default()));
+    meta["from_topics"] = serde_json::to_value(refs).unwrap_or_default();
+}
+
+/// Records that a saved reply drew on these topics, so a later release can show related topics.
+pub(crate) fn link_from_topics(
+    db: &hq_db::Database,
+    reply: &hq_db::chat::ChatMessage,
+    topic_ids: &[String],
+) {
+    if topic_ids.is_empty() {
+        return;
+    }
+    if let Err(e) = db
+        .with_conn(|c| hq_db::topics::read::link(c, &reply.message_id, &reply.thread_id, topic_ids))
+    {
+        tracing::warn!("topics: could not link a reply: {e:#}");
+    }
+}
+
 #[derive(Deserialize)]
 pub(crate) struct ImpactQuery {
     from: String,

@@ -31,6 +31,8 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
     "my_tool",
     "session_search",
     "history_restore",
+    // The summary is clean (`stays_clean`); the topic's own messages are not.
+    "topic_read",
     "tool_output_read",
     "vault_read",
     "vault_batch_read",

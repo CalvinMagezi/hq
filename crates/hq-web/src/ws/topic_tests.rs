@@ -179,3 +179,54 @@ async fn hqs_reply_is_filed_in_the_topic_its_question_was() {
         .unwrap();
     assert_eq!(filed.as_deref(), Some(topic.as_str()));
 }
+
+#[tokio::test]
+async fn a_reply_that_read_a_topic_carries_a_from_chip_and_a_link() {
+    let state = state();
+    let (thread, _, topic) = chat_with_topic(&state);
+    turn_on(&state);
+    let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+    {
+        let mut r = record.lock().unwrap();
+        r.observe(&SessionEvent::TextDelta("Site is on track.".into()));
+        for (tool, result) in [
+            (
+                "topic_read",
+                json!({"topic_id": topic, "summary": "x"}).to_string(),
+            ),
+            // The same topic twice, and a tool that is not a topic read, add nothing more.
+            ("history_restore", json!({"topic_id": topic}).to_string()),
+            ("web_fetch", json!({"topic_id": "t-forged"}).to_string()),
+        ] {
+            r.observe(&SessionEvent::ToolEnd {
+                tool_name: tool.into(),
+                tool_call_id: tool.into(),
+                result: result.clone(),
+            });
+        }
+    }
+    let id = save_reply(&state.db, &thread, &record, None, false).expect("saved");
+    let (meta, linked): (Option<String>, i64) = state
+        .db
+        .with_conn(|c| {
+            let meta = c.query_row(
+                "SELECT meta FROM chat_messages WHERE message_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )?;
+            let n = c.query_row(
+                "SELECT COUNT(*) FROM topic_links WHERE message_id = ?1",
+                [&id],
+                |r| r.get(0),
+            )?;
+            Ok((meta, n))
+        })
+        .unwrap();
+    let meta: serde_json::Value = serde_json::from_str(&meta.unwrap()).unwrap();
+    let chips = meta["from_topics"].as_array().unwrap();
+    assert_eq!(chips.len(), 1, "{meta}");
+    assert_eq!(chips[0]["id"], topic);
+    assert_eq!(chips[0]["tag"], "site");
+    assert_eq!(chips[0]["name"], "Site");
+    assert_eq!(linked, 1);
+}

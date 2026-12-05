@@ -165,6 +165,7 @@ pub fn default_profile_for_agent(name: &str) -> Option<AgentProfile> {
                 // The owner's own chats and tool output, across every thread.
                 "session_search".into(),
                 "history_restore".into(),
+                "topic_read".into(),
                 "tool_output_read".into(),
             ],
             allow_tools: vec![],
@@ -387,7 +388,12 @@ mod tests {
     #[test]
     fn telegram_guest_cannot_read_the_owners_chats() {
         let profile = default_profile_for_agent("telegram_guest").unwrap();
-        let t = tools(&["session_search", "history_restore", "tool_output_read"]);
+        let t = tools(&[
+            "session_search",
+            "history_restore",
+            "topic_read",
+            "tool_output_read",
+        ]);
         assert!(filter(t, Preset::Named(profile)).is_empty());
     }
 

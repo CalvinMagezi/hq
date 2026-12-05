@@ -198,6 +198,16 @@ line of an untainted, current summary is added to the index; the owner's card an
 summary. A summary is ignored (and deleted on the next pass) as soon as a message leaves its topic
 or is deleted, so it never outlives what it was written from. Secrets are redacted before storage.
 
+HQ opens a topic with `topic_read` (`hq_tools::topic_read`; `history_restore` with a `#tag` is the same
+read). Its default part is the summary, served only when it is current, untainted and the topic's
+name passes `model_name`; that call is the one `topic_read` use that leaves the chat clean
+(`output_taints`, read by `governed_tool` before the call). `part=messages` returns the topic's own
+messages, which are outside text as far as taint goes, so it marks the turn exactly like
+`history_restore`; off-the-record messages and notices are never returned. A model that guesses an
+HQ-named tag gets no name and no summary. The tool is not registered while Topics is off and is not
+in the MCP registry. A reply that read a topic records its id in `topic_links` and shows a
+"From <topic>" chip (`meta.from_topics`, ids resolved at save, never taken from model text).
+
 The classifier (`topics.classify`, off by default) reads loose chat and can only do two things, both
 checked in code and not left to the model: file a message under a tag that was in its prompt, with
 confidence at least 0.85, and post one owner-facing offer (a notice with `meta.fold_offer`) that does

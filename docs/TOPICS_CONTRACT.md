@@ -42,7 +42,8 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | Search by `#tag` and topic, topic id on search hits | R3 |
 | Quiet topics fold by themselves after `fold_after_minutes` away (`folded_by: idle`, a `job` event, Undo works, `topics:sync` follows); no wire change | R4 |
 | `meta.fold_offer` from the classifier (`topics.classify`, off by default): a notice at the end of the chat, at most one a day; loose messages it is sure of are filed with `source: classifier` | R4 |
-| `line` on cards and `summary` on a topic (a model writes them once a topic has been quiet 15 minutes; they appear on the next fetch, no sync frame), `meta.from_topics` on replies | R4 |
+| `line` on cards and `summary` on a topic (a model writes them once a topic has been quiet 15 minutes; they appear on the next fetch, no sync frame) | R4 |
+| `meta.from_topics` on a reply that read a topic with `topic_read` or `history_restore` (at most three, owner-visible names) | R4 |
 | Settle, bring back, `group` items, `related` | R5 |
 
 Until a piece lands the route answers 404 (or the field is absent), which is the "old server"
