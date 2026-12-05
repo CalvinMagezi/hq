@@ -9,16 +9,15 @@ import { handleChatEvent } from './chatEvents'
 import { useThreadStore } from '~/store/threadStore'
 
 const enter = (over: Partial<EnterInput> = {}): EnterInput => ({
-  key: 'Enter', shiftKey: false, isComposing: false, keyCode: 13, coarse: false, paletteActive: false, enterSends: null, ...over,
+  key: 'Enter', shiftKey: false, isComposing: false, keyCode: 13, coarse: false, enterSends: null, ...over,
 })
 
-test('Enter sends, except while composing, with Shift, on a touch screen or in the slash palette', () => {
+test('Enter sends, except while composing, with Shift, or on a touch screen', () => {
   expect(enterSendsMessage(enter())).toBe(true)
   expect(enterSendsMessage(enter({ isComposing: true }))).toBe(false)
   expect(enterSendsMessage(enter({ keyCode: 229 }))).toBe(false)
   expect(enterSendsMessage(enter({ shiftKey: true }))).toBe(false)
   expect(enterSendsMessage(enter({ coarse: true }))).toBe(false)
-  expect(enterSendsMessage(enter({ paletteActive: true }))).toBe(false)
   expect(enterSendsMessage(enter({ enterSends: false }))).toBe(false)
 })
 

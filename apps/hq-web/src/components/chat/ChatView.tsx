@@ -165,7 +165,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     setReplyTo,
     focusInput,
   })
-  const { archiveThread, starMessage, saveReply, makeTaskFrom, renameChat, togglePrivate, openMade } = useChatActions({
+  const { starMessage, saveReply, makeTaskFrom, togglePrivate, openMade } = useChatActions({
     activeThreadId,
     setShelfOpen,
     draft,
@@ -183,7 +183,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const activeThread = threads.find((t) => t.threadId === activeThreadId)
 
   const title = activeThread?.title ?? t('chat_new_chat')
-  // An earlier chat is open (from a search result or an alert): the main chat is one tap back, and it cannot be archived or made Private from here.
+  // An earlier chat is open (from a search result or an alert): the main chat is one tap back, and it cannot be made Private from here.
   const inEarlierChat = !!activeThread && !activeThread.main && mainThreadId !== null
   const isPrivate = activeThread?.private === true
   // The one slot above the box: an approval wins it, then an offer. Nothing offers anything while a reply streams.
@@ -212,7 +212,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         </div>
       )}
       <div className="a-pane-head">
-        <ChatTitle title={title} onRename={activeThreadId ? renameChat : undefined} />
+        <ChatTitle title={title} />
         {modelName && (
           <Link to="/settings" className="hq-chat-model a-muted a-body-sm" title={t('settings_which_ai')}>
             {modelName}
@@ -412,7 +412,6 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           busy={watched.busy}
           onDrive={(id, drive) => void watched.setDrive(id, drive)}
           onUnwatch={(id) => void watched.unwatch(id)}
-          onArchive={inEarlierChat ? () => void archiveThread(activeThreadId) : undefined}
           threadId={activeThreadId}
         />
       }

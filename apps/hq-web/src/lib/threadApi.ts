@@ -237,8 +237,6 @@ export const threadApi = {
     hqJson(`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/star`, 'POST', { starred }),
 
   createThread: (title: string): Promise<ApiThread> => hqJson('/api/threads', 'POST', { title }),
-  renameThread: (threadId: string, title: string): Promise<{ thread_id: string; title: string }> =>
-    hqJson(`/api/threads/${encodeURIComponent(threadId)}/rename`, 'POST', { title }),
 
   /** Closes a chat off from memory (or opens it again): nothing is brought up in it or learned from it. */
   setPrivate: (threadId: string, value: boolean): Promise<{ thread_id: string; private: boolean }> =>
@@ -254,16 +252,9 @@ export const threadApi = {
   getMessagesAfter: (threadId: string, limit: number, after: string): Promise<ApiMessage[]> =>
     hqJson(`/api/threads/${encodeURIComponent(threadId)}/messages?limit=${limit}&after=${encodeURIComponent(after)}`),
 
-  archiveThread: (threadId: string): Promise<void> =>
-    hqJson(`/api/threads/${encodeURIComponent(threadId)}/archive`, 'POST'),
-
   /** Stop over HTTP, for a page whose socket dropped. Ends the reply for every tab. */
   stopThread: (threadId: string): Promise<void> =>
     hqJson(`/api/threads/${encodeURIComponent(threadId)}/stop`, 'POST'),
-
-  /** Puts an archived chat back (Undo). HQ answers 409 when it changed since. */
-  unarchiveThread: (threadId: string): Promise<void> =>
-    hqJson(`/api/threads/${encodeURIComponent(threadId)}/unarchive`, 'POST'),
 }
 
 /** Reload the chat list, and mark chats whose reply is still running on the server. */

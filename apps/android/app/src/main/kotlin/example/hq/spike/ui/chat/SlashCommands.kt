@@ -13,8 +13,6 @@ object SlashCommands {
 
     private val Retired = setOf("/clear", "/topic")
 
-    val All = emptyList<Triple<String, String, String>>()
-
     fun parse(input: String): Command? {
         val t = input.trim()
         if (!t.startsWith("/")) return null
@@ -23,8 +21,4 @@ object SlashCommands {
         val args = if (space < 0) null else t.substring(space + 1).trim().ifEmpty { null }
         return if (name in Retired) Command(name, args) else null
     }
-
-    /** The commands to offer while the field starts with a slash and no space has been typed yet. */
-    fun matching(draft: String): List<Triple<String, String, String>> =
-        if (!draft.startsWith("/") || draft.contains(' ') || draft.contains('\n')) emptyList() else All.filter { it.first.startsWith(draft.lowercase()) }
 }

@@ -403,10 +403,6 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         send(authed("/api/settings/provider-key").post(JSONObject().put("provider", provider).put("api_key", key).toString().toRequestBody("application/json".toMediaType())).build()) { }
     }
 
-    /** A new empty chat with a title, as `/topic <name>` makes. */
-    suspend fun createThread(title: String): ChatThread =
-        send(authed("/api/threads").post(JSONObject().put("title", title).toString().toRequestBody("application/json".toMediaType())).build()) { ChatThread.from(JSONObject(it)) }
-
     /**
      * Saves a file for the next message; the reply carries its vault path and is sent back with the message.
      * The file is streamed from [open], not read into memory, and the upload stops past [maxBytes].

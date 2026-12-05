@@ -13,11 +13,6 @@ export function causeOf(state: ConnectionState): FailureCause {
   return 'no_reply'
 }
 
-/** The chat archive failure line for a connection state. */
-export function archiveChatKey(state: ConnectionState): Key {
-  return `fail_archive_chat_${causeOf(state)}` as Key
-}
-
 /**
  * A failure line that exists for two causes: HQ out of reach, or any other. `unreachable` is taken
  * from the shell's state, so a drop between the request and the answer still reads as a drop.

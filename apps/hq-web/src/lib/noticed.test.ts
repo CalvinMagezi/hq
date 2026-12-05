@@ -17,11 +17,11 @@ afterEach(() => {
 
 describe('noticed', () => {
   test('counts add up', () => {
-    count('undo.chat_archived', '1.0')
-    count('undo.chat_archived', '1.0')
+    count('undo.inbox_cleared', '1.0')
+    count('undo.inbox_cleared', '1.0')
     record('first_load_ms', '1.0', 1200)
     const n = read('1.0')
-    expect(n.counts['undo.chat_archived']).toBe(2)
+    expect(n.counts['undo.inbox_cleared']).toBe(2)
     expect(n.counts.first_load_ms).toBe(1200)
   })
 

@@ -3,6 +3,7 @@ import { currentHqId, hqIdReady, keyFor } from '~/lib/savedCopy'
 import { onBeforeReload } from '~/lib/version'
 import { isSharedComputer } from '~/lib/sharedComputer'
 import { t } from '~/strings'
+import { useThreadStore } from '~/store/threadStore'
 import { MAX_ATTACHMENTS, isPreviewableImage, rejectReason, uploadChatFile, type ChatAttachment } from '~/lib/chatUploads'
 import type { PendingAttachment } from './AttachmentChips'
 
@@ -88,11 +89,6 @@ const useDraftStore = create<DraftState>()((set, get) => {
  * file picked in one chat can never be sent into another, and an upload that
  * finishes after switching chats lands in the chat it was picked in.
  */
-/** The text waiting unsent in one chat, for a "Draft" mark in the list. Empty when there is none. */
-export function useDraftText(threadId: string): string {
-  return useDraftStore((s) => s.drafts[threadId]?.text) ?? ''
-}
-
 export function useDraft(threadId: string | null | undefined) {
   const key = threadId ?? NEW_CHAT_KEY
   const draft = useDraftStore((s) => s.drafts[key]) ?? EMPTY
@@ -149,6 +145,14 @@ export function useDraft(threadId: string | null | undefined) {
     retryAttachment,
     takeReady,
   }
+}
+
+/**
+ * Where words go when something else asks HQ for the person: the one long chat's box, or the box of a chat
+ * that does not exist yet when HQ has not said which is the main chat.
+ */
+export function mainDraftKey(): string {
+  return useThreadStore.getState().threads.find((x) => x.main)?.threadId ?? NEW_CHAT_KEY
 }
 
 /** Puts refused text back into a chat's composer, unless something new was typed there since. */

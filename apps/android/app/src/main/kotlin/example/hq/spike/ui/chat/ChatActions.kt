@@ -57,7 +57,6 @@ class ChatActions(
     val onLoadNewer: () -> Unit = {},
     /** Back to the newest messages after a search result opened an old place. */
     val onToLatest: () -> Unit = {},
-    val onSlash: (String) -> Unit = {},
     val onNoteMenu: (Boolean) -> Unit = {},
     val onTogglePin: () -> Unit = {},
     val onExport: () -> Unit = {},

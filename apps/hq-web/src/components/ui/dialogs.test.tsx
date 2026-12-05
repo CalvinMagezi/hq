@@ -151,18 +151,18 @@ describe('Undo toasts (03 checks 5 and 6)', () => {
   beforeEach(() => useToasts.setState({ toasts: [] }))
   const latest = () => useToasts.getState().toasts.at(-1)!
 
-  test('Chat archived offers Undo, and Undo calls the restore and says restored', async () => {
+  test('a deleted limit offers Undo, and Undo calls the restore and says restored', async () => {
     let called = 0
-    const id = toastUndo(t('undo_chat_archived'), async () => void called++, t('restored_chat'))
-    expect(latest().text).toBe('Chat archived')
+    const id = toastUndo('Limit deleted', async () => void called++, t('restored_limit'))
+    expect(latest().text).toBe('Limit deleted')
     expect(await pressUndo(id)).toBe('restored')
     expect(called).toBe(1)
-    expect(latest().text).toBe('Chat restored')
+    expect(latest().text).toBe(t('restored_limit'))
     expect(latest().undo).toBeUndefined()
   })
 
   test('a 409 from the restore says it is too late', async () => {
-    const id = toastUndo('Chat archived', async () => Promise.reject(new HqHttpError('changed', 409)), 'Chat restored')
+    const id = toastUndo('Limit deleted', async () => Promise.reject(new HqHttpError('changed', 409)), 'Limit restored')
     expect(await pressUndo(id)).toBe('too_late')
     expect(latest().text).toBe(t('fail_undo_too_late'))
     expect(latest().kind).toBe('alert')

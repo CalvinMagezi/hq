@@ -1,15 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { archiveChatKey, offWhyUnreachable, unreachableOr } from './failureWords'
+import { offWhyUnreachable, unreachableOr } from './failureWords'
 import { savedBannerLine } from './chatConnection'
 import { t } from '~/strings'
 
 describe('failure words', () => {
-  test('archive chat names the cause', () => {
-    expect(archiveChatKey('unreachable')).toBe('fail_archive_chat_unreachable')
-    expect(archiveChatKey('offline')).toBe('fail_archive_chat_offline')
-    expect(archiveChatKey('starting')).toBe('fail_archive_chat_starting')
-    expect(archiveChatKey('connected')).toBe('fail_archive_chat_no_reply')
-  })
   test('unreachable fallback', () => {
     expect(unreachableOr('unreachable', 'fail_stop_helper_unreachable', 'x', { helper: 'A' })).toBe(t('fail_stop_helper_unreachable', { helper: 'A' }))
     expect(unreachableOr('connected', 'fail_stop_helper_unreachable', 'x', { helper: 'A' })).toBe('x')

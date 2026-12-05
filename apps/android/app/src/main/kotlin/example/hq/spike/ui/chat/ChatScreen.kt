@@ -105,7 +105,6 @@ fun ChatScreen(
                     if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, chips.takeIf { slot == SlotItem.Chips }.orEmpty())
                 }
                 if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
-                SlashPalette(state.draft, actions.onSlash, Modifier.align(Alignment.BottomCenter))
             }
             val pick = state.topics.pick
             val drop = state.topics.drop

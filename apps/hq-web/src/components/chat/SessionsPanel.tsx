@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Archive, EyeOff } from 'lucide-react'
+import { EyeOff } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
 import './chat.css'
 import { STATUS_LABELS, parseSqliteUtc } from '~/lib/tasksApi'
@@ -36,14 +36,12 @@ interface Props {
   busy: Set<string>
   onDrive: (id: string, drive: boolean) => void
   onUnwatch: (id: string) => void
-  /** Archives the chat the panel belongs to. */
-  onArchive?: () => void
   /** The chat the panel belongs to, for the folders allowed in it. */
   threadId?: string | null
 }
 
 /** The details panel: the helpers this chat watches, each with its say-yes switch and answers, and what is set for the chat. */
-export function SessionsPanel({ sessions, busy, onDrive, onUnwatch, onArchive, threadId }: Props) {
+export function SessionsPanel({ sessions, busy, onDrive, onUnwatch, threadId }: Props) {
   const [explaining, setExplaining] = useState<string | null>(null)
 
   const turn = (id: string, drive: boolean) => {
@@ -90,14 +88,6 @@ export function SessionsPanel({ sessions, busy, onDrive, onUnwatch, onArchive, t
       <p className="a-grp">{t('chat_this_chat')}</p>
       <p className="a-body-sm a-muted">{t('chat_alerts_note')}</p>
       {threadId && <AllowedFolders threadId={threadId} />}
-      {onArchive && (
-        <div className="a-btns">
-          <button type="button" onClick={onArchive} className="a-btn quiet compact">
-            <Archive className="a-ic sm" aria-hidden="true" />
-            {t('chat_row_archive')}
-          </button>
-        </div>
-      )}
       {explaining && (
         <Dialog
           kind="ask"

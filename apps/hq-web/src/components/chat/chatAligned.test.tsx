@@ -38,8 +38,9 @@ describe('Chat on the panes', () => {
     const view = read('ChatView.tsx')
     expect(view).toContain('data-testid="chat-earlier-bar"')
     expect(view).toContain("t('chat_back_to_main')")
-    // The main chat is never offered Archive or Private from here; HQ refuses both.
-    expect(view).toContain('onArchive={inEarlierChat ?')
+    // The main chat is never offered Private from here, and no chat is offered Archive or a new name: there is one long chat.
+    expect(view).not.toContain('onArchive')
+    expect(view).not.toContain('renameChat')
     expect(view).toContain('activeThread && !activeThread.main && (')
   })
   test('a saved reply can be kept as a note or started as a task, with named buttons', () => {
