@@ -432,6 +432,15 @@ impl Off {
     }
 }
 
+/// The `update_unavailable` answer: the reason when the host knows it.
+pub fn unavailable(off: Option<&Off>) -> ErrorBody {
+    let message = off.map_or_else(
+        || "this host was started without the ability to update itself".to_string(),
+        Off::message,
+    );
+    err("update_unavailable", message)
+}
+
 /// Everything the server needs to take part in an update.
 pub struct Support {
     pub updater: Arc<dyn Updater>,

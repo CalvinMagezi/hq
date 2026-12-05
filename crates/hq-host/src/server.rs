@@ -746,17 +746,10 @@ impl Conn {
     }
 
     fn updates(&self) -> Result<&Arc<crate::update::State>, ErrorBody> {
-        self.updates.as_ref().ok_or_else(|| {
-            body(
-                "update_unavailable",
-                self.updates_off
-                    .as_ref()
-                    .map(|o| o.message())
-                    .unwrap_or_else(|| {
-                        "this host was started without the ability to update itself".into()
-                    }),
-            )
-        })
+        let off = self.updates_off.as_deref();
+        self.updates
+            .as_ref()
+            .ok_or_else(|| crate::update::unavailable(off))
     }
 
     fn busy(&self) -> crate::update::Busy {
