@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn redacts_telegram_bot_tokens_bare_and_in_the_api_url() {
-        let token = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawA";
+        let token = "123456789:AAExampleExampleExampleExample12345";
         let url = format!("https://api.telegram.org/bot{token}/getFile?file_id=x");
         assert_eq!(
             redact_secrets(&url),
