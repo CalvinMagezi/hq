@@ -1,13 +1,14 @@
 use serde::{Deserialize, Serialize};
 
 /// Topics: the main chat grouped by subject, with each stretch foldable into a card
-/// (`docs/TOPICS_CONTRACT.md`). Off until switched on here or by the owner in the app, and off
-/// shows the flat chat exactly as before; nothing is lost either way.
+/// (`docs/TOPICS_CONTRACT.md`). On unless the owner switches it off here or in the app (the
+/// owner's own answer wins over this file), and off shows the flat chat exactly as before; nothing
+/// is lost either way.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TopicsConfig {
-    /// Turns topics on. The owner's own choice in the app (`owner_prefs` `topics.enabled`) counts
-    /// too, and either is enough.
-    #[serde(default)]
+    /// Turns topics on. An answer the owner gave in the app (`owner_prefs` `topics.enabled`, on or
+    /// off) wins over this key.
+    #[serde(default = "default_enabled")]
     pub enabled: bool,
 
     /// Minutes with nothing from the owner on any device before quiet topics fold by themselves.
@@ -21,12 +22,22 @@ pub struct TopicsConfig {
     #[serde(default = "default_summaries")]
     pub summaries: bool,
 
-    /// Let a model sort loose chat into your topics, and offer a new topic when six or more
-    /// messages clearly form one (`meta.fold_offer`, always your tap). The messages and the names
-    /// of topics HQ may mention go to the provider `context_fold.model` uses. Off until you turn it
-    /// on, because its mistakes are not measured yet.
-    #[serde(default)]
+    /// Tidy the chat while you are away: a model files loose chat you have read under your topics
+    /// and makes a new topic (folded out of the way, with Undo) when six or more messages clearly
+    /// form one. It only works on messages you have seen, never deletes, and says what it did in
+    /// one line. The messages and the names of topics HQ may mention go to the provider
+    /// `context_fold.model` uses, as chat folds already do. Off keeps the chat as you left it.
+    #[serde(default = "default_classify")]
     pub classify: bool,
+
+    /// Most sorting calls to the model in any 24 hours, so a long chat is read over a few nights
+    /// and a bug can never run up a bill.
+    #[serde(default = "default_classify_calls")]
+    pub classify_calls_per_day: u32,
+
+    /// Most summary calls to the model in any 24 hours.
+    #[serde(default = "default_summary_calls")]
+    pub summary_calls_per_day: u32,
 
     /// Quiet days before a topic settles back into the chat (R5; read-only until then).
     #[serde(default = "default_settle_after_days")]
@@ -60,6 +71,22 @@ impl TopicRoute {
     }
 }
 
+fn default_enabled() -> bool {
+    true
+}
+
+fn default_classify() -> bool {
+    true
+}
+
+fn default_classify_calls() -> u32 {
+    12
+}
+
+fn default_summary_calls() -> u32 {
+    24
+}
+
 fn default_fold_after_minutes() -> u32 {
     60
 }
@@ -75,10 +102,12 @@ fn default_settle_after_days() -> u32 {
 impl Default for TopicsConfig {
     fn default() -> Self {
         Self {
-            enabled: false,
+            enabled: default_enabled(),
             fold_after_minutes: default_fold_after_minutes(),
             summaries: default_summaries(),
-            classify: false,
+            classify: default_classify(),
+            classify_calls_per_day: default_classify_calls(),
+            summary_calls_per_day: default_summary_calls(),
             settle_after_days: default_settle_after_days(),
             route: TopicRoute::Off,
         }
@@ -90,18 +119,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn it_is_off_by_default_and_an_empty_block_changes_nothing() {
+    fn it_is_on_by_default_and_an_empty_block_changes_nothing() {
         let d = TopicsConfig::default();
-        assert!(!d.enabled);
+        assert!(d.enabled && d.classify);
+        assert_eq!(
+            (d.classify_calls_per_day, d.summary_calls_per_day),
+            (12, 24)
+        );
         assert_eq!((d.fold_after_minutes, d.settle_after_days), (60, 7));
         let parsed: TopicsConfig = serde_yaml::from_str("{}").unwrap();
-        assert!(!parsed.enabled);
-        assert!(parsed.summaries && !parsed.classify);
+        assert!(parsed.enabled);
+        assert!(parsed.summaries && parsed.classify);
+        let off: TopicsConfig = serde_yaml::from_str("{enabled: false, classify: false}").unwrap();
+        assert!(!off.enabled && !off.classify);
         assert_eq!(parsed.fold_after_minutes, 60);
         assert_eq!(parsed.route, TopicRoute::Off);
         let routed: TopicsConfig = serde_yaml::from_str("route: shadow").unwrap();
         assert_eq!(routed.route, TopicRoute::Shadow);
-        let on: TopicsConfig = serde_yaml::from_str("enabled: true").unwrap();
-        assert!(on.enabled && on.settle_after_days == 7);
+        assert_eq!(routed.settle_after_days, 7);
     }
 }

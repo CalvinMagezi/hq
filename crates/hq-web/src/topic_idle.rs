@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hq_agent::fold::{LlmSummarizer, Summarizer, topic_classify, topic_summary};
+use hq_db::topics::tidy::{self, Kind};
 use hq_db::topics::{auto_fold, seen, settle, store};
 
 use crate::WsState;
@@ -50,12 +51,16 @@ pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summ
         return 0;
     }
     let now = std::time::Instant::now();
-    if state.reply_notices.is_looking(now) {
-        return 0;
-    }
+    let looking = state.reply_notices.is_looking(now);
     let Ok(Some(main)) = state.db.with_conn(hq_db::chat::find_main_thread) else {
         return 0;
     };
+    // The line that says what was tidied goes out first, even when the owner has just opened the
+    // chat: it has to be there when they look.
+    say_what_was_tidied(state, &main.thread_id, looking).await;
+    if looking {
+        return 0;
+    }
     if state
         .active_chat_turns
         .read()
@@ -64,11 +69,15 @@ pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summ
     {
         return 0;
     }
-    summarize(state, &main.thread_id, summarizer).await;
-    classify(state, &main.thread_id, summarizer).await;
     let (after_minutes, settle_days) = crate::topics_api::timings(state);
     let after = chrono::Duration::minutes(i64::from(after_minutes.max(1)));
     let settle_after = chrono::Duration::days(i64::from(settle_days.max(1)));
+    summarize(state, &main.thread_id, summarizer).await;
+    // Sorting loose chat waits for the same quiet spell as folding, so a conversation that is
+    // still going is never filed from under the owner.
+    if owner_is_away(state, &main.thread_id, after).await {
+        classify(state, &main.thread_id, summarizer).await;
+    }
     let thread = main.thread_id.clone();
     let done = state
         .db_blocking(move |c| {
@@ -76,6 +85,21 @@ pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summ
             // Settle first: a topic that has been quiet for days needs no card on its way out.
             let settled = settle::run(c, &thread, now, settle_after)?;
             let folded = auto_fold::run(c, &thread, now, after)?;
+            if !folded.is_empty() {
+                let (mut messages, mut events) = (0_usize, Vec::new());
+                for o in &folded {
+                    if let Some(fold) = &o.fold_id {
+                        let n: i64 = c.query_row(
+                            "SELECT COUNT(*) FROM topic_fold_messages WHERE fold_id = ?1",
+                            [fold],
+                            |r| r.get(0),
+                        )?;
+                        messages += usize::try_from(n).unwrap_or(0);
+                    }
+                    events.extend(o.event_id);
+                }
+                tidy::record(c, &thread, Kind::Folded, messages, folded.len(), &events)?;
+            }
             let rev = store::rev(c)?;
             Ok((folded, settled, rev))
         })
@@ -103,6 +127,40 @@ pub(crate) async fn tick_with(state: &Arc<WsState>, summarizer: Option<&dyn Summ
     }
 }
 
+/// Whether the owner has been away at least `after`: nothing sent, no device showing the chat.
+async fn owner_is_away(state: &Arc<WsState>, thread_id: &str, after: chrono::Duration) -> bool {
+    let thread = thread_id.to_string();
+    let active = state
+        .db_blocking(move |c| auto_fold::owner_last_active(c, &thread))
+        .await;
+    match active {
+        Ok(Some(at)) => chrono::DateTime::parse_from_rfc3339(&at)
+            .map(|t| chrono::Utc::now() - t.with_timezone(&chrono::Utc) >= after)
+            .unwrap_or(false),
+        _ => false,
+    }
+}
+
+/// Posts the one line "Tidied N messages into M topics" once the tidy-up has been still for ten
+/// minutes, or at once when the owner is back.
+async fn say_what_was_tidied(state: &Arc<WsState>, thread_id: &str, looking: bool) {
+    let thread = thread_id.to_string();
+    let said = state
+        .db_blocking(move |c| {
+            let said = tidy::post_notice_if_ready(c, &thread, chrono::Utc::now(), looking)?;
+            Ok((said, store::rev(c)?))
+        })
+        .await;
+    match said {
+        Ok((Some(text), rev)) => {
+            tracing::info!("topics: {text}");
+            crate::topics_api::broadcast_sync(state, thread_id, rev, Vec::new());
+        }
+        Ok((None, _)) => {}
+        Err(e) => tracing::debug!("topics: could not post the tidy-up line: {e:#}"),
+    }
+}
+
 /// After a failed classifier call, how long before the next try (a provider that is down would
 /// otherwise be called every pass).
 const CLASSIFY_BACKOFF: Duration = Duration::from_secs(60 * 60);
@@ -110,8 +168,8 @@ const CLASSIFY_BACKOFF: Duration = Duration::from_secs(60 * 60);
 static CLASSIFY_RETRY_AT: std::sync::Mutex<Option<std::time::Instant>> =
     std::sync::Mutex::new(None);
 
-/// Sorts loose chat into topics when the owner has switched `topics.classify` on. A failure waits
-/// an hour; the batch is read again then, since nothing was marked as read.
+/// Sorts loose chat into topics unless the owner has switched `topics.classify` off. A failure
+/// waits an hour; the batch is read again then, since nothing was marked as read.
 async fn classify(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn Summarizer>) {
     let config = hq_core::config::HqConfig::load()
         .ok()
@@ -129,16 +187,28 @@ async fn classify(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn
     let writer: &dyn Summarizer = match summarizer {
         Some(s) => s,
         None => {
-            let fold = config.map(|c| c.context_fold).unwrap_or_default();
+            let fold = config
+                .as_ref()
+                .map(|c| c.context_fold.clone())
+                .unwrap_or_default();
             built = LlmSummarizer::from_config(&fold);
             &built
         }
     };
-    match topic_classify::classify(&state.db, thread_id, writer).await {
-        Ok(out) if out.filed > 0 || out.offered.is_some() => {
+    let cap = config.as_ref().map_or(
+        hq_core::config::TopicsConfig::default().classify_calls_per_day,
+        |c| c.topics.classify_calls_per_day,
+    );
+    match topic_classify::classify(&state.db, thread_id, writer, cap).await {
+        Ok(out) if out.capped => {
+            tracing::info!("topics: today's sorting calls are used up, the rest waits");
+        }
+        Ok(out) if out.filed > 0 || out.new_topics > 0 => {
             tracing::info!(
+                read = out.considered,
                 filed = out.filed,
-                offered = out.offered.is_some(),
+                new_topics = out.new_topics,
+                folded = out.folded,
                 "topics: loose chat sorted"
             );
         }
@@ -160,7 +230,18 @@ async fn summarize(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dy
     if config.as_ref().is_some_and(|c| !c.topics.summaries) {
         return;
     }
-    let due = match topic_summary::due(&state.db, thread_id, chrono::Utc::now()) {
+    let cap = config.as_ref().map_or(
+        hq_core::config::TopicsConfig::default().summary_calls_per_day,
+        |c| c.topics.summary_calls_per_day,
+    );
+    let left = state
+        .db
+        .with_conn(|c| tidy::calls_left(c, thread_id, Kind::SummaryCall, cap, chrono::Utc::now()))
+        .unwrap_or(0) as usize;
+    if left == 0 {
+        return;
+    }
+    let mut due = match topic_summary::due(&state.db, thread_id, chrono::Utc::now()) {
         Ok(d) if !d.is_empty() => d,
         Ok(_) => return,
         Err(e) => {
@@ -177,6 +258,14 @@ async fn summarize(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dy
             &built
         }
     };
+    due.truncate(left);
+    // A call counts when it is made, whether or not it works.
+    let _ = state.db.with_conn(|c| {
+        for _ in 0..due.len() {
+            tidy::record(c, thread_id, Kind::SummaryCall, 0, 0, &[])?;
+        }
+        Ok(())
+    });
     let written = topic_summary::write(&state.db, due, writer).await;
     if !written.is_empty() {
         tracing::info!(topics = written.len(), "topics: summaries written");
@@ -186,6 +275,13 @@ async fn summarize(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dy
 /// Starts the background pass.
 pub(crate) fn spawn(state: Arc<WsState>) {
     tokio::spawn(async move {
+        // Topics are on unless the owner turned them off, so nobody ever pressed the switch that
+        // gives history its initiative topics. Safe to repeat.
+        if crate::topics_api::enabled(&state)
+            && let Err(e) = state.db.with_conn(hq_db::topics::initiative::backfill)
+        {
+            tracing::warn!("topics: history could not be filed under its initiatives: {e:#}");
+        }
         let mut every = tokio::time::interval(TICK);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -266,6 +362,7 @@ mod tests {
     #[tokio::test]
     async fn nothing_folds_while_topics_are_off() {
         let state = state();
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
         old_chat_with_a_topic(&state);
         assert_eq!(tick(&state).await, 0);
         assert_eq!(folds(&state), 0);
@@ -340,6 +437,7 @@ mod tests {
     #[tokio::test]
     async fn presence_marks_the_chat_seen_only_when_topics_are_on() {
         let state = state();
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
         let thread = state
             .db
             .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
@@ -408,5 +506,161 @@ mod tests {
         let frame: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
         assert_eq!(frame["type"], "topics:sync");
         assert_eq!(tick(&state).await, 0, "nothing left to do");
+    }
+
+    /// Answers the sorting call with one new subject over the first eight messages it is shown, and
+    /// any summary call with a fixed line. Counts both.
+    struct Sorter {
+        sorted: std::sync::Mutex<usize>,
+        summarized: std::sync::Mutex<usize>,
+    }
+
+    impl Sorter {
+        fn new() -> Self {
+            Self {
+                sorted: std::sync::Mutex::new(0),
+                summarized: std::sync::Mutex::new(0),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Summarizer for Sorter {
+        fn model(&self) -> String {
+            "sorter".into()
+        }
+        async fn summarize(&self, rules: &str, input: &str) -> anyhow::Result<String> {
+            if rules != hq_agent::fold::rules::CLASSIFIER_RULES {
+                *self.summarized.lock().unwrap() += 1;
+                return Ok("LINE: shop site\nthe site".into());
+            }
+            *self.sorted.lock().unwrap() += 1;
+            assert!(
+                !input.contains("Shop site"),
+                "an HQ-made name is never sent"
+            );
+            let refs: Vec<String> = input
+                .lines()
+                .filter_map(|l| l.strip_prefix('['))
+                .filter_map(|l| l.split(']').next())
+                .map(str::to_string)
+                .collect();
+            Ok(format!("NEW: Shop site | {}", refs[..8].join(" ")))
+        }
+    }
+
+    /// `n` old plain messages, the last the owner's, in the main chat. The owner has been away
+    /// since the first of November unless `owner_at` says otherwise.
+    fn long_old_chat(state: &WsState, n: usize, owner_at: Option<chrono::DateTime<chrono::Utc>>) {
+        state
+            .db
+            .with_conn(|c| {
+                let thread = hq_db::chat::main_thread(c)?.thread_id;
+                for i in 0..n {
+                    let role = if i + 1 == n { "user" } else { "assistant" };
+                    let m = hq_db::chat::add_message(c, &thread, role, &format!("message {i}"))?;
+                    let at = match (i + 1 == n, owner_at) {
+                        (true, Some(t)) => t.to_rfc3339(),
+                        _ => format!("2026-11-01T10:{:02}:{:02}+00:00", i / 60, i % 60),
+                    };
+                    c.execute(
+                        "UPDATE chat_messages SET created_at = ?1 WHERE message_id = ?2",
+                        rusqlite::params![at, m.message_id],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn last_line(state: &WsState) -> (String, bool) {
+        state
+            .db
+            .with_conn(|c| {
+                let thread = hq_db::chat::main_thread(c)?.thread_id;
+                let m = hq_db::chat::get_messages_page(c, &thread, 1, None)?.remove(0);
+                Ok((m.message.content.clone(), m.is_notice()))
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn while_the_owner_is_away_loose_chat_is_sorted_folded_and_told_in_one_line() {
+        let state = state();
+        long_old_chat(&state, 20, None);
+        let sorter = Sorter::new();
+        // Topics are on by the config default, which a bare test state does not carry: the pref
+        // says it for them.
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        assert!(tick_with(&state, Some(&sorter)).await <= 8);
+        assert_eq!(*sorter.sorted.lock().unwrap(), 1);
+        assert_eq!(
+            folds(&state),
+            1,
+            "the new subject is folded behind one card"
+        );
+        // The line waits until the tidy-up has been still for ten minutes.
+        assert!(!last_line(&state).1);
+        state
+            .db
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE topic_tidy_log SET at = '2026-11-02T00:00:00+00:00'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        tick_with(&state, Some(&sorter)).await;
+        let (text, notice) = last_line(&state);
+        assert!(notice);
+        assert_eq!(
+            text,
+            "Tidied 8 messages into 1 topic while you were away. Each topic card has Undo."
+        );
+        // Said once.
+        tick_with(&state, Some(&sorter)).await;
+        assert_ne!(last_line(&state).0, "");
+        let told: i64 = state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM chat_messages WHERE json_extract(meta, '$.notice.kind') = 'tidy'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(told, 1);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_sorted_while_the_owner_is_still_around_or_when_tidying_is_off() {
+        let state = state();
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        long_old_chat(&state, 20, Some(chrono::Utc::now()));
+        let sorter = Sorter::new();
+        tick_with(&state, Some(&sorter)).await;
+        assert_eq!(*sorter.sorted.lock().unwrap(), 0, "they wrote a minute ago");
+        assert_eq!(folds(&state), 0);
+    }
+
+    #[tokio::test]
+    async fn a_looking_owner_sees_the_line_at_once_and_nothing_else_moves() {
+        let state = state();
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        long_old_chat(&state, 20, None);
+        let sorter = Sorter::new();
+        tick_with(&state, Some(&sorter)).await;
+        state
+            .reply_notices
+            .presence("phone", true, std::time::Instant::now());
+        tick_with(&state, Some(&sorter)).await;
+        assert!(last_line(&state).0.starts_with("Tidied 8 messages"));
+        assert_eq!(
+            *sorter.sorted.lock().unwrap(),
+            1,
+            "no more sorting while they look"
+        );
     }
 }

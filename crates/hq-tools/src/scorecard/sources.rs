@@ -45,6 +45,7 @@ pub(super) fn all(db: &Database, i: &Inputs) -> Vec<Measure> {
         unused_tools(db, i),
         self_tools(db, i),
         topic_route(db, i),
+        topic_tidy(db, i),
         Measure::not_measured(
             "lines",
             "Lines added against removed",
@@ -436,6 +437,38 @@ fn topic_route(db: &Database, i: &Inputs) -> Measure {
             }
         }
         Err(e) => failed("topic_route", LABEL, Unit::Percent, Better::Up, &e),
+    }
+}
+
+/// What the tidy-up did in the last seven days while the owner was away, and what it cost in model
+/// calls. Counts only: the numbers that say whether it is running and staying inside its cap.
+fn topic_tidy(db: &Database, i: &Inputs) -> Measure {
+    const LABEL: &str = "Messages tidied into topics while away, 7 days";
+    match db.with_conn(|c| hq_db::topics::tidy::week(c, i.now)) {
+        Ok(w) if w.messages == 0 && w.filed == 0 && w.classify_calls == 0 => Measure::not_measured(
+            "topic_tidy",
+            LABEL,
+            Unit::Count,
+            Better::Up,
+            "the tidy-up has not run (Topics or topics.classify is off, or the chat was never quiet with six or more unsorted messages)",
+        ),
+        Ok(w) => Measure::new(
+            "topic_tidy",
+            LABEL,
+            Unit::Count,
+            Better::Up,
+            w.messages as f64,
+            format!(
+                "{} messages into {} topics, {} more filed under your topics; {} sorting calls (busiest day {}), {} summary calls",
+                w.messages,
+                w.topics,
+                w.filed,
+                w.classify_calls,
+                w.busiest_day_calls,
+                w.summary_calls
+            ),
+        ),
+        Err(e) => failed("topic_tidy", LABEL, Unit::Count, Better::Up, &e),
     }
 }
 

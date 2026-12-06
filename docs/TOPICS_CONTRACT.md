@@ -41,7 +41,7 @@ in the code and the API is `topic`; `thread` already means a chat (`/api/threads
 | `GET /api/topics/config`, `view=topics`, topic routes, actions, `topics:sync`, edit guard, `topic` on the send frame | R2 |
 | Search by `#tag` and topic, topic id on search hits | R3 |
 | Quiet topics fold by themselves after `fold_after_minutes` away (`folded_by: idle`, a `job` event, Undo works, `topics:sync` follows); no wire change | R4 |
-| `meta.fold_offer` from the classifier (`topics.classify`, off by default): a notice at the end of the chat, at most one a day; loose messages it is sure of are filed with `source: classifier` | R4 |
+| The classifier (`topics.classify`, on unless switched off; runs only while the owner is away): loose read messages it is sure of are filed with `source: classifier`, and a new subject of six or more messages becomes a topic with an HQ-made name, folded at once as actor `hq` (Undo takes it back). It then leaves one notice, `meta.tidy` (section 9). `meta.fold_offer` is now written only by `topic_manage suggest` | R4 |
 | `line` on cards and `summary` on a topic (a model writes them once a topic has been quiet 15 minutes; they appear on the next fetch, no sync frame) | R4 |
 | `meta.from_topics` on a reply that read a topic with `topic_read` or `history_restore` (at most three, owner-visible names) | R4 |
 | Settle (a topic quiet for `settle_after_days` goes back into the chat under `tag_header` items, its cards and markers go, `topics:sync` follows), bring back, `group` items for neighbouring quiet cards, `related` on a topic page (topics HQ's replies tied together) | R5 |
@@ -324,7 +324,12 @@ not narrowed by a `topic` filter.
 * `meta.from_topics: TopicRef[]` on an assistant reply that used another topic: draw a "From
   <name>" chip, and offer "Continue there" (open that topic).
 * `line` on cards, `summary` on topic pages, `related` on topic pages.
-* `meta.fold_offer` (written by the classifier from R4, by a tool in R6): an assistant message that offers to fold a new subject carries
+* `meta.tidy: { messages: number, topics: number, undo_events: number[] }` on a notice
+  (`notice.kind` `tidy`): one line, "Tidied N messages into M topics while you were away", written
+  after the quiet-time tidy-up has been still for ten minutes or when the owner is back. It is plain
+  text for a client that does not know the field. `undo_events` are the topic events Undo takes
+  (`POST /api/topics/undo`); the topic cards carry the same Undo.
+* `meta.fold_offer` (written by a tool in R6; the classifier used to write it): an assistant message that offers to fold a new subject carries
   `{ name: string, message_ids: string[] }` in its meta. `name` is HQ's proposed topic name (1 to
   80 characters, shown as text and never trusted as anything else), `message_ids` are main-chat
   messages on the record, oldest first. The client draws "New subject. Fold "name" (N messages)

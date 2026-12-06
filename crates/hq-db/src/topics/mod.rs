@@ -49,6 +49,7 @@ pub mod store;
 pub mod summary;
 #[cfg(test)]
 pub(crate) mod testkit;
+pub mod tidy;
 pub mod trust;
 pub mod view;
 pub mod wire;

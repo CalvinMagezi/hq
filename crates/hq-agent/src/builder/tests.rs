@@ -519,7 +519,10 @@ async fn standard_profile_registers_history_tools() {
 /// it, and on a phone it is deferred (named in the catalogue, loaded on demand).
 #[tokio::test]
 async fn topic_read_is_registered_only_when_topics_are_on_and_is_deferred_on_a_phone() {
-    let off = build_measurement_session(SessionProfile::Standard).await;
+    let off = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.topics.enabled = false;
+    })
+    .await;
     assert!(!off.tool_names().await.iter().any(|n| n == "topic_read"));
     let on = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.topics.enabled = true;

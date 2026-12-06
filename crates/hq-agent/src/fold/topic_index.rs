@@ -197,8 +197,9 @@ mod tests {
     #[test]
     fn nothing_is_added_while_topics_are_off() {
         let (db, main) = db_with_topic("Website", NameSource::Owner);
+        // Topics are on unless the owner says no; here they have.
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
         let view = crate::fold::load_view(&db, &main, &Default::default());
-        // Topics are off in a fresh database, so the shared builder adds no index.
         let h = crate::fold::history_from(&db, &main, view);
         assert!(h.messages.iter().all(|m| !m.content.starts_with(HEADING)));
     }

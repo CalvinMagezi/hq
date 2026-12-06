@@ -195,6 +195,7 @@ mod tests {
     #[tokio::test]
     async fn topics_off_makes_no_card() {
         let (db, main, new) = chat("shop website launch hosting decision");
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
         assert_eq!(
             for_turn(&db, TopicRoute::Card, &fold(), &main, &new).await,
             None

@@ -656,6 +656,7 @@ mod tests {
     async fn search_is_unchanged_while_topics_are_off() {
         let (state, _, _) = state_with_chat();
         main_with_topic(&state);
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
         let json = find(&state, query("pricing")).await;
         assert!(json.get("topics").is_none());
         assert!(json["messages"][0].get("topic").is_none());

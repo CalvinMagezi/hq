@@ -58,7 +58,9 @@ fn scan(state: &WsState) {
 #[tokio::test]
 async fn every_notes_route_is_409_while_topics_are_off() {
     let vault = tempfile::tempdir().unwrap();
-    let app = crate::create_router(state_in(vault.path()));
+    let state = state_in(vault.path());
+    hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
+    let app = crate::create_router(state);
     for (m, p) in [
         ("GET", "/api/topics/t1/notes"),
         ("POST", "/api/topics/t1/notes/add"),

@@ -104,10 +104,10 @@ thank-you, a one-off question, a passing remark, or you are not sure, write noth
 message that only answers or continues the one before it belongs where that one does. Never invent \
 a tag: use only the tags listed. Never put one message under two tags.
 
-Then, at most once: if six or more of the messages not filed above clearly form one new subject that \
-no listed topic covers, write one line `NEW: Name | m:aaaaaaaa m:bbbbbbbb ...` with a plain name of \
-at most five words (no quotes, brackets or links) and every message of that subject. Leave the line \
-out when there is no such subject.
+Then, at most three times: if six or more of the messages not filed above clearly form one new \
+subject that no listed topic covers, write one line `NEW: Name | m:aaaaaaaa m:bbbbbbbb ...` with a \
+plain name of at most five words (no quotes, brackets or links) and every message of that subject. \
+A message goes in at most one NEW line. Leave the lines out when there is no such subject.
 
 Write only these lines, nothing else.";
 

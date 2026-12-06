@@ -74,6 +74,16 @@ pub const KEYS: &[Key] = &[
         what: "work out which topic each message is about on this device (shadow: only write down the guess, card: also give HQ a short note of links for it)",
     },
     Key {
+        path: "topics.classify",
+        ty: Ty::Bool,
+        what: "tidy the chat while the owner is away: sort read chat into topics and fold it behind cards with Undo (the messages go to the fold model, as chat folds do)",
+    },
+    Key {
+        path: "topics.classify_calls_per_day",
+        ty: Ty::Int(1, 100),
+        what: "most sorting calls to the model in any 24 hours while tidying the chat",
+    },
+    Key {
         path: "topics.fold_after_minutes",
         ty: Ty::Int(5, 1440),
         what: "minutes of quiet before a topic folds out of the main chat",
