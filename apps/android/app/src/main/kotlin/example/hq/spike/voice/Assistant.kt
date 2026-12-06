@@ -5,6 +5,7 @@ import android.content.Context
 import android.app.assist.AssistContent
 import android.app.assist.AssistStructure
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -32,9 +33,10 @@ import kotlinx.coroutines.launch
 class AssistantService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
-        // A picture of the screen is never taken. The assist data stays on: it carries the app's own description of the page
-        // (its web address) and the words drawn on screen, which are read into memory and sent only on the owner's tap.
-        setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+        // Everything Android can offer stays on: the app's own description of the page (its web address), the words drawn on screen
+        // (read into memory, sent only on the owner's tap) and a picture of the screen (sent with the question, unless the owner takes
+        // it off the sheet; never taken for a bank, money, password or lock-screen app, see ScreenPictureRules).
+        setDisabledShowContext(0)
         example.hq.spike.measure.Counters.get(this).set(example.hq.spike.measure.Counter.AssistantChosen, 1)
         Log.i(TAG, "assistant ready")
     }
@@ -51,22 +53,36 @@ class AssistantSessionService : VoiceInteractionSessionService() {
 
 /**
  * Draws nothing itself: it opens the voice screen, which asks for the unlock first, and steps aside. When Android offers the
- * screen it waits a moment for the app's description of it (the web address of a page or video) before opening, so the
- * question can say what the owner was looking at.
+ * screen it waits a moment for the app's description of it (the web address of a page or video) and for a picture of it before
+ * opening, so the question can say, and show, what the owner was looking at.
  */
 class AssistantSession(context: Context) : VoiceInteractionSession(context) {
     private val handler = Handler(Looper.getMainLooper())
     private var opened = false
     private val openAfterWait = Runnable { open() }
+    /** Which pieces Android promised this press, and which have come; the sheet opens when all that were promised are in, or after a short wait. */
+    private var wantAssist = false
+    private var wantShot = false
+    private var gotAssist = false
+    private var gotShot = false
+    private var app: String? = null
+    private var appLabel = ""
+    private var shot: Bitmap? = null
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
         // Locked: nothing opens and the microphone stays off. The owner unlocks and asks again.
         if (context.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return hide()
         opened = false
-        val offered = showFlags and SHOW_WITH_ASSIST != 0
-        ScreenContexts.begin(off = !offered)
-        if (!offered) return open()
+        wantAssist = showFlags and SHOW_WITH_ASSIST != 0
+        wantShot = showFlags and SHOW_WITH_SCREENSHOT != 0
+        gotAssist = false
+        gotShot = false
+        app = null
+        appLabel = ""
+        shot = null
+        ScreenContexts.begin(off = !wantAssist)
+        if (!wantAssist && !wantShot) return open()
         handler.postDelayed(openAfterWait, CONTEXT_WAIT_MS)
     }
 
@@ -77,7 +93,32 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
         ScreenContexts.set(ScreenContexts.read(context, structure?.activityComponent, content?.webUri, content?.structuredData))
         // The words on screen are read into memory only; they leave the phone only if the owner taps Share on the sheet.
         ScreenContexts.setText(structure?.let { readText(it) })
-        open()
+        app = structure?.activityComponent?.packageName
+        appLabel = AssistNode.label(context, structure?.activityComponent).orEmpty()
+        gotAssist = true
+        openWhenComplete()
+    }
+
+    /** The picture of the screen. It is kept only when the app is known and allowed, which may be known before or after this arrives. */
+    override fun onHandleScreenshot(screenshot: Bitmap?) {
+        super.onHandleScreenshot(screenshot)
+        shot = screenshot
+        gotShot = true
+        // Late: the sheet is already up, and the next question still carries the picture.
+        if (opened) keepPicture() else openWhenComplete()
+    }
+
+    private fun openWhenComplete() {
+        if ((!wantAssist || gotAssist) && (!wantShot || gotShot)) open()
+    }
+
+    /** Shrinks the picture into memory if this app may be pictured; either way the bitmap is let go. */
+    private fun keepPicture() {
+        val bitmap = shot ?: return
+        shot = null
+        if (!ScreenPictureRules.allowed(app, context.packageName)) return
+        val jpeg = ScreenPictureRules.encode(bitmap) ?: return
+        ScreenContexts.setPicture(ScreenPicture(jpeg, appLabel.ifBlank { app.orEmpty() }, System.currentTimeMillis()))
     }
 
     private fun readText(structure: AssistStructure): ScreenText? = try {
@@ -97,6 +138,7 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
         if (opened) return
         opened = true
         handler.removeCallbacks(openAfterWait)
+        keepPicture()
         val intent = VoiceActivity.intent(context)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) startAssistantActivity(intent) else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         hide()
@@ -104,7 +146,7 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
 
     private companion object {
         /** Android sends the assist data within a few hundred milliseconds; this is how long the sheet waits before opening without it. */
-        const val CONTEXT_WAIT_MS = 1_200L
+        const val CONTEXT_WAIT_MS = 1_500L
     }
 }
 

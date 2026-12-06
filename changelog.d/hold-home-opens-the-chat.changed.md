@@ -1,0 +1,1 @@
+**Holding Home no longer asks you to close the sheet and open the chat.** A quick answer still streams into the sheet. When HQ needs to look something up or takes more than a few seconds to start, the sheet opens the chat by itself and the answer arrives there.

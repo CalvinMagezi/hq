@@ -134,12 +134,12 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
             zone: String = java.time.ZoneId.systemDefault().id, nowUtc: java.time.Instant = java.time.Instant.now(),
         ): JSONObject = JSONObject().put("type", "chat").put("content", content).put("thread_id", threadId ?: JSONObject.NULL).put("client_id", clientId)
             .put("via", "android")
-            .put("attachments", JSONArray(files.map { JSONObject().put("name", it.name).put("path", it.path).put("mime", it.mime).put("size", it.size) }))
+            .put("attachments", JSONArray((files + listOfNotNull(screen?.picture)).map { JSONObject().put("name", it.name).put("path", it.path).put("mime", it.mime).put("size", it.size) }))
             .put("device", JSONObject().put("tz", zone).put("now_utc", nowUtc.toString()))
             .apply { replaceFrom?.let { put("replace_from", it) }; source?.let { put("source", it) } }
             .apply { marks.replyTo?.let { put("reply_to", it) }; if (marks.offRecord) put("off_record", true) }
             .apply { marks.topic?.let { put("topic", it) }; if (marks.confirmDrop) put("confirm_drop", true) }
-            .apply { screen?.let { put("screen", JSONObject().put("app", it.app).put("text", it.text)) } }
+            .apply { screen?.let { put("screen", JSONObject().put("app", it.app).apply { if (it.text.isNotBlank()) put("text", it.text) }.apply { if (it.picture != null) put("picture", true) }) } }
 
         /** One id for this run of the app; never shown, never stored. */
         private val CLIENT_ID = "android-" + java.util.UUID.randomUUID().toString().take(8)

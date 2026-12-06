@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import example.hq.spike.R
 import example.hq.spike.data.ChatConnection
+import example.hq.spike.data.ScreenShare
 import example.hq.spike.data.StoredMessage
+import kotlinx.coroutines.delay
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.Connection
 import kotlinx.coroutines.flow.first
@@ -60,8 +62,12 @@ data class VoiceState(
     val textOffer: TextOffer? = null,
     /** The owner tapped Share: the text goes with the next question only. */
     val textShared: Boolean = false,
-    /** The question had to wait in the chat, and the text was not kept with it: nothing but the question is saved on the phone. */
+    /** The screen (its words or its picture) did not go with this question: it had to wait in the chat, or the picture could not be sent. */
     val textLeftOut: Boolean = false,
+    /** The chip for the picture of the screen that goes with the question: the app's name. Null when no picture is attached. */
+    val picture: String? = null,
+    /** HQ needs more than a quick look, so the sheet hands the owner to the chat by itself instead of asking them to close it and open it. */
+    val handover: Boolean = false,
 )
 
 /**
@@ -107,6 +113,13 @@ class VoiceSession(
     /** The owner tapped Share for the next question; cleared when that question goes. */
     private var sharing = false
     private var seenText: ScreenText? = null
+    /** The picture of the screen that was last seen, and whether the owner took its chip off. */
+    private var seenPicture: ScreenPicture? = null
+    private var pictureDropped = false
+    /** The picture was left behind: it could not be sent, or the question had to wait where nothing is uploaded. */
+    private var pictureHeld = false
+    /** The owner is in the chat now (the sheet opened it), so no notice is needed when the answer comes. */
+    private var inChat = false
     /** The page's words that went with the question in flight, so a question that must wait can say they did not. */
     private var shared: ScreenText? = null
     /** HQ refused the question because the chat already has a reply running: it is queued, not lost. */
@@ -176,8 +189,11 @@ class VoiceSession(
         run { ask(words) }
     }
 
-    /** The owner opened the chat: the next-open line has done its job. */
-    fun chatOpened() = handoff.markSeen()
+    /** The owner opened the chat: the next-open line has done its job, and the chat shows the answer itself. */
+    fun chatOpened() {
+        inChat = true
+        handoff.markSeen()
+    }
 
     /** Stop only stops: HQ is told, nothing listens, and the next tap asks again. */
     private fun stop() {
@@ -221,8 +237,9 @@ class VoiceSession(
     /** The sheet left the screen: stop hearing, and stop HQ's answer if one is running. */
     fun quiet() {
         pause.release()
-        // The page's words were only ever held for this sheet.
+        // The page's words and its picture were only ever held for this sheet.
         ScreenContexts.clearText()
+        ScreenContexts.clearPicture()
         sharing = false
         val phase = _state.value.phase
         // Closing keeps HQ working unless the question just went out and no tool has started: then it was a slip.
@@ -230,7 +247,7 @@ class VoiceSession(
         val working = phase == VoicePhase.Thinking || phase == VoicePhase.LookingUp || phase == VoicePhase.Answering
         if (phase != VoicePhase.Idle) { if (slip) interrupt() else { job?.cancel(); hearing.set(true) } }
         // HQ keeps working: one watcher takes the question over and says so once, quietly, when it ends.
-        if (working && !slip) handoff.adopt(Pending(clientId, threadId, System.currentTimeMillis()))
+        if (working && !slip && !inChat) handoff.adopt(Pending(clientId, threadId, System.currentTimeMillis()))
         _state.update { it.copy(phase = VoicePhase.Idle) }
     }
 
@@ -255,6 +272,22 @@ class VoiceSession(
     fun dropScreen() {
         dropped = true
         _state.update { it.copy(screen = null) }
+    }
+
+    /** The picture of this press, unless the owner took its chip off. A new press brings a new picture, which puts the chip back. */
+    private fun pictureNow(): ScreenPicture? {
+        val latest = ScreenContexts.latestPicture(now())
+        if (latest !== seenPicture) {
+            seenPicture = latest
+            pictureDropped = false
+        }
+        return if (pictureDropped) null else latest
+    }
+
+    /** The chip's x: the picture stays on the phone for this question and the ones after it in this sheet. */
+    fun dropPicture() {
+        pictureDropped = true
+        _state.update { it.copy(picture = null) }
     }
 
     /** The words on screen that this press read, when this app may be read and they are still fresh. */
@@ -292,7 +325,7 @@ class VoiceSession(
         // The video behind the sheet pauses, so the microphone hears the owner and not it. It plays again when the sheet closes.
         pause.hold()
         val hint = ScreenContexts.systemOff && ScreenHint.due(app).also { due -> if (due) ScreenHint.markShown(app) }
-        _state.update { VoiceState(VoicePhase.Preparing, silent = it.silent, threadId = it.threadId, screen = screenNow()?.chip(), screenHint = hint) }
+        _state.update { VoiceState(VoicePhase.Preparing, silent = it.silent, threadId = it.threadId, screen = screenNow()?.chip(), screenHint = hint, picture = pictureNow()?.app) }
         syncOffer()
         _state.update { it.copy(heard = "", problem = null, needsOk = false, cold = false, slowLoad = false) }
         val stop = AtomicBoolean(false).also { hearing = it }
@@ -326,7 +359,11 @@ class VoiceSession(
         val text = if (sharing) textNow() else null
         sharing = false
         shared = text
-        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false, textShared = false, textLeftOut = false) }
+        // A note, task or reminder said in plain words needs no picture; anything else is asked with it, unless the owner took it off.
+        val shot = if (LocalVerbs.parse(question, java.time.LocalDateTime.now()) == null) pictureNow() else null
+        pictureHeld = shot != null
+        inChat = false
+        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false, textShared = false, textLeftOut = false, handover = false) }
         if (!connection.connected.value) {
             if (status.value is Connection.Stopped) return refuse(words.s(R.string.voice_fail_hq_stopped))
             _state.update { it.copy(phase = VoicePhase.WaitingForHq) }
@@ -344,7 +381,20 @@ class VoiceSession(
         clientId = VoiceTurn.newClientId()
         val destination = threadId ?: chatTarget()
         busyRefused = false
-        turn.ask(ScreenContextRules.withReference(question, screenNow(), text?.share?.app), destination, clientId, text?.share).collect(::onOutput)
+        val picture = shot?.let { upload(it) }
+        if (shot != null && picture == null) _state.update { it.copy(textLeftOut = true) }
+        if (picture != null) pictureHeld = false
+        val share = if (text == null && picture == null) null else ScreenShare(text?.share?.app ?: shot?.app.orEmpty(), text?.share?.text.orEmpty(), picture)
+        // A lookup that has not started to answer after a few seconds is real work: the chat shows it, so the sheet opens it.
+        val patience = scope.launch {
+            delay(THINK_HANDOVER_MS)
+            _state.update { if (it.phase == VoicePhase.Thinking && it.reply.isBlank()) it.copy(handover = true) else it }
+        }
+        try {
+            turn.ask(ScreenContextRules.withReference(question, screenNow(), text?.share?.app), destination, clientId, share).collect(::onOutput)
+        } finally {
+            patience.cancel()
+        }
         if (busyRefused) {
             busyRefused = false
             return waitInChat(question) { _state.update { it.copy(phase = VoicePhase.Idle) } }
@@ -353,6 +403,18 @@ class VoiceSession(
         val ended = _state.value
         if (ended.problem != null && !worked && ended.reply.isBlank() && !ended.needsOk && ended.phase != VoicePhase.Stopped && doLocally(question)) return
         _state.update { if (it.phase == VoicePhase.Stopped) it else it.copy(phase = VoicePhase.Idle) }
+    }
+
+    /** The picture as an upload to HQ, or null when it could not go in time (the question then goes without it, and the sheet says so). */
+    private suspend fun upload(p: ScreenPicture): example.hq.spike.ui.chat.blocks.Attachment? = try {
+        withTimeoutOrNull(UPLOAD_WAIT_MS) {
+            client.uploadFile("screen-${p.at}.jpg", "image/jpeg", p.jpeg.size.toLong(), ScreenPictureRules.MAX_BYTES.toLong()) { java.io.ByteArrayInputStream(p.jpeg) }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "screen picture not sent", e)
+        null
     }
 
     /** True when the question was one of the three local verbs and was done (or is kept on the phone); false leaves HQ's own failure as it was. */
@@ -390,7 +452,7 @@ class VoiceSession(
         val entry = example.hq.spike.data.ChatOutbox.Entry(VoiceTurn.newClientId(), where, text, text, emptyList(), now(), source = StoredMessage.SPOKEN)
         if (outbox.add(entry) != example.hq.spike.data.ChatOutbox.Added.Ok) return false
         // The outbox is a file on the phone, and the screen's words are never written to it: they were left behind.
-        _state.update { it.copy(phase = VoicePhase.Idle, problem = null, queued = true, threadId = where ?: it.threadId, textLeftOut = shared != null) }
+        _state.update { it.copy(phase = VoicePhase.Idle, problem = null, queued = true, threadId = where ?: it.threadId, textLeftOut = shared != null || pictureHeld) }
         shared = null
         pump()
         return true
@@ -415,7 +477,7 @@ class VoiceSession(
             }
             TurnOutput.NeedsOk -> _state.update { it.copy(needsOk = true) }
             is TurnOutput.Reset -> _state.update { it.copy(reply = out.text) }
-            TurnOutput.Working -> { worked = true; _state.update { it.copy(phase = VoicePhase.LookingUp) } }
+            TurnOutput.Working -> { worked = true; _state.update { it.copy(phase = VoicePhase.LookingUp, handover = true) } }
             TurnOutput.Done -> example.hq.spike.ui.chat.LaterAsksPrefs.markVoiceTurnDone(app)
         }
     }
@@ -444,5 +506,8 @@ class VoiceSession(
         const val SLIP_MS = 3_000L
         const val WAIT_FOR_HQ_MS = 30_000L
         const val MAIN_LOOKUP_MS = 2_000L
+        const val UPLOAD_WAIT_MS = 15_000L
+        /** Quick answers start streaming well inside this; a silent thinking turn this long is work for the chat. */
+        const val THINK_HANDOVER_MS = 6_000L
     }
 }

@@ -83,6 +83,7 @@ object ScreenContexts {
 
     @Volatile private var current: ScreenContext? = null
     @Volatile private var text: ScreenText? = null
+    @Volatile private var picture: ScreenPicture? = null
 
     /** Android did not offer the screen to this press (the owner's "use text from screen" switch is off, or the phone has none). */
     @Volatile var systemOff: Boolean = false
@@ -91,6 +92,7 @@ object ScreenContexts {
     fun begin(off: Boolean) {
         current = null
         text = null
+        picture = null
         systemOff = off
     }
 
@@ -109,6 +111,17 @@ object ScreenContexts {
 
     fun clearText() {
         text = null
+    }
+
+    /** A picture of the screen this press, memory only, kept as long as the page's words. */
+    fun setPicture(p: ScreenPicture?) {
+        picture = p
+    }
+
+    fun latestPicture(now: Long = System.currentTimeMillis()): ScreenPicture? = picture?.takeIf { now - it.at in 0..TEXT_FRESH_MS }
+
+    fun clearPicture() {
+        picture = null
     }
 
     /** Reads an assist callback's pieces without keeping any of them. */

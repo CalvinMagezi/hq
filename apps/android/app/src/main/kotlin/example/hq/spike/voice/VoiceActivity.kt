@@ -111,8 +111,13 @@ class VoiceActivity : ComponentActivity() {
                     }
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
+                // HQ needs more than a quick look: the chat is where that work shows, so the sheet goes there by itself.
+                androidx.compose.runtime.LaunchedEffect(state.handover, state.threadId) {
+                    val chat = state.threadId
+                    if (state.handover && chat != null) openChat(chat)
+                }
                 val item = remember { VoiceModels(applicationContext).item() }
-                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onShareText = session::shareText, onDropText = session::dropText, onScreenHint = ::openAssistSettings, onSend = session::send)
+                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onShareText = session::shareText, onDropText = session::dropText, onScreenHint = ::openAssistSettings, onSend = session::send, onDropPicture = session::dropPicture)
             }
         }
         askOnResume = true
@@ -231,7 +236,7 @@ class VoiceActivity : ComponentActivity() {
 
 /** The sheet. While there is no model on the phone the shared download row and its asks sit where the round button does. */
 @Composable
-internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}) {
+internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}, onDropPicture: () -> Unit = {}) {
     val w = rememberWords()
     val needsModel = state.phase == VoicePhase.NeedsModel || state.phase == VoicePhase.Downloading
     Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
@@ -244,6 +249,7 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
             VoiceWords.body(w, state.phase, dl)?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
             if (state.heard.isNotBlank() && state.phase != VoicePhase.Checking) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink)
             state.screen?.let { ScreenChip(it, w.s(R.string.voice_screen_drop), onDropScreen) }
+            state.picture?.let { app -> ScreenChip(if (app.isBlank()) w.s(R.string.voice_picture) else w.s(R.string.voice_picture_app, app), w.s(R.string.voice_picture_drop), onDropPicture) }
             state.textOffer?.takeIf { !needsModel && state.phase !in WORKING_PHASES && state.phase != VoicePhase.WaitingForHq }?.let { offer ->
                 val app = offer.app.takeIf { it.isNotBlank() }
                 if (state.textShared) {
@@ -260,10 +266,6 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
             if (state.reply.isNotBlank()) {
                 Text(state.reply, style = HqType.Body, color = Mts.Ink, modifier = Modifier.heightIn(max = REPLY_MAX_HEIGHT.dp).verticalScroll(rememberScrollState()))
             }
-            val waiting = state.phase == VoicePhase.Thinking || state.phase == VoicePhase.LookingUp
-            val late = androidx.compose.runtime.remember(waiting) { androidx.compose.runtime.mutableStateOf(false) }
-            if (waiting) androidx.compose.runtime.LaunchedEffect(Unit) { kotlinx.coroutines.delay(CLOSE_HINT_MS); late.value = true }
-            if (waiting && late.value) Text(w.s(R.string.voice_close_note), style = HqType.BodySm, color = Mts.InkMuted)
             if (state.phase == VoicePhase.Listening && state.cold && !state.slowLoad) Text(w.s(R.string.voice_cold_line), style = HqType.BodySm, color = Mts.InkMuted)
             if (state.reconnecting && state.phase in WORKING_PHASES) Text(w.s(R.string.voice_reconnecting_line), style = HqType.BodySm, color = Mts.InkMuted)
             if (state.queued) Text(w.s(R.string.voice_queued_line), style = HqType.BodySm, color = Mts.Ink)
@@ -364,7 +366,6 @@ private fun MicButton(w: Words, phase: VoicePhase, onMic: () -> Unit) {
 private val TYPING_PHASES = setOf(VoicePhase.Idle, VoicePhase.ModelReady, VoicePhase.Stopped, VoicePhase.Checking, VoicePhase.MicNeeded, VoicePhase.MicBlocked)
 private const val STACK_FONT_SCALE = 1.5f
 private val WORKING_PHASES = setOf(VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering)
-private const val CLOSE_HINT_MS = 3_000L
 private const val SCREEN_ON_MS = 30_000L
 private const val SCRIM_ALPHA = 0.5f
 private const val SHEET_RADIUS = 20
