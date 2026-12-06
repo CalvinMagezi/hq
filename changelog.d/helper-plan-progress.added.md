@@ -1,0 +1,1 @@
+**A helper's plan shows how far it got.** When a coding helper announces a plan, the helper's status now says how many steps it marks done and which one it is on, and the task note says "Its own plan: 3 of 6 steps marked done" when its turn ends. It is the helper's own count, not a check against git.

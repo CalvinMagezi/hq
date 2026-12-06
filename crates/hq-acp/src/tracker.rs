@@ -3,7 +3,7 @@
 //! files it edited and how it ended all come from protocol facts, never from guessing at text.
 
 use crate::dialog::{Choice, Dialog, outcome, parse_dialog};
-use crate::update::{ToolKind, Update, parse_update};
+use crate::update::{PlanStep, ToolKind, Update, parse_update};
 use crate::wire::{Incoming, METHOD_NOT_FOUND, RpcError, notification, reply_error, reply_ok};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -107,6 +107,7 @@ pub struct Tracker {
     pending: Option<Pending>,
     tools: BTreeMap<String, ToolKind>,
     edits: BTreeMap<String, Edit>,
+    plan: Vec<PlanStep>,
     text: String,
     context: (Option<u64>, Option<u64>),
     end: Option<TurnEnd>,
@@ -126,6 +127,7 @@ impl Default for Tracker {
             pending: None,
             tools: BTreeMap::new(),
             edits: BTreeMap::new(),
+            plan: Vec::new(),
             text: String::new(),
             context: (None, None),
             end: None,
@@ -164,6 +166,12 @@ impl Tracker {
     /// What the agent wrote in the current or last turn.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The plan the agent last announced in the current or last turn, empty when it sent none.
+    /// Its steps are the agent's own words and say nothing about what git shows.
+    pub fn plan(&self) -> &[PlanStep] {
+        &self.plan
     }
 
     /// Context window use as `(used, size)`, when the agent reports it.
@@ -235,6 +243,7 @@ impl Tracker {
         self.prompt_id = Some(request_id);
         self.pending = None;
         self.edits.clear();
+        self.plan.clear();
         self.text.clear();
         self.end = None;
         self.set_state(AgentState::Working);
@@ -318,6 +327,7 @@ impl Tracker {
             }
             Update::ToolProgress { id, status, paths } => self.progress(id, status, paths),
             Update::Usage { size, used } => self.context = (size.or(self.context.0), used),
+            Update::Plan(steps) => self.plan = steps,
             Update::Thought(_) | Update::Other(_) => {}
         }
     }
@@ -480,6 +490,34 @@ mod tests {
         assert!(
             matches!(t.end(), Some(TurnEnd::Stopped { reason: StopReason::EndTurn, usage }) if usage.total == Some(9))
         );
+    }
+
+    #[test]
+    fn the_latest_plan_replaces_the_one_before_and_a_new_turn_clears_it() {
+        use crate::update::StepState;
+        let mut t = Tracker::default();
+        t.start_prompt(3);
+        feed(
+            &mut t,
+            r#"{"method":"session/update","params":{"update":{"sessionUpdate":"plan","entries":[{"content":"a","status":"in_progress"},{"content":"b","status":"pending"}]}}}"#,
+        );
+        assert_eq!(t.plan().len(), 2);
+        feed(
+            &mut t,
+            r#"{"method":"session/update","params":{"update":{"sessionUpdate":"plan","entries":[{"content":"a","status":"completed"},{"content":"b","status":"in_progress"},{"content":"c","status":"pending"}]}}}"#,
+        );
+        assert_eq!(t.plan().len(), 3);
+        assert_eq!(t.plan()[0].state, StepState::Done);
+        // A replayed history is old work, so it leaves the plan alone.
+        t.set_replaying(true);
+        feed(
+            &mut t,
+            r#"{"method":"session/update","params":{"update":{"sessionUpdate":"plan","entries":[]}}}"#,
+        );
+        t.set_replaying(false);
+        assert_eq!(t.plan().len(), 3);
+        t.start_prompt(4);
+        assert!(t.plan().is_empty());
     }
 
     #[test]

@@ -1,0 +1,1 @@
+**A note HQ wrote can lead back to the chat turn that wrote it.** The note's "why" line now comes with the message that began that turn, and a reply that saved notes carries a short list of them ("HQ changed 3 notes"). Nothing new is stored beyond one small link per chat turn, kept a year, and nothing is sent anywhere.

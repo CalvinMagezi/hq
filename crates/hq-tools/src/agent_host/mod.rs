@@ -180,6 +180,10 @@ pub struct AcpFacts {
     /// the agent. None for an agent outside a repository, and while a turn runs.
     #[serde(default)]
     pub changes: Option<hq_host::TurnChanges>,
+    /// How far the agent says it is through the plan it announced this turn: its own word, not
+    /// checked against anything. None when it sent no plan.
+    #[serde(default)]
+    pub plan: Option<hq_host::PlanProgress>,
 }
 
 /// A dialog an agent waits at, as the host read it off the screen.

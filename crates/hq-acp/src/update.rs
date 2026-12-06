@@ -28,6 +28,25 @@ impl ToolKind {
     }
 }
 
+/// Where one step of an agent's plan stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepState {
+    Pending,
+    Doing,
+    Done,
+}
+
+/// One step of a plan an agent announced. The wording is the agent's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanStep {
+    pub text: String,
+    pub state: StepState,
+}
+
+/// Most steps and longest step text kept from one plan, so an agent cannot make the host hold more.
+const PLAN_MAX_STEPS: usize = 64;
+const PLAN_STEP_MAX_CHARS: usize = 160;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolCall {
     pub id: String,
@@ -51,6 +70,8 @@ pub enum Update {
         size: Option<u64>,
         used: Option<u64>,
     },
+    /// The agent's whole plan. Each plan update replaces the one before it.
+    Plan(Vec<PlanStep>),
     /// An update kind HQ does not act on (titles, commands, config changes, prompt echoes).
     Other(String),
 }
@@ -72,8 +93,35 @@ pub fn parse_update(params: &Value) -> Option<Update> {
             size: u.get("size").and_then(Value::as_u64),
             used: u.get("used").and_then(Value::as_u64),
         },
+        "plan" => Update::Plan(plan_steps(u)),
         other => Update::Other(other.to_owned()),
     })
+}
+
+/// The steps of a `plan` update. A step with no text is dropped; an unknown status reads as
+/// pending, which is what the protocol calls a step not yet started.
+fn plan_steps(u: &Value) -> Vec<PlanStep> {
+    u.get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            let text: String = e
+                .get("content")
+                .and_then(Value::as_str)?
+                .trim()
+                .chars()
+                .take(PLAN_STEP_MAX_CHARS)
+                .collect();
+            let state = match e.get("status").and_then(Value::as_str) {
+                Some("completed") => StepState::Done,
+                Some("in_progress") => StepState::Doing,
+                _ => StepState::Pending,
+            };
+            (!text.is_empty()).then_some(PlanStep { text, state })
+        })
+        .take(PLAN_MAX_STEPS)
+        .collect()
 }
 
 fn chunk_text(u: &Value) -> String {
@@ -174,8 +222,52 @@ mod tests {
 
     #[test]
     fn unknown_updates_are_kept_by_name() {
-        let params = json!({"update": {"sessionUpdate": "plan"}});
-        assert_eq!(parse_update(&params), Some(Update::Other("plan".into())));
+        let params = json!({"update": {"sessionUpdate": "available_commands_update"}});
+        assert_eq!(
+            parse_update(&params),
+            Some(Update::Other("available_commands_update".into()))
+        );
         assert_eq!(parse_update(&json!({})), None);
+    }
+
+    #[test]
+    fn a_plan_keeps_its_steps_and_their_states() {
+        let params = json!({"update": {"sessionUpdate": "plan", "entries": [
+            {"content": "read the code", "priority": "high", "status": "completed"},
+            {"content": "  fix it ", "priority": "high", "status": "in_progress"},
+            {"content": "run tests", "priority": "low", "status": "pending"},
+            {"content": "odd", "status": "whatever"},
+            {"content": "   ", "status": "pending"},
+            {"status": "pending"}]}});
+        let Some(Update::Plan(steps)) = parse_update(&params) else {
+            panic!("no plan")
+        };
+        let got: Vec<_> = steps.iter().map(|s| (s.text.as_str(), s.state)).collect();
+        assert_eq!(
+            got,
+            vec![
+                ("read the code", StepState::Done),
+                ("fix it", StepState::Doing),
+                ("run tests", StepState::Pending),
+                ("odd", StepState::Pending),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_huge_plan_is_cut_to_the_cap() {
+        let entries: Vec<_> = (0..500)
+            .map(|i| json!({"content": "x".repeat(1000) + &i.to_string(), "status": "pending"}))
+            .collect();
+        let params = json!({"update": {"sessionUpdate": "plan", "entries": entries}});
+        let Some(Update::Plan(steps)) = parse_update(&params) else {
+            panic!("no plan")
+        };
+        assert_eq!(steps.len(), PLAN_MAX_STEPS);
+        assert!(
+            steps
+                .iter()
+                .all(|s| s.text.chars().count() <= PLAN_STEP_MAX_CHARS)
+        );
     }
 }

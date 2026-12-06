@@ -1491,6 +1491,7 @@ fn info_json(i: &PaneInfo) -> Value {
             "result": a.result,
             "failure": a.failure,
             "changes": a.changes,
+            "plan": a.plan,
         })),
     })
 }

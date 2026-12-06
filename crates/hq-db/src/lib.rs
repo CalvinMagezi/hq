@@ -77,6 +77,7 @@ pub mod tool_failures;
 pub mod tool_routing;
 pub mod tool_usage;
 pub mod topics;
+pub mod turn_sessions;
 pub mod usage_ledger;
 pub mod value_items;
 pub mod vault_cache;
