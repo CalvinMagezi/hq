@@ -898,7 +898,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val spoken = t.id in spokenIds
             val body = if (group == Group.Today && snippet.isNotEmpty()) "${ChatTime.age(t.updatedAt)} · $snippet" else snippet
             val subtitle = if (spoken) listOf(getApplication<Application>().getString(R.string.chat_spoken), body).filter { it.isNotEmpty() }.joinToString(" · ") else body
-            ChatRow(t.id, t.title.ifBlank { ChatUiState.NEW_CHAT }, subtitle, group, t.id in list.running, t.unread > 0, spoken, isPrivate = t.isPrivate)
+            ChatRow(t.id, t.title.ifBlank { ChatUiState.NEW_CHAT }, subtitle, isPrivate = t.isPrivate)
         }
         _state.update { s -> s.copy(chats = rows, earlier = s.threadId != null && mainThreadId != null && s.threadId != mainThreadId) }
     }

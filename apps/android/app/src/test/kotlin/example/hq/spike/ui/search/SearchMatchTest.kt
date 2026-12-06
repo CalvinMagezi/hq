@@ -2,7 +2,6 @@ package example.hq.spike.ui.search
 
 import example.hq.spike.data.HqClient.TaskItem
 import example.hq.spike.ui.chat.ChatRow
-import example.hq.spike.ui.chat.Group
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -25,12 +24,12 @@ class SearchMatchTest {
     }
 
     @Test fun chatsMatchOnTitleAndPreview() {
-        val rows = listOf(ChatRow("a", "Native view", "3m ago · Nothing is blocking it", Group.Today, false, false), ChatRow("b", "Other", "", Group.Today, false, false))
+        val rows = listOf(ChatRow("a", "Native view", "3m ago · Nothing is blocking it"), ChatRow("b", "Other", ""))
         assertEquals(listOf("a"), SearchMatch.chats(rows, "blocking").map { it.id })
     }
 
     @Test fun aPrivateChatIsMatchedOnlyWhileUnlocked() {
-        val rows = listOf(ChatRow("a", "Clinic", "results came back", Group.Today, false, false, isPrivate = true), ChatRow("b", "Clinic bus", "", Group.Today, false, false))
+        val rows = listOf(ChatRow("a", "Clinic", "results came back", isPrivate = true), ChatRow("b", "Clinic bus", ""))
         assertEquals(listOf("b"), SearchMatch.chats(rows, "clinic").map { it.id })
         assertEquals(listOf("a", "b"), SearchMatch.chats(rows, "clinic", unlocked = true).map { it.id })
     }
