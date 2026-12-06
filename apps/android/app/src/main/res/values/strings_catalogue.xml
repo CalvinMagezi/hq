@@ -1180,6 +1180,8 @@
     <string name="settings_privacy_intro">What this phone lets HQ use: notifications, the assistant, calendar, contacts, finance messages and capture.</string>
     <string name="settings_label_does_by_itself">What HQ does by itself</string>
     <string name="settings_label_accounts">Chat apps, computers and GitHub</string>
+    <string name="settings_related_money">Money</string>
+    <string name="settings_related_devices">Chat, chat apps and GitHub</string>
     <string name="settings_loading">Asking HQ for your settings</string>
     <string name="group_browser">This browser</string>
     <string name="group_window">This window</string>

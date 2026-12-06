@@ -1205,6 +1205,8 @@ settings_privacy_look:
 settings_privacy_intro: "What this phone lets HQ use: notifications, the assistant, calendar, contacts, finance messages and capture."
 settings_label_does_by_itself: "What HQ does by itself"
 settings_label_accounts: "Chat apps, computers and GitHub"
+settings_related_money: "Money"
+settings_related_devices: "Chat, chat apps and GitHub"
 settings_loading: "Asking HQ for your settings"
 group_browser: "This browser"
 group_window: "This window"

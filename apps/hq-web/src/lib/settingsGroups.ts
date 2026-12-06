@@ -42,8 +42,11 @@ export interface WhereHqRuns {
   hub: boolean
 }
 
-/** The groups in the phone's order, with the web's own group first. Lite and the HQ window drop what does not apply. */
-export function settingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[] {
+/**
+ * Every row Settings can open, in the old six groups. Home no longer lists them all (see `settingsGroups`), but search still does, so a page that
+ * moved is found by its name. Lite and the HQ window drop what does not apply.
+ */
+export function allSettingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[] {
   const browser: SettingsRowDef[] = [
     { id: 'notifications', label: 'row_notifications', path: '/settings/browser' },
     { id: 'time', label: 'row_time_zone', path: '/settings/time' },
@@ -106,6 +109,34 @@ export function settingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[] {
   return groups
     .map((g) => ({ ...g, rows: g.rows.filter((r) => r.path === null || r.path === '/tasks' || r.path === '/reminders' || LITE_PATHS.includes(r.path as SettingsPath)) }))
     .filter((g) => g.rows.length > 0)
+}
+
+/** The rows Home lists: the short screen. The rest hang off these pages (see `relatedRows`) or are found by search. */
+const SHOWN = new Set(['devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'backup'])
+
+/** Lite has no other door to its tasks and reminders, so Lite keeps both on Home. */
+const LITE_SHOWN = new Set(['work_tasks', 'work_reminders'])
+
+/** The groups on Home, in the phone's order, with the web's own group among them. Lite and the HQ window drop what does not apply. */
+export function settingsGroups(where: WhereHqRuns): SettingsGroupDef[] {
+  const groups = allSettingsGroups(where)
+    .map((g) => ({ ...g, rows: g.rows.filter((r) => SHOWN.has(r.id) || (where.lite && LITE_SHOWN.has(r.id))) }))
+    .filter((g) => g.rows.length > 0)
+  // Connecting a device stays the first thing on the list.
+  return [...groups.filter((g) => g.id === 'chats'), ...groups.filter((g) => g.id !== 'chats')]
+}
+
+/** Pages that left Home, listed at the bottom of the page that holds them so each stays one tap away. */
+export const RELATED: Record<string, { title: StringKey; ids: string[] }> = {
+  keys: { title: 'settings_related_money', ids: ['spending'] },
+  devices: { title: 'settings_related_devices', ids: ['chat', 'messaging', 'github'] },
+  safety: { title: 'settings_label_does_by_itself', ids: ['memory', 'work_reminders'] },
+}
+
+/** The rows `RELATED` names for one page, in order; a row this HQ does not have (Lite) is left out. */
+export function relatedRows(page: keyof typeof RELATED, where: WhereHqRuns): SettingsRowDef[] {
+  const all = allSettingsGroups(where).flatMap((g) => g.rows)
+  return RELATED[page].ids.flatMap((id) => all.filter((r) => r.id === id))
 }
 
 /** In Lite, a page that HQ Lite lacks opens This browser with a line saying so (WR2, WR28). */
