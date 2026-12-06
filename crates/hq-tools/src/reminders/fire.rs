@@ -122,7 +122,12 @@ fn stored_item_id(db: &Database, dedup_key: &str, fallback: &str) -> String {
 }
 
 fn ring(db: &Database, r: &Reminder, cfg: &RemindersConfig, now: i64) -> Result<()> {
-    let plan = plan_fire(r, now, cfg);
+    // The owner's answer on the Notifications card beats the config file's quiet hours.
+    let mut cfg = cfg.clone();
+    if let Some(quiet) = hq_db::owner_prefs::quiet_hours(db) {
+        cfg.quiet_hours = quiet;
+    }
+    let plan = plan_fire(r, now, &cfg);
     let item = build_item(r, &plan, now);
     let key = item.dedup_key.clone().unwrap_or_default();
     let fallback_id = item.id.clone();
@@ -397,6 +402,25 @@ mod tests {
         r.tainted = true;
         let item = build_item(&r, &plan, due);
         assert!(item.artifact_path.is_none());
+    }
+
+    #[test]
+    fn a_nudge_follows_up_in_the_hours_the_owner_chose_not_the_files() {
+        let due = t(26, 20, 40);
+        let ring_once = |quiet: Option<&str>| {
+            let db = Database::open_memory().unwrap();
+            if let Some(q) = quiet {
+                hq_db::owner_prefs::set(&db, hq_db::owner_prefs::NOTIFY_QUIET_HOURS, q).unwrap();
+            }
+            let r = make(&db, due, true, None);
+            fire_due(&db, &RemindersConfig::default(), due).unwrap();
+            reminders::get(&db, &r.id).unwrap().unwrap().due_at
+        };
+        // The file's 21:00-07:00 holds a follow-up due 21:10 until the morning.
+        assert_eq!(ring_once(None), t(27, 7, 0));
+        // The owner's off lets it ring 30 minutes later; their own hours move the edge.
+        assert_eq!(ring_once(Some("off")), due + 1800);
+        assert_eq!(ring_once(Some("22:00-06:00")), due + 1800);
     }
 
     #[test]

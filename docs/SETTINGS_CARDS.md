@@ -37,11 +37,13 @@ Design: the vault note `Settings-In-Chat-and-Devices-Build-Brief-2026-12-05`.
 
 `model` (which model runs), `switches` (the weekly digests, tips and nudges), `memory` (save new
 notes, tidy with a model, how notes are brought up), `topics` (on or off, the router, fold and
-settle timings), `notifications` (a pause, and which kinds of update reach the phone) and
+settle timings), `notifications` (a pause, quiet hours, and which kinds of update reach the phone) and
 `spending` (lower a limit). Every row but spending is a `config_edit` key or an owner preference, so
 a card offers nothing the chat tool could not change. Spending is lower-only: its stepper stops at the
 limit it was read with, a lowered limit has no Undo (that would be a raise), and raising a limit is
-done on the Spending page, which asks for the screen lock. Quiet hours do not exist yet, so there is no card for them.
+done on the Spending page, which asks for the screen lock. Quiet hours are one owner answer (`notify.quiet_hours`, in the owner's own time, `off` or a window; "Standard" means no answer, so the config file's `web_push.quiet_hours_utc` and `reminders.quiet_hours` decide). The push gate and the reminder follow-ups read it each time, so it applies with no restart. A reminder set for a time rings whatever the hours.
+
+Left out on purpose: a time zone control (the phone seeds it and the row above names it), a share target preference (none exists on the phone), raising a spending limit (needs the screen lock, which stays on the Spending page) and a web Devices card (the web cannot scan).
 
 ## Rules
 

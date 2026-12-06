@@ -1,0 +1,1 @@
+**Quiet hours from the Notifications card.** Ask HQ to change notifications and the card now has a Quiet hours row: Standard, Off, or one of three overnight windows, in your own time zone. HQ holds pushes in those hours and keeps follow-up reminders for the morning, with no restart. A reminder you set for a time still rings, even inside quiet hours.

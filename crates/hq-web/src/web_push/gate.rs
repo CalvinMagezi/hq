@@ -20,8 +20,12 @@ pub(crate) enum Decision {
 }
 
 pub(crate) struct Gate {
-    /// Quiet window as minutes after midnight UTC: start and end. `start > end` wraps midnight.
+    /// Quiet window from the config file, as minutes after midnight UTC: start and end.
+    /// `start > end` wraps midnight.
     quiet: Option<(u32, u32)>,
+    /// The owner's own answer (`owner_prefs::quiet_window_utc`), read again each pass. The outer
+    /// `None` is no answer, so `quiet` decides; the inner `None` is "off".
+    owner: Mutex<Option<Option<(u32, u32)>>>,
     daily_budget: u32,
     state: Mutex<State>,
 }
@@ -37,15 +41,31 @@ impl Gate {
     pub(crate) fn new(quiet_hours_utc: Option<&str>, daily_budget: u32) -> Self {
         Self {
             quiet: quiet_hours_utc.and_then(parse_window),
+            owner: Mutex::new(None),
             daily_budget,
             state: Mutex::new(State::default()),
+        }
+    }
+
+    /// Reads the owner's quiet hours again. Called at the start of every pass and before a reply
+    /// notice, so a change on the Notifications card applies at once, with no restart.
+    pub(crate) fn refresh(&self, db: &hq_db::Database, now: DateTime<Utc>) {
+        *self.owner.lock().expect("push gate lock poisoned") =
+            hq_db::owner_prefs::quiet_window_utc(db, now);
+    }
+
+    /// The window in force: the owner's answer when there is one, else the config file's.
+    fn window(&self) -> Option<(u32, u32)> {
+        match *self.owner.lock().expect("push gate lock poisoned") {
+            Some(answer) => answer,
+            None => self.quiet,
         }
     }
 
     /// How far back the dispatcher must look so an item raised at the start of the quiet
     /// period is still found when it ends.
     pub(crate) fn extra_lookback(&self) -> Duration {
-        match self.quiet {
+        match self.window() {
             Some((start, end)) => {
                 let minutes = (i64::from(end) - i64::from(start)).rem_euclid(24 * 60);
                 Duration::minutes(minutes)
@@ -83,7 +103,7 @@ impl Gate {
     }
 
     fn in_quiet_hours(&self, now: DateTime<Utc>) -> bool {
-        let Some((start, end)) = self.quiet else {
+        let Some((start, end)) = self.window() else {
             return false;
         };
         let minute = now.hour() * 60 + now.minute();
@@ -147,6 +167,44 @@ mod tests {
         assert_eq!(gate.decide(at(3, 0), true), Decision::Hold);
         assert_eq!(gate.decide(at(7, 0), true), Decision::Send);
         assert_eq!(gate.extra_lookback(), Duration::minutes(9 * 60));
+    }
+
+    #[test]
+    fn the_owners_own_hours_beat_the_file_and_off_beats_it_too() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let gate = Gate::new(Some("22:00-07:00"), 5);
+        gate.refresh(&db, at(12, 0));
+        assert_eq!(
+            gate.decide(at(3, 0), true),
+            Decision::Hold,
+            "the file's hours"
+        );
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::OWNER_TIMEZONE, "Africa/Kampala").unwrap();
+        // 23:00 to 05:00 in Kampala (UTC+3) is 20:00 to 02:00 UTC.
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::NOTIFY_QUIET_HOURS, "23:00-05:00")
+            .unwrap();
+        gate.refresh(&db, at(12, 0));
+        assert_eq!(
+            gate.decide(at(3, 0), true),
+            Decision::Send,
+            "the file no longer holds 03:00"
+        );
+        assert_eq!(gate.decide(at(21, 0), true), Decision::Hold);
+        assert_eq!(gate.decide(at(1, 0), true), Decision::Hold);
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::NOTIFY_QUIET_HOURS, "off").unwrap();
+        gate.refresh(&db, at(12, 0));
+        assert_eq!(
+            gate.decide(at(21, 0), true),
+            Decision::Send,
+            "off beats the file"
+        );
+        hq_db::owner_prefs::clear(&db, hq_db::owner_prefs::NOTIFY_QUIET_HOURS).unwrap();
+        gate.refresh(&db, at(12, 0));
+        assert_eq!(
+            gate.decide(at(23, 30), true),
+            Decision::Hold,
+            "the file decides again"
+        );
     }
 
     #[test]
