@@ -32,8 +32,8 @@ import kotlinx.coroutines.launch
 class AssistantService : VoiceInteractionService() {
     override fun onReady() {
         super.onReady()
-        // The screen's text and a picture of it are never wanted. What the session asks Android for is the app's own
-        // description of the page it shows (its web address), which arrives with the assist data, so that stays on.
+        // A picture of the screen is never taken. The assist data stays on: it carries the app's own description of the page
+        // (its web address) and the words drawn on screen, which are read into memory and sent only on the owner's tap.
         setDisabledShowContext(VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
         example.hq.spike.measure.Counters.get(this).set(example.hq.spike.measure.Counter.AssistantChosen, 1)
         Log.i(TAG, "assistant ready")
@@ -70,12 +70,22 @@ class AssistantSession(context: Context) : VoiceInteractionSession(context) {
         handler.postDelayed(openAfterWait, CONTEXT_WAIT_MS)
     }
 
-    /** The app under the sheet describing what it shows. Only its address and title are read; the screen's own text is never touched. */
+    /** The app under the sheet describing what it shows. Its address and title are read for the question; its text is read too but stays in memory until the owner taps Share. */
     @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     override fun onHandleAssist(data: Bundle?, structure: AssistStructure?, content: AssistContent?) {
         super.onHandleAssist(data, structure, content)
         ScreenContexts.set(ScreenContexts.read(context, structure?.activityComponent, content?.webUri, content?.structuredData))
+        // The words on screen are read into memory only; they leave the phone only if the owner taps Share on the sheet.
+        ScreenContexts.setText(structure?.let { readText(it) })
         open()
+    }
+
+    private fun readText(structure: AssistStructure): ScreenText? = try {
+        val app = structure.activityComponent
+        ScreenTextRules.from(app?.packageName, context.packageName, AssistNode.label(context, app), AssistNode.roots(structure), System.currentTimeMillis())
+    } catch (e: RuntimeException) {
+        Log.w(TAG, "screen text not read", e)
+        null
     }
 
     override fun onHide() {

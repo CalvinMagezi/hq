@@ -38,6 +38,16 @@ class ChatFrameTest {
         assertEquals(true, inTopic.getBoolean("confirm_drop"))
     }
 
+    @Test fun screenTextGoesOnlyWhenSharedAndNamesItsApp() {
+        val plain = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), "voice")
+        assertFalse(plain.has("screen"))
+        val shared = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), "voice", screen = ScreenShare("Chrome", "page words"))
+        assertEquals("Chrome", shared.getJSONObject("screen").getString("app"))
+        assertEquals("page words", shared.getJSONObject("screen").getString("text"))
+        // The words ride beside the question, never inside it.
+        assertEquals("hi", shared.getString("content"))
+    }
+
     @Test fun storedMarksAreRead() {
         val m = StoredMessage.from(org.json.JSONObject("""{"message_id":"m1","role":"user","content":"x","reply_to":"m0","starred_at":"2026-12-02T10:00:00Z","off_record":true}"""))
         assertEquals("m0", m.replyTo)

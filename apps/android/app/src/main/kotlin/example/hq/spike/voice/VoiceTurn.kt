@@ -1,6 +1,7 @@
 package example.hq.spike.voice
 
 import example.hq.spike.data.ChatEvent
+import example.hq.spike.data.ScreenShare
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -37,7 +38,7 @@ sealed interface TurnOutput {
 class VoiceTurn(
     private val events: SharedFlow<ChatEvent>,
     private val connected: StateFlow<Boolean>,
-    private val post: (content: String, threadId: String?, clientId: String) -> Boolean,
+    private val post: (content: String, threadId: String?, clientId: String, screen: ScreenShare?) -> Boolean,
     private val startWaitMs: Long = START_WAIT_MS,
     private val quietWaitMs: Long = QUIET_WAIT_MS,
     /** Asks the server to say where a thread's reply stands (`resume`). */
@@ -48,7 +49,7 @@ class VoiceTurn(
     private val stillRunning: suspend (threadId: String) -> Boolean = { false },
 ) {
     /** Cold: the frame goes out only once this turn is listening, so the first reply event cannot be missed. */
-    fun ask(transcript: String, threadId: String?, clientId: String = newClientId()): Flow<TurnOutput> = channelFlow {
+    fun ask(transcript: String, threadId: String?, clientId: String = newClientId(), screen: ScreenShare? = null): Flow<TurnOutput> = channelFlow {
         val listening = CompletableDeferred<Unit>()
         val lastHeard = AtomicLong(System.currentTimeMillis())
         val started = AtomicBoolean(false)
@@ -99,7 +100,7 @@ class VoiceTurn(
             }.collect { send(it) }
         }
         listening.await()
-        if (!post(VOICE_CONTEXT + transcript, threadId, clientId)) {
+        if (!post(VOICE_CONTEXT + transcript, threadId, clientId, screen)) {
             reading.cancel()
             send(TurnOutput.Failed(HQ_STOPPED))
             return@channelFlow
