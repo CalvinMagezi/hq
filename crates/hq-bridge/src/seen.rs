@@ -19,6 +19,38 @@ pub(crate) fn note_seen(db: &Database, id: EndpointId) {
     });
 }
 
+/// A connection to or from `id` was just opened: noted like [`note_seen`], and it also wakes
+/// anything waiting for that machine. Only an open does this, never the refresh of one that has
+/// stayed open, which says nothing new.
+pub(crate) fn note_up(db: &Database, id: EndpointId) {
+    let db = db.clone();
+    tokio::task::spawn_blocking(move || {
+        let id = id.to_string();
+        let _ = peers::touch(&db, &id);
+        wake_waiters(&db, &id);
+    });
+}
+
+/// A paired machine just proved it is there, so anything waiting for its host to come back can
+/// start. Costs one indexed read when nothing waits.
+fn wake_waiters(db: &Database, id: &str) {
+    if !hq_db::wake_waits::any_pending(db) {
+        return;
+    }
+    // Only a machine that offers its gate is a host (`hq-tools` `bridge_hosts`): the phone, a hub
+    // or a machine with no gate coming up wakes nothing.
+    let name = hq_db::bridge_setup::get(db, id)
+        .ok()
+        .flatten()
+        .filter(|s| !s.is_hub() && s.peer_offers)
+        .map(|s| s.peer_name);
+    if let Some(name) = name
+        && let Err(e) = hq_db::wake_waits::fire_host_up(db, &name)
+    {
+        tracing::warn!(host = %name, "a wait for this host could not be raised: {e:#}");
+    }
+}
+
 /// Says when a connection that is still open is due to be noted again.
 pub(crate) struct SeenClock {
     last: Instant,

@@ -215,6 +215,7 @@ impl SessionBuilder {
                 vault_path.to_path_buf(),
                 Some(&self.config),
             ));
+            tools.extend(hq_tools::wake::create_wake_tools(db.clone()));
             // Clearing what no longer needs the owner: the tool refuses a launched helper and
             // a background turn itself.
             // It was registered over MCP only, so the owner's own chat could not call it.

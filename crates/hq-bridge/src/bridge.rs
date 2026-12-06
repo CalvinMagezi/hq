@@ -8,7 +8,7 @@ use crate::door::{EDGE_ALPN, EdgeDoor, EdgeService, LABEL_BYTES};
 use crate::host::{self, OpenTicket, PairingSpec, Registrar, Tuning};
 use crate::join::{self, JoinOptions, JoinResult, target_from};
 use crate::key::load_or_create_key;
-use crate::seen::{SEEN_EVERY, note_seen};
+use crate::seen::{SEEN_EVERY, note_seen, note_up};
 use crate::services::{SVC_ALPN, ServiceProtocol, Services};
 use crate::setup::{
     Role, SETUP_ALPN, SetupConfig, SetupOutcome, SetupProtocol, SetupState, machine_setup,
@@ -277,7 +277,7 @@ impl EndpointHooks for ServiceGate {
                 // Every inbound connection from a paired machine passes here, whichever protocol
                 // it speaks, so this is where "last seen" is recorded for all of them.
                 if paired_only.contains(&conn.alpn()) {
-                    note_seen(&self.db, conn.remote_id());
+                    note_up(&self.db, conn.remote_id());
                 }
                 AfterHandshakeOutcome::accept()
             }
@@ -623,7 +623,7 @@ impl Dialer {
         if refused(&self.db, &conn, id).await {
             bail!("{peer} is not a paired peer");
         }
-        note_seen(&self.db, id);
+        note_up(&self.db, id);
         Ok(conn)
     }
 }
