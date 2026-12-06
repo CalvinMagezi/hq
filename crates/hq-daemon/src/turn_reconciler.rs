@@ -5,7 +5,7 @@
 //! are left in `running` forever. On boot this module sweeps the registry:
 //! every stranded row is marked `interrupted`, and rows fresh enough to act on
 //! (younger than `config.relay.background_turn_max_days`) get an FYI in the
-//! owner's inbox (chat relays carry chat only) and in the chat's thread history, so they can
+//! owner's inbox (chat relays carry chat only), so they can
 //! reply `resume <id>` (Task 9) to rerun the turn. Stale rows are marked
 //! interrupted silently and only logged.
 //!
@@ -20,7 +20,6 @@
 use anyhow::Result;
 use hq_db::Database;
 use hq_db::background_turns;
-use std::path::Path;
 use tracing::{info, warn};
 
 /// Outcome of one reconciliation sweep, returned for logging and tests.
@@ -71,18 +70,13 @@ pub fn reconcile_expired_turns(db: &Database, max_age_days: u64) -> Result<usize
 
 /// Reconcile stranded background turns once at daemon startup.
 ///
-/// `vault_path` locates the mailbox directory; `db` is the open vault database;
-/// `max_age_days` is the staleness ceiling (`config.relay.background_turn_max_days`).
+/// `db` is the open vault database; `max_age_days` is the staleness ceiling (`config.relay.background_turn_max_days`).
 /// Every running row is marked interrupted; rows within the age ceiling also get
 /// an FYI in the owner's inbox. Per-row errors are logged and skipped.
 /// Inbox source of the notice for a turn a restart interrupted.
 const INTERRUPTED_TURN_SOURCE: &str = "background-turn";
 
-pub fn reconcile_stranded_turns(
-    vault_path: &Path,
-    db: &Database,
-    max_age_days: u64,
-) -> Result<ReconcileStats> {
+pub fn reconcile_stranded_turns(db: &Database, max_age_days: u64) -> Result<ReconcileStats> {
     let now = chrono::Utc::now().timestamp();
     let max_age_secs = (max_age_secs_saturating(max_age_days)) as i64;
 
@@ -162,40 +156,9 @@ pub fn reconcile_stranded_turns(
                 warn!(turn = %row.id, error = %e, "turn-reconciler: inbox notice failed");
             }
         }
-        record_interrupt_thread_entry(vault_path, &row, &text);
     }
 
     Ok(stats)
-}
-
-/// Record the interrupt FYI into the same per-interface `_threads/*.jsonl`
-/// file a completed turn would land in, so a later chat turn's history
-/// actually contains "this task died" instead of only the `background_turns`
-/// DB row knowing, as `native_hq::record_thread_turn` does on the normal
-/// completion path.
-fn record_interrupt_thread_entry(
-    vault_path: &Path,
-    row: &background_turns::BackgroundTurnRow,
-    text: &str,
-) {
-    let identity = match row.platform.as_str() {
-        "telegram" => row
-            .chat_id
-            .parse::<i64>()
-            .ok()
-            .map(hq_core::identity::RequestIdentity::from_telegram),
-        "discord" => row
-            .chat_id
-            .parse::<u64>()
-            .ok()
-            .map(hq_core::identity::RequestIdentity::from_discord),
-        _ => None,
-    };
-    let Some(identity) = identity else { return };
-    if let Err(e) = hq_agent::threads::append_thread_entry(vault_path, &identity, "assistant", text)
-    {
-        warn!(turn = %row.id, error = %e, "turn-reconciler: thread append failed");
-    }
 }
 
 /// The FYI's honest addendum for a turn that last reported itself blocked.
@@ -223,7 +186,7 @@ fn max_age_secs_saturating(days: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     const NOW_OFFSET: i64 = 1_700_000_000;
 
@@ -282,7 +245,7 @@ mod tests {
     fn empty_registry_is_noop() {
         let tmp = tempfile::tempdir().unwrap();
         let db = Database::open_memory().unwrap();
-        let stats = reconcile_stranded_turns(tmp.path(), &db, 5).unwrap();
+        let stats = reconcile_stranded_turns(&db, 5).unwrap();
         assert_eq!(stats, ReconcileStats::default());
         assert!(mailbox_files(tmp.path()).is_empty());
     }
@@ -304,7 +267,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         seed(&db, "bt-fresh", now - 3600);
 
-        let stats = reconcile_stranded_turns(tmp.path(), &db, 5).unwrap();
+        let stats = reconcile_stranded_turns(&db, 5).unwrap();
         assert_eq!(stats.stranded, 1);
         assert_eq!(stats.notified, 1);
         assert_eq!(stats.stale, 0);
@@ -355,7 +318,7 @@ mod tests {
         let now = chrono::Utc::now().timestamp();
         seed(&db, "bt-stale", now - 10 * 86_400);
 
-        let stats = reconcile_stranded_turns(tmp.path(), &db, 5).unwrap();
+        let stats = reconcile_stranded_turns(&db, 5).unwrap();
         assert_eq!(stats.stranded, 1);
         assert_eq!(stats.notified, 0);
         assert_eq!(stats.stale, 1);
@@ -370,13 +333,12 @@ mod tests {
 
     #[test]
     fn completed_turns_are_untouched() {
-        let tmp = tempfile::tempdir().unwrap();
         let db = Database::open_memory().unwrap();
         seed(&db, "bt-done", NOW_OFFSET);
         db.with_conn(|c| background_turns::mark_completed(c, "bt-done", "ok", NOW_OFFSET + 1))
             .unwrap();
 
-        let stats = reconcile_stranded_turns(tmp.path(), &db, 5).unwrap();
+        let stats = reconcile_stranded_turns(&db, 5).unwrap();
         assert_eq!(stats, ReconcileStats::default());
         let row = db
             .with_conn(|c| background_turns::get(c, "bt-done"))
@@ -392,7 +354,7 @@ mod tests {
         // Very old watch with no expiry: the scheduler still owns it.
         seed_watch(&db, "bt-watch-live", NOW_OFFSET, None);
 
-        let stats = reconcile_stranded_turns(tmp.path(), &db, 5).unwrap();
+        let stats = reconcile_stranded_turns(&db, 5).unwrap();
         assert_eq!(stats, ReconcileStats::default());
 
         let row = db
@@ -412,7 +374,7 @@ mod tests {
         // Expired 1 hour ago, well within the 5-day ceiling: still scheduler-owned.
         seed_watch(&db, "bt-watch-recent", now - 2 * 86_400, Some(now - 3600));
 
-        let stats = reconcile_stranded_turns(tmp.path(), &db, 5).unwrap();
+        let stats = reconcile_stranded_turns(&db, 5).unwrap();
         assert_eq!(stats, ReconcileStats::default());
 
         let row = db
@@ -436,7 +398,7 @@ mod tests {
             Some(now - 10 * 86_400),
         );
 
-        let stats = reconcile_stranded_turns(tmp.path(), &db, 5).unwrap();
+        let stats = reconcile_stranded_turns(&db, 5).unwrap();
         assert_eq!(stats.stranded, 0);
         assert_eq!(stats.notified, 0);
         assert_eq!(stats.stale, 1);
@@ -455,7 +417,6 @@ mod tests {
     /// by a restart" text as a turn that just silently died.
     #[test]
     fn fresh_running_turn_that_was_blocked_says_so_in_the_fyi() {
-        let tmp = tempfile::tempdir().unwrap();
         let db = Database::open_memory().unwrap();
         let now = chrono::Utc::now().timestamp();
         seed(&db, "bt-blocked", now - 3600);
@@ -469,7 +430,7 @@ mod tests {
         })
         .unwrap();
 
-        reconcile_stranded_turns(tmp.path(), &db, 5).unwrap();
+        reconcile_stranded_turns(&db, 5).unwrap();
 
         let body = inbox_body(&db);
         assert!(body.contains("waiting on Alex"));

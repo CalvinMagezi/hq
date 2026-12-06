@@ -31,54 +31,6 @@ fn a_turns_source_names_the_interface_the_person_and_the_chat() {
     );
 }
 
-/// A web chat is not framed as part of the Telegram conversation.
-#[tokio::test]
-async fn isolated_session_carries_no_other_interface_turns() {
-    let vault = tempfile::tempdir().unwrap();
-    let threads = vault.path().join("_threads");
-    std::fs::create_dir_all(&threads).unwrap();
-    let entry = serde_json::json!({
-        "ts": chrono::Utc::now(), "source": "telegram", "role": "user",
-        "content": "TELEGRAM-ONLY-MARKER", "session_key": "tg"
-    });
-    std::fs::write(threads.join("telegram.jsonl"), format!("{entry}\n")).unwrap();
-
-    let config = HqConfig {
-        vault_path: vault.path().to_path_buf(),
-        openrouter_api_key: Some("test-key-no-network".to_string()),
-        ..Default::default()
-    };
-    let web = hq_core::identity::RequestIdentity::from_proxy_user("web", vec!["*".into()], None);
-
-    let prompt_for = |isolated: bool| {
-        let mut hooks = NativeHqHooks {
-            identity: Some(web.clone()),
-            isolated,
-            ..Default::default()
-        };
-        native_builder(
-            &config,
-            "hi",
-            String::new(),
-            vault.path().to_path_buf(),
-            SessionConfig {
-                context_window: 200_000,
-                ..SessionConfig::default()
-            },
-            &mut hooks,
-        )
-    };
-    let shared = prompt_for(false).build().await.unwrap();
-    let isolated = prompt_for(true).build().await.unwrap();
-
-    // Merged thread lines never reach the system prompt (only System
-    // blocks do); what leaked was the cross-interface framing note.
-    assert!(shared.system_prompt().unwrap().contains("[via <interface>"));
-    let isolated = isolated.system_prompt().unwrap();
-    assert!(!isolated.contains("[via <interface>"));
-    assert!(!isolated.contains("TELEGRAM-ONLY-MARKER"));
-}
-
 /// Telegram and web never saw `report_progress` notes because this wiring
 /// was missing: the tool answered "not available" instead.
 #[tokio::test]
@@ -341,7 +293,6 @@ async fn a_read_only_preset_denies_mutating_tools_and_keeps_the_reads() {
     let build = |preset: Option<PermissionPreset>| {
         let mut hooks = NativeHqHooks {
             identity: Some(web.clone()),
-            isolated: true,
             permission_preset: preset,
             ..Default::default()
         };

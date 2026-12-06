@@ -1,48 +1,12 @@
-//! Thread recording, reply annotation, and post-turn memory ingestion.
+//! Reply annotation and post-turn memory ingestion.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use hq_core::config::HqConfig;
-
-use super::NativeHqHooks;
 use crate::session::AgentSession;
 
 pub(super) fn estimate_tokens(text: &str) -> u32 {
     (text.len() as f32 / 4.0) as u32
-}
-
-/// Append one entry to the interface's thread file. Best-effort: continuity
-/// loss is logged, never fatal to the reply.
-pub(super) fn record_thread_entry(
-    config: &HqConfig,
-    identity: &Option<hq_core::identity::RequestIdentity>,
-    role: &str,
-    content: &str,
-) {
-    let Some(id) = identity else { return };
-    if let Err(e) = crate::threads::append_thread_entry(&config.vault_path, id, role, content) {
-        tracing::warn!(%e, role, "failed to append thread entry");
-    }
-}
-
-/// The identity whose `_threads/` file this run appends to; none when isolated.
-pub(super) fn thread_identity(hooks: &NativeHqHooks) -> Option<hq_core::identity::RequestIdentity> {
-    if hooks.isolated {
-        None
-    } else {
-        hooks.identity.clone()
-    }
-}
-
-pub(super) fn record_thread_turn(
-    config: &HqConfig,
-    identity: &Option<hq_core::identity::RequestIdentity>,
-    prompt: &str,
-    reply: &str,
-) {
-    record_thread_entry(config, identity, "user", prompt);
-    record_thread_entry(config, identity, "assistant", reply);
 }
 
 /// The reply text, annotated when the turn failed after partial output so it

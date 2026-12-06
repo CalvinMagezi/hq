@@ -67,9 +67,6 @@ impl SessionBuilder {
                 build_memory_context(&inputs.shared_db, &sys_ctx.memory, recent)
             };
 
-            // Cross-session thread continuity
-            let thread = self.load_thread(vault_path);
-
             let (machine_block, can_build_self) = machine_block(vault_path);
 
             let harness_instructions = build_harness_block(
@@ -85,28 +82,6 @@ impl SessionBuilder {
                 },
             );
 
-            // Context assembly happens before the caller's next turn is known
-            // (see `session::loop::prompt`, where the real message enters later),
-            // so there is no current-turn message in scope here. The most recent
-            // user turn from thread continuity is the best available proxy for
-            // "what the user is talking about" at frame-build time.
-            let last_user_message = thread
-                .iter()
-                .rev()
-                .find(|m| m.role == "user")
-                .map(|m| m.content.clone())
-                .unwrap_or_default();
-            // Lists and reads every concept page, which is blocking file IO on a path every
-            // new session takes: keep it off the async workers.
-            let concept_vault = vault_path.to_path_buf();
-            let concept_results = tokio::task::spawn_blocking(move || {
-                hq_vault::VaultClient::new(concept_vault)
-                    .map(|v| concept_search_results(&v, &last_user_message))
-                    .unwrap_or_default()
-            })
-            .await
-            .unwrap_or_default();
-
             // Call the ContextEngine.
             // Clone soul_with_user before moving into FrameInput (needed for fallback).
             let soul = soul_with_user.clone();
@@ -118,9 +93,8 @@ impl SessionBuilder {
                 user_message: String::new(),
                 memory: memory_text,
                 private_tags: vec![],
-                thread,
                 pinned_notes: sys_ctx.pinned_notes,
-                search_results: concept_results,
+                search_results: vec![],
                 query_entities: vec![],
             };
 
@@ -189,17 +163,6 @@ impl SessionBuilder {
         };
         soul_with_user.push_str(&format!("\n\n{}", inputs.identity));
         if let Some(ref identity) = self.identity
-            && self.enable_thread_continuity
-        {
-            soul_with_user.push_str(&format!(
-                "\n\nThis conversation is happening via {}. Thread lines marked \
-                     [via <interface>, HH:MM] happened on other interfaces; they are \
-                     part of the same ongoing conversation with the same person.",
-                identity.source.label()
-            ));
-        }
-
-        if let Some(ref identity) = self.identity
             && matches!(
                 identity.source,
                 hq_core::identity::RequestSource::Web { .. }
@@ -227,33 +190,6 @@ impl SessionBuilder {
         }
 
         soul_with_user
-    }
-
-    /// The recent conversation this session continues, merged across interfaces, or nothing when
-    /// continuity is off.
-    fn load_thread(&self, vault_path: &Path) -> Vec<crate::context::layers::ConversationMessage> {
-        if self.enable_thread_continuity {
-            let source = self
-                .identity
-                .as_ref()
-                .map(|i| i.source.label())
-                .unwrap_or("cli");
-            let merged = crate::threads::load_merged_thread(
-                vault_path,
-                source,
-                crate::threads::MAX_MERGED_MESSAGES,
-                !self.exclude_own_interface_thread,
-            );
-            if merged.is_empty() {
-                // Transition path: no JSONL threads written yet, fall back
-                // to the legacy per-session *.json files.
-                load_recent_thread(vault_path)
-            } else {
-                merged
-            }
-        } else {
-            vec![]
-        }
     }
 }
 
@@ -283,51 +219,6 @@ fn machine_block(vault_path: &Path) -> (Option<String>, bool) {
             )
         }
     }
-}
-
-/// Scans `_graph/` for a concept page whose slug appears as a substring of
-/// the user's message (simple substring match today — this is the seam a
-/// later LLM-classifier-driven concept lookup would replace, not a final
-/// design). Returns at most 3 hits so it never dominates the injections
-/// budget layer.
-pub(super) fn concept_search_results(
-    vault: &hq_vault::VaultClient,
-    user_message: &str,
-) -> Vec<hq_core::types::SearchResult> {
-    let Ok(pages) = vault.list_notes_recursive("_graph") else {
-        return vec![];
-    };
-    let lower_message = user_message.to_lowercase();
-    let mut hits = Vec::new();
-
-    for rel_path in pages {
-        if rel_path.starts_with("_graph/_archive/") {
-            continue;
-        }
-        let Ok(note) = vault.read_note(&rel_path) else {
-            continue;
-        };
-        let lower_title = note.title.to_lowercase();
-        let slug_words: Vec<&str> = lower_title.split_whitespace().collect();
-        let matches =
-            !slug_words.is_empty() && slug_words.iter().all(|w| lower_message.contains(w));
-        if matches {
-            hits.push(hq_core::types::SearchResult {
-                note_path: rel_path.clone(),
-                title: note.title.clone(),
-                notebook: "_graph".to_string(),
-                snippet: hq_core::text::truncate_chars(&note.content, 400).to_string(),
-                tags: vec![],
-                relevance: 1.0,
-                match_type: hq_core::types::MatchType::Keyword,
-            });
-        }
-        if hits.len() >= 3 {
-            break;
-        }
-    }
-
-    hits
 }
 
 /// The block of capabilities the model may offer, for the person's own sessions. `tools` are the
@@ -362,81 +253,6 @@ pub(super) fn build_memory_context(
         }
     }
     parts.join("\n\n")
-}
-
-/// Load recent conversation thread from `.vault/_threads/`.
-pub(super) fn load_recent_thread(
-    vault_path: &std::path::Path,
-) -> Vec<crate::context::layers::ConversationMessage> {
-    let threads_dir = vault_path.join("_threads");
-    if !threads_dir.is_dir() {
-        return vec![];
-    }
-    let mut entries: Vec<_> = match std::fs::read_dir(&threads_dir) {
-        Ok(iter) => iter.filter_map(|e| e.ok()).collect(),
-        Err(_) => return vec![],
-    };
-    entries.sort_by(|a, b| {
-        let ta = a
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        let tb = b
-            .metadata()
-            .and_then(|m| m.modified())
-            .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
-        tb.cmp(&ta)
-    });
-    let mut messages: Vec<crate::context::layers::ConversationMessage> = Vec::new();
-    let max_messages = 20;
-    let mut sessions_loaded = 0usize;
-    for entry in &entries {
-        if messages.len() >= max_messages || sessions_loaded >= 3 {
-            break;
-        }
-        let path = entry.path();
-        if path.extension().and_then(|e| e.to_str()) != Some("json") {
-            continue;
-        }
-        if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Ok(msgs) = serde_json::from_str::<Vec<ThreadMessage>>(&content) {
-                for msg in msgs {
-                    if messages.len() >= max_messages {
-                        break;
-                    }
-                    let role = match msg.role.as_str() {
-                        "user" => "user",
-                        "assistant" => "assistant",
-                        _ => continue,
-                    };
-                    messages.push(crate::context::layers::ConversationMessage {
-                        role: role.to_string(),
-                        content: truncate_to_chars(&msg.content, 2000),
-                    });
-                }
-                sessions_loaded += 1;
-            } else if let Ok(msg) = serde_json::from_str::<ThreadMessage>(&content) {
-                let role = match msg.role.as_str() {
-                    "user" => "user",
-                    "assistant" => "assistant",
-                    _ => continue,
-                };
-                messages.push(crate::context::layers::ConversationMessage {
-                    role: role.to_string(),
-                    content: truncate_to_chars(&msg.content, 2000),
-                });
-                sessions_loaded += 1;
-            }
-        }
-    }
-    messages.reverse();
-    messages
-}
-
-#[derive(serde::Deserialize)]
-pub(super) struct ThreadMessage {
-    role: String,
-    content: String,
 }
 
 /// How stale a cached machine profile may be before the injected block is
@@ -618,10 +434,6 @@ pub(super) fn split_volatile(blocks: &[crate::context::block::ContextBlock]) -> 
         blocks_to_system_prompt(&stable),
         blocks_to_system_prompt(&volatile),
     )
-}
-
-pub(super) fn truncate_to_chars(s: &str, max_chars: usize) -> String {
-    hq_core::text::truncate_chars_with(s, max_chars, "...")
 }
 
 /// The computers HQ last reached, from the table the host-build check keeps. Empty when there is

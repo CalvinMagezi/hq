@@ -9,8 +9,6 @@ use super::content;
 const VAULT_DIRS: &[&str] = &[
     "_system",
     "_system/guides",
-    "_threads/active",
-    "_threads/archived",
     "_approvals/pending",
     "_approvals/resolved",
     "_logs",

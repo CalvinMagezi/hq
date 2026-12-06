@@ -24,9 +24,7 @@ mod progress;
 mod recall;
 
 pub use ingest::{TurnSource, wire_post_turn_ingestion};
-use ingest::{
-    estimate_tokens, record_thread_entry, record_thread_turn, result_text, thread_identity,
-};
+use ingest::{estimate_tokens, result_text};
 use progress::supervise_detached;
 pub use progress::{
     DetachedTurnOutcome, DetachedTurnSink, ProgressEvent, ProgressSink, parked_ack, parked_marker,
@@ -59,9 +57,7 @@ pub struct NativeHqHooks {
     pub on_steer: Option<Box<dyn FnOnce(SteerInbox) + Send>>,
     /// Wall-clock timeout for the prompt. None = no extra timeout.
     pub timeout: Option<Duration>,
-    /// Resolved request identity. When set, the session merges cross-interface
-    /// thread context and the run appends its turns to the interface's
-    /// `_threads/*.jsonl` file.
+    /// Resolved request identity: which interface the turn came from.
     pub identity: Option<hq_core::identity::RequestIdentity>,
     /// When set (with `timeout`), the timeout becomes an ack window instead of a
     /// kill switch: the prompt keeps running in a background task and the final
@@ -96,10 +92,6 @@ pub struct NativeHqHooks {
     /// `history` copy carrying the image (the actual triggering message,
     /// pushed here, would silently lose it).
     pub image_parts: Vec<hq_core::types::ImageAttachment>,
-    /// A self-contained conversation (a web chat): no turns from other
-    /// interfaces in the prompt, and none of its own written to `_threads/`.
-    /// `history` is its only context.
-    pub isolated: bool,
     /// Do not record this exchange in long-term memory after the turn. For a
     /// turn whose asker is not the owner typing (an MCP `hq_ask`).
     pub skip_memory_ingestion: bool,
@@ -237,12 +229,6 @@ fn native_builder(
         .session_config(session_config);
     if let Some(ref identity) = hooks.identity {
         base_builder = base_builder.with_identity(identity.clone());
-        if !hooks.history.is_empty() {
-            base_builder = base_builder.exclude_own_interface_thread();
-        }
-    }
-    if hooks.isolated {
-        base_builder = base_builder.no_thread_continuity();
     }
     if !hooks.deny_tool_prefixes.is_empty() {
         base_builder = base_builder.deny_tool_prefixes(hooks.deny_tool_prefixes.clone());
@@ -284,28 +270,10 @@ fn native_builder(
     }
     let builder = configure_native_hq_builder(base_builder, config, prompt, base_instructions);
 
-    // Wire async child-completion delivery into the session's sub-agent tools:
-    // the surface-supplied sink (chat message + registry attach) plus a thread
-    // record so the parent session's history sees child outcomes on follow-ups.
+    // Wire async child-completion delivery into the session's sub-agent tools: the
+    // surface-supplied sink (chat message + registry attach).
     let builder = if let Some(sink) = hooks.on_child_completion.take() {
-        let vault_path = config.vault_path.clone();
-        let identity = thread_identity(hooks);
-        let wrapped: crate::agents::CompletionSink = std::sync::Arc::new(move |event| {
-            if let Some(id) = &identity {
-                let status = if event.success { "finished" } else { "failed" };
-                let entry = format!(
-                    "Sub-agent {} ({}) {status}: {}",
-                    event.task_id, event.role, event.summary
-                );
-                if let Err(e) =
-                    crate::threads::append_thread_entry(&vault_path, id, "assistant", &entry)
-                {
-                    tracing::warn!(%e, "native_hq: child completion thread append failed");
-                }
-            }
-            sink(event);
-        });
-        builder.child_completion(hooks.turn_id.clone(), wrapped)
+        builder.child_completion(hooks.turn_id.clone(), sink)
     } else {
         builder
     };
@@ -381,7 +349,6 @@ pub async fn run_native_hq(
             TurnSource::from_identity(hooks.identity.as_ref()).thread_id,
         );
     }
-    let thread_identity = thread_identity(&hooks);
     // The owner's own time, in their zone, for words like "tomorrow at 4". It rides in the per-turn
     // note, not the cached system prompt.
     if let Some(line) = owner_clock_line(config, &hooks) {
@@ -461,9 +428,6 @@ pub async fn run_native_hq(
                     // Ack window elapsed: park the turn, spawn the prompt to
                     // completion, and reply with the parking ack immediately.
                     let text = parked_ack(turn_id.as_deref());
-                    record_thread_turn(config, &thread_identity, prompt, &text);
-                    let bg_config = config.clone();
-                    let bg_identity = thread_identity.clone();
                     tokio::spawn(async move {
                         // Heartbeat ticker lives only here, in the detached
                         // supervisor: the pre-detach path never ticks.
@@ -487,8 +451,6 @@ pub async fn run_native_hq(
                             ),
                             Err(e) => (format!("(HQ error: {e})"), false, 0),
                         };
-                        // The user half was recorded with the parking ack.
-                        record_thread_entry(&bg_config, &bg_identity, "assistant", &text);
                         sink(DetachedTurnOutcome {
                             turn_id: turn_id.unwrap_or_default(),
                             text,
@@ -515,7 +477,6 @@ pub async fn run_native_hq(
                 Ok(inner) => inner,
                 Err(_) => {
                     let text = "Request timed out. Try breaking it into smaller steps.".to_string();
-                    record_thread_turn(config, &thread_identity, prompt, &text);
                     return Ok(NativeHqResult {
                         text,
                         success: false,
@@ -544,7 +505,6 @@ pub async fn run_native_hq(
                 QUALITY_SOFT_LIMIT
             };
             let text = result_text(&result);
-            record_thread_turn(config, &thread_identity, prompt, &text);
             Ok(NativeHqResult {
                 output_tokens: estimate_tokens(&text),
                 text,
@@ -556,7 +516,6 @@ pub async fn run_native_hq(
         }
         Err(e) => {
             let text = format!("(HQ error: {e})");
-            record_thread_turn(config, &thread_identity, prompt, &text);
             Ok(NativeHqResult {
                 text,
                 success: false,

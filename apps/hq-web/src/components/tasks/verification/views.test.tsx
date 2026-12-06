@@ -4,7 +4,6 @@ import { renderToString as ssr } from 'react-dom/server'
 import type {
   AuditCard,
   AuditStack,
-  Briefing,
   Calibration,
   QueueHealth,
   Rollout,
@@ -13,7 +12,6 @@ import type {
   VerificationStatus,
 } from '~/lib/verificationApi'
 import { AuditCardView, AuditStackView } from './AuditSheet'
-import { BriefingCardView } from './BriefingCard'
 import { QueueHealthPanel } from './QueueHealthPanel'
 import { RolloutPanel } from './RolloutPanel'
 import { ScopePickerView, SweepBodyView } from './SweepSheet'
@@ -152,108 +150,6 @@ test('the bar opens onto the rollout when the queue panel is open', () => {
     <VerificationBarView status={status()} healthOpen onToggleHealth={noop} onVerifyNow={noop} onAudit={noop} />
   )
   expect(html).toContain('Turning it on')
-})
-
-const briefing = (over: Partial<Briefing> = {}): Briefing => ({
-  since: '2026-10-21 00:00:00',
-  mode: 'enforce',
-  needs_you: [],
-  needs_you_total: 0,
-  bulk_offer: null,
-  completed: [],
-  completed_total: 0,
-  reworked: [],
-  reworked_total: 0,
-  veto_windows: [],
-  audit_pool: 0,
-  open_audits: 0,
-  health: health(),
-  ...over,
-})
-
-const waitingItem = (n: number) => ({
-  task_id: `tk-${n}`,
-  display_id: `WRK-00${n}`,
-  title: `Task ${n}`,
-  initiative_id: 'in-1',
-  tier: 1,
-  who: 'owner' as const,
-  kind: 'held',
-  reason: 'held for you',
-  since: '2026-10-20 10:00:00',
-})
-
-test('a weekend of completions is a line per initiative and never a pass by pass list', () => {
-  const html = renderToString(
-    <BriefingCardView
-      variant="tasks"
-      nowMs={NOW}
-      briefing={briefing({
-        completed_total: 200,
-        completed: [
-          { initiative_id: 'in-1', initiative: 'Website', count: 150, by_level: { machine_peer: 140, peer: 10 }, tier2: 3 },
-          { initiative_id: 'in-2', initiative: 'Mobile', count: 50, by_level: { machine_peer: 50 }, tier2: 0 },
-        ],
-      })}
-    />
-  )
-  expect(html).toContain('Nothing happened that needs a decision.')
-  expect(html).toContain('Checked and finished')
-  expect(html).toContain('150</b> in Website')
-  expect(html).toContain('140 on machine checks and an independent review')
-  expect(html).toContain('3 risky')
-  expect(html).not.toContain('WRK-')
-})
-
-test('what needs the owner comes first and is named; past the threshold it becomes one offer', () => {
-  const some = renderToString(
-    <BriefingCardView variant="tasks" nowMs={NOW} briefing={briefing({ needs_you_total: 2, needs_you: [waitingItem(1), waitingItem(2)] })} />
-  )
-  expect(some).toContain('Needs you (2)')
-  expect(some).toContain('WRK-001')
-  expect(some).toContain('held for you')
-  expect(some.indexOf('Needs you (2)')).toBeLessThan(some.indexOf('Audit') === -1 ? Infinity : some.indexOf('Audit'))
-
-  const many = renderToString(
-    <BriefingCardView
-      variant="tasks"
-      nowMs={NOW}
-      onPlanSweep={noop}
-      briefing={briefing({
-        needs_you_total: 47,
-        needs_you: [],
-        bulk_offer: { count: 40, text: '40 of 47 were submitted before verification was enforced.', command: 'hq verify sweep plan' },
-      })}
-    />
-  )
-  expect(many).toContain('47 need you')
-  expect(many).toContain('40 of 47 were submitted before verification was enforced.')
-  expect(many).toContain('Plan a sweep')
-  expect(many).not.toContain('WRK-')
-})
-
-test('a veto window names the task, counts down and offers the veto; shadow mode is called what it is', () => {
-  const html = renderToString(
-    <BriefingCardView
-      variant="tasks"
-      nowMs={NOW}
-      onVeto={noop}
-      briefing={briefing({
-        mode: 'shadow',
-        veto_windows: [{ task_id: 'tk-9', display_id: 'WRK-009', title: 'Run the migration', release_at: NOW / 1000 + 5 * 3600 + 20 * 60 }],
-        reworked_total: 5,
-        reworked: [{ task_id: 'tk-3', display_id: 'WRK-003', title: 'Fix the guard', returns: 1, last_finding: 'a required check failed', status: 'to_do' }],
-        open_audits: 2,
-      })}
-    />
-  )
-  expect(html).toContain('WRK-009')
-  expect(html).toContain('Finishes in 5h 20m')
-  expect(html).toContain('Keep it open')
-  expect(html).toContain('only watching')
-  expect(html).toContain('Went back to be finished (5)')
-  expect(html).toContain('a required check failed')
-  expect(html).toContain('2 finished tasks wait for your look.')
 })
 
 const sweepDetail = (over: Partial<SweepDetail['sweep']> = {}, rest: Partial<SweepDetail> = {}): SweepDetail => ({

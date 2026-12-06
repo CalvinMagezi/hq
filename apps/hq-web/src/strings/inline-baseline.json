@@ -11,7 +11,6 @@
   "components/tasks/TaskGanttView.tsx": 3,
   "components/tasks/TaskFormModal.tsx": 17,
   "components/tasks/taskFields.tsx": 2,
-  "components/tasks/verification/BriefingCard.tsx": 6,
   "components/tasks/verification/Sheet.tsx": 2,
   "components/tasks/verification/SweepSheet.tsx": 7,
   "components/tasks/verification/VerificationBar.tsx": 1,

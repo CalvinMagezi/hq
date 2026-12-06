@@ -275,7 +275,6 @@ const LITE_DAEMON_TASKS: &[&str] = &[
     "embeddings",
     "expire-approvals",
     "vault-health",
-    "thread-log-rotation",
     "vault-cleanup",
     "db-vacuum",
     "tool-failure-digest",
@@ -431,7 +430,6 @@ fn run_startup_hooks(config: &HqConfig, vault_path: &Path, db: &Database) {
     // Before any relay listener can deliver new work: fresh stranded rows get an
     // FYI via the relay mailbox, rows past the age ceiling are interrupted silently.
     match hq_daemon::turn_reconciler::reconcile_stranded_turns(
-        vault_path,
         db,
         config.relay.background_turn_max_days,
     ) {
@@ -523,7 +521,6 @@ fn default_tasks() -> Vec<DaemonTask> {
         // a reviewed run, a corrected note. Cheap, and idempotent.
         DaemonTask::with_default_timeout("skill-outcomes", Duration::from_secs(600)),
         DaemonTask::with_default_timeout("vault-health", Duration::from_secs(21600)),
-        DaemonTask::with_default_timeout("thread-log-rotation", Duration::from_secs(21600)),
         DaemonTask::with_default_timeout("memory-forgetting", Duration::from_secs(86400)),
         DaemonTask::with_default_timeout("vault-cleanup", Duration::from_secs(86400)),
         DaemonTask::with_default_timeout("db-vacuum", Duration::from_secs(604800)), // weekly
@@ -735,7 +732,6 @@ async fn dispatch_task(
         // Slow cycle (6h — daily)
         "vault-health" => tasks_slow::run_vault_health(vault_path, db, config).await,
         "memory-forgetting" => tasks_slow::run_memory_forgetting(vault_path, db).await,
-        "thread-log-rotation" => tasks_slow::run_thread_log_rotation(vault_path).await,
         "vault-cleanup" => tasks_slow::run_vault_cleanup(vault_path, db).await,
         "db-vacuum" => tasks_slow::run_db_vacuum(vault_path, db).await,
         "vault-cap-enforcer" => tasks_slow::run_vault_cap_enforcer(vault_path, db).await,

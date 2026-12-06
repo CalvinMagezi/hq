@@ -1510,10 +1510,6 @@
     </plurals>
     <string name="inbox_search">Search the Inbox</string>
     <string name="inbox_open_title">Open %1$s</string>
-    <plurals name="briefing_audits_waiting">
-        <item quantity="one">%1$s finished task waits for your look.</item>
-        <item quantity="other">%1$s finished tasks wait for your look.</item>
-    </plurals>
     <string name="push_not_subscribed">This browser does not have notifications on.</string>
     <string name="setup_title">Set up HQ</string>
     <string name="connect_allow">Allow</string>
@@ -3144,11 +3140,6 @@
     <string name="check_not_applied">not applied</string>
     <string name="check_not_decided_label">Not decided</string>
     <string name="check_who_made">%1$s, %2$s.</string>
-    <string name="check_watching_only_line">HQ is only watching. It writes down what it would do and moves nothing.</string>
-    <string name="check_needs_you_count">%1$s need you</string>
-    <string name="check_plan_sweep">Plan a sweep</string>
-    <string name="check_rework_head">Went back to be finished (%1$s)</string>
-    <string name="check_needs_you_head">Needs you (%1$s)</string>
     <string name="check_sweep_title">Check them now</string>
     <string name="check_sweep_progress">%1$s of %2$s done</string>
     <string name="check_audit">Spot checks</string>
