@@ -39,19 +39,8 @@ impl ReminderOrigin {
     pub fn from_identity(db: &Database, identity: &RequestIdentity) -> Self {
         let thread_id = match &identity.source {
             RequestSource::Web { .. } => identity.web_thread().map(str::to_string),
-            // The owner's own Telegram or Discord chat is the main chat; another chat there keeps
-            // a thread of its own.
-            RequestSource::Telegram { .. } | RequestSource::Discord { .. }
-                if identity.acts_for_owner() =>
-            {
-                main_thread(db)
-            }
-            RequestSource::Telegram { chat_id } => {
-                platform_thread(db, "telegram", &chat_id.to_string())
-            }
-            RequestSource::Discord { channel_id } => {
-                platform_thread(db, "discord", &channel_id.to_string())
-            }
+            // Telegram and Discord answer the owner only, so their chat is the main chat.
+            RequestSource::Telegram { .. } | RequestSource::Discord { .. } => main_thread(db),
             RequestSource::ProxyApi { .. } | RequestSource::LocalCli => None,
         };
         Self {
@@ -63,12 +52,6 @@ impl ReminderOrigin {
 
 fn main_thread(db: &Database) -> Option<String> {
     db.with_conn(|c| Ok(hq_db::chat::find_main_thread(c)?.map(|t| t.thread_id)))
-        .ok()
-        .flatten()
-}
-
-fn platform_thread(db: &Database, platform: &str, external: &str) -> Option<String> {
-    db.with_conn(|c| hq_db::chat::find_platform_thread(c, platform, external))
         .ok()
         .flatten()
 }
@@ -580,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reminder_from_the_owners_own_telegram_or_discord_chat_belongs_to_the_main_chat() {
+    fn a_reminder_from_telegram_or_discord_belongs_to_the_main_chat() {
         let db = Database::open_memory().unwrap();
         let main = db
             .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
@@ -592,18 +575,10 @@ mod tests {
             origin(&hq_core::identity::RequestIdentity::from_telegram(7)).as_deref(),
             Some(main.as_str())
         );
-        let mut owner = hq_core::identity::RequestIdentity::from_discord(7);
-        owner.scope = hq_core::privacy::DisclosureScope::Unrestricted;
-        assert_eq!(origin(&owner).as_deref(), Some(main.as_str()));
-        // A guest's chat is not the owner's: it has no main chat to remind in.
-        let mut guest = owner.clone();
-        guest.family_guest = Some(hq_core::identity::FamilyGuestInfo {
-            name: "Sam".into(),
-            origin_channel_id: 7,
-            owner_name: "owner".into(),
-            allowed_harnesses: Vec::new(),
-        });
-        assert_eq!(origin(&guest), None);
+        assert_eq!(
+            origin(&hq_core::identity::RequestIdentity::from_discord(7)).as_deref(),
+            Some(main.as_str())
+        );
     }
 
     #[tokio::test]
