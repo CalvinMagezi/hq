@@ -95,9 +95,9 @@ class SettingsSearchTest {
 
     @Test fun aliasesResolveToExpectedPageAndSection() {
         assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Keys), "storedkeys"), SettingsRoutes.resolve("storedkeys"))
-        assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Assistant), "speech"), SettingsRoutes.resolve("speech"))
-        assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Computers), "connectedtools"), SettingsRoutes.resolve("connectedtools"))
-        assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Computers), "connectedtools"), SettingsRoutes.resolve("tools"))
+        assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Privacy, SettingsPage.Assistant), "speech"), SettingsRoutes.resolve("speech"))
+        assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Devices, SettingsPage.Computers), "connectedtools"), SettingsRoutes.resolve("connectedtools"))
+        assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Devices, SettingsPage.Computers), "connectedtools"), SettingsRoutes.resolve("tools"))
         assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.About), null), SettingsRoutes.resolve("backup"))
         assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Update), null), SettingsRoutes.resolve("updates"))
         assertEquals(SettingsRoutes.RouteTarget(listOf(SettingsPage.Background, SettingsPage.KeepRunning), null), SettingsRoutes.resolve("keeprunning"))

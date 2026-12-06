@@ -283,7 +283,7 @@ object SettingsWords {
 
     /** The paired server's row: the state first, so the 40 character cut can only shorten the host; amber while signed out. */
     fun serverRow(w: Words, host: String, signedOut: Boolean): HomeRow =
-        HomeRow(SettingsPage.Devices, "phone", w.s(R.string.settings_server_hq_row), w.s(if (signedOut) R.string.settings_server_row_out else R.string.settings_server_row_in, host), warn = signedOut)
+        HomeRow(SettingsPage.Devices, "phone", w.s(R.string.settings_server_hq_row), fit(w.s(if (signedOut) R.string.settings_server_row_out else R.string.settings_server_row_in, host)), warn = signedOut)
 
     /** The longest a Home state line may be; a longer one is cut rather than wrapped into a second line. */
     const val STATE_MAX = 40

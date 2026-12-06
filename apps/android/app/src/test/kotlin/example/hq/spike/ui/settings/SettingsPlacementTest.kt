@@ -36,7 +36,7 @@ class SettingsPlacementTest {
         val groups = home()
         assertEquals(listOf(2, 5), groups.map { it.rows.size })
         assertEquals(
-            listOf("AI service and keys", "Updates", "Permissions and privacy", "Background work", "What HQ may do", "Backup and moving phones", "Technical details"),
+            listOf("AI service and keys", "Updates", "Permissions and privacy", "Background", "What HQ may do", "Backup and moving phones", "Technical details"),
             groups.flatMap { it.rows }.map { it.title },
         )
     }
