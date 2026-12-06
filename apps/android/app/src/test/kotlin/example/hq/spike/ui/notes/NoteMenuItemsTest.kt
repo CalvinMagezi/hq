@@ -13,7 +13,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 
 class NoteMenuItemsTest {
-    private val words = NoteMenuItems.Words("Edit", "Pin", "Unpin", "Ask HQ", "Make a task", "Share and export", "Share", "Export as…", "hint", "Copy path", "Copy note text", "Delete", "More", "Too long")
+    private val words = NoteMenuItems.Words("Edit", "Pin", "Unpin", "Ask HQ", "Make a task", "Make an explainer video", "Share and export", "Share", "Export as…", "hint", "Copy path", "Copy note text", "Delete", "More", "Too long")
     private val sheet = NoteSheet("Notebooks/a.md", "A", "", "body", false, null, pinned = false)
     private fun build(a: NoteMenuActions, pinned: Boolean = false) = NoteMenuItems.build(sheet.copy(pinned = pinned), a, words, {}, {}, {})
     private fun labels(items: List<SheetItem>) = items.map { it.label }
@@ -21,6 +21,13 @@ class NoteMenuItemsTest {
     @Test fun `the reader sheet holds pin, make a task, share and export, delete`() {
         val items = build(NoteMenuActions(onAsk = null, onMakeTask = {}, onDelete = {}))
         assertEquals(listOf("Pin", "Make a task", "Share and export", "Delete"), labels(items))
+    }
+
+    @Test fun `explainer video row shows after make a task when set and stays out when null`() {
+        val withExplain = build(NoteMenuActions(onAsk = null, onMakeTask = {}, onExplain = {}, onDelete = {}))
+        assertEquals(listOf("Pin", "Make a task", "Make an explainer video", "Share and export", "Delete"), labels(withExplain))
+        val withoutExplain = build(NoteMenuActions(onAsk = null, onMakeTask = {}, onExplain = null, onDelete = {}))
+        assertEquals(listOf("Pin", "Make a task", "Share and export", "Delete"), labels(withoutExplain))
     }
 
     @Test fun `share, export and both copies live in one group`() {
@@ -40,9 +47,9 @@ class NoteMenuItemsTest {
     private fun leaves(items: List<SheetItem>): List<String> = items.flatMap { if (it is SheetGroup) it.items.map { a -> a.label } else listOf(it.label) }
 
     @Test fun `no sheet is longer than six rows and none is lost`() {
-        val everything = build(NoteMenuActions(onEdit = {}, onAsk = {}, onMakeTask = {}, onDelete = {}))
+        val everything = build(NoteMenuActions(onEdit = {}, onAsk = {}, onMakeTask = {}, onExplain = {}, onDelete = {}))
         assertTrue(everything.size <= SheetList.MAX)
-        assertEquals(setOf("Edit", "Pin", "Ask HQ", "Make a task", "Share", "Export as…", "Copy note text", "Copy path", "Delete"), leaves(everything).toSet())
+        assertEquals(setOf("Edit", "Pin", "Ask HQ", "Make a task", "Make an explainer video", "Share", "Export as…", "Copy note text", "Copy path", "Delete"), leaves(everything).toSet())
     }
 
     @Test fun `fit never drops a row, for any length`() {

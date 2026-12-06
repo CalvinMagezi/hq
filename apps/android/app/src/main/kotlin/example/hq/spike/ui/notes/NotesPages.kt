@@ -94,7 +94,7 @@ private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp
 
 /** The pages pushed over Notes, one at a time, with the note menu, the export steps and the line at the bottom. */
 @Composable
-fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAskHooks(), onTopicChat: (example.hq.spike.data.TopicRef) -> Unit = {}, onAskHq: (List<Pair<String, String>>) -> Unit) {
+fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAskHooks(), onTopicChat: (example.hq.spike.data.TopicRef) -> Unit = {}, onExplainNote: (String, String) -> Unit = { _, _ -> }, onAskHq: (List<Pair<String, String>>) -> Unit) {
     val top = ui.top
     if (top != null) {
         BackHandler(onBack = actions.onBack)
@@ -120,6 +120,7 @@ fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAs
             ready.note,
             NoteMenuActions(
                 onClose = { actions.onMenu(false) }, onTogglePin = actions.onTogglePin, onAsk = null, onMakeTask = actions.onMakeTask,
+                onExplain = if (ui.canExplain) { { actions.onMenu(false); onExplainNote(ready.note.path, ready.note.title) } } else null,
                 onExport = actions.onExport, onNotice = actions.onNotice, onDelete = actions.onDelete,
             ),
         )

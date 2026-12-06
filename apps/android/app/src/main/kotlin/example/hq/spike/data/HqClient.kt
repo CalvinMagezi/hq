@@ -47,6 +47,8 @@ class NoteChanged(val theirsHash: String?, val by: String?, val at: String?) : I
 class HqClient(private val token: () -> String, private val base: String = LOCAL_HQ, private val onSignedOut: () -> Unit = {}, private val callSeconds: Long = 0) {
     /** The sealed token is decrypted once, off the main thread, and forgotten when hq refuses it. */
     @Volatile private var bearer: String? = null
+    /** Live skill names under `skills/`, read once per app session and kept until the process ends. */
+    @Volatile private var skillsCache: Set<String>? = null
 
     /** Starting a helper answers only once the agent has settled, and an export of a large note is made before it is sent; both can take longer than any other call here. */
     /** A shrink decodes and re-encodes every picture, about 25 seconds for a 3 MB document on a Galaxy A32. */
@@ -330,6 +332,19 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     /** What is pending while the chat is idle: tasks due, tasks waiting on the person, what an older chat left open. */
     suspend fun nowSuggestions(): List<example.hq.spike.ui.chat.NowSuggestion> =
         send(authed("/api/suggestions/now").build()) { example.hq.spike.ui.chat.NowSuggestions.parse(it) }
+
+    /** Whether HQ has a live skill named [name] under `skills/<name>/SKILL.md`. Cached once per session; fails closed on any error. */
+    suspend fun hasSkill(name: String): Boolean {
+        val cached = skillsCache
+        if (cached != null) return name in cached
+        val loaded = try {
+            send(authed("/api/tree?recursive=true&path=skills").build(), parse = ::skillNames)
+        } catch (e: HqUnavailable) {
+            return false
+        }
+        skillsCache = loaded
+        return name in loaded
+    }
 
     suspend fun json(path: String): JSONObject = send(authed(path).build()) { JSONObject(it) }
 
@@ -615,3 +630,17 @@ internal fun helperDecision(d: JSONObject?): HqClient.HelperDecision? {
     }
     return HqClient.HelperDecision(itemId, d.optLong("seq"), options, d.optStringOrNull("question"))
 }
+
+/** Live skill names from `GET /api/tree?recursive=true&path=skills`: direct subfolders with a `SKILL.md`, skipping `_` and `.` folders. */
+internal fun skillNames(text: String): Set<String> = JSONObject(text)
+    .optJSONObject("tree")
+    ?.optJSONArray("children")
+    .objects()
+    .mapNotNull { dir ->
+        if (dir.optString("type") != "dir") return@mapNotNull null
+        val name = dir.optString("name", "").trim()
+        if (name.isEmpty() || name.startsWith('_') || name.startsWith('.')) return@mapNotNull null
+        val hasSkillMd = dir.optJSONArray("children").objects().any { it.optString("type") == "file" && it.optString("name") == "SKILL.md" }
+        if (hasSkillMd) name else null
+    }
+    .toSet()
