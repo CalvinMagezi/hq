@@ -81,7 +81,10 @@ data class LiveReply(val text: String = "", val steps: List<LiveStep> = emptyLis
 
 enum class Group(val label: String) { Today("Today"), Yesterday("Yesterday"), Week("Previous 7 days"), Older("Older") }
 
-data class ChatRow(val id: String, val title: String, val subtitle: String, val group: Group, val running: Boolean, val unread: Boolean, val spoken: Boolean = false,
+data class ChatRow(
+    val id: String,
+    val title: String,
+    val subtitle: String,
     /** Marked Private: search on this phone leaves it out unless the app is unlocked. */
     val isPrivate: Boolean = false,
 )
