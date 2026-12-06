@@ -685,6 +685,7 @@ async fn connections_queued_behind_a_failed_dial_end_together() {
         "four connections took {:?}",
         started.elapsed()
     );
+}
 
 /// The address a peer was reached at is kept, first: the one from pairing goes stale when a phone
 /// with no relay takes a new port, and a bridge that restarts forgets what it learned live.
