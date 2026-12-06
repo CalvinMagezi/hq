@@ -107,9 +107,13 @@ pub fn set(db: &Database, key: &str, value: &str) -> Result<()> {
     })
 }
 
-/// Whether topics are on: the owner's answer, or the config key.
+/// Whether topics are on: the owner's answer when they gave one (on or off), else the config key.
 pub fn topics_on(db: &Database, config_on: bool) -> bool {
-    config_on || matches!(get(db, TOPICS_ENABLED), Ok(Some(v)) if v == "true")
+    match get(db, TOPICS_ENABLED) {
+        Ok(Some(v)) if v == "true" => true,
+        Ok(Some(v)) if v == "false" => false,
+        _ => config_on,
+    }
 }
 
 /// Whether the owner said HQ may fix the links it is certain about. Off until they say so.

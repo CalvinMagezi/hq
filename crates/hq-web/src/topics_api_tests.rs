@@ -60,7 +60,9 @@ fn turn_on(state: &WsState) {
 #[tokio::test]
 async fn the_config_probe_answers_even_when_topics_are_off() {
     let vault = tempfile::tempdir().unwrap();
-    let app = crate::create_router(state_in(vault.path()));
+    let state = state_in(vault.path());
+    hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
+    let app = crate::create_router(state);
     let (status, body) = send(&app, req("GET", "/api/topics/config", None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["enabled"], false);
@@ -70,7 +72,9 @@ async fn the_config_probe_answers_even_when_topics_are_off() {
 #[tokio::test]
 async fn everything_else_is_409_while_off() {
     let vault = tempfile::tempdir().unwrap();
-    let app = crate::create_router(state_in(vault.path()));
+    let state = state_in(vault.path());
+    hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
+    let app = crate::create_router(state);
     for (m, p) in [
         ("GET", "/api/topics"),
         ("GET", "/api/topics/locate?message_id=x"),
