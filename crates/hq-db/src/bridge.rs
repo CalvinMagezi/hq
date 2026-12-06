@@ -142,6 +142,41 @@ pub fn set_dial_info(db: &Database, id: &str, relays: &[String], addrs: &[String
     })
 }
 
+/// Addresses kept per peer, newest first.
+pub const MAX_PEER_ADDRS: usize = 4;
+
+/// Puts `addr`, where a paired peer was just reached, first in the list a dial tries. The addresses
+/// given at pairing go stale: a phone with no relay takes a new port every time its app starts, and
+/// a bridge that restarts forgets the ones it learned from live connections.
+pub fn remember_addr(db: &Database, id: &str, addr: &str) -> Result<()> {
+    db.with_conn(|c| {
+        let tx = c.unchecked_transaction()?;
+        let stored: Option<String> = tx
+            .query_row(
+                "SELECT addrs FROM bridge_peers WHERE id = ?1 AND revoked_at IS NULL",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(stored) = stored else {
+            return Ok(());
+        };
+        let mut addrs: Vec<String> = serde_json::from_str(&stored).unwrap_or_default();
+        if addrs.first().is_some_and(|first| first == addr) {
+            return Ok(());
+        }
+        addrs.retain(|a| a != addr);
+        addrs.insert(0, addr.to_string());
+        addrs.truncate(MAX_PEER_ADDRS);
+        tx.execute(
+            "UPDATE bridge_peers SET addrs = ?2 WHERE id = ?1",
+            params![id, serde_json::to_string(&addrs)?],
+        )?;
+        tx.commit()?;
+        Ok(())
+    })
+}
+
 pub fn touch(db: &Database, id: &str) -> Result<()> {
     db.with_conn(|c| {
         c.execute(
@@ -403,6 +438,32 @@ mod tests {
         );
         add_peer(&db, ID, "phone", &[], &["198.51.100.2:7000".into()]).unwrap();
         assert_eq!(get(&db, ID).unwrap().unwrap().addrs, ["198.51.100.2:7000"]);
+    }
+
+    #[test]
+    fn the_address_a_peer_was_reached_at_goes_first_and_the_list_stays_short() {
+        let db = Database::open_memory().unwrap();
+        add_peer(
+            &db,
+            ID,
+            "phone",
+            &[],
+            &["10.0.0.2:1".into(), "10.0.0.2:2".into()],
+        )
+        .unwrap();
+        remember_addr(&db, ID, "10.0.0.2:2").unwrap();
+        assert_eq!(
+            get(&db, ID).unwrap().unwrap().addrs,
+            ["10.0.0.2:2", "10.0.0.2:1"]
+        );
+        for port in 3..9 {
+            remember_addr(&db, ID, &format!("10.0.0.2:{port}")).unwrap();
+        }
+        let addrs = get(&db, ID).unwrap().unwrap().addrs;
+        assert_eq!(addrs.len(), MAX_PEER_ADDRS);
+        assert_eq!(addrs[0], "10.0.0.2:8");
+        remember_addr(&db, "no-such-peer", "10.0.0.9:1").unwrap();
+        assert!(get(&db, "no-such-peer").unwrap().is_none());
     }
 
     #[test]

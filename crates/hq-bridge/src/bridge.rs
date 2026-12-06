@@ -277,7 +277,7 @@ impl EndpointHooks for ServiceGate {
                 // Every inbound connection from a paired machine passes here, whichever protocol
                 // it speaks, so this is where "last seen" is recorded for all of them.
                 if paired_only.contains(&conn.alpn()) {
-                    note_up(&self.db, conn.remote_id());
+                    note_up(&self.db, conn.remote_id(), direct_addr(conn));
                 }
                 AfterHandshakeOutcome::accept()
             }
@@ -623,7 +623,7 @@ impl Dialer {
         if refused(&self.db, &conn, id).await {
             bail!("{peer} is not a paired peer");
         }
-        note_up(&self.db, id);
+        note_up(&self.db, id, direct_addr(&conn));
         Ok(conn)
     }
 }
@@ -1167,6 +1167,16 @@ pub fn device_label(id: &EndpointId) -> String {
 
 /// "direct" when the selected path of a connection is an IP address, "relay" when it goes through
 /// a relay, "none" while there is no selected path.
+/// The IP address the connection's selected path leads to, if it is a direct one.
+pub(crate) fn direct_addr(conn: &Connection) -> Option<std::net::SocketAddr> {
+    let paths = conn.paths();
+    let selected = paths.iter().find(|p| p.is_selected())?;
+    match selected.remote_addr() {
+        iroh::TransportAddr::Ip(addr) => Some(*addr),
+        _ => None,
+    }
+}
+
 pub fn path_kind(conn: &Connection) -> &'static str {
     let paths = conn.paths();
     let selected = paths.iter().find(|p| p.is_selected());

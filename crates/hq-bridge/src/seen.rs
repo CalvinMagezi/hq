@@ -4,7 +4,10 @@
 
 use hq_db::{Database, bridge as peers};
 use iroh::EndpointId;
-use std::time::{Duration, Instant};
+use std::{
+    net::SocketAddr,
+    time::{Duration, Instant},
+};
 
 /// How often an open connection refreshes the peer's last-seen time. A minute keeps the list
 /// honest to the minute without a database write every second.
@@ -21,12 +24,16 @@ pub(crate) fn note_seen(db: &Database, id: EndpointId) {
 
 /// A connection to or from `id` was just opened: noted like [`note_seen`], and it also wakes
 /// anything waiting for that machine. Only an open does this, never the refresh of one that has
-/// stayed open, which says nothing new.
-pub(crate) fn note_up(db: &Database, id: EndpointId) {
+/// stayed open, which says nothing new. `addr` is where the peer was reached, when that was a
+/// direct path: it is kept for the next dial, since the one given at pairing may be stale by then.
+pub(crate) fn note_up(db: &Database, id: EndpointId, addr: Option<SocketAddr>) {
     let db = db.clone();
     tokio::task::spawn_blocking(move || {
         let id = id.to_string();
         let _ = peers::touch(&db, &id);
+        if let Some(addr) = addr {
+            let _ = peers::remember_addr(&db, &id, &addr.to_string());
+        }
         wake_waiters(&db, &id);
     });
 }
