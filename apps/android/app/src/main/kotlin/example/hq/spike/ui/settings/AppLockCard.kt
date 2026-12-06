@@ -89,7 +89,7 @@ internal fun AppLockCard() {
     Label(stringResource(R.string.lock_section))
     Group {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(if (s.set) stringResource(R.string.lock_section_on, s.awayMinutes.toString()) else stringResource(R.string.lock_section_off), style = HqType.BodySm, color = Mts.InkMuted)
+            Text(if (s.set) stringResource(R.string.lock_section_on, s.awayMinutes.toString()) else stringResource(R.string.lock_section_off), style = HqType.BodySm, color = if (s.set) Mts.InkMuted else Mts.Amber)
             line?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
             // With no screen lock there is nothing to guard a reset key, so a forgotten PIN cannot be reset here.
             if (!ResetKey.phoneIsSecure(context)) Text(stringResource(R.string.lock_no_screen_lock), style = HqType.BodySm, color = Mts.Amber)

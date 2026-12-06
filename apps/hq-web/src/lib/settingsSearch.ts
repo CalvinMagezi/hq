@@ -1,6 +1,6 @@
 // Search over Settings: the name of every page and row, its group, and the line under it. A hit jumps to the page.
 import type { StringKey } from '~/strings'
-import { settingsGroups, type SettingsRowDef, type WhereHqRuns } from './settingsGroups'
+import { allSettingsGroups, type SettingsRowDef, type WhereHqRuns } from './settingsGroups'
 import { matchWords } from './search'
 
 export interface SettingsHit {
@@ -32,9 +32,9 @@ const HINT: Record<string, StringKey> = {
   work_helpers: 'sethint_work_helpers',
 }
 
-/** Every row of Settings with its group and hint, in the order the list shows them. */
+/** Every row of Settings with its group and hint, including the ones Home no longer lists. */
 export function settingsEntries(where: WhereHqRuns): SettingsHit[] {
-  return settingsGroups(where).flatMap((g) => g.rows.map((row) => ({ row, group: g.label, hint: HINT[row.id] })))
+  return allSettingsGroups(where).flatMap((g) => g.rows.map((row) => ({ row, group: g.label, hint: HINT[row.id] })))
 }
 
 /** The rows whose name, group or hint holds every word typed; the rows themselves, not a ranking. */

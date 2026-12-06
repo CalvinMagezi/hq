@@ -46,7 +46,7 @@ class SettingsFailureWordsTest {
 
     @Test fun homeRowsSayHqCouldNotReadWhenItAnsweredWithAnError() {
         val snap = SettingsSnapshot(unavailable = setOf("settings", "budgets"), failures = mapOf("settings" to RouteFailure(500, "boom"), "budgets" to RouteFailure(404)))
-        val rows = SettingsWords.home(testWords(), snap, now, emptyList(), loaded = true).flatMap { it.rows }
+        val rows = SettingsWords.home(testWords(), snap, now, emptyList(), loaded = true).flatMap { it.rows } + SettingsWords.accountRows(testWords(), snap) + SettingsWords.spendingRow(testWords(), snap)
         assertEquals("HQ could not read this", rows.first { it.page == SettingsPage.Keys }.status)
         assertEquals("HQ could not read this", rows.first { it.page == SettingsPage.Computers }.status)
         assertEquals("Not in this HQ", rows.first { it.page == SettingsPage.Spending }.status)

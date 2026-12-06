@@ -89,7 +89,7 @@ class ReviewFixesTest {
     @Test fun theServerRowPutsTheStateFirstAndKeepsItWhateverTheHost() {
         val host = "hq-with-a-very-long-name.tailnet-example.ts.net"
         listOf(true to "Signed out", false to "Connected").forEach { (out, word) ->
-            val row = SettingsWords.home(testWords(), SettingsSnapshot(), now, emptyList(), server = SettingsWords.serverRow(testWords(), host, out)).flatMap { it.rows }.first { it.title == "Server HQ" }
+            val row = SettingsWords.serverRow(testWords(), host, out)
             assertTrue(row.status, row.status.startsWith(word))
             assertTrue(row.status.length <= SettingsWords.STATE_MAX)
             assertEquals(out, row.warn)
@@ -112,7 +112,7 @@ class ReviewFixesTest {
     @Test fun theBuiltInHostIsNotAPairedComputer() {
         assertEquals(0, SettingsWords.pairedComputers(JSONObject("""{"agent_host":{"hosts":["native"]}}""")))
         assertEquals(1, SettingsWords.pairedComputers(JSONObject("""{"agent_host":{"hosts":["native","mac-mini"]}}""")))
-        val row = SettingsWords.home(testWords(), SettingsSnapshot(settings = JSONObject("""{"agent_host":{"hosts":["native"]}}""")), now, emptyList()).flatMap { it.rows }.first { it.page == SettingsPage.Computers }
+        val row = SettingsWords.accountRows(testWords(), SettingsSnapshot(settings = JSONObject("""{"agent_host":{"hosts":["native"]}}"""))).first { it.page == SettingsPage.Computers }
         assertEquals("No computer paired", row.status)
     }
 
@@ -128,7 +128,7 @@ class ReviewFixesTest {
     }
 
     @Test fun everyParentPageShowsARowForEachOfItsChildren() {
-        assertEquals(setOf(SettingsPage.Background, SettingsPage.Safety, SettingsPage.Technical, SettingsPage.Messaging), SettingsRoutes.CHILDREN.keys)
+        assertEquals(setOf(SettingsPage.Background, SettingsPage.Safety, SettingsPage.Technical, SettingsPage.Messaging, SettingsPage.Privacy, SettingsPage.Keys, SettingsPage.Devices), SettingsRoutes.CHILDREN.keys)
         val settings = JSONObject("""{"safety":{"web_allowed_origins":["https://hq.example.ts.net"]}}""")
         fun shows(parent: SettingsPage, text: String, ui: SettingsUi = SettingsUi(open = true, stack = listOf(parent), loaded = true)) {
             rule.setContent { HqTheme { SettingsHost(ui, SettingsActions()) } }
