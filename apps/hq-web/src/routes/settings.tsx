@@ -46,6 +46,7 @@ import {
 } from '~/lib/sessionFoldersApi'
 import { AccessView } from '~/components/settings/AccessView'
 import { MemorySection } from '~/components/settings/MemorySection'
+import { RelatedPages } from '~/components/settings/RelatedPages'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
   SANDBOX_PROFILES_QUERY_KEY,
@@ -190,6 +191,7 @@ export function KeysPage() {
     <div className="flex flex-col gap-4">
       <ProviderKeysSection rows={data.provider_keys} />
       <WhichAi s={data} />
+      <RelatedPages page="keys" />
     </div>
   )
 }
@@ -199,7 +201,12 @@ export function MessagingPage() {
 }
 
 export function DevicesPage() {
-  return <DevicesSection />
+  return (
+    <div className="flex flex-col gap-4">
+      <DevicesSection />
+      <RelatedPages page="devices" />
+    </div>
+  )
 }
 
 export function SpendingPage() {
@@ -215,6 +222,7 @@ export function SafetyPage() {
       <SafetyView s={s} tab={tab} onTab={setTab} />
       {tab === 'safety' && <AppLockSection />}
       {tab === 'safety' && <HelpersAsk />}
+      {tab === 'safety' && <RelatedPages page="safety" />}
     </>
   )
 }

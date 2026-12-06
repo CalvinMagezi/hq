@@ -39,7 +39,7 @@ impl ReminderOrigin {
     pub fn from_identity(db: &Database, identity: &RequestIdentity) -> Self {
         let thread_id = match &identity.source {
             RequestSource::Web { .. } => identity.web_thread().map(str::to_string),
-            // Telegram and Discord answer the owner only, and the owner's chat there is the main chat.
+            // Relays answer the owner only, so a Telegram or Discord chat is the one main chat.
             RequestSource::Telegram { .. } | RequestSource::Discord { .. } => main_thread(db),
             RequestSource::ProxyApi { .. } | RequestSource::LocalCli => None,
         };
@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reminder_from_telegram_or_discord_belongs_to_the_main_chat() {
+    fn a_reminder_from_the_owners_own_telegram_or_discord_chat_belongs_to_the_main_chat() {
         let db = Database::open_memory().unwrap();
         let main = db
             .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))

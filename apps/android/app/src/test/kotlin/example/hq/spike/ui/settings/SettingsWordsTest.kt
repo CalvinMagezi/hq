@@ -233,16 +233,40 @@ class SettingsWordsTest {
         assertEquals("Saved · restart needed", SettingsWords.appCard(testWords(), saved, "telegram", "Telegram").line)
     }
 
-    @Test fun homeHasTheBoardsGroupsInOrder() {
-        val groups = SettingsWords.home(testWords(), SettingsSnapshot(settings = settings), now)
-        assertEquals(listOf("Work", "AI and money", "Chats and devices", "This phone", "Safety", "Your data and this app"), groups.map { it.title })
-        assertEquals(listOf(WORK_TASKS_ROW, REMINDERS_ROW, WORK_HELPERS_ROW), groups[0].rows.map { it.key })
-        assertEquals(listOf("Messaging apps", "Other devices", "Computers and tools", "GitHub", "Topics"), groups[2].rows.map { it.title })
-        assertEquals(SettingsWords.claudeViaLaptop(testWords()), groups[2].note)
-        assertEquals(listOf(SettingsPage.Safety, SettingsPage.Suggests, SettingsPage.Memory), groups[4].rows.map { it.page })
-        assertEquals("Read only", groups[4].rows.first().status)
-        assertEquals("What HQ remembers", groups[4].rows.last().title)
-        assertNull(groups[3].rows.firstOrNull())
+    @Test fun homeIsTwoShortGroupsInTheBoardsOrder() {
+        val phone = listOf(HomeRow(SettingsPage.Background, "background", "Background work", "On"))
+        val groups = SettingsWords.home(testWords(), SettingsSnapshot(settings = settings), now, phone)
+        assertEquals(listOf("", ""), groups.map { it.title })
+        assertEquals(listOf(SettingsPage.Keys, SettingsPage.Update), groups[0].rows.map { it.page })
+        assertEquals(listOf(SettingsPage.Privacy, SettingsPage.Background, SettingsPage.Safety, SettingsPage.About, SettingsPage.Technical), groups[1].rows.map { it.page })
+        assertEquals("What HQ may do", groups[1].rows[2].title)
+        assertEquals("Read only", groups[1].rows[2].status)
+        assertEquals("On", groups[1].rows[1].status)
+    }
+
+    @Test fun permissionsAndPrivacyCountsThePhonePagesThatWantALook() {
+        val w = testWords()
+        val ok = HomeRow(SettingsPage.Calendar, "calendar", "Calendar", "Allowed")
+        val bad = HomeRow(SettingsPage.Contacts, "contacts", "Contacts", "No access", warn = true)
+        val keep = HomeRow(SettingsPage.Background, "background", "Background work", "Off", warn = true)
+        assertEquals("Nothing needs a look", SettingsWords.privacyRow(w, listOf(ok, keep)).status)
+        assertEquals("1 needs a look", SettingsWords.privacyRow(w, listOf(ok, bad, keep)).status)
+        assertTrue(SettingsWords.privacyRow(w, listOf(ok, bad)).warn)
+        assertEquals("2 need a look", SettingsWords.privacyRow(w, listOf(bad, bad.copy(page = SettingsPage.Finance))).status)
+        assertEquals(listOf(SettingsPage.Calendar, SettingsPage.Contacts), SettingsWords.privacyRows(listOf(bad, keep, ok)).map { it.page })
+    }
+
+    @Test fun theAccountRowsCarryTheChatAppsTheComputersAndGithub() {
+        val rows = SettingsWords.accountRows(testWords(), SettingsSnapshot(settings = settings))
+        assertEquals(listOf("Messaging apps", "Computers and tools", "GitHub"), rows.map { it.title })
+        assertEquals(listOf(SettingsPage.Messaging, SettingsPage.Computers, null), rows.map { it.page })
+        assertEquals(HQ_CODER_ROW, rows.last().key)
+    }
+
+    @Test fun whatHqDoesByItselfKeepsTheFourFullPagesOneTapAway() {
+        val rows = SettingsWords.doesByItself(testWords())
+        assertEquals(listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders), rows.map { it.page })
+        assertTrue(rows.all { it.status.length <= SettingsWords.STATE_MAX })
     }
 
     // The server sends every device time as epoch seconds.
@@ -317,10 +341,13 @@ class SettingsWordsTest {
     }
 
     @Test fun theHomeListSaysItIsCheckingUntilItHasAskedAndNeverThenSaysNotAnswering() {
-        val groups = SettingsWords.home(testWords(), SettingsSnapshot(), now, listOf(HomeRow(null, "background", "Background work", "On")), loaded = false)
-        assertEquals("On", groups.first { it.title == "This phone" }.rows.single().status)
-        assertTrue(groups.filter { it.title != "This phone" }.flatMap { it.rows }.filter { it.page != SettingsPage.About && it.page != SettingsPage.Update && it.page != SettingsPage.Technical && it.key != WORK_TASKS_ROW && it.key != WORK_HELPERS_ROW && it.key != SUGGESTS_ROW && it.key != REMINDERS_ROW && it.key != MEMORY_ROW && it.key != TOPICS_ROW }.all { it.status == "Not read yet" })
-        assertTrue(SettingsWords.home(testWords(), SettingsSnapshot(), now, emptyList(), loaded = true).filter { it.title != "This phone" }.flatMap { it.rows }.any { it.status == "No answer yet" })
+        val groups = SettingsWords.home(testWords(), SettingsSnapshot(), now, listOf(HomeRow(SettingsPage.Background, "background", "Background work", "On")), loaded = false)
+        val rows = groups.flatMap { it.rows }
+        assertEquals("On", rows.first { it.page == SettingsPage.Background }.status)
+        val fromHq = setOf(SettingsPage.Keys, SettingsPage.Safety)
+        assertTrue(rows.filter { it.page in fromHq }.all { it.status == "Not read yet" })
+        assertTrue(rows.filter { it.page !in fromHq && it.page != SettingsPage.Update }.none { it.status == "Not read yet" })
+        assertTrue(SettingsWords.home(testWords(), SettingsSnapshot(), now, emptyList(), loaded = true).flatMap { it.rows }.any { it.status == "No answer yet" })
     }
 
     @Test fun anOffsetInIsoTextIsReadWithoutInstantParse() {
@@ -364,7 +391,7 @@ class SettingsWordsTest {
     }
 
     @Test fun theGithubRowSaysWhereTheConnectionStands() {
-        fun row(json: String?) = SettingsWords.home(testWords(), SettingsSnapshot(github = json?.let(::JSONObject)), now).flatMap { it.rows }.first { it.key == HQ_CODER_ROW }
+        fun row(json: String?) = SettingsWords.accountRows(testWords(), SettingsSnapshot(github = json?.let(::JSONObject))).first { it.key == HQ_CODER_ROW }
         assertEquals("Connected to octo", row("""{"standing":"connected","owner":"octo"}""").status)
         assertEquals("Not connected", row("""{"standing":"not_connected"}""").status)
         assertTrue(row("""{"standing":"reconnect","owner":"octo"}""").warn)
