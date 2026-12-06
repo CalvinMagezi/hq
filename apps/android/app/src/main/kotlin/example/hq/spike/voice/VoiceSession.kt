@@ -81,6 +81,8 @@ class VoiceSession(
     /** Where a question waits when the main chat is busy or HQ is not up: the same outbox the chat screen uses, sent by the process. */
     private val outbox: example.hq.spike.data.ChatOutbox = HqServices.get(app).chatOutbox,
     private val pump: () -> Unit = { HqServices.get(app).chatSender.pump() },
+    /** Does a note, a task or a reminder with no model, for when HQ cannot answer ([LocalVerbs]). */
+    private val local: suspend (LocalVerb) -> LocalOutcome = { LocalVerbRunner(app, HqServices.get(app).client, example.hq.spike.capture.Outbox.of(app)).run(it) },
 ) {
     private val models = VoiceModels(app)
     private val words = Words.of(app)
@@ -329,7 +331,12 @@ class VoiceSession(
             if (status.value is Connection.Stopped) return refuse(words.s(R.string.voice_fail_hq_stopped))
             _state.update { it.copy(phase = VoicePhase.WaitingForHq) }
             // HQ did not come up in time: the question waits in the chat and goes when it does, instead of being lost.
-            withTimeoutOrNull(WAIT_FOR_HQ_MS) { connection.connected.first { it } } ?: return waitInChat(question) { refuse(words.s(R.string.voice_fail_no_reply)) }
+            val up = withTimeoutOrNull(WAIT_FOR_HQ_MS) { connection.connected.first { it } }
+            if (up == null) {
+                // A note, task or reminder needs no model: do it now rather than let it wait for a connection.
+                if (doLocally(question)) return
+                return waitInChat(question) { refuse(words.s(R.string.voice_fail_no_reply)) }
+            }
         }
         _state.update { it.copy(phase = VoicePhase.Thinking) }
         sentAt = SystemClock.elapsedRealtime()
@@ -342,7 +349,33 @@ class VoiceSession(
             busyRefused = false
             return waitInChat(question) { _state.update { it.copy(phase = VoicePhase.Idle) } }
         }
+        // HQ could not answer and had done nothing: a plain note, task or reminder is still done, and the sheet says so.
+        val ended = _state.value
+        if (ended.problem != null && !worked && ended.reply.isBlank() && !ended.needsOk && ended.phase != VoicePhase.Stopped && doLocally(question)) return
         _state.update { if (it.phase == VoicePhase.Stopped) it else it.copy(phase = VoicePhase.Idle) }
+    }
+
+    /** True when the question was one of the three local verbs and was done (or is kept on the phone); false leaves HQ's own failure as it was. */
+    private suspend fun doLocally(question: String): Boolean {
+        val zone = java.time.ZoneId.systemDefault()
+        val at = java.time.Instant.ofEpochMilli(now())
+        val verb = LocalVerbs.parse(question, at.atZone(zone).toLocalDateTime()) ?: return false
+        val outcome = local(verb)
+        if (outcome == LocalOutcome.Failed) return false
+        val line = localLine(verb, outcome == LocalOutcome.Kept, at, zone)
+        _state.update { it.copy(phase = VoicePhase.Idle, problem = null, reply = line, needsOk = false, queued = false) }
+        return true
+    }
+
+    private fun localLine(verb: LocalVerb, kept: Boolean, now: java.time.Instant, zone: java.time.ZoneId): String = when (verb) {
+        is LocalVerb.Note -> words.s(if (kept) R.string.voice_local_note_kept else R.string.voice_local_note, verb.text)
+        is LocalVerb.Task -> words.s(if (kept) R.string.voice_local_task_kept else R.string.voice_local_task, verb.title)
+        is LocalVerb.Remind -> {
+            val due = verb.at.atZone(zone).toInstant()
+            val time = words.clock(due, zone)
+            if (verb.at.toLocalDate() == now.atZone(zone).toLocalDate()) words.s(R.string.voice_local_reminder_today, time, verb.title)
+            else words.s(R.string.voice_local_reminder_later, words.clockOrDay(due, now, zone), time, verb.title)
+        }
     }
 
     /** Puts the question in the chat's outbox, where the process sends it as soon as the chat is free. [full] runs when the outbox has no room. */

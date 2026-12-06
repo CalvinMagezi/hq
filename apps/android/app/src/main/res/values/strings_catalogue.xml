@@ -2821,6 +2821,12 @@
     <string name="voice_text_shared_app">The text from %1$s goes with this question</string>
     <string name="voice_text_drop">Leave the screen text out</string>
     <string name="voice_text_left_out">The screen text was not kept with your waiting question. Ask again with it once HQ is free.</string>
+    <string name="voice_local_note">HQ could not answer, so I saved your note directly: %1$s</string>
+    <string name="voice_local_note_kept">HQ cannot be reached. Your note is saved on the phone and goes to HQ when it is back: %1$s</string>
+    <string name="voice_local_task">HQ could not answer, so I added your task directly: %1$s</string>
+    <string name="voice_local_task_kept">HQ cannot be reached. Your task is saved on the phone and goes to HQ when it is back: %1$s</string>
+    <string name="voice_local_reminder_today">HQ could not answer, so I set your reminder directly for %1$s today: %2$s</string>
+    <string name="voice_local_reminder_later">HQ could not answer, so I set your reminder directly for %1$s at %2$s: %3$s</string>
     <string name="voice_queued_line">HQ is busy with something else. Your question is waiting in the chat and goes as soon as it is free.</string>
     <string name="voice_checking">Check your words</string>
     <string name="voice_act_again">Say again</string>
