@@ -154,6 +154,8 @@ pub struct Trace<'a> {
     pub provenance: Provenance,
     /// The chat it was learned in, so it can be traced back and removed with it.
     pub thread_id: Option<&'a str>,
+    /// The owner's message in that chat that the turn answered, when it could be told for sure.
+    pub message_id: Option<&'a str>,
 }
 
 impl Default for Trace<'_> {
@@ -162,6 +164,7 @@ impl Default for Trace<'_> {
             origin: Origin::Owner,
             provenance: Provenance::ModelInferred,
             thread_id: None,
+            message_id: None,
         }
     }
 }

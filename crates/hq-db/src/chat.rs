@@ -687,6 +687,31 @@ pub fn latest_user_off_record(conn: &Connection, thread_id: &str) -> bool {
     .unwrap_or(true)
 }
 
+/// The owner's message a turn answered: the newest user message in `thread_id` with exactly this
+/// text, else the newest user message of the thread. A thread runs one turn at a time, so the
+/// newest is the one answered unless the owner has already sent the next, in which case the
+/// exact-text match is the safe one. None when the thread has no user message.
+pub fn message_answered(conn: &Connection, thread_id: &str, text: &str) -> Option<String> {
+    let exact = |sql: &str, p: &[&dyn rusqlite::ToSql]| {
+        conn.query_row(sql, p, |row| row.get::<_, String>(0))
+            .optional()
+            .ok()
+            .flatten()
+    };
+    exact(
+        "SELECT message_id FROM chat_messages WHERE thread_id = ?1 AND role = 'user' AND content = ?2
+          ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        &[&thread_id, &text],
+    )
+    .or_else(|| {
+        exact(
+            "SELECT message_id FROM chat_messages WHERE thread_id = ?1 AND role = 'user'
+              ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            &[&thread_id],
+        )
+    })
+}
+
 /// Where a message sits in its thread's order, or None when it is not in that thread.
 pub(crate) fn message_position(
     conn: &Connection,
@@ -818,6 +843,27 @@ pub fn archive_thread(conn: &Connection, thread_id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_message_a_turn_answered_is_the_exact_text_else_the_newest_of_the_owner() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&conn).unwrap();
+        let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
+        assert_eq!(message_answered(&conn, &t, "hello"), None);
+        let first = add_message(&conn, &t, "user", "remember that rent is due").unwrap();
+        add_message(&conn, &t, "assistant", "Noted.").unwrap();
+        let second = add_message(&conn, &t, "user", "and what about Friday").unwrap();
+        // The owner already sent the next message: the exact text still finds its own.
+        assert_eq!(
+            message_answered(&conn, &t, "remember that rent is due").as_deref(),
+            Some(first.message_id.as_str())
+        );
+        // Text that was changed on the way (context added) falls back to the newest of theirs.
+        assert_eq!(
+            message_answered(&conn, &t, "context + something else").as_deref(),
+            Some(second.message_id.as_str())
+        );
+    }
 
     #[test]
     fn an_archive_is_undone_within_the_window_and_not_after() {

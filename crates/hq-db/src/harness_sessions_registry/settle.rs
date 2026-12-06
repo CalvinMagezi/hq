@@ -332,6 +332,58 @@ pub fn due_close(conn: &Connection, limits: &SettleLimits) -> Result<Vec<Harness
     Ok(rows)
 }
 
+/// How long a helper the settle closed on its own is still offered in the "Now" strip.
+pub const CLOSED_WINDOW_DAYS: i64 = 2;
+
+/// A helper that finished and is waiting for someone to decide on it, for the "Now" strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AwaitingDecision {
+    pub id: String,
+    pub label: String,
+    /// What the helper said it did, as one bounded line (its own words, shown to the owner only).
+    pub summary: Option<String>,
+}
+
+/// Finished helpers nobody has settled, newest first, at most `limit`: still running and idle,
+/// not marked to keep, and either HQ was asked and did not decide (the chat was told, see
+/// [`due_escalation`]) or nobody drives it and it said by `report_done` that it is finished, and
+/// one the settle closed by itself in the last [`CLOSED_WINDOW_DAYS`] days (archiving
+/// it ends that). One
+/// HQ is still deciding on (inside its pings) is left alone, and so is one the owner switched Drive
+/// off for by hand without a done report.
+pub fn awaiting_decision(conn: &Connection, limit: usize) -> Result<Vec<AwaitingDecision>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, label FROM harness_sessions
+          WHERE archived_at IS NULL
+            AND ((status = 'running' AND keep_open = 0 AND last_agent_status IN ('idle', 'done')
+                  AND ((settle_since IS NOT NULL AND settle_escalated_at IS NOT NULL)
+                       OR (drive = 0 AND done_reported_at IS NOT NULL)))
+                 OR (status <> 'running' AND EXISTS (
+                       SELECT 1 FROM harness_session_events e
+                        WHERE e.session_id = harness_sessions.id AND e.kind = ?2
+                          AND e.created_at >= datetime('now', ?3))))
+          ORDER BY updated_at DESC, id ASC LIMIT ?1",
+    )?;
+    let rows = stmt
+        .query_map(
+            params![
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                EVENT_AUTO_CLOSED,
+                format!("-{CLOSED_WINDOW_DAYS} days")
+            ],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(id, label)| {
+            let summary = done_report(conn, &id)?
+                .map(|r| one_line(&r.summary, 160))
+                .filter(|s| !s.is_empty());
+            Ok(AwaitingDecision { id, label, summary })
+        })
+        .collect()
+}
+
 /// Whether any helper is settling, so the driver pass runs often enough to hit the ping interval.
 pub fn any_settling(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(
@@ -466,6 +518,74 @@ mod tests {
             assert!(due_close(c, &LIMITS)?.is_empty());
             age(c, "hs-a", 601);
             assert_eq!(due_close(c, &LIMITS)?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_finished_helper_nobody_decided_on_is_awaiting_until_it_is_kept_archived_or_working() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            driven_helper(c, "hs-a");
+            begin(c, "hs-a")?;
+            // HQ is still inside its pings: not shown yet.
+            assert!(awaiting_decision(c, 5)?.is_empty());
+            age(c, "hs-a", 91);
+            mark_escalated(c, "hs-a")?;
+            store_done_report(
+                c,
+                "hs-a",
+                &DoneReport {
+                    summary: "Wrote   the\nreview.".into(),
+                    artifacts: vec![],
+                },
+            )?;
+            let got = awaiting_decision(c, 5)?;
+            assert_eq!(got.len(), 1);
+            assert_eq!(got[0].id, "hs-a");
+            assert_eq!(got[0].summary.as_deref(), Some("Wrote the review."));
+            // Kept on purpose: nothing left to decide.
+            keep(c, "hs-a")?;
+            assert!(awaiting_decision(c, 5)?.is_empty());
+            // Working again clears it for good.
+            set_seen(c, "hs-a", "working")?;
+            assert!(awaiting_decision(c, 5)?.is_empty());
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn an_undriven_helper_that_reported_done_and_one_the_settle_closed_are_awaiting() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            driven_helper(c, "hs-hand");
+            c.execute(
+                "UPDATE harness_sessions SET drive = 0 WHERE id = 'hs-hand'",
+                [],
+            )?;
+            // Idle by hand and no report: HQ and the owner know it as any idle helper.
+            assert!(awaiting_decision(c, 5)?.is_empty());
+            store_done_report(c, "hs-hand", &DoneReport::default())?;
+            assert_eq!(awaiting_decision(c, 5)?.len(), 1);
+
+            driven_helper(c, "hs-closed");
+            begin(c, "hs-closed")?;
+            mark_escalated(c, "hs-closed")?;
+            record_event(c, "hs-closed", EVENT_AUTO_CLOSED, ACTOR_GUARD, None)?;
+            set_status(c, "hs-closed", STATUS_STOPPED)?;
+            let ids: Vec<_> = awaiting_decision(c, 5)?.into_iter().map(|h| h.id).collect();
+            assert!(ids.contains(&"hs-closed".to_string()), "{ids:?}");
+            // Archiving it, or letting the window pass, ends it.
+            set_archived(c, "hs-closed", true)?;
+            assert!(!awaiting_decision(c, 5)?.iter().any(|h| h.id == "hs-closed"));
+            set_archived(c, "hs-closed", false)?;
+            c.execute(
+                "UPDATE harness_session_events SET created_at = datetime('now', '-3 days')",
+                [],
+            )?;
+            assert!(!awaiting_decision(c, 5)?.iter().any(|h| h.id == "hs-closed"));
             Ok(())
         })
         .unwrap();

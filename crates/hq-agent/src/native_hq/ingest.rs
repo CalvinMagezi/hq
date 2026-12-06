@@ -186,6 +186,16 @@ pub fn wire_post_turn_ingestion(
         if !worth_a_note(reply_chars, asked_to_remember) {
             return;
         }
+        // The owner's message this turn answered, so the memory can be opened at its words.
+        let user_text = exchange
+            .iter()
+            .find(|(role, _)| role == "user")
+            .map_or("", |(_, content)| content.as_str());
+        let message_id = source.thread_id.as_deref().and_then(|t| {
+            db.with_conn(|c| Ok(hq_db::chat::message_answered(c, t, user_text)))
+                .ok()
+                .flatten()
+        });
         let (db, vault_path, source) = (db.clone(), vault_path.clone(), source.clone());
         let (session_id, llm) = (session_id.clone(), llm.clone());
         tokio::spawn(async move {
@@ -203,6 +213,7 @@ pub fn wire_post_turn_ingestion(
             };
             let trace = hq_memory::Trace {
                 thread_id: source.thread_id.as_deref(),
+                message_id: message_id.as_deref(),
                 ..hq_memory::Trace::default()
             };
             if let Err(e) = ingester
