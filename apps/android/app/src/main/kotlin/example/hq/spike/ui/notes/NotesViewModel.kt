@@ -229,7 +229,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { s ->
                 val ready = s.reader as? ReaderPhase.Ready
                 if (s.top != NotesRoute.Reader(path) || ready == null || (body.hash != null && ready.note.hash == body.hash && ready.note.topics == body.topics)) s
-                else s.copy(reader = ready.copy(note = ready.note.copy(body = body.content, truncated = body.truncated, hash = body.hash, writtenBy = body.writtenBy, review = body.review, why = body.why, tags = body.tags, topics = body.topics)))
+                else s.copy(reader = ready.copy(note = ready.note.copy(body = body.content, truncated = body.truncated, hash = body.hash, writtenBy = body.writtenBy, review = body.review, why = body.why, tags = body.tags, topics = body.topics, turn = body.turn)))
             }
         }
     }
@@ -448,7 +448,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 val pins = try { client.pinned() } catch (e: HqUnavailable) { emptySet() }
                 val sheet = NoteSheet(
                     body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, body.path in pins, body.hash,
-                    body.writtenBy, body.review, body.why, body.tags, body.topics,
+                    body.writtenBy, body.review, body.why, body.tags, body.topics, body.turn,
                 )
                 if (body.review == "new") markSeen(body.path)
                 val edited = (_state.value.recent + _state.value.pinned).firstOrNull { it.path == body.path }?.let { NoteTime.edited(it.mtime) }.orEmpty()
@@ -941,7 +941,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val phase = try {
                 val body = client.note(path)
-                ReaderPhase.Ready(NoteSheet(body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, pinned, body.hash, body.writtenBy, body.review, body.why, body.tags, body.topics), "edited just now")
+                ReaderPhase.Ready(NoteSheet(body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, pinned, body.hash, body.writtenBy, body.review, body.why, body.tags, body.topics, body.turn), "edited just now")
             } catch (e: NoteNotFound) { ReaderPhase.Gone } catch (e: HqUnavailable) { ReaderPhase.Failed }
             _state.update { if (it.top == NotesRoute.Reader(path)) it.copy(reader = phase) else it }
         }

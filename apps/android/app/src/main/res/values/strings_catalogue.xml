@@ -4651,6 +4651,7 @@
     <string name="vault_hq_changed">HQ changed this.</string>
     <string name="vault_keep">Keep</string>
     <string name="vault_keep_failed">Could not keep this change, try again.</string>
+    <string name="vault_why_open">Open the chat where HQ saved this</string>
     <string name="vault_search_tag">Search for %1$s</string>
     <string name="vault_search_in_folder">Search in this folder</string>
     <string name="vault_filter_hq">Written by HQ</string>

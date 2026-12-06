@@ -56,6 +56,8 @@ data class NoteSheet(
     val tags: List<String> = emptyList(),
     /** The topics the note is in (Vault V3), drawn as chips under its path; null while Topics is off, so no chip and no Add to a topic. */
     val topics: List<example.hq.spike.data.TopicRef>? = null,
+    /** The chat message whose turn wrote this version; the line that says why opens the chat there. Null when HQ did not record one. */
+    val turn: String? = null,
 )
 
 enum class ExportGroup(val label: String) { Document("Document"), Picture("Picture"), Tables("Tables in this note") }

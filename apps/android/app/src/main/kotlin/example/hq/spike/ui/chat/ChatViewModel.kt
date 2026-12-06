@@ -667,6 +667,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         submit(q.text, replaceFrom = last.id, files = q.files, contexts = q.contexts)
     }
 
+    /** Opens the one long chat at a message, from a note that says which turn wrote it. Nothing happens on an HQ that has no main chat yet. */
+    fun openTurn(messageId: String) {
+        val main = mainThreadId ?: return
+        openAt(main, messageId)
+    }
+
     /** There is one long chat, so "a new chat" is the main chat when HQ has one; a blank chat only on an HQ that has none. */
     private fun newChat() {
         val main = mainThreadId
