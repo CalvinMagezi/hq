@@ -19,6 +19,7 @@ pub mod health;
 pub mod host;
 #[cfg(unix)]
 pub mod host_hello;
+#[cfg(unix)]
 pub mod host_install;
 #[cfg(unix)]
 pub mod host_update;
