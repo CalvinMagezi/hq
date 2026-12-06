@@ -26,6 +26,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** What a Share tap would send: from which app (blank when Android would not say) and how many characters. */
+data class TextOffer(val app: String, val chars: Int)
+
 enum class VoicePhase { NeedsModel, Downloading, ModelReady, Preparing, Listening, Checking, Thinking, LookingUp, Answering, Idle, MicNeeded, MicBlocked, Stopped, WaitingForHq }
 
 data class VoiceState(
@@ -53,6 +56,12 @@ data class VoiceState(
     val screenHint: Boolean = false,
     /** The question is waiting in the chat because HQ was busy with something else; it goes by itself when HQ is free. */
     val queued: Boolean = false,
+    /** The screen's words this press read and the owner may share; null when there are none to offer. */
+    val textOffer: TextOffer? = null,
+    /** The owner tapped Share: the text goes with the next question only. */
+    val textShared: Boolean = false,
+    /** The question had to wait in the chat, and the text was not kept with it: nothing but the question is saved on the phone. */
+    val textLeftOut: Boolean = false,
 )
 
 /**
@@ -78,7 +87,7 @@ class VoiceSession(
     private val ears = VoiceEngines.ears(app)
     private val client = HqServices.get(app).client
     private val turn = VoiceTurn(
-        connection.events, connection.connected, { content, thread, clientId -> connection.sendChat(content, thread, clientId, source = StoredMessage.SPOKEN) },
+        connection.events, connection.connected, { content, thread, clientId, screen -> connection.sendChat(content, thread, clientId, source = StoredMessage.SPOKEN, screen = screen) },
         resume = { connection.resume(it) },
         lastReply = { id -> runCatching { client.messages(id).lastOrNull { it.role != "user" }?.content }.getOrNull() },
         stillRunning = { id -> runCatching { id in client.threads().running }.getOrDefault(false) },
@@ -93,6 +102,11 @@ class VoiceSession(
     /** The screen that was last seen, and whether the owner took its chip off for this press. */
     private var seen: ScreenContext? = null
     private var dropped = false
+    /** The owner tapped Share for the next question; cleared when that question goes. */
+    private var sharing = false
+    private var seenText: ScreenText? = null
+    /** The page's words that went with the question in flight, so a question that must wait can say they did not. */
+    private var shared: ScreenText? = null
     /** HQ refused the question because the chat already has a reply running: it is queued, not lost. */
     private var busyRefused = false
     private var sentAt = 0L
@@ -189,16 +203,25 @@ class VoiceSession(
     }
 
     /** Android's dialog answered "Don't allow" once: the button becomes Allow and Type instead is offered. */
-    fun micNeeded() = _state.update { it.copy(phase = VoicePhase.MicNeeded, problem = null) }
+    fun micNeeded() {
+        _state.update { it.copy(phase = VoicePhase.MicNeeded, problem = null) }
+        syncOffer()
+    }
 
     /** Android will not ask again: the sheet says so and points at App info. [still] adds the line for a return with the microphone still off. */
-    fun micBlocked(still: Boolean = false) = _state.update { it.copy(phase = VoicePhase.MicBlocked, problem = if (still) words.s(R.string.voice_mic_still_off) else null) }
+    fun micBlocked(still: Boolean = false) {
+        _state.update { it.copy(phase = VoicePhase.MicBlocked, problem = if (still) words.s(R.string.voice_mic_still_off) else null) }
+        syncOffer()
+    }
 
     fun refuse(problem: String) = _state.update { it.copy(phase = VoicePhase.Idle, problem = problem) }
 
     /** The sheet left the screen: stop hearing, and stop HQ's answer if one is running. */
     fun quiet() {
         pause.release()
+        // The page's words were only ever held for this sheet.
+        ScreenContexts.clearText()
+        sharing = false
         val phase = _state.value.phase
         // Closing keeps HQ working unless the question just went out and no tool has started: then it was a slip.
         val slip = !worked && SystemClock.elapsedRealtime() - sentAt < SLIP_MS
@@ -232,6 +255,32 @@ class VoiceSession(
         _state.update { it.copy(screen = null) }
     }
 
+    /** The words on screen that this press read, when this app may be read and they are still fresh. */
+    private fun textNow(): ScreenText? = ScreenContexts.latestText(now())
+
+    /** The owner tapped Share: the next question carries the screen's words, and the sheet says how many. */
+    fun shareText() {
+        if (textNow() == null) return
+        sharing = true
+        _state.update { it.copy(textShared = true) }
+    }
+
+    /** The chip's x on the shared words: they stay on the phone. */
+    fun dropText() {
+        sharing = false
+        _state.update { it.copy(textShared = false) }
+    }
+
+    /** A new press brings a new screen, so its offer replaces the last one and a Share tap from before does not carry over. */
+    private fun syncOffer() {
+        val latest = textNow()
+        if (latest !== seenText) {
+            seenText = latest
+            sharing = false
+        }
+        _state.update { it.copy(textOffer = latest?.let { t -> TextOffer(t.share.app, t.chars) }, textShared = sharing && latest != null) }
+    }
+
     private suspend fun hearThenAsk() {
         if (!models.ready()) {
             _state.update { VoiceState(waitingPhase(engine().state.value)) }
@@ -242,6 +291,7 @@ class VoiceSession(
         pause.hold()
         val hint = ScreenContexts.systemOff && ScreenHint.due(app).also { due -> if (due) ScreenHint.markShown(app) }
         _state.update { VoiceState(VoicePhase.Preparing, silent = it.silent, threadId = it.threadId, screen = screenNow()?.chip(), screenHint = hint) }
+        syncOffer()
         _state.update { it.copy(heard = "", problem = null, needsOk = false, cold = false, slowLoad = false) }
         val stop = AtomicBoolean(false).also { hearing = it }
         val said = ears.hear(
@@ -270,7 +320,11 @@ class VoiceSession(
 
     /** HQ must be up before a question goes: wait for it while it starts, say so at once if it has stopped. */
     private suspend fun ask(question: String) {
-        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false) }
+        // The screen's words go with this one question if the owner tapped Share, and are not offered as shared again.
+        val text = if (sharing) textNow() else null
+        sharing = false
+        shared = text
+        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false, textShared = false, textLeftOut = false) }
         if (!connection.connected.value) {
             if (status.value is Connection.Stopped) return refuse(words.s(R.string.voice_fail_hq_stopped))
             _state.update { it.copy(phase = VoicePhase.WaitingForHq) }
@@ -283,7 +337,7 @@ class VoiceSession(
         clientId = VoiceTurn.newClientId()
         val destination = threadId ?: chatTarget()
         busyRefused = false
-        turn.ask(ScreenContextRules.withReference(question, screenNow()), destination, clientId).collect(::onOutput)
+        turn.ask(ScreenContextRules.withReference(question, screenNow(), text?.share?.app), destination, clientId, text?.share).collect(::onOutput)
         if (busyRefused) {
             busyRefused = false
             return waitInChat(question) { _state.update { it.copy(phase = VoicePhase.Idle) } }
@@ -302,7 +356,9 @@ class VoiceSession(
         val text = ScreenContextRules.withReference(question, screenNow())
         val entry = example.hq.spike.data.ChatOutbox.Entry(VoiceTurn.newClientId(), where, text, text, emptyList(), now(), source = StoredMessage.SPOKEN)
         if (outbox.add(entry) != example.hq.spike.data.ChatOutbox.Added.Ok) return false
-        _state.update { it.copy(phase = VoicePhase.Idle, problem = null, queued = true, threadId = where ?: it.threadId) }
+        // The outbox is a file on the phone, and the screen's words are never written to it: they were left behind.
+        _state.update { it.copy(phase = VoicePhase.Idle, problem = null, queued = true, threadId = where ?: it.threadId, textLeftOut = shared != null) }
+        shared = null
         pump()
         return true
     }

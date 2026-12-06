@@ -112,7 +112,7 @@ class VoiceActivity : ComponentActivity() {
                     window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
                 val item = remember { VoiceModels(applicationContext).item() }
-                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onScreenHint = ::openAssistSettings, onSend = session::send)
+                if (unlocked.value) VoiceSheet(state, downloads[item.id] ?: DlState.Ready, item, onOp = { op -> session.engine().perform(op) }, engine = { Downloads.get(item.id) }, onMic = ::micPressed, onClose = ::finish, onSettings = ::openAppInfo, onOpenChat = ::openChat, onType = ::typeInstead, onDontSend = session::dontSend, onSendAgain = session::sendAgain, onDropScreen = session::dropScreen, onShareText = session::shareText, onDropText = session::dropText, onScreenHint = ::openAssistSettings, onSend = session::send)
             }
         }
         askOnResume = true
@@ -231,7 +231,7 @@ class VoiceActivity : ComponentActivity() {
 
 /** The sheet. While there is no model on the phone the shared download row and its asks sit where the round button does. */
 @Composable
-internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}) {
+internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}) {
     val w = rememberWords()
     val needsModel = state.phase == VoicePhase.NeedsModel || state.phase == VoicePhase.Downloading
     Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
@@ -244,6 +244,15 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
             VoiceWords.body(w, state.phase, dl)?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
             if (state.heard.isNotBlank() && state.phase != VoicePhase.Checking) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink)
             state.screen?.let { ScreenChip(it, w.s(R.string.voice_screen_drop), onDropScreen) }
+            state.textOffer?.takeIf { !needsModel && state.phase !in WORKING_PHASES && state.phase != VoicePhase.WaitingForHq }?.let { offer ->
+                val app = offer.app.takeIf { it.isNotBlank() }
+                if (state.textShared) {
+                    ScreenChip(if (app == null) w.s(R.string.voice_text_shared) else w.s(R.string.voice_text_shared_app, app), w.s(R.string.voice_text_drop), onDropText)
+                } else {
+                    SheetButton(if (app == null) w.s(R.string.voice_share_text) else w.s(R.string.voice_share_text_app, app), onClick = onShareText)
+                }
+            }
+            if (state.textLeftOut) Text(w.s(R.string.voice_text_left_out), style = HqType.BodySm, color = Mts.InkMuted)
             if (state.screenHint && !needsModel) {
                 Text(w.s(R.string.voice_screen_hint), style = HqType.BodySm, color = Mts.InkMuted)
                 SheetButton(w.s(R.string.assist_open_android), onClick = onScreenHint)
