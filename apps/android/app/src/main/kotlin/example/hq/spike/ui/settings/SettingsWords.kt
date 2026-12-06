@@ -399,7 +399,7 @@ object SettingsWords {
         if (loaded) groups else groups.map { g -> g.copy(rows = g.rows.map { if (it.page in LOCAL_PAGES) it else it.copy(status = w.s(R.string.settings_checking)) }) }
 
     /** Pages whose line comes from this phone, not from HQ. */
-    private val LOCAL_PAGES = setOf(SettingsPage.About, SettingsPage.Update, SettingsPage.Technical, SettingsPage.Privacy, SettingsPage.Background)
+    private val LOCAL_PAGES = setOf(SettingsPage.About, SettingsPage.Update, SettingsPage.Technical, SettingsPage.Privacy, SettingsPage.Background, SettingsPage.Devices)
 
     /** Who GitHub is connected to, or the step that is left; what HQ Coder is, while HQ has not said. */
     fun githubStatus(w: Words, g: JSONObject?): String = when (g?.optString("standing")) {
