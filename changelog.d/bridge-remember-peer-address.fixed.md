@@ -1,0 +1,1 @@
+A paired phone is found again after either side restarts. The bridge now keeps the address it last reached a paired machine at, instead of only the one from pairing, which went stale each time a phone with no relay took a new port, and left the laptop unable to reach HQ on the phone.
