@@ -196,6 +196,39 @@ class VoiceSessionTest {
         assertTrue(stored.contains("\"thread\":\"t1\""))
     }
 
+    @Test fun aLookupSendsTheOwnerToTheChatByItselfButAQuickAnswerStaysOnTheSheet() {
+        session.onOutput(TurnOutput.Thread("t1"))
+        session.onOutput(TurnOutput.Text("Two tasks."))
+        assertFalse(session.state.value.handover)
+        session.onOutput(TurnOutput.Working)
+        assertTrue(session.state.value.handover)
+    }
+
+    @Test fun closingAfterOpeningTheChatLeavesTheWatchingToTheChat() {
+        session.onOutput(TurnOutput.Thread("t1"))
+        session.onOutput(TurnOutput.Working)
+        session.chatOpened()
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+        session.quiet()
+        assertTrue(stored.isEmpty() || !stored.contains("\"thread\":\"t1\""))
+    }
+
+    @Test fun thePicturesXLeavesItOutAndANewPressBringsItBack() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setPicture(ScreenPicture(byteArrayOf(1), "YouTube", System.currentTimeMillis()))
+        session.dropPicture()
+        assertNull(session.state.value.picture)
+        ScreenContexts.begin(off = false)
+        assertNull(ScreenContexts.latestPicture())
+    }
+
+    @Test fun closingTheSheetLetsGoOfThePicture() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setPicture(ScreenPicture(byteArrayOf(1), "YouTube", System.currentTimeMillis()))
+        session.quiet()
+        assertNull(ScreenContexts.latestPicture())
+    }
+
     @Test fun closingWithNothingRunningHandsOverNothing() {
         session.quiet()
         assertTrue(stored.isEmpty())
