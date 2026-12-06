@@ -280,7 +280,7 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
             HoldReload(actions.onHoldReload)
             CommentsDialog(note.path) { commentsOpen = false }
         }
-        ReaderHeader(note, actions, onAsk)
+        ReaderHeader(note, actions, onAsk, ask.onOpenTurn)
         if (kind == "slides") {
             SlidesView(note.path, note.hash, actions.onNotice, actions.onHoldReload, Modifier.weight(1f))
         } else {
@@ -314,7 +314,7 @@ private fun ChangedBar(onKeep: () -> Unit) {
 /** Under the bar: Ask HQ, the note's tags as read-only chips (each one starts a search with that tag), and the line that says why the note exists. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun ReaderHeader(note: NoteSheet, actions: NotesActions, onAsk: () -> Unit) {
+private fun ReaderHeader(note: NoteSheet, actions: NotesActions, onAsk: () -> Unit, onOpenTurn: (String) -> Unit) {
     val openSearch = example.hq.spike.ui.shell.LocalOpenSearch.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -331,7 +331,14 @@ private fun ReaderHeader(note: NoteSheet, actions: NotesActions, onAsk: () -> Un
                 }
             }
         }
-        note.why?.takeIf { it.isNotBlank() }?.let { Text(it, style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp)) }
+        note.why?.takeIf { it.isNotBlank() }?.let { why ->
+            // A note a chat turn wrote leads back to that turn; one a task or an import wrote has nothing to open.
+            val turn = note.turn
+            val open = if (turn == null) Modifier else Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.vault_why_open)) { onOpenTurn(turn) }
+            Box(open, contentAlignment = Alignment.CenterStart) {
+                Text(why, style = HqType.Caption, color = if (turn == null) Mts.InkMuted else Mts.BrandBlue, modifier = Modifier.padding(top = 2.dp, bottom = 4.dp))
+            }
+        }
     }
 }
 

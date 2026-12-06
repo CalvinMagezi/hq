@@ -127,6 +127,8 @@ data class NoteBody(
     val writtenBy: String = WRITTEN_BY_YOU, val review: String? = null, val why: String? = null, val tags: List<String> = emptyList(),
     /** The topics this note is in (Vault V3); null while Topics is off or on an HQ without them, which is not the same as in none. */
     val topics: List<TopicRef>? = null,
+    /** The chat message whose turn wrote this version, when HQ recorded one; the line that says why opens the chat there. */
+    val turn: String? = null,
 )
 
 /** [mainThreadId]: the one chat every app, Telegram and Discord append to; null from an HQ older than that change. */
@@ -196,6 +198,6 @@ internal object NoteWire {
 
     fun body(o: JSONObject, path: String): NoteBody = NoteBody(
         o.optString("path", path), o.optString("content", ""), o.optBoolean("truncated", false), o.optString("hash", "").ifBlank { null },
-        writtenBy(o), review(o), text(o, "why"), tags(o), TopicNotesWire.topicsOf(o),
+        writtenBy(o), review(o), text(o, "why"), tags(o), TopicNotesWire.topicsOf(o), text(o, "turn"),
     )
 }

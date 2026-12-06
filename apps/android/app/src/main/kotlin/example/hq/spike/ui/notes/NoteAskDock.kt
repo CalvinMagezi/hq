@@ -54,6 +54,8 @@ class NoteAskHooks(
     /** The note's path and title, then the words. */
     val onAsk: (String, String, String) -> Unit = { _, _, _ -> },
     val onOpenChat: () -> Unit = {},
+    /** The id of the chat message whose turn wrote a note; opens the chat at it. */
+    val onOpenTurn: (String) -> Unit = {},
 )
 
 /**
