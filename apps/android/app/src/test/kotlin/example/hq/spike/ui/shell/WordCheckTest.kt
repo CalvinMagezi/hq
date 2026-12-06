@@ -99,7 +99,7 @@ class WordCheckTest {
     }
 
     @Test fun theSettingsPagesUseThePlainWords() {
-        val names = listOf("s-home", "s-safety", "s-time", "s-helpers", "s-keys", "s-chat", "s-spend", "s-spend-exceeded", "s-tools", "s-background", "s-notif", "s-keep-bad")
+        val names = listOf("s-home", "s-privacy", "s-safety", "s-time", "s-helpers", "s-keys", "s-chat", "s-spend", "s-spend-exceeded", "s-tools", "s-background", "s-notif", "s-keep-bad")
         check(names, ::settingsFixture) { SettingsHost(it, SettingsActions()) }
     }
 

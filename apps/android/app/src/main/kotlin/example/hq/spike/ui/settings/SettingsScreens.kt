@@ -140,6 +140,7 @@ internal fun icon(key: String): ImageVector = when (key) {
     "chat" -> HqIcons.Chat
     "phone" -> HqIcons.Phone
     "shield" -> HqIcons.Shield
+    PRIVACY_ROW -> HqIcons.Lock
     "gauge" -> HqIcons.Gauge
     HQ_CODER_ROW -> HqIcons.Code
     SUGGESTS_ROW -> HqIcons.Spark
@@ -187,6 +188,7 @@ internal fun title(page: SettingsPage) = when (page) {
     SettingsPage.Reminders -> stringResource(R.string.reminders_title)
     SettingsPage.Access -> stringResource(R.string.grants_timeline_title)
     SettingsPage.Topics -> stringResource(R.string.topic_set_title)
+    SettingsPage.Privacy -> stringResource(R.string.row_privacy)
 }
 
 /** Settings over the whole shell, with its own pages: Back goes up one page, then closes. */
@@ -234,6 +236,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions, onTopicsChanged: () -
                 SettingsPage.Reminders -> RemindersPage()
                 SettingsPage.Access -> AccessPage(ui, actions)
                 SettingsPage.Topics -> TopicsPage(onTopicsChanged)
+                SettingsPage.Privacy -> PrivacyPage(ui, actions)
                 SettingsPage.Noticed -> NoticedPage(Counters.get(androidx.compose.ui.platform.LocalContext.current))
                 SettingsPage.Origins -> ReadOnlyList(ui, stringResource(R.string.settings_none_origins)) { SettingsWords.originRows(ui.snap.settings).forEach { MonoRow(it) } }
                 SettingsPage.Computers -> ComputersAndTools(ui, actions.onSectionConsumed)
@@ -381,7 +384,7 @@ internal fun Notice(text: String, icon: ImageVector = HqIcons.Lock, warn: Boolea
 }
 
 @Composable
-private fun NavRow(row: HomeRow, first: Boolean, onClick: () -> Unit) {
+internal fun NavRow(row: HomeRow, first: Boolean, onClick: () -> Unit) {
     if (!first) Divider()
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -589,13 +592,17 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
             SettingsWords.HomeCard.Update -> UpdateCard(ui, actions)
             SettingsWords.HomeCard.None -> Unit
         }
-        SettingsWords.home(w, ui.snap, ui.now, ui.phone, ui.loaded, ui.backup, strip, serverRow(w, context), updates).forEachIndexed { gi, g ->
-            Text(g.title.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = if (gi == 0) 8.dp else 20.dp, end = 16.dp, bottom = 4.dp))
-            g.lead?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = 4.dp)) }
-            Group {
-                g.rows.forEachIndexed { i, r -> NavRow(r, i == 0) { if (r.page != null) actions.onPage(r.page) else actions.onPhoneRow(r.key) } }
+        // The board's order: AI keys and model, Updates, the app lock, then the rest. The lock is a card of its own, so it sits between the two groups.
+        SettingsWords.home(w, ui.snap, ui.now, ui.phone, ui.loaded, ui.backup, strip, updates).forEachIndexed { gi, g ->
+            if (g.title.isNotBlank()) Text(g.title.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = if (gi == 0) 8.dp else 20.dp, end = 16.dp, bottom = 4.dp))
+            g.lead?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 4.dp)) }
+            Box(Modifier.padding(top = if (gi == 0) 8.dp else 0.dp)) {
+                Group {
+                    g.rows.forEachIndexed { i, r -> NavRow(r, i == 0) { if (r.page != null) actions.onPage(r.page) else actions.onPhoneRow(r.key) } }
+                }
             }
             g.note?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp)) }
+            if (gi == 0 && actions.live) AppLockCard()
         }
     }
 }
@@ -653,7 +660,6 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
             }
         }
         Page(scroller) {
-            if (actions.live && ui.safetyTab == SettingsWords.SafetyTab.Safety) AppLockCard()
             Notice(stringResource(R.string.settings_read_only_notice))
             val rows = SettingsWords.safetyRows(w, ui.snap.settings, ui.safetyTab)
             Box(Modifier.padding(top = 12.dp)) {
@@ -661,6 +667,7 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
                 else Facts(rows, actions.onPage, scroller) { if (it.opens == SettingsPage.Origins) ScrollTarget.SafetyAllowedAddresses else null }
             }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) AccessRow { actions.onPage(SettingsPage.Access) }
+            if (ui.safetyTab == SettingsWords.SafetyTab.Safety) DoesByItselfRows(actions.onPage)
             if (ui.safetyTab == SettingsWords.SafetyTab.Helpers && rows.isNotEmpty()) HelperPolicy(SettingsWords.helperPolicy(ui.snap.settings))
         }
     }
@@ -713,6 +720,8 @@ private fun Keys(ui: SettingsUi, actions: SettingsActions) {
     val s = ui.snap.settings
     val scroller = rememberSectionScroller(ui, actions.onSectionConsumed)
     Page(scroller) {
+        // Money lives one tap from the AI service it pays for; the page itself reads the limits and says where to raise one.
+        Box(Modifier.padding(top = 8.dp)) { LinkRows(listOf(SettingsWords.spendingRow(w, ui.snap)), actions.onPage, actions.onPhoneRow) }
         // HQ's part of the page needs HQ; the keys on this phone do not, so they show whatever HQ says.
         if (SettingsWords.KeysPart.Hq in SettingsWords.keysParts(s) && s != null) {
             Label(stringResource(R.string.settings_label_model), Modifier.sectionTarget(scroller, ScrollTarget.KeysModel))
@@ -955,6 +964,8 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
     Page {
         // Pairing does not need the web app to be up, so its row comes before the check for it.
         OpenScreen(stringResource(R.string.settings_pair_qr), example.hq.spike.ui.pairing.PairingActivity::class.java)
+        AccountRows(ui, actions)
+        serverRow(example.hq.spike.ui.shell.rememberWords(), androidx.compose.ui.platform.LocalContext.current)?.let { Box(Modifier.padding(top = 12.dp)) { Facts(listOf(FactRow(it.title, it.status))) } }
         val d = ui.snap.devices
         if (Unanswered(ui, "devices", d != null) || d == null) return@Page
         val shape = RoundedCornerShape(12.dp)

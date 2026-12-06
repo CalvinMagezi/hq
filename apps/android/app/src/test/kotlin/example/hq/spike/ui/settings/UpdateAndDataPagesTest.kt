@@ -13,6 +13,7 @@ import example.hq.spike.update.ChannelManifest
 import example.hq.spike.update.UpdateState
 import example.hq.spike.update.Updater
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -108,13 +109,24 @@ class UpdateAndDataPagesTest {
         rule.onAllNodesWithText("Forget").assertCountEquals(0)
     }
 
-    @Test fun theAssistantRowOnHomeShowsItsStatusAndOpensThePage() {
+    @Test fun theAssistantRowSitsUnderPermissionsAndPrivacyAndOpensThePage() {
         val pages = mutableListOf<SettingsPage>()
         val row = HomeRow(SettingsPage.Assistant, "assistant", "Phone assistant", "Not set up")
-        rule.setContent { HqTheme { SettingsHost(SettingsUi(open = true, loaded = true, phone = listOf(row)), SettingsActions(onPage = { pages += it })) } }
+        rule.setContent { HqTheme { SettingsHost(SettingsUi(open = true, loaded = true, stack = listOf(SettingsPage.Privacy), phone = listOf(row)), SettingsActions(onPage = { pages += it })) } }
         rule.onNodeWithText("Phone assistant").performScrollTo().assertIsDisplayed()
         rule.onNodeWithText("Not set up").assertIsDisplayed()
         rule.onNodeWithText("Phone assistant").performClick()
         assertEquals(listOf(SettingsPage.Assistant), pages)
+    }
+
+    @Test fun homeIsShortAndLeavesOutTheWorkPlaces() {
+        val rows = listOf(
+            HomeRow(SettingsPage.Background, "background", "Background work", "On"),
+            HomeRow(SettingsPage.Calendar, "calendar", "Calendar", "No access", warn = true),
+        )
+        rule.setContent { HqTheme { SettingsHost(SettingsUi(open = true, loaded = true, phone = rows), SettingsActions()) } }
+        listOf("AI service and keys", "Updates", "Permissions and privacy", "What HQ may do", "Backup and moving phones").forEach { assertTrue(it, rule.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty()) }
+        assertTrue(rule.onAllNodesWithText("1 needs a look").fetchSemanticsNodes().isNotEmpty())
+        listOf("Tasks", "Helpers", "Reminders", "Spending limits", "What HQ remembers", "Messaging apps").forEach { rule.onAllNodesWithText(it).assertCountEquals(0) }
     }
 }
