@@ -17,6 +17,7 @@ pub mod host;
 pub mod join;
 pub mod key;
 pub mod limits;
+pub mod open_files;
 pub mod provision;
 pub mod qr;
 mod seen;
