@@ -18,6 +18,21 @@ pub struct ChangedFile {
     pub removed: Option<u64>,
 }
 
+/// How far an agent says it has got through the plan it announced. The agent's own word: it says
+/// nothing about what git shows, and a plan the agent never revises reads as no progress.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanProgress {
+    /// Steps the agent marks done.
+    #[serde(default)]
+    pub done: u32,
+    /// Steps in the plan.
+    #[serde(default)]
+    pub total: u32,
+    /// The step in progress, or the first not yet done, in the agent's words (cut short).
+    #[serde(default)]
+    pub now: Option<String>,
+}
+
 /// What one turn changed in the agent's folder, with paths relative to that folder.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnChanges {

@@ -17,5 +17,5 @@ pub use tracker::{
     AgentState, AnswerError, FailureKind, Pending, StopReason, TokenUsage, Tracker, TurnEnd,
     failure_kind,
 };
-pub use update::{ToolCall, ToolKind, Update, parse_update, touched_paths};
+pub use update::{PlanStep, StepState, ToolCall, ToolKind, Update, parse_update, touched_paths};
 pub use wire::{Incoming, RpcError, WireError, parse_line};

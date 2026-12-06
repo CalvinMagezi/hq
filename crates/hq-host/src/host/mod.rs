@@ -217,6 +217,9 @@ pub struct AcpFacts {
     /// What the last turn changed in the folder, read from git and not from the agent; None
     /// outside a repository, while a turn runs, or when git could not be read.
     pub changes: Option<crate::turn_record::TurnChanges>,
+    /// How far the agent says it is through the plan it announced this turn; None when it sent
+    /// none. The agent's own word.
+    pub plan: Option<crate::turn_record::PlanProgress>,
 }
 
 /// Most agents the host runs at once, and the most bytes of command line one

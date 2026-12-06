@@ -13,7 +13,7 @@ pub use session_mcp::{
     OPENCODE_CONFIG_ENV, SESSION_MCP_SERVER, SESSION_TOKEN_ENV, SessionMcp, codex_flags,
     opencode_config, session_mcp, supports_session_mcp,
 };
-pub use turn_record::{ChangedFile, MAX_FILES as MAX_CHANGED_FILES, TurnChanges};
+pub use turn_record::{ChangedFile, MAX_FILES as MAX_CHANGED_FILES, PlanProgress, TurnChanges};
 
 #[cfg(unix)]
 mod acp_pane;
