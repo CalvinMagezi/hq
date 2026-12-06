@@ -29,14 +29,14 @@ class SettingsPlacementTest {
 
     private fun home(snap: SettingsSnapshot = SettingsSnapshot()) = SettingsWords.home(testWords(), snap, now, phoneRows())
 
-    /** Pages Home does not list but the Devices card opens: the card is the way in, and the pages under it hang off it. */
+    /** Home's own Other devices row is the way in to Devices; the pages under it hang off it. Kept as a set so the reachability checks below read the same. */
     private val viaDevicesCard = setOf(SettingsPage.Devices)
 
-    @Test fun homeIsTwoShortGroupsOfSevenRowsInTheBoardsOrder() {
+    @Test fun homeIsTwoShortGroupsOfEightRowsInTheBoardsOrder() {
         val groups = home()
-        assertEquals(listOf(2, 5), groups.map { it.rows.size })
+        assertEquals(listOf(3, 5), groups.map { it.rows.size })
         assertEquals(
-            listOf("AI service and keys", "Updates", "Permissions and privacy", "Background", "What HQ may do", "Backup and moving phones", "Technical details"),
+            listOf("Other devices", "AI service and keys", "Updates", "Permissions and privacy", "Background", "What HQ may do", "Backup and moving phones", "Technical details"),
             groups.flatMap { it.rows }.map { it.title },
         )
     }
@@ -178,11 +178,9 @@ class SettingsPlacementTest {
     }
 
     @Test fun homeNeverStacksCardsAndTheUpdateCardYieldsToAnyWarning() {
-        assertEquals(SettingsWords.HomeCard.Withdrawn, SettingsWords.homeCard(true, 2, true, true))
-        assertEquals(SettingsWords.HomeCard.KeepStops, SettingsWords.homeCard(false, 1, true, true))
-        assertEquals(SettingsWords.HomeCard.Backup, SettingsWords.homeCard(false, 0, true, true))
-        assertEquals(SettingsWords.HomeCard.Update, SettingsWords.homeCard(false, 0, false, true))
-        assertEquals(SettingsWords.HomeCard.None, SettingsWords.homeCard(false, 0, false, false))
+        assertEquals(SettingsWords.HomeCard.Withdrawn, SettingsWords.homeCard(true, true))
+        assertEquals(SettingsWords.HomeCard.Update, SettingsWords.homeCard(false, true))
+        assertEquals(SettingsWords.HomeCard.None, SettingsWords.homeCard(false, false))
     }
 
     @Test fun everyRowIsInTheSearchIndexWhetherOrNotHomeShowsIt() {
