@@ -1,5 +1,6 @@
 package example.hq.spike.ui.settings
 
+import example.hq.spike.R
 import java.time.Instant
 import java.time.ZoneOffset
 import org.json.JSONObject
@@ -237,7 +238,7 @@ class SettingsWordsTest {
         val phone = listOf(HomeRow(SettingsPage.Background, "background", "Background work", "On"))
         val groups = SettingsWords.home(testWords(), SettingsSnapshot(settings = settings), now, phone)
         assertEquals(listOf("", ""), groups.map { it.title })
-        assertEquals(listOf(SettingsPage.Keys, SettingsPage.Update), groups[0].rows.map { it.page })
+        assertEquals(listOf(SettingsPage.Devices, SettingsPage.Keys, SettingsPage.Update), groups[0].rows.map { it.page })
         assertEquals(listOf(SettingsPage.Privacy, SettingsPage.Background, SettingsPage.Safety, SettingsPage.About, SettingsPage.Technical), groups[1].rows.map { it.page })
         assertEquals("What HQ may do", groups[1].rows[2].title)
         assertEquals("Read only", groups[1].rows[2].status)
@@ -254,6 +255,22 @@ class SettingsWordsTest {
         assertTrue(SettingsWords.privacyRow(w, listOf(ok, bad)).warn)
         assertEquals("2 need a look", SettingsWords.privacyRow(w, listOf(bad, bad.copy(page = SettingsPage.Finance))).status)
         assertEquals(listOf(SettingsPage.Calendar, SettingsPage.Contacts), SettingsWords.privacyRows(listOf(bad, keep, ok)).map { it.page })
+    }
+
+    @Test fun theAppLockBeingOffIsOneAmberLineOnPermissionsAndPrivacy() {
+        val w = testWords()
+        val bad = HomeRow(SettingsPage.Contacts, "contacts", "Contacts", "No access", warn = true)
+        val off = SettingsWords.privacyRow(w, emptyList(), lockSet = false)
+        assertEquals("App lock is off", off.status)
+        assertTrue(off.warn)
+        assertEquals("App lock is off \u00b7 1 to check", SettingsWords.privacyRow(w, listOf(bad), lockSet = false).status)
+        assertEquals("Nothing needs a look", SettingsWords.privacyRow(w, emptyList(), lockSet = true).status)
+    }
+
+    @Test fun theAppLockWordsLeaveOutPrivateChatsThatNoLongerExist() {
+        val w = testWords()
+        assertEquals("Off. Anyone holding this phone or computer can open HQ.", w.s(R.string.lock_section_off))
+        assertEquals("On. HQ asks for your PIN when opened and after 5 minutes away.", w.s(R.string.lock_section_on, "5"))
     }
 
     @Test fun theAccountRowsCarryTheChatAppsTheComputersAndGithub() {

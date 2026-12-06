@@ -12,7 +12,7 @@ use hq_db::Database;
 pub enum LockAction {
     /// Whether an app lock PIN is set
     Status,
-    /// Remove the app lock PIN (for a forgotten PIN). Private chats leave search until a new one is set
+    /// Remove the app lock PIN (for a forgotten PIN)
     Clear,
 }
 
@@ -22,7 +22,7 @@ pub fn run(config: &HqConfig, action: LockAction) -> Result<()> {
         LockAction::Status => {
             let s = db.with_conn(|c| hq_db::app_lock::status(c, chrono::Utc::now()))?;
             match (s.set, s.wait_secs) {
-                (false, _) => println!("No app lock PIN is set. Private chats are not searched."),
+                (false, _) => println!("No app lock PIN is set."),
                 (true, 0) => println!("An app lock PIN is set."),
                 (true, w) => println!(
                     "An app lock PIN is set. Wrong PINs were typed: the next try is checked in {w} s."

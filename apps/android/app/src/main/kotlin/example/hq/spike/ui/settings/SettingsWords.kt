@@ -273,8 +273,8 @@ object SettingsWords {
      */
     val HOME_SPECS: List<HomeRowSpec> = WORK_SPECS + AI_SPECS + CHATS_SPECS + PHONE_SPECS + SAFETY_SPECS + DATA_SPECS + PRIVACY_SPEC
 
-    /** The rows Home itself shows, top to bottom: the board's short screen. The Devices card, the app lock card and the search field sit between and above them. */
-    val ON_HOME_SPECS: List<HomeRowSpec> = listOf(AI_SPECS[0], DATA_SPECS[1], PRIVACY_SPEC, PHONE_SPECS[0], SAFETY_SPECS[0], DATA_SPECS[0], DATA_SPECS[2])
+    /** The rows Home itself shows, top to bottom: the board's short screen. The search field sits above them; the app lock is a line on Permissions and privacy, and the pairing buttons sit on the Devices page. */
+    val ON_HOME_SPECS: List<HomeRowSpec> = listOf(CHATS_SPECS[1], AI_SPECS[0], DATA_SPECS[1], PRIVACY_SPEC, PHONE_SPECS[0], SAFETY_SPECS[0], DATA_SPECS[0], DATA_SPECS[2])
 
     fun phoneSpec(page: SettingsPage): HomeRowSpec = PHONE_SPECS.first { it.page == page }
 
@@ -325,10 +325,11 @@ object SettingsWords {
      */
     fun home(
         w: Words, snap: SettingsSnapshot, now: Instant = Instant.now(), phone: List<HomeRow> = emptyList(), loaded: Boolean = true, backup: BackupFacts = BackupFacts(),
-        strip: String? = null, updates: Pair<String, Boolean> = w.s(R.string.settings_updates_checking) to false,
+        strip: String? = null, updates: Pair<String, Boolean> = w.s(R.string.settings_updates_checking) to false, lockSet: Boolean = true,
     ): List<HomeGroup> = withChecking(w, loaded, listOf(
         HomeGroup(
             "", listOf(
+                row(w, CHATS_SPECS[1], w.s(R.string.settings_devices_home)),
                 row(w, AI_SPECS[0], keysStatus(w, snap.settings, snap.providers, missing(w, snap, "settings"))),
                 row(w, DATA_SPECS[1], updates.first, warn = updates.second),
             ),
@@ -336,7 +337,7 @@ object SettingsWords {
         ),
         HomeGroup(
             "", listOf(
-                privacyRow(w, phone),
+                privacyRow(w, phone, lockSet),
                 phone.firstOrNull { it.page == SettingsPage.Background } ?: row(w, PHONE_SPECS[0], notAnswered(w)),
                 row(w, SAFETY_SPECS[0], if (snap.settings == null) missing(w, snap, "settings") else w.s(R.string.connect_scope_read_only_title)),
                 row(w, DATA_SPECS[0], BackupWords.homeLine(w, backup, now), warn = BackupWords.warns(backup, now)),
@@ -366,19 +367,29 @@ object SettingsWords {
         row(w, CHATS_SPECS[3], githubStatus(w, snap.github), warn = githubWarns(snap.github)),
     ).map { it.copy(status = fit(it.status)) }
 
-    /** Permissions and privacy on Home: how many of the phone's own pages want a look, or that none does. */
-    fun privacyRow(w: Words, phone: List<HomeRow>): HomeRow {
+    /**
+     * Permissions and privacy on Home: how many of the phone's own pages want a look, or that none does. The app lock being off is said here too,
+     * since the lock card lives on that page now, so one amber line on Home covers both.
+     */
+    fun privacyRow(w: Words, phone: List<HomeRow>, lockSet: Boolean = true): HomeRow {
         val look = phone.count { it.page in PRIVACY_PAGES && it.warn }
-        return row(w, PRIVACY_SPEC, if (look == 0) w.s(R.string.settings_privacy_fine) else w.n(R.plurals.settings_privacy_look, look, look), warn = look > 0)
+        val status = when {
+            !lockSet && look > 0 -> w.s(R.string.settings_privacy_lock_off_look, look.toString())
+            !lockSet -> w.s(R.string.settings_privacy_lock_off)
+            look == 0 -> w.s(R.string.settings_privacy_fine)
+            else -> w.n(R.plurals.settings_privacy_look, look, look)
+        }
+        return row(w, PRIVACY_SPEC, status, warn = look > 0 || !lockSet)
     }
 
-    /** The one card above the groups, by the precedence the board sets: a pulled build, then Android stopping HQ, then the backup; the plain Update card only when none of those shows. */
-    enum class HomeCard { Withdrawn, KeepStops, Backup, Update, None }
+    /**
+     * The one card above the rows: a pulled build, or a ready update to install. Everything else that wants a look (Android stopping HQ, a stale backup,
+     * the app lock off) is an amber line on its own row, so Home never opens with a stack of warnings.
+     */
+    enum class HomeCard { Withdrawn, Update, None }
 
-    fun homeCard(withdrawn: Boolean, keepToFix: Int, backupWarns: Boolean, updateReady: Boolean): HomeCard = when {
+    fun homeCard(withdrawn: Boolean, updateReady: Boolean): HomeCard = when {
         withdrawn -> HomeCard.Withdrawn
-        keepToFix > 0 -> HomeCard.KeepStops
-        backupWarns -> HomeCard.Backup
         updateReady -> HomeCard.Update
         else -> HomeCard.None
     }

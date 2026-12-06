@@ -23,6 +23,8 @@ internal fun LinkRows(rows: List<HomeRow>, onPage: (SettingsPage) -> Unit, onAct
 @Composable
 internal fun PrivacyPage(ui: SettingsUi, actions: SettingsActions) {
     Page {
+        // The app lock lives here: Home only says, in one line on this row, when it is off.
+        if (actions.live) AppLockCard()
         Text(stringResource(R.string.settings_privacy_intro), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 8.dp))
         LinkRows(SettingsWords.privacyRows(ui.phone), actions.onPage, actions.onPhoneRow)
     }

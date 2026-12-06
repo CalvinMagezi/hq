@@ -111,23 +111,6 @@ import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 
 // The backup card. Split from SettingsScreens.kt; the code is as it was.
-/** The Home card that stands in for a warning on the backup row: tapping it opens Backup and about. */
-@Composable
-internal fun BackupSlot(slot: BackupWords.Slot, onOpen: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp).fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Amber, shape)
-            .clickable(role = Role.Button, onClick = onOpen).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(HqIcons.Warning, null, Modifier.size(22.dp), tint = Mts.Amber)
-            Text(slot.title, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
-        }
-        Text(slot.body, style = HqType.BodySm, color = Mts.Ink)
-    }
-}
-
 /** What backups on this phone are doing, and Save a copy now: idle, running, done or failed. */
 @Composable
 internal fun BackupCard(ui: SettingsUi, actions: SettingsActions) {

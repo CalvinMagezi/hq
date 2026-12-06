@@ -273,13 +273,6 @@ internal fun Snack(text: String, onDismiss: () -> Unit, modifier: Modifier) {
     AttentionOrInline(AttentionKind.Snackbar, rememberAttentionKey(), modifier, onDismiss, restartOn = text) { m -> SnackbarRow(text, null, {}, m) }
 }
 
-/** A row that opens one of the app's own full screens (pairing). */
-@Composable
-private fun OpenScreen(text: String, screen: Class<*>) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    Text(text, style = HqType.BodyBold, color = Mts.BrandBlue, modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { context.startActivity(android.content.Intent(context, screen)) }.padding(horizontal = 20.dp, vertical = 16.dp))
-}
-
 private const val HIGHLIGHT_ANIM_MS = 220
 
 /** Every (page, target) pair whose UI registers a [sectionTarget]; shared with placement/consistency tests. */
@@ -545,9 +538,10 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
     val w = example.hq.spike.ui.shell.rememberWords()
     val context = androidx.compose.ui.platform.LocalContext.current
     val strip = ui.savedAt?.takeIf { ui.stale }?.let { w.s(R.string.bk_strip_saved, android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(it.toEpochMilli()))) }
-    val keepToFix = ui.phone.firstOrNull { it.page == SettingsPage.Background }?.warn == true
     val ready = readyManifest(ui)
-    val card = SettingsWords.homeCard(ui.update is UpdateState.InstalledWithdrawn, if (keepToFix) PhoneWords.keepRunning(w, ui.keep, ui.now).checked.count { !it.ok } else 0, BackupWords.warns(ui.backup, ui.now), ready != null)
+    val card = SettingsWords.homeCard(ui.update is UpdateState.InstalledWithdrawn, ready != null)
+    // Without a server there is no lock to speak of, so the row says nothing about it.
+    val lockSet = !actions.live || example.hq.spike.data.AppLock.wasSet(context)
     val updates = SettingsWords.updatesHome(w, ui.update, ui.updateFacts.installedVersion, ready?.version)
     val index = remember(w) { SettingsIndex.build(w) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -583,44 +577,22 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
             }
             return@Page
         }
-        DevicesCard { actions.onPage(SettingsPage.Devices) }
-        // One card at most: Home never stacks a warning on a warning, and the plain Update card gives way to any of them.
+        // One card at most, and only for a pulled build or an update waiting to be installed. Every other thing that wants a look is an amber line on its row.
         when (card) {
             SettingsWords.HomeCard.Withdrawn -> WithdrawnCard(ui, actions)
-            SettingsWords.HomeCard.KeepStops -> PhoneWords.keepRunning(w, ui.keep, ui.now).let { page -> KeepStopsCard(page.noticeTitle, page.notice) { actions.onPage(SettingsPage.Background); actions.onPage(SettingsPage.KeepRunning) } }
-            SettingsWords.HomeCard.Backup -> BackupWords.slot(w, ui.backup, ui.now)?.let { slot -> BackupSlot(slot) { actions.onPage(SettingsPage.About) } }
             SettingsWords.HomeCard.Update -> UpdateCard(ui, actions)
             SettingsWords.HomeCard.None -> Unit
         }
-        // The board's order: AI keys and model, Updates, the app lock, then the rest. The lock is a card of its own, so it sits between the two groups.
-        SettingsWords.home(w, ui.snap, ui.now, ui.phone, ui.loaded, ui.backup, strip, updates).forEachIndexed { gi, g ->
+        SettingsWords.home(w, ui.snap, ui.now, ui.phone, ui.loaded, ui.backup, strip, updates, lockSet).forEachIndexed { gi, g ->
             if (g.title.isNotBlank()) Text(g.title.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = if (gi == 0) 8.dp else 20.dp, end = 16.dp, bottom = 4.dp))
             g.lead?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 4.dp)) }
-            Box(Modifier.padding(top = if (gi == 0) 8.dp else 0.dp)) {
+            Box(Modifier.padding(top = if (gi == 0) 8.dp else 16.dp)) {
                 Group {
                     g.rows.forEachIndexed { i, r -> NavRow(r, i == 0) { if (r.page != null) actions.onPage(r.page) else actions.onPhoneRow(r.key) } }
                 }
             }
             g.note?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp)) }
-            if (gi == 0 && actions.live) AppLockCard()
         }
-    }
-}
-
-/** The warning card for "Android may stop HQ": what is wrong in one sentence, tap to open the checks that fix it. */
-@Composable
-private fun KeepStopsCard(title: String, body: String, onOpen: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp).fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Amber, shape)
-            .clickable(role = Role.Button, onClick = onOpen).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(HqIcons.Warning, null, Modifier.size(22.dp), tint = Mts.Amber)
-            Text(title, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
-        }
-        Text(body, style = HqType.BodySm, color = Mts.Ink)
     }
 }
 
@@ -962,8 +934,8 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
         while (code != null) { value = (code.expiresAt - Instant.now().epochSecond).coerceAtLeast(0); delay(1_000) }
     }
     Page {
-        // Pairing does not need the web app to be up, so its row comes before the check for it.
-        OpenScreen(stringResource(R.string.settings_pair_qr), example.hq.spike.ui.pairing.PairingActivity::class.java)
+        // Pairing does not need the web app to be up, so its rows come before the check for it.
+        PairRows()
         AccountRows(ui, actions)
         serverRow(example.hq.spike.ui.shell.rememberWords(), androidx.compose.ui.platform.LocalContext.current)?.let { Box(Modifier.padding(top = 12.dp)) { Facts(listOf(FactRow(it.title, it.status))) } }
         val d = ui.snap.devices
