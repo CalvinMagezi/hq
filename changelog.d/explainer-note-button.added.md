@@ -1,0 +1,1 @@
+**Make an explainer video from a note.** On Android, the Vault note menu now offers a Make an explainer video row when your HQ has the `explainer-request` skill. Tapping it closes the menu, opens the main chat and sends a request with that note attached as context.

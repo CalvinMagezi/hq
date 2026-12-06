@@ -198,6 +198,8 @@ data class NotesUi(
     val health: VaultHealth? = null,
     /** A fix or an undo for the notes check is running. */
     val healthBusy: Boolean = false,
+    /** HQ has the `explainer-request` skill, so the note menu offers Make an explainer video. */
+    val canExplain: Boolean = false,
 ) {
 
     val top: NotesRoute? get() = stack.lastOrNull()

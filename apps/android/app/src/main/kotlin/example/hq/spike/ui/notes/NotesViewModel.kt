@@ -275,6 +275,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         topics.loadRow()
+        checkExplainSkill()
         viewModelScope.launch {
             var status = 0
             suspend fun <T> guard(call: suspend () -> T): T? = try { call() } catch (e: HqUnavailable) { status = if (status == 0) e.status else status; null }
@@ -442,6 +443,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _state.update { it.copy(reader = ReaderPhase.Loading) }
+        checkExplainSkill()
         viewModelScope.launch {
             val phase = try {
                 val body = client.note(path)
@@ -656,6 +658,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             else -> Unit
         }
         topics.loadRow()
+        checkExplainSkill()
     }
 
     /** After a delete or a restore: the home lists and the folder showing behind the page are out of date. */
@@ -938,6 +941,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private fun reloadReader(path: String) {
         val pinned = (_state.value.reader as? ReaderPhase.Ready)?.note?.pinned ?: false
         _state.update { it.copy(reader = ReaderPhase.Loading) }
+        checkExplainSkill()
         viewModelScope.launch {
             val phase = try {
                 val body = client.note(path)
@@ -958,9 +962,17 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun draftKey(path: String?, folder: String) = path ?: "new:$folder"
 
+    private fun checkExplainSkill() {
+        if (frozen || _state.value.canExplain) return
+        viewModelScope.launch {
+            if (client.hasSkill(EXPLAINER_SKILL)) _state.update { it.copy(canExplain = true) }
+        }
+    }
+
     private companion object {
         const val SEARCH_WAIT_MS = 250L
         const val TITLE_MAX = 60
         const val SORT_KEY = "folder_sort"
+        const val EXPLAINER_SKILL = "explainer-request"
     }
 }

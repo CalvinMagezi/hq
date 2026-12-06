@@ -846,6 +846,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         submit(NoteAsks.askText(path, question), replaceFrom = null, files = emptyList(), contexts = listOf(ContextRef(ContextRef.Kind.Note, path, title)))
     }
 
+    /** Opens the main chat and sends a message about [path] with the note attached as context. */
+    fun sendAboutNote(path: String, title: String, question: String) {
+        newChat()
+        askAboutNote(path, title, question)
+    }
+
     /** Puts these notes in the main chat's box as attachments, as "Ask HQ about these notes" does from search. */
     fun startChatWith(items: List<ContextRef>) {
         newChat()

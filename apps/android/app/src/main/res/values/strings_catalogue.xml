@@ -4663,6 +4663,7 @@
     <string name="vault_copy_text">Copy note text</string>
     <string name="vault_copied_path">Copied the note path</string>
     <string name="vault_ask_about">Ask HQ about this note</string>
+    <string name="vault_explain_video">Make an explainer video</string>
     <string name="vault_more">More</string>
     <string name="vault_task_added">Task added</string>
     <string name="vault_task_removed">Task removed</string>
