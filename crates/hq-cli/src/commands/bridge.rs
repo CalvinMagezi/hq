@@ -741,6 +741,7 @@ fn forget_edge(db: &Database) -> Result<()> {
 }
 
 async fn serve(net: &NetArgs, db: Database) -> Result<()> {
+    hq_bridge::open_files::raise();
     let role = net.role_or(Role::Machine);
     let bridge = start(net, db, true, Some(role)).await?;
     start_set_up(&bridge, role).await?;

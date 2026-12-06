@@ -664,6 +664,29 @@ async fn without_fail_fast_a_forward_still_waits_for_a_peer_that_is_gone() {
     assert!(time_to_close(port).await > FAIL_FAST + MARGIN);
 }
 
+/// Connections waiting behind a dial that fails end with it, not one dial each: they hold a local
+/// socket (a descriptor) the whole time, and a forward to a phone that was away filled the process.
+#[tokio::test]
+async fn connections_queued_behind_a_failed_dial_end_together() {
+    let (phone, mac) = pair().await;
+    let port = forward(&mac, &phone.id(), "web").await;
+    assert!(with_timeout(round_trip(port, b"up")).await.is_some());
+    let Machine { bridge, .. } = phone;
+    Arc::try_unwrap(bridge).ok().unwrap().shutdown().await;
+    let started = tokio::time::Instant::now();
+    tokio::join!(
+        time_to_close(port),
+        time_to_close(port),
+        time_to_close(port),
+        time_to_close(port)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20) + MARGIN * 3,
+        "four connections took {:?}",
+        started.elapsed()
+    );
+}
+
 /// A peer that is gone costs one `fail_fast` wait, then connections end at once until it is back,
 /// and the first connection after a background try reached it gets through.
 #[tokio::test]

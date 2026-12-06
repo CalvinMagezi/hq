@@ -48,6 +48,9 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(20);
 const ACCEPT_BACKOFF: Duration = Duration::from_millis(200);
 /// Local connections one forward handles at once; more wait in the listener's backlog.
 const MAX_FORWARDED: usize = 256;
+/// After a dial failed, connections that were already waiting behind it end at once instead of each
+/// dialing for [`DIAL_TIMEOUT`] in turn, which held their local sockets open for N times as long.
+const DIAL_FAILURE_MEMO: Duration = Duration::from_secs(5);
 
 /// Lowercase letters, digits and `-`, 1 to [`MAX_NAME`] bytes.
 pub fn valid_name(name: &str) -> bool {
@@ -356,11 +359,25 @@ struct Link {
     /// When the kept connection was dialed: a direct-only forward gives a connection this young
     /// time to leave the relay, for every request that reaches it, not only the one that dialed.
     dialed_at: std::sync::Mutex<Option<tokio::time::Instant>>,
+    /// When the last dial failed; cleared when one succeeds.
+    dial_failed_at: std::sync::Mutex<Option<tokio::time::Instant>>,
 }
 
 impl Link {
     fn dialed(&self) {
         *self.dialed_at.lock().unwrap() = Some(tokio::time::Instant::now());
+        *self.dial_failed_at.lock().unwrap() = None;
+    }
+
+    fn dial_failed(&self) {
+        *self.dial_failed_at.lock().unwrap() = Some(tokio::time::Instant::now());
+    }
+
+    fn dial_failed_lately(&self) -> bool {
+        self.dial_failed_at
+            .lock()
+            .unwrap()
+            .is_some_and(|at| at.elapsed() < DIAL_FAILURE_MEMO)
     }
 
     /// How much of [`DIRECT_WAIT`] the kept connection has left.
@@ -558,6 +575,26 @@ fn retry_in_background(
     });
 }
 
+/// One dial to the peer, remembered when it fails. A "revoked" refusal is heard by the dialer, which
+/// revokes on this side.
+async fn dial(dialer: &Dialer, peer: &str, link: &Link) -> Result<Connection> {
+    let outcome = tokio::time::timeout(DIAL_TIMEOUT, dialer.connect_service(peer)).await;
+    match outcome {
+        Ok(Ok(conn)) => {
+            link.dialed();
+            Ok(conn)
+        }
+        Ok(Err(e)) => {
+            link.dial_failed();
+            Err(e)
+        }
+        Err(_) => {
+            link.dial_failed();
+            Err(anyhow!("the peer did not answer in time"))
+        }
+    }
+}
+
 /// A stream to the peer's service on the kept connection, dialing again when that connection is
 /// gone. The list is read every time: a revoke made in another process (the CLI) cannot reach
 /// this process's connections, so the kept one is closed here once the peer is off the list.
@@ -583,12 +620,13 @@ async fn stream_to(
     let conn = match alive {
         Some(conn) => conn,
         None => {
-            // A "revoked" refusal here is heard by the dialer, which revokes on this side.
-            let conn = tokio::time::timeout(DIAL_TIMEOUT, dialer.connect_service(peer))
-                .await
-                .context("the peer did not answer in time")??;
+            // Others queued on the lock while the dial before this one failed: do not dial again
+            // for each of them in turn.
+            if link.dial_failed_lately() {
+                bail!("the peer did not answer in time");
+            }
+            let conn = dial(dialer, peer, link).await?;
             *slot = Some(conn.clone());
-            link.dialed();
             conn
         }
     };
@@ -600,11 +638,8 @@ async fn stream_to(
     match open_service(&conn, service).await {
         // The connection broke under us: one fresh dial. A refusal by the service is final.
         Err(_) if conn.close_reason().is_some() => {
-            let fresh = tokio::time::timeout(DIAL_TIMEOUT, dialer.connect_service(peer))
-                .await
-                .context("the peer did not answer in time")??;
+            let fresh = dial(dialer, peer, link).await?;
             *kept.lock().await = Some(fresh.clone());
-            link.dialed();
             if direct_only && !reaches_directly(&fresh, link.direct_grace()).await {
                 return Err(NotDirect.into());
             }
