@@ -15,8 +15,28 @@ pub(crate) const SEEN_EVERY: Duration = Duration::from_secs(60);
 pub(crate) fn note_seen(db: &Database, id: EndpointId) {
     let db = db.clone();
     tokio::task::spawn_blocking(move || {
-        let _ = peers::touch(&db, &id.to_string());
+        let id = id.to_string();
+        let _ = peers::touch(&db, &id);
+        wake_waiters(&db, &id);
     });
+}
+
+/// A paired machine just proved it is there, so anything waiting for its host to come back can
+/// start. Costs one indexed read when nothing waits.
+fn wake_waiters(db: &Database, id: &str) {
+    if !hq_db::wake_waits::any_pending(db) {
+        return;
+    }
+    let name = hq_db::bridge_setup::get(db, id)
+        .ok()
+        .flatten()
+        .map(|s| s.peer_name)
+        .or_else(|| peers::get(db, id).ok().flatten().map(|p| p.label));
+    if let Some(name) = name
+        && let Err(e) = hq_db::wake_waits::fire_host_up(db, &name)
+    {
+        tracing::warn!(host = %name, "a wait for this host could not be raised: {e:#}");
+    }
 }
 
 /// Says when a connection that is still open is due to be noted again.

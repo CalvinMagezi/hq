@@ -24,7 +24,12 @@ pub(super) fn watch_hosts(
 ) {
     for (host, answer) in polled {
         let result = match answer {
-            Ok(_) => host_answered(db, host, rows, now),
+            Ok(_) => {
+                if let Err(e) = hq_db::wake_waits::fire_host_up(db, host) {
+                    tracing::warn!(%host, error = %e, "session-supervisor: waits for this host not raised");
+                }
+                host_answered(db, host, rows, now)
+            }
             Err(detail) => host_silent(db, host, detail, rows, after, now),
         };
         if let Err(e) = result {
