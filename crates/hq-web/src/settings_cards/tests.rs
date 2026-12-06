@@ -339,6 +339,65 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
     )
     .await);
     assert_eq!(resumed.card.row("pause").unwrap().value, json!("off"));
+    // Quiet hours: no answer reads "Standard", a window is stored and read back, Undo returns to
+    // Standard, and a window outside the list is refused.
+    let quiet = view_of(&state, Card::Notifications).await.unwrap();
+    assert_eq!(quiet.row("quiet").unwrap().value, json!("default"));
+    assert!(
+        quiet
+            .row("quiet")
+            .unwrap()
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("time zone is not set"),
+        "it says when the clock is the computer's"
+    );
+    let night = ok(apply_to(
+        &state,
+        Card::Notifications,
+        change("quiet", json!("22:00-06:00"), Some(json!("default"))),
+    )
+    .await);
+    assert_eq!(night.summary, "Quiet hours: 10 pm to 6 am");
+    assert_eq!(
+        hq_db::owner_prefs::quiet_hours(&state.db).as_deref(),
+        Some("22:00-06:00")
+    );
+    let back = night.undo.expect("quiet hours can be put back");
+    let standard = ok(apply_to(
+        &state,
+        Card::Notifications,
+        change(&back.key, back.value, Some(back.expect)),
+    )
+    .await);
+    assert_eq!(standard.card.row("quiet").unwrap().value, json!("default"));
+    assert_eq!(hq_db::owner_prefs::quiet_hours(&state.db), None);
+    ok(apply_to(
+        &state,
+        Card::Notifications,
+        change("quiet", json!("off"), None),
+    )
+    .await);
+    assert_eq!(
+        hq_db::owner_prefs::quiet_hours(&state.db).as_deref(),
+        Some("")
+    );
+    assert!(matches!(
+        apply_to(
+            &state,
+            Card::Notifications,
+            change("quiet", json!("03:00-04:00"), None)
+        )
+        .await,
+        Err(Refusal::BadValue(_))
+    ));
+    ok(apply_to(
+        &state,
+        Card::Notifications,
+        change("quiet", json!("default"), None),
+    )
+    .await);
     assert!(matches!(
         apply_to(
             &state,
