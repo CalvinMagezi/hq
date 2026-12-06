@@ -722,3 +722,45 @@ fn failed_write_discards_kept_row_and_does_not_tie_later_non_keeping_write() {
     fx.recorder().after_write(rel, &agent_args());
     assert!(kept(&fx, rel).is_none());
 }
+
+#[test]
+fn a_note_written_in_a_chat_turn_leads_back_to_the_message_that_began_it() {
+    let fx = Fixture::new();
+    let message = fx
+        .db
+        .with_conn(|c| {
+            let thread = hq_db::chat::main_thread(c)?;
+            let m = hq_db::chat::add_message(c, &thread.thread_id, "user", "save my plan")?;
+            hq_db::turn_sessions::record(c, "turn-session", &m.message_id)?;
+            Ok(m.message_id)
+        })
+        .unwrap();
+    std::fs::write(fx.dir.path().join("plan.md"), "# Plan\n").unwrap();
+    // The runtime's marker, as `attested_arguments` sets it; the model cannot send its own.
+    fx.recorder()
+        .after_write("plan.md", &native("turn-session", "hq", &[]));
+
+    let hash = hq_db::search::content_hash("# Plan\n");
+    let mark = fx
+        .db
+        .with_conn(|c| hq_db::note_marks::mark(c, "plan.md", || Some(hash.clone())))
+        .unwrap();
+    assert_eq!(mark.written_by, "hq");
+    assert_eq!(mark.turn.as_deref(), Some(message.as_str()));
+    let receipt = fx
+        .db
+        .with_conn(|c| hq_db::turn_sessions::receipt(c, &message, 5))
+        .unwrap();
+    assert_eq!(receipt.paths, vec!["plan.md".to_string()]);
+
+    // A write from a session nobody recorded a turn for names no message.
+    std::fs::write(fx.dir.path().join("other.md"), "# Other\n").unwrap();
+    fx.recorder()
+        .after_write("other.md", &native("untracked-session", "hq", &[]));
+    let hash = hq_db::search::content_hash("# Other\n");
+    let mark = fx
+        .db
+        .with_conn(|c| hq_db::note_marks::mark(c, "other.md", || Some(hash.clone())))
+        .unwrap();
+    assert_eq!(mark.turn, None);
+}

@@ -707,3 +707,30 @@ fn a_topic_card_takes_the_place_of_the_index_in_the_turn_note() {
     assert_eq!(topic_note(card, None).as_deref(), Some("card"));
     assert_eq!(topic_note(None, None), None);
 }
+
+/// The owner's message that began a turn is recorded against the session, and a turn HQ started
+/// itself records nothing.
+#[test]
+fn a_turn_records_the_message_that_began_it() {
+    let vault = tempfile::tempdir().unwrap();
+    let config = HqConfig {
+        vault_path: vault.path().to_path_buf(),
+        ..HqConfig::default()
+    };
+    note_turn(&config, "session-1", None);
+    note_turn(&config, "session-2", Some("msg-7"));
+    let db = hq_db::Database::open(&config.db_path()).unwrap();
+    let (count, session, message): (i64, String, String) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*), MIN(session_id), MIN(message_id) FROM turn_sessions",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        (count, session.as_str(), message.as_str()),
+        (1, "session-2", "msg-7")
+    );
+}

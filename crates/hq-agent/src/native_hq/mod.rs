@@ -136,6 +136,10 @@ pub struct NativeHqHooks {
     /// The topic card the surface built for this message (`fold::topic_card`). It goes in the turn
     /// note in place of the topic index. Never set for a helper's brief or an outside question.
     pub topic_card: Option<String>,
+    /// The saved message of the owner's that began this turn, set by the chat surface that saved
+    /// it. HQ records it against the session so a note this turn writes can lead back to the turn
+    /// and the reply can list what it changed. Never set for a turn HQ started itself.
+    pub turn_message: Option<String>,
 }
 
 /// What the turn note carries about topics: the card when there is one, else the index. Never both,
@@ -333,6 +337,19 @@ fn host_builds_line(config: &HqConfig) -> Option<String> {
     hq_tools::host_builds::context_line(&db)
 }
 
+/// Remember which of the owner's messages began this session, best effort: a failure here only
+/// means a note it writes cannot lead back to the turn.
+fn note_turn(config: &HqConfig, session_id: &str, message_id: Option<&str>) {
+    let Some(message_id) = message_id else {
+        return;
+    };
+    let result = hq_db::Database::open(&config.db_path())
+        .and_then(|db| db.with_conn(|c| hq_db::turn_sessions::record(c, session_id, message_id)));
+    if let Err(e) = result {
+        tracing::warn!(%e, "native_hq: could not record the turn's message");
+    }
+}
+
 /// Build and run a native-hq `AgentSession`. The single shared path for the hq harness.
 pub async fn run_native_hq(
     config: &HqConfig,
@@ -355,6 +372,7 @@ pub async fn run_native_hq(
     );
     let provenance = builder.provenance();
     let mut session = builder.build().await?;
+    note_turn(config, &session.session_id, hooks.turn_message.as_deref());
     // A turn that lacks the tools which change HQ itself says so, and where the owner gets them.
     // One line from the self-management table and the kind of turn, in the per-turn note and not
     // the cached system prompt. The owner's own typed turn withholds nothing, so gets no line.

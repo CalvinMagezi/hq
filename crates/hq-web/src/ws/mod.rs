@@ -360,6 +360,11 @@ fn save_reply_message(
     final_text: Option<&str>,
     stopped: bool,
 ) -> Option<hq_db::chat::ChatMessage> {
+    let user_message = record
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .user_message()
+        .map(str::to_string);
     let mut reply = record
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -370,6 +375,7 @@ fn save_reply_message(
         std::mem::take(&mut reply.notes_used),
     );
     crate::topic_send::add_from_topics(db, &mut reply.meta, &from_topics);
+    crate::turn_receipt::add_changed_notes(db, &mut reply.meta, user_message.as_deref());
     let saved = db
         .with_conn(|conn| {
             hq_db::chat::add_message_marked(
@@ -946,6 +952,7 @@ impl ChatTurn {
         };
         // The topic card for the owner's own message (`topics.route: card`): a few lines the turn
         // note carries in place of the topic list, built on the device and bounded in time.
+        let user_message_id = user_message.clone();
         let topic_card = match (self.tid.as_deref(), user_message) {
             (Some(t), Some(m)) if self.is_owner_reply() => {
                 hq_agent::fold::topic_card::for_turn(
@@ -1033,6 +1040,8 @@ impl ChatTurn {
             image_parts,
             device_link: self.device.clone(),
             topic_card,
+            // Only the owner's typed message counts: a turn HQ started has no message to go back to.
+            turn_message: user_message_id.filter(|_| self.is_owner_reply()),
             ..Default::default()
         };
         // Same shared runner as the Telegram/Discord relays: session model, tool
