@@ -4,8 +4,8 @@ CREATE TABLE IF NOT EXISTS wake_waits (
     id TEXT PRIMARY KEY,
     -- What kind of event wakes it: 'host_up' today. Later kinds reuse this table.
     event_kind TEXT NOT NULL,
-    -- The event's subject: a host name, or '*' for any host.
-    subject TEXT NOT NULL DEFAULT '*',
+    -- The event's subject: the host's name as host_list shows it.
+    subject TEXT NOT NULL,
     -- Why the owner is waiting, shown in the reminder.
     purpose TEXT NOT NULL,
     -- JSON the creator wants back at fire time (task id, what to start).
@@ -17,3 +17,4 @@ CREATE TABLE IF NOT EXISTS wake_waits (
     item_id TEXT
 );
 CREATE INDEX IF NOT EXISTS wake_waits_pending ON wake_waits (event_kind) WHERE fired_at IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS wake_waits_one_pending ON wake_waits (event_kind, subject, purpose) WHERE fired_at IS NULL;

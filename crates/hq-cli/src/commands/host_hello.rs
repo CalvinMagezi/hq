@@ -4,6 +4,7 @@
 //! when the computer wakes from sleep; between those nothing is sent. A sleep shows up as the
 //! wall clock jumping ahead of the monotonic one, so no timer touches the network.
 
+use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -13,6 +14,7 @@ const CLOCK_CHECK: Duration = Duration::from_secs(5);
 /// A wall clock this far ahead of the monotonic one means the machine slept.
 const SLEEP_JUMP: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(15);
 /// The forward may not be listening yet right after a start or wake.
 const HELLO_TRIES: u32 = 6;
 const HELLO_RETRY: Duration = Duration::from_secs(10);
@@ -29,9 +31,23 @@ fn hub_ports() -> Vec<u16> {
         .collect()
 }
 
+/// One request through the forward. The forward listens even while the hub cannot be reached, so
+/// only an HTTP answer from the hub proves it was dialed: the request needs no key and is refused
+/// for lack of one, which is all the answer takes.
 fn hello_once(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).is_ok()
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(ANSWER_TIMEOUT));
+    if stream
+        .write_all(b"GET /mcp HTTP/1.0\r\nHost: hub\r\n\r\n")
+        .is_err()
+    {
+        return false;
+    }
+    let mut start = [0u8; 5];
+    stream.read_exact(&mut start).is_ok() && &start == b"HTTP/"
 }
 
 fn hello() {
@@ -52,6 +68,10 @@ pub(crate) fn slept(wall_moved: Duration, mono_moved: Duration, jump: Duration) 
 
 /// Starts the hello thread. It lives as long as the host process.
 pub fn spawn() {
+    // A machine with no hub paired has nobody to tell; pairing later takes a host restart.
+    if hub_ports().is_empty() {
+        return;
+    }
     thread::spawn(|| {
         hello();
         let (mut wall, mut mono) = (SystemTime::now(), Instant::now());
@@ -82,5 +102,26 @@ mod tests {
     #[test]
     fn a_closed_forward_is_not_a_hello() {
         assert!(!hello_once(1));
+    }
+
+    fn serve_once(reply: &'static [u8]) -> u16 {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 64];
+            let _ = conn.read(&mut buf);
+            let _ = conn.write_all(reply);
+        });
+        port
+    }
+
+    #[test]
+    fn only_an_http_answer_counts_as_reaching_the_hub() {
+        assert!(hello_once(serve_once(b"HTTP/1.0 401 Unauthorized\r\n\r\n")));
+        assert!(
+            !hello_once(serve_once(b"")),
+            "a forward that closes at once has no hub behind it"
+        );
     }
 }

@@ -5,16 +5,20 @@
 
 use anyhow::{Result, bail};
 use chrono::Utc;
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 
 use crate::Database;
 
 /// The event raised when a host answers after being unreachable or just connected.
 pub const HOST_UP: &str = "host_up";
-/// A subject that matches any host.
-pub const ANY: &str = "*";
 const MAX_PURPOSE_CHARS: usize = 300;
-const MAX_PAYLOAD_BYTES: usize = 4000;
+const MAX_PAYLOAD_BYTES: usize = 500;
+/// New waits one hour may add, so a looping caller cannot fill the inbox with reminders.
+pub const MAX_ADDED_PER_HOUR: usize = 10;
+/// A fired wait is kept this long, then dropped.
+const KEEP_FIRED_SECS: i64 = 30 * 24 * 3600;
+/// A claim with no reminder after this long is treated as lost and handed out again.
+const STALE_CLAIM_SECS: i64 = 120;
 /// Waits kept pending at once, so a loop of registrations cannot fill the table.
 pub const MAX_PENDING: usize = 50;
 
@@ -42,7 +46,8 @@ fn row(r: &rusqlite::Row) -> rusqlite::Result<Wait> {
 const COLS: &str = "id, event_kind, subject, purpose, payload, created_at";
 
 /// Registers a wait. An identical pending wait (same kind, subject and purpose) is returned
-/// instead of doubled, so asking twice reminds once.
+/// instead of doubled, so asking twice reminds once. The check and the insert are one immediate
+/// transaction, so two callers cannot both add it.
 pub fn add(
     db: &Database,
     event_kind: &str,
@@ -51,8 +56,8 @@ pub fn add(
     payload: &str,
 ) -> Result<Wait> {
     let (kind, subject, purpose) = (event_kind.trim(), subject.trim(), purpose.trim());
-    if kind.is_empty() || purpose.is_empty() {
-        bail!("a wait needs an event kind and a purpose");
+    if kind.is_empty() || subject.is_empty() || purpose.is_empty() {
+        bail!("a wait needs an event kind, a subject and a purpose");
     }
     if purpose.chars().count() > MAX_PURPOSE_CHARS {
         bail!("purpose is longer than {MAX_PURPOSE_CHARS} characters");
@@ -63,26 +68,36 @@ pub fn add(
     if serde_json::from_str::<serde_json::Value>(payload).is_err() {
         bail!("payload must be JSON");
     }
-    let subject = if subject.is_empty() { ANY } else { subject };
     db.with_conn(|c| {
-        let dup = c.query_row(
-            &format!(
-                "SELECT {COLS} FROM wake_waits WHERE fired_at IS NULL \
-                 AND event_kind = ?1 AND subject = ?2 AND purpose = ?3"
-            ),
-            params![kind, subject, purpose],
-            row,
-        );
-        if let Ok(existing) = dup {
+        let tx = rusqlite::Transaction::new_unchecked(c, rusqlite::TransactionBehavior::Immediate)?;
+        let now = Utc::now().timestamp();
+        tx.execute(
+            "DELETE FROM wake_waits WHERE fired_at IS NOT NULL AND fired_at < ?1",
+            params![now - KEEP_FIRED_SECS],
+        )?;
+        let dup = tx
+            .query_row(
+                &format!(
+                    "SELECT {COLS} FROM wake_waits WHERE fired_at IS NULL \
+                     AND event_kind = ?1 AND subject = ?2 COLLATE NOCASE AND purpose = ?3"
+                ),
+                params![kind, subject, purpose],
+                row,
+            )
+            .optional()?;
+        if let Some(existing) = dup {
             return Ok(existing);
         }
-        let pending: usize = c.query_row(
-            "SELECT COUNT(*) FROM wake_waits WHERE fired_at IS NULL",
-            [],
-            |r| r.get(0),
+        let (pending, recent): (usize, usize) = tx.query_row(
+            "SELECT COALESCE(SUM(fired_at IS NULL), 0), COALESCE(SUM(created_at >= ?1), 0) FROM wake_waits",
+            params![now - 3600],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
         if pending >= MAX_PENDING {
             bail!("{MAX_PENDING} waits are already pending; cancel some first");
+        }
+        if recent >= MAX_ADDED_PER_HOUR {
+            bail!("{MAX_ADDED_PER_HOUR} waits were added in the last hour; wait before adding more");
         }
         let wait = Wait {
             id: format!("wk-{}", uuid::Uuid::new_v4().simple()),
@@ -90,32 +105,29 @@ pub fn add(
             subject: subject.into(),
             purpose: purpose.into(),
             payload: payload.into(),
-            created_at: Utc::now().timestamp(),
+            created_at: now,
         };
-        c.execute(
+        tx.execute(
             "INSERT INTO wake_waits (id, event_kind, subject, purpose, payload, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                wait.id,
-                wait.event_kind,
-                wait.subject,
-                wait.purpose,
-                wait.payload,
-                wait.created_at
-            ],
+            params![wait.id, wait.event_kind, wait.subject, wait.purpose, wait.payload, wait.created_at],
         )?;
+        tx.commit()?;
         Ok(wait)
     })
 }
 
 /// Hands every pending wait that matches the event to this caller, once. The claim is one
-/// statement, so two callers racing on the same event never both get a wait.
+/// statement, so two callers racing on the same event never both get a wait. A claim that was
+/// never turned into a reminder (the process died in between) is handed out again after
+/// `STALE_CLAIM_SECS`.
 pub fn claim(db: &Database, event_kind: &str, subject: &str) -> Result<Vec<Wait>> {
     db.with_conn(|c| {
         let now = Utc::now().timestamp();
         let mut stmt = c.prepare(&format!(
-            "UPDATE wake_waits SET fired_at = ?3 WHERE fired_at IS NULL AND event_kind = ?1 \
-             AND (subject = ?2 OR subject = '{ANY}') RETURNING {COLS}"
+            "UPDATE wake_waits SET fired_at = ?3 WHERE event_kind = ?1 AND subject = ?2 COLLATE NOCASE \
+             AND (fired_at IS NULL OR (item_id IS NULL AND fired_at < ?3 - {STALE_CLAIM_SECS})) \
+             RETURNING {COLS}"
         ))?;
         let waits = stmt
             .query_map(params![event_kind, subject, now], row)?
@@ -124,26 +136,48 @@ pub fn claim(db: &Database, event_kind: &str, subject: &str) -> Result<Vec<Wait>
     })
 }
 
+/// Gives a claimed wait back, so a reminder that could not be raised is tried again at the next
+/// event instead of being lost.
+fn release(db: &Database, id: &str) {
+    let _ = db.with_conn(|c| {
+        c.execute(
+            "UPDATE wake_waits SET fired_at = NULL WHERE id = ?1 AND item_id IS NULL",
+            params![id],
+        )?;
+        Ok(())
+    });
+}
+
 /// Raises one reminder per wait the event claimed, and returns how many fired. Called by every
-/// emitter of `host_up`; the claim makes it safe for several to see the same event.
+/// emitter of `host_up`; the claim makes it safe for several to see the same event. A reminder
+/// that cannot be raised puts its wait, and the ones after it, back.
 pub fn fire_host_up(db: &Database, host: &str) -> Result<usize> {
     let waits = claim(db, HOST_UP, host)?;
-    for wait in &waits {
-        let item = hq_core::types::ValueItem::new(
-            "wake-waits",
-            hq_core::types::ValueKind::ActionNeeded,
-            format!("'{host}' is back: {}", wait.purpose),
-            format!(
-                "The computer '{host}' is connected again, so this can start now: {}.\nTell HQ in the chat to go ahead. Details kept with the request: {}",
-                wait.purpose, wait.payload
-            ),
-        )
-        .with_link("/chat".to_string())
-        .with_dedup_key(format!("wake-{}", wait.id));
-        crate::value_items::emit(db, &item)?;
-        set_item(db, &wait.id, &item.id)?;
+    for (done, wait) in waits.iter().enumerate() {
+        if let Err(e) = remind(db, host, wait) {
+            for left in &waits[done..] {
+                release(db, &left.id);
+            }
+            return Err(e);
+        }
     }
     Ok(waits.len())
+}
+
+fn remind(db: &Database, host: &str, wait: &Wait) -> Result<()> {
+    let item = hq_core::types::ValueItem::new(
+        "wake-waits",
+        hq_core::types::ValueKind::ActionNeeded,
+        format!("'{host}' is back"),
+        format!(
+            "The computer '{host}' is connected again. Waiting to start, as the owner asked: \"{}\".\nTell HQ in the chat to go ahead. Kept for the restart: {}",
+            wait.purpose, wait.payload
+        ),
+    )
+    .with_link("/chat".to_string())
+    .with_dedup_key(format!("wake-{}", wait.id));
+    crate::value_items::emit(db, &item)?;
+    set_item(db, &wait.id, &item.id)
 }
 
 /// Whether any wait is pending, a cheap check for hot paths such as a connection handshake.
@@ -212,11 +246,45 @@ mod tests {
     }
 
     #[test]
-    fn a_wait_for_any_host_fires_for_the_first_one_up() {
+    fn the_host_name_matches_whatever_its_case() {
         let db = db();
-        add(&db, HOST_UP, "", "any computer will do", "{}").unwrap();
-        assert_eq!(claim(&db, HOST_UP, "desktop").unwrap().len(), 1);
+        add(&db, HOST_UP, "Laptop", "x", "{}").unwrap();
+        assert_eq!(claim(&db, HOST_UP, "laptop").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_reminder_that_cannot_be_raised_puts_the_wait_back() {
+        let db = db();
+        let w = add(&db, HOST_UP, "laptop", "x", "{}").unwrap();
+        db.with_conn(|c| Ok(c.execute("DROP TABLE value_items", [])?))
+            .unwrap();
+        assert!(fire_host_up(&db, "laptop").is_err());
+        assert_eq!(pending(&db).unwrap().len(), 1, "still waiting: {}", w.id);
+    }
+
+    #[test]
+    fn a_claim_that_never_became_a_reminder_is_handed_out_again_later() {
+        let db = db();
+        let w = add(&db, HOST_UP, "laptop", "x", "{}").unwrap();
+        assert_eq!(claim(&db, HOST_UP, "laptop").unwrap().len(), 1);
         assert!(claim(&db, HOST_UP, "laptop").unwrap().is_empty());
+        db.with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE wake_waits SET fired_at = fired_at - 1000 WHERE id = ?1",
+                params![w.id],
+            )?)
+        })
+        .unwrap();
+        assert_eq!(claim(&db, HOST_UP, "laptop").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_loop_of_adds_stops_at_the_hourly_cap() {
+        let db = db();
+        for i in 0..MAX_ADDED_PER_HOUR {
+            add(&db, HOST_UP, "laptop", &format!("job {i}"), "{}").unwrap();
+        }
+        assert!(add(&db, HOST_UP, "laptop", "one more", "{}").is_err());
     }
 
     #[test]
@@ -239,7 +307,7 @@ mod tests {
         let items =
             crate::value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
         assert_eq!(items.len(), 1);
-        assert!(items[0].title.contains("make the video"));
+        assert!(items[0].body.contains("make the video"));
     }
 
     #[test]
@@ -249,6 +317,7 @@ mod tests {
         assert!(cancel(&db, &w.id).unwrap());
         assert!(claim(&db, HOST_UP, "laptop").unwrap().is_empty());
         assert!(add(&db, HOST_UP, "laptop", "", "{}").is_err());
+        assert!(add(&db, HOST_UP, "", "x", "{}").is_err());
         assert!(add(&db, HOST_UP, "laptop", "x", "not json").is_err());
     }
 }
