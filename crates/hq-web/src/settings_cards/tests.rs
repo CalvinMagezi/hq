@@ -160,11 +160,12 @@ fn ok(result: Result<Applied, Refusal>) -> Applied {
     }
 }
 
-/// One test owns the process env (`HQ_CONFIG_PATH`), as the setup test does. It walks every card
+/// One test owns the process env (`HQ_CONFIG_PATH`) while it holds `TEST_ENV_LOCK`, as the setup test does. It walks every card
 /// but the model through the one engine: a change, its Undo, an old card, and a refused value.
 #[tokio::test]
 async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_overwrite_a_newer_choice()
  {
+    let _env = crate::setup_api::TEST_ENV_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("config.yaml");
     std::fs::write(
@@ -172,7 +173,7 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
         "daemon:\n  daily_brief: true\nbudgets:\n  background_run_usd: 1.0\n  budgets:\n    - name: Daily\n      scope: global\n      period: day\n      limit_usd: 2.5\n",
     )
     .unwrap();
-    // SAFETY: this test is the only one in the binary that reads or writes this variable.
+    // SAFETY: every test that touches this variable holds TEST_ENV_LOCK.
     unsafe { std::env::set_var("HQ_CONFIG_PATH", &config_path) };
     let state = WsState::new(dir.path().join("vault"), None);
 
