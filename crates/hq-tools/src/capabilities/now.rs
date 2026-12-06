@@ -37,8 +37,16 @@ pub const KIND_WAITING: &str = "now_waiting";
 pub const KIND_MATTER: &str = "now_matter";
 pub const KIND_BACKUP: &str = "now_backup";
 pub const KIND_TOPIC: &str = "now_topic";
+pub const KIND_HELPER: &str = "now_helper";
 /// Every kind a suggestion can have, for the routes that take one.
-pub const KINDS: [&str; 5] = [KIND_DUE, KIND_WAITING, KIND_MATTER, KIND_BACKUP, KIND_TOPIC];
+pub const KINDS: [&str; 6] = [
+    KIND_DUE,
+    KIND_WAITING,
+    KIND_MATTER,
+    KIND_BACKUP,
+    KIND_TOPIC,
+    KIND_HELPER,
+];
 /// The key of a topic suggestion starts with this, then the topic's id.
 pub const TOPIC_KEY_PREFIX: &str = "topic:";
 
@@ -50,6 +58,7 @@ pub fn kind_says(kind: &str) -> Option<&'static str> {
         KIND_MATTER => Some("Bring back what an older chat left open"),
         KIND_BACKUP => Some("Tell you when there is no recent backup"),
         KIND_TOPIC => Some("Bring back a topic that went quiet with work still open"),
+        KIND_HELPER => Some("Tell you when a helper finished and nobody has decided on it"),
         _ => None,
     }
 }
@@ -69,6 +78,16 @@ pub struct Waiting {
     pub title: String,
 }
 
+/// A helper that finished and is waiting for a decision (`hq_db::harness_sessions_registry::settle`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinishedHelper {
+    pub id: String,
+    pub label: String,
+    /// What the helper said it did, one bounded line. Its own words: shown to the owner on a long
+    /// press, never put into the request a tap sends.
+    pub summary: Option<String>,
+}
+
 /// A topic that went quiet with something still open (`hq_db::topics::quiet`). The caller passes
 /// only topics whose name a model may be shown (`hq_db::topics::trust`), because a tap sends the
 /// name back in the owner's own message.
@@ -77,6 +96,9 @@ pub struct QuietTopic {
     pub id: String,
     pub name: String,
     pub quiet_days: i64,
+    /// Where the topic stands, from its running summary: only the owner's own words went into it
+    /// and it still matches the topic's messages. Shown on a long press, never sent anywhere.
+    pub line: Option<String>,
 }
 
 /// Something the owner asked for in an older chat that was neither done nor dropped.
@@ -106,6 +128,8 @@ pub struct Signals {
     pub today: NaiveDate,
     pub due: Vec<Due>,
     pub waiting: Vec<Waiting>,
+    /// Helpers that finished with nobody having decided on them, newest first.
+    pub helpers: Vec<FinishedHelper>,
     /// Most recently active first.
     pub topics: Vec<QuietTopic>,
     pub matters: Vec<Matter>,
@@ -242,6 +266,39 @@ fn waiting_suggestion(s: &Signals) -> Option<Suggestion> {
     })
 }
 
+/// A helper that finished and was not settled. The request names the session by its id and never
+/// by its label or its own report: those are the helper's words, and a tap sends this text as the
+/// owner's own message.
+fn helper_suggestion(s: &Signals) -> Option<Suggestion> {
+    let top = s.helpers.first()?;
+    if s.helpers.len() == 1 {
+        return Some(Suggestion {
+            key: format!("helper:{}", top.id),
+            kind: KIND_HELPER,
+            label: cap(&format!("Helper done: {}", top.label), LABEL_MAX),
+            prompt: format!(
+                "The helper session {} has finished. Tell me what it did and what it left, and \
+                 whether to keep it, use its result or close it.",
+                top.id
+            ),
+            why: match &top.summary {
+                Some(said) => format!("Finished: {}", cap(said, 160)),
+                None => "A helper finished and nobody has decided on it".to_string(),
+            },
+        });
+    }
+    let n = s.helpers.len();
+    Some(Suggestion {
+        key: format!("helper:{}", top.id),
+        kind: KIND_HELPER,
+        label: format!("{n} helpers finished"),
+        prompt: "Some helpers have finished. Go through them with me: what each one did, and \
+                 whether to keep it, use its result or close it."
+            .to_string(),
+        why: format!("{n} helpers finished and nobody has decided on them"),
+    })
+}
+
 /// One a week at most: the key names the ISO week, so a dismissal or a few days of being ignored
 /// (`hq_db::now_suggestions`) keep it away until the next week, and it is not a task or a chat's
 /// matter, so it comes after what is due and what waits.
@@ -281,7 +338,10 @@ fn topic_suggestion(
                  it, and what is the next step?",
                 t.quiet_days
             ),
-            why: format!("Quiet for {} days, with work still open", t.quiet_days),
+            why: match &t.line {
+                Some(line) => format!("Quiet for {} days. {}", t.quiet_days, cap(line, 160)),
+                None => format!("Quiet for {} days, with work still open", t.quiet_days),
+            },
         };
         allowed(&suggestion).then_some(suggestion)
     })
@@ -323,7 +383,7 @@ fn matter_suggestion(
 }
 
 /// The suggestions for right now, best first, at most [`MAX`]: due tasks, then what waits on the
-/// owner, then one quiet topic, then one open matter. A person's past answers (`blocked`) and the types they hid
+/// owner, then a finished helper nobody decided on, then one quiet topic, then one open matter. A person's past answers (`blocked`) and the types they hid
 /// (`muted`) are honoured; nothing is returned at night or when nothing is pending.
 pub fn rank(s: &Signals, blocked: &Blocked, muted: &HashSet<String>) -> Vec<Suggestion> {
     if !AWAKE.contains(&s.hour) {
@@ -338,6 +398,7 @@ pub fn rank(s: &Signals, blocked: &Blocked, muted: &HashSet<String>) -> Vec<Sugg
     for found in [
         due_suggestion(s),
         waiting_suggestion(s),
+        helper_suggestion(s),
         backup_suggestion(s),
     ]
     .into_iter()
@@ -372,6 +433,7 @@ mod tests {
             today: day("2026-12-03"),
             due: vec![],
             waiting: vec![],
+            helpers: vec![],
             topics: vec![],
             matters: vec![],
             backup: None,
@@ -447,6 +509,7 @@ mod tests {
             id: id.into(),
             name: name.into(),
             quiet_days: days,
+            line: None,
         }
     }
 
@@ -526,6 +589,80 @@ mod tests {
         assert_eq!(got[0].key, "topic:tp2");
         let muted = HashSet::from([KIND_TOPIC.to_string()]);
         assert!(rank(&s, &Blocked::default(), &muted).is_empty());
+    }
+
+    fn helper(id: &str, label: &str, said: Option<&str>) -> FinishedHelper {
+        FinishedHelper {
+            id: id.into(),
+            label: label.into(),
+            summary: said.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn a_finished_helper_is_named_in_the_pill_and_its_report_is_only_for_the_long_press() {
+        let mut s = signals();
+        s.helpers.push(helper(
+            "hs-1",
+            "critique the plan",
+            Some("Read the plan; two gaps."),
+        ));
+        let got = rank_plain(&s);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, KIND_HELPER);
+        assert_eq!(got[0].key, "helper:hs-1");
+        assert_eq!(got[0].label, "Helper done: critique the plan");
+        assert_eq!(got[0].why, "Finished: Read the plan; two gaps.");
+        // A tap sends the owner's own words: the session id, never the helper's label or report.
+        assert!(got[0].prompt.contains("hs-1"));
+        assert!(!got[0].prompt.contains("critique"));
+        assert!(!got[0].prompt.contains("two gaps"));
+    }
+
+    #[test]
+    fn several_finished_helpers_become_one_count_and_one_dismissal_keeps_them_away() {
+        let mut s = signals();
+        s.helpers.push(helper("hs-2", "b", None));
+        s.helpers.push(helper("hs-1", "a", None));
+        let got = rank_plain(&s);
+        assert_eq!(got[0].label, "2 helpers finished");
+        assert_eq!(got[0].key, "helper:hs-2");
+        let mut blocked = Blocked::default();
+        blocked.keys.insert("helper:hs-2".into());
+        assert!(rank(&s, &blocked, &HashSet::new()).is_empty());
+        let muted = HashSet::from([KIND_HELPER.to_string()]);
+        assert!(rank(&s, &Blocked::default(), &muted).is_empty());
+    }
+
+    #[test]
+    fn a_finished_helper_comes_after_due_and_waiting_and_before_a_quiet_topic() {
+        let mut s = signals();
+        s.helpers.push(helper("hs-1", "a", None));
+        s.topics.push(quiet("tp1", "Website fees page", 4));
+        let kinds: Vec<_> = rank_plain(&s).iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [KIND_HELPER, KIND_TOPIC]);
+        s.due.push(due("t1", "Pay rent", "2026-12-03"));
+        s.waiting.push(Waiting {
+            id: "w1".into(),
+            title: "Approve the plan".into(),
+        });
+        let kinds: Vec<_> = rank_plain(&s).iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [KIND_DUE, KIND_WAITING]);
+    }
+
+    #[test]
+    fn a_quiet_topic_with_a_summary_line_says_where_it_stands_on_the_long_press() {
+        let mut s = signals();
+        let mut t = quiet("tp1", "Website fees page", 4);
+        t.line = Some("Fees are drafted; the Thursday price list is still open.".into());
+        s.topics.push(t);
+        let got = rank_plain(&s);
+        assert_eq!(
+            got[0].why,
+            "Quiet for 4 days. Fees are drafted; the Thursday price list is still open."
+        );
+        // The request a tap sends does not carry it: the owner's words stay the owner's.
+        assert!(!got[0].prompt.contains("Thursday"));
     }
 
     #[test]

@@ -273,6 +273,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_memory_keeps_the_message_it_was_learned_from() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let mut ingester = super::MemoryIngester::new_local(db.clone(), vault.path().to_path_buf());
+        let turn = "user: Remember that the fees page needs the Thursday price list\n---\nassistant: Noted.";
+        let id = ingester
+            .ingest(
+                turn,
+                "chat-turn",
+                Some("web"),
+                None,
+                &Trace {
+                    thread_id: Some("thread-1"),
+                    message_id: Some("message-1"),
+                    ..Trace::default()
+                },
+            )
+            .await
+            .unwrap()
+            .expect("a memory");
+        let (thread, message): (Option<String>, Option<String>) = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT thread_id, source_message_id FROM memories WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(thread.as_deref(), Some("thread-1"));
+        assert_eq!(message.as_deref(), Some("message-1"));
+    }
+
+    #[tokio::test]
     async fn a_local_ingester_stores_a_memory_without_any_model() {
         let db = hq_db::Database::open_memory().unwrap();
         let vault = tempfile::tempdir().unwrap();
@@ -811,6 +845,7 @@ mod tests {
                     origin: Origin::UnknownChannel,
                     provenance: Provenance::ModelInferred,
                     thread_id: None,
+                    message_id: None,
                 },
             )
             .await

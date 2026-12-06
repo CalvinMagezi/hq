@@ -12,10 +12,11 @@ use axum::response::IntoResponse;
 use chrono::{DateTime, Duration, Utc};
 use hq_agent::fold::open_matters;
 use hq_db::Database;
+use hq_db::harness_sessions_registry::settle;
 use hq_db::now_suggestions::{self, NowAnswer};
-use hq_db::topics::{quiet, store as topic_store, trust};
+use hq_db::topics::{quiet, store as topic_store, summary, trust};
 use hq_tools::capabilities::now::{
-    self, BackupGap, Due, KINDS, Matter, QuietTopic, Signals, Suggestion, Waiting,
+    self, BackupGap, Due, FinishedHelper, KINDS, Matter, QuietTopic, Signals, Suggestion, Waiting,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -25,6 +26,8 @@ use crate::error::ApiError;
 
 /// Tasks read for the ranker. Only the top of each list matters.
 const TASKS_READ: usize = 10;
+/// Finished helpers read for the ranker.
+const HELPERS_READ: usize = 5;
 /// How far back an overdue task still counts.
 const OVERDUE_DAYS: i64 = 14;
 /// Quiet topics read for the ranker, before the ones a model may not be told are dropped.
@@ -44,10 +47,16 @@ fn quiet_topics_of(db: &Database, at: DateTime<Utc>, topics_on: bool) -> Vec<Qui
                 continue;
             };
             if trust::model_name(c, &row)?.is_some() {
+                // Only a summary that still matches the topic and came from the owner's words.
+                let line = summary::valid(c, &q.id)?
+                    .filter(|s| !s.tainted)
+                    .map(|s| s.line)
+                    .filter(|l| !l.trim().is_empty());
                 out.push(QuietTopic {
                     id: q.id,
                     name: q.name,
                     quiet_days: q.quiet_days,
+                    line,
                 });
             }
         }
@@ -55,6 +64,20 @@ fn quiet_topics_of(db: &Database, at: DateTime<Utc>, topics_on: bool) -> Vec<Qui
     })
     .inspect_err(|e| tracing::warn!("now suggestions: could not read quiet topics: {e}"))
     .unwrap_or_default()
+}
+
+/// Helpers that finished with nobody having decided on them.
+fn helpers_of(db: &Database) -> Vec<FinishedHelper> {
+    db.with_conn(|c| settle::awaiting_decision(c, HELPERS_READ))
+        .inspect_err(|e| tracing::warn!("now suggestions: could not read finished helpers: {e}"))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|h| FinishedHelper {
+            id: h.id,
+            label: h.label,
+            summary: h.summary,
+        })
+        .collect()
 }
 
 fn matters_of(db: &Database) -> Vec<Matter> {
@@ -106,6 +129,7 @@ fn signals(
                 title: t.title,
             })
             .collect(),
+        helpers: helpers_of(db),
         topics: quiet_topics_of(db, at, topics_on),
         matters: matters_of(db),
         backup,
@@ -416,6 +440,100 @@ mod tests {
         assert_eq!(picked[0].kind, now::KIND_TOPIC);
         assert_eq!(picked[0].key, format!("topic:{id}"));
         assert_eq!(picked[0].label, "Pick up: Fees page");
+    }
+
+    #[test]
+    fn a_quiet_topic_carries_its_summary_line_only_while_valid_and_untainted() {
+        let (_dir, state) = state();
+        let id = quiet_topic(&state.db, "Fees page", topic_store::NameSource::Owner);
+        let save = |tainted: bool| {
+            state
+                .db
+                .with_conn(|c| {
+                    let last: String = c.query_row(
+                        "SELECT message_id FROM topic_messages WHERE topic_id = ?1
+                          ORDER BY assigned_at DESC, rowid DESC LIMIT 1",
+                        [&id],
+                        |r| r.get(0),
+                    )?;
+                    summary::save(
+                        c,
+                        &id,
+                        "long",
+                        "Drafted; price list open.",
+                        &last,
+                        tainted,
+                        "m",
+                    )
+                })
+                .unwrap();
+        };
+        assert_eq!(
+            suggestions_now(&state.db, morning(), None, true)[0].why,
+            "Quiet for 4 days, with work still open"
+        );
+        save(false);
+        let picked = suggestions_now(&state.db, morning(), None, true);
+        assert_eq!(picked[0].why, "Quiet for 4 days. Drafted; price list open.");
+        save(true);
+        assert_eq!(
+            suggestions_now(&state.db, morning(), None, true)[0].why,
+            "Quiet for 4 days, with work still open"
+        );
+    }
+
+    #[test]
+    fn a_finished_helper_nobody_decided_on_comes_up_and_leaves_when_dismissed() {
+        let (_dir, state) = state();
+        state
+            .db
+            .with_conn(|c| {
+                use hq_db::harness_sessions_registry as reg;
+                reg::insert(
+                    c,
+                    &reg::NewSession {
+                        id: "hs-a",
+                        harness: "agy",
+                        label: "critique",
+                        cwd: "/tmp",
+                        mission_id: None,
+                        placement: reg::Placement {
+                            host: "local",
+                            agent_name: "hs-a",
+                            workspace_id: "w",
+                            pane_id: "w:p",
+                        },
+                        purpose: None,
+                    },
+                )?;
+                reg::set_owner(c, "hs-a", Some("thread-1"))?;
+                c.execute(
+                    "UPDATE harness_sessions SET drive = 1, last_agent_status = 'done',
+                            settle_since = datetime('now'), settle_escalated_at = datetime('now')
+                      WHERE id = 'hs-a'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let picked = suggestions_now(&state.db, morning(), None, false);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].kind, now::KIND_HELPER);
+        assert_eq!(picked[0].label, "Helper done: critique");
+        state
+            .db
+            .with_conn(|c| {
+                now_suggestions::answer(
+                    c,
+                    &picked[0].key,
+                    picked[0].kind,
+                    "2026-12-03",
+                    NowAnswer::Dismissed,
+                    morning().timestamp(),
+                )
+            })
+            .unwrap();
+        assert!(suggestions_now(&state.db, morning(), None, false).is_empty());
     }
 
     #[tokio::test]

@@ -243,8 +243,8 @@ fn insert_memory(
     let entities_json = serde_json::to_string(params.entities)?;
     let topics_json = serde_json::to_string(params.topics)?;
     conn.execute(
-        "INSERT INTO memories (source, harness, raw_text, summary, entities, topics, importance, content, created_at, user_id, origin, provenance, thread_id, content_hash, status, pinned, last_seen_at, extractor)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?8, ?16)",
+        "INSERT INTO memories (source, harness, raw_text, summary, entities, topics, importance, content, created_at, user_id, origin, provenance, thread_id, content_hash, status, pinned, last_seen_at, extractor, source_message_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?4, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?8, ?16, ?17)",
         rusqlite::params![
             params.source,
             params.harness,
@@ -261,7 +261,8 @@ fn insert_memory(
             crate::hash::content_hash(params.summary),
             extras.status,
             extras.pinned,
-            extras.extractor
+            extras.extractor,
+            trace.message_id
         ],
     )?;
     Ok(conn.last_insert_rowid())
