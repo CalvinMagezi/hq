@@ -37,8 +37,13 @@ const PINNED_LIMIT: usize = 50;
 /// HQ's own notes the owner may read in the Notes app, listed with the pinned notes (full profile
 /// only) while they are marked `pinned: true`. They sit outside Notebooks, so no folder walk finds
 /// them. `SOUL.md` holds HQ's values and boundaries; `IDENTITY.md` says what it is, can do, is
-/// doing and has learned (`hq_tools::identity_note`).
-const PINNED_SYSTEM_NOTES: &[&str] = &["_system/SOUL.md", "_system/IDENTITY.md"];
+/// doing and has learned (`hq_tools::identity_note`); `STANDING_RULES.md` holds the rules the owner
+/// kept (`hq_memory::rules`).
+const PINNED_SYSTEM_NOTES: &[&str] = &[
+    "_system/SOUL.md",
+    "_system/IDENTITY.md",
+    hq_memory::rules::NOTE_PATH,
+];
 const SIGNALS_TTL: Duration = Duration::from_secs(20);
 const WORK_TYPES: &[&str] = &["task", "decision"];
 const DONE_STATUSES: &[&str] = &["done", "complete", "completed", "archived", "cancelled"];

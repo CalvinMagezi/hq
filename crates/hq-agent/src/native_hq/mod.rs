@@ -372,7 +372,8 @@ pub async fn run_native_hq(
             &mut session,
             &config.vault_path,
             &config.db_path(),
-            TurnSource::from_identity(hooks.identity.as_ref()),
+            TurnSource::from_identity(hooks.identity.as_ref())
+                .typed_by_owner(provenance == hq_core::self_management::Provenance::OwnerTyped),
         );
         wire_turn_recall(
             &mut session,

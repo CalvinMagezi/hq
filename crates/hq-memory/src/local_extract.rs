@@ -161,7 +161,7 @@ fn says_something(sentence: &str) -> bool {
 }
 
 /// The sentences of prose in `body`, skipping headings, list markers and code.
-fn sentences(body: &str) -> Vec<String> {
+pub(crate) fn sentences(body: &str) -> Vec<String> {
     let mut in_code = false;
     let mut found = Vec::new();
     for line in body.lines() {

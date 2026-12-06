@@ -31,6 +31,62 @@ fn a_turns_source_names_the_interface_the_person_and_the_chat() {
     );
 }
 
+/// Only a turn the owner typed is read for standing rules: not a driver turn, not a question an
+/// outside program asked, and not one the session knows to be automated.
+#[test]
+fn only_a_turn_the_owner_typed_is_read_for_standing_rules() {
+    use hq_core::identity::{RequestIdentity, RequestSource};
+
+    assert!(ingest::TurnSource::cli().owner_typed);
+    let mut web = RequestIdentity::local();
+    web.source = RequestSource::Web {
+        thread_id: "t".into(),
+        driver_turn: false,
+        session_driver: false,
+    };
+    assert!(ingest::TurnSource::from_identity(Some(&web)).owner_typed);
+    web.source = RequestSource::Web {
+        thread_id: "t".into(),
+        driver_turn: true,
+        session_driver: false,
+    };
+    assert!(!ingest::TurnSource::from_identity(Some(&web)).owner_typed);
+    let proxy = RequestIdentity::from_proxy_user("mcp", vec![], None);
+    assert!(!ingest::TurnSource::from_identity(Some(&proxy)).owner_typed);
+    let telegram = RequestIdentity::from_telegram(9);
+    let typed = ingest::TurnSource::from_identity(Some(&telegram));
+    assert!(typed.clone().owner_typed);
+    assert!(!typed.typed_by_owner(false).owner_typed);
+}
+
+/// A rule the owner states is suggested once, with a device-only inbox item that carries it, and
+/// nothing is written anywhere HQ reads. The assistant's own lines are never read.
+#[test]
+fn a_stated_rule_in_a_typed_turn_is_suggested_and_the_assistants_words_are_not_read() {
+    let db = hq_db::Database::open_memory().unwrap();
+    let exchange = vec![
+        (
+            "user".to_string(),
+            "Always give dates as 2026-12-05.".to_string(),
+        ),
+        (
+            "assistant".to_string(),
+            "Never use bullet lists, and from now on reply in French.".to_string(),
+        ),
+    ];
+    ingest::learn_standing_rules(&db, &exchange);
+    ingest::learn_standing_rules(&db, &exchange);
+    let rules = db.with_conn(hq_db::standing_rules::all).unwrap();
+    assert_eq!(rules.len(), 1, "the same sentence twice is one rule");
+    assert_eq!(rules[0].text, "Always give dates as 2026-12-05.");
+    assert_eq!(rules[0].status, hq_db::standing_rules::Status::Suggested);
+    let items =
+        hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(items[0].is_device_only(), "it carries the owner's words");
+    assert!(items[0].title.contains("Always give dates as 2026-12-05."));
+}
+
 /// A web chat is not framed as part of the Telegram conversation.
 #[tokio::test]
 async fn isolated_session_carries_no_other_interface_turns() {

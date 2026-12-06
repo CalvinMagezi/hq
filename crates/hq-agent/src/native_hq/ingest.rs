@@ -91,6 +91,10 @@ pub struct TurnSource {
     pub user_id: Option<String>,
     /// The web chat it happened in, so the memory can be traced back to it.
     pub thread_id: Option<String>,
+    /// The owner typed this turn themselves, rather than HQ starting it (a driver turn, a helper's
+    /// turn, a watch). Only a typed turn is read for standing rules. The runtime sets it, never a
+    /// model.
+    pub owner_typed: bool,
 }
 
 impl TurnSource {
@@ -100,6 +104,7 @@ impl TurnSource {
             harness: "cli".to_string(),
             user_id: None,
             thread_id: None,
+            owner_typed: true,
         }
     }
 
@@ -112,11 +117,21 @@ impl TurnSource {
             hq_core::identity::RequestSource::Web { thread_id, .. } => Some(thread_id.clone()),
             _ => None,
         };
+        let owner_typed = !matches!(id.source, hq_core::identity::RequestSource::ProxyApi { .. })
+            && !id.is_web_driver_turn();
         Self {
             harness: id.source.label().to_string(),
             user_id: Some(id.user_id.clone()),
             thread_id,
+            owner_typed,
         }
+    }
+
+    /// Narrows `owner_typed` with what the session knows about who is behind it
+    /// (`hq_core::self_management::Provenance`).
+    pub fn typed_by_owner(mut self, typed: bool) -> Self {
+        self.owner_typed &= typed;
+        self
     }
 }
 
@@ -124,6 +139,41 @@ impl TurnSource {
 /// local, because `memory_extraction: local` means no model sees the owner's words.
 fn turn_decisions(local: bool) -> Option<Arc<hq_llm::decision::Decisions>> {
     if local { None } else { hq_llm::decision::get() }
+}
+
+/// Reads what the owner typed in this turn for standing rules (`hq_memory::rules`). A rule found
+/// is only suggested: it goes live when the owner presses Keep on the Memory card, so nothing here
+/// changes what HQ is told. Best-effort and local: no model, nothing leaves the device.
+pub(super) fn learn_standing_rules(db: &hq_db::Database, exchange: &[(String, String)]) {
+    let typed = exchange
+        .iter()
+        .filter(|(role, _)| role == "user")
+        .map(|(_, content)| content.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    if typed.trim().is_empty() {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp();
+    let seen = match db.with_conn(|c| hq_memory::rules::observe(c, &typed, now)) {
+        Ok(seen) => seen,
+        Err(e) => {
+            tracing::debug!(error = %e, "standing rules: could not read the turn");
+            return;
+        }
+    };
+    for rule in &seen.suggested {
+        let item = hq_core::types::ValueItem::new(
+            hq_core::types::RULE_SUGGESTION_SOURCE,
+            hq_core::types::ValueKind::Fyi,
+            format!("Keep this as a standing rule? {}", rule.text),
+            "You wrote this in chat, so HQ suggests it as a rule. HQ does not use it until you keep it. Say \"show my rules\" to keep or drop it.",
+        )
+        .with_dedup_key(format!("rule-{}", rule.id));
+        if let Err(e) = hq_db::value_items::emit(db, &item) {
+            tracing::debug!(error = %e, "standing rules: could not raise the suggestion");
+        }
+    }
 }
 
 /// Wire memory extraction: after each completed prompt, the user message and
@@ -169,6 +219,9 @@ pub fn wire_post_turn_ingestion(
                 .unwrap_or(true)
         {
             return;
+        }
+        if source.owner_typed {
+            learn_standing_rules(&db, &exchange);
         }
         let reply_chars: usize = exchange
             .iter()

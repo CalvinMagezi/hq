@@ -36,7 +36,8 @@ Design: the vault note `Settings-In-Chat-and-Devices-Build-Brief-2026-12-05`.
 ## The cards
 
 `model` (which model runs), `switches` (the weekly digests, tips and nudges), `memory` (save new
-notes, tidy with a model, how notes are brought up), `topics` (on or off, the router, fold and
+notes, tidy with a model, how notes are brought up, and one row per standing rule HQ suggested or the
+owner kept: Not yet, Keep or Drop, `docs/STANDING_RULES.md`), `topics` (on or off, the router, fold and
 settle timings), `notifications` (a pause, and which kinds of update reach the phone) and
 `spending` (lower a limit). Every row but spending is a `config_edit` key or an owner preference, so
 a card offers nothing the chat tool could not change. Spending is lower-only: its stepper stops at the

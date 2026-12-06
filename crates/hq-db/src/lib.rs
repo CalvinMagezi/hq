@@ -65,6 +65,7 @@ pub mod session_tokens;
 pub mod skill_evidence;
 pub mod skill_invocations;
 pub mod skill_outcomes;
+pub mod standing_rules;
 pub mod storage_report;
 pub mod subagent_runs;
 pub mod task_graph;

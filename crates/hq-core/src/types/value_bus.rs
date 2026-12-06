@@ -147,6 +147,9 @@ pub const IDENTITY_DIGEST_SOURCE: &str = "identity_digest";
 /// Source of the item a scheduled dashboard snapshot leaves: the note's name and where the files
 /// are. Shown on the owner's devices only.
 pub const SUITE_REFRESH_SOURCE: &str = "suite-dashboard-refresh";
+/// Source of the item that says HQ noticed a standing rule in what the owner typed and waits for
+/// their Keep. It carries the owner's own sentence, so it is shown on their devices only.
+pub const RULE_SUGGESTION_SOURCE: &str = "rule_suggestion";
 pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     SUITE_REFRESH_SOURCE,
     VAULT_HEALTH_SOURCE,
@@ -159,6 +162,7 @@ pub const DEVICE_ONLY_SOURCES: &[&str] = &[
     COLLECTION_TIP_SOURCE,
     SCHEDULED_OFFER_SOURCE,
     IDENTITY_DIGEST_SOURCE,
+    RULE_SUGGESTION_SOURCE,
 ];
 
 /// Source of the weekly digest of tools that keep failing.
