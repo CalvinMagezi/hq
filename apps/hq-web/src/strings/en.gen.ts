@@ -507,7 +507,7 @@ export const en = {
   row_messaging: "Messaging apps",
   row_other_devices: "Other devices",
   row_spending: "Spending limits",
-  row_safety: "Safety and limits",
+  row_safety: "What HQ may do",
   row_folders: "Folders helpers may use",
   row_backup: "Backup and about",
   group_money: "AI and money",

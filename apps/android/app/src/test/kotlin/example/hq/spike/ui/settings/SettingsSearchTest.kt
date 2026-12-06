@@ -79,7 +79,7 @@ class SettingsSearchTest {
         assertTrue("Expected Background work section, got $androidStops", "Background work, If Android stops HQ" in androidStops)
 
         val origins = SettingsSearch.results("allowed", idx).map { SettingsIndex.rowLabel(w, it) }
-        assertTrue("Expected Allowed addresses result, got $origins", "Safety and limits, Allowed addresses" in origins)
+        assertTrue("Expected Allowed addresses result, got $origins", "What HQ may do, Allowed addresses" in origins)
 
         val tools = SettingsSearch.results("tools", idx).map { SettingsIndex.rowLabel(w, it) }
         assertTrue("Expected Connected tools result, got $tools", "Computers and tools, Connected tools" in tools)

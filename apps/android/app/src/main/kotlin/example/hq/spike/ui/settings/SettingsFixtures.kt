@@ -47,6 +47,7 @@ fun settingsFixture(name: String?): SettingsUi? {
     return when (name) {
         "s-home" -> base
         "s-loading" -> SettingsUi(open = true, loaded = false, phone = phone, mode = "active", build = "hub \u00b7 build 1", now = now)
+        "s-privacy" -> base.copy(stack = listOf(SettingsPage.Privacy))
         "s-safety" -> base.copy(stack = listOf(SettingsPage.Safety))
         "s-time" -> base.copy(stack = listOf(SettingsPage.Safety), safetyTab = SettingsWords.SafetyTab.Time)
         "s-helpers" -> base.copy(stack = listOf(SettingsPage.Safety), safetyTab = SettingsWords.SafetyTab.Helpers)

@@ -38,7 +38,7 @@ data class SettingsSnapshot(
 )
 
 /** Keys on this phone, Speech model and Connected tools are sections inside Keys, Assistant and Computers; their old names live on in [SettingsRoutes]. */
-enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, Suggests, Reminders, Memory, Access, Topics }
+enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, Suggests, Reminders, Memory, Access, Topics, Privacy }
 
 /** The Settings row that opens the GitHub connection. */
 const val HQ_CODER_ROW = "github"
@@ -56,6 +56,9 @@ const val WORK_HELPERS_ROW = "work_helpers"
 
 /** The Settings row that opens Reminders; its line is fixed, it needs nothing from HQ to be worded. */
 const val REMINDERS_ROW = "work_reminders"
+
+/** The Settings row that opens Permissions and privacy. */
+const val PRIVACY_ROW = "privacy"
 
 data class HomeRow(val page: SettingsPage?, val key: String, val title: String, val status: String, val warn: Boolean = false)
 
@@ -258,8 +261,20 @@ object SettingsWords {
         HomeRowSpec(SettingsPage.Technical, "technical", R.string.settings_technical_title),
     )
 
-    /** Every Home row in group order; shared by Home, SettingsIndex, and placement tests. */
-    val HOME_SPECS: List<HomeRowSpec> = WORK_SPECS + AI_SPECS + CHATS_SPECS + PHONE_SPECS + SAFETY_SPECS + DATA_SPECS
+    /** The one row that holds the phone's permission pages: Notifications, Assistant, Calendar, Contacts, Finance and Capture. */
+    val PRIVACY_SPEC = HomeRowSpec(SettingsPage.Privacy, PRIVACY_ROW, R.string.row_privacy)
+
+    /** The pages under Permissions and privacy, in the order the page lists them. */
+    val PRIVACY_PAGES: List<SettingsPage> = listOf(SettingsPage.Notifications, SettingsPage.Assistant, SettingsPage.Calendar, SettingsPage.Contacts, SettingsPage.Finance, SettingsPage.CaptureWidgets)
+
+    /**
+     * Every row Settings search can open, whether or not Home shows it. Home is short on purpose (see [ON_HOME_SPECS]); a page that left it is
+     * still here, so the search that works with no model finds it and opens it with its parent under it.
+     */
+    val HOME_SPECS: List<HomeRowSpec> = WORK_SPECS + AI_SPECS + CHATS_SPECS + PHONE_SPECS + SAFETY_SPECS + DATA_SPECS + PRIVACY_SPEC
+
+    /** The rows Home itself shows, top to bottom: the board's short screen. The Devices card, the app lock card and the search field sit between and above them. */
+    val ON_HOME_SPECS: List<HomeRowSpec> = listOf(AI_SPECS[0], DATA_SPECS[1], PRIVACY_SPEC, PHONE_SPECS[0], SAFETY_SPECS[0], DATA_SPECS[0], DATA_SPECS[2])
 
     fun phoneSpec(page: SettingsPage): HomeRowSpec = PHONE_SPECS.first { it.page == page }
 
@@ -297,60 +312,65 @@ object SettingsWords {
 
     private val PHONE_HOSTS = setOf("native", "local")
 
-    private fun computersHome(w: Words, s: JSONObject?, none: String = notAnswered(w)): String {
+    fun computersHome(w: Words, s: JSONObject?, none: String = notAnswered(w)): String {
         if (s == null) return none
         val n = pairedComputers(s)
         return if (n == 0) w.s(R.string.settings_computers_none) else w.n(R.plurals.settings_computers_state, n, n)
     }
 
     /**
-     * Settings Home: six named groups. [phone] is what Android says (Background work, Notifications, Phone assistant, Calendar, Capture and widgets),
-     * read by the view model; the rest comes from HQ. One state line per row, 40 characters or fewer, state first.
+     * Settings Home, the short one: two groups of rows (the app lock card sits between them, drawn by the screen). [phone] is what Android says
+     * about this phone (read by the view model); the rest comes from HQ. One state line per row, 40 characters or fewer, state first. Every page
+     * that is not a row here is a child of one that is (see [SettingsRoutes.PARENT]) or is found by search, so nothing lost its way in.
      */
     fun home(
         w: Words, snap: SettingsSnapshot, now: Instant = Instant.now(), phone: List<HomeRow> = emptyList(), loaded: Boolean = true, backup: BackupFacts = BackupFacts(),
-        strip: String? = null, server: HomeRow? = null, updates: Pair<String, Boolean> = w.s(R.string.settings_updates_checking) to false,
+        strip: String? = null, updates: Pair<String, Boolean> = w.s(R.string.settings_updates_checking) to false,
     ): List<HomeGroup> = withChecking(w, loaded, listOf(
         HomeGroup(
-            w.s(R.string.settings_group_work), listOf(
-                row(w, WORK_SPECS[0], w.s(R.string.trail_work_tasks)),
-                row(w, WORK_SPECS[1], w.s(R.string.reminders_home_status)),
-                row(w, WORK_SPECS[2], w.s(R.string.trail_work_helpers)),
-            ),
-        ),
-        HomeGroup(
-            w.s(R.string.settings_group_ai), listOf(
+            "", listOf(
                 row(w, AI_SPECS[0], keysStatus(w, snap.settings, snap.providers, missing(w, snap, "settings"))),
-                row(w, AI_SPECS[1], spendingStatus(w, snap.budgets, missing(w, snap, "budgets"))),
+                row(w, DATA_SPECS[1], updates.first, warn = updates.second),
             ),
-        ),
-        HomeGroup(
-            w.s(R.string.settings_group_chats), listOf(
-                row(w, CHATS_SPECS[0], messagingStatus(w, snap.chatApps, missing(w, snap, "chatApps"))),
-                row(w, CHATS_SPECS[1], devicesStatus(w, snap.devices, missing(w, snap, "devices"))),
-                row(w, CHATS_SPECS[2], computersHome(w, snap.settings, missing(w, snap, "settings"))),
-                row(w, CHATS_SPECS[3], githubStatus(w, snap.github), warn = githubWarns(snap.github)),
-                row(w, CHATS_SPECS[4], w.s(R.string.topic_set_switch)),
-            ) + listOfNotNull(server),
-            note = claudeViaLaptop(w),
             lead = strip,
         ),
-        HomeGroup(w.s(R.string.settings_group_phone), phone),
         HomeGroup(
-            w.s(R.string.settings_group_safety), listOf(
+            "", listOf(
+                privacyRow(w, phone),
+                phone.firstOrNull { it.page == SettingsPage.Background } ?: row(w, PHONE_SPECS[0], notAnswered(w)),
                 row(w, SAFETY_SPECS[0], if (snap.settings == null) missing(w, snap, "settings") else w.s(R.string.connect_scope_read_only_title)),
-                row(w, SAFETY_SPECS[1], w.s(R.string.trail_suggests)),
-                row(w, SAFETY_SPECS[2], w.s(R.string.trail_memory)),
-            ),
-        ),
-        HomeGroup(
-            w.s(R.string.settings_group_data), listOf(
                 row(w, DATA_SPECS[0], BackupWords.homeLine(w, backup, now), warn = BackupWords.warns(backup, now)),
-                row(w, DATA_SPECS[1], updates.first, warn = updates.second),
                 row(w, DATA_SPECS[2], w.s(R.string.settings_technical_home)),
             ),
         ),
     )).map { g -> g.copy(rows = g.rows.map { it.copy(status = fit(it.status)) }) }
+
+    /** The rows of Permissions and privacy: the phone's own pages in the page's order, as Android reported them. */
+    fun privacyRows(phone: List<HomeRow>): List<HomeRow> = PRIVACY_PAGES.mapNotNull { p -> phone.firstOrNull { it.page == p } }
+
+    /** What HQ does by itself: full pages the chat cards link to. Their lines are fixed; none of them waits on HQ. */
+    fun doesByItself(w: Words): List<HomeRow> = listOf(
+        row(w, SAFETY_SPECS[2], w.s(R.string.trail_memory)),
+        row(w, SAFETY_SPECS[1], w.s(R.string.trail_suggests)),
+        row(w, CHATS_SPECS[4], w.s(R.string.topic_set_switch)),
+        row(w, WORK_SPECS[1], w.s(R.string.reminders_home_status)),
+    ).map { it.copy(status = fit(it.status)) }
+
+    /** The Spending limits row shown on AI service and keys, where the money page now sits. */
+    fun spendingRow(w: Words, snap: SettingsSnapshot): HomeRow = row(w, AI_SPECS[1], fit(spendingStatus(w, snap.budgets, missing(w, snap, "budgets"))))
+
+    /** Under Devices and accounts: chat apps, computers, GitHub. */
+    fun accountRows(w: Words, snap: SettingsSnapshot): List<HomeRow> = listOf(
+        row(w, CHATS_SPECS[0], messagingStatus(w, snap.chatApps, missing(w, snap, "chatApps"))),
+        row(w, CHATS_SPECS[2], computersHome(w, snap.settings, missing(w, snap, "settings"))),
+        row(w, CHATS_SPECS[3], githubStatus(w, snap.github), warn = githubWarns(snap.github)),
+    ).map { it.copy(status = fit(it.status)) }
+
+    /** Permissions and privacy on Home: how many of the phone's own pages want a look, or that none does. */
+    fun privacyRow(w: Words, phone: List<HomeRow>): HomeRow {
+        val look = phone.count { it.page in PRIVACY_PAGES && it.warn }
+        return row(w, PRIVACY_SPEC, if (look == 0) w.s(R.string.settings_privacy_fine) else w.n(R.plurals.settings_privacy_look, look, look), warn = look > 0)
+    }
 
     /** The one card above the groups, by the precedence the board sets: a pulled build, then Android stopping HQ, then the backup; the plain Update card only when none of those shows. */
     enum class HomeCard { Withdrawn, KeepStops, Backup, Update, None }
@@ -365,13 +385,10 @@ object SettingsWords {
 
     /** Until the first read has finished, the rows that come from HQ say so, rather than "No answer yet". */
     private fun withChecking(w: Words, loaded: Boolean, groups: List<HomeGroup>): List<HomeGroup> =
-        if (loaded) groups else groups.map { g -> if (g.title == w.s(R.string.settings_group_phone)) g else g.copy(rows = g.rows.map { if (it.page in LOCAL_PAGES || it.key in FIXED_ROWS) it else it.copy(status = w.s(R.string.settings_checking)) }) }
-
-    /** Rows whose line never comes from HQ, so it has nothing to check. */
-    private val FIXED_ROWS = setOf(WORK_TASKS_ROW, WORK_HELPERS_ROW, SUGGESTS_ROW, REMINDERS_ROW, MEMORY_ROW, TOPICS_ROW)
+        if (loaded) groups else groups.map { g -> g.copy(rows = g.rows.map { if (it.page in LOCAL_PAGES) it else it.copy(status = w.s(R.string.settings_checking)) }) }
 
     /** Pages whose line comes from this phone, not from HQ. */
-    private val LOCAL_PAGES = setOf(SettingsPage.About, SettingsPage.Update, SettingsPage.Technical)
+    private val LOCAL_PAGES = setOf(SettingsPage.About, SettingsPage.Update, SettingsPage.Technical, SettingsPage.Privacy, SettingsPage.Background)
 
     /** Who GitHub is connected to, or the step that is left; what HQ Coder is, while HQ has not said. */
     fun githubStatus(w: Words, g: JSONObject?): String = when (g?.optString("standing")) {
