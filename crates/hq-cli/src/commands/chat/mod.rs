@@ -79,7 +79,6 @@ async fn run_local_oneshot(
     });
     let result = session.prompt_stream(prompt).await?;
     println!();
-    record_cli_turn(config, prompt, result.text());
     match result.failure_reason() {
         Some(reason) => anyhow::bail!("turn failed: {reason}"),
         None => Ok(()),
@@ -488,7 +487,6 @@ async fn run_agent_chat(
                     continue;
                 }
                 println!();
-                record_cli_turn(config, input, sr.text());
                 match sr {
                     SessionResult::BudgetExhausted(_) => {
                         println!(
@@ -665,7 +663,6 @@ async fn run_inline_chat(
 
         match session.prompt_stream(input).await {
             Ok(sr) => {
-                record_cli_turn(config, input, sr.text());
                 match sr.failure_reason() {
                     // The partial text already streamed to stdout; flag the failure
                     // on stderr rather than treating the truncated turn as success.
@@ -678,17 +675,4 @@ async fn run_inline_chat(
     }
 
     Ok(())
-}
-
-/// Append a completed CLI turn to `_threads/cli.jsonl` for cross-interface
-/// continuity. Best-effort; a failure never disturbs the REPL.
-fn record_cli_turn(config: &HqConfig, input: &str, reply: &str) {
-    let identity = hq_core::identity::RequestIdentity::local();
-    for (role, text) in [("user", input), ("assistant", reply)] {
-        if let Err(e) =
-            hq_agent::threads::append_thread_entry(&config.vault_path, &identity, role, text)
-        {
-            tracing::warn!(%e, role, "cli chat: failed to append thread entry");
-        }
-    }
 }

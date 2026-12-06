@@ -1029,14 +1029,13 @@ impl ChatTurn {
                     None,
                 ),
             }),
-            isolated: true,
             image_parts,
             device_link: self.device.clone(),
             topic_card,
             ..Default::default()
         };
         // Same shared runner as the Telegram/Discord relays: session model, tool
-        // gating, history injection, thread-file append and memory ingestion.
+        // gating, history injection and memory ingestion.
         let run = hq_agent::native_hq::run_native_hq(
             &config,
             &message,

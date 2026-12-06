@@ -63,7 +63,7 @@ You (PWA / Discord / Telegram / Terminal)
        .vault/  <-- single source of truth
          |
          +-- _system/   SOUL - MEMORY - CRON-SCHEDULE
-         +-- _threads/  cross-platform conversation history
+         +-- _threads/  old chat logs (no longer written)
          +-- _logs/     task logs
          +-- _data/     vault.db (SQLite, WAL mode)
          +-- Notebooks/ your notes, memories, projects
@@ -578,7 +578,7 @@ The vault (`.vault/`) is the single source of truth. All agents read from it and
 ```
 .vault/
   _system/      system markdown files
-  _threads/     conversation history
+  _threads/     old chat logs (no longer written)
   _logs/        task logs
   _data/        vault.db (SQLite)
   Notebooks/    user notes, projects, knowledge

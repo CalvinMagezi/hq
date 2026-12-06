@@ -170,8 +170,7 @@ impl ChannelState {
     /// resubmit `[..., user: "<the message that errored>", user: "<next
     /// message>"]` with no record a failure happened in between. Matches the
     /// same "derived history must honestly reflect what happened, including
-    /// failures" principle `turn_reconciler::record_interrupt_thread_entry`
-    /// already applies to `_threads/*.jsonl`.
+    /// failures" principle.
     pub fn record_turn_outcome(&mut self, result: &anyhow::Result<String>) {
         let content = match result {
             Ok(text) => text.clone(),
@@ -798,13 +797,11 @@ pub(crate) fn finish_detached(
 }
 
 /// Progress delivery for a relay turn: `report_progress` notes (note: Some)
-/// update the row's blocked state, land in the thread file and go out as a
+/// update the row's blocked state and go out as a
 /// message; supervisor heartbeats (note: None) go out as a "still running"
 /// notice. The supervisor interval is the only throttle.
 pub(crate) fn progress_sink(
     db: Option<Arc<hq_db::Database>>,
-    vault_path: std::path::PathBuf,
-    identity: hq_core::identity::RequestIdentity,
     max_chars: usize,
     send: ChatSender,
 ) -> hq_agent::native_hq::ProgressSink {
@@ -835,11 +832,6 @@ pub(crate) fn progress_sink(
             }
         }
         let entry = hq_agent::native_hq::render_progress_note(&event.turn_id, &event);
-        if let Err(e) =
-            hq_agent::threads::append_thread_entry(&vault_path, &identity, "assistant", &entry)
-        {
-            tracing::warn!(%e, "progress thread append failed");
-        }
         send(hq_core::text::truncate_chars_ellipsis(&entry, max_chars));
     })
 }

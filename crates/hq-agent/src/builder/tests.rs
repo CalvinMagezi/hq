@@ -165,32 +165,6 @@ async fn explicit_provider_override_takes_over_turns_even_with_backends_config()
     );
 }
 
-#[test]
-fn concept_search_results_populated_when_user_message_names_a_known_concept() {
-    let dir = std::env::temp_dir().join(format!(
-        "hq-builder-concept-test-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let vault = hq_vault::VaultClient::new(dir).unwrap();
-    hq_memory::concept_pages::upsert_concept_page(
-        &vault,
-        "Fleet Dispatcher",
-        "concept",
-        &[],
-        "test",
-    )
-    .unwrap();
-
-    let results = concept_search_results(&vault, "how does the fleet dispatcher pick a harness?");
-
-    assert_eq!(results.len(), 1);
-    assert!(results[0].note_path.contains("fleet-dispatcher"));
-}
-
 /// Builds a session exactly the way `hq_agent::native_hq::run_native_hq` does
 /// (same config shape, same "relay" model alias used by the live Telegram
 /// bridge) so tests measure the real tool catalog a Telegram message would

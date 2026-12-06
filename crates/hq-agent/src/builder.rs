@@ -5,8 +5,7 @@
 //! (CLI, relay, web API) should use `SessionBuilder` to create sessions.
 //!
 //! Context assembly uses the full 5-layer `ContextEngine` with token-budgeted
-//! knapsack allocation, dynamic `MemoryQuerier` retrieval, and cross-session
-//! thread continuity from `.vault/_threads/`.
+//! knapsack allocation and dynamic `MemoryQuerier` retrieval.
 
 use anyhow::Result;
 use std::path::PathBuf;
@@ -230,16 +229,8 @@ pub struct SessionBuilder {
     owner_approval: Option<std::sync::Arc<crate::governance::OwnerApproval>>,
     /// If set, limits sub-agent spawning depth.
     subagent_depth: u32,
-    /// If true, load recent thread from _threads/ for cross-session continuity
-    /// (default: true).
-    enable_thread_continuity: bool,
-    /// Which interface this session serves; drives cross-interface thread
-    /// merging and the "speaking via X" identity line.
+    /// Which interface this session serves.
     identity: Option<hq_core::identity::RequestIdentity>,
-    /// Skip this interface's own thread file in the merge. Set when the
-    /// caller injects its own conversation history (the relay does) so the
-    /// same turns are not duplicated.
-    exclude_own_interface_thread: bool,
     /// Tool visibility profile for this session.
     /// Applied to the tool list in build() — wired in Task 9 (easy-action-tools plan).
     session_profile: SessionProfile,
@@ -293,9 +284,7 @@ impl SessionBuilder {
             permission_mode: PermissionMode::Default,
             owner_approval: None,
             subagent_depth: 0,
-            enable_thread_continuity: true,
             identity: None,
-            exclude_own_interface_thread: false,
             session_profile: SessionProfile::Standard,
             tool_deny_prefixes: Vec::new(),
             worker_checkouts: None,
@@ -321,13 +310,6 @@ impl SessionBuilder {
     /// line stating which interface the current conversation is on.
     pub fn with_identity(mut self, identity: hq_core::identity::RequestIdentity) -> Self {
         self.identity = Some(identity);
-        self
-    }
-
-    /// Skip this interface's own thread file when merging cross-interface
-    /// context. Use when the caller injects its own history into the session.
-    pub fn exclude_own_interface_thread(mut self) -> Self {
-        self.exclude_own_interface_thread = true;
         self
     }
 
@@ -473,12 +455,6 @@ impl SessionBuilder {
     /// string should switch to this method with only the instructions part.
     pub fn harness_instructions(mut self, instructions: String) -> Self {
         self.harness_instructions = Some(instructions);
-        self
-    }
-
-    /// Disable cross-session thread continuity.
-    pub fn no_thread_continuity(mut self) -> Self {
-        self.enable_thread_continuity = false;
         self
     }
 

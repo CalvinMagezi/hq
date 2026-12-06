@@ -161,13 +161,7 @@ impl TurnRow {
         send: ChatSender,
         max_chars: usize,
     ) -> NativeHqHooks {
-        let progress = crate::relay_common::progress_sink(
-            self.db.clone(),
-            config.vault_path.clone(),
-            identity.clone(),
-            max_chars,
-            send,
-        );
+        let progress = crate::relay_common::progress_sink(self.db.clone(), max_chars, send);
         NativeHqHooks {
             timeout: Some(Duration::from_secs(config.relay.turn_ack_timeout_secs)),
             identity: Some(identity),

@@ -2,13 +2,6 @@
 
 use hq_core::types::{Note, SearchResult};
 
-/// A simple conversation message (role + content).
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct ConversationMessage {
-    pub role: String,
-    pub content: String,
-}
-
 /// The six context layers, ordered by assembly priority.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ContextLayer {
@@ -63,9 +56,6 @@ pub struct FrameInput {
 
     /// Private tags to strip from memory before injection.
     pub private_tags: Vec<String>,
-
-    /// Recent conversation history.
-    pub thread: Vec<ConversationMessage>,
 
     /// Pinned vault notes.
     pub pinned_notes: Vec<Note>,

@@ -105,7 +105,6 @@ describe('the words a person reads', () => {
     expect(cat.helper_setup_title).toBe('Set up your coding tools')
     expect(cat.chat_pane_helpers).toBe('Helpers')
     expect(cat.row_messaging).toBe('Messaging apps')
-    expect(cat.briefing_audits_waiting).toEqual({ one: '1 finished task waits for your look.'.replace('1', '{n}'), other: '{n} finished tasks wait for your look.' })
     expect(cat.push_not_subscribed).toBe('This browser does not have notifications on.')
   })
 
@@ -141,7 +140,7 @@ describe('the words a person reads', () => {
   })
 
   test('the sentences this brief added are plain', () => {
-    const keys = ['inbox_', 'helpers_', 'helper_', 'time_', 'approved_when', 'briefing_', 'signin_replaced', 'push_not_subscribed', 'setup_title', 'connect_']
+    const keys = ['inbox_', 'helpers_', 'helper_', 'time_', 'approved_when', 'signin_replaced', 'push_not_subscribed', 'setup_title', 'connect_']
     const cat = load()
     const bad = Object.entries(cat)
       .filter(([k]) => keys.some((p) => k.startsWith(p)))

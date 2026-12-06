@@ -132,19 +132,12 @@ fn watch_done_marker_is_stripped_and_closes_only_the_watch_row() {
 
 #[test]
 fn progress_sink_sends_notes_and_heartbeats() {
-    let vault = tempfile::TempDir::new().unwrap();
     let sent = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let send: ChatSender = {
         let sent = sent.clone();
         Arc::new(move |m| sent.lock().unwrap().push(m))
     };
-    let sink = progress_sink(
-        None,
-        vault.path().to_path_buf(),
-        hq_core::identity::RequestIdentity::from_discord(7),
-        1900,
-        send,
-    );
+    let sink = progress_sink(None, 1900, send);
     let event = |note: Option<&str>| hq_agent::native_hq::ProgressEvent {
         turn_id: "t1".to_string(),
         elapsed_secs: 180,
