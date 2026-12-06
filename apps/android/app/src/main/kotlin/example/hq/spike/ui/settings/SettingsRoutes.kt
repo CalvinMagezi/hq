@@ -1,7 +1,7 @@
 package example.hq.spike.ui.settings
 
 /**
- * Where each `hq://settings/<screen>` name opens now that Settings has six groups. Old names still work: a page that became
+ * Where each `hq://settings/<screen>` name opens now that Settings Home is short. Old names still work: a page that became
  * a section opens the page that holds it, and a page one level down opens with its parent under it so Back goes up one step.
  */
 object SettingsRoutes {
@@ -29,6 +29,23 @@ object SettingsRoutes {
     /** The page that holds each page one level down; it is the page Back returns to. */
     val PARENT: Map<SettingsPage, SettingsPage> = mapOf(
         SettingsPage.KeepRunning to SettingsPage.Background,
+        // The phone's permission pages live under Permissions and privacy, not on Home.
+        SettingsPage.Notifications to SettingsPage.Privacy,
+        SettingsPage.Assistant to SettingsPage.Privacy,
+        SettingsPage.Calendar to SettingsPage.Privacy,
+        SettingsPage.Contacts to SettingsPage.Privacy,
+        SettingsPage.Finance to SettingsPage.Privacy,
+        SettingsPage.CaptureWidgets to SettingsPage.Privacy,
+        // Money sits with the AI service it pays for; the page that reads it is one level down.
+        SettingsPage.Spending to SettingsPage.Keys,
+        // What HQ may do holds the things HQ does by itself, so the full pages the chat cards link to stay one tap from Home.
+        SettingsPage.Memory to SettingsPage.Safety,
+        SettingsPage.Suggests to SettingsPage.Safety,
+        SettingsPage.Topics to SettingsPage.Safety,
+        SettingsPage.Reminders to SettingsPage.Safety,
+        // Devices and accounts holds the chat apps and the computers.
+        SettingsPage.Messaging to SettingsPage.Devices,
+        SettingsPage.Computers to SettingsPage.Devices,
         SettingsPage.Origins to SettingsPage.Safety,
         SettingsPage.Access to SettingsPage.Safety,
         SettingsPage.Noticed to SettingsPage.Technical,

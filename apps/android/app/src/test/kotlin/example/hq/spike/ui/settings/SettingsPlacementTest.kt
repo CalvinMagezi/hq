@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Where every Settings page lives on the six-group Home, and that no old link lost its place. */
+/** Where every Settings page lives on the short Home, and that no old link lost its place. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
 class SettingsPlacementTest {
@@ -29,24 +29,24 @@ class SettingsPlacementTest {
 
     private fun home(snap: SettingsSnapshot = SettingsSnapshot()) = SettingsWords.home(testWords(), snap, now, phoneRows())
 
-    @Test fun homeHasTheSixNamedGroupsInOrder() {
+    /** Pages Home does not list but the Devices card opens: the card is the way in, and the pages under it hang off it. */
+    private val viaDevicesCard = setOf(SettingsPage.Devices)
+
+    @Test fun homeIsTwoShortGroupsOfSevenRowsInTheBoardsOrder() {
+        val groups = home()
+        assertEquals(listOf(2, 5), groups.map { it.rows.size })
         assertEquals(
-            listOf("Work", "AI and money", "Chats and devices", "This phone", "Safety", "Your data and this app"),
-            home().map { it.title },
+            listOf("AI service and keys", "Updates", "Permissions and privacy", "Background", "What HQ may do", "Backup and moving phones", "Technical details"),
+            groups.flatMap { it.rows }.map { it.title },
         )
     }
 
-    @Test fun eachGroupHoldsTheRowsTheBoardNames() {
-        val titles = home().associate { it.title to it.rows.map { r -> r.title } }
-        assertEquals(listOf("Tasks", "Reminders", "Helpers"), titles["Work"])
-        assertEquals(listOf("AI service and keys", "Spending limits"), titles["AI and money"])
-        assertEquals(listOf("Messaging apps", "Other devices", "Computers and tools", "GitHub", "Topics"), titles["Chats and devices"])
-        assertEquals(listOf("Safety and limits", "What HQ suggests", "What HQ remembers"), titles["Safety"])
-        assertEquals(listOf("Backup and moving phones", "Updates", "Technical details"), titles["Your data and this app"])
+    @Test fun theRowsHomeShowsAreTheOnesTheSpecListNames() {
+        assertEquals(SettingsWords.ON_HOME_SPECS.map { it.key }, home().flatMap { it.rows }.map { it.key })
     }
 
     @Test fun everyPageIsReachableFromHomeDirectlyOrThroughAParent() {
-        val onHome = home().flatMap { it.rows }.mapNotNull { it.page }.toSet()
+        val onHome = home().flatMap { it.rows }.mapNotNull { it.page }.toSet() + viaDevicesCard
         fun reachable(p: SettingsPage): Boolean = p == SettingsPage.Home || p in onHome || SettingsRoutes.PARENT[p]?.let { it != p && reachable(it) } == true
         val orphans = SettingsPage.entries.filterNot(::reachable)
         assertEquals("pages nobody can reach: $orphans", emptyList<SettingsPage>(), orphans)
@@ -57,9 +57,29 @@ class SettingsPlacementTest {
         assertTrue(SettingsRoutes.PARENT.keys.none { it in onHome })
     }
 
-    @Test fun everyParentIsItselfOnHome() {
-        val onHome = home().flatMap { it.rows }.mapNotNull { it.page }.toSet()
-        assertTrue(SettingsRoutes.PARENT.values.all { it in onHome })
+    @Test fun everyParentIsOnHomeOrOneLevelDownFromSomethingThatIs() {
+        val onHome = home().flatMap { it.rows }.mapNotNull { it.page }.toSet() + viaDevicesCard
+        fun reachable(p: SettingsPage): Boolean = p in onHome || SettingsRoutes.PARENT[p]?.let(::reachable) == true
+        assertTrue(SettingsRoutes.PARENT.values.all(::reachable))
+    }
+
+    @Test fun thePagesThatLeftHomeAreOneTapFromTheRowThatHoldsThem() {
+        val holds = mapOf(
+            SettingsPage.Privacy to SettingsWords.PRIVACY_PAGES,
+            SettingsPage.Keys to listOf(SettingsPage.Spending),
+            SettingsPage.Safety to listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders, SettingsPage.Origins, SettingsPage.Access),
+            SettingsPage.Devices to listOf(SettingsPage.Messaging, SettingsPage.Computers),
+        )
+        holds.forEach { (parent, children) -> assertEquals(children.toSet(), SettingsRoutes.CHILDREN[parent].orEmpty().toSet()) }
+    }
+
+    @Test fun tasksAndHelpersLeftHomeButSearchStillOpensThem() {
+        val keys = home().flatMap { it.rows }.map { it.key }
+        assertTrue(WORK_TASKS_ROW !in keys && WORK_HELPERS_ROW !in keys)
+        val index = SettingsIndex.build(testWords())
+        assertTrue(SettingsSearch.results("tasks", index).any { it.rowKey == WORK_TASKS_ROW })
+        assertTrue(SettingsSearch.results("helpers", index).any { it.rowKey == WORK_HELPERS_ROW })
+        assertTrue(SettingsSearch.results("reminders", index).any { it.page == SettingsPage.Reminders })
     }
 
     @Test fun keysSpeechAndConnectedToolsAreSectionsNotPages() {
@@ -71,7 +91,7 @@ class SettingsPlacementTest {
     }
 
     @Test fun everyOldSettingsLinkStillResolvesAndParses() {
-        val old = listOf("home", "safety", "keys", "messaging", "devices", "spending", "about", "background", "keeprunning", "notifications", "origins", "connectedtools", "computers", "capturewidgets", "storedkeys", "update", "speech", "assistant", "calendar", "contacts", "finance", "suggests")
+        val old = listOf("home", "safety", "keys", "messaging", "devices", "spending", "about", "background", "keeprunning", "notifications", "origins", "connectedtools", "computers", "capturewidgets", "storedkeys", "update", "speech", "assistant", "calendar", "contacts", "finance", "suggests", "privacy", "memory", "topics", "reminders")
         old.forEach { name ->
             assertNotNull("$name resolves", SettingsRoutes.stack(name))
             assertEquals("$name parses as a link", name, Links.parse("hq://settings/$name")?.screen)
@@ -109,7 +129,7 @@ class SettingsPlacementTest {
         val snaps = listOf(SettingsSnapshot(), SettingsSnapshot(settings = settings, chatApps = chat, github = github), SettingsSnapshot(github = JSONObject("""{"standing":"needs_install"}""")))
         snaps.forEach { snap ->
             val long = listOf(HomeRow(SettingsPage.Background, "background", "Background work", "x".repeat(80)))
-            SettingsWords.home(testWords(), snap, now, long, loaded = true, updates = "y".repeat(90) to false).flatMap { it.rows }.forEach {
+            (SettingsWords.home(testWords(), snap, now, long, loaded = true, updates = "y".repeat(90) to false).flatMap { it.rows } + SettingsWords.accountRows(testWords(), snap) + SettingsWords.spendingRow(testWords(), snap)).forEach {
                 assertTrue("${it.title}: ${it.status}", it.status.length <= SettingsWords.STATE_MAX)
             }
         }
@@ -123,17 +143,21 @@ class SettingsPlacementTest {
     }
 
     @Test fun computersAndToolsIsOneRowWithItsCount() {
-        val w = testWords()
-        val two = home(SettingsSnapshot(settings = JSONObject("""{"agent_host":{"hosts":["a","b"]}}"""))).flatMap { it.rows }.first { it.page == SettingsPage.Computers }
+        fun row(snap: SettingsSnapshot) = SettingsWords.accountRows(testWords(), snap).first { it.page == SettingsPage.Computers }
+        val two = row(SettingsSnapshot(settings = JSONObject("""{"agent_host":{"hosts":["a","b"]}}""")))
         assertEquals("Computers and tools", two.title)
         assertEquals("2 computers paired", two.status)
-        val none = home(SettingsSnapshot(settings = JSONObject("""{}"""))).flatMap { it.rows }.first { it.page == SettingsPage.Computers }
-        assertEquals("No computer paired", none.status)
-        assertEquals("Not read yet", SettingsWords.home(w, SettingsSnapshot(), now, phoneRows(), loaded = false).flatMap { it.rows }.first { it.page == SettingsPage.Computers }.status)
+        assertEquals("No computer paired", row(SettingsSnapshot(settings = JSONObject("""{}"""))).status)
+    }
+
+    @Test fun homeSaysNotReadYetForTheRowsThatComeFromHqUntilItHasAsked() {
+        val rows = SettingsWords.home(testWords(), SettingsSnapshot(), now, phoneRows(), loaded = false).flatMap { it.rows }
+        assertEquals("Not read yet", rows.first { it.page == SettingsPage.Keys }.status)
+        assertEquals("Not read yet", rows.first { it.page == SettingsPage.Safety }.status)
     }
 
     @Test fun rowsAndPageTitlesAgreeForTheFiveKnownMismatches() {
-        val rows = home().flatMap { it.rows }.associate { it.page to it.title }
+        val rows = (home().flatMap { it.rows } + SettingsWords.accountRows(testWords(), SettingsSnapshot())).associate { it.page to it.title }
         assertEquals("Backup and moving phones", rows[SettingsPage.About])
         assertEquals("Updates", rows[SettingsPage.Update])
         assertEquals("Computers and tools", rows[SettingsPage.Computers])
@@ -161,11 +185,11 @@ class SettingsPlacementTest {
         assertEquals(SettingsWords.HomeCard.None, SettingsWords.homeCard(false, 0, false, false))
     }
 
-    @Test fun homeHasTwentyThreeRowsAndEveryOneIsInTheSearchIndex() {
-        val rows = home().flatMap { it.rows }
-        assertEquals(23, rows.size)
+    @Test fun everyRowIsInTheSearchIndexWhetherOrNotHomeShowsIt() {
         val indexedKeys = SettingsIndex.build(testWords()).filter { it.sectionTitle == null }.map { it.rowKey }
-        assertEquals(rows.map { it.key }, indexedKeys)
+        assertEquals(SettingsWords.HOME_SPECS.map { it.key }, indexedKeys)
+        assertTrue(home().flatMap { it.rows }.all { it.key in indexedKeys })
+        assertEquals(24, indexedKeys.size)
     }
 
     @Test fun everyIndexedSectionHasAScrollTargetAndIsWiredInScreens() {

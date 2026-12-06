@@ -15,6 +15,9 @@ import {
   liteNotice,
   pickCard,
   settingsGroups,
+  allSettingsGroups,
+  relatedRows,
+  RELATED,
   type BackupStatus,
 } from './settingsGroups'
 
@@ -23,23 +26,33 @@ const read = (p: string) => readFileSync(join(src, p), 'utf8')
 const HERE = { lite: false, hub: false }
 const status = (over: Partial<BackupStatus>): BackupStatus => ({ configured: true, last_ok_at: null, failed: false, overdue: false, ...over })
 
-describe('the six groups (check 1, the 17 Nov restructure)', () => {
-  test('headings come in the phone order: Work first, This browser fourth', () => {
-    expect(settingsGroups(HERE).map((g) => t(g.label))).toEqual(['Work', 'AI and money', 'Chats and devices', 'This browser', 'Safety', 'Your data'])
+describe('the short Settings list (the board, 2026-12-06)', () => {
+  test('Home lists five groups and leaves Work out', () => {
+    expect(settingsGroups(HERE).map((g) => t(g.label))).toEqual(['Chats and devices', 'AI and money', 'This browser', 'Safety', 'Your data'])
   })
 
-  test('rows are the phone names, and the Claude connector is gone (W34)', () => {
+  test('Home rows are the short list, and the Claude connector is gone (W34)', () => {
     const rows = settingsGroups(HERE).flatMap((g) => g.rows.map((r) => t(r.label)))
     expect(rows).toEqual([
-      'Tasks', 'Reminders', 'Helpers',
-      'AI service and keys', 'Spending limits',
-      'Chat', 'Messaging apps', 'Other devices', 'GitHub',
+      'Other devices',
+      'AI service and keys',
       'Notifications', 'Time zone', 'Install and version', 'Data used', 'Sign out this browser',
-      'Safety and limits', 'Folders helpers may use', 'Access',
-      'What HQ remembers',
+      'What HQ may do', 'Folders helpers may use', 'Access',
       'Backup and about',
     ])
     expect(JSON.stringify(settingsGroups(HERE))).not.toMatch(/claude/i)
+  })
+
+  test('search still knows every page that left Home, and every old page hangs off a row that is on Home', () => {
+    const all = allSettingsGroups(HERE).flatMap((g) => g.rows.map((r) => r.id))
+    for (const id of ['work_tasks', 'work_reminders', 'work_helpers', 'spending', 'chat', 'messaging', 'github', 'memory']) expect(all).toContain(id)
+    const shown = new Set(settingsGroups(HERE).flatMap((g) => g.rows.map((r) => r.id)))
+    const related = Object.values(RELATED).flatMap((r) => r.ids)
+    for (const id of ['spending', 'chat', 'messaging', 'github', 'memory', 'work_reminders']) expect(related).toContain(id)
+    expect(related.some((id) => shown.has(id))).toBe(false)
+    expect(relatedRows('keys', HERE).map((r) => r.id)).toEqual(['spending'])
+    expect(relatedRows('devices', HERE).map((r) => r.id)).toEqual(['chat', 'messaging', 'github'])
+    expect(relatedRows('safety', HERE).map((r) => r.id)).toEqual(['memory', 'work_reminders'])
   })
 
   test('a wide /settings lands on Notifications', () => {
@@ -49,7 +62,7 @@ describe('the six groups (check 1, the 17 Nov restructure)', () => {
   test('Lite keeps This browser and Other devices (H8)', () => {
     const rows = settingsGroups({ lite: true, hub: false }).flatMap((g) => g.rows.map((r) => r.id))
     // No chat row: Lite runs no chats.
-    expect(rows).toEqual(['work_tasks', 'work_reminders', 'devices', 'notifications', 'time', 'version', 'data', 'signout'])
+    expect(rows).toEqual(['devices', 'work_tasks', 'work_reminders', 'notifications', 'time', 'version', 'data', 'signout'])
   })
 
   test('the HQ window reads "This window" and has no Install and version (H9, B11)', () => {
@@ -196,9 +209,9 @@ describe('the GitHub row says where the connection stands', () => {
   })
 
   test('the row opens its own Settings page, not Helpers', () => {
-    const row = settingsGroups(HERE).flatMap((g) => g.rows).find((r) => r.id === 'github')
+    const row = allSettingsGroups(HERE).flatMap((g) => g.rows).find((r) => r.id === 'github')
     expect(row?.path).toBe('/settings/github')
-    expect(settingsGroups({ lite: true, hub: false }).flatMap((g) => g.rows).some((r) => r.id === 'github')).toBe(false)
+    expect(allSettingsGroups({ lite: true, hub: false }).flatMap((g) => g.rows).some((r) => r.id === 'github')).toBe(false)
   })
 })
 
