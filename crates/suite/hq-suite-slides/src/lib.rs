@@ -218,7 +218,7 @@ mod tests {
         assert!(title.contains("<a:srgbClr val=\"222222\"/>"), "{title}");
         assert!(dark.contains("<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"1F3A5F\"/>"));
         assert!(dark.contains("<p:transition spd=\"slow\"><p:push/></p:transition>"));
-        assert!(dark.contains("<a:rPr lang=\"en-US\" sz=\"3600\" dirty=\"0\"><a:solidFill><a:srgbClr val=\"FFFFFF\"/>"), "{dark}");
+        assert!(dark.contains("<a:rPr lang=\"en-US\" sz=\"3200\" dirty=\"0\"><a:solidFill><a:srgbClr val=\"FFFFFF\"/>"), "{dark}");
         assert!(plain.contains("<p:fade/>") && !plain.contains("<p:bg>"));
         assert!(
             !still.contains("<p:transition"),
@@ -292,5 +292,83 @@ mod tests {
         );
         assert_eq!(Transition::parse("fade slowly"), None);
         assert_eq!(Transition::parse("fade slow extra"), None);
+    }
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::*;
+    use std::io::Read;
+
+    fn part(bytes: &[u8], name: &str) -> String {
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut s = String::new();
+        z.by_name(name).unwrap().read_to_string(&mut s).unwrap();
+        s
+    }
+
+    const NOTE: &str = "# Update\n\nFor the board.\n\n## Numbers\n\n| Month | Tonnes | Revenue |\n|---|---:|---:|\n| Sep | 11 | 12,100,000 |\n| Oct | 14 | 15,820,000 |\n\n## Growth\n\n```chart\n{\"type\":\"bar\",\"title\":\"Tonnes\",\"labels\":[\"a\",\"b\"],\"series\":[{\"name\":\"T\",\"values\":[1,2]}]}\n```\n\n## Area\n\n```chart\n{\"type\":\"area\",\"title\":\"Area\",\"labels\":[\"a\",\"b\"],\"series\":[{\"name\":\"T\",\"values\":[1,2]}]}\n```\n";
+
+    #[test]
+    fn a_deck_with_no_colour_opens_on_the_accent_and_content_cards_carry_a_bar_and_a_number() {
+        let (_, bytes, _) = pptx_from_markdown("Update", NOTE, &|_| None).unwrap();
+        let title = part(&bytes, "ppt/slides/slide1.xml");
+        assert!(
+            title.contains("showMasterSp=\"0\""),
+            "no bar on the title card"
+        );
+        assert!(title.contains("<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"1F4E79\"/>"));
+        let master = part(&bytes, "ppt/slideMasters/slideMaster1.xml");
+        assert!(master.contains("name=\"Accent bar\""));
+        let card = part(&bytes, "ppt/slides/slide2.xml");
+        assert!(card.contains("type=\"slidenum\""), "slide number");
+        assert!(!card.contains("showMasterSp"));
+        assert!(part(&bytes, "ppt/theme/theme1.xml").contains("name=\"HQ\""));
+    }
+
+    #[test]
+    fn a_deck_that_names_a_colour_keeps_the_title_card_as_asked() {
+        let note =
+            "# Update\n<!-- background: #FFFFFF -->\n<!-- color: #000000 -->\n\n## One\n\n- a\n";
+        let (_, bytes, _) = pptx_from_markdown("Update", note, &|_| None).unwrap();
+        let title = part(&bytes, "ppt/slides/slide1.xml");
+        assert!(title.contains("<a:srgbClr val=\"FFFFFF\"/>"));
+        assert!(!title.contains("1F4E79"), "{title}");
+    }
+
+    #[test]
+    fn a_table_has_a_filled_header_numbers_on_the_right_and_columns_that_fit_their_words() {
+        let (_, bytes, _) = pptx_from_markdown("Update", NOTE, &|_| None).unwrap();
+        let card = part(&bytes, "ppt/slides/slide2.xml");
+        assert!(card.contains("<a:tcPr"), "{card}");
+        assert!(
+            card.contains("<a:srgbClr val=\"1F4E79\"/></a:solidFill></a:tcPr>"),
+            "header fill"
+        );
+        assert!(card.contains("algn=\"r\""), "numbers right");
+        let widths: Vec<i64> = card
+            .split("<a:gridCol w=\"")
+            .skip(1)
+            .map(|s| s.split('"').next().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(widths.len(), 3);
+        // `12,100,000` is 10 characters of 18 pt text: about 1.2 million EMU with its padding.
+        assert!(widths[2] > 1_100_000, "{widths:?}");
+        assert_eq!(widths.iter().sum::<i64>(), 12_192_000 - 2 * 609_600);
+    }
+
+    #[test]
+    fn a_drawn_chart_is_a_picture_and_an_undrawable_one_stays_a_table() {
+        let (_, bytes, report) = pptx_from_markdown("Update", NOTE, &|_| None).unwrap();
+        assert_eq!(
+            report.pictures_placed, 1,
+            "the drawn chart is the one picture in the file"
+        );
+        let growth = part(&bytes, "ppt/slides/slide3.xml");
+        assert!(growth.contains("<p:pic>"), "{growth}");
+        let area = part(&bytes, "ppt/slides/slide4.xml");
+        assert!(!area.contains("<p:pic>") && area.contains("<a:tbl>"));
+        let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert!(z.by_name("ppt/media/image1.png").is_ok());
     }
 }

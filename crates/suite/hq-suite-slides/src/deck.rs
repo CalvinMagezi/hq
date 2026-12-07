@@ -176,6 +176,8 @@ pub enum Item {
         src: String,
         alt: String,
     },
+    /// A chart the file can draw (bar, line, pie, donut), placed as a picture like a linked one.
+    Chart(hq_export::chart::Chart),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -319,7 +321,8 @@ fn blocks_to_items(blocks: &[Block], out: &mut Vec<Item>, pictures: &mut Vec<(St
                 }
                 out.push(Item::Table(rows));
             }
-            // A slide cannot draw a chart yet, so it carries the numbers as a table.
+            // A chart the writer can draw is drawn; any other carries its numbers as a table.
+            Block::Chart(c) if c.drawable() => out.push(Item::Chart(c.clone())),
             Block::Chart(c) => blocks_to_items(&c.as_blocks(), out, pictures),
             Block::Rule | Block::Svg(_) => {}
         }
