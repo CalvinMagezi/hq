@@ -441,7 +441,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     suggestTimer = setTimeout(() => void suggest(), SUGGEST_MS)
   })
   newSpaceInput.addEventListener('keydown', async (e) => {
-    if (e.key === 'Escape') {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'o') {
+      e.preventDefault()
+      void chooseInFinder()
+    } else if (e.key === 'Escape') {
       e.preventDefault()
       if (view && view.layout.spaces.length > 0) closeNewSpace()
     } else if (e.key === 'Tab') {
@@ -462,6 +465,21 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
     }
   })
+  /** Opens the Mac's folder panel and, when a folder is picked, makes a space of it. */
+  async function chooseInFinder(): Promise<void> {
+    try {
+      const picked = await backend.chooseFolder()
+      if (!picked) {
+        newSpaceInput.focus()
+        return
+      }
+      show(await backend.act({ type: 'new_space', folder: picked }))
+      closeNewSpace()
+    } catch (err) {
+      newSpaceError.textContent = String(err)
+    }
+  }
+  $('choose-folder').addEventListener('click', () => void chooseInFinder())
   $('add-space').addEventListener('click', () => (newSpace.hidden ? openNewSpace() : closeNewSpace()))
 
   // ---- keeping up ----------------------------------------------------------------------------

@@ -25,6 +25,7 @@ const backend: Backend = {
   resize: (pane, rows, cols) => call('terminal_resize', { pane, rows, cols }),
   detach: (pane) => call('terminal_detach', { pane }),
   complete: (typed) => call('terminals_complete', { typed }),
+  chooseFolder: async () => null,
   show: async (view) => views.forEach((h) => h(view)),
   onPane: async (handler) => {
     const source = new EventSource('/events')

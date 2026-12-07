@@ -39,6 +39,7 @@ const COMMANDS: &[&str] = &[
     "terminal_resize",
     "terminal_detach",
     "terminals_complete",
+    "terminals_choose_folder",
     "workspace_show",
 ];
 

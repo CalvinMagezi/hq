@@ -308,6 +308,23 @@ impl App {
         self.sessions.detach_all();
     }
 
+    /// The Mac's folder panel, opened beside the active space's folder (else in the home folder).
+    /// Blocks until it is closed. `None` is a cancel.
+    pub fn choose_folder(&self) -> Result<Option<String>, String> {
+        // The panel opens beside the folder you are in, so a sibling is one click away.
+        let start = {
+            let layout = self.layout.lock().unwrap();
+            layout
+                .spaces
+                .iter()
+                .find(|s| layout.active.as_deref() == Some(s.id.as_str()))
+                .and_then(|s| s.folder.parent().map(Path::to_path_buf))
+        }
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(|| self.home.clone());
+        Ok(super::chooser::choose_folder(&start)?.map(|p| p.display().to_string()))
+    }
+
     /// Folders that start with what has been typed, for the new-space field.
     pub fn complete(&self, typed: &str) -> Vec<String> {
         complete(typed, &self.home)

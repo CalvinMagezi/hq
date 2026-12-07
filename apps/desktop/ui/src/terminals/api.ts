@@ -11,6 +11,8 @@ export interface Backend {
   resize(pane: string, rows: number, cols: number): Promise<void>
   detach(pane: string): Promise<void>
   complete(typed: string): Promise<string[]>
+  /** The Mac's own folder panel; `null` when it is cancelled. */
+  chooseFolder(): Promise<string | null>
   /** Shows a view of the stage: `terminals`, `hub` or `web:/chat`. */
   show(view: string): Promise<void>
   /** Pane output, which menu command was chosen, and which view the stage shows now. Each returns what stops the listening. */

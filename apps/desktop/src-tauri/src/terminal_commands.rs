@@ -82,6 +82,14 @@ pub async fn terminals_complete(term: Term<'_>, typed: String) -> Reply<Vec<Stri
     blocking(move || Ok(term.complete(&typed))).await
 }
 
+/// The Mac's folder panel for a new space. `None` when the person cancels. The panel is modal, so it
+/// can stay open as long as they like.
+#[tauri::command]
+pub async fn terminals_choose_folder(term: Term<'_>) -> Reply<Option<String>> {
+    let term = term.inner().clone();
+    blocking(move || term.choose_folder()).await
+}
+
 /// Shows one view of the stage: `terminals`, `hub` or `web:/chat`. Anything else is refused.
 #[tauri::command]
 pub async fn workspace_show(
