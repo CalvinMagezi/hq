@@ -247,6 +247,11 @@ export class PaneTerm {
     this.term.focus()
   }
 
+  /** Pastes as if it were pasted by hand (bracketed when the program asked for it). */
+  paste(text: string): void {
+    this.term.paste(text)
+  }
+
   /** What the host sent for this pane. */
   handle(event: PaneEvent): void {
     if (this.disposed) return

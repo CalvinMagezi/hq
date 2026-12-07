@@ -26,6 +26,8 @@ const backend: Backend = {
   detach: (pane) => call('terminal_detach', { pane }),
   complete: (typed) => call('terminals_complete', { typed }),
   chooseFolder: async () => null,
+  reveal: async () => undefined,
+  onDrop: async () => () => undefined,
   setSidebar: async (width) => width,
   show: async (view) => views.forEach((h) => h(view)),
   onPane: async (handler) => {

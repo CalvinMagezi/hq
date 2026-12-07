@@ -11,6 +11,7 @@ pub mod menu;
 pub mod notices;
 pub mod own_host;
 pub mod procs;
+pub mod reveal;
 pub mod session;
 pub mod store;
 pub mod watch;

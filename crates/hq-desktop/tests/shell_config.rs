@@ -190,6 +190,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "terminal_detach",
                 "terminals_complete",
                 "terminals_choose_folder",
+                "terminals_reveal",
                 "workspace_show",
                 "workspace_sidebar",
             ]

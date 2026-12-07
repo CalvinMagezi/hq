@@ -136,3 +136,6 @@ input { font: inherit; color: inherit; }
 .tab .mark { width: 12px; }
 #new-space-list .group { padding: 6px 7px 2px; }
 #new-space-list .row.recent .ico { flex: none; }
+.menu { position: fixed; z-index: 20; min-width: 170px; padding: 4px; background: #232326; border: 1px solid #333337; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; }
+.menu button { text-align: left; padding: 6px 10px; border-radius: 5px; color: var(--ink); }
+.menu button:hover { background: #34343a; }

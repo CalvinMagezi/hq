@@ -325,6 +325,21 @@ impl App {
         Ok(super::chooser::choose_folder(&start)?.map(|p| p.display().to_string()))
     }
 
+    /// Shows a space's folder in Finder (the file manager elsewhere). Only the folder of a space the
+    /// window holds can be shown, so the page cannot ask for any other path.
+    pub fn reveal(&self, space: &str) -> Result<(), String> {
+        let folder = {
+            let layout = self.layout.lock().unwrap();
+            layout
+                .spaces
+                .iter()
+                .find(|s| s.id == space)
+                .map(|s| s.folder.clone())
+        }
+        .ok_or_else(|| format!("space {space} is not open"))?;
+        super::reveal::show_folder(&folder)
+    }
+
     /// Folders that start with what has been typed, for the new-space field.
     pub fn complete(&self, typed: &str) -> Vec<String> {
         complete(typed, &self.home)

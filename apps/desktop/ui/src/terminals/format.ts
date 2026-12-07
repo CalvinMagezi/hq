@@ -150,3 +150,8 @@ export function tabNeed(rows: AgentRow[], tab: string): 'blocked' | 'working' | 
   if (mine.some((r) => r.need === 'working')) return 'working'
   return undefined
 }
+
+/** A path as one word for a shell: single quotes, with any single quote inside closed and reopened. */
+export function shellQuote(path: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`
+}
