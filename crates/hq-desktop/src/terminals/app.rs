@@ -88,6 +88,9 @@ pub struct View {
     pub reachable: bool,
     /// What the host knows of each pane, by pane id.
     pub panes: BTreeMap<String, AgentView>,
+    /// The helpers HQ started on this machine's own host (not the terminals of this window), with
+    /// who started each. Empty when that host is not running.
+    pub helpers: Vec<AgentView>,
     pub home: PathBuf,
 }
 
@@ -115,6 +118,9 @@ pub struct App {
     seen: Mutex<(bool, Vec<AgentView>)>,
     seen_at: Mutex<Instant>,
     presence: PresenceOut,
+    /// Where the machine's helpers live, and what the last look found there.
+    helper_dir: PathBuf,
+    seen_helpers: Mutex<Vec<AgentView>>,
     notices: Mutex<Notices>,
 }
 
@@ -139,6 +145,8 @@ impl App {
             seen: Mutex::new((true, Vec::new())),
             seen_at: Mutex::new(Instant::now() - Duration::from_secs(3600)),
             presence: PresenceOut::new(presence_dir),
+            helper_dir: hq_core::config::native_host_dir(),
+            seen_helpers: Mutex::default(),
             notices: Mutex::default(),
         }
     }
@@ -159,6 +167,7 @@ impl App {
         let (reachable, agents) = self.panes();
         *self.seen.lock().unwrap() = (reachable, agents.clone());
         self.write_presence(reachable, &agents);
+        *self.seen_helpers.lock().unwrap() = self.helpers();
         *self.seen_at.lock().unwrap() = Instant::now();
         self.compose(reachable, agents)
     }
@@ -214,6 +223,7 @@ impl App {
             git,
             reachable,
             panes: agents.into_iter().map(|a| (a.name.clone(), a)).collect(),
+            helpers: self.seen_helpers.lock().unwrap().clone(),
             home: self.home.clone(),
         }
     }
@@ -267,6 +277,14 @@ impl App {
             .map_or(0, |d| d.as_secs() as i64);
         let layout = self.layout.lock().unwrap().clone();
         self.presence.update(&layout, &by_pane, now);
+    }
+
+    /// The helpers HQ runs on this machine, those that need the person first. The ones that
+    /// ended are left out.
+    fn helpers(&self) -> Vec<AgentView> {
+        let mut found = crate::agents::read(&self.helper_dir).agents;
+        found.retain(|a| a.need != crate::agents::Need::Exited);
+        found
     }
 
     fn git_of(&self, folder: &Path) -> GitInfo {
