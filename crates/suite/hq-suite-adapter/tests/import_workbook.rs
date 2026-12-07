@@ -239,3 +239,45 @@ fn a_formula_with_no_saved_answer_is_not_listed_as_different() {
         report_text(&r)
     );
 }
+
+#[test]
+fn a_column_shown_as_percentages_or_a_currency_is_typed_so() {
+    let styles = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="&quot;UGX&quot; #,##0"/></numFmts><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="10" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs></styleSheet>"#;
+    let sheet1 = sheet(&[
+        &(text("A1", "item") + &text("B1", "rate") + &text("C1", "price") + &text("D1", "qty")),
+        &(text("A2", "x")
+            + r#"<c r="B2" s="1"><v>0.12</v></c><c r="C2" s="2"><v>1500</v></c><c r="D2"><v>3</v></c>"#),
+        &(text("A3", "y")
+            + r#"<c r="B3" s="1"><v>0.5</v></c><c r="C3" s="2"><v>2500</v></c><c r="D3"><v>4</v></c>"#),
+    ]);
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let o = zip::write::SimpleFileOptions::default();
+        let workbook = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Prices" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+        let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>"#;
+        for (name, data) in [
+            ("[Content_Types].xml", CONTENT_TYPES),
+            ("_rels/.rels", ROOT_RELS),
+            ("xl/workbook.xml", workbook),
+            ("xl/_rels/workbook.xml.rels", rels),
+            ("xl/styles.xml", styles),
+            ("xl/worksheets/sheet1.xml", sheet1.as_str()),
+        ] {
+            z.start_file(name, o).unwrap();
+            z.write_all(data.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let file = dir.path().join("prices.xlsx");
+    std::fs::write(&file, buf.into_inner()).unwrap();
+    let r = import_workbook(&vault, &file, &ImportOptions::default()).unwrap();
+    let note = std::fs::read_to_string(vault.join(&r.path)).unwrap();
+    assert!(note.contains(r#"types="text,pct,ugx,int""#), "{note}");
+    // The cells keep their raw numbers.
+    assert!(note.contains("0.12") && note.contains("1500"), "{note}");
+}

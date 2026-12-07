@@ -38,6 +38,33 @@ impl CellFormats {
     }
 }
 
+/// The number format code each cell of a workbook shows, by sheet name and zero-based
+/// (row, column). Only cells with a number format worth applying appear. Best effort: a workbook
+/// whose styles cannot be read gives none.
+pub fn number_codes(
+    bytes: &[u8],
+    limits: &super::package::Limits,
+) -> HashMap<String, HashMap<(u32, u32), String>> {
+    let Ok(mut pkg) = Package::open(bytes, limits) else {
+        return HashMap::new();
+    };
+    let formats = read(&mut pkg);
+    formats
+        .by_sheet
+        .into_iter()
+        .map(|(sheet, cells)| {
+            let codes = cells
+                .into_iter()
+                .filter_map(|(at, f)| match &*f {
+                    CellFormat::Number(code) => Some((at, code.to_string())),
+                    CellFormat::Date(_) => None,
+                })
+                .collect();
+            (sheet, codes)
+        })
+        .collect()
+}
+
 pub fn read(pkg: &mut Package<'_>) -> CellFormats {
     try_read(pkg).unwrap_or_default()
 }

@@ -342,11 +342,12 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
     // A column is a date column when most of its numbers are dates, and a number column when
     // every cell in it is a number or a formula: a file written as numbers must stay numbers
     // when it is written out again, or `SUM` over it would add up text and answer 0.
+    let codes = hq_convert::ingest::number_codes(&bytes, &Limits::default());
     let blocks: Vec<String> = tabs
         .iter()
         .enumerate()
         .map(|(si, t)| {
-            let types: Vec<&str> = (0..t.cols)
+            let types: Vec<String> = (0..t.cols)
                 .map(|c| {
                     let (mut dates, mut numbers, mut others) = (0usize, 0usize, 0usize);
                     let (mut formulas, mut fractions) = (0usize, 0usize);
@@ -369,15 +370,30 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
                         }
                     }
                     if dates > 0 && dates >= numbers {
-                        "date"
+                        "date".to_string()
                     } else if numbers + formulas > 0 && dates == 0 && others == 0 {
-                        if formulas > 0 || fractions > 0 {
-                            "num"
+                        // The workbook's number formats: a column shown as percentages or as an
+                        // amount in a currency is typed so, and the cells keep their raw numbers.
+                        let codes: Vec<Option<&String>> = (1..t.rows)
+                            .filter(|&r| !texts[si][r][c].trim().is_empty())
+                            .map(|r| {
+                                crate::import_formats::code_at(
+                                    &codes,
+                                    &t.sheet.name,
+                                    r as u32,
+                                    c as u32,
+                                )
+                            })
+                            .collect();
+                        if let Some(kind) = crate::import_formats::column_type(&codes) {
+                            kind
+                        } else if formulas > 0 || fractions > 0 {
+                            "num".to_string()
                         } else {
-                            "int"
+                            "int".to_string()
                         }
                     } else {
-                        "text"
+                        "text".to_string()
                     }
                 })
                 .collect();
