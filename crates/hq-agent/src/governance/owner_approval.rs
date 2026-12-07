@@ -104,6 +104,8 @@ const MAX_WAITING_APPROVALS: i64 = 5;
 /// ends, so five cards left unanswered over a day would otherwise stop every later ask in it; a
 /// loop floods in seconds, and an owner who has been away for hours has not looped.
 const WAITING_COUNT_HOURS: i64 = 3;
+/// A waiting card this old gives way to a new one when the chat is at the cap.
+const STALE_CARD_MINUTES: i64 = 10;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
 const WEB_SCOPE_PREFIX: &str = "web:";
 const SOURCE: &str = "owner-approval";
@@ -504,7 +506,18 @@ impl OwnerApproval {
         let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
         let waiting = value_items::count_waiting_since_with_prefix(&self.db, &self.prefix(), since)
             .map_err(|_| lookup_failed())?;
-        if waiting >= MAX_WAITING_APPROVALS {
+        // A card left waiting a while is stale: the model has moved on to another wording, and the
+        // owner should find the newest five, not be told to answer them before anything else can
+        // be asked. Only a tight loop (every card minutes old) still reaches the refusal.
+        let replaced = waiting >= MAX_WAITING_APPROVALS
+            && value_items::retire_oldest_waiting_since_with_prefix(
+                &self.db,
+                &self.prefix(),
+                since,
+                chrono::Utc::now() - chrono::Duration::minutes(STALE_CARD_MINUTES),
+            )
+            .map_err(|_| lookup_failed())?;
+        if waiting >= MAX_WAITING_APPROVALS && !replaced {
             return Err(format!(
                 "{MAX_WAITING_APPROVALS} approval requests from this chat are already waiting for \
                  the owner. Wait for them to answer before asking for more."

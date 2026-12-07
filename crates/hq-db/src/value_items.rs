@@ -498,6 +498,34 @@ pub fn count_waiting_since_with_prefix(
     })
 }
 
+/// Retires the oldest request still waiting under `prefix` (created at or after `since`) when it
+/// was created at or before `older_than`, so a newer one can take its place. Retiring is not the
+/// owner's dismissal and spends no approval. True if one was retired.
+pub fn retire_oldest_waiting_since_with_prefix(
+    db: &Database,
+    prefix: &str,
+    since: DateTime<Utc>,
+    older_than: DateTime<Utc>,
+) -> Result<bool> {
+    db.with_conn(|c| {
+        let n = c.execute(
+            "UPDATE value_items SET state='expired'
+             WHERE created_at <= ?4 AND id = (
+               SELECT id FROM value_items
+               WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
+                 AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3
+               ORDER BY created_at LIMIT 1)",
+            params![
+                format!("{}%", escape_like(prefix)),
+                ts(&Utc::now()),
+                ts(&since),
+                ts(&older_than)
+            ],
+        )?;
+        Ok(n > 0)
+    })
+}
+
 /// The creation time and id of the oldest request still waiting under `prefix`.
 pub fn oldest_waiting_with_prefix(db: &Database, prefix: &str) -> Result<Option<(String, String)>> {
     db.with_conn(|c| {
