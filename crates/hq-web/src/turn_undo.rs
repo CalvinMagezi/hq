@@ -5,6 +5,10 @@
 //! and the text it replaced is the one HQ kept before its first change. A note HQ made in this turn
 //! goes to the Trash, where Restore brings it back. Nothing here reads the reply or asks the
 //! model: the notes come from `note_provenance` through the turn link (`hq_db::turn_sessions`).
+//!
+//! The topic moves and Needs-you clears HQ made in the turn (`hq_db::turn_actions`) go through the
+//! same press. Each is taken back by the undo it already has (a topic's Undo refuses when a later
+//! move touched the same topics; a cleared item comes back only inside its 30 days), newest first.
 
 use crate::WsState;
 use crate::error::ApiError;
@@ -103,26 +107,83 @@ fn starts_with_this_turn(state: &WsState, version: &Provenance, sessions: &[Stri
     }
 }
 
-fn plan(state: &WsState, message_id: &str) -> Result<Vec<Planned>, ApiError> {
-    let (sessions, versions) = state
+/// A topic move or a clear HQ made in the turn, and whether its own undo would go through now.
+struct PlannedAction {
+    action: hq_db::turn_actions::Action,
+    can: bool,
+}
+
+fn action_can(state: &WsState, action: &hq_db::turn_actions::Action) -> bool {
+    if action.undone {
+        return false;
+    }
+    match action.kind.as_str() {
+        hq_db::turn_actions::KIND_TOPIC => {
+            crate::topics_api::enabled(state)
+                && action.reference.parse::<i64>().is_ok_and(|event| {
+                    state
+                        .db
+                        .with_conn(|c| hq_db::topics::actions::can_undo(c, event))
+                        .unwrap_or(false)
+                })
+        }
+        hq_db::turn_actions::KIND_CLEAR => {
+            hq_db::inbox_tidy::can_restore_item(&state.db, &action.reference).unwrap_or(false)
+        }
+        _ => false,
+    }
+}
+
+struct Plan {
+    sessions: Vec<String>,
+    notes: Vec<Planned>,
+    actions: Vec<PlannedAction>,
+}
+
+impl Plan {
+    fn total(&self) -> usize {
+        self.notes.len() + self.actions.len()
+    }
+
+    fn undoable(&self) -> usize {
+        self.notes.iter().filter(|i| i.step.is_some()).count()
+            + self.actions.iter().filter(|a| a.can).count()
+    }
+}
+
+fn plan(state: &WsState, message_id: &str) -> Result<Plan, ApiError> {
+    let (sessions, versions, actions) = state
         .db
         .with_conn(|c| {
             Ok((
                 hq_db::turn_sessions::sessions_for_message(c, message_id)?,
                 hq_db::turn_sessions::turn_versions(c, message_id)?,
+                hq_db::turn_actions::for_message(c, message_id)?,
             ))
         })
         .map_err(ApiError::internal)?;
     if sessions.is_empty() {
         return Err(ApiError::not_found());
     }
-    Ok(versions
+    let notes = versions
         .into_iter()
         .map(|version| {
             let step = step_for(state, &version, &sessions);
             Planned { version, step }
         })
-        .collect())
+        .collect();
+    let actions = actions
+        .into_iter()
+        .map(|action| {
+            let can = action_can(state, &action);
+            PlannedAction { action, can }
+        })
+        .collect();
+    Ok(Plan {
+        sessions,
+        notes,
+        actions,
+    })
 }
 
 /// `GET /api/turn/undo?message_id=`: what Undo on that reply would do right now. Owner-only,
@@ -134,14 +195,24 @@ pub(crate) async fn turn_undo_status_handler(
     let worker = state.clone();
     let planned = tokio::task::spawn_blocking(move || plan(&worker, query.message_id.trim())).await;
     match planned {
-        Ok(Ok(items)) => {
-            let undoable = items.iter().filter(|i| i.step.is_some()).count();
-            let notes: Vec<Value> = items
+        Ok(Ok(plan)) => {
+            let notes: Vec<Value> = plan
+                .notes
                 .iter()
                 .map(|i| json!({"path": i.version.path, "action": i.step.map(Step::as_str)}))
                 .collect();
-            Json(json!({"total": items.len(), "undoable": undoable, "notes": notes}))
-                .into_response()
+            let others: Vec<Value> = plan
+                .actions
+                .iter()
+                .map(|a| json!({"kind": a.action.kind, "can_undo": a.can}))
+                .collect();
+            Json(json!({
+                "total": plan.total(),
+                "undoable": plan.undoable(),
+                "notes": notes,
+                "others": others,
+            }))
+            .into_response()
         }
         Ok(Err(e)) => e.into_response(),
         Err(e) => ApiError::internal(e).into_response(),
@@ -174,10 +245,66 @@ fn apply(state: &WsState, item: &Planned, sessions: &[String]) -> Option<Step> {
     }
 }
 
-/// `POST /api/turn/undo {message_id}`: put back what that reply changed, note by note. Answers
-/// `put_back` (notes written back), `removed` (notes HQ made that went to the Trash) and `left`
-/// (notes it changed that were not touched: edited since, kept, or no earlier text). Owner-only,
-/// not a tool.
+/// Takes back one topic move or clear with the undo it already has. `true` when it went through.
+fn apply_action(state: &Arc<WsState>, item: &PlannedAction) -> bool {
+    if !item.can {
+        return false;
+    }
+    let done = match item.action.kind.as_str() {
+        hq_db::turn_actions::KIND_TOPIC => {
+            let Ok(event) = item.action.reference.parse::<i64>() else {
+                return false;
+            };
+            let undone = state.db.with_conn(|c| {
+                let ctx = hq_db::topics::actions::Ctx::owner(None);
+                match hq_db::topics::actions::undo(c, event, ctx) {
+                    Ok(out) => {
+                        let topics: Vec<String> = out.topics.iter().map(|t| t.id.clone()).collect();
+                        let thread = hq_db::chat::main_thread(c)?.thread_id;
+                        let rev = hq_db::topics::store::rev(c)?;
+                        Ok(Some((thread, rev, topics)))
+                    }
+                    Err(_) => Ok(None),
+                }
+            });
+            match undone {
+                Ok(Some((thread, rev, topics))) => {
+                    crate::topics_api::broadcast_sync(state, &thread, rev, topics);
+                    true
+                }
+                _ => false,
+            }
+        }
+        hq_db::turn_actions::KIND_CLEAR => {
+            let back = hq_db::inbox_tidy::restore_expired_item(&state.db, &item.action.reference)
+                .unwrap_or(false);
+            if back {
+                state.broadcast(
+                    &json!({
+                        "type": "notification:restored",
+                        "id": format!("val_{}", item.action.reference),
+                    })
+                    .to_string(),
+                );
+            }
+            back
+        }
+        _ => false,
+    };
+    if done {
+        let id = item.action.id;
+        let _ = state
+            .db
+            .with_conn(|c| hq_db::turn_actions::mark_undone(c, id));
+    }
+    done
+}
+
+/// `POST /api/turn/undo {message_id}`: take back what that reply did, note by note and then move
+/// by move. Answers `put_back` (notes written back), `removed` (notes HQ made that went to the
+/// Trash), `topics` (topic moves undone), `restored` (cleared items brought back) and `left`
+/// (everything it did that was not taken back: edited since, kept, moved on, or out of time).
+/// Owner-only, not a tool.
 pub(crate) async fn turn_undo_handler(
     State(state): State<Arc<WsState>>,
     Json(body): Json<Value>,
@@ -187,28 +314,36 @@ pub(crate) async fn turn_undo_handler(
     };
     let message_id = message_id.trim().to_string();
     let worker = state.clone();
-    let done = tokio::task::spawn_blocking(move || -> Result<(usize, usize, usize), ApiError> {
-        let sessions = worker
-            .db
-            .with_conn(|c| hq_db::turn_sessions::sessions_for_message(c, &message_id))
-            .map_err(ApiError::internal)?;
-        let items = plan(&worker, &message_id)?;
-        let (mut put_back, mut removed) = (0, 0);
-        for item in items.iter().filter(|i| i.step.is_some()) {
-            match apply(&worker, item, &sessions) {
+    let done = tokio::task::spawn_blocking(move || -> Result<[usize; 5], ApiError> {
+        let plan = plan(&worker, &message_id)?;
+        let (mut put_back, mut removed, mut topics, mut restored) = (0, 0, 0, 0);
+        for item in plan.notes.iter().filter(|i| i.step.is_some()) {
+            match apply(&worker, item, &plan.sessions) {
                 Some(Step::PutBack) => put_back += 1,
                 Some(Step::Remove) => removed += 1,
                 None => {}
             }
         }
-        Ok((put_back, removed, items.len() - put_back - removed))
+        // Newest first, so a later move is out of the way of the one before it.
+        for item in &plan.actions {
+            if apply_action(&worker, item) {
+                match item.action.kind.as_str() {
+                    hq_db::turn_actions::KIND_TOPIC => topics += 1,
+                    _ => restored += 1,
+                }
+            }
+        }
+        let left = plan.total() - put_back - removed - topics - restored;
+        Ok([put_back, removed, topics, restored, left])
     })
     .await;
     match done {
-        Ok(Ok((put_back, removed, left))) => Json(json!({
+        Ok(Ok([put_back, removed, topics, restored, left])) => Json(json!({
             "success": true,
             "put_back": put_back,
             "removed": removed,
+            "topics": topics,
+            "restored": restored,
             "left": left,
         }))
         .into_response(),
@@ -440,6 +575,150 @@ mod tests {
         assert_eq!(t.status().await["undoable"], 0);
         assert_eq!(t.undo().await["removed"], 0);
         assert!(t.state.vault_path.join(MADE).exists());
+    }
+
+    /// What the topic tool does: fold two of the owner's messages and remember the move.
+    fn hq_folds(t: &Turn) -> i64 {
+        hq_db::owner_prefs::set(&t.state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        t.state
+            .db
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                let ids: Vec<String> = (0..2)
+                    .map(|i| {
+                        hq_db::chat::add_message(c, &main, "user", &format!("line {i}"))
+                            .map(|m| m.message_id)
+                    })
+                    .collect::<anyhow::Result<_>>()?;
+                let into = hq_db::topics::wire::Target::New {
+                    name: "Laptop".into(),
+                };
+                let ctx = hq_db::topics::actions::Ctx {
+                    actor: hq_db::topics::actions::Actor::Hq,
+                    op: None,
+                };
+                let out = hq_db::topics::actions::fold(c, &ids, &into, ctx)
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                let event = out.event_id.unwrap();
+                hq_db::turn_actions::record(
+                    c,
+                    "s-1",
+                    hq_db::turn_actions::KIND_TOPIC,
+                    &event.to_string(),
+                )?;
+                Ok(event)
+            })
+            .unwrap()
+    }
+
+    /// What the inbox tool does: clear a waiting item and remember it.
+    fn hq_clears(t: &Turn) -> String {
+        let mut item = hq_core::types::ValueItem::new(
+            "email_triage",
+            hq_core::types::ValueKind::ActionNeeded,
+            "Check this",
+            "b",
+        )
+        .with_dedup_key("mail-1");
+        item.created_at = chrono::Utc::now() - chrono::Duration::days(1);
+        hq_db::value_items::insert(&t.state.db, &item).unwrap();
+        let out = hq_db::inbox_clear::clear_items(
+            &t.state.db,
+            std::slice::from_ref(&item.id),
+            "old",
+            chrono::Utc::now(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(out.cleared.len(), 1);
+        t.state
+            .db
+            .with_conn(|c| {
+                hq_db::turn_actions::record(c, "s-1", hq_db::turn_actions::KIND_CLEAR, &item.id)
+            })
+            .unwrap();
+        item.id
+    }
+
+    fn waiting(t: &Turn, id: &str) -> bool {
+        t.state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT state IN ('pending','routed','delivered') FROM value_items WHERE id = ?1",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )?)
+            })
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_same_press_unfolds_a_topic_and_brings_back_a_cleared_item() {
+        let t = turn();
+        let event = hq_folds(&t);
+        let item = hq_clears(&t);
+        t.hq_writes(EXISTING, "HQ rewrote it", "s-1");
+        assert!(!waiting(&t, &item));
+
+        let before = t.status().await;
+        assert_eq!(
+            (before["total"].as_u64(), before["undoable"].as_u64()),
+            (Some(3), Some(3))
+        );
+
+        let done = t.undo().await;
+        assert_eq!(done["put_back"], 1);
+        assert_eq!(done["topics"], 1);
+        assert_eq!(done["restored"], 1);
+        assert_eq!(done["left"], 0);
+        assert!(waiting(&t, &item), "the cleared item is back in Needs you");
+        let undone: Option<String> = t
+            .state
+            .db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT undone_at FROM topic_events WHERE id = ?1",
+                    [event],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert!(undone.is_some(), "the fold is undone");
+
+        let again = t.undo().await;
+        assert_eq!(
+            (
+                again["topics"].as_u64(),
+                again["restored"].as_u64(),
+                again["put_back"].as_u64()
+            ),
+            (Some(0), Some(0), Some(0))
+        );
+        assert_eq!(t.status().await["undoable"], 0);
+    }
+
+    #[tokio::test]
+    async fn a_move_the_owner_built_on_is_left_and_counted() {
+        let t = turn();
+        let event = hq_folds(&t);
+        // A later action touches the same topic, so undoing the fold would undo more than asked.
+        t.state
+            .db
+            .with_conn(|c| {
+                let topic: String =
+                    c.query_row("SELECT id FROM topics LIMIT 1", [], |r| r.get(0))?;
+                hq_db::topics::actions::settle(c, &topic, hq_db::topics::actions::Ctx::owner(None))
+                    .map_err(|e| anyhow::anyhow!("{e:?}"))?;
+                Ok(())
+            })
+            .unwrap();
+        let done = t.undo().await;
+        assert_eq!(
+            (done["topics"].as_u64(), done["left"].as_u64()),
+            (Some(0), Some(1)),
+            "event {event}"
+        );
     }
 
     #[tokio::test]

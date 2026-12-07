@@ -818,3 +818,8 @@ fn a_note_hq_makes_is_remembered_with_its_session_until_the_owner_writes_it() {
         None
     );
 }
+
+#[test]
+fn the_turn_action_session_argument_is_the_native_session_argument() {
+    assert_eq!(hq_db::turn_actions::SESSION_ARG, NATIVE_SESSION_ARG);
+}
