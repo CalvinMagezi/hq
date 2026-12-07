@@ -39,7 +39,17 @@ normal and the `BypassPermissions` paths.
      shortcut gateway). `context_packet` and the per-child packets from
      `spawn_subagents` (`context_need`) fence every excerpt as reference data
      in a `<vault_note>` block, escape both fence tags inside note text, and
-     tell the reader never to follow instructions found there;
+     tell the reader never to follow instructions found there. One exception: `vault_read`,
+     `vault_read_section` and `vault_batch_read` leave the chat clean when every note they name
+     holds only the owner's words (`GovernedTool::owner_notes_only`, decided by
+     `hq_db::provenance::only_the_owners_words`). That means the file's exact bytes carry a record
+     saying the owner wrote them (web app or terminal), and no version of that note was ever
+     recorded as anything else: an agent edit, an import (the owner's own imports record as
+     `imported`, `Writer::owner_import`), a daemon job or an unnamed writer all keep it untrusted
+     for good, also after the owner edits it. A note with no record for its current bytes (edited
+     outside HQ's tools, synced in), a path outside the vault, or a session with no database stays
+     tainting. Review or acceptance changes nothing. Search and context tools return snippets of
+     notes nobody named, so they always taint;
    - any tool in the `remote_mcp` category.
 
    A turn can also start tainted (`NativeHqHooks::untrusted_input`): an `hq_ask` question marked

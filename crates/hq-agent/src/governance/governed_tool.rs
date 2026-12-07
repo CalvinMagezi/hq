@@ -40,6 +40,8 @@ pub(super) struct GovernedTool {
     pub(super) allow_defer: bool,
     /// Session taint shared with every other tool and with sub-agents.
     pub(super) taint: TaintTracker,
+    /// Who wrote each version of a note, for `owner_notes_only`.
+    pub(super) note_provenance: Option<Arc<hq_db::Database>>,
 }
 
 /// Where a path stands against the session's folders.
@@ -53,6 +55,46 @@ enum PathStanding {
 }
 
 impl GovernedTool {
+    /// Whether this call reads only notes whose every word is the owner's (`only_the_owners_words`):
+    /// a note they typed themselves is not outside text. Decided from the paths the call names and
+    /// the file as it is now, never from what the note says. Search and context tools, which
+    /// return snippets of notes nobody named, always taint. Without a database or a vault: no.
+    fn owner_notes_only(&self, tool_name: &str, args: &Value) -> bool {
+        let (Some(db), Some(root)) = (&self.note_provenance, &self.vault_root) else {
+            return false;
+        };
+        let paths: Vec<&str> = match tool_name {
+            "vault_read" | "vault_read_section" => args
+                .get("path")
+                .and_then(Value::as_str)
+                .into_iter()
+                .collect(),
+            "vault_batch_read" => match args.get("paths").and_then(Value::as_array) {
+                Some(list) => list.iter().filter_map(Value::as_str).collect(),
+                None => return false,
+            },
+            _ => return false,
+        };
+        if paths.is_empty() || paths.len() > 20 {
+            return false;
+        }
+        paths.into_iter().all(|rel| {
+            let clean = rel.trim_start_matches("./");
+            let plain = !clean.is_empty()
+                && std::path::Path::new(clean)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)));
+            if !plain {
+                return false;
+            }
+            let Ok(raw) = std::fs::read_to_string(root.join(clean)) else {
+                return false;
+            };
+            db.with_conn(|c| hq_db::provenance::only_the_owners_words(c, clean, &raw))
+                .unwrap_or(false)
+        })
+    }
+
     /// Check if a path is within the allowed paths.
     pub(super) fn is_path_allowed(&self, path: &str) -> bool {
         self.path_standing(path) == PathStanding::Allowed
@@ -793,7 +835,8 @@ impl AgentTool for GovernedTool {
             && !hq_tools::host_run::output_taints(&args))
             || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args))
             || (tool_name == hq_tools::topic_read::TOOL
-                && !hq_tools::topic_read::output_taints(&args));
+                && !hq_tools::topic_read::output_taints(&args))
+            || self.owner_notes_only(tool_name, &args);
         let args_for_mark = args.clone();
         let mut result = self.execute_governed(id, args).await;
         if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {

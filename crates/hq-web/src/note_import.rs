@@ -241,7 +241,7 @@ async fn import_with_caps(
                 Source::Path(rel),
                 &ImportSettings::default(),
                 1,
-                &Caller::Known(Writer::owner()),
+                &Caller::Known(Writer::owner_import()),
             )
             .await
         {
@@ -343,7 +343,9 @@ mod tests {
             .with_conn(|c| hq_db::provenance::history(c, note_path, 1))
             .unwrap();
         let latest = history.first().expect("provenance recorded");
-        assert_eq!(latest.source_kind, hq_db::provenance::SourceKind::Human);
+        // The owner's act, but someone else's words: imported, so reading it still taints.
+        assert_eq!(latest.actor_id, "owner");
+        assert_eq!(latest.source_kind, hq_db::provenance::SourceKind::Imported);
 
         let (txt_status, txt_body) =
             post_import(&w.router, "notes.txt", b"Plain text note\nSecond line\n").await;

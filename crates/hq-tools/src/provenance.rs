@@ -57,6 +57,17 @@ impl Writer {
         }
     }
 
+    /// The owner, running an import: the act is theirs, but the words come from a document or page
+    /// someone else made, so the version counts as imported and never as the owner's own words.
+    pub fn owner_import() -> Self {
+        Self {
+            actor_id: Some("owner".into()),
+            source_kind: SourceKind::Imported,
+            session_id: None,
+            task_id: None,
+        }
+    }
+
     /// A daemon job, named.
     pub fn system(job: &str) -> Self {
         Self {
