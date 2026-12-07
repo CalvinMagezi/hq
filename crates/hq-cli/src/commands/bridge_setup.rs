@@ -309,7 +309,7 @@ mod tests {
             SETUP_RELAY,
         )
         .unwrap();
-        assert!(!unit.contains("default"));
+        assert!(unit.contains("ExecStart=/home/example/.local/bin/hq bridge serve --relay none\n"));
     }
 
     #[test]
