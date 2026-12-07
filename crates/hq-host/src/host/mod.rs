@@ -58,24 +58,7 @@ pub fn valid_name(name: &str) -> bool {
         && name.len() <= MAX_NAME_LEN
 }
 
-/// How the host talks to an agent: through a terminal it reads, or over the Agent Client
-/// Protocol, where the agent reports its own state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Transport {
-    #[default]
-    Pty,
-    Acp,
-}
-
-impl Transport {
-    pub fn parse(name: Option<&str>) -> Result<Self, HostError> {
-        match name {
-            None | Some("pty") => Ok(Self::Pty),
-            Some("acp") => Ok(Self::Acp),
-            Some(_) => Err(HostError::Unsupported("transport must be 'pty' or 'acp'")),
-        }
-    }
-}
+pub use crate::spawn_params::Transport;
 
 #[derive(Debug, Clone)]
 pub struct SpawnSpec {
@@ -98,6 +81,8 @@ pub struct SpawnSpec {
     /// Stop the agent once it has been silent and not working for this long, so
     /// agents nobody is watching do not pile up. It stays resumable.
     pub idle_ttl: Option<Duration>,
+    /// Who started it and why (see `clean_meta`); listed with the agent and kept across a restart.
+    pub meta: std::collections::BTreeMap<String, String>,
     /// A terminal by default. Over ACP the host needs no screen rules and types no keys.
     pub transport: Transport,
     /// HQ's MCP address and this session's token, for an ACP agent to be given in its session.
@@ -139,6 +124,7 @@ impl SpawnSpec {
             scrollback_rows: DEFAULT_SCROLLBACK_ROWS,
             sandbox: None,
             idle_ttl: None,
+            meta: Default::default(),
             transport: Transport::Pty,
             mcp: None,
             resume_session: None,
@@ -162,6 +148,8 @@ pub enum ReadSource {
 #[derive(Debug, Clone)]
 pub struct PaneInfo {
     pub name: String,
+    /// What the starter said about it (who started it, for what); empty for a pane nobody described.
+    pub meta: std::collections::BTreeMap<String, String>,
     pub argv: Vec<String>,
     pub agent: Option<String>,
     /// Will be started again after a host restart.
@@ -742,6 +730,7 @@ impl Host {
                 on_exit: Some(self.exit_hook(&spec.name, egress_port, staged.clone())),
                 agent: spec.agent,
                 idle_ttl: spec.idle_ttl,
+                meta: spec.meta,
                 cwd: spec.cwd,
                 env,
                 rows: spec.rows,
@@ -857,6 +846,7 @@ impl Host {
             cwd: spec.cwd,
             sandbox: spec.sandbox,
             idle_ttl: spec.idle_ttl,
+            meta: spec.meta,
             mcp: spec.mcp,
             resume_session: spec.resume_session,
             model: spec.model,
@@ -1299,6 +1289,7 @@ fn save_state(panes: &Registry, acp: &AcpRegistry, awaiting: &Awaiting, state: O
                 scrollback_rows: resume.scrollback_rows,
                 sandbox: pane.sandbox.clone(),
                 idle_ttl_secs: pane.idle_ttl.map(|t| t.as_secs()),
+                meta: pane.meta.clone(),
                 acp_session: None,
                 model: None,
             })
@@ -1327,6 +1318,7 @@ fn acp_records(acp: &AcpRegistry) -> Vec<PaneRecord> {
             scrollback_rows: 0,
             sandbox: pane.sandbox.clone(),
             idle_ttl_secs: pane.idle_ttl.map(|t| t.as_secs()),
+            meta: pane.meta.clone(),
             acp_session: Some(pane.session_id().to_string()),
             model: pane.model.clone(),
         })
@@ -1382,6 +1374,7 @@ fn spec_of(rec: PaneRecord, env: Vec<(String, String)>) -> SpawnSpec {
     spec.scrollback_rows = rec.scrollback_rows;
     spec.sandbox = rec.sandbox;
     spec.idle_ttl = rec.idle_ttl_secs.map(Duration::from_secs);
+    spec.meta = rec.meta;
     if let Some(session) = rec.acp_session {
         spec.transport = Transport::Acp;
         spec.resume_session = Some(session);
@@ -1460,6 +1453,7 @@ fn info_of(name: &str, pane: &Pane, detector: &Detector) -> PaneInfo {
         _ => detection.and_then(|d| d.rule),
     };
     PaneInfo {
+        meta: pane.meta.clone(),
         name: name.to_string(),
         argv: pane.argv.clone(),
         agent: pane.agent.clone(),
