@@ -405,6 +405,14 @@ impl HqTool for TaskListTool {
         let offset = arg_usize(&args, "offset").unwrap_or(0);
         let caller = crate::harness_session::caller_session(&args).map(str::to_string);
         let topic_tag = opt_str(&args, "topic");
+        // The owner's switch, else the config key (the same answer `topic_read` gives, without
+        // reaching up a layer for it).
+        let topics_on = hq_db::owner_prefs::topics_on(
+            &self.db,
+            hq_core::config::HqConfig::load()
+                .map(|c| c.topics.enabled)
+                .unwrap_or(false),
+        );
         let want_stale = args.get("stale").and_then(Value::as_bool).unwrap_or(false);
         let stale_hours = i64::try_from(self.settings.stale_hours()).unwrap_or(i64::MAX);
         let ttl = super::tools_lease::ttl_secs(&self.settings);
@@ -438,7 +446,7 @@ impl HqTool for TaskListTool {
             // A topic narrows the same way: only its ids, and a tag that names no topic finds
             // nothing rather than everything.
             if let Some(tag) = &topic_tag {
-                let ids: Vec<String> = match crate::topic_read::topics_on(&self.db)
+                let ids: Vec<String> = match topics_on
                     .then(|| hq_db::topics::store::resolve(c, tag))
                     .transpose()?
                     .flatten()
