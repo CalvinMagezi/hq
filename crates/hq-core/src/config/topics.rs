@@ -8,21 +8,18 @@ use serde::{Deserialize, Serialize};
 pub struct TopicsConfig {
     /// Turns topics on. An answer the owner gave in the app (`owner_prefs` `topics.enabled`, on or
     /// off) wins over this key.
-    #[serde(default = "default_enabled", skip_serializing_if = "is_enabled")]
+    #[serde(default = "default_enabled")]
     pub enabled: bool,
 
     /// Minutes with nothing from the owner on any device before quiet topics fold by themselves.
     /// Messages the owner has not seen are never folded.
-    #[serde(
-        default = "default_fold_after_minutes",
-        skip_serializing_if = "is_fold_after_minutes"
-    )]
+    #[serde(default = "default_fold_after_minutes")]
     pub fold_after_minutes: u32,
 
     /// Let a model write each quiet topic's running summary (its card line, its page, and the line
     /// HQ sees in the topic index). The messages go to the provider that `context_fold.model`
     /// uses, as a chat fold already does. Off keeps every topic summary-free.
-    #[serde(default = "default_summaries", skip_serializing_if = "is_summaries")]
+    #[serde(default = "default_summaries")]
     pub summaries: bool,
 
     /// Tidy the chat while you are away: a model files loose chat you have read under your topics
@@ -30,29 +27,20 @@ pub struct TopicsConfig {
     /// form one. It only works on messages you have seen, never deletes, and says what it did in
     /// one line. The messages and the names of topics HQ may mention go to the provider
     /// `context_fold.model` uses, as chat folds already do. Off keeps the chat as you left it.
-    #[serde(default = "default_classify", skip_serializing_if = "is_classify")]
+    #[serde(default = "default_classify")]
     pub classify: bool,
 
     /// Most sorting calls to the model in any 24 hours, so a long chat is read over a few nights
     /// and a bug can never run up a bill.
-    #[serde(
-        default = "default_classify_calls",
-        skip_serializing_if = "is_classify_calls_per_day"
-    )]
+    #[serde(default = "default_classify_calls")]
     pub classify_calls_per_day: u32,
 
     /// Most summary calls to the model in any 24 hours.
-    #[serde(
-        default = "default_summary_calls",
-        skip_serializing_if = "is_summary_calls_per_day"
-    )]
+    #[serde(default = "default_summary_calls")]
     pub summary_calls_per_day: u32,
 
     /// Quiet days before a topic settles back into the chat (R5; read-only until then).
-    #[serde(
-        default = "default_settle_after_days",
-        skip_serializing_if = "is_settle_after_days"
-    )]
+    #[serde(default = "default_settle_after_days")]
     pub settle_after_days: u32,
 
     /// Work out which topic each of your messages is about, on this device with no model
@@ -60,7 +48,7 @@ pub struct TopicsConfig {
     /// chosen, to be checked against what you do, and shows nothing to HQ. `card` also gives HQ a
     /// short note of links for the topic you are on. Needs Topics on. `shadow` is the default: it
     /// costs nothing a model sees and builds the record that says when `card` is safe.
-    #[serde(default, skip_serializing_if = "is_route")]
+    #[serde(default)]
     pub route: TopicRoute,
 }
 
@@ -112,32 +100,26 @@ fn default_settle_after_days() -> u32 {
     7
 }
 
-// A saved `config.yaml` carries only what differs from the defaults. Without this, the first
-// save (setup, the Settings card, `config_edit`) wrote every key at its value of that day, so a
-// default that later changed never reached a machine that had saved once.
-fn is_enabled(v: &bool) -> bool {
-    *v == default_enabled()
-}
-fn is_fold_after_minutes(v: &u32) -> bool {
-    *v == default_fold_after_minutes()
-}
-fn is_summaries(v: &bool) -> bool {
-    *v == default_summaries()
-}
-fn is_classify(v: &bool) -> bool {
-    *v == default_classify()
-}
-fn is_classify_calls_per_day(v: &u32) -> bool {
-    *v == default_classify_calls()
-}
-fn is_summary_calls_per_day(v: &u32) -> bool {
-    *v == default_summary_calls()
-}
-fn is_settle_after_days(v: &u32) -> bool {
-    *v == default_settle_after_days()
-}
-fn is_route(v: &TopicRoute) -> bool {
-    *v == TopicRoute::default()
+/// Takes the topics keys that equal their default out of a config about to be saved, so a saved
+/// `config.yaml` carries only what the owner changed. Without this the first save (setup, the
+/// Settings card, `config_edit`) wrote every key at its value of that day, and a default that
+/// later changed never reached a machine that had saved once. Done here and not with
+/// `skip_serializing_if`, because the in-memory config is also read as JSON by key
+/// (`config_edit`), where a skipped default would read as missing.
+pub(super) fn drop_default_values(doc: &mut serde_yaml::Value) {
+    use serde_yaml::Value;
+    let Ok(Value::Mapping(defaults)) = serde_yaml::to_value(TopicsConfig::default()) else {
+        return;
+    };
+    let Some(block) = doc.get_mut("topics").and_then(Value::as_mapping_mut) else {
+        return;
+    };
+    block.retain(|k, v| defaults.get(k) != Some(v));
+    if block.is_empty()
+        && let Some(root) = doc.as_mapping_mut()
+    {
+        root.remove("topics");
+    }
 }
 
 /// Drops a `topics:` block that is only the old defaults frozen into the file. Before the default
@@ -213,23 +195,31 @@ mod tests {
 
     #[test]
     fn a_saved_file_holds_only_what_the_owner_changed() {
-        let all_default = serde_yaml::to_string(&TopicsConfig::default()).unwrap();
-        assert_eq!(all_default.trim(), "{}");
-        let one = TopicsConfig {
+        let dropped = |c: &TopicsConfig| {
+            let mut doc = serde_yaml::to_value(serde_yaml::Mapping::from_iter([(
+                "topics".into(),
+                serde_yaml::to_value(c).unwrap(),
+            )]))
+            .unwrap();
+            drop_default_values(&mut doc);
+            doc
+        };
+        let all_default = dropped(&TopicsConfig::default());
+        assert!(all_default.get("topics").is_none(), "{all_default:?}");
+        let one = dropped(&TopicsConfig {
             fold_after_minutes: 30,
             ..TopicsConfig::default()
-        };
+        });
         assert_eq!(
             serde_yaml::to_string(&one).unwrap().trim(),
-            "fold_after_minutes: 30"
+            "topics:\n  fold_after_minutes: 30"
         );
-        let off = TopicsConfig {
+        let off = dropped(&TopicsConfig {
             enabled: false,
             route: TopicRoute::Off,
             ..TopicsConfig::default()
-        };
-        let back: TopicsConfig =
-            serde_yaml::from_str(&serde_yaml::to_string(&off).unwrap()).unwrap();
+        });
+        let back: TopicsConfig = serde_yaml::from_value(off["topics"].clone()).unwrap();
         assert!(!back.enabled);
         assert_eq!(back.route, TopicRoute::Off);
     }
