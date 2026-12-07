@@ -55,6 +55,29 @@ enum PathStanding {
 }
 
 impl GovernedTool {
+    /// The source this call taints the chat with when it runs, or `None` when what it returns is
+    /// not outside text. A program's own version or help text is not; what a repository or a pull
+    /// request says is, though a local look on the owner's computer taints only softly
+    /// (`SOFT_SOURCE`); and notes only the owner wrote are not (`owner_notes_only`).
+    fn taint_source_of_run(&self, args: &Value) -> Option<&str> {
+        let tool_name = self.inner.name();
+        let stays_clean = (tool_name == hq_tools::host_run::TOOL
+            && !hq_tools::host_run::output_taints(args))
+            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
+            || (tool_name == hq_tools::topic_read::TOOL
+                && !hq_tools::topic_read::output_taints(args))
+            || self.owner_notes_only(tool_name, args);
+        if !is_untrusted_source(tool_name, self.inner.category()) || stays_clean {
+            return None;
+        }
+        let soft = tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::local_look(args);
+        Some(if soft {
+            super::taint::SOFT_SOURCE
+        } else {
+            tool_name
+        })
+    }
+
     /// Whether this call reads only notes whose every word is the owner's (`only_the_owners_words`):
     /// a note they typed themselves is not outside text. Decided from the paths the call names and
     /// the file as it is now, never from what the note says. Search and context tools, which
@@ -349,12 +372,18 @@ impl GovernedTool {
     /// read-before-write warning when one applies.
     async fn run_tracked(&self, id: &str, args: Value) -> Result<ToolResult> {
         let warning = self.track_read_before_write(&args);
+        let taint_source = self.taint_source_of_run(&args);
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.
         let result = if self.narrows_helper_start() {
             hq_tools::harness_session::narrow::scoped(self.execute_with_timeout(id, args)).await
         } else {
             self.execute_with_timeout(id, args).await
         };
+        // Only a call that ran read anything: one that stopped at a rule or an owner card leaves the
+        // chat as it was.
+        if let Some(source) = taint_source {
+            self.taint.mark(source);
+        }
         if result.is_ok() {
             self.denial_tracker.record_success(self.inner.name());
         }
@@ -829,26 +858,7 @@ impl AgentTool for GovernedTool {
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
-        // A program's own version or help text is not outside content; what a repository or a pull
-        // request says is.
-        let stays_clean = (tool_name == hq_tools::host_run::TOOL
-            && !hq_tools::host_run::output_taints(&args))
-            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args))
-            || (tool_name == hq_tools::topic_read::TOOL
-                && !hq_tools::topic_read::output_taints(&args))
-            || self.owner_notes_only(tool_name, &args);
-        let args_for_mark = args.clone();
         let mut result = self.execute_governed(id, args).await;
-        if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {
-            // A local look on the owner's computer taints softly (see `SOFT_SOURCE`).
-            let soft = tool_name == hq_tools::host_run::TOOL
-                && hq_tools::host_run::local_look(&args_for_mark);
-            self.taint.mark(if soft {
-                super::taint::SOFT_SOURCE
-            } else {
-                tool_name
-            });
-        }
         if SEEN_URL_SOURCES.contains(&tool_name)
             && let Ok(tr) = &result
         {

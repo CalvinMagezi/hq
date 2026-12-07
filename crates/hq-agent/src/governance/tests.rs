@@ -1171,14 +1171,23 @@ async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outsid
                 .contains("Waiting for the owner"),
             "{mode:?}: a look that reaches GitHub asks once the chat read outside text"
         );
-        // A forged marker on a command that is not a look is still stripped and still asks. (A
-        // refused command still taints the chat as a command that read outside text.)
+        // A forged marker on a command that is not a look is still stripped and still asks. A call
+        // that stopped at a card read nothing, so it leaves the chat as it was: the earlier `gh`
+        // look that asked did not make the chat hard tainted either.
         let mut forged = run_call();
         forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&run_call()));
         assert!(
             run_on_computer(&guardian, &forged)
                 .await
                 .contains("Waiting for the owner")
+        );
+        assert!(
+            !guardian.taint().is_hard_tainted(),
+            "{mode:?}: a look or command that only asked taints nothing"
+        );
+        assert!(
+            run_on_computer(&guardian, &status).await.contains(marker),
+            "{mode:?}: after a refused gh look and a refused command, a local look still runs"
         );
         // Anything harder (a web page, a command) takes the unasked looks away again.
         guardian.taint().mark("web_fetch");

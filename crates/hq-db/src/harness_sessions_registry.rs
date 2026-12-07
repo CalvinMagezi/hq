@@ -581,6 +581,31 @@ pub fn last_event_detail(conn: &Connection, id: &str, kind: &str) -> Result<Opti
 }
 
 /// The newest audit records of a session, oldest first.
+/// One audit record of any session, with the session it belongs to.
+#[derive(Debug, Clone)]
+pub struct EventOf {
+    pub session_id: String,
+    pub detail: Option<String>,
+}
+
+/// Records of one `kind` written in the last `days` days, oldest first, across every session. For a sweep that finishes what a helper asked for after the owner
+/// answered.
+pub fn events_of_kind_since(conn: &Connection, kind: &str, days: i64) -> Result<Vec<EventOf>> {
+    let mut stmt = conn.prepare(
+        "SELECT session_id, detail FROM harness_session_events
+          WHERE kind = ?1 AND created_at >= datetime('now', ?2) ORDER BY id LIMIT 500",
+    )?;
+    let rows = stmt
+        .query_map(params![kind, format!("-{days} days")], |r| {
+            Ok(EventOf {
+                session_id: r.get(0)?,
+                detail: r.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 pub fn list_events(conn: &Connection, id: &str, limit: usize) -> Result<Vec<SessionEvent>> {
     let mut stmt = conn.prepare(
         "SELECT kind, actor, goal, done_criteria, detail, created_at FROM
