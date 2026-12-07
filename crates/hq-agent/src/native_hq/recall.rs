@@ -120,20 +120,44 @@ impl TurnRecall for MemoryTurnRecall {
         let started = Instant::now();
         // Read every turn, so switching a chat to Private applies to the very next message. A
         // message sent off the record is never used to look memories up either.
+        let mut preferred: Vec<i64> = Vec::new();
         if let Some(thread_id) = self.thread_id.clone() {
             let db = self.db.clone();
-            let private = tokio::task::spawn_blocking(move || {
-                db.with_conn(|conn| {
-                    Ok(hq_db::chat::thread_is_private(conn, &thread_id)
-                        || hq_db::chat::latest_user_off_record(conn, &thread_id))
-                })
-                .unwrap_or(true)
+            let (private, from_topic) = tokio::task::spawn_blocking(move || {
+                let private = db
+                    .with_conn(|conn| {
+                        Ok(hq_db::chat::thread_is_private(conn, &thread_id)
+                            || hq_db::chat::latest_user_off_record(conn, &thread_id))
+                    })
+                    .unwrap_or(true);
+                if private {
+                    return (true, Vec::new());
+                }
+                // The topic the owner is in (filed, or the router was sure): what was said there
+                // ranks a little higher. Topics off or no topic in front leaves recall as it was.
+                let from_topic = if crate::fold::topic_index::enabled(&db) {
+                    db.with_conn(|conn| {
+                        match hq_db::topics::work::topic_in_front(
+                            conn,
+                            &thread_id,
+                            chrono::Utc::now(),
+                        )? {
+                            Some(t) => hq_db::topics::work::memory_ids(conn, &t.id, 200),
+                            None => Ok(Vec::new()),
+                        }
+                    })
+                    .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                (false, from_topic)
             })
             .await
-            .unwrap_or(true);
+            .unwrap_or((true, Vec::new()));
             if private {
                 return None;
             }
+            preferred = from_topic;
         }
         let exclude: Vec<i64> = self
             .shown
@@ -158,7 +182,7 @@ impl TurnRecall for MemoryTurnRecall {
                 vector,
                 model: hq_memory::LOCAL_EMBEDDING_MODEL,
             });
-            hq_memory::recall::recall_with_meaning(
+            hq_memory::recall::recall_preferring(
                 &db,
                 &RecallQuery {
                     message: &message,
@@ -167,6 +191,7 @@ impl TurnRecall for MemoryTurnRecall {
                     exclude: &exclude,
                 },
                 meaning,
+                &preferred,
             )
         });
 

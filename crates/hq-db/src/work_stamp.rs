@@ -63,6 +63,7 @@ pub fn resolve(
         session_id: session_id.map(str::to_string),
         task_id,
         initiative_id,
+        routine_id: None,
         kind: Some(kind),
     }
 }
@@ -84,6 +85,15 @@ pub fn infer(conn: &Connection, meta: &Value) -> Option<WorkStamp> {
             _ => WorkKind::DriverUpdate,
         };
         return Some(resolve(conn, Some(session), None, kind));
+    }
+    // A routine's run: its answer belongs where the rule was set up (`topics::work::bind_routine`).
+    if text(meta, &["driver", "mode"]) == Some("routine")
+        && let Some(routine) = text(meta, &["driver", "routine_id"])
+    {
+        return Some(WorkStamp {
+            routine_id: Some(routine.to_string()),
+            ..WorkStamp::default()
+        });
     }
     // The drive-on line, as a notice and as it was posted before it became one.
     if text(meta, &["notice", "kind"]) == Some(DRIVE_ON_KIND) {
