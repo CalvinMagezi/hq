@@ -230,7 +230,17 @@ impl RoutineTool {
             now,
         );
         match created {
-            Ok(r) => Ok(routine_json(&r, now)),
+            Ok(r) => {
+                // Set up while a topic was in front of the owner: the answers are filed there.
+                let id = r.id.clone();
+                let _ = self.db.with_conn(|c| {
+                    if let Some(main) = hq_db::chat::find_main_thread(c)? {
+                        hq_db::topics::work::bind_routine(c, &id, &main.thread_id)?;
+                    }
+                    Ok(())
+                });
+                Ok(routine_json(&r, now))
+            }
             Err(e) => {
                 // A rule that was refused leaves no notes page behind.
                 if let Some(p) = notes_path {

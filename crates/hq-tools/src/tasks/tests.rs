@@ -5450,3 +5450,53 @@ async fn a_task_written_by_a_tainted_session_is_marked_and_an_ordinary_one_is_no
         "editing the text from a tainted session marks it"
     );
 }
+
+/// `task_list` with a topic tag finds the tasks asked for while that topic was in front, and a tag
+/// that names no topic finds nothing instead of everything.
+#[tokio::test]
+async fn task_list_takes_a_topic_and_never_widens_on_an_unknown_one() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    hq_db::owner_prefs::set(&db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+    let vault_path = PathBuf::from("/tmp/test-vault");
+    let vault = Arc::new(VaultClient::new(vault_path.clone()).unwrap());
+    let all = create_task_tools(vault_path, vault, db.clone());
+    let list = all.iter().find(|t| t.name() == "task_list").unwrap();
+
+    let tag = db
+        .with_conn(|c| {
+            use hq_db::topics::{filing, store};
+            t::create_initiative(c, "in-1", "personal", None, "Inbox", "inbox", "INB")?;
+            for (id, title) in [("tk-a", "Send the quote"), ("tk-b", "Pay the rent")] {
+                t::create_task(
+                    c,
+                    id,
+                    "in-1",
+                    &t::NewTask {
+                        title,
+                        created_by: "test",
+                        ..Default::default()
+                    },
+                )?;
+            }
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let topic = store::create(c, &main, "Hosting", store::NameSource::Owner, None)?;
+            let m = hq_db::chat::add_message(c, &main, "user", "ask about the quote")?;
+            filing::file(c, &m.message_id, &topic.id, filing::Source::Composer)?;
+            hq_db::topics::work::bind_task(c, "tk-a", &main)?;
+            Ok(topic.tag)
+        })
+        .unwrap();
+
+    let found = list.execute(json!({ "topic": tag })).await.unwrap();
+    let titles: Vec<&str> = found["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles, ["Send the quote"], "{found}");
+    let none = list.execute(json!({ "topic": "no-such" })).await.unwrap();
+    assert_eq!(none["count"], 0, "{none}");
+    let every = list.execute(json!({})).await.unwrap();
+    assert_eq!(every["count"], 2);
+}
