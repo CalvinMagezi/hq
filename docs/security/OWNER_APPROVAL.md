@@ -85,6 +85,17 @@ into or answer only a coding agent its own web chat watches. The reasoning is in
 `PROMPT_INJECTION.md`, rules 4 and 5. This list is narrower than the claude.ai connector's (`CONNECTOR_CONFIRM_TOOLS` in
 `crates/hq-mcp/src/gateway.rs`), which also guards reads because its caller is remote.
 
+## What a rule would refuse, put to the owner instead
+
+A call that a rule stops only because the chat read outside text (a command that opens a network
+connection, a project secret such as `.env`, a model change, a web address the model composed) or
+because it names a folder outside the ones HQ uses on its own, is not refused in a chat the owner
+drives: it waits on a card like any other call, opening with a line that says why it is there.
+The approval is the same one-call approval as above. Not offered: credential material HQ keeps
+for itself (SSH and cloud keys, HQ's config and approval key), calls on an unattended turn, and
+sessions with no approval store. Code: `injection_verdict` in `governance/injection.rs`,
+`ask_instead_note` in `governance/governed_tool.rs`, `check_asked_noted` in `owner_approval.rs`.
+
 ## Folder allow
 
 An approval card for a command or an edit offers "Allow <folder> for this chat". Answering it
