@@ -18,6 +18,10 @@ const THEME = {
 
 /** Option+Enter, which Claude Code and most shells take as a new line; Shift+Enter is sent as it. */
 const FONT_SIZE = 13
+/** xterm.js queues what it is given and throws away everything past 50 MB. Well before that, the pane stops
+ * feeding it, waits for it to catch up, and paints again from the host's own copy of the pane (its screen
+ * and its last rows), which is what the person would have been left with. */
+const CATCH_UP_BYTES = 12 * 1024 * 1024
 const NEWLINE = '\x1b\r'
 const REOPEN_AFTER_MS = 500
 const REOPEN_LIMIT = 3
@@ -55,6 +59,10 @@ export class PaneTerm {
   private typed = ''
   private sizeTimer: ReturnType<typeof setTimeout> | undefined
   private note: HTMLDivElement | undefined
+  /** Bytes given to xterm that it has not parsed yet. */
+  private queued = 0
+  private catchingUp = false
+  private glRetries = 0
 
   constructor(
     readonly id: string,
@@ -131,7 +139,10 @@ export class PaneTerm {
       const gl = new WebglAddon()
       gl.onContextLoss(() => {
         gl.dispose()
-        if (this.gl === gl) this.gl = undefined
+        if (this.gl !== gl) return
+        this.gl = undefined
+        // The graphics card was taken away (sleep, a display change): ask for it back, a few times.
+        if (this.glRetries++ < 3) setTimeout(() => !this.disposed && !this.hidden && this.drawFast(), 300)
       })
       this.term.loadAddon(gl)
       this.gl = gl
@@ -153,6 +164,7 @@ export class PaneTerm {
   reveal(): void {
     if (!this.hidden || this.disposed) return
     this.hidden = false
+    this.glRetries = 0
     this.el.style.display = ''
     this.drawFast()
     this.refit()
@@ -243,7 +255,7 @@ export class PaneTerm {
         this.term.write(bytes(event.data))
         break
       case 'out':
-        this.term.write(bytes(event.data))
+        this.feed(bytes(event.data))
         break
       case 'exit':
         if ((event.code ?? 0) === 0) {
@@ -254,9 +266,37 @@ export class PaneTerm {
         }
         break
       case 'closed':
-        if (!this.ended) this.reconnect(event.reason ?? '')
+        if (!this.ended && !this.catchingUp) this.reconnect(event.reason ?? '')
         break
     }
+  }
+
+  /** Output goes to xterm with a count of what it has not parsed yet. A flood the page cannot keep up with
+   * (a `cat` of a huge file) ends in `catchUp`, not in lost or garbled text. */
+  private feed(data: Uint8Array): void {
+    if (this.catchingUp) return
+    this.queued += data.length
+    this.term.write(data, () => {
+      this.queued -= data.length
+    })
+    if (this.queued > CATCH_UP_BYTES) this.catchUp()
+  }
+
+  private catchUp(): void {
+    this.catchingUp = true
+    this.say('Catching up...')
+    void this.backend.detach(this.id).catch(() => undefined)
+    const settle = (): void => {
+      if (this.disposed) return
+      if (this.queued > 0) {
+        setTimeout(settle, 50)
+        return
+      }
+      this.catchingUp = false
+      this.term.reset()
+      void this.connect()
+    }
+    settle()
   }
 
   /** The computer woke or the window came back: a pane that gave up on its view tries again. */
