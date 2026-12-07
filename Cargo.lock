@@ -3827,6 +3827,7 @@ dependencies = [
  "anyhow",
  "calamine",
  "chrono",
+ "csv",
  "hex",
  "hq-backup",
  "hq-books",
