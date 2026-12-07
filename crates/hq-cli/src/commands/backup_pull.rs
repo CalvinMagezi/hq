@@ -77,13 +77,17 @@ pub async fn run(config: &HqConfig, args: PullArgs) -> Result<()> {
     }
 }
 
+#[cfg(unix)]
 /// How often the login job asks the hub for its newest backup. It exits at once when it already
 /// has it, so an hourly ask costs a short request.
 const SCHEDULE_EVERY_SECS: u32 = 3600;
+#[cfg(unix)]
 const SCHEDULE_LABEL: &str = "com.hq.backup-pull";
+#[cfg(unix)]
 /// Folders macOS keeps launchd jobs from reading.
 const PROTECTED_DIRS: &[&str] = &["Documents", "Desktop", "Downloads"];
 
+#[cfg(unix)]
 /// Adds `flag path` to a job's arguments, the path made absolute so the job does not depend on
 /// where it was set up from, and refused when a macOS login job could not read it.
 fn push_path(out: &mut Vec<String>, flag: &str, path: &Path, home: &Path) -> Result<()> {
@@ -104,6 +108,7 @@ fn push_path(out: &mut Vec<String>, flag: &str, path: &Path, home: &Path) -> Res
     Ok(())
 }
 
+#[cfg(unix)]
 /// The arguments the scheduled job runs `hq` with: this command without `--schedule`. A secret a
 /// job cannot hold (an environment variable) is refused.
 fn job_args(args: &PullArgs, dir: &Path, home: &Path) -> Result<Vec<String>> {
@@ -136,6 +141,7 @@ fn job_args(args: &PullArgs, dir: &Path, home: &Path) -> Result<Vec<String>> {
     Ok(out)
 }
 
+#[cfg(unix)]
 /// `hq backup pull --schedule`: a login job that pulls every hour. On a Mac it is a LaunchAgent;
 /// elsewhere the command prints the cron line to add, since a timer there is the owner's choice.
 fn schedule(args: &PullArgs, dir: &Path) -> Result<()> {
@@ -172,6 +178,13 @@ fn schedule(args: &PullArgs, dir: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(not(unix))]
+fn schedule(_args: &PullArgs, _dir: &Path) -> Result<()> {
+    bail!(
+        "--schedule needs macOS or Linux; schedule `hq backup pull` with this system's own scheduler"
+    )
 }
 
 #[derive(Debug)]
@@ -460,6 +473,7 @@ mod tests {
 
     const NAME: &str = "hq-backup-20261203T100000Z.hqbak";
 
+    #[cfg(unix)]
     fn pull_args(into: &str, key: Option<&str>) -> PullArgs {
         PullArgs {
             hub: None,
@@ -476,6 +490,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_scheduled_job_is_the_same_pull_with_full_paths_and_no_schedule_flag() {
         let args = pull_args("/h/hq-backups", Some("/h/hq-backup.key"));
@@ -496,6 +511,7 @@ mod tests {
         assert!(!job.iter().any(|a| a == "--schedule"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_secret_a_job_cannot_hold_is_refused() {
         let mut args = pull_args("/h/hq-backups", None);
