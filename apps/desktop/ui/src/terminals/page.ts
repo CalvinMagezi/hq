@@ -2,7 +2,7 @@
 // textContent, never as markup.
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { PaneTerm } from './pane'
 import * as recent from './recent'
@@ -255,11 +255,63 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       void act({ type: 'close_space', space: space.id })
     })
     row.append(close)
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      openMenu(e.clientX, e.clientY, [
+        { label: 'Rename', run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
+        { label: 'Copy path', run: () => void copy(space.folder) },
+        { label: 'Show in Finder', run: () => void backend.reveal(space.id).catch((err) => (footEl.textContent = String(err))) },
+        { label: 'Close space', run: () => void act({ type: 'close_space', space: space.id }) },
+      ])
+    })
     row.addEventListener('click', () => {
       // Already the one on show: nothing to do, and the row stays put so a double-click can rename it.
       if (!on || current !== 'terminals') void act({ type: 'show_space', space: space.id })
     })
     return row
+  }
+
+  // ---- the right-click menu ------------------------------------------------------------------
+  let menuEl: HTMLElement | undefined
+  function closeMenu(): void {
+    menuEl?.remove()
+    menuEl = undefined
+  }
+  function openMenu(x: number, y: number, items: Array<{ label: string; run: () => void }>): void {
+    closeMenu()
+    const el = h(doc, 'div', 'menu', '', { role: 'menu' })
+    for (const item of items) {
+      const b = h(doc, 'button', '', item.label, { type: 'button', role: 'menuitem' })
+      b.addEventListener('click', () => {
+        closeMenu()
+        item.run()
+      })
+      el.append(b)
+    }
+    doc.body.append(el)
+    // Kept inside the window.
+    el.style.left = `${Math.max(4, Math.min(x, window.innerWidth - el.offsetWidth - 4))}px`
+    el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 4))}px`
+    menuEl = el
+  }
+  doc.addEventListener('pointerdown', (e) => {
+    if (menuEl && !menuEl.contains(e.target as Node)) closeMenu()
+  })
+  doc.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenu()
+  })
+  window.addEventListener('blur', closeMenu)
+
+  async function copy(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text)
+      footEl.textContent = `Copied ${text}`
+      setTimeout(() => {
+        if (footEl.textContent === `Copied ${text}`) footEl.textContent = ''
+      }, 2500)
+    } catch (e) {
+      footEl.textContent = `Could not copy: ${String(e)}`
+    }
   }
 
   function hqRow(entry: (typeof HQ_VIEWS)[number]): HTMLElement {
@@ -727,6 +779,28 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const timers = [beat, setInterval(() => void refresh(), POLL_MS), setInterval(drawStatus, CLOCK_MS)]
   void backend.onPane((event) => (watched?.term.id === event.pane ? watched.term : terms.get(event.pane))?.handle(event)).then((u) => unlisteners.push(u))
   void backend.onCommand(run).then((u) => unlisteners.push(u))
+  // Files dropped from Finder: on the sidebar a folder becomes a space; on a terminal the paths are
+  // typed there, quoted, as Terminal does.
+  void backend
+    .onDrop((paths, x) => {
+      if (current !== 'terminals' || paths.length === 0) return
+      if (x < side.shown(sidebar)) {
+        void (async () => {
+          for (const path of paths) {
+            try {
+              await openFolder(path)
+            } catch (e) {
+              footEl.textContent = String(e)
+            }
+          }
+        })()
+      } else {
+        // Over a helper's view, the paths go to the helper (a watched one takes no typing).
+        const target = watched ? watched.term : terms.get(focused() ?? '')
+        target?.paste(`${paths.map(shellQuote).join(' ')} `)
+      }
+    })
+    .then((u) => unlisteners.push(u))
   void backend
     .onView((name) => {
       current = name
