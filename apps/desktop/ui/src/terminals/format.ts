@@ -141,3 +141,12 @@ export function wholePath(typed: string): string {
   const rest = typed.slice(2)
   return rest.startsWith('/') || rest.startsWith('~') ? rest : typed
 }
+
+/** What a tab's agents ask of the person: `blocked` when one needs them, `working` when one is at
+ * it, else nothing. For the mark on the tab. */
+export function tabNeed(rows: AgentRow[], tab: string): 'blocked' | 'working' | undefined {
+  const mine = rows.filter((r) => r.tab === tab)
+  if (mine.some((r) => r.need === 'blocked')) return 'blocked'
+  if (mine.some((r) => r.need === 'working')) return 'working'
+  return undefined
+}

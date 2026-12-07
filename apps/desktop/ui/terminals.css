@@ -130,3 +130,9 @@ input { font: inherit; color: inherit; }
 #app.rail .dot { width: 26px; height: 26px; border-radius: 7px; font-size: 13px; font-weight: 700; color: #17181b; display: flex; align-items: center; justify-content: center; }
 #app.rail .row.on .dot { box-shadow: 0 0 0 2px var(--side), 0 0 0 3px var(--accent); }
 #app.rail .mark { width: 12px; }
+.group.fold { cursor: pointer; align-items: center; }
+.group.fold:hover { color: var(--ink); }
+.group.fold .ico { margin-right: -2px; }
+.tab .mark { width: 12px; }
+#new-space-list .group { padding: 6px 7px 2px; }
+#new-space-list .row.recent .ico { flex: none; }

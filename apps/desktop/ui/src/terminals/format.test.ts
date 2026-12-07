@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agentRows, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { agentRows, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -114,5 +114,16 @@ describe('wholePath', () => {
     expect(wholePath('~/')).toBe('~/')
     expect(wholePath('~/Documents/hq')).toBe('~/Documents/hq')
     expect(wholePath('/tmp')).toBe('/tmp')
+  })
+})
+
+describe('the mark on a tab', () => {
+  const row = (tab: string, need: PaneInfo['need']) => ({ pane: 'p', space: 's', tab, label: 'l', need, secs: 0 })
+  test('needing you beats working, and a tab with neither has no mark', () => {
+    const rows = [row('b1', 'working'), row('b1', 'blocked'), row('b2', 'working'), row('b3', 'idle')]
+    expect(tabNeed(rows, 'b1')).toBe('blocked')
+    expect(tabNeed(rows, 'b2')).toBe('working')
+    expect(tabNeed(rows, 'b3')).toBeUndefined()
+    expect(tabNeed(rows, 'zz')).toBeUndefined()
   })
 })

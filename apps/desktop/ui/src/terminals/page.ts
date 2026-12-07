@@ -1,9 +1,10 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
 import type { Backend } from './api'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow } from './format'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, initial, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow } from './format'
 import { icon, type IconName } from './icons'
 import { PaneTerm } from './pane'
+import * as recent from './recent'
 import * as side from './sidebar'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, Space, Tab, View } from './types'
@@ -59,6 +60,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let stopped = false
   let sidebar = side.load(localStorage)
   let dragging = false
+  let recents = recent.load(localStorage)
+  let idleFolded = localStorage.getItem('hq.idle-folded') === '1'
   const unlisteners: Array<() => void> = []
   /** Settles when the terminal host runs (or could not be started, which the foot says). */
   let hostSettled = false
@@ -236,7 +239,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function drawSide(v: View): void {
     const space = activeSpace(v.layout)
     const rows = agentRows(v)
-    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable, current])
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable, current, idleFolded])
     if (key === lastSide) return
     lastSide = key
     const onTerminals = current === 'terminals'
@@ -246,16 +249,28 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const focusedPane = focused()
     const g = groups(rows)
     const parts: HTMLElement[] = []
-    const section = (title: string, cls: string, items: AgentRow[]) => {
+    const section = (title: string, cls: string, items: AgentRow[], foldable = false) => {
       if (items.length === 0) return
-      parts.push(h(doc, 'div', `group ${cls}`, title, {}))
-      const count = h(doc, 'span', '', String(items.length))
-      parts[parts.length - 1].append(count)
+      const head = h(doc, 'div', `group ${cls}${foldable ? ' fold' : ''}`, title, {})
+      head.append(h(doc, 'span', '', String(items.length)))
+      if (foldable) {
+        head.setAttribute('role', 'button')
+        head.title = idleFolded ? 'Show these agents' : 'Hide these agents'
+        head.prepend(icon(doc, idleFolded ? 'right' : 'down', 10))
+        head.addEventListener('click', () => {
+          idleFolded = !idleFolded
+          localStorage.setItem('hq.idle-folded', idleFolded ? '1' : '0')
+          lastSide = ''
+          if (view) drawSide(view)
+        })
+      }
+      parts.push(head)
+      if (foldable && idleFolded) return
       for (const r of items) parts.push(agentRow(r, onTerminals && r.pane === focusedPane))
     }
     section('Needs you', 'blocked', g.blocked)
     section('Working', 'working', g.working)
-    section('Idle', 'idle', g.idle)
+    section('Idle', 'idle', g.idle, true)
     if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
     agentsEl.replaceChildren(...parts)
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
@@ -266,7 +281,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const space = activeSpace(v.layout)
     const tab = activeTab(space)
     const labels = space?.tabs.map((t) => tabLabel(t, v.panes[t.focus])) ?? []
-    const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id)])
+    const rows = agentRows(v)
+    const needs = space?.tabs.map((t) => tabNeed(rows, t.id)) ?? []
+    const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id), needs])
     if (key !== lastTabs) {
       lastTabs = key
       const items: HTMLElement[] = (space?.tabs ?? []).map((t, i) => {
@@ -276,6 +293,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
           e.stopPropagation()
           renameIn(labelEl, t.name ?? labels[i], (name) => void act({ type: 'rename_tab', tab: t.id, name }))
         })
+        const need = needs[i]
+        if (need) {
+          const mark = h(doc, 'span', 'mark')
+          mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
+          mark.title = need === 'working' ? 'An agent here is working' : 'An agent here needs you'
+          el.append(mark)
+        }
         el.append(labelEl)
         const close = h(doc, 'button', 'close', '×', { title: 'Close terminal', 'aria-label': 'Close terminal' })
         close.addEventListener('click', (e) => {
@@ -437,8 +461,25 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     markFocus()
   }
 
+  /** Makes a space of `folder`, remembering it for the picker. */
+  async function openFolder(folder: string): Promise<void> {
+    show(await backend.act({ type: 'new_space', folder }))
+    recents = recent.remember(recents, folder)
+    recent.save(localStorage, recents)
+    closeNewSpace()
+  }
+
   async function suggest(): Promise<void> {
     const found = await backend.complete(wholePath(newSpaceInput.value)).catch(() => [])
+    const typed = wholePath(newSpaceInput.value)
+    const open = view?.layout.spaces.map((sp) => sp.folder) ?? []
+    const again = typed === '~/' || typed === '' ? recent.offer(recents, open) : []
+    const previous = again.map((path) => {
+      const row = h(doc, 'button', 'row recent', folderName(path), { type: 'button', title: path })
+      row.prepend(icon(doc, 'folder', 13))
+      row.addEventListener('click', () => void openFolder(path).catch((err) => (newSpaceError.textContent = String(err))))
+      return row
+    })
     const rows = found.map((path) => {
       const row = h(doc, 'button', 'row', folderName(path), { type: 'button', title: path })
       row.addEventListener('click', () => {
@@ -448,7 +489,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       })
       return row
     })
-    newSpaceList.replaceChildren(...rows)
+    const lead = previous.length > 0 ? [h(doc, 'div', 'group', 'Recent'), ...previous, ...(rows.length > 0 ? [h(doc, 'div', 'group', 'Folders')] : [])] : []
+    newSpaceList.replaceChildren(...lead, ...rows)
   }
 
   newSpaceInput.addEventListener('input', () => {
@@ -477,8 +519,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     } else if (e.key === 'Enter') {
       e.preventDefault()
       try {
-        show(await backend.act({ type: 'new_space', folder: wholePath(newSpaceInput.value) }))
-        closeNewSpace()
+        await openFolder(wholePath(newSpaceInput.value))
       } catch (err) {
         newSpaceError.textContent = String(err)
       }
@@ -492,8 +533,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         newSpaceInput.focus()
         return
       }
-      show(await backend.act({ type: 'new_space', folder: picked }))
-      closeNewSpace()
+      await openFolder(picked)
     } catch (err) {
       newSpaceError.textContent = String(err)
     }
