@@ -70,6 +70,8 @@ pub struct ImportReport {
     pub hidden_skipped: Vec<String>,
     /// Kept formulas that use `TODAY` or `NOW`, which are not compared with the saved value.
     pub volatile: usize,
+    /// Kept formulas the file holds no saved answer for, so there was nothing to compare.
+    pub unsaved: usize,
     /// Charts the workbook holds, and how many of them came across as `plot` blocks.
     pub charts_found: usize,
     pub charts_kept: usize,
@@ -321,6 +323,12 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
                 report.volatile += 1;
                 continue;
             }
+            // A file written by a program that does not calculate (a script, a library) saves no
+            // answer to compare with: nothing to disagree with, and the report says so.
+            if cell.kind == ValueKind::Empty && cell.value.is_empty() {
+                report.unsaved += 1;
+                continue;
+            }
             if !same_as_saved(&wb.get(si, col, row), cell) {
                 let sr = &mut report.sheets[si];
                 sr.differs_total += 1;
@@ -468,6 +476,14 @@ pub fn report_text(r: &ImportReport) -> String {
             "{} formula{} use TODAY or NOW and were not compared with the file.",
             r.volatile,
             if r.volatile == 1 { "" } else { "s" }
+        );
+    }
+    if r.unsaved > 0 {
+        let _ = writeln!(
+            out,
+            "{} formula{} had no saved answer in the file (it was written by a program that does not calculate), so the answers are this note's own.",
+            r.unsaved,
+            if r.unsaved == 1 { "" } else { "s" }
         );
     }
     for s in &r.sheets {

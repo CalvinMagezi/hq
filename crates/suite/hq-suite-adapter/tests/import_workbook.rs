@@ -198,3 +198,44 @@ fn a_column_of_numbers_stays_numbers_so_a_sum_over_it_adds_up() {
         "the ledger's column types: {note}"
     );
 }
+
+#[test]
+fn a_formula_with_no_saved_answer_is_not_listed_as_different() {
+    // A workbook written by a script saves formulas with no value: nothing to compare with.
+    let sheet1 = sheet(&[
+        &(text("A1", "n") + &text("B1", "twice")),
+        r#"<c r="A2"><v>4</v></c><c r="B2"><f>A2*2</f></c>"#,
+    ]);
+    let mut buf = std::io::Cursor::new(Vec::new());
+    {
+        let mut z = zip::ZipWriter::new(&mut buf);
+        let o = zip::write::SimpleFileOptions::default();
+        let workbook = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Only" sheetId="1" r:id="rId1"/></sheets></workbook>"#;
+        let rels = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#;
+        for (name, data) in [
+            ("[Content_Types].xml", CONTENT_TYPES),
+            ("_rels/.rels", ROOT_RELS),
+            ("xl/workbook.xml", workbook),
+            ("xl/_rels/workbook.xml.rels", rels),
+            ("xl/styles.xml", STYLES),
+            ("xl/worksheets/sheet1.xml", sheet1.as_str()),
+        ] {
+            z.start_file(name, o).unwrap();
+            z.write_all(data.as_bytes()).unwrap();
+        }
+        z.finish().unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().join("vault");
+    std::fs::create_dir_all(&vault).unwrap();
+    let file = dir.path().join("script.xlsx");
+    std::fs::write(&file, buf.into_inner()).unwrap();
+    let r = import_workbook(&vault, &file, &ImportOptions::default()).unwrap();
+    assert_eq!(r.unsaved, 1);
+    assert_eq!(r.sheets[0].differs_total, 0);
+    assert!(
+        report_text(&r).contains("no saved answer"),
+        "{}",
+        report_text(&r)
+    );
+}
