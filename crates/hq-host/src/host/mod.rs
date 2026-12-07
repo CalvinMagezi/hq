@@ -31,7 +31,7 @@ const DEFAULT_COLS: u16 = 120;
 const DEFAULT_SCROLLBACK_ROWS: usize = 10_000;
 /// Rows and columns each must be in `1..=MAX_DIMENSION`; the screen grid is
 /// allocated up front and a zero size panics inside the emulator.
-const MAX_DIMENSION: u16 = 1000;
+pub(crate) const MAX_DIMENSION: u16 = 1000;
 const MAX_SCROLLBACK_ROWS: usize = 100_000;
 /// Pause between pasting a prompt and pressing Enter, so a TUI that handles the
 /// paste first does not swallow the Enter.
