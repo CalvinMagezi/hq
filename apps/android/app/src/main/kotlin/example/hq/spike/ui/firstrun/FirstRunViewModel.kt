@@ -51,6 +51,8 @@ data class FirstRunUi(
     val movedForgot: Boolean = false,
     val confirmFresh: Boolean = false,
     val gift: GiftUi = GiftUi(),
+    /** A line at the top of the model step, such as why a restored phone still needs an AI sign-in. */
+    val notice: String? = null,
 )
 
 class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app) {
@@ -100,7 +102,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         onPassphrase = { v -> mutableUi.update { it.copy(passphrase = v, error = null) } },
         onKeyFile = { uri, name -> mutableUi.update { it.copy(keyFile = uri, keyFileName = name, error = null) } },
         onRunRestore = ::restore,
-        onContinue = { go(FirstRunLogic.next(Step.Restore)) },
+        onContinue = ::afterRestore,
         onAddKeys = { go(Step.Model) },
         onStartFresh = { mutableUi.update { it.copy(confirmFresh = true) } },
         onKeepNotes = { mutableUi.update { it.copy(confirmFresh = false) } },
@@ -108,6 +110,8 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         onMovedRestore = { go(Step.Restore) },
         onNotesOnly = { prepareMoved(notesOnly = true) },
         onGift = { go(Step.Gift) },
+        onCopilot = { go(Step.Copilot) },
+        onCopilotNext = { go(Step.Start) },
         gift = GiftActions(
             onMode = { m -> mutableUi.update { it.copy(gift = it.gift.copy(mode = m, line = null, link = "")) } },
             onLink = { v -> mutableUi.update { it.copy(gift = it.gift.copy(link = v.take(PairLink.MAX_CHARS), line = null)) } },
@@ -253,7 +257,7 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
     private fun go(target: Step) {
         val step = if (target == Step.Chat || target == Step.Notify) Step.Start else target
         store.save(step)
-        mutableUi.update { it.copy(step = step, error = null, checkResult = null, restored = false, words = "") }
+        mutableUi.update { it.copy(step = step, error = null, checkResult = null, restored = false, words = "", notice = null) }
     }
 
     private fun back() {
@@ -370,7 +374,20 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
                     is RestoreOutcome.Failed -> it.copy(restoring = false, error = FirstRunWords.restoreFailedWith(outcome.reason))
                 }
             }
-            if (outcome == RestoreOutcome.Done) store.save(Step.Start)
+            if (outcome == RestoreOutcome.Done) store.save(FirstRunLogic.afterRestore(withContext(Dispatchers.IO) { KeyVault.hasModelKey(getApplication<Application>()) }))
+        }
+    }
+
+    /**
+     * Next, after a restore. Sign-ins never travel in a backup, so with none on this phone the person goes to the model
+     * step, told why, rather than to a Start that would open a chat nothing answers.
+     */
+    private fun afterRestore() {
+        viewModelScope.launch {
+            val keyed = withContext(Dispatchers.IO) { KeyVault.hasModelKey(getApplication<Application>()) }
+            val target = FirstRunLogic.afterRestore(keyed)
+            go(target)
+            if (target == Step.Model) mutableUi.update { it.copy(notice = CopilotWords.RESTORED_NO_KEY) }
         }
     }
 }
@@ -401,6 +418,8 @@ class FirstRunActions(
     val onMovedRestore: () -> Unit = {},
     val onNotesOnly: () -> Unit = {},
     val onGift: () -> Unit = {},
+    val onCopilot: () -> Unit = {},
+    val onCopilotNext: () -> Unit = {},
     val gift: GiftActions? = null,
 )
 

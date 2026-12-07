@@ -22,12 +22,17 @@ pub async fn run(
     model: Option<&str>,
     write: bool,
     agents: bool,
+    host: Option<&str>,
 ) -> Result<()> {
     match sub {
         "link" => link(config, model, write).await,
         "init" => init(&std::env::current_dir()?, agents),
+        "signin" => super::copilot_signin::signin(config, host).await,
+        "signout" => super::copilot_signin::signout(),
+        "status" => super::copilot_signin::status(config).await,
         other => bail!(
-            "unknown subcommand `{other}`; use `hq copilot link [--model M] [--write]` or `hq copilot init [--agents]`"
+            "unknown subcommand `{other}`; use `hq copilot signin [--host name.ghe.com]`, `hq copilot signout`, \
+             `hq copilot status`, `hq copilot link [--model M] [--write]` or `hq copilot init [--agents]`"
         ),
     }
 }

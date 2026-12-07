@@ -14,6 +14,12 @@ use serde_json::{Value, json};
 use crate::copilot_credits;
 use crate::registry::HqTool;
 
+mod link;
+pub use link::{
+    Done as LinkDone, Prepared as LinkPrepared, TOKEN_ENV as COPILOT_TOKEN_ENV,
+    apply as apply_copilot_link, choose_model, commit as commit_copilot_link,
+    prepare as prepare_copilot_link, store_and_commit as store_and_commit_copilot_link,
+};
 mod picker;
 pub use picker::{Catalog, PickerList, load_catalog, picker_list};
 

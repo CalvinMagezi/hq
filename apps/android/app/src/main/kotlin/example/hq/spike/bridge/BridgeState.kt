@@ -43,6 +43,25 @@ sealed interface GiftState {
     val inFlight: Boolean get() = this is Connecting || this is ShowDigits || this is Checking || this is Saving
 }
 
+/**
+ * Connecting a Copilot seat, personal or an organization's. Never holds the token. [Failed] carries hq's own sentences:
+ * what happened, and the one thing to do next.
+ */
+sealed interface CopilotState {
+    data object Idle : CopilotState
+    /** Asked; waiting for the bridge to start and for GitHub to give a code. */
+    data object Starting : CopilotState
+    /** Show [userCode] and the page; [endsAt] is a wall-clock time in milliseconds, so the screen can count down. */
+    data class Code(val userCode: String, val verificationUri: String, val endsAt: Long) : CopilotState
+    data object Checking : CopilotState
+    /** The seat works and the token is being sealed on this phone. */
+    data class Saving(val line: String, val model: String) : CopilotState
+    data class Done(val line: String, val model: String) : CopilotState
+    data class Failed(val reason: String, val message: String, val next: String) : CopilotState
+
+    val inFlight: Boolean get() = this is Starting || this is Code || this is Checking || this is Saving
+}
+
 /** Everything the pairing screens show about the bridge process. */
 data class BridgeState(
     val enabled: Boolean = false,
@@ -56,6 +75,7 @@ data class BridgeState(
     val join: JoinState = JoinState.Idle,
     val peers: List<BridgePeer>? = null,
     val gift: GiftState = GiftState.Idle,
+    val copilot: CopilotState = CopilotState.Idle,
     val line: String? = null,
     val lineIsError: Boolean = false,
 )
@@ -93,6 +113,9 @@ object BridgeReducer {
             "provision_receive" -> s.copy(gift = GiftState.Failed(GiftFailure.Other, e.message))
             // The key is sealed; only the giver's model could not be written, so HQ starts on the provider's usual one.
             "provision_saved" -> s.copy(gift = GiftState.Done((s.gift as? GiftState.Saving)?.from.orEmpty(), ""))
+            "copilot_signin" -> s.copy(copilot = CopilotState.Failed("other", e.message, COPILOT_TRY_AGAIN))
+            // The token is sealed; only the model could not be written, so HQ keeps the one it had.
+            "copilot_saved" -> s.copy(copilot = CopilotState.Done((s.copilot as? CopilotState.Saving)?.line.orEmpty(), ""))
             else -> s.copy(line = e.message, lineIsError = true)
         }
         is BridgeEvent.ProvisionDigits -> s.copy(gift = GiftState.ShowDigits(e.value))
@@ -100,6 +123,14 @@ object BridgeReducer {
         is BridgeEvent.ProvisionGiven -> s.copy(gift = GiftState.Saving(e.from))
         is BridgeEvent.ProvisionDone -> s.copy(gift = GiftState.Done((s.gift as? GiftState.Saving)?.from.orEmpty(), e.model))
         is BridgeEvent.ProvisionFailed -> s.copy(gift = GiftState.Failed(GiftFailure.of(e.reason), e.why))
+        is BridgeEvent.CopilotCode -> s.copy(copilot = CopilotState.Code(e.userCode, e.verificationUri, now + e.expiresInSecs * MS_PER_SEC))
+        BridgeEvent.CopilotChecking -> s.copy(copilot = CopilotState.Checking)
+        is BridgeEvent.CopilotGiven -> s.copy(copilot = CopilotState.Saving(e.line, e.model))
+        is BridgeEvent.CopilotDone -> {
+            val saving = s.copilot as? CopilotState.Saving
+            s.copy(copilot = CopilotState.Done(saving?.line.orEmpty(), e.model.ifBlank { saving?.model.orEmpty() }))
+        }
+        is BridgeEvent.CopilotFailed -> s.copy(copilot = CopilotState.Failed(e.reason, e.message, e.next))
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
     }
@@ -111,7 +142,14 @@ object BridgeReducer {
         peers = null,
         join = if (s.join is JoinState.Connecting || s.join is JoinState.ShowDigits) JoinState.Failed(BRIDGE_STOPPED) else s.join,
         gift = if (s.gift.inFlight) GiftState.Failed(GiftFailure.Stopped, BRIDGE_STOPPED) else s.gift,
+        copilot = if (s.copilot.inFlight) CopilotState.Failed("other", COPILOT_STOPPED, COPILOT_TRY_AGAIN) else s.copilot,
     )
+
+    /** A Copilot sign-in left on screen when its screen closed is no longer something to show. */
+    fun resetCopilot(s: BridgeState): BridgeState = s.copy(copilot = CopilotState.Idle)
+
+    const val COPILOT_STOPPED = "The connection to HQ stopped before the sign-in finished. Nothing changed."
+    const val COPILOT_TRY_AGAIN = "Start again."
 
     /** A gift left on screen when its screen closed is no longer something to show. */
     fun resetGift(s: BridgeState): BridgeState = s.copy(gift = GiftState.Idle)

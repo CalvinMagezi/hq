@@ -270,7 +270,18 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             model,
             write,
             agents,
-        } => commands::copilot::run(config, &sub, model.as_deref(), write, agents).await,
+            host,
+        } => {
+            commands::copilot::run(
+                config,
+                &sub,
+                model.as_deref(),
+                write,
+                agents,
+                host.as_deref(),
+            )
+            .await
+        }
 
         // Chat
         Commands::Chat {

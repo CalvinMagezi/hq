@@ -3,6 +3,7 @@ package example.hq.spike.bridge
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import example.hq.spike.HubService
 import example.hq.spike.KeyVault
 import java.io.BufferedReader
 import java.io.File
@@ -150,6 +151,34 @@ object BridgeSupervisor {
         return sent
     }
     fun forgetGift() = flow.update(BridgeReducer::resetGift)
+
+    /** The sign-in command, held until the bridge has started: it is sent the moment `ready` arrives. */
+    @Volatile private var pendingCopilot: String? = null
+
+    /**
+     * Connects a Copilot seat: asks hq for a GitHub code, shows it, and seals the token that comes back in [handle]. [host] is
+     * the `name.ghe.com` address of an organization on GitHub Enterprise Cloud, or null for github.com. The bridge is started
+     * if it is not running, and goes off again when [stopUnlessEnabled] is called.
+     */
+    fun startCopilot(context: Context, host: String?) {
+        flow.update { it.copy(copilot = CopilotState.Starting) }
+        val line = BridgeWire.copilotSignin(host)
+        startForPairing(context)
+        if (state.value.running && send(line)) return
+        pendingCopilot = line
+    }
+
+    /** Stops waiting for GitHub. A token that is already being sealed is not undone. */
+    fun cancelCopilot() {
+        pendingCopilot = null
+        if (state.value.copilot !is CopilotState.Saving) send(BridgeWire.copilotCancel())
+        flow.update(BridgeReducer::resetCopilot)
+    }
+
+    fun forgetCopilot() = flow.update(BridgeReducer::resetCopilot)
+
+    /** A sign-in that ended on this side, without the bridge: the screen shows it like one the bridge reported. */
+    fun copilotFailed(message: String, next: String) = flow.update { it.copy(copilot = CopilotState.Failed("other", message, next)) }
     /** A gift that ended on this side, before or without the bridge: the screen shows it like one the bridge reported. */
     fun giftFailed(reason: GiftFailure) = flow.update { it.copy(gift = GiftState.Failed(reason, "")) }
     fun forgetTicketEnd() = flow.update { it.copy(ticketEnd = null) }
@@ -218,7 +247,13 @@ object BridgeSupervisor {
         Log.i(TAG, "bridge: ${event.javaClass.simpleName}")
         flow.update { BridgeReducer.reduce(it, event, System.currentTimeMillis()) }
         if (event is BridgeEvent.ProvisionGiven) sealGift(context, event)
-        if (event is BridgeEvent.Ready) refreshPeers()
+        if (event is BridgeEvent.CopilotGiven) sealCopilot(context, event)
+        // hq reads the sealed token when it starts, so it starts again once the model is written.
+        if (event is BridgeEvent.CopilotDone) HubService.restartHq()
+        if (event is BridgeEvent.Ready) {
+            refreshPeers()
+            pendingCopilot?.let { line -> pendingCopilot = null; send(line) }
+        }
         if (event is BridgeEvent.Joined || (event is BridgeEvent.Decision && event.result == "paired")) {
             rememberPairing(context)
             refreshPeers()
@@ -241,6 +276,16 @@ object BridgeSupervisor {
         }
         if (failure == null) send(BridgeWire.provisionSaved())
         else giftFailed(failure)
+    }
+
+    /**
+     * Seals the Copilot token the account signed in with, as a typed key is sealed, then tells `hq` so it writes the model.
+     * Only the one name hq reads for Copilot.
+     */
+    private fun sealCopilot(context: Context, given: BridgeEvent.CopilotGiven) {
+        val refused = given.credential != CopilotCredentials.NAME || KeyVault.put(context, given.credential, given.token) != null
+        if (refused) copilotFailed(CopilotCredentials.NOT_SEALED, CopilotCredentials.NOT_SEALED_NEXT)
+        else send(BridgeWire.copilotSaved())
     }
 
     private fun launch(context: Context): Process {
