@@ -122,6 +122,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
     }
     // Second pass: read the values back and make the cells.
     let mut sheets = Vec::new();
+    let mut more = 0usize;
     for ((spec, &si), sheet_kinds) in specs.iter().zip(&indices).zip(&kinds) {
         let name = names[sheets.len()].clone();
         let mut rows: Vec<Vec<(u32, Cell)>> = Vec::new();
@@ -146,7 +147,18 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                 let cell = match &sheet_kinds[r][c] {
                     Some(f) => {
                         report.formulas += 1;
-                        let value = cached(book.get(si, c as u32, r as u32 + 1));
+                        let shown = book.get(si, c as u32, r as u32 + 1);
+                        if let Value::Err(e) = &shown {
+                            warn(
+                                &mut report,
+                                &mut more,
+                                format!(
+                                    "Sheet \"{name}\", cell {} (={f}) calculates to {e}.",
+                                    cell_ref(c as u32, r + 1)
+                                ),
+                            );
+                        }
+                        let value = cached(shown);
                         if value.is_none() {
                             report.formulas_without_value += 1;
                         }
@@ -156,7 +168,24 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                             style,
                         })
                     }
-                    None => plain_cell(text, spec.types.get(c), style),
+                    None => {
+                        if let Some(ty) = spec.types.get(c)
+                            && is_numeric_type(ty)
+                            && !text.trim().is_empty()
+                            && matches!(typed_literal(text, Some(ty)), Typed::Text)
+                        {
+                            warn(
+                                &mut report,
+                                &mut more,
+                                format!(
+                                    "Sheet \"{name}\", cell {}: \"{}\" is not a number, so it stays text in a column typed for numbers.",
+                                    cell_ref(c as u32, r + 1),
+                                    text.chars().take(30).collect::<String>()
+                                ),
+                            );
+                        }
+                        plain_cell(text, spec.types.get(c), style)
+                    }
                 };
                 if let Some(cell) = cell {
                     if widths.len() <= c {
@@ -195,6 +224,9 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                 .map(|(i, _)| i as u32)
                 .collect(),
         });
+    }
+    if more > 0 {
+        report.warnings.push(format!("{more} more like these."));
     }
     Built { sheets, report }
 }
@@ -267,6 +299,22 @@ fn group(n: f64, decimals: usize) -> String {
         out.insert(0, '-');
     }
     out
+}
+
+/// Lists a warning while there is room for it, else counts it.
+fn warn(report: &mut XlsxReport, more: &mut usize, line: String) {
+    if report.warnings.len() < crate::MAX_WARNINGS {
+        report.warnings.push(line);
+    } else {
+        *more += 1;
+    }
+}
+
+fn is_numeric_type(ty: &ColType) -> bool {
+    matches!(
+        ty,
+        ColType::Int | ColType::Num | ColType::Pct | ColType::Money(_) | ColType::Date
+    )
 }
 
 /// The formula's body when the cell is a formula: `=B2*C2` gives `B2*C2`.

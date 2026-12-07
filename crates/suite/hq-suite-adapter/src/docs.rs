@@ -132,6 +132,8 @@ pub struct SlidesMade {
     pub unknown_layouts: Vec<String>,
     /// Sentences about a transition or colour that could not be used or is hard to read.
     pub look_problems: Vec<String>,
+    /// What a person would see wrong in the deck at once (see `quality::deck`).
+    pub warnings: Vec<String>,
 }
 
 /// `hq suite pptx <note> [--out file]`: the slides note as a native PowerPoint file. The level 1
@@ -149,6 +151,7 @@ pub fn render_slides(vault: &Path, note: &Path, out: Option<&Path>) -> Result<Sl
         cards: deck.cards.len(),
         pictures_placed: report.pictures_placed,
         pictures_left_out: report.pictures_left_out,
+        warnings: crate::quality::deck(&deck),
         unknown_layouts: deck.unknown_layouts,
         look_problems: deck.look_problems,
     })

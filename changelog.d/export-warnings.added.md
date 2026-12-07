@@ -1,0 +1,1 @@
+`office_export` now lists what a person would see wrong in the file (a slide with too many bullets, a table too wide to read, a chart that could only be written as a table, a formula that shows an error, text left as TBD) so the chat fixes the note and exports again. The office-authoring skill now says how to lay out a sheet, document and deck.

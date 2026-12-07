@@ -81,11 +81,15 @@ pub async fn export_to_exports_stamped(
     let mut entry = hq_tool_api::files::file_entry(vault, &rel);
     entry["note"] = json!(path);
     entry["fidelity"] = json!(done.fidelity);
-    Ok(json!({
+    let mut out = json!({
         "files": [entry],
         "web_path": rel,
         "fidelity": done.fidelity,
-    }))
+    });
+    if !done.warnings.is_empty() {
+        out["warnings"] = json!(done.warnings);
+    }
+    Ok(out)
 }
 
 /// The formats a note of this kind can be exported as, in the order the Export sheet lists them.
@@ -128,6 +132,7 @@ async fn export_snapshot(
     std::fs::write(dest, &done.output.bytes)?;
     Ok(hq_suite_adapter::author::Exported {
         fidelity: prepared.fidelity,
+        warnings: Vec::new(),
     })
 }
 
@@ -287,7 +292,8 @@ impl HqTool for OfficeExportTool {
          `format` is xlsx or csv (a note with sheets), docx (a document), pptx (a deck), pdf, or png (a dashboard as one picture to share). \
          The file is saved under Exports/ in the vault and returned as a `files` entry the chat \
          shows as a card. The result's `fidelity` says in one line what was kept; repeat it to \
-         the owner."
+         the owner. If it has `warnings` (a slide with too many bullets, a table too wide, a \
+         formula that errors), fix the note and export once more before sending."
     }
 
     fn parameters(&self) -> Value {
@@ -446,6 +452,42 @@ mod tests {
         let csv_text =
             std::fs::read_to_string(vault.path().join(csv["web_path"].as_str().unwrap())).unwrap();
         assert!(csv_text.contains("NVDA,120.5,10,1205,"), "{csv_text}");
+    }
+
+    #[tokio::test]
+    async fn an_export_names_what_a_person_would_see_wrong_and_a_clean_one_names_nothing() {
+        let vault = tempfile::tempdir().unwrap();
+        let (create, export) = author_tools(vault.path());
+        let bullets: String = (0..9).map(|i| format!("- point {i}\n")).collect();
+        let crowded = create
+            .execute(json!({"kind": "slides", "title": "Pitch", "content": format!("## Costs\n\n{bullets}\n## Plan\n\nTBD")}))
+            .await
+            .unwrap();
+        let out = export
+            .execute(json!({"path": crowded["note"], "format": "pptx"}))
+            .await
+            .unwrap();
+        let warnings = out["warnings"].as_array().expect("warnings listed");
+        let text = warnings
+            .iter()
+            .map(|w| w.as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            text.contains("Slide 2") && text.contains("9 bullets"),
+            "{text}"
+        );
+        assert!(text.contains("TBD"), "{text}");
+
+        let clean = create
+            .execute(json!({"kind": "slides", "title": "Pitch", "content": "## Problem\n\n- slow\n\n## Plan\n\n- fast"}))
+            .await
+            .unwrap();
+        let out = export
+            .execute(json!({"path": clean["note"], "format": "pptx"}))
+            .await
+            .unwrap();
+        assert!(out.get("warnings").is_none(), "{out}");
     }
 
     #[tokio::test]

@@ -424,3 +424,53 @@ fn a_row_that_only_starts_like_a_total_is_not_one() {
     let xml = part(&bytes, "xl/worksheets/sheet1.xml");
     assert!(xml.contains(r#"<autoFilter ref="A1:F4"/>"#), "{xml}");
 }
+
+#[test]
+fn a_formula_that_errors_and_text_in_a_number_column_are_reported() {
+    let sheet = SheetSpec {
+        name: "Sales".into(),
+        header: vec![
+            "Month".into(),
+            "Revenue".into(),
+            "Costs".into(),
+            "Margin".into(),
+        ],
+        types: vec![
+            ColType::Text,
+            ColType::Money("ugx".into()),
+            ColType::Money("ugx".into()),
+            ColType::Pct,
+        ],
+        rows: vec![
+            vec!["Sep".into(), "0".into(), "100".into(), "=(B2-C2)/B2".into()],
+            vec!["Oct".into(), "n/a".into(), "100".into(), "".into()],
+        ],
+    };
+    let (_, report) = write_xlsx(&[sheet]).unwrap();
+    assert_eq!(report.warnings.len(), 2, "{:?}", report.warnings);
+    assert!(report.warnings[0].contains("D2") && report.warnings[0].contains("#DIV/0!"));
+    assert!(report.warnings[1].contains("B3") && report.warnings[1].contains("n/a"));
+}
+
+#[test]
+fn a_clean_sheet_has_no_warnings_and_a_flood_is_capped() {
+    let (_, clean) = write_xlsx(&[stock_sheet()]).unwrap();
+    assert!(clean.warnings.is_empty(), "{:?}", clean.warnings);
+    let rows = (0..20)
+        .map(|i| vec![format!("n{i}"), "oops".into()])
+        .collect();
+    let sheet = SheetSpec {
+        name: "Bad".into(),
+        header: vec!["name".into(), "qty".into()],
+        types: vec![ColType::Text, ColType::Int],
+        rows,
+    };
+    let (_, report) = write_xlsx(&[sheet]).unwrap();
+    assert_eq!(
+        report.warnings.len(),
+        MAX_WARNINGS + 1,
+        "{:?}",
+        report.warnings
+    );
+    assert!(report.warnings.last().unwrap().contains("14 more"));
+}
