@@ -353,3 +353,74 @@ fn today_is_written_as_a_formula_with_no_saved_value() {
     let (_, report) = write_xlsx(&[sheet]).unwrap();
     assert_eq!(report.formulas_as_text, 0, "TODAY is an Excel function");
 }
+
+#[test]
+fn a_column_is_as_wide_as_the_value_it_shows_not_the_formula_that_made_it() {
+    let sheet = SheetSpec {
+        name: "Sales".into(),
+        header: vec![
+            "Month".into(),
+            "Tonnes".into(),
+            "Price".into(),
+            "Revenue".into(),
+        ],
+        types: vec![
+            ColType::Text,
+            ColType::Num,
+            ColType::Money("ugx".into()),
+            ColType::Money("ugx".into()),
+        ],
+        rows: vec![vec![
+            "Sep".into(),
+            "11".into(),
+            "1100".into(),
+            "=B2*1000*C2".into(),
+        ]],
+    };
+    let (bytes, _) = write_xlsx(&[sheet]).unwrap();
+    let xml = part(&bytes, "xl/worksheets/sheet1.xml");
+    // `UGX 12,100,000` is 14 characters, and a formula's own text is 11.
+    let col4 = xml.split("<col min=\"4\"").nth(1).unwrap();
+    let width: usize = col4
+        .split("width=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(width >= 16, "revenue column is {width} wide");
+    // A plain money cell is sized the same way (`UGX 1,100` is 9, not the 4 typed).
+    let col3 = xml.split("<col min=\"3\"").nth(1).unwrap();
+    assert!(!col3.starts_with(" max=\"3\" width=\"6\""));
+}
+
+#[test]
+fn a_header_is_filled_a_total_row_is_marked_and_the_data_can_be_filtered() {
+    let (bytes, _) = write_xlsx(&[stock_sheet()]).unwrap();
+    let styles = part(&bytes, "xl/styles.xml");
+    assert!(styles.contains(r#"fgColor rgb="FF1F4E79""#), "header fill");
+    assert!(
+        styles.contains(r#"horizontal="right""#),
+        "numeric header aligned right"
+    );
+    assert!(styles.contains(r#"style="double""#), "total row rule");
+    let sheet = part(&bytes, "xl/worksheets/sheet1.xml");
+    // The filter covers the header and the data rows, not the closing total row.
+    assert!(sheet.contains(r#"<autoFilter ref="A1:F3"/>"#), "{sheet}");
+    // A blank cell in the total row is still written, so the fill runs across the row.
+    assert!(sheet.contains(r#"<c r="C4" s=""#), "{sheet}");
+    // Printing fits the width on a landscape page.
+    assert!(sheet.contains(r#"fitToPage="1""#));
+    assert!(sheet.contains(r#"orientation="landscape""#));
+}
+
+#[test]
+fn a_row_that_only_starts_like_a_total_is_not_one() {
+    let mut sheet = stock_sheet();
+    sheet.rows[2][0] = "Totally new".into();
+    let (bytes, _) = write_xlsx(&[sheet]).unwrap();
+    let xml = part(&bytes, "xl/worksheets/sheet1.xml");
+    assert!(xml.contains(r#"<autoFilter ref="A1:F4"/>"#), "{xml}");
+}

@@ -1,0 +1,1 @@
+**A spreadsheet HQ makes opens ready to send.** Money and percentage columns no longer show `###` (a column was as wide as the formula that filled it, not the number it shows), the header row is filled with the accent blue and right-aligned over numbers, a `Total` row is marked, the data has a filter, and the page prints landscape on one page width.
