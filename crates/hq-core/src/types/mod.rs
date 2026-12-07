@@ -280,6 +280,30 @@ pub struct ImageAttachment {
 }
 
 impl ImageAttachment {
+    /// An attachment for the image file at `path`, typed by its extension. `None` for a file type
+    /// the model providers do not take (png, jpeg, gif and webp are the ones they all do).
+    pub fn from_path(path: &std::path::Path) -> Option<Self> {
+        let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+        let mime = match ext.as_str() {
+            "png" => "image/png",
+            "jpg" | "jpeg" => "image/jpeg",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            _ => return None,
+        };
+        Some(Self {
+            path: path.to_path_buf(),
+            mime_type: mime.to_string(),
+        })
+    }
+
+    /// The file's bytes as base64, for a provider that takes the data and its type apart (the
+    /// Anthropic Messages API) rather than as one data URL.
+    pub fn to_base64(&self) -> std::io::Result<String> {
+        use base64::Engine;
+        Ok(base64::engine::general_purpose::STANDARD.encode(std::fs::read(&self.path)?))
+    }
+
     /// Reads the file and returns a `data:<mime>;base64,<...>` URL suitable
     /// for an OpenAI-compatible vision request's `image_url.url` field.
     pub fn to_data_url(&self) -> std::io::Result<String> {
@@ -335,4 +359,46 @@ pub struct ToolResult {
 pub struct ToolResultContent {
     pub r#type: String,
     pub text: String,
+}
+
+/// `ToolResultContent::type` of a picture a tool wants its caller to see. `text` is the path of
+/// an image file. It is not words for the model: the session turns it into an image on the tool
+/// message (see [`ToolResult::images`]) and never prints it.
+pub const IMAGE_CONTENT_TYPE: &str = "image";
+
+impl ToolResultContent {
+    /// A picture to show the model, from the image file at `path`.
+    pub fn image(path: &std::path::Path) -> Self {
+        Self {
+            r#type: IMAGE_CONTENT_TYPE.to_string(),
+            text: path.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// Whether this item is a picture rather than text.
+    pub fn is_image(&self) -> bool {
+        self.r#type == IMAGE_CONTENT_TYPE
+    }
+}
+
+impl ToolResult {
+    /// The text of the result: every text item, joined. Pictures are not part of it.
+    pub fn text(&self) -> String {
+        self.content
+            .iter()
+            .filter(|c| !c.is_image())
+            .map(|c| c.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The pictures this result carries, as files the providers read when a request is built.
+    /// An item whose file type is not one the providers accept is left out.
+    pub fn images(&self) -> Vec<ImageAttachment> {
+        self.content
+            .iter()
+            .filter(|c| c.is_image())
+            .filter_map(|c| ImageAttachment::from_path(std::path::Path::new(&c.text)))
+            .collect()
+    }
 }

@@ -30,6 +30,15 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   prompt or the tool list (the cached prefix). Keep it that way; a hint that depended on what the
   person had used would break `docs/security/ADOPTION_DATA.md`. Shown and followed hints are
   counted in `hq_db::tool_routing`.
+- **Tool pictures.** A tool on `hq_tool_api::pictures::TOOLS` (today `look_at_image`) returns files
+  under `_hq_pictures`; `HqToolAdapter` turns them into `ToolResultContent::image`, the session stashes
+  them by call id (`session/tool_pictures.rs`) and `process_tool_results` puts them on the `Tool`
+  message's `image_parts`. `limit_for_request` keeps at most four in a request and none from before the
+  model last answered in words; the history keeps them. `hq_llm::tool_images::lift` moves them into a
+  user turn for chat completions and Responses (the Anthropic wire puts them inside `tool_result`), or
+  swaps them for a line of words when `model_reads_tool_pictures` says no. That list is separate from
+  `model_supports_vision`, which still gates the owner's own photos. Only the native chat registers the
+  tool, never the MCP registry. It is in `UNTRUSTED_SOURCE_TOOLS`: a picture can carry words.
 - **The front of a chat request stays put.** A provider's cache reads tool schemas, then the
   system message, then the history, so the first byte that differs from the last request costs the
   whole history behind it. Keep what depends on who is behind the turn (typed, helper-driven,
