@@ -371,8 +371,18 @@ impl HqTool for HqCoderTool {
         CODER_TOOL
     }
 
+    /// Read by the phone's per-turn hint ranker, which loads this tool on request: the words a
+    /// person asks with when no computer is involved.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Change code in a GitHub repository and open a pull request from the phone, with no computer: fix a bug, edit my website repo, add a feature, make a code change, and check on that coding job",
+        )
+    }
+
     fn description(&self) -> &str {
-        "Run HQ's own coding worker on GitHub. action start: repo, plus job (what should change) or \
+        "Run HQ's own coding worker on GitHub, for a change that ends as a pull request and needs no \
+         computer. Work that needs a laptop's tools or a local project folder goes to a helper \
+         (harness_session_spawn) instead. action start: repo, plus job (what should change) or \
          tasks (existing task ids, worked in order); optional notes (vault paths the worker may read), \
          budget_usd, credit_cap (Copilot credits), model (an enabled backend). status and list read jobs. \
          steer leaves the worker a note. stop ends a job. retry queues a stopped job again. feedback \

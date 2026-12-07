@@ -629,6 +629,7 @@ fn closing_step(reason: &str, has_tools: bool) -> String {
 }
 
 /// `driver_prompt` with what the helper said with `report_done`, when it did.
+#[cfg(test)]
 pub(crate) fn driver_prompt_with(
     row: &HarnessSessionRow,
     task: Option<&Task>,
