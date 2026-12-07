@@ -149,3 +149,9 @@ input { font: inherit; color: inherit; }
 #app.rail .mark { width: 12px; }
 #app.rail .side-helpers { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
 #app.rail .side-helpers .side-head { display: none; }
+.group.fold { cursor: pointer; align-items: center; }
+.group.fold:hover { color: var(--ink); }
+.group.fold .ico { margin-right: -2px; }
+.tab .mark { width: 12px; }
+#new-space-list .group { padding: 6px 7px 2px; }
+#new-space-list .row.recent .ico { flex: none; }
