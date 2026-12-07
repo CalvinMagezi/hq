@@ -383,11 +383,15 @@ impl HarnessSessionSpawnTool {
         // not the owner's own chat, and never the owner's messages.
         let prompt = match self.chat.as_ref() {
             Some(chat)
-                if crate::topic_read::topics_on(&self.db)
-                    && matches!(
-                        crate::harness_session::CwdBound::of(&args),
-                        crate::harness_session::CwdBound::Any
-                    ) =>
+                if hq_db::owner_prefs::topics_on(
+                    &self.db,
+                    hq_core::config::HqConfig::load()
+                        .map(|c| c.topics.enabled)
+                        .unwrap_or(false),
+                ) && matches!(
+                    crate::harness_session::CwdBound::of(&args),
+                    crate::harness_session::CwdBound::Any
+                ) =>
             {
                 match self
                     .db
