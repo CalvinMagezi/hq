@@ -1,0 +1,117 @@
+// The small words and numbers of the sidebar and the status line.
+import type { GitInfo, PaneInfo, Space, Tab, View } from './types'
+
+/** `<1m`, `2m`, `41m`, `1h`, `3d`: how long an agent has been at it. */
+export function elapsed(secs: number): string {
+  if (secs < 60) return '<1m'
+  const m = Math.floor(secs / 60)
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h}h`
+  return `${Math.floor(h / 24)}d`
+}
+
+/** `10:48`, 24 hours, in the person's own time. */
+export function clock(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `${two(now.getHours())}:${two(now.getMinutes())}`
+}
+
+export function folderName(folder: string): string {
+  const parts = folder.split('/').filter(Boolean)
+  return parts[parts.length - 1] ?? folder
+}
+
+export function spaceTitle(space: Space): string {
+  return space.name ?? folderName(space.folder)
+}
+
+/** `↓29`, `↑1`, both, or nothing. */
+export function distance(git: GitInfo | undefined): string {
+  if (!git) return ''
+  return [git.behind > 0 ? `↓${git.behind}` : '', git.ahead > 0 ? `↑${git.ahead}` : ''].filter(Boolean).join(' ')
+}
+
+const DOTS = ['#6ea8ff', '#f2c14e', '#a58bff', '#e5778a', '#6fcf97', '#56c2d6', '#f2994a', '#c28bd8']
+
+/** A space keeps its colour for good: it follows the number in its id (`s7`). */
+export function dotColor(spaceId: string): string {
+  const n = Number.parseInt(spaceId.slice(1), 10)
+  return DOTS[(Number.isFinite(n) ? n : 0) % DOTS.length]
+}
+
+/** What a tab is called: its own name, else the title its pane set, else the shell's name. */
+export function tabLabel(tab: Tab, info: PaneInfo | undefined): string {
+  if (tab.name) return tab.name
+  const title = info?.title?.trim()
+  if (title) return title
+  return 'zsh'
+}
+
+export interface AgentRow {
+  pane: string
+  space: string
+  tab: string
+  label: string
+  need: PaneInfo['need']
+  secs: number
+}
+
+/** The panes with an agent in them, with where each lives, ready for the Agents list. */
+export function agentRows(view: View): AgentRow[] {
+  const rows: AgentRow[] = []
+  for (const space of view.layout.spaces) {
+    for (const tab of space.tabs) {
+      for (const pane of paneIds(tab)) {
+        const info = view.panes[pane]
+        if (!info?.agent) continue
+        rows.push({
+          pane,
+          space: space.id,
+          tab: tab.id,
+          label: info.title?.trim() || spaceTitle(space),
+          need: info.need,
+          secs: info.age_secs,
+        })
+      }
+    }
+  }
+  return rows
+}
+
+function paneIds(tab: Tab): string[] {
+  const out: string[] = []
+  const walk = (n: Tab['root']): void => {
+    if (n.kind === 'pane') out.push(n.id)
+    else {
+      walk(n.a)
+      walk(n.b)
+    }
+  }
+  walk(tab.root)
+  return out
+}
+
+export interface Groups {
+  /** Waiting at a question or a permission: these come first. */
+  blocked: AgentRow[]
+  working: AgentRow[]
+  /** Idle, or finished a turn. */
+  idle: AgentRow[]
+}
+
+export function groups(rows: AgentRow[]): Groups {
+  const longest = (a: AgentRow, b: AgentRow) => b.secs - a.secs
+  const pick = (f: (r: AgentRow) => boolean) => rows.filter(f).sort(longest)
+  return {
+    blocked: pick((r) => r.need === 'blocked'),
+    working: pick((r) => r.need === 'working'),
+    idle: pick((r) => r.need !== 'blocked' && r.need !== 'working'),
+  }
+}
+
+/** `6 working`, or nothing when none is. */
+export function workingText(rows: AgentRow[]): string {
+  const n = rows.filter((r) => r.need === 'working').length
+  return n > 0 ? `${n} working` : ''
+}

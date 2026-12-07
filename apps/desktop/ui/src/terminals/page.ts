@@ -1,0 +1,388 @@
+// The Terminals window. Everything the host, a folder or a terminal says goes into the page with
+// textContent, never as markup.
+import type { Backend } from './api'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, workingText, type AgentRow } from './format'
+import { PaneTerm } from './pane'
+import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
+import type { Action, Space, Tab, View } from './types'
+
+const POLL_MS = 1500
+const CLOCK_MS = 10_000
+const SUGGEST_MS = 120
+
+type Attrs = Record<string, string>
+
+function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = '', attrs: Attrs = {}): HTMLElementTagNameMap[K] {
+  const el = doc.createElement(tag)
+  if (className) el.className = className
+  if (text) el.textContent = text
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
+  return el
+}
+
+export function startPage(backend: Backend, doc: Document = document): { stop(): void } {
+  const $ = <T extends HTMLElement>(id: string) => doc.getElementById(id) as T
+  const spacesEl = $('spaces')
+  const agentsEl = $('agents')
+  const tabsEl = $('tabs')
+  const stage = $('stage')
+  const empty = $('empty')
+  const footEl = $('side-foot')
+  const newSpace = $('new-space')
+  const newSpaceInput = $<HTMLInputElement>('new-space-input')
+  const newSpaceError = $('new-space-error')
+  const newSpaceList = $('new-space-list')
+
+  let view: View | undefined
+  const terms = new Map<string, PaneTerm>()
+  const dividers: HTMLElement[] = []
+  let lastSide = ''
+  let lastTabs = ''
+  let busy = false
+  let stopped = false
+  const unlisteners: Array<() => void> = []
+
+  // ---- doing things --------------------------------------------------------------------------
+  async function act(action: Action): Promise<void> {
+    try {
+      show(await backend.act(action))
+    } catch (e) {
+      footEl.textContent = String(e)
+    }
+  }
+
+  const focused = (): string | undefined => activeTab(activeSpace(view?.layout ?? { spaces: [] }))?.focus
+
+  function focusPane(pane: string): void {
+    if (focused() === pane) return
+    const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
+    if (tab) tab.focus = pane
+    markFocus()
+    void act({ type: 'focus', pane })
+  }
+
+  function run(command: string): void {
+    const layout = view?.layout
+    const space = layout && activeSpace(layout)
+    const tab = activeTab(space)
+    if (command === 'new_space') return openNewSpace()
+    if (!space || !tab) return
+    const pane = tab.focus
+    const go = (a: Action) => void act(a)
+    if (command === 'new_tab') return go({ type: 'new_tab', space: space.id })
+    if (command === 'split_right') return go({ type: 'split', pane, dir: 'right' })
+    if (command === 'split_down') return go({ type: 'split', pane, dir: 'down' })
+    if (command === 'close_pane') return go({ type: 'close_pane', pane })
+    if (command.startsWith('tab:')) {
+      const target = tabForNumber(space, Number(command.slice(4)))
+      return target ? go({ type: 'show_tab', tab: target.id }) : undefined
+    }
+    if (command === 'next_tab' || command === 'prev_tab') {
+      const target = around(space.tabs, tab.id, command === 'next_tab')
+      return target ? go({ type: 'show_tab', tab: target.id }) : undefined
+    }
+    if (command === 'next_space' || command === 'prev_space') {
+      const target = around(layout.spaces, space.id, command === 'next_space')
+      return target ? go({ type: 'show_space', space: target.id }) : undefined
+    }
+    if (command === 'next_pane' || command === 'prev_pane') {
+      const target = around(panesOf(tab.root).map((id) => ({ id })), pane, command === 'next_pane')
+      return target ? focusPane(target.id) : undefined
+    }
+  }
+
+  // ---- drawing -------------------------------------------------------------------------------
+  function show(next: View): void {
+    view = next
+    drawSide(next)
+    drawTabs(next)
+    drawStage(next)
+    drawStatus()
+  }
+
+  function spaceRow(space: Space, on: boolean, v: View): HTMLElement {
+    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id })
+    const dot = h(doc, 'span', 'dot')
+    dot.style.background = dotColor(space.id)
+    const git = v.git[space.id]
+    row.append(dot, h(doc, 'span', 'name', spaceTitle(space)))
+    if (git?.branch) row.append(h(doc, 'span', 'branch', git.branch))
+    const dist = distance(git)
+    if (dist) row.append(h(doc, 'span', 'dist', dist))
+    const close = h(doc, 'button', 'close', '×', { title: 'Close space', 'aria-label': 'Close space' })
+    close.addEventListener('click', (e) => {
+      e.stopPropagation()
+      void act({ type: 'close_space', space: space.id })
+    })
+    row.append(close)
+    row.addEventListener('click', () => void act({ type: 'show_space', space: space.id }))
+    return row
+  }
+
+  function agentRow(r: AgentRow, on: boolean): HTMLElement {
+    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
+    const mark = h(doc, 'span', 'mark')
+    if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
+    else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
+    else mark.append(h(doc, 'span', 'ring'))
+    row.append(mark, h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)))
+    row.addEventListener('click', async () => {
+      await act({ type: 'show_space', space: r.space })
+      await act({ type: 'show_tab', tab: r.tab })
+      focusPane(r.pane)
+    })
+    return row
+  }
+
+  function drawSide(v: View): void {
+    const space = activeSpace(v.layout)
+    const rows = agentRows(v)
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable])
+    if (key === lastSide) return
+    lastSide = key
+    const list = v.layout.spaces.map((s) => spaceRow(s, s.id === space?.id, v))
+    spacesEl.replaceChildren(...list)
+    const focusedPane = focused()
+    const g = groups(rows)
+    const parts: HTMLElement[] = []
+    const section = (title: string, cls: string, items: AgentRow[]) => {
+      if (items.length === 0) return
+      parts.push(h(doc, 'div', `group ${cls}`, title, {}))
+      const count = h(doc, 'span', '', String(items.length))
+      parts[parts.length - 1].append(count)
+      for (const r of items) parts.push(agentRow(r, r.pane === focusedPane))
+    }
+    section('Needs you', 'blocked', g.blocked)
+    section('Working', 'working', g.working)
+    section('Idle', 'idle', g.idle)
+    if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
+    agentsEl.replaceChildren(...parts)
+    $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
+    footEl.textContent = v.reachable ? '' : 'The terminal host is not answering.'
+  }
+
+  function drawTabs(v: View): void {
+    const space = activeSpace(v.layout)
+    const tab = activeTab(space)
+    const labels = space?.tabs.map((t) => tabLabel(t, v.panes[t.focus])) ?? []
+    const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id)])
+    if (key !== lastTabs) {
+      lastTabs = key
+      const items: HTMLElement[] = (space?.tabs ?? []).map((t, i) => {
+        const el = h(doc, 'div', t.id === tab?.id ? 'tab on' : 'tab', '', { role: 'tab' })
+        el.append(h(doc, 'span', 'label', labels[i]))
+        const close = h(doc, 'button', 'close', '×', { title: 'Close terminal', 'aria-label': 'Close terminal' })
+        close.addEventListener('click', (e) => {
+          e.stopPropagation()
+          void act({ type: 'close_tab', tab: t.id })
+        })
+        el.append(close)
+        el.addEventListener('click', () => void act({ type: 'show_tab', tab: t.id }))
+        return el
+      })
+      if (space) {
+        const add = h(doc, 'button', '', '+', { id: 'add-tab', title: 'New terminal (Cmd T)', 'aria-label': 'New terminal' })
+        add.addEventListener('click', () => run('new_tab'))
+        items.push(add)
+      }
+      tabsEl.replaceChildren(...items)
+    }
+  }
+
+  function drawStatus(): void {
+    $('working').textContent = view ? workingText(agentRows(view)) : ''
+    $('clock').textContent = clock(new Date())
+  }
+
+  function markFocus(): void {
+    const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
+    const solo = tab ? panesOf(tab.root).length === 1 : true
+    for (const [id, t] of terms) {
+      t.el.classList.toggle('focus', id === tab?.focus)
+      t.el.classList.toggle('solo', solo)
+    }
+    if (tab && !newSpace.contains(doc.activeElement)) terms.get(tab.focus)?.focus()
+  }
+
+  function place(el: HTMLElement, box: { x: number; y: number; w: number; h: number }): void {
+    el.style.left = `${box.x * 100}%`
+    el.style.top = `${box.y * 100}%`
+    el.style.width = `${box.w * 100}%`
+    el.style.height = `${box.h * 100}%`
+  }
+
+  function drawStage(v: View): void {
+    const space = activeSpace(v.layout)
+    const tab: Tab | undefined = activeTab(space)
+    empty.hidden = v.layout.spaces.length > 0
+    if (v.layout.spaces.length === 0) openNewSpace()
+    const want = tab ? layoutOf(tab.root) : { panes: [], dividers: [] }
+    const wantIds = new Set(want.panes.map((p) => p.id))
+    for (const [id, t] of terms) {
+      if (!wantIds.has(id)) {
+        t.dispose()
+        terms.delete(id)
+      }
+    }
+    for (const box of want.panes) {
+      let t = terms.get(box.id)
+      const fresh = !t
+      if (!t) {
+        t = new PaneTerm(
+          box.id,
+          backend,
+          {
+            finished: () => void act({ type: 'close_pane', pane: box.id }),
+            focused: () => focusPane(box.id),
+          },
+          doc,
+        )
+        terms.set(box.id, t)
+        stage.append(t.el)
+      }
+      place(t.el, box)
+      if (fresh) t.start()
+    }
+    for (const d of dividers.splice(0)) d.remove()
+    for (const d of want.dividers) addDivider(d)
+    // Fit after the boxes have their sizes.
+    for (const t of terms.values()) t.refit()
+    markFocus()
+  }
+
+  function addDivider(d: Divider): void {
+    const el = h(doc, 'div', `divider ${d.dir}`, '', { 'data-split': d.split })
+    place(el, { x: d.x, y: d.y, w: d.dir === 'right' ? 0 : d.w, h: d.dir === 'down' ? 0 : d.h })
+    el.addEventListener('pointerdown', (down) => {
+      el.setPointerCapture(down.pointerId)
+      const rect = stage.getBoundingClientRect()
+      let pending: number | undefined
+      const move = (e: PointerEvent) => {
+        const ratio = ratioAt(d, { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height })
+        const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
+        if (!tab) return
+        setRatio(tab, d.split, ratio)
+        drawStage(view as View)
+        clearTimeout(pending)
+        pending = window.setTimeout(() => void backend.act({ type: 'set_ratio', split: d.split, ratio }).catch(() => undefined), 120)
+      }
+      const up = () => {
+        el.removeEventListener('pointermove', move)
+        el.removeEventListener('pointerup', up)
+      }
+      el.addEventListener('pointermove', move)
+      el.addEventListener('pointerup', up)
+    })
+    stage.append(el)
+    dividers.push(el)
+  }
+
+  function setRatio(tab: Tab, split: string, ratio: number): void {
+    const walk = (n: Tab['root']): void => {
+      if (n.kind === 'split') {
+        if (n.id === split) n.ratio = ratio
+        walk(n.a)
+        walk(n.b)
+      }
+    }
+    walk(tab.root)
+  }
+
+  // ---- opening a folder ----------------------------------------------------------------------
+  let suggestTimer: ReturnType<typeof setTimeout> | undefined
+
+  function openNewSpace(): void {
+    if (!newSpace.hidden) return
+    newSpace.hidden = false
+    newSpaceInput.value = '~/'
+    newSpaceError.textContent = ''
+    newSpaceInput.focus()
+    void suggest()
+  }
+
+  function closeNewSpace(): void {
+    newSpace.hidden = true
+    newSpaceList.replaceChildren()
+    markFocus()
+  }
+
+  async function suggest(): Promise<void> {
+    const found = await backend.complete(newSpaceInput.value).catch(() => [])
+    const rows = found.map((path) => {
+      const row = h(doc, 'button', 'row', folderName(path), { type: 'button', title: path })
+      row.addEventListener('click', () => {
+        newSpaceInput.value = `${path}/`
+        newSpaceInput.focus()
+        void suggest()
+      })
+      return row
+    })
+    newSpaceList.replaceChildren(...rows)
+  }
+
+  newSpaceInput.addEventListener('input', () => {
+    newSpaceError.textContent = ''
+    clearTimeout(suggestTimer)
+    suggestTimer = setTimeout(() => void suggest(), SUGGEST_MS)
+  })
+  newSpaceInput.addEventListener('keydown', async (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      if (view && view.layout.spaces.length > 0) closeNewSpace()
+    } else if (e.key === 'Tab') {
+      e.preventDefault()
+      const first = newSpaceList.querySelector('button')
+      const path = first?.getAttribute('title')
+      if (path) {
+        newSpaceInput.value = `${path}/`
+        void suggest()
+      }
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      try {
+        show(await backend.act({ type: 'new_space', folder: newSpaceInput.value }))
+        closeNewSpace()
+      } catch (err) {
+        newSpaceError.textContent = String(err)
+      }
+    }
+  })
+  $('add-space').addEventListener('click', () => (newSpace.hidden ? openNewSpace() : closeNewSpace()))
+
+  // ---- keeping up ----------------------------------------------------------------------------
+  async function refresh(): Promise<void> {
+    if (busy || stopped) return
+    busy = true
+    try {
+      show(await backend.view())
+    } catch (e) {
+      footEl.textContent = String(e)
+    } finally {
+      busy = false
+    }
+  }
+
+  const resizer = new ResizeObserver(() => {
+    for (const t of terms.values()) t.refit()
+  })
+  resizer.observe(stage)
+
+  const timers = [setInterval(() => void refresh(), POLL_MS), setInterval(drawStatus, CLOCK_MS)]
+  void backend.onPane((event) => terms.get(event.pane)?.handle(event)).then((u) => unlisteners.push(u))
+  void backend.onCommand(run).then((u) => unlisteners.push(u))
+  void backend
+    .start()
+    .catch((e) => (footEl.textContent = String(e)))
+    .then(refresh)
+
+  return {
+    stop() {
+      stopped = true
+      for (const t of timers) clearInterval(t)
+      for (const u of unlisteners) u()
+      resizer.disconnect()
+      for (const t of terms.values()) t.dispose()
+      terms.clear()
+    },
+  }
+}

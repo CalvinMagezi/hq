@@ -1,0 +1,91 @@
+import { describe, expect, test } from 'bun:test'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, workingText } from './format'
+import type { PaneInfo, View } from './types'
+
+const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, ...over })
+
+describe('the sidebar words', () => {
+  test('elapsed time is the short form the old sidebar used', () => {
+    expect(elapsed(5)).toBe('<1m')
+    expect(elapsed(120)).toBe('2m')
+    expect(elapsed(41 * 60)).toBe('41m')
+    expect(elapsed(3600)).toBe('1h')
+    expect(elapsed(26 * 3600)).toBe('1d')
+  })
+
+  test('the clock has two digits each, 24 hours', () => {
+    expect(clock(new Date(2026, 11, 7, 9, 5))).toBe('09:05')
+    expect(clock(new Date(2026, 11, 7, 22, 48))).toBe('22:48')
+  })
+
+  test('a space is called by its name, else its folder', () => {
+    expect(folderName('/Users/me/Documents')).toBe('Documents')
+    expect(folderName('/')).toBe('/')
+    expect(spaceTitle({ id: 's1', folder: '/a/hq-oss', tabs: [], active_tab: '' })).toBe('hq-oss')
+    expect(spaceTitle({ id: 's1', name: 'Work', folder: '/a/hq-oss', tabs: [], active_tab: '' })).toBe('Work')
+  })
+
+  test('how far from upstream: behind first, nothing when level', () => {
+    expect(distance({ branch: 'main', ahead: 0, behind: 29 })).toBe('↓29')
+    expect(distance({ branch: 'main', ahead: 1, behind: 0 })).toBe('↑1')
+    expect(distance({ branch: 'main', ahead: 2, behind: 3 })).toBe('↓3 ↑2')
+    expect(distance({ branch: 'main', ahead: 0, behind: 0 })).toBe('')
+    expect(distance(undefined)).toBe('')
+  })
+
+  test('a space keeps one colour, and neighbours differ', () => {
+    expect(dotColor('s3')).toBe(dotColor('s3'))
+    expect(dotColor('s3')).not.toBe(dotColor('s4'))
+    expect(dotColor('weird')).toMatch(/^#/)
+  })
+
+  test('a tab is named by the person, else by its pane, else by the shell', () => {
+    const tab = { id: 'b1', root: { kind: 'pane' as const, id: 't1', folder: '/w' }, focus: 't1' }
+    expect(tabLabel({ ...tab, name: 'Deploy' }, info({ title: 'x' }))).toBe('Deploy')
+    expect(tabLabel(tab, info({ title: ' Fix the build ' }))).toBe('Fix the build')
+    expect(tabLabel(tab, info({ title: '' }))).toBe('zsh')
+    expect(tabLabel(tab, undefined)).toBe('zsh')
+  })
+})
+
+describe('the Agents list', () => {
+  const pane = (id: string) => ({ kind: 'pane' as const, id, folder: '/w' })
+  const view: View = {
+    home: '/h',
+    reachable: true,
+    git: {},
+    layout: {
+      version: 1,
+      spaces: [
+        { id: 's1', folder: '/w/hq', active_tab: 'b1', tabs: [{ id: 'b1', root: { kind: 'split', id: 'x1', dir: 'right', ratio: 0.5, a: pane('t1'), b: pane('t2') }, focus: 't1' }] },
+        { id: 's2', folder: '/w/docs', active_tab: 'b2', tabs: [{ id: 'b2', root: pane('t3'), focus: 't3' }] },
+      ],
+    },
+    panes: {
+      t1: info({ name: 't1', need: 'working', title: 'Fix the build', age_secs: 600 }),
+      t2: info({ name: 't2', agent: null, need: 'unknown' }),
+      t3: info({ name: 't3', need: 'idle', age_secs: 30 }),
+    },
+  }
+
+  test('only panes with an agent are listed, each with where it lives', () => {
+    const rows = agentRows(view)
+    expect(rows.map((r) => r.pane)).toEqual(['t1', 't3'])
+    expect(rows[0]).toMatchObject({ space: 's1', tab: 'b1', label: 'Fix the build', secs: 600 })
+    expect(rows[1].label).toBe('docs')
+  })
+
+  test('blocked comes first, then working, then idle, longest first', () => {
+    const row = (pane: string, need: PaneInfo['need'], secs: number) => ({ pane, space: 's', tab: 'b', label: pane, need, secs })
+    const g = groups([row('a', 'idle', 5), row('b', 'working', 10), row('c', 'blocked', 1), row('d', 'working', 99), row('e', 'done', 50)])
+    expect(g.blocked.map((r) => r.pane)).toEqual(['c'])
+    expect(g.working.map((r) => r.pane)).toEqual(['d', 'b'])
+    expect(g.idle.map((r) => r.pane)).toEqual(['e', 'a'])
+  })
+
+  test('the status line counts working agents and says nothing when none', () => {
+    const rows = agentRows(view)
+    expect(workingText(rows)).toBe('1 working')
+    expect(workingText([])).toBe('')
+  })
+})

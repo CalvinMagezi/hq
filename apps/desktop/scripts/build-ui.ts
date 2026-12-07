@@ -1,12 +1,12 @@
-// Bundles the control window's script and copies its two static files into ui/dist, which is
-// what tauri.conf.json serves. No framework and no remote asset: the window runs under
-// `script-src 'self'`.
+// Bundles the two windows' scripts (the control window and the Terminals window) and copies their
+// static files into ui/dist, which is what tauri.conf.json serves. No framework and no remote
+// asset: both windows run under `script-src 'self'`.
 import { cp, mkdir, rm } from 'node:fs/promises'
 
 await rm('ui/dist', { recursive: true, force: true })
 await mkdir('ui/dist', { recursive: true })
 const built = await Bun.build({
-  entrypoints: ['ui/src/main.ts'],
+  entrypoints: ['ui/src/main.ts', 'ui/src/terminals.ts'],
   outdir: 'ui/dist',
   target: 'browser',
   minify: true,
@@ -17,6 +17,10 @@ if (!built.success) {
 }
 await cp('ui/index.html', 'ui/dist/index.html')
 await cp('ui/style.css', 'ui/dist/style.css')
+await cp('ui/terminals.html', 'ui/dist/terminals.html')
+await cp('ui/terminals.css', 'ui/dist/terminals.css')
+// xterm.js draws the terminals; its own stylesheet is a static file so no style is injected.
+await cp('node_modules/@xterm/xterm/css/xterm.css', 'ui/dist/xterm.css')
 // The shared dark styles and the font files they name, from the web app, so both windows look alike.
 await cp('../hq-web/src/styles/aligned-ui.css', 'ui/dist/aligned-ui.css')
 await cp('../hq-web/public/fonts', 'ui/dist/fonts', { recursive: true })

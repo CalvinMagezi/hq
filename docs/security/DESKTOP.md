@@ -246,3 +246,29 @@ Each guard below was broken one at a time and `cargo test -p hq-desktop` run; ev
 - Undo keeps whole copies of the connection files for ten minutes and restores them only if they are byte-identical to what the removal left. Otherwise nothing is written.
 - The "is a newer version out" check asks the npm registry for the package name only, and only when `look_for_helper_updates` is on.
 - Adoption and usage data stay on the device.
+
+## 11. The Terminals window
+
+A third window, made in code like the other two, that shows files bundled in the app
+(`terminals.html`, one script, the same CSP) and can call eight commands, granted by
+`capabilities/terminals.json` to that window alone (`control.json` and `terminals.json` share no
+command; a test checks it). Its navigation guard and the denial of new windows are the control
+window's. What a terminal, a folder name or the host sends goes into the page as text, never markup;
+the guard test bans `innerHTML`, `eval`, `fetch` and sockets in its sources.
+
+What is new here is that the window can run commands as you, which is what a terminal is.
+
+- **Where the shells run.** In `hq host serve --allow-unsandboxed` on `~/.hq/desktop/terminals` (mode
+  0700, operator token 0600), a host separate from the one that runs HQ's helpers. The flag lifts the
+  sandbox requirement for the whole host, so it is never set on the helper host; the terminals host has
+  no HQ session, no MCP address and no helper profile. The host's environment filter still drops
+  credential variables and agent markers from each shell (`SSH_AUTH_SOCK` is passed on on purpose);
+  your own profile adds what you set there.
+- **Who may ask it.** Only a process that can read the operator token, which is you. The socket is in a
+  private folder the host checks at every connection.
+- **What the page can do.** Start a shell in an absolute folder that exists, type into a shell it has
+  opened, resize it, stop it, and edit the layout. It cannot run a program of its choosing: the command
+  of a pane is your login shell, taken from `$SHELL` when that is an absolute path.
+- **Survival.** The host is started in its own process group and the app never signals it. That is the
+  point (a terminal that dies with the window is not one), and also the cost: shells keep running until
+  you close their panes, `hq host stop --dir ~/.hq/desktop/terminals`, or restart the computer.

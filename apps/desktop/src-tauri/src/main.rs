@@ -1,17 +1,21 @@
-//! The macOS app: a control window of its own (bundled files, strict CSP, the only window with
-//! access to the commands below) and a second window that shows HQ's web app through the app's
-//! loopback proxy, with no way to call the app and nowhere to navigate but that proxy.
+//! The macOS app: a control window of its own (bundled files, strict CSP, with access to the
+//! commands in `commands.rs`), a Terminals window of its own (bundled files, the commands in
+//! `terminal_commands.rs`), and a window that shows HQ's web app through the app's loopback proxy,
+//! with no way to call the app and nowhere to navigate but that proxy.
 //! All logic lives in `hq-desktop`; this file only turns its calls into commands and windows.
 
 mod commands;
 mod menu;
 #[cfg(target_os = "macos")]
 mod native;
+mod terminal_commands;
 
 use hq_core::config::HqConfig;
+use hq_desktop::terminals::app::App as Terminals;
+use hq_desktop::terminals::wire::wire;
 use hq_desktop::{Desktop, DesktopInit};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{
     Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
     webview::{DownloadEvent, NewWindowResponse},
@@ -24,6 +28,25 @@ const CLOSED: u8 = 2;
 
 pub const CONTROL: &str = "control";
 pub const MAIN: &str = "hq";
+pub const TERMINALS: &str = "terminals";
+const TERMINALS_SIZE: (f64, f64) = (1280.0, 800.0);
+const TERMINALS_MIN: (f64, f64) = (640.0, 400.0);
+
+/// Where pane output is sent. Set once the app exists; the terminals are made before it does.
+static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+/// The terminal logic, which sends each pane's output to the Terminals window.
+fn open_terminals() -> Arc<Terminals> {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let sink: hq_desktop::terminals::session::Sink = Arc::new(|pane, event| {
+        if let Some(handle) = APP_HANDLE.get() {
+            let _ = handle.emit_to(TERMINALS, "terminal-event", wire(pane, &event));
+        }
+    });
+    Arc::new(Terminals::new(home.join(".hq").join("desktop"), home, sink))
+}
 const CONTROL_SIZE: (f64, f64) = (940.0, 700.0);
 const CONTROL_MIN: (f64, f64) = (640.0, 480.0);
 
@@ -78,17 +101,25 @@ fn main() {
         )
         .init();
     let (desktop, startup) = open_desktop();
+    let terminals = open_terminals();
     let for_setup = desktop.clone();
+    let terminals_for_setup = terminals.clone();
     let phase = Arc::new(AtomicU8::new(RUNNING));
     let phase_for_setup = phase.clone();
     let app = tauri::Builder::default()
         .manage(desktop.clone())
+        .manage(terminals.clone())
         .manage(startup)
         .invoke_handler(commands::handler())
         .menu(menu::build)
         .on_menu_event(menu::handle)
         .setup(move |app| {
+            let _ = APP_HANDLE.set(app.handle().clone());
             build_control(app.handle())?;
+            // The person's terminals come back where they left them.
+            if terminals_for_setup.has_spaces() {
+                show_terminals(app.handle())?;
+            }
             let handle = app.handle().clone();
             let mut changed = for_setup.pairing.subscribe();
             tauri::async_runtime::spawn(async move {
@@ -129,6 +160,12 @@ fn main() {
                 tauri::async_runtime::spawn(open_link(app.clone(), desktop.clone(), url));
             }
         }
+        // Closing the window only ends the views: every shell keeps running in its own host.
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } if label == TERMINALS => terminals.detach_all(),
         RunEvent::ExitRequested { api, .. } => {
             // Close what the app opened, including a host it started, before the process ends.
             // Until that is done every quit request is held, so a second one cannot skip it.
@@ -155,6 +192,21 @@ fn build_control(app: &tauri::AppHandle) -> tauri::Result<()> {
         .title(hq_desktop::window::CONTROL_TITLE)
         .inner_size(CONTROL_SIZE.0, CONTROL_SIZE.1)
         .min_inner_size(CONTROL_MIN.0, CONTROL_MIN.1)
+        .on_navigation(|url| hq_desktop::window::app_page_allowed(url.as_str()))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .build()?;
+    Ok(())
+}
+
+/// Shows the Terminals window, or brings it forward when it is open.
+pub fn show_terminals(app: &tauri::AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(TERMINALS) {
+        return bring_forward(&window);
+    }
+    WebviewWindowBuilder::new(app, TERMINALS, WebviewUrl::App("terminals.html".into()))
+        .title("HQ Terminals")
+        .inner_size(TERMINALS_SIZE.0, TERMINALS_SIZE.1)
+        .min_inner_size(TERMINALS_MIN.0, TERMINALS_MIN.1)
         .on_navigation(|url| hq_desktop::window::app_page_allowed(url.as_str()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .build()?;

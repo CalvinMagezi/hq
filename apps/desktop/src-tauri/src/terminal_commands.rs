@@ -1,0 +1,83 @@
+//! The commands the Terminals window can call. Each is a thin call into `hq_desktop::terminals`,
+//! run off the async runtime because they wait on sockets and git. The list is mirrored in
+//! `build.rs` and `capabilities/terminals.json`, and a test in `hq-desktop` checks the three agree.
+
+use hq_desktop::Desktop;
+use hq_desktop::terminals::app::{Action, App as Terminals, View};
+use std::sync::Arc;
+use tauri::State;
+
+type Term<'a> = State<'a, Arc<Terminals>>;
+type Reply<T> = Result<T, String>;
+
+fn shown(e: impl std::fmt::Display) -> String {
+    format!("{e:#}")
+}
+
+/// Runs a blocking call on a thread of its own and hands back what it returned.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Reply<T> + Send + 'static) -> Reply<T> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(shown)?
+}
+
+/// Makes sure the terminal host runs; starts it, detached, when it does not.
+#[tauri::command]
+pub async fn terminals_start(desktop: State<'_, Arc<Desktop>>, term: Term<'_>) -> Reply<()> {
+    let program = desktop.program();
+    let term = term.inner().clone();
+    blocking(move || term.start(&program).map(|_| ()).map_err(shown)).await
+}
+
+/// The layout, each space's branch, and what the host knows of every pane.
+#[tauri::command]
+pub async fn terminals_view(term: Term<'_>) -> Reply<View> {
+    let term = term.inner().clone();
+    blocking(move || Ok(term.view())).await
+}
+
+/// One edit to the layout. Returns the view after it.
+#[tauri::command]
+pub async fn terminals_act(term: Term<'_>, action: Action) -> Reply<View> {
+    let term = term.inner().clone();
+    blocking(move || term.act(action).map_err(shown)).await
+}
+
+/// Shows a pane: starts its shell when needed, then streams its screen and output as
+/// `terminal-event`s.
+#[tauri::command]
+pub async fn terminal_open(term: Term<'_>, pane: String, rows: u16, cols: u16) -> Reply<()> {
+    let term = term.inner().clone();
+    blocking(move || term.open(&pane, rows, cols).map_err(shown)).await
+}
+
+/// Typing, as the terminal produced it.
+#[tauri::command]
+pub async fn terminal_input(term: Term<'_>, pane: String, data: String) -> Reply<()> {
+    let term = term.inner().clone();
+    blocking(move || term.input(&pane, data.as_bytes()).map_err(shown)).await
+}
+
+#[tauri::command]
+pub async fn terminal_resize(term: Term<'_>, pane: String, rows: u16, cols: u16) -> Reply<()> {
+    let term = term.inner().clone();
+    blocking(move || term.resize(&pane, rows, cols).map_err(shown)).await
+}
+
+/// Ends the view of a pane; its shell keeps running.
+#[tauri::command]
+pub async fn terminal_detach(term: Term<'_>, pane: String) -> Reply<()> {
+    let term = term.inner().clone();
+    blocking(move || {
+        term.detach(&pane);
+        Ok(())
+    })
+    .await
+}
+
+/// Folders that start with what was typed, for the new-space field.
+#[tauri::command]
+pub async fn terminals_complete(term: Term<'_>, typed: String) -> Reply<Vec<String>> {
+    let term = term.inner().clone();
+    blocking(move || Ok(term.complete(&typed))).await
+}
