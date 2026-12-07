@@ -13,6 +13,11 @@ class TurnUndoTest {
         assertEquals(ChangedNotes("m-1", 3), WorkMeta.from(meta).changedNotes)
     }
 
+    @Test fun aTurnThatOnlyMovedTopicsOrClearedTheInboxStillHasALine() {
+        assertEquals(ChangedNotes("m-3", 0, 2), WorkMeta.from(JSONObject("""{"changed_notes":{"count":0,"items":2,"turn":"m-3"}}""")).changedNotes)
+        assertNull(WorkMeta.from(JSONObject("""{"changed_notes":{"count":0,"items":0,"turn":"m-3"}}""")).changedNotes)
+    }
+
     @Test fun aBadValueShowsNoLine() {
         assertNull(WorkMeta.from(JSONObject("""{"changed_notes":{"count":0,"turn":"m-1"}}""")).changedNotes)
         assertNull(WorkMeta.from(JSONObject("""{"changed_notes":{"count":2}}""")).changedNotes)
@@ -37,5 +42,8 @@ class TurnUndoTest {
         assertEquals(TurnUndo.Line.Some, line("""{"put_back":1,"removed":0,"left":2}"""))
         assertEquals(TurnUndo.Line.Nothing, line("""{"put_back":0,"removed":0,"left":3}"""))
         assertEquals(3, TurnUndo.result(JSONObject("""{"put_back":2,"removed":1,"left":0}""")).undone)
+        // Topic moves and brought-back items count as taken back too.
+        assertEquals(3, TurnUndo.result(JSONObject("""{"put_back":0,"removed":0,"topics":1,"restored":2,"left":0}""")).undone)
+        assertEquals(TurnUndo.Line.All, line("""{"put_back":0,"removed":0,"topics":1,"restored":0,"left":0}"""))
     }
 }

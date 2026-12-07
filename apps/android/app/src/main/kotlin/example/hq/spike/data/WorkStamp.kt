@@ -36,14 +36,18 @@ data class NoticeMeta(val kind: String, val subject: String?, val displayId: Str
     }
 }
 
-/** What a reply changed in the notes (`meta.changed_notes`): how many, and the owner's message the one Undo is asked about. */
-data class ChangedNotes(val turn: String, val count: Int) {
+/**
+ * What a reply changed (`meta.changed_notes`): how many notes, how many topic moves and Needs-you clears besides ([items]), and the
+ * owner's message the one Undo is asked about. With any [items] the line speaks of changes, not notes.
+ */
+data class ChangedNotes(val turn: String, val count: Int, val items: Int = 0) {
     companion object {
-        /** Null unless it names a turn and at least one note, so a bad row shows no line. */
+        /** Null unless it names a turn and at least one change, so a bad row shows no line. */
         fun from(o: JSONObject?): ChangedNotes? {
             val turn = o?.text("turn") ?: return null
-            val count = o.optInt("count", 0)
-            return if (count >= 1) ChangedNotes(turn, count) else null
+            val count = o.optInt("count", 0).coerceAtLeast(0)
+            val items = o.optInt("items", 0).coerceAtLeast(0)
+            return if (count + items >= 1) ChangedNotes(turn, count, items) else null
         }
     }
 }
