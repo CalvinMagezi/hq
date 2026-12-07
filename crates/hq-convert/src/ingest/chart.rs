@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::package::{Package, is, parse_xml, resolve_part};
 use crate::types::ConvertError;
 
-const C: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+pub(super) const C: &str = "http://schemas.openxmlformats.org/drawingml/2006/chart";
 const A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 
 const MAX_LABELS: usize = 50;
@@ -114,7 +114,7 @@ pub fn to_json(xml: &str, max_nodes: u32) -> Option<String> {
 }
 
 /// The HQ chart type of a plot element, if HQ can draw it.
-fn kind(n: Node<'_, '_>) -> Option<&'static str> {
+pub(super) fn kind(n: Node<'_, '_>) -> Option<&'static str> {
     if n.tag_name().namespace() != Some(C) {
         return None;
     }
@@ -129,11 +129,11 @@ fn kind(n: Node<'_, '_>) -> Option<&'static str> {
     })
 }
 
-fn child_c<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
+pub(super) fn child_c<'a, 'i>(n: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
     n.children().find(|c| is(*c, C, name))
 }
 
-fn title_of(n: Node<'_, '_>) -> Option<String> {
+pub(super) fn title_of(n: Node<'_, '_>) -> Option<String> {
     let t = child_c(n, "title")?;
     let text: String = t
         .descendants()

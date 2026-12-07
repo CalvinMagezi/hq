@@ -70,6 +70,9 @@ pub struct ImportReport {
     pub hidden_skipped: Vec<String>,
     /// Kept formulas that use `TODAY` or `NOW`, which are not compared with the saved value.
     pub volatile: usize,
+    /// Charts the workbook holds, and how many of them came across as `plot` blocks.
+    pub charts_found: usize,
+    pub charts_kept: usize,
     /// Why formulas were frozen: a function name, or a short phrase.
     pub frozen_by: BTreeMap<String, usize>,
     pub bytes: usize,
@@ -390,15 +393,39 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
         .filter(|t| !t.trim().is_empty())
         .or_else(|| file.file_stem().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "Imported workbook".into());
-    let body = format!("# {title}\n\n{}\n", blocks.join("\n\n"));
+    let names: Vec<String> = tabs.iter().map(|t| t.sheet.name.clone()).collect();
+    let charts = hq_convert::ingest::read_charts(&bytes, &Limits::default());
+    let planned = crate::import_charts::plan(&charts, &names, &texts);
+    report.charts_found = planned.found;
+    report.charts_kept = planned.kept;
+    let render = |stem: &str| {
+        let mut parts = blocks.clone();
+        parts.extend(planned.plots.iter().map(|p| p.render(stem, &names[p.tab])));
+        format!("# {title}\n\n{}\n", parts.join("\n\n"))
+    };
+    let predicted = crate::author::stem_of(&title);
+    let body = render(&predicted);
     report.bytes = body.len();
-    report.path = write_note(
-        vault,
-        "sheet",
-        &title,
-        Some(opts.folder.as_deref().unwrap_or(DEFAULT_FOLDER)),
-        &body,
-    )?;
+    let folder = opts.folder.as_deref().unwrap_or(DEFAULT_FOLDER);
+    report.path = write_note(vault, "sheet", &title, Some(folder), &body)?;
+    // A name already taken gets a number, and a plot that names the note must follow it.
+    let stem = report
+        .path
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(".md")
+        .to_string();
+    if stem != predicted && planned.plots.iter().any(|p| p.tab != 0) {
+        let again = render(&stem);
+        let note = format!(
+            "---\ntitle: {}\nsuite_kind: sheet\nsuite_fidelity: native\n---\n\n{again}",
+            crate::author::yaml_quoted(&title),
+        );
+        let target = hq_suite_store::SuitePaths::new(vault).resolve(&report.path)?;
+        hq_suite_store::fsx::atomic_write(&target, note.as_bytes())?;
+        report.bytes = again.len();
+    }
     Ok(report)
 }
 
@@ -468,6 +495,20 @@ pub fn report_text(r: &ImportReport) -> String {
             let _ = write!(line, "; {} header cells renamed", s.renamed_headers);
         }
         let _ = writeln!(out, "{line}");
+    }
+    if r.charts_found > 0 {
+        let _ = writeln!(
+            out,
+            "{} of {} chart{} came across as charts over the cells{}.",
+            r.charts_kept,
+            r.charts_found,
+            if r.charts_found == 1 { "" } else { "s" },
+            if r.charts_kept < r.charts_found {
+                "; the rest are left out"
+            } else {
+                ""
+            }
+        );
     }
     if !r.hidden_skipped.is_empty() {
         let _ = writeln!(

@@ -249,8 +249,21 @@ pub async fn open_file(
                 report.hidden_skipped.join(", ")
             ));
         }
+        if report.charts_found > 0 {
+            warnings.push(format!(
+                "{} of {} chart{} in the workbook came across as `plot` blocks over the cells{}",
+                report.charts_kept,
+                report.charts_found,
+                if report.charts_found == 1 { "" } else { "s" },
+                if report.charts_kept < report.charts_found {
+                    "; the rest are left out"
+                } else {
+                    ""
+                }
+            ));
+        }
         warnings.push(
-            "formatting, charts and pictures in the workbook are not carried; the note holds the cells"
+            "formatting and pictures in the workbook are not carried; the note holds the cells and the charts named above"
                 .into(),
         );
         return Ok(Opened {

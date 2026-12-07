@@ -75,7 +75,7 @@ fn cell_text(v: &serde_json::Value) -> String {
 }
 
 /// A file-system safe name for a title.
-fn stem_of(title: &str) -> String {
+pub(crate) fn stem_of(title: &str) -> String {
     let s: String = title
         .chars()
         .map(|c| {
@@ -94,7 +94,7 @@ fn stem_of(title: &str) -> String {
     }
 }
 
-fn yaml_quoted(s: &str) -> String {
+pub(crate) fn yaml_quoted(s: &str) -> String {
     format!(
         "\"{}\"",
         s.replace('\\', "\\\\")
