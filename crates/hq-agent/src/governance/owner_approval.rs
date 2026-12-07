@@ -64,6 +64,9 @@ const ZONE_C_TOOLS: &[&str] = &[
     // Tools HQ made for itself. Listing, showing, running and turning one off ask nobody here
     // (`needs_owner`); bringing one back and removing one do.
     "my_tool",
+    // A rule that asks the model on a schedule with nobody there. Listing, pausing and removing
+    // ask nobody (`needs_owner`); making, editing and resuming do.
+    "routine",
 ];
 
 /// The zone of a tool by name. A tool in neither list is zone A; `needs_owner` adds the calls
@@ -139,6 +142,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     }
     if tool == hq_tools::my_tool::TOOL {
         return hq_tools::my_tool::changes_hq(args);
+    }
+    if tool == hq_tools::routines::TOOL {
+        return hq_tools::routines::changes_hq(args);
     }
     if tool == hq_tools::host_update::TOOL {
         return hq_tools::host_update::changes_computer(args);

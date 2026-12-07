@@ -228,6 +228,18 @@ impl TurnRecord {
             .is_some_and(|d| d.get("session_id").is_some())
     }
 
+    /// The routine run this reply is, as (routine id, planned time), when a routine started it.
+    pub(super) fn routine_run(&self) -> Option<(String, i64)> {
+        let d = self.driver.as_ref()?;
+        if d.get("mode")?.as_str()? != hq_tools::routines::DRIVER_MODE {
+            return None;
+        }
+        Some((
+            d.get("routine_id")?.as_str()?.to_string(),
+            d.get("planned_at")?.as_i64()?,
+        ))
+    }
+
     /// Tools this reply called, in order.
     pub(super) fn tool_names(&self) -> Vec<String> {
         self.steps.iter().map(|s| s.name.clone()).collect()

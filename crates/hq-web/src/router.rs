@@ -781,6 +781,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     reply_notice::spawn(state.clone());
     topic_idle::spawn(state.clone());
     tasks_watch::spawn_tasks_watcher(state.clone());
+    routine_runner::spawn_routine_runner(state.clone());
     // Both act on coding-agent sessions and sub-agent runs, which Lite does not have.
     if !state.profile().is_lite() {
         session_driver::spawn_session_driver(state.clone());

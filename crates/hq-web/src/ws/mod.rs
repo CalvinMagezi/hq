@@ -919,6 +919,14 @@ impl ChatTurn {
         self.ask.is_none() && self.offer.is_some()
     }
 
+    /// The routine run this reply is, when a routine started it.
+    fn routine_run(&self) -> Option<(String, i64)> {
+        self.record
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .routine_run()
+    }
+
     async fn drive(
         self,
         config: Arc<hq_core::config::HqConfig>,
@@ -1087,10 +1095,33 @@ impl ChatTurn {
             failure.as_deref(),
         )
         .await;
+        self.close_routine_run(&content, failure.as_deref());
         // After the reply is saved and the chat freed: fold older history if the thread grew
         // past its tail target. It never holds up this reply.
         if let Some(t) = &self.tid {
             hq_agent::fold::spawn_fold(self.db.clone(), t.clone(), config.context_fold.clone());
+        }
+    }
+
+    /// A routine's run ends with its one-line result kept on the rule. Nothing happens for a
+    /// reply that is not a routine's.
+    fn close_routine_run(&self, content: &str, failure: Option<&str>) {
+        let Some((routine_id, planned_at)) = self.routine_run() else {
+            return;
+        };
+        let line = match failure {
+            None => hq_tools::routines::prompt::result_line(content),
+            Some(reason) => format!("Did not finish: {reason}"),
+        };
+        if let Err(e) = hq_db::routines::finish_run(
+            &self.db,
+            &routine_id,
+            planned_at,
+            failure.is_none(),
+            &line,
+            chrono::Utc::now().timestamp(),
+        ) {
+            tracing::warn!(routine_id, "could not close a routine run: {e:#}");
         }
     }
 
@@ -1311,7 +1342,9 @@ impl ChatTurn {
         // Only a reply to what the owner typed is news. A turn HQ ran to steer a helper, or for an
         // MCP client's `hq_ask`, is history in the chat; it alerts only when it ends by asking the
         // owner something (`reply_notice`).
-        let for_owner = self.is_owner_reply();
+        // A routine's answer is what the owner asked for in writing, so it notifies like a reply.
+        let for_owner = self.is_owner_reply()
+            || (failure.is_none() && !content.trim().is_empty() && self.routine_run().is_some());
         self.send(json!({
             "type": "turn_end",
             "thread_id": self.tid,
@@ -1831,6 +1864,81 @@ mod tests {
                 return ev;
             }
         }
+    }
+
+    /// A routine's run, finished: its answer notifies like a reply and its closing line is kept.
+    #[tokio::test]
+    async fn a_routines_answer_notifies_once_and_its_closing_line_is_kept_on_the_rule() {
+        let state = test_state();
+        let rule = hq_db::routines::create(
+            &state.db,
+            &hq_db::routines::NewRoutine {
+                title: "Build check",
+                prompt: "Look.",
+                schedule: "{}",
+                tz: "Africa/Kampala",
+                notes_path: None,
+                expires_at: None,
+            },
+            100,
+        )
+        .unwrap();
+        hq_db::routines::claim_run(&state.db, &rule.id, 200, 0, 201).unwrap();
+        hq_db::routines::mark_running(&state.db, &rule.id, 200).unwrap();
+        let tid = state
+            .db
+            .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "user"))
+            .unwrap()
+            .thread_id;
+        let record = TurnRecord::with_driver(
+            json!({"mode": "routine", "routine_id": rule.id, "planned_at": 200}),
+        );
+        let turn = ChatTurn {
+            db: state.db.clone(),
+            tx: state.tx.clone(),
+            turns: state.active_chat_turns.clone(),
+            tid: Some(tid),
+            record: Arc::new(std::sync::Mutex::new(record)),
+            ask: None,
+            spoken: None,
+            offer: None,
+            device: None,
+        };
+        assert!(!turn.is_owner_reply());
+        assert_eq!(turn.routine_run(), Some((rule.id.clone(), 200)));
+        let mut rx = state.tx.subscribe();
+        let id = tokio::spawn(async {}).id();
+        let reply = "**Build check**\nAll quiet.\nResult: 2 PRs open, none failing";
+        turn.finish(reply, true, id, None).await;
+        loop {
+            let ev = next_event(&mut rx);
+            if ev["type"] == "turn_end" {
+                assert_eq!(
+                    ev["for_owner"], true,
+                    "the owner wrote the rule, so the answer is for them"
+                );
+                break;
+            }
+        }
+        turn.close_routine_run(reply, None);
+        let runs = hq_db::routines::recent_runs(&state.db, &rule.id, 3).unwrap();
+        assert_eq!(runs[0].state, hq_db::routines::RUN_DONE);
+        assert_eq!(runs[0].result.as_deref(), Some("2 PRs open, none failing"));
+        let kept = hq_db::routines::get(&state.db, &rule.id).unwrap().unwrap();
+        assert_eq!(
+            kept.last_result.as_deref(),
+            Some("2 PRs open, none failing")
+        );
+        // A failed run is closed as failed and does not notify.
+        hq_db::routines::claim_run(&state.db, &rule.id, 300, 0, 301).unwrap();
+        let failed = TurnRecord::with_driver(
+            json!({"mode": "routine", "routine_id": rule.id, "planned_at": 300}),
+        );
+        *turn.record.lock().unwrap() = failed;
+        turn.close_routine_run("", Some("the model timed out"));
+        let runs = hq_db::routines::recent_runs(&state.db, &rule.id, 3).unwrap();
+        assert_eq!(runs[0].state, hq_db::routines::RUN_FAILED);
+        assert!(runs[0].result.as_deref().unwrap().contains("timed out"));
     }
 
     #[tokio::test]

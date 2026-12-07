@@ -177,6 +177,13 @@ pub const TOOLS: &[Entry] = &[
         instead: "ask in the main chat to change a command",
     },
     Entry {
+        tool: "routine",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to set up a routine",
+    },
+    Entry {
         tool: "watch_create",
         class: Class::Change,
         withheld_on: &[],

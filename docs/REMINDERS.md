@@ -123,7 +123,8 @@ shareable vault file is accepted (not an `_` or `.` folder, a known type, up to 
 set after HQ read outside content drops the file along with the link.
 
 For a time, use a reminder, not `/watch`. A watch asks the model a question on every check and only
-works from Telegram and Discord; a reminder costs nothing and works everywhere.
+works from Telegram and Discord; a reminder costs nothing and works everywhere. To have the model do
+something on a schedule from any chat, use a routine (`docs/ROUTINES.md`).
 
 ## For apps and scripts
 

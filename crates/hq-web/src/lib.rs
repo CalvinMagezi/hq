@@ -56,6 +56,7 @@ mod reminders_api;
 mod reply_notice;
 mod restart_api;
 mod router;
+mod routine_runner;
 mod sandbox_grants_api;
 mod security_headers;
 mod session_driver;
