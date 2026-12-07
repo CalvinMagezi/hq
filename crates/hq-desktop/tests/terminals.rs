@@ -155,6 +155,65 @@ fn a_shell_that_ended_is_reported_and_replaced_on_the_next_open() {
 }
 
 #[test]
+fn a_helper_is_watched_at_its_own_size_and_a_take_over_resizes_it() {
+    let host = Running::start();
+    // A helper somebody else started, as HQ does: the view only attaches.
+    let mut client = hq_host::Client::connect(&host.host_dir()).unwrap();
+    client
+        .call(
+            "agent.spawn",
+            serde_json::json!({
+                "name": "helper-1",
+                "argv": ["sh", "-c", "echo helper-marker; exec cat"],
+                "cwd": std::env::temp_dir(),
+                "rows": 20,
+                "cols": 70,
+            }),
+        )
+        .unwrap();
+    let (sessions, rx) = sessions(&host);
+
+    sessions.watch("helper-1", None).unwrap();
+    let mut shown = String::new();
+    let mut size = None;
+    let end = Instant::now() + WAIT;
+    while Instant::now() < end && !shown.contains("helper-marker") {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok((_, PaneEvent::Screen { rows, cols, bytes })) => {
+                size = Some((rows, cols));
+                shown.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            Ok((_, PaneEvent::Scrollback { bytes } | PaneEvent::Out { bytes })) => {
+                shown.push_str(&String::from_utf8_lossy(&bytes));
+            }
+            _ => {}
+        }
+    }
+    assert!(shown.contains("helper-marker"), "{shown}");
+    // Watching did not change the helper's terminal.
+    assert_eq!(size, Some((20, 70)));
+
+    // A watch never starts anything: a name the host does not know is an error.
+    assert!(sessions.watch("not-there", None).is_err());
+
+    // Taking over attaches again with a size of the person's own.
+    sessions.watch("helper-1", Some((30, 100))).unwrap();
+    let end = Instant::now() + WAIT;
+    let mut taken = None;
+    while Instant::now() < end && taken.is_none() {
+        if let Ok((_, PaneEvent::Screen { rows, cols, .. })) =
+            rx.recv_timeout(Duration::from_millis(200))
+        {
+            taken = Some((rows, cols));
+        }
+    }
+    assert_eq!(taken, Some((30, 100)));
+    sessions.input("helper-1", b"typed-after\n").unwrap();
+    assert!(shown_until(&rx, "typed-after").contains("typed-after"));
+    sessions.detach("helper-1");
+}
+
+#[test]
 fn typing_into_a_pane_that_is_not_open_is_refused() {
     let host = Running::start();
     let (sessions, _rx) = sessions(&host);

@@ -11,7 +11,7 @@ use super::watch::Watch;
 use super::{procs, store};
 use crate::agents::AgentView;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -103,7 +103,14 @@ pub enum AppError {
     NotAFolder(String),
     #[error("could not save the layout: {0}")]
     Save(String),
+    /// Typing into a helper nobody took over. Its view is for watching.
+    #[error("this helper is only being watched: take over to type into it")]
+    ReadOnly,
 }
+
+/// Panes of the helper view carry this in front of the helper's name, so one set of terminal
+/// commands serves both the window's own shells and the helpers.
+pub const HELPER_PREFIX: &str = "h:";
 
 pub struct App {
     desktop_dir: PathBuf,
@@ -111,6 +118,11 @@ pub struct App {
     layout_path: PathBuf,
     layout: Mutex<Layout>,
     sessions: Sessions,
+    /// Views of the helpers on the machine's own host: watched, and typed into only after a take
+    /// over. Their pane ids reach the sink with `HELPER_PREFIX` in front.
+    helper_sessions: Sessions,
+    /// Helpers (by name) the person took over.
+    taken: Mutex<HashSet<String>>,
     git: Mutex<BTreeMap<PathBuf, (Instant, GitInfo)>>,
     watch: Mutex<Watch>,
     /// What the last full look found, so an edit can answer without looking again.
@@ -126,6 +138,12 @@ impl App {
     pub fn new(desktop_dir: PathBuf, home: PathBuf, sink: Sink) -> Self {
         let layout_path = store::path_in(&desktop_dir);
         let layout = store::load(&layout_path);
+        let helper_dir = hq_core::config::native_host_dir();
+        let helper_sink: Sink = {
+            let sink = sink.clone();
+            std::sync::Arc::new(move |pane, event| sink(&format!("{HELPER_PREFIX}{pane}"), event))
+        };
+        let helper_sessions = Sessions::new(helper_dir.clone(), ShellSpec::from_env(), helper_sink);
         let sessions = Sessions::new(
             own_host::host_dir(&desktop_dir),
             ShellSpec::from_env(),
@@ -137,11 +155,13 @@ impl App {
             layout_path,
             layout: Mutex::new(layout),
             sessions,
+            helper_sessions,
+            taken: Mutex::default(),
             git: Mutex::default(),
             watch: Mutex::default(),
             seen: Mutex::new((true, Vec::new())),
             seen_at: Mutex::new(Instant::now() - Duration::from_secs(3600)),
-            helper_dir: hq_core::config::native_host_dir(),
+            helper_dir,
             seen_helpers: Mutex::default(),
             notices: Mutex::default(),
         }
@@ -298,7 +318,22 @@ impl App {
     }
 
     /// Shows a pane: starts its shell if the host has none, then attaches. Blocking.
+    ///
+    /// A helper's pane (`h:` and its name) is only attached: with no size (0 by 0) it is watched
+    /// and keeps its own size, with a size the person has taken it over.
     pub fn open(&self, pane: &str, rows: u16, cols: u16) -> Result<(), AppError> {
+        if let Some(helper) = pane.strip_prefix(HELPER_PREFIX) {
+            let size = (rows > 0 && cols > 0).then_some((rows, cols));
+            {
+                let mut taken = self.taken.lock().unwrap();
+                if size.is_some() {
+                    taken.insert(helper.to_string());
+                } else {
+                    taken.remove(helper);
+                }
+            }
+            return Ok(self.helper_sessions.watch(helper, size)?);
+        }
         let spec = self
             .layout
             .lock()
@@ -310,19 +345,42 @@ impl App {
     }
 
     pub fn input(&self, pane: &str, bytes: &[u8]) -> Result<(), AppError> {
+        if let Some(helper) = pane.strip_prefix(HELPER_PREFIX) {
+            self.may_type(helper)?;
+            return Ok(self.helper_sessions.input(helper, bytes)?);
+        }
         Ok(self.sessions.input(pane, bytes)?)
     }
 
     pub fn resize(&self, pane: &str, rows: u16, cols: u16) -> Result<(), AppError> {
+        if let Some(helper) = pane.strip_prefix(HELPER_PREFIX) {
+            self.may_type(helper)?;
+            return Ok(self.helper_sessions.resize(helper, rows, cols)?);
+        }
         Ok(self.sessions.resize(pane, rows, cols)?)
     }
 
     pub fn detach(&self, pane: &str) {
+        if let Some(helper) = pane.strip_prefix(HELPER_PREFIX) {
+            self.taken.lock().unwrap().remove(helper);
+            self.helper_sessions.detach(helper);
+            return;
+        }
         self.sessions.detach(pane);
+    }
+
+    fn may_type(&self, helper: &str) -> Result<(), AppError> {
+        if self.taken.lock().unwrap().contains(helper) {
+            Ok(())
+        } else {
+            Err(AppError::ReadOnly)
+        }
     }
 
     /// Ends every view, as when the window closes. The shells keep running.
     pub fn detach_all(&self) {
+        self.taken.lock().unwrap().clear();
+        self.helper_sessions.detach_all();
         self.sessions.detach_all();
     }
 
@@ -468,6 +526,35 @@ mod tests {
         let p = dir.join(name);
         std::fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn a_helper_that_was_not_taken_over_refuses_typing() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = App::new(
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+            std::sync::Arc::new(|_, _| {}),
+        );
+        assert!(matches!(
+            app.input("h:helper-1", b"x"),
+            Err(AppError::ReadOnly)
+        ));
+        assert!(matches!(
+            app.resize("h:helper-1", 24, 80),
+            Err(AppError::ReadOnly)
+        ));
+        // Once taken over, the refusal is gone: what is left is "not open", as for any pane.
+        app.taken.lock().unwrap().insert("helper-1".to_string());
+        assert!(matches!(
+            app.input("h:helper-1", b"x"),
+            Err(AppError::Session(SessionError::NotOpen(_)))
+        ));
+        app.detach("h:helper-1");
+        assert!(matches!(
+            app.input("h:helper-1", b"x"),
+            Err(AppError::ReadOnly)
+        ));
     }
 
     #[test]
