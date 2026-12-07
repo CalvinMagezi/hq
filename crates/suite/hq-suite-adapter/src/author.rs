@@ -231,6 +231,9 @@ pub(crate) fn write_note(
 #[derive(Debug)]
 pub struct Exported {
     pub fidelity: String,
+    /// Faults a person would see in the file at once, found from the note (see `quality`). Empty
+    /// when the file looks finished.
+    pub warnings: Vec<String>,
 }
 
 fn sheets_of(text: &str) -> Result<Vec<SheetSpec>> {
@@ -312,7 +315,7 @@ fn csv_of(spec: &SheetSpec) -> String {
 pub fn sheet_bytes(text: &str, format: &str) -> Option<Result<(Vec<u8>, String)>> {
     let specs = sheets_of(text).ok()?;
     Some(match format {
-        "xlsx" => xlsx_with_charts(text, "", &specs),
+        "xlsx" => xlsx_with_charts(text, "", &specs).map(|(b, line, _)| (b, line)),
         "csv" => Ok((csv_of(&specs[0]).into_bytes(), csv_fidelity(specs.len()))),
         other => Err(anyhow::anyhow!("`{other}` is not a sheet format")),
     })
@@ -320,7 +323,11 @@ pub fn sheet_bytes(text: &str, format: &str) -> Option<Result<(Vec<u8>, String)>
 
 /// The workbook with the note's plain `plot` blocks as native charts. A plot that filters or groups
 /// has no range behind it and is left out, and the statement says how many.
-fn xlsx_with_charts(text: &str, note: &str, specs: &[SheetSpec]) -> Result<(Vec<u8>, String)> {
+fn xlsx_with_charts(
+    text: &str,
+    note: &str,
+    specs: &[SheetSpec],
+) -> Result<(Vec<u8>, String, Vec<String>)> {
     let native = crate::charts::native_charts(text, note);
     let (bytes, report) = write_xlsx_with_charts(specs, &native.charts)?;
     let mut line = report.fidelity_line();
@@ -332,7 +339,7 @@ fn xlsx_with_charts(text: &str, note: &str, specs: &[SheetSpec]) -> Result<(Vec<
             if native.left_out == 1 { "is" } else { "are" },
         ));
     }
-    Ok((bytes, line))
+    Ok((bytes, line, report.warnings))
 }
 
 fn csv_fidelity(sheets: usize) -> String {
@@ -356,9 +363,10 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
         std::fs::read_to_string(&note).with_context(|| format!("{note_rel} cannot be read"))?;
     match format {
         "xlsx" => {
-            let (bytes, fidelity) = xlsx_with_charts(&text, note_rel, &sheets_of(&text)?)?;
+            let (bytes, fidelity, warnings) =
+                xlsx_with_charts(&text, note_rel, &sheets_of(&text)?)?;
             fsx::atomic_write(out, &bytes)?;
-            Ok(Exported { fidelity })
+            Ok(Exported { fidelity, warnings })
         }
         "csv" => {
             let specs = sheets_of(&text)?;
@@ -372,13 +380,18 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
                 fidelity: format!(
                     "Values only: formulas are saved as their results and formats as plain text.{more}"
                 ),
+                warnings: Vec::new(),
             })
         }
         "docx" => {
             let rel = vault_relative(vault, &note)?;
             docs::render(vault, &vault.join(rel), Some(out))?;
+            let mut warnings =
+                crate::quality::doc(&note_title(&text).unwrap_or_default(), docs::body_of(&text));
+            warnings.extend(crate::quality::placeholders(&text));
             Ok(Exported {
-                fidelity: "Headings, text, tables and pictures were kept. Sheets and charts appear as plain text.".into(),
+                fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as plain text.".into(),
+                warnings,
             })
         }
         "pptx" => {
@@ -390,7 +403,12 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
                     made.pictures_left_out
                 ));
             }
-            Ok(Exported { fidelity: line })
+            let mut warnings = made.warnings;
+            warnings.extend(crate::quality::placeholders(&text));
+            Ok(Exported {
+                fidelity: line,
+                warnings,
+            })
         }
         other => bail!("format must be xlsx, csv, docx or pptx here, not `{other}`"),
     }

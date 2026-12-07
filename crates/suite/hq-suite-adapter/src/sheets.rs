@@ -106,12 +106,45 @@ fn serial_date(n: f64) -> Option<String> {
     })
 }
 
-fn show(value: &Value, kind: &str) -> String {
+/// A figure with at most one decimal, none when it is whole: 19.1, 40.
+fn trim_zero(n: f64) -> String {
+    let t = format!("{n:.1}");
+    t.strip_suffix(".0").map_or(t.clone(), str::to_string)
+}
+
+/// `usd`, `eur`, `kes`: three letters that are not a column type of their own.
+fn is_currency_code(kind: &str) -> bool {
+    kind.len() == 3
+        && kind.chars().all(|c| c.is_ascii_lowercase())
+        && !matches!(kind, "int" | "num" | "pct" | "ugx")
+}
+
+fn show(value: &Value, kind: &str, print: bool) -> String {
     match (value, kind) {
         (Value::Num(n), "ugx") => format!("UGX {}", grouped(*n)),
         (Value::Num(n), "int") => grouped(*n),
         // A date a workbook import kept as its spreadsheet serial reads as a date again.
         (Value::Num(n), "date") => serial_date(*n).unwrap_or_else(|| value.to_string()),
+        // The rest is for print only: on screen a cell shows its value, and the books ledger
+        // reads that value back exactly.
+        // A share is stored as a fraction (0.25) and read as a percentage.
+        (Value::Num(n), "pct") if print => format!("{}%", trim_zero(*n * 100.0)),
+        // Any other three-letter currency code: "USD 1,250.50".
+        (Value::Num(n), k) if print && is_currency_code(k) => {
+            let fraction = n.fract().abs() > 0.004;
+            if fraction {
+                let whole = grouped(n.trunc());
+                let cents = (n.fract().abs() * 100.0).round() as u32;
+                let sign = if *n < 0.0 && n.trunc() == 0.0 {
+                    "-"
+                } else {
+                    ""
+                };
+                format!("{} {sign}{whole}.{cents:02}", k.to_uppercase())
+            } else {
+                format!("{} {}", k.to_uppercase(), grouped(*n))
+            }
+        }
         (v, _) => v.to_string(),
     }
 }
@@ -166,6 +199,28 @@ impl NoteBook {
 
 /// The `index`th `sheet` block of the note at `note`, calculated, from (`row0`, `col0`).
 pub fn view(vault: &Path, note: &str, index: usize, row0: u32, col0: u32) -> Result<SheetView> {
+    view_in(vault, note, index, row0, col0, false)
+}
+
+/// [`view`] with the cells written as a printed page reads them (percentages, other currencies).
+pub(crate) fn view_for_print(
+    vault: &Path,
+    note: &str,
+    index: usize,
+    row0: u32,
+    col0: u32,
+) -> Result<SheetView> {
+    view_in(vault, note, index, row0, col0, true)
+}
+
+fn view_in(
+    vault: &Path,
+    note: &str,
+    index: usize,
+    row0: u32,
+    col0: u32,
+    print: bool,
+) -> Result<SheetView> {
     let paths = SuitePaths::new(vault);
     let text = std::fs::read_to_string(paths.resolve(note)?)
         .with_context(|| format!("{note} cannot be read"))?;
@@ -209,7 +264,7 @@ pub fn view(vault: &Path, note: &str, index: usize, row0: u32, col0: u32) -> Res
                     let raw = rows.get(r as usize).and_then(|row| row.get(c as usize));
                     let value = note_book.book.get(index, c, r);
                     CellView {
-                        text: show(&value, &kind_of(c)),
+                        text: show(&value, &kind_of(c), print),
                         raw: raw.cloned().unwrap_or_default(),
                         formula: raw.is_some_and(|t| t.trim_start().starts_with('=')),
                         number: matches!(value, Value::Num(_)),
@@ -761,7 +816,7 @@ fn tile_with(
     let kind = tile.info.get("format").unwrap_or_default();
     Ok(TileView {
         label: tile.info.get("label").unwrap_or(function).to_string(),
-        text: show(&Value::Num(result), kind),
+        text: show(&Value::Num(result), kind, false),
         cells: numbers.len() as u32,
     })
 }
@@ -769,6 +824,16 @@ fn tile_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_share_reads_as_a_percentage_and_another_currency_keeps_its_cents() {
+        assert_eq!(show(&Value::Num(0.4), "pct", true), "40%");
+        assert_eq!(show(&Value::Num(0.19082), "pct", true), "19.1%");
+        assert_eq!(show(&Value::Num(1250.5), "usd", true), "USD 1,250.50");
+        assert_eq!(show(&Value::Num(1200.0), "eur", true), "EUR 1,200");
+        assert_eq!(show(&Value::Num(-0.5), "usd", true), "USD -0.50");
+        assert_eq!(show(&Value::Num(12.0), "num", true), "12");
+    }
 
     const NOTE: &str = "# Stock\n\n```sheet name=\"Stock\" types=\"text,int,ugx,ugx\"\n| item  | qty | price | total  |\n|-------|-----|-------|--------|\n| Sugar | 40  | 4200  | =B2*C2 |\n| Salt  | 25  | 1800  | =B3*C3 |\n| Total |     |       | =SUM(D2:D3) |\n```\n\nSome text.\n";
 

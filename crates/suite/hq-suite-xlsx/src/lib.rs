@@ -51,7 +51,13 @@ pub struct XlsxReport {
     pub formulas_without_value: usize,
     /// Charts written as native charts.
     pub charts: usize,
+    /// What the owner would otherwise find by hand: a formula that calculates to an error, text in
+    /// a column typed as numbers. At most [`MAX_WARNINGS`], then a line saying how many more.
+    pub warnings: Vec<String>,
 }
+
+/// Most warnings a report lists.
+pub const MAX_WARNINGS: usize = 6;
 
 impl XlsxReport {
     /// One plain line for the person: what was kept and what was re-created or left out.

@@ -68,8 +68,10 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
     }
     let page = match mode {
         PageMode::Paged => format!(
-            "#set page(paper: \"a4\", margin: (x: 20mm, top: 22mm, bottom: 24mm), footer: context {{\n  set text(size: 8pt, fill: luma(120))\n  [{footer} #h(1fr) #counter(page).display() / #counter(page).final().first()]\n}})\n",
-            footer = format_args!("#{}", literal(&theme.footer))
+            "#set page(paper: \"a4\", flipped: {flipped}, margin: (x: {x}mm, top: 22mm, bottom: 24mm), footer: context {{\n  set text(size: 8pt, fill: luma(120))\n  [{footer} #h(1fr) #counter(page).display() / #counter(page).final().first()]\n}})\n",
+            footer = format_args!("#{}", literal(&theme.footer)),
+            flipped = theme.landscape,
+            x = if theme.landscape { 15 } else { 20 }
         ),
         PageMode::Single => {
             "#set page(width: 210mm, height: auto, margin: (x: 20mm, y: 16mm))\n".to_owned()
@@ -418,6 +420,19 @@ mod tests {
     #[test]
     fn short_code_is_untouched() {
         assert_eq!(wrap_code("a\n  b", 60), "a\n  b");
+    }
+
+    #[test]
+    fn a_landscape_theme_turns_the_pages_on_their_side() {
+        let doc = Document::from_markdown("t", "hello\n");
+        let up = build(&doc, &Theme::default(), PageMode::Paged, None);
+        let theme = Theme {
+            landscape: true,
+            ..Theme::default()
+        };
+        let side = build(&doc, &theme, PageMode::Paged, None);
+        assert!(up.source.contains("flipped: false"), "{}", up.source);
+        assert!(side.source.contains("flipped: true"), "{}", side.source);
     }
 
     #[test]

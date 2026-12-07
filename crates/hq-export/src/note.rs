@@ -74,6 +74,20 @@ pub fn export_note_text(
     brand: Option<&BrandKit>,
     languages: &[String],
 ) -> Result<NoteExport, ExportError> {
+    export_note_text_with(vault, note_abs, raw, format, brand, languages, false)
+}
+
+/// [`export_note_text`] with the PDF's pages on their side (`landscape`), for a sheet or any note
+/// whose tables are wide.
+pub fn export_note_text_with(
+    vault: &Path,
+    note_abs: &Path,
+    raw: &str,
+    format: Format,
+    brand: Option<&BrandKit>,
+    languages: &[String],
+    landscape: bool,
+) -> Result<NoteExport, ExportError> {
     let stem = note_abs
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -84,7 +98,10 @@ pub fn export_note_text(
     let doc = Document::from_markdown(prepared.title.clone(), &prepared.markdown);
     let opts = ExportOptions {
         render: RenderOptions {
-            theme: brand.map(Theme::from_brand).unwrap_or_default(),
+            theme: Theme {
+                landscape,
+                ..brand.map(Theme::from_brand).unwrap_or_default()
+            },
             asset_root: Some(vault.to_path_buf()),
             ..Default::default()
         },
