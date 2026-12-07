@@ -272,7 +272,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_hq_made_name_never_reaches_the_model_through_a_summary() {
+    async fn an_hq_made_name_is_read_like_an_owner_name() {
         let (db, topic, ids) = setup("Secret guess", NameSource::Hq);
         db.with_conn(|c| summary::save(c, &topic, "s", "l", &ids[4], false, "m"))
             .unwrap();
@@ -280,8 +280,8 @@ mod tests {
             .execute(json!({"topic": "secret-guess"}))
             .await
             .unwrap();
-        assert!(!out.to_string().contains("Secret"), "{out}");
-        assert!(out.get("summary").is_none());
+        assert!(out.to_string().contains("Secret guess"), "{out}");
+        assert!(out.get("summary").is_some(), "{out}");
     }
 
     #[tokio::test]

@@ -139,7 +139,7 @@ A router can only route to subjects that exist. Today topics exist from initiati
 Two ways to cover that, and I recommend the first now and the second only if the shadow data shows a gap:
 
 * **Earlier-messages lane (no topic needed).** Search chat history by words (and by meaning over fold summaries, which are already embedded) and return message refs with a short snippet. This gives "links to previous chat messages" for any subject, and costs one FTS query. It is in the card from PR 4.
-* **Provisional topics.** Let the router propose an HQ-named topic when 6+ unfiled messages cluster, the way the classifier's `NEW:` line does. HQ-made names never reach a model (`trust::model_name`), so the card would have to refer to it by ref only. More moving parts; do not start here.
+* **Provisional topics.** Let the router propose an HQ-named topic when 6+ unfiled messages cluster, the way the classifier's `NEW:` line does. HQ-made names reach a model as one short plain line since 2026-12-07 (`trust::model_name`). More moving parts; do not start here.
 
 ## 3. The topic context card
 

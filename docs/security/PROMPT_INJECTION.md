@@ -212,8 +212,8 @@ read). Its default part is the summary, served only when it is current, untainte
 name passes `model_name`; that call is the one `topic_read` use that leaves the chat clean
 (`output_taints`, read by `governed_tool` before the call). `part=messages` returns the topic's own
 messages, which are outside text as far as taint goes, so it marks the turn exactly like
-`history_restore`; off-the-record messages and notices are never returned. A model that guesses an
-HQ-named tag gets no name and no summary. The tool is not registered while Topics is off and is not
+`history_restore`; off-the-record messages and notices are never returned. A model that guesses a
+tag that does not exist, or one whose name is hidden (an initiative with a tainted task), gets no name and no summary. The tool is not registered while Topics is off and is not
 in the MCP registry. A reply that read a topic records its id in `topic_links` and shows a
 "From <topic>" chip (`meta.from_topics`, ids resolved at save, never taken from model text).
 
@@ -221,7 +221,7 @@ in the MCP registry. A reply that read a topic records its id in `topic_links` a
 and deletes no message, and each change is an event with actor `hq` that the owner's Undo reverses.
 `fold`, `suggest` and `settle` are refused by code (`tainted_calls::topic_refusal`, not an approval
 card) once the chat has read outside text or when the turn nobody typed; `unfold` and `bring_back` only
-show more and stay available. A topic HQ makes gets an HQ-made name (never shown to a model) and its
+show more and stay available. A topic HQ makes gets an HQ-made name (shown to a model as one short plain line, `trust::hq_label`, since the owner said yes on 2026-12-07) and its
 messages are filed as `classifier`, so a later rule may still move them. A helper or an outside
 caller is refused inside the tool. Settling by the clock (`topics::settle`, no model) skips a topic
 the owner kept open, one with something waiting on them, a running helper or a task in progress.
