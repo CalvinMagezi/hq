@@ -690,3 +690,30 @@ async fn with_topic_aware_off_a_fold_is_age_and_size_only() {
     let (rules, input) = s.seen.lock().unwrap()[0].clone();
     assert!(!rules.contains("SECTIONS") && !input.contains("#shop"));
 }
+
+/// A reply that only read a local look on the owner's computer (a soft source) is tainted, but it
+/// never hides a hard source stamped on a later reply in view.
+#[test]
+fn a_soft_reply_stamp_never_hides_a_hard_one_in_view() {
+    let db = Database::open_memory().unwrap();
+    let make = |stamps: &[&str]| {
+        db.with_conn(|conn| {
+            let t = create_thread(conn, "t", "user", "user")?.thread_id;
+            for stamp in stamps {
+                add_message_with_meta(conn, &t, "user", "question", None)?;
+                let meta = serde_json::json!({ REPLY_TAINT_KEY: stamp });
+                add_message_with_meta(conn, &t, "assistant", "answer", Some(&meta))?;
+            }
+            Ok(t)
+        })
+        .unwrap()
+    };
+    let soft = crate::governance::SOFT_SOURCE;
+    let only_soft = make(&[soft, soft]);
+    assert_eq!(taint_of(&db, &only_soft, &cfg(16)).as_deref(), Some(soft));
+    let soft_then_hard = make(&[soft, "web_fetch"]);
+    assert_eq!(
+        taint_of(&db, &soft_then_hard, &cfg(16)).as_deref(),
+        Some("web_fetch")
+    );
+}

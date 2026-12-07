@@ -33,7 +33,10 @@ impl Drop for Reservation {
     }
 }
 
-/// Checks the limits counting starts still in flight, and claims a slot atomically.
+/// Checks the limits counting starts still in flight, and claims a slot atomically. A start a
+/// limit refuses is not a dead end: the owner gets one card to allow this one start, and the same
+/// call made again after their yes goes through (`ask`). Without a yes it fails with what is
+/// waiting, never with a bare refusal.
 pub fn reserve(
     db: &Arc<Database>,
     limits: &SpawnLimitsConfig,
@@ -41,15 +44,112 @@ pub fn reserve(
     harness: &str,
     now: i64,
 ) -> Result<Reservation> {
+    let refused = match claim(db, limits, budgets, harness, now)? {
+        Ok(slot) => return Ok(slot),
+        Err(refusal) => refusal,
+    };
+    match ask(db, &refused)? {
+        Answer::Allowed => Ok(claim_unchecked(harness)),
+        Answer::Waiting => bail!(
+            "{} The owner has been asked on a card in their inbox whether to allow this one start; call harness_session_spawn again with the same arguments after they answer.",
+            refused.message
+        ),
+        Answer::Declined => bail!(
+            "{} The owner was asked and said no, so this start did not happen.",
+            refused.message
+        ),
+    }
+}
+
+/// Like [`reserve`] with no card: a refusal is only an inbox note. For tests of the limits.
+#[cfg(test)]
+fn reserve_plain(
+    db: &Arc<Database>,
+    limits: &SpawnLimitsConfig,
+    budgets: &BudgetsConfig,
+    harness: &str,
+    now: i64,
+) -> Result<Reservation> {
+    match claim(db, limits, budgets, harness, now)? {
+        Ok(slot) => Ok(slot),
+        Err(refusal) => {
+            notify(db, &refusal);
+            bail!("{}", refusal.message)
+        }
+    }
+}
+
+/// The limits' answer: a slot, or the rule that refuses (not yet reported anywhere).
+fn claim(
+    db: &Arc<Database>,
+    limits: &SpawnLimitsConfig,
+    budgets: &BudgetsConfig,
+    harness: &str,
+    now: i64,
+) -> Result<std::result::Result<Reservation, Refusal>> {
     let mut pending = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     let in_lane = pending.iter().filter(|h| *h == harness).count();
     let inflight = InFlight {
         all: pending.len(),
         in_lane,
     };
-    check_with_pending(db, limits, budgets, harness, now, inflight)?;
+    if let Some(refusal) = refusal(db, limits, budgets, harness, now, inflight)? {
+        return Ok(Err(refusal));
+    }
     pending.push(harness.to_string());
-    Ok(Reservation(harness.to_string()))
+    Ok(Ok(Reservation(harness.to_string())))
+}
+
+/// A slot the owner allowed past the limits.
+fn claim_unchecked(harness: &str) -> Reservation {
+    PENDING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(harness.to_string());
+    Reservation(harness.to_string())
+}
+
+const APPROVAL_PREFIX: &str = "spawn-limit-ok:";
+const MAX_WAITING: i64 = 4;
+const REQUEST_TTL_HOURS: i64 = 12;
+
+enum Answer {
+    Allowed,
+    Waiting,
+    Declined,
+}
+
+/// Spends the owner's yes for this rule, or files one card and says to wait. One yes allows one
+/// start; the card stays until answered or expired, so a retry never files a second one.
+fn ask(db: &Database, r: &Refusal) -> Result<Answer> {
+    use hq_db::value_items::{self, ApprovalGate, RequestState};
+    let key = format!("{APPROVAL_PREFIX}{}", r.kind);
+    match value_items::approval_gate(db, &key)? {
+        ApprovalGate::Run => Ok(Answer::Allowed),
+        ApprovalGate::Pending(RequestState::Declined) => Ok(Answer::Declined),
+        ApprovalGate::Pending(RequestState::Wait) => Ok(Answer::Waiting),
+        ApprovalGate::Pending(RequestState::Ask) => {
+            if value_items::count_waiting_with_prefix(db, APPROVAL_PREFIX)? >= MAX_WAITING {
+                // Enough cards wait already; the refusal's inbox note still says why.
+                notify(db, r);
+                return Ok(Answer::Waiting);
+            }
+            let mut item = ValueItem::new(
+                ALERT_SOURCE,
+                ValueKind::ActionNeeded,
+                format!("Allow one more session start? {}", r.title),
+                format!(
+                    "HQ stopped a coding session from starting: {} Approving lets exactly one start through now; the limit itself stays as it is (change it in agent_host.spawn_limits or budgets). Dismiss to keep it stopped.",
+                    r.message
+                ),
+            )
+            .with_dedup_key(key)
+            .owner_only(true);
+            item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
+            value_items::insert(db, &item)?;
+            Ok(Answer::Waiting)
+        }
+    }
 }
 
 /// Starts that passed the check and have not written their row yet.
@@ -83,6 +183,7 @@ fn check(
     )
 }
 
+#[cfg(test)]
 fn check_with_pending(
     db: &Arc<Database>,
     limits: &SpawnLimitsConfig,
@@ -101,6 +202,8 @@ fn check_with_pending(
 }
 
 struct Refusal {
+    /// Which rule, without the hour, so a card for it is asked once while it waits.
+    kind: String,
     message: String,
     title: String,
     dedup_key: String,
@@ -128,6 +231,7 @@ fn refusal(
     let max_live = limits.live_sessions();
     if live >= max_live as i64 {
         return Ok(Some(Refusal {
+            kind: "live".into(),
             message: format!(
                 "{live} sessions outside a team are already active (at most {max_live}, agent_host.spawn_limits.max_live_sessions); stop one or wait for one to finish"
             ),
@@ -138,6 +242,7 @@ fn refusal(
     let per_hour = limits.spawns_per_hour();
     if recent >= per_hour {
         return Ok(Some(Refusal {
+            kind: "rate".into(),
             message: format!(
                 "rate limit: at most {per_hour} sessions outside a team may start per {RATE_WINDOW_MINUTES} minutes (agent_host.spawn_limits.max_spawns_per_hour)"
             ),
@@ -165,6 +270,7 @@ fn lane_refusal(
         return Ok(None);
     }
     Ok(Some(Refusal {
+        kind: format!("lane:{harness}"),
         message: format!(
             "lane {harness} is full: {live} sessions active (at most {cap}, agent_host.spawn_limits.max_live_per_harness); route this to another lane or wait for one to finish"
         ),
@@ -193,6 +299,7 @@ fn exhausted_budget(
             |t| t.format("%Y-%m-%d %H:%M UTC").to_string(),
         );
         return Ok(Some(Refusal {
+            kind: format!("budget:{}", budget.name),
             message: format!(
                 "budget '{}' is used up (${spent:.2} of ${:.2}); no session starts until it resets at {resets}",
                 budget.name, budget.limit_usd
@@ -433,7 +540,7 @@ mod tests {
                 let (db, gate) = (db.clone(), gate.clone());
                 std::thread::spawn(move || {
                     gate.wait();
-                    reserve(
+                    reserve_plain(
                         &db,
                         &limits(1, 100),
                         &BudgetsConfig::default(),
@@ -457,15 +564,15 @@ mod tests {
     fn a_full_lane_refuses_while_other_lanes_still_start() {
         let db = Arc::new(Database::open_memory().unwrap());
         let (l, b) = (lane_limits("lane-a-test", 1), BudgetsConfig::default());
-        let held = reserve(&db, &l, &b, "lane-a-test", NOW_HOUR_SECS).unwrap();
-        let err = reserve(&db, &l, &b, "lane-a-test", NOW_HOUR_SECS).unwrap_err();
+        let held = reserve_plain(&db, &l, &b, "lane-a-test", NOW_HOUR_SECS).unwrap();
+        let err = reserve_plain(&db, &l, &b, "lane-a-test", NOW_HOUR_SECS).unwrap_err();
         assert!(
             err.to_string().contains("lane lane-a-test is full"),
             "{err}"
         );
-        let other = reserve(&db, &l, &b, "lane-b-test", NOW_HOUR_SECS).unwrap();
+        let other = reserve_plain(&db, &l, &b, "lane-b-test", NOW_HOUR_SECS).unwrap();
         drop((held, other));
-        reserve(&db, &l, &b, "lane-a-test", NOW_HOUR_SECS).unwrap();
+        reserve_plain(&db, &l, &b, "lane-a-test", NOW_HOUR_SECS).unwrap();
     }
 
     #[test]
@@ -473,7 +580,7 @@ mod tests {
         let db = Arc::new(Database::open_memory().unwrap());
         let (l, b) = (limits(100, 1000), BudgetsConfig::default());
         let held: Vec<_> = (0..3)
-            .map(|_| reserve(&db, &l, &b, "lane-c-test", NOW_HOUR_SECS).unwrap())
+            .map(|_| reserve_plain(&db, &l, &b, "lane-c-test", NOW_HOUR_SECS).unwrap())
             .collect();
         assert_eq!(held.len(), 3);
     }
@@ -482,10 +589,10 @@ mod tests {
     fn a_dropped_reservation_frees_its_slot() {
         let db = Arc::new(Database::open_memory().unwrap());
         let (l, b) = (limits(1, 100), BudgetsConfig::default());
-        let held = reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap();
-        assert!(reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).is_err());
+        let held = reserve_plain(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap();
+        assert!(reserve_plain(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).is_err());
         drop(held);
-        reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap();
+        reserve_plain(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap();
     }
 
     const HARNESS_HARD: &str = "budgets:\n  - {name: coders, scope: 'origin:harness', period: day, limit_usd: 5, action: block}\n";
@@ -554,5 +661,90 @@ mod tests {
             .unwrap();
         assert!(check(&db, &limits(5, 1), &BudgetsConfig::default(), NOW_HOUR_SECS).is_err());
         assert_eq!(inbox_count(&db), 2);
+    }
+
+    fn card_id(db: &Database, kind: &str) -> String {
+        db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM value_items WHERE dedup_key = ?1 ORDER BY rowid DESC LIMIT 1",
+                [format!("{APPROVAL_PREFIX}{kind}")],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_refused_start_files_one_card_and_the_owners_yes_lets_exactly_one_through() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        add_session(&db, "busy");
+        let (l, b) = (limits(1, 100), BudgetsConfig::default());
+        let err = reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap_err();
+        let text = err.to_string();
+        assert!(
+            text.contains("already active") && text.contains("call harness_session_spawn again"),
+            "{text}"
+        );
+        // A retry while the card waits files nothing new.
+        reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap_err();
+        let waiting = hq_db::value_items::count_waiting_with_prefix(&db, APPROVAL_PREFIX).unwrap();
+        assert_eq!(waiting, 1);
+        let id = card_id(&db, "live");
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        // One yes, one start.
+        let held = reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap();
+        assert!(reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).is_err());
+        drop(held);
+    }
+
+    #[test]
+    fn a_declined_card_says_so_and_does_not_ask_again_at_once() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        add_session(&db, "busy");
+        let (l, b) = (limits(1, 100), BudgetsConfig::default());
+        reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS).unwrap_err();
+        let id = card_id(&db, "live");
+        hq_db::value_items::answer_by_id(&db, &id, "dismissed").unwrap();
+        let text = reserve(&db, &l, &b, TEST_HARNESS, NOW_HOUR_SECS)
+            .unwrap_err()
+            .to_string();
+        assert!(text.contains("said no"), "{text}");
+        assert_eq!(
+            hq_db::value_items::count_waiting_with_prefix(&db, APPROVAL_PREFIX).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn a_lane_a_rate_and_a_budget_each_have_their_own_card() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        add_session(&db, "busy");
+        reserve(
+            &db,
+            &limits(1, 100),
+            &BudgetsConfig::default(),
+            TEST_HARNESS,
+            NOW_HOUR_SECS,
+        )
+        .unwrap_err();
+        reserve(
+            &db,
+            &lane_limits(TEST_HARNESS, 1),
+            &BudgetsConfig::default(),
+            TEST_HARNESS,
+            NOW_HOUR_SECS,
+        )
+        .unwrap_err();
+        let kinds: Vec<String> = db
+            .with_conn(|c| {
+                let mut st = c.prepare(
+                    "SELECT dedup_key FROM value_items WHERE dedup_key LIKE 'spawn-limit-ok:%' ORDER BY dedup_key",
+                )?;
+                Ok(st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?)
+            })
+            .unwrap();
+        assert_eq!(kinds.len(), 2, "{kinds:?}");
+        assert!(kinds.iter().any(|k| k.ends_with(":live")));
+        assert!(kinds.iter().any(|k| k.contains(":lane:")));
     }
 }

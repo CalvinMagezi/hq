@@ -323,8 +323,9 @@ impl Recorder {
                 hq_db::note_keep::tie_or_drop(conn, rel, &hash)?;
             } else {
                 // The owner (or anyone who is not HQ) wrote it: what HQ's change replaced may be
-                // older than this, so it is never offered again.
+                // older than this, so it is never offered again, and it is the owner's now.
                 hq_db::note_keep::remove(conn, rel)?;
+                hq_db::note_keep::forget_born(conn, rel)?;
             }
             if let Some(task) = writer.task_id.as_deref() {
                 // Idempotent: the same link added again returns the existing one. A task already
@@ -426,6 +427,7 @@ impl Recorder {
         let rel_owned = rel.to_string();
         let marked = self.db.with_conn(move |conn| {
             hq_db::note_keep::remove(conn, &rel_owned)?;
+            hq_db::note_keep::forget_born(conn, &rel_owned)?;
             hq_db::provenance::mark_deleted(conn, &rel_owned)
         });
         if let Err(e) = marked {
@@ -444,6 +446,17 @@ impl Recorder {
         }
         let raw = match self.read_for_keeping(rel) {
             Kept::Text(raw) => raw,
+            Kept::Absent => {
+                // HQ is about to make this note. Say which session, so a reply's Undo can take
+                // it back out (to the Trash) and not mistake it for a big note it changed.
+                if let Some(session) = resolve(args, &self.db).session_id {
+                    let rel = rel.to_string();
+                    let _ = self
+                        .db
+                        .with_conn(move |c| hq_db::note_keep::born(c, &rel, &session));
+                }
+                return;
+            }
             Kept::TooBig => {
                 let rel = rel.to_string();
                 let _ = self
@@ -479,10 +492,14 @@ impl Recorder {
             return;
         }
         let rel_owned = rel.to_string();
-        if let Err(e) = self
-            .db
-            .with_conn(move |conn| hq_db::note_keep::remove(conn, &rel_owned))
-        {
+        // A write that failed to make the note leaves no note, so nothing was made.
+        let made_nothing = !self.vault_path.join(rel).exists();
+        if let Err(e) = self.db.with_conn(move |conn| {
+            if made_nothing {
+                hq_db::note_keep::forget_born(conn, &rel_owned)?;
+            }
+            hq_db::note_keep::remove(conn, &rel_owned)
+        }) {
             tracing::warn!(
                 path = rel,
                 error = %e,
@@ -508,6 +525,8 @@ impl Recorder {
             at.push(part);
             match std::fs::symlink_metadata(&at) {
                 Ok(m) if !m.file_type().is_symlink() => {}
+                // Nothing there yet: the write about to happen makes the note.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Kept::Absent,
                 _ => return Kept::Nothing,
             }
         }
@@ -547,6 +566,8 @@ enum Kept {
     Text(String),
     /// Over the size cap: nothing is kept, and a text kept earlier no longer describes the note.
     TooBig,
+    /// The note does not exist yet, so the write about to happen makes it.
+    Absent,
     Nothing,
 }
 

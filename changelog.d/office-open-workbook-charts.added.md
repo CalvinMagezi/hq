@@ -1,0 +1,1 @@
+`office_open` and `hq suite import-workbook` now keep the charts of an Excel workbook when each series reads one column of cells under the tab's header row: they come back as `plot` blocks over the imported cells (one per series), so they keep following the data and go back out as native charts. A chart that does not fit that shape is counted in the report and left out.

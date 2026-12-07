@@ -114,6 +114,52 @@ async fn a_chat_cannot_flood_the_inbox() {
     assert!(reply.contains("already waiting"), "{reply}");
 }
 
+/// A model that kept asking in new words while the owner was away must not leave the chat unable
+/// to ask: once the waiting cards are minutes old, a new one replaces the oldest.
+#[tokio::test]
+async fn a_stale_card_gives_way_to_a_new_one_at_the_cap() {
+    let (db, approval) = approval();
+    for n in 0..MAX_WAITING_APPROVALS {
+        approval.check("bash", &json!({"command": n})).await;
+    }
+    let first: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM value_items WHERE dedup_key LIKE 'owner-approval%' ORDER BY created_at, rowid LIMIT 1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    db.with_conn(|c| {
+        c.execute(
+            &format!(
+                "UPDATE value_items SET created_at = '{}' WHERE id = '{first}'",
+                (chrono::Utc::now() - chrono::Duration::minutes(STALE_CARD_MINUTES + 5))
+                    .to_rfc3339()
+            ),
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let reply = approval
+        .check("bash", &json!({"command": "one more"}))
+        .await
+        .unwrap();
+    assert!(!reply.contains("already waiting"), "{reply}");
+    let state: String = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT state FROM value_items WHERE id = ?1",
+                [&first],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(state, "expired");
+}
+
 /// There is one long chat that never ends, so cards nobody answered for hours (an owner who was
 /// away) must not stop every later ask in it.
 #[tokio::test]

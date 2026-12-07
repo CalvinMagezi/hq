@@ -1,0 +1,1 @@
+**Old approval cards no longer block new ones.** A chat that asked in several wordings while you were away used to hit the limit of five waiting cards and then refuse to ask at all. Now, at the limit, a new card retires the oldest one that has waited over ten minutes, so you find the newest five. A model looping within minutes still gets stopped.

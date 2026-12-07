@@ -104,6 +104,8 @@ const MAX_WAITING_APPROVALS: i64 = 5;
 /// ends, so five cards left unanswered over a day would otherwise stop every later ask in it; a
 /// loop floods in seconds, and an owner who has been away for hours has not looped.
 const WAITING_COUNT_HOURS: i64 = 3;
+/// A waiting card this old gives way to a new one when the chat is at the cap.
+const STALE_CARD_MINUTES: i64 = 10;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
 const WEB_SCOPE_PREFIX: &str = "web:";
 const SOURCE: &str = "owner-approval";
@@ -423,6 +425,18 @@ impl OwnerApproval {
         args: &Value,
         because: AskedBecause,
     ) -> Option<String> {
+        self.check_asked_noted(tool, args, because, None).await
+    }
+
+    /// [`Self::check_asked`] with one line of the policy's own at the top of the card, for a call
+    /// a rule would have refused outright and the owner may still say yes to.
+    pub async fn check_asked_noted(
+        &self,
+        tool: &str,
+        args: &Value,
+        because: AskedBecause,
+        why_here: Option<&str>,
+    ) -> Option<String> {
         let stored = match self.stored_text(tool, args) {
             Ok(stored) => stored,
             Err(stop) => return Some(stop),
@@ -432,7 +446,9 @@ impl OwnerApproval {
             Gate::Run => return self.unchanged(tool, args, stored.as_deref()),
             Gate::Stop(text) => return Some(text),
             Gate::Ask => {
-                if let Err(refused) = self.ask(tool, args, &key, stored.as_deref(), because) {
+                if let Err(refused) =
+                    self.ask(tool, args, &key, stored.as_deref(), because, why_here)
+                {
                     return Some(refused);
                 }
             }
@@ -485,11 +501,23 @@ impl OwnerApproval {
         key: &str,
         stored: Option<&str>,
         because: AskedBecause,
+        why_here: Option<&str>,
     ) -> Result<(), String> {
         let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
         let waiting = value_items::count_waiting_since_with_prefix(&self.db, &self.prefix(), since)
             .map_err(|_| lookup_failed())?;
-        if waiting >= MAX_WAITING_APPROVALS {
+        // A card left waiting a while is stale: the model has moved on to another wording, and the
+        // owner should find the newest five, not be told to answer them before anything else can
+        // be asked. Only a tight loop (every card minutes old) still reaches the refusal.
+        let replaced = waiting >= MAX_WAITING_APPROVALS
+            && value_items::retire_oldest_waiting_since_with_prefix(
+                &self.db,
+                &self.prefix(),
+                since,
+                chrono::Utc::now() - chrono::Duration::minutes(STALE_CARD_MINUTES),
+            )
+            .map_err(|_| lookup_failed())?;
+        if waiting >= MAX_WAITING_APPROVALS && !replaced {
             return Err(format!(
                 "{MAX_WAITING_APPROVALS} approval requests from this chat are already waiting for \
                  the owner. Wait for them to answer before asking for more."
@@ -519,8 +547,10 @@ impl OwnerApproval {
             (because.tainted && tool == hq_tools::host_run::TOOL)
                 .then(|| hq_tools::host_run::TAINT_NOTE.to_string())
         });
-        let note = taint
+        let note = why_here
+            .map(str::to_string)
             .into_iter()
+            .chain(taint)
             .chain(hq_tools::approval_note::for_call(tool, &held))
             .chain(stored.map(|s| hq_tools::approval_note::stored_note_for(tool, s)))
             .map(|n| format!("{n}\n\n"))

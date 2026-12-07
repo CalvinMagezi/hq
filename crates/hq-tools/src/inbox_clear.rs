@@ -164,6 +164,19 @@ impl HqTool for InboxClearTool {
             "clear" => {
                 let (ids, note) = (ids_of(&args)?, note_of(&args)?);
                 let out = rules::clear_items(&self.db, &ids, &note, now, swept)?;
+                // Remember each clear against the turn that made it, so that reply's Undo can bring
+                // the items back. The session is the runtime's own argument, never the model's.
+                let _ = self.db.with_conn(|conn| {
+                    for c in &out.cleared {
+                        hq_db::turn_actions::record_for_call(
+                            conn,
+                            &args,
+                            hq_db::turn_actions::KIND_CLEAR,
+                            &c.id,
+                        )?;
+                    }
+                    Ok(())
+                });
                 Ok(json!({
                     "cleared": out.cleared,
                     "kept": out.kept,
@@ -219,6 +232,34 @@ mod tests {
             )?)
         })
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_clear_in_a_chat_turn_is_remembered_for_that_replys_undo() {
+        let (tool, db) = tool();
+        let mail = put(&db, "email_triage", "mail-1", 1, false);
+        let quiet = put(&db, "email_triage", "mail-2", 1, false);
+        tool.execute(json!({
+            "action": "clear", "ids": [mail.clone()], "note": "old",
+            hq_db::turn_actions::SESSION_ARG: "s-turn",
+        }))
+        .await
+        .unwrap();
+        // A clear with no session (a background caller) leaves nothing to undo from a reply.
+        tool.execute(json!({"action": "clear", "ids": [quiet], "note": "old"}))
+            .await
+            .unwrap();
+        let rows: Vec<(String, String, String)> = db
+            .with_conn(|c| {
+                let mut s = c.prepare("SELECT session_id, kind, reference FROM turn_actions")?;
+                let rows = s.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+                Ok(rows.collect::<rusqlite::Result<_>>()?)
+            })
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![("s-turn".to_string(), "inbox_clear".to_string(), mail)]
+        );
     }
 
     #[tokio::test]

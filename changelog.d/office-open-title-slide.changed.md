@@ -1,0 +1,1 @@
+`office_open` on a deck now uses its title slide as the note's title block, so the deck is named by its real title and that slide is not drawn twice (once as the title slide and again as a card). A first slide with bullets, a table or notes stays a card.

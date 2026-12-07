@@ -170,9 +170,11 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                         })
                     }
                     None => {
+                        // The label of a total row ("Total") sits in whatever column comes first.
                         if let Some(ty) = spec.types.get(c)
                             && is_numeric_type(ty)
                             && !text.trim().is_empty()
+                            && !is_total_row(row)
                             && matches!(typed_literal(text, Some(ty)), Typed::Text)
                         {
                             warn(
@@ -408,7 +410,9 @@ fn typed_literal(text: &str, ty: Option<&ColType>) -> Typed {
             Some(p) => parse_number(p).map_or(Typed::Text, |n| Typed::Number(n / 100.0)),
             None => parse_number(t).map_or(Typed::Text, Typed::Number),
         },
-        Some(ColType::Date) => parse_date(t).map_or(Typed::Text, Typed::Number),
+        Some(ColType::Date) => parse_date(t)
+            .or_else(|| parse_serial(t))
+            .map_or(Typed::Text, Typed::Number),
         Some(ColType::Bool) => match t.to_ascii_uppercase().as_str() {
             "TRUE" => Typed::Bool(true),
             "FALSE" => Typed::Bool(false),
@@ -443,6 +447,13 @@ fn parse_number(text: &str) -> Option<f64> {
 }
 
 /// An ISO date (`2026-11-18`) as a spreadsheet serial number.
+/// A spreadsheet's own date serial (`46329`, or `46329.5` with a time), which is how an imported
+/// workbook's dates are held: one that cannot be a date (a year 1900 or earlier, past 9999) is not.
+fn parse_serial(text: &str) -> Option<f64> {
+    let n: f64 = text.trim().parse().ok()?;
+    (n.is_finite() && (1.0..2_958_466.0).contains(&n)).then_some(n)
+}
+
 fn parse_date(text: &str) -> Option<f64> {
     let mut parts = text.get(..10)?.split('-');
     let (y, m, d): (i64, i64, i64) = (

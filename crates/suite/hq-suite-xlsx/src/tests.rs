@@ -114,6 +114,33 @@ fn types_become_number_formats_and_date_serials() {
 }
 
 #[test]
+fn a_date_held_as_a_serial_is_still_a_date_and_a_total_label_is_not_a_fault() {
+    // An imported workbook holds its dates as spreadsheet serials, and a total row labels itself
+    // in the first column, which may be the date column.
+    let sheet = SheetSpec {
+        name: "Ledger".into(),
+        header: vec!["on".into(), "amount".into()],
+        types: vec![ColType::Date, ColType::Int],
+        rows: vec![
+            vec!["46329".into(), "100".into()],
+            vec!["2026-11-04".into(), "200".into()],
+            vec!["Total".into(), "=SUM(B2:B3)".into()],
+        ],
+    };
+    let (bytes, report) = write_xlsx(&[sheet]).unwrap();
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    let xml = part(&bytes, "xl/worksheets/sheet1.xml");
+    assert!(
+        xml.contains("<v>46329</v>") && xml.contains("<v>46330</v>"),
+        "{xml}"
+    );
+    assert!(
+        !xml.contains(">46329</t>"),
+        "the serial is a number, not text: {xml}"
+    );
+}
+
+#[test]
 fn hostile_and_unknown_formulas_are_written_as_text() {
     let mut s = stock_sheet();
     s.rows.push(vec![

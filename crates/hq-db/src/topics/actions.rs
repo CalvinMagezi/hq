@@ -828,6 +828,29 @@ pub fn fold_undo_event(conn: &Connection, topic_id: &str) -> anyhow::Result<Opti
     Ok((!changed_since(conn, id, &touched)?).then_some(id))
 }
 
+/// Whether [`undo`] of `event_id` would go through now: it is a real action, not yet undone, and
+/// no later action touched the same topics. The same checks `undo` makes, without changing anything.
+pub fn can_undo(conn: &Connection, event_id: i64) -> anyhow::Result<bool> {
+    let found: Option<(String, Option<String>)> = conn
+        .query_row(
+            "SELECT topic_ids, undone_at FROM topic_events WHERE id = ?1 AND action <> 'undo'",
+            params![event_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((topic_ids, undone)) = found else {
+        return Ok(false);
+    };
+    if undone.is_some() {
+        return Ok(false);
+    }
+    let touched: BTreeSet<String> = serde_json::from_str::<Vec<String>>(&topic_ids)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    Ok(!changed_since(conn, event_id, &touched)?)
+}
+
 pub fn undo(conn: &Connection, event_id: i64, ctx: Ctx<'_>) -> Result<Outcome> {
     if let Some(done) = replay(conn, ctx.op)? {
         return Ok(done);

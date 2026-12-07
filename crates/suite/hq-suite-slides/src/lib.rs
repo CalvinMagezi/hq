@@ -383,4 +383,19 @@ mod look_tests {
         let mut z = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         assert!(z.by_name("ppt/media/image1.png").is_ok());
     }
+
+    #[test]
+    fn a_short_card_sits_in_the_middle_and_a_full_one_hangs_from_the_title() {
+        let note = "# T\n\n## Short\n\n- Three middlemen\n- Prices swing 35%\n\n## Full\n\n- one\n- two\n- three\n- four\n- five\n\n## Nested\n\n- a\n  - b\n\n## Table\n\n- one line\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+        let (_, bytes, _) = pptx_from_markdown("T", note, &|_| None).unwrap();
+        let centered = |n: usize| {
+            part(&bytes, &format!("ppt/slides/slide{n}.xml"))
+                .contains("<a:bodyPr anchor=\"ctr\"><a:normAutofit/>")
+        };
+        // Slide 1 is the title card, which has its own layout.
+        assert!(centered(2), "a two line card is centred");
+        assert!(!centered(3), "five lines hang from the title");
+        assert!(!centered(4), "a nested bullet is a list, not a statement");
+        assert!(!centered(5), "text above a table keeps its place");
+    }
 }

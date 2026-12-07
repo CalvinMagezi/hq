@@ -113,6 +113,13 @@
             </div>
           </div>
           <p id="share-warning" class="hub-error" role="alert"></p>
+          <div id="aware-block" class="a-set hub-set">
+            <div class="a-li">
+              <div class="a-li-main"><b id="aware-title">Agents know about each other</b><span>Adds three hooks to Claude Code's settings. A Claude Code session that starts beside other agents in the same space is told who they are and where, and one about to edit a file another agent just wrote gets a heads-up. It never blocks anything, and nothing leaves this computer. Turning this off takes only these hooks out again. Terminals already open pick the change up at their next Claude Code start.</span><span id="aware-state"></span></div>
+              <button type="button" id="aware-on" class="a-sw" role="switch" aria-checked="false" aria-labelledby="aware-title"></button>
+            </div>
+          </div>
+          <p id="aware-warning" class="hub-error" role="alert"></p>
           <div class="a-set hub-set"><div class="a-li"><div class="a-li-main"><b id="relay-title"></b><span id="relay-note"></span></div><span id="relay-state" class="a-state"></span></div></div>
         </div>
         <p id="devices-error" class="hub-error" role="alert"></p>

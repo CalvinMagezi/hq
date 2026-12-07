@@ -84,14 +84,21 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
 /// `--help`) also runs once the chat read outside text: there is one long chat, so one web page in
 /// the last few messages would otherwise put a card in front of every `which`. It cannot carry
 /// anything out (no URL, no file, no program that runs another) and its output stays clean. A look
-/// at files, history or GitHub (text other people wrote) still needs a chat that read none.
+/// at files, history or GitHub (text other people wrote) still needs a chat that read none, with
+/// one exception: a chat whose only outside text came from an earlier local look (`ls`, `cat`,
+/// `git log` in a project folder, `SOFT_SOURCE`) may make another local look. That cannot carry
+/// anything out, and anything else that read outside text (a web page, mail, an approved command)
+/// makes the chat hard tainted again.
 pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
     if tool != hq_tools::host_run::TOOL || taint.is_unattended() {
         return false;
     }
     match hq_tools::host_run::read_only_probe(args) {
         Some(hq_tools::host_run::ProbeKind::Static) => true,
-        Some(hq_tools::host_run::ProbeKind::Reads) => !taint.is_tainted(),
+        Some(hq_tools::host_run::ProbeKind::Reads) => {
+            !taint.is_tainted()
+                || (!taint.is_hard_tainted() && hq_tools::host_run::local_look(args))
+        }
         None => false,
     }
 }
@@ -235,6 +242,22 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
         }
         _ => None,
     }
+}
+
+/// The line for the owner's card when a tainted `web_fetch` is for an address the model composed
+/// (the one refusal of [`web_refusal`] a person can sensibly override). `None` for a seen or named
+/// address, a malformed one, or any other call.
+pub(super) fn web_ask_note(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
+    if tool != "web_fetch" || !taint.is_tainted() {
+        return None;
+    }
+    let raw = args.get("url").and_then(Value::as_str)?;
+    let url = url::Url::parse(raw.trim()).ok()?;
+    fetch_refusal(raw, taint)?;
+    let host = url.host_str()?;
+    Some(format!(
+        "This chat has read outside text (a web page, a file or another agent), which someone else could have written. This would open {host}, an address that came from neither a page it read nor your own words. Check the address below is one you want opened."
+    ))
 }
 
 fn fetch_refusal(raw: &str, taint: &TaintTracker) -> Option<String> {

@@ -52,10 +52,22 @@ pub(crate) fn build_messages_body(
                 append_message(&mut messages, "assistant", blocks);
             }
             MessageRole::Tool => {
+                // Plain words stay a string; with pictures the result is a list of blocks.
+                let pictures = image_blocks(&m.image_parts);
+                let content = if pictures.is_empty() {
+                    serde_json::json!(m.content)
+                } else {
+                    let mut parts = Vec::with_capacity(pictures.len() + 1);
+                    if !m.content.is_empty() {
+                        parts.push(serde_json::json!({"type": "text", "text": m.content}));
+                    }
+                    parts.extend(pictures);
+                    serde_json::json!(parts)
+                };
                 let block = serde_json::json!({
                     "type": "tool_result",
                     "tool_use_id": m.tool_call_id.clone().unwrap_or_default(),
-                    "content": m.content,
+                    "content": content,
                 });
                 append_message(&mut messages, "user", vec![block]);
             }
@@ -96,6 +108,24 @@ pub(crate) fn build_messages_body(
     }
 
     body
+}
+
+/// Image blocks for the pictures of one message. A file that cannot be read is skipped with a
+/// warning, as on the other wires.
+fn image_blocks(images: &[hq_core::types::ImageAttachment]) -> Vec<serde_json::Value> {
+    images
+        .iter()
+        .filter_map(|img| match img.to_base64() {
+            Ok(data) => Some(serde_json::json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": img.mime_type, "data": data},
+            })),
+            Err(e) => {
+                tracing::warn!(error = %e, path = %img.path.display(), "anthropic: failed to read image, skipping");
+                None
+            }
+        })
+        .collect()
 }
 
 /// Append `blocks` to `messages` for `role`, coalescing into the previous

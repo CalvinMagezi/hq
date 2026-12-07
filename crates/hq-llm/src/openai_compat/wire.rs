@@ -14,8 +14,13 @@ use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 use crate::provider::{ChatRequest, LlmError, mentions_context_overflow, truncate_message};
 
 pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
-    let messages: Vec<ChatCompletionRequestMessage> = req
-        .messages
+    // Pictures a tool returned ride in a user turn after the tool results, or become a line of
+    // words for a model that cannot see them. No such picture: the messages as they are.
+    let source = crate::tool_images::lift(
+        &req.messages,
+        crate::models::model_reads_tool_pictures(&req.model),
+    );
+    let messages: Vec<ChatCompletionRequestMessage> = source
         .iter()
         .map(|m| match m.role {
             MessageRole::System => {
@@ -31,8 +36,10 @@ pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
                 // is known vision-capable. Otherwise (or when there are no
                 // attachments) this is byte-identical to the pre-FR-017
                 // Text-only path, so plain-text requests are unaffected.
+                // The pictures `lift` moved here were already checked against the model.
                 let content = if !m.image_parts.is_empty()
-                    && crate::models::model_supports_vision(&req.model)
+                    && (crate::tool_images::is_lifted(m)
+                        || crate::models::model_supports_vision(&req.model))
                 {
                     let mut parts = vec![ChatCompletionRequestUserMessageContentPart::Text(
                         ChatCompletionRequestMessageContentPartText {

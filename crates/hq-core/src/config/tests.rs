@@ -440,6 +440,26 @@ fn has_llm_key_counts_config_keys_and_conventional_env_vars() {
 }
 
 #[test]
+fn an_enabled_backend_chain_is_a_model_even_with_no_provider_key() {
+    let mut config = crate::config::HqConfig::default();
+    let chain: crate::config::BackendsConfig = serde_yaml::from_str(
+        "primary: local\nbackends:\n  - name: local\n    kind: openai-compatible\n    endpoint: http://127.0.0.1:11434/v1\n    model: gemma\n",
+    )
+    .unwrap();
+    config.backends = chain;
+    // `has_llm_key` still says there is no key; `has_model` says HQ can answer. A key in the
+    // environment would make the first line true, so only compare when none is exported.
+    if !config.has_llm_key() {
+        assert!(config.has_model());
+        config.backends.backends[0].enabled = false;
+        assert!(
+            !config.has_model(),
+            "a chain that is switched off is no model"
+        );
+    }
+}
+
+#[test]
 fn a_config_with_the_old_agent_host_heading_still_loads_and_the_new_one_wins() {
     let dir = tempfile::tempdir().unwrap();
     let old = dir.path().join("old.yaml");

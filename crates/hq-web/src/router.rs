@@ -102,6 +102,10 @@ fn note_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/note/restore-version",
             post(note_undo::restore_version_handler),
         )
+        .route(
+            "/api/turn/undo",
+            get(turn_undo::turn_undo_status_handler).post(turn_undo::turn_undo_handler),
+        )
         .route("/api/note/create", post(vault_api::note_create_handler))
         .route("/api/note/move", post(vault_api::note_move_handler))
         .route("/api/folder/move", post(vault_api::folder_move_handler))

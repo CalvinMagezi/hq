@@ -94,7 +94,7 @@ impl Install {
     /// Looks at the config and the machine. Cheap: a config read and two `PATH` lookups.
     pub fn detect(config: &HqConfig) -> Self {
         Self {
-            model: config.has_llm_key(),
+            model: config.has_model(),
             ocr: hq_convert::OcrEngine::available(),
             email: which::which(hq_core::paths::resolve_gws_binary()).is_ok(),
             helpers: !config.profile.is_mobile() || !config.agent_host.hosts.is_empty(),

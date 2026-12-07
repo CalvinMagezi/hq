@@ -107,6 +107,7 @@ impl AgentSession {
         .await;
         if let Ok(res) = &result {
             self.note_lease(&tc.name, res);
+            self.stash_tool_pictures(&tc.id, res);
         }
         // Record tool usage telemetry (non-fatal, fire-and-forget).
         if let Some(db) = self.telemetry_db.clone() {
@@ -447,15 +448,7 @@ impl AgentSession {
         result: &Result<hq_core::types::ToolResult>,
     ) -> (String, Option<String>) {
         match result {
-            Ok(tr) => {
-                let text = tr
-                    .content
-                    .iter()
-                    .map(|c| c.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                (text, tr.context_modifier.clone())
-            }
+            Ok(tr) => (tr.text(), tr.context_modifier.clone()),
             Err(e) => (format!("Error: {}", e), None),
         }
     }

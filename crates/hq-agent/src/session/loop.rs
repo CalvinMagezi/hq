@@ -609,6 +609,7 @@ impl AgentSession {
         }
         request_messages.extend(self.messages.clone());
         sanitize_tool_messages(&mut request_messages);
+        super::tool_pictures::limit_for_request(&mut request_messages);
 
         ChatRequest {
             model: self.config.model.clone(),
@@ -681,7 +682,7 @@ impl AgentSession {
             let compacted_text = self.microcompact_result(&tc.name, result_text);
 
             self.push_message(ChatMessage {
-                image_parts: Vec::new(),
+                image_parts: self.take_tool_pictures(&tc.id),
                 role: MessageRole::Tool,
                 content: compacted_text,
                 tool_calls: Vec::new(),

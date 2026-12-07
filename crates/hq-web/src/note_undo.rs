@@ -23,7 +23,10 @@ pub(crate) struct VersionQuery {
 }
 
 /// A note the owner may read, as a vault path that is a `.md` file.
-fn checked_note(state: &WsState, requested: &str) -> Result<(PathBuf, String), ApiError> {
+pub(crate) fn checked_note(
+    state: &WsState,
+    requested: &str,
+) -> Result<(PathBuf, String), ApiError> {
     let requested = requested.trim();
     let requested = requested.strip_prefix("./").unwrap_or(requested);
     if is_rejected_note_ref(requested) || requested.contains('\\') {
@@ -112,16 +115,7 @@ pub(crate) async fn restore_version_handler(
     let worker = state.clone();
     let done = tokio::task::spawn_blocking(move || {
         let _held = hq_vault::note_lock::lock_note(&rel);
-        let (prev, version) = earlier_text(&worker, &rel, id, true)?;
-        // Only HQ's change that is still the note is rolled back; a newer edit is never lost.
-        let current = file_hash(&worker.vault_path, &rel);
-        if current.as_deref() != Some(version.content_hash.as_str()) {
-            return Err(ApiError::Conflict(CHANGED_SINCE.to_string()));
-        }
-        hq_vault::notes::write_atomic(&abs, prev.text.as_bytes()).map_err(ApiError::internal)?;
-        index_web_note(&worker, &abs, &prev.text);
-        record_owner_write(&worker, &abs);
-        Ok(file_hash(&worker.vault_path, &rel))
+        restore_locked(&worker, &abs, &rel, id)
     })
     .await;
     match done {
@@ -129,6 +123,26 @@ pub(crate) async fn restore_version_handler(
         Ok(Err(e)) => e.into_response(),
         Err(e) => ApiError::internal(e).into_response(),
     }
+}
+
+/// Writes back the text HQ's change `id` replaced, when that change is still the note. The caller
+/// holds the note's lock (`hq_vault::note_lock`), so the check and the write are one step.
+pub(crate) fn restore_locked(
+    worker: &WsState,
+    abs: &std::path::Path,
+    rel: &str,
+    id: i64,
+) -> Result<Option<String>, ApiError> {
+    let (prev, version) = earlier_text(worker, rel, id, true)?;
+    // Only HQ's change that is still the note is rolled back; a newer edit is never lost.
+    let current = file_hash(&worker.vault_path, rel);
+    if current.as_deref() != Some(version.content_hash.as_str()) {
+        return Err(ApiError::Conflict(CHANGED_SINCE.to_string()));
+    }
+    hq_vault::notes::write_atomic(abs, prev.text.as_bytes()).map_err(ApiError::internal)?;
+    index_web_note(worker, abs, &prev.text);
+    record_owner_write(worker, abs);
+    Ok(file_hash(&worker.vault_path, rel))
 }
 
 const CHANGED_SINCE: &str = "The note changed since HQ's edit, so it was not rolled back.";

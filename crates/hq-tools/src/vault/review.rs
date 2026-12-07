@@ -166,6 +166,7 @@ pub fn review_note(
         // Keeping the change settles it, so the text it replaced is not offered any more.
         if state == ReviewState::Accepted && version.path == path {
             hq_db::note_keep::remove(c, path)?;
+            hq_db::note_keep::forget_born(c, path)?;
         }
         Ok((record, history))
     })?;
