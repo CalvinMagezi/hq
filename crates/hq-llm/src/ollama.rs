@@ -9,11 +9,10 @@ use tokio_stream::Stream;
 use crate::openai_compat::{build_request, parse_assistant_message};
 use crate::prompted_tools;
 use crate::provider::{ChatRequest, ChatResponse, LlmError, LlmProvider, StreamChunk};
+use hq_core::model_server::{ALIAS_PREFIX, alias_name};
 
 const OLLAMA_NATIVE: &str = "http://localhost:11434";
 
-/// Prefix of the models HQ makes so Ollama runs a model with the context HQ needs.
-const ALIAS_PREFIX: &str = "hq-ctx";
 /// Room kept for the answer when checking that a prompt fits.
 const REPLY_RESERVE_TOKENS: usize = 512;
 
@@ -44,17 +43,6 @@ impl Default for OllamaProvider {
     fn default() -> Self {
         Self::new()
     }
-}
-
-/// The name of the context copy of `model`: `qwen3:8b` at 32768 is `hq-ctx32768-qwen3:8b`.
-/// A path in the name (`hf.co/user/model`) becomes `_`, since a copy has no namespace.
-pub(crate) fn alias_name(model: &str, num_ctx: u32) -> String {
-    let lower = model.trim().to_lowercase();
-    let (name, tag) = match lower.rsplit_once(':') {
-        Some((n, t)) if !t.contains('/') => (n.to_string(), t.to_string()),
-        _ => (lower.clone(), "latest".to_string()),
-    };
-    format!("{ALIAS_PREFIX}{num_ctx}-{}:{tag}", name.replace('/', "_"))
 }
 
 /// What is wrong with the context Ollama loaded a model with, if anything.
@@ -417,8 +405,8 @@ mod tests {
         assert_eq!(alias_name("qwen3:8b", 32768), "hq-ctx32768-qwen3:8b");
         assert_eq!(alias_name("Llama3.2", 8192), "hq-ctx8192-llama3.2:latest");
         assert_eq!(
-            alias_name("hf.co/user/model:Q4_K_M", 32768),
-            "hq-ctx32768-hf.co_user_model:q4_k_m"
+            alias_name("hf.co/user/model:Q4", 32768),
+            "hq-ctx32768-hf.co-user-model:q4"
         );
     }
 

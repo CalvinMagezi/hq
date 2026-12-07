@@ -31,6 +31,7 @@ test-util = ["dep:tracing-subscriber"]
 [dev-dependencies]
 tracing-subscriber = { workspace = true }
 tempfile = "3"
+wiremock = "0.6"
 
 # reqwest's TLS backend for every crate in the build (the workspace entry has none). Desktops and
 # servers keep native-tls, as before. Android uses rustls with the Mozilla roots compiled in:

@@ -169,7 +169,7 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog, lent: &Lent) -> PickerLi
     };
     // A lent model in front means the configured primary is not what turns run on.
     let primary_model = match &lent.front {
-        Some(front) => front.model.clone(),
+        Some(front) => hq_core::model_server::plain_name(&front.model),
         None => backends
             .backend(&backends.primary)
             .and_then(|b| b.model.clone())
@@ -204,7 +204,7 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog, lent: &Lent) -> PickerLi
     let lent_rows = lent.all.iter().map(|l| {
         json!({
             "backend": l.name,
-            "model": l.model,
+            "model": hq_core::model_server::plain_name(&l.model),
             "host": "a paired computer",
             "copilot": false,
             "lent": true,
@@ -233,7 +233,7 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog, lent: &Lent) -> PickerLi
     let chain: Vec<Value> = lent_rows.chain(configured_rows).collect();
     PickerList {
         active_model: match &lent.front {
-            Some(front) => front.model.clone(),
+            Some(front) => hq_core::model_server::plain_name(&front.model),
             None => hq_core::config::resolve_session_model(config),
         },
         active_backend: match &lent.front {
@@ -423,9 +423,10 @@ mod tests {
 
     #[test]
     fn a_lent_model_is_listed_first_and_marks_the_configured_ones_inactive_while_it_leads() {
+        // The laptop lends HQ's context copy of the model; the list shows the model's own name.
         let laptop = SharedBackend {
             name: "laptop".into(),
-            model: "qwen3:8b".into(),
+            model: "hq-ctx32768-qwen3:8b".into(),
             socket: "/data/hq/bridge/laptop-llm.sock".into(),
             prompted_tools: false,
         };

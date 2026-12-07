@@ -158,6 +158,10 @@ pub fn model_supports_vision(model_id: &str) -> bool {
 
 /// Get the context window size for a model, defaulting to 128K if unknown.
 pub fn context_window(model_id: &str) -> u32 {
+    // A copy HQ made of a local model carries its context in its name (`hq-ctx32768-...`).
+    if let Some(n) = hq_core::model_server::alias_context(model_id) {
+        return n;
+    }
     get_model_info(model_id)
         .map(|m| m.context_window)
         .unwrap_or(128_000)
