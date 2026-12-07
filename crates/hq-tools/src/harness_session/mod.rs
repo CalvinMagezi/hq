@@ -50,6 +50,7 @@ pub(crate) mod spawn_limits;
 pub mod turn_changes;
 mod turn_origin;
 pub use preflight::plain_binary;
+pub mod command_request;
 mod quota_gate;
 pub mod report_blocked;
 pub mod report_done;

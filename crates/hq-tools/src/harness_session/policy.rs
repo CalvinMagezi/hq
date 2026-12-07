@@ -119,12 +119,12 @@ pub fn yes_option(dialog: &PendingDialog) -> Option<u32> {
 pub fn denial_message(policy: &Policy, rule: &str) -> String {
     if rule == "git push" {
         return format!(
-            "HQ declined that: the '{}' command policy this session runs under denies `{rule}`. Commit your changes in your worktree and call `harness_session_publish` instead: HQ pushes the branch and opens the pull request with its own login.",
+            "HQ declined that: the '{}' command policy this session runs under denies `{rule}`. Commit your changes in your worktree and call `harness_session_publish` instead: HQ pushes the branch and opens the pull request with its own login. If you need that exact push anyway, call `command_request`: HQ asks the owner on a card.",
             policy.name
         );
     }
     format!(
-        "HQ declined that: the '{}' command policy this session runs under denies `{rule}`. Find another way, or say what you need and why so the owner can decide.",
+        "HQ declined that: the '{}' command policy this session runs under denies `{rule}`. Find another way, or if you truly need exactly that command, call `command_request` with the whole command line and why: HQ asks the owner on a card and, if they say yes, restarts you with that line allowed.",
         policy.name
     )
 }
@@ -352,8 +352,8 @@ mod tests {
         let push_msg = denial_message(&builder, "git push");
         assert!(push_msg.contains("harness_session_publish"), "{push_msg}");
         assert!(
-            !push_msg.contains("so the owner can decide"),
-            "push denial should direct to publish, not ask the owner: {push_msg}"
+            push_msg.find("harness_session_publish") < push_msg.find("command_request"),
+            "push denial points at publish first, and at the owner's card only for that exact push: {push_msg}"
         );
         let force_msg = denial_message(&builder, "git push --force");
         assert!(
@@ -361,6 +361,7 @@ mod tests {
             "{force_msg}"
         );
         let rm_msg = denial_message(&builder, "rm -r");
-        assert!(rm_msg.contains("so the owner can decide"), "{rm_msg}");
+        assert!(rm_msg.contains("command_request"), "{rm_msg}");
+        assert!(!rm_msg.contains("harness_session_publish"), "{rm_msg}");
     }
 }

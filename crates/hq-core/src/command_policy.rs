@@ -106,6 +106,17 @@ pub struct Policy {
     /// Absent in a policy stored before the field existed, which read as `folder`.
     #[serde(default)]
     pub edits: Edits,
+    /// Whole command lines the owner approved for this one session on a card
+    /// (`command_request`). Each runs although a rule would deny it or leave it to the owner;
+    /// nothing else changes. Never inherited: a worker resolves its own policy afresh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved: Vec<String>,
+}
+
+/// A command line with its whitespace runs collapsed, so an approval matches what the agent
+/// runs and not how it spaced it.
+pub fn squash_command(command: &str) -> String {
+    command.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// What a policy says about one command, path or edit.
@@ -133,6 +144,9 @@ impl Decision {
         }
     }
 }
+
+/// Commands the owner may have approved for one session before the oldest drops off.
+const MAX_APPROVED: usize = 20;
 
 fn list(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
@@ -387,6 +401,7 @@ pub fn resolve(
         otherwise,
         scripts,
         edits,
+        approved: Vec::new(),
     }))
 }
 
@@ -930,6 +945,18 @@ impl Policy {
             .collect()
     }
 
+    /// This policy with `command` approved by the owner, once. A line already approved is not added
+    /// twice, and the list stays short: the oldest go first.
+    pub fn with_approved(mut self, command: &str) -> Self {
+        let line = squash_command(command);
+        if !line.is_empty() && !self.approved.contains(&line) {
+            self.approved.push(line);
+        }
+        let over = self.approved.len().saturating_sub(MAX_APPROVED);
+        self.approved.drain(..over);
+        self
+    }
+
     /// Whether the policy allows no command at all: nothing is allowed and the rest is denied.
     /// Such a policy refuses every line, including one it cannot read, which would otherwise
     /// escalate and so run under a hook that only acts on a deny.
@@ -939,6 +966,11 @@ impl Policy {
 
     /// Judges one command line.
     pub fn decide(&self, command: &str) -> Decision {
+        if !self.approved.is_empty() && self.approved.contains(&squash_command(command)) {
+            return Decision::Allow {
+                rule: "approved by the owner for this session".into(),
+            };
+        }
         if self.denies_every_command() {
             return Decision::Deny {
                 rule: "otherwise: deny (this policy allows no command)".into(),
@@ -950,6 +982,7 @@ impl Policy {
                 reason: "the command is empty".into(),
             };
         }
+
         if text.len() > MAX_COMMAND {
             return Decision::Escalate {
                 reason: "the command is too long to judge".into(),
@@ -1073,6 +1106,15 @@ impl Policy {
         let mut out: Vec<String> = Vec::new();
         for (_, p) in Self::patterns(&self.deny) {
             let words: Vec<String> = p.words.iter().take(2).cloned().collect();
+            // A command the owner approved must reach the dialogs, which judge it by its whole
+            // line; a launch deny of its first words would end it before any dialog.
+            let approved = self.approved.iter().any(|a| {
+                let first: Vec<&str> = a.split_whitespace().take(words.len()).collect();
+                first == words.iter().map(String::as_str).collect::<Vec<_>>()
+            });
+            if approved {
+                continue;
+            }
             let allowed = allow
                 .iter()
                 .any(|(_, a)| a.words.len() >= words.len() && a.words[..words.len()] == words[..]);
@@ -1540,5 +1582,69 @@ mod tests {
         assert_eq!(decide(&b, &"ls ".repeat(10_000)), "escalate");
         assert_eq!(decide(&b, "timeout 5 git push"), "deny");
         assert_eq!(decide(&b, "nohup cargo test &"), "allow");
+    }
+}
+
+#[cfg(test)]
+mod approved_tests {
+    use super::*;
+
+    fn builder() -> Policy {
+        resolve("builder", &Default::default()).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_command_the_owner_approved_runs_although_a_rule_denies_it() {
+        let p = builder();
+        assert_eq!(p.decide("git push origin main").as_str(), "deny");
+        let p = p.with_approved("git  push origin   main");
+        assert_eq!(p.decide("git push origin main").as_str(), "allow");
+        assert!(
+            p.decide("git push origin main\n").why().contains("owner"),
+            "the rule says who allowed it"
+        );
+    }
+
+    #[test]
+    fn an_approval_is_for_that_exact_line_and_nothing_near_it() {
+        let p = builder().with_approved("git push origin main");
+        for other in [
+            "git push origin main --force",
+            "git push origin other",
+            "git push",
+            "git push origin main && rm -r build",
+            "cargo test; git push origin main",
+        ] {
+            assert_ne!(p.decide(other).as_str(), "allow", "{other}");
+        }
+    }
+
+    #[test]
+    fn an_approval_is_kept_with_the_policy_and_the_list_stays_short() {
+        let p = builder().with_approved("git push origin main");
+        let again: Policy = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(again, p);
+        assert!(
+            !serde_json::to_string(&builder())
+                .unwrap()
+                .contains("approved"),
+            "a policy nobody approved anything for reads as before"
+        );
+        let mut many = builder();
+        for i in 0..(MAX_APPROVED + 5) {
+            many = many.with_approved(&format!("git push origin b{i}"));
+        }
+        assert_eq!(many.approved.len(), MAX_APPROVED);
+        assert!(!many.approved.contains(&"git push origin b0".to_string()));
+        assert_eq!(many.clone().with_approved("git push origin b24"), many);
+    }
+
+    #[test]
+    fn a_launch_deny_does_not_end_an_approved_command_before_its_dialog() {
+        let plain = builder();
+        assert!(plain.launch_denies().contains(&"git push".to_string()));
+        let approved = builder().with_approved("git push origin main");
+        assert!(!approved.launch_denies().contains(&"git push".to_string()));
+        assert!(approved.launch_denies().contains(&"git stash".to_string()));
     }
 }

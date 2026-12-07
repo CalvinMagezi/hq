@@ -171,6 +171,7 @@ pub const SESSION_ALLOWLIST: &[&str] = &[
     "sandbox_request",
     "sandbox_denials",
     "report_blocked",
+    "command_request",
     "report_done",
     "report_review",
     // Scoped reads: each resolves the proven session to its task's folders and nothing wider.
@@ -2037,6 +2038,7 @@ mod tests {
         let mut want = vec![
             "agent_delegate",
             "agent_message_send",
+            "command_request",
             "context_ask_hq",
             "context_expand",
             "context_note_write",
@@ -2133,6 +2135,7 @@ mod tests {
             "sandbox_denials",
             "sandbox_request",
             "report_blocked",
+            "command_request",
             "report_done",
             "harness_session_publish",
             "harness_session_pr_checks",
