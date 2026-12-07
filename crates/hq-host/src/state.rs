@@ -49,6 +49,9 @@ pub struct PaneRecord {
     /// agent that offers no menu keeps the model its own session stored).
     #[serde(default)]
     pub model: Option<String>,
+    /// What the starter said about the agent (`spawned_by` and so on).
+    #[serde(default)]
+    pub meta: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -178,6 +181,7 @@ mod tests {
             scrollback_rows: 1000,
             sandbox: None,
             idle_ttl_secs: None,
+            meta: Default::default(),
             acp_session: None,
             model: None,
         }

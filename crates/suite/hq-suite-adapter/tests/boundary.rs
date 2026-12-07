@@ -232,6 +232,8 @@ const MAY_NAME_SUITE: &[&str] = &[
     "crates/hq-tools-office/src/edit_tests.rs",
     "crates/hq-tools-office/src/lib.rs",
     "crates/hq-tools-office/src/author.rs",
+    // `office_open`: a workbook, document or deck from elsewhere becomes a note.
+    "crates/hq-tools-office/src/open.rs",
     "crates/hq-web/src/suite_api.rs",
 ];
 

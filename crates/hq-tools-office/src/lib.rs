@@ -8,6 +8,7 @@
 
 pub mod author;
 pub mod edit;
+pub mod open;
 
 use std::path::PathBuf;
 
@@ -32,6 +33,9 @@ pub fn create_office_tools(
     tools.push(Box::new(edit::OfficeEditTool {
         vault: vault.clone(),
         seam: seam.clone(),
+    }));
+    tools.push(Box::new(open::OfficeOpenTool {
+        vault: vault.clone(),
     }));
     tools.extend(author::create_author_tools(vault, seam));
     tools
