@@ -6,6 +6,7 @@
 //! native Rust over the file's own XML where the generic extractor loses
 //! structure; PDFs and images keep their text-layer and OCR paths.
 
+mod chart;
 mod docx;
 mod docx_comments;
 mod html;
