@@ -31,8 +31,8 @@ pub const MEMORY_LEARNING: &str = "memory.learning";
 /// `false`). Without an answer the config key `daemon.memory_consolidation` decides, and that is off.
 pub const MEMORY_CONSOLIDATION: &str = "memory.consolidation";
 
-/// Whether the main chat shows topics (`true` or `false`). Off until the owner says so; the config
-/// key `topics.enabled` turns it on too, and either is enough.
+/// Whether the main chat shows topics (`true` or `false`). The owner's answer wins both ways; with
+/// none, the config key `topics.enabled` decides, and that is on unless the config turns it off.
 pub const TOPICS_ENABLED: &str = "topics.enabled";
 
 /// Hours in which HQ holds its pushes and its reminder follow-ups, as `HH:MM-HH:MM` in the owner's

@@ -696,6 +696,8 @@ fn unrecognized_top_level_keys(raw_yaml: &str) -> Vec<String> {
 fn config_yaml(text: &str) -> figment::providers::Data<Yaml> {
     const OLD: &str = OLD_AGENT_HOST_HEADING;
     const NEW: &str = "agent_host:";
+    let cleaned = topics::without_frozen_old_defaults(text);
+    let text = cleaned.as_ref();
     let has = |key: &str| text.lines().any(|l| l.starts_with(key));
     if has(OLD) && !has(NEW) {
         let upgraded: String = text

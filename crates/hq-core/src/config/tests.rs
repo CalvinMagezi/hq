@@ -699,3 +699,33 @@ mod phone_keys_tests {
         assert!(profile.quota.is_none());
     }
 }
+
+#[test]
+fn a_config_saved_while_topics_defaulted_off_comes_up_on_and_stays_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("config.yaml");
+    // What every save wrote before Topics went on by default.
+    std::fs::write(
+        &path,
+        "default_model: mine\ntopics:\n  enabled: false\n  classify: false\n  route: off\n  summaries: true\n",
+    )
+    .unwrap();
+
+    let loaded = super::HqConfig::load_from_path(&path).unwrap();
+    assert!(loaded.topics.enabled && loaded.topics.classify);
+    assert_eq!(loaded.topics.route, super::TopicRoute::Shadow);
+    assert_eq!(loaded.default_model, "mine");
+
+    // The next save repairs the file, and it keeps no default of the day in it.
+    super::HqConfig::save_patch_to_path(&path, |c| c.default_model = "other".into()).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("classify: false") && !text.contains("enabled: false"));
+    let again = super::HqConfig::load_from_path(&path).unwrap();
+    assert!(again.topics.enabled && again.topics.classify);
+    assert_eq!(again.default_model, "other");
+
+    // A real choice in the file still wins.
+    std::fs::write(&path, "topics:\n  enabled: false\n  classify: true\n").unwrap();
+    let kept = super::HqConfig::load_from_path(&path).unwrap();
+    assert!(!kept.topics.enabled);
+}

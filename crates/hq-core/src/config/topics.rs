@@ -8,18 +8,21 @@ use serde::{Deserialize, Serialize};
 pub struct TopicsConfig {
     /// Turns topics on. An answer the owner gave in the app (`owner_prefs` `topics.enabled`, on or
     /// off) wins over this key.
-    #[serde(default = "default_enabled")]
+    #[serde(default = "default_enabled", skip_serializing_if = "is_enabled")]
     pub enabled: bool,
 
     /// Minutes with nothing from the owner on any device before quiet topics fold by themselves.
     /// Messages the owner has not seen are never folded.
-    #[serde(default = "default_fold_after_minutes")]
+    #[serde(
+        default = "default_fold_after_minutes",
+        skip_serializing_if = "is_fold_after_minutes"
+    )]
     pub fold_after_minutes: u32,
 
     /// Let a model write each quiet topic's running summary (its card line, its page, and the line
     /// HQ sees in the topic index). The messages go to the provider that `context_fold.model`
     /// uses, as a chat fold already does. Off keeps every topic summary-free.
-    #[serde(default = "default_summaries")]
+    #[serde(default = "default_summaries", skip_serializing_if = "is_summaries")]
     pub summaries: bool,
 
     /// Tidy the chat while you are away: a model files loose chat you have read under your topics
@@ -27,27 +30,37 @@ pub struct TopicsConfig {
     /// form one. It only works on messages you have seen, never deletes, and says what it did in
     /// one line. The messages and the names of topics HQ may mention go to the provider
     /// `context_fold.model` uses, as chat folds already do. Off keeps the chat as you left it.
-    #[serde(default = "default_classify")]
+    #[serde(default = "default_classify", skip_serializing_if = "is_classify")]
     pub classify: bool,
 
     /// Most sorting calls to the model in any 24 hours, so a long chat is read over a few nights
     /// and a bug can never run up a bill.
-    #[serde(default = "default_classify_calls")]
+    #[serde(
+        default = "default_classify_calls",
+        skip_serializing_if = "is_classify_calls_per_day"
+    )]
     pub classify_calls_per_day: u32,
 
     /// Most summary calls to the model in any 24 hours.
-    #[serde(default = "default_summary_calls")]
+    #[serde(
+        default = "default_summary_calls",
+        skip_serializing_if = "is_summary_calls_per_day"
+    )]
     pub summary_calls_per_day: u32,
 
     /// Quiet days before a topic settles back into the chat (R5; read-only until then).
-    #[serde(default = "default_settle_after_days")]
+    #[serde(
+        default = "default_settle_after_days",
+        skip_serializing_if = "is_settle_after_days"
+    )]
     pub settle_after_days: u32,
 
     /// Work out which topic each of your messages is about, on this device with no model
     /// (`docs/plans/topic-context-switching.md`). `shadow` only writes down what it would have
     /// chosen, to be checked against what you do, and shows nothing to HQ. `card` also gives HQ a
-    /// short note of links for the topic you are on. Needs Topics on.
-    #[serde(default)]
+    /// short note of links for the topic you are on. Needs Topics on. `shadow` is the default: it
+    /// costs nothing a model sees and builds the record that says when `card` is safe.
+    #[serde(default, skip_serializing_if = "is_route")]
     pub route: TopicRoute,
 }
 
@@ -55,8 +68,8 @@ pub struct TopicsConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TopicRoute {
-    #[default]
     Off,
+    #[default]
     Shadow,
     Card,
 }
@@ -99,6 +112,65 @@ fn default_settle_after_days() -> u32 {
     7
 }
 
+// A saved `config.yaml` carries only what differs from the defaults. Without this, the first
+// save (setup, the Settings card, `config_edit`) wrote every key at its value of that day, so a
+// default that later changed never reached a machine that had saved once.
+fn is_enabled(v: &bool) -> bool {
+    *v == default_enabled()
+}
+fn is_fold_after_minutes(v: &u32) -> bool {
+    *v == default_fold_after_minutes()
+}
+fn is_summaries(v: &bool) -> bool {
+    *v == default_summaries()
+}
+fn is_classify(v: &bool) -> bool {
+    *v == default_classify()
+}
+fn is_classify_calls_per_day(v: &u32) -> bool {
+    *v == default_classify_calls()
+}
+fn is_summary_calls_per_day(v: &u32) -> bool {
+    *v == default_summary_calls()
+}
+fn is_settle_after_days(v: &u32) -> bool {
+    *v == default_settle_after_days()
+}
+fn is_route(v: &TopicRoute) -> bool {
+    *v == TopicRoute::default()
+}
+
+/// Drops a `topics:` block that is only the old defaults frozen into the file. Before the default
+/// turned on, every save wrote `enabled: false` and `classify: false` beside `route: off`; that
+/// block is not a choice, and it kept Topics, the tidy-up and the router off on a machine that had
+/// ever saved its config. The owner's own switch (`owner_prefs`) is a choice and is never touched.
+/// Text that is not that block comes back unchanged.
+pub(super) fn without_frozen_old_defaults(text: &str) -> std::borrow::Cow<'_, str> {
+    use serde_yaml::Value;
+    let Ok(mut doc) = serde_yaml::from_str::<Value>(text) else {
+        return text.into();
+    };
+    let Some(block) = doc.get_mut("topics").and_then(Value::as_mapping_mut) else {
+        return text.into();
+    };
+    let is = |k: &str, v: Value| block.get(k) == Some(&v);
+    let frozen = is("enabled", Value::Bool(false))
+        && is("classify", Value::Bool(false))
+        && block
+            .get("route")
+            .is_none_or(|r| r == &Value::String("off".into()));
+    if !frozen {
+        return text.into();
+    }
+    for k in ["enabled", "classify", "route"] {
+        block.remove(k);
+    }
+    match serde_yaml::to_string(&doc) {
+        Ok(s) => s.into(),
+        Err(_) => text.into(),
+    }
+}
+
 impl Default for TopicsConfig {
     fn default() -> Self {
         Self {
@@ -109,7 +181,7 @@ impl Default for TopicsConfig {
             classify_calls_per_day: default_classify_calls(),
             summary_calls_per_day: default_summary_calls(),
             settle_after_days: default_settle_after_days(),
-            route: TopicRoute::Off,
+            route: TopicRoute::default(),
         }
     }
 }
@@ -133,9 +205,58 @@ mod tests {
         let off: TopicsConfig = serde_yaml::from_str("{enabled: false, classify: false}").unwrap();
         assert!(!off.enabled && !off.classify);
         assert_eq!(parsed.fold_after_minutes, 60);
-        assert_eq!(parsed.route, TopicRoute::Off);
+        assert_eq!(parsed.route, TopicRoute::Shadow);
         let routed: TopicsConfig = serde_yaml::from_str("route: shadow").unwrap();
         assert_eq!(routed.route, TopicRoute::Shadow);
         assert_eq!(routed.settle_after_days, 7);
+    }
+
+    #[test]
+    fn a_saved_file_holds_only_what_the_owner_changed() {
+        let all_default = serde_yaml::to_string(&TopicsConfig::default()).unwrap();
+        assert_eq!(all_default.trim(), "{}");
+        let one = TopicsConfig {
+            fold_after_minutes: 30,
+            ..TopicsConfig::default()
+        };
+        assert_eq!(
+            serde_yaml::to_string(&one).unwrap().trim(),
+            "fold_after_minutes: 30"
+        );
+        let off = TopicsConfig {
+            enabled: false,
+            route: TopicRoute::Off,
+            ..TopicsConfig::default()
+        };
+        let back: TopicsConfig =
+            serde_yaml::from_str(&serde_yaml::to_string(&off).unwrap()).unwrap();
+        assert!(!back.enabled);
+        assert_eq!(back.route, TopicRoute::Off);
+    }
+
+    #[test]
+    fn an_old_frozen_default_block_is_dropped_but_a_real_choice_is_kept() {
+        let frozen = "vault_path: /v\ntopics:\n  enabled: false\n  classify: false\n  route: off\n  fold_after_minutes: 45\n";
+        let cleaned = without_frozen_old_defaults(frozen);
+        #[derive(serde::Deserialize)]
+        struct File {
+            #[serde(default)]
+            topics: TopicsConfig,
+        }
+        let cfg = serde_yaml::from_str::<File>(&cleaned).unwrap().topics;
+        assert!(cfg.enabled && cfg.classify);
+        assert_eq!(cfg.route, TopicRoute::Shadow);
+        assert_eq!(cfg.fold_after_minutes, 45, "a value the owner set stays");
+        assert!(cleaned.contains("vault_path"));
+
+        // Only classify is off, or the router was set on purpose: not the frozen block.
+        for keep in [
+            "topics:\n  enabled: false\n  classify: true\n",
+            "topics:\n  enabled: false\n  classify: false\n  route: card\n",
+            "topics:\n  enabled: true\n  classify: false\n",
+            "vault_path: /v\n",
+        ] {
+            assert_eq!(without_frozen_old_defaults(keep), keep);
+        }
     }
 }
