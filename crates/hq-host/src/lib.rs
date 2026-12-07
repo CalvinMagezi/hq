@@ -7,6 +7,7 @@
 // only. On other platforms (HQ Lite on Windows) the crate keeps just the small pure helpers other
 // crates call, and the rest is a plain "not available" at their call sites.
 mod names;
+pub mod presence;
 mod turn_record;
 pub use names::check_folder_name;
 pub use session_mcp::{

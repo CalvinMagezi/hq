@@ -86,6 +86,12 @@ impl ShellSpec {
         }
     }
 
+    /// One more variable for every shell this starts.
+    pub fn with_env(mut self, key: &str, value: &str) -> Self {
+        self.env.push((key.to_string(), value.to_string()));
+        self
+    }
+
     pub fn from_env() -> Self {
         Self::new(
             std::env::var("SHELL").ok().as_deref(),
@@ -244,6 +250,8 @@ impl Sessions {
             .env
             .iter()
             .map(|(k, v)| (k.clone(), json!(v)))
+            // The pane's own name, so an agent in it can ask `hq space` who else is around.
+            .chain([("HQ_PANE".to_string(), json!(pane.id))])
             .collect();
         // After the host restarted, a shell it remembers waits to be started again with the
         // environment its starter supplies: this is that starter.

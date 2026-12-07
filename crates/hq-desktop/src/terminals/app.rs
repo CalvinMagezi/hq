@@ -6,6 +6,7 @@ use super::git::{self, GitInfo};
 use super::layout::{Dir, Layout, LayoutError};
 use super::notices::{Notice, Notices};
 use super::own_host::{self, Ensured, OwnHostError};
+use super::presence_out::PresenceOut;
 use super::session::{SessionError, Sessions, ShellSpec, Sink};
 use super::watch::Watch;
 use super::{procs, store};
@@ -113,6 +114,7 @@ pub struct App {
     /// What the last full look found, so an edit can answer without looking again.
     seen: Mutex<(bool, Vec<AgentView>)>,
     seen_at: Mutex<Instant>,
+    presence: PresenceOut,
     notices: Mutex<Notices>,
 }
 
@@ -120,9 +122,10 @@ impl App {
     pub fn new(desktop_dir: PathBuf, home: PathBuf, sink: Sink) -> Self {
         let layout_path = store::path_in(&desktop_dir);
         let layout = store::load(&layout_path);
+        let presence_dir = desktop_dir.join("presence");
         let sessions = Sessions::new(
             own_host::host_dir(&desktop_dir),
-            ShellSpec::from_env(),
+            ShellSpec::from_env().with_env("HQ_PRESENCE_DIR", &presence_dir.to_string_lossy()),
             sink,
         );
         Self {
@@ -135,6 +138,7 @@ impl App {
             watch: Mutex::default(),
             seen: Mutex::new((true, Vec::new())),
             seen_at: Mutex::new(Instant::now() - Duration::from_secs(3600)),
+            presence: PresenceOut::new(presence_dir),
             notices: Mutex::default(),
         }
     }
@@ -154,6 +158,7 @@ impl App {
     pub fn view(&self) -> View {
         let (reachable, agents) = self.panes();
         *self.seen.lock().unwrap() = (reachable, agents.clone());
+        self.write_presence(reachable, &agents);
         *self.seen_at.lock().unwrap() = Instant::now();
         self.compose(reachable, agents)
     }
@@ -247,6 +252,21 @@ impl App {
             a.since_secs = watch.since(&a.name, a.need, a.quiet_secs, now);
         }
         (status.reachable, status.agents)
+    }
+
+    /// Tells `hq space` who is in each space. Nothing is written for a host that did not answer:
+    /// a note built from nothing would claim every agent had gone.
+    fn write_presence(&self, reachable: bool, agents: &[AgentView]) {
+        if !reachable {
+            return;
+        }
+        let by_pane: BTreeMap<String, AgentView> =
+            agents.iter().map(|a| (a.name.clone(), a.clone())).collect();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let layout = self.layout.lock().unwrap().clone();
+        self.presence.update(&layout, &by_pane, now);
     }
 
     fn git_of(&self, folder: &Path) -> GitInfo {
