@@ -102,8 +102,35 @@ counts only matches.
 
 ## What a reply changed
 
-A reply to a typed message carries `meta.changed_notes` = `{count, paths}` when HQ wrote notes
-while answering it: the count of notes (their latest version each) and up to five paths, read from
+A reply to a typed message carries `meta.changed_notes` = `{count, paths, turn}` when HQ wrote notes
+while answering it: the count of notes (their latest version each) and up to five paths and `turn` (the id
+of the owner's message that began the turn, which the reply's Undo is asked about), read from
 `note_provenance` through the same turn link. A reply that wrote none has no such key. It lists
 notes the turn wrote before the reply was saved; a note a detached or background part of the turn
-writes later is not counted. Keep and Undo stay on the notes themselves.
+writes later is not counted. Keep and Undo also stay on the notes themselves.
+
+## One Undo for a reply
+
+`GET /api/turn/undo?message_id=` and `POST /api/turn/undo {message_id}` take back what HQ changed
+in the turn that the owner's message started. Both are the owner's: no tool, helper or MCP call
+reaches them (the same reachability tests as the Trash controls cover them). The message must have
+a turn link (404 otherwise).
+
+Each note the turn wrote is judged on its own, from its latest version in that turn:
+
+- **Put back.** HQ's version is exactly what is on disk, the text HQ kept before its first unsettled
+  change is tied to that version (`note_prev.for_hash`), and the record before this turn's first
+  change is the owner's, an import or something the owner kept. Then the kept text is written back as
+  the owner (as `restore-version` does), so the `changed` mark clears. When an earlier reply's
+  unsettled change sits in between, this Undo leaves the note alone instead of also undoing that
+  reply.
+- **Remove.** HQ made the note in this turn (`note_born`, noted by the runtime when a note tool is
+  about to write a path that does not exist, with that tool's session), it is under `Notebooks/`
+  and still exactly HQ's version. It goes to the Trash, so Restore brings it back. A note the owner
+  wrote to, kept or moved away since is not removed. A note HQ changed that has no kept text (over
+  64 KB, or past 30 days) is never taken for a made one.
+- **Left.** Anything else (edited since, kept, changed again by a later reply, no earlier text).
+
+`GET` answers `{total, undoable, notes: [{path, action}]}` with `action` of `put_back`, `remove` or
+`null`. `POST` answers `{success, put_back, removed, left}`; a second press finds nothing to do.
+Each note is checked again under its note lock before it is touched.

@@ -25,7 +25,10 @@ pub(crate) fn add_changed_notes(
         return;
     }
     let meta = meta.get_or_insert_with(|| Value::Object(Default::default()));
-    meta["changed_notes"] = json!({"count": receipt.count, "paths": receipt.paths});
+    // `turn` is the owner's message that began the turn: what the reply's Undo is asked about
+    // (`POST /api/turn/undo`), since the reply itself is a different message.
+    meta["changed_notes"] =
+        json!({"count": receipt.count, "paths": receipt.paths, "turn": message});
 }
 
 #[cfg(test)]
@@ -72,6 +75,7 @@ mod tests {
         add_changed_notes(&db, &mut meta, Some(&asked));
         let changed = &meta.as_ref().unwrap()["changed_notes"];
         assert_eq!(changed["count"], 7);
+        assert_eq!(changed["turn"], asked.as_str());
         assert_eq!(changed["paths"].as_array().unwrap().len(), LISTED);
 
         let mut none = None;

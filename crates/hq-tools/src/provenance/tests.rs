@@ -764,3 +764,57 @@ fn a_note_written_in_a_chat_turn_leads_back_to_the_message_that_began_it() {
         .unwrap();
     assert_eq!(mark.turn, None);
 }
+
+#[test]
+fn a_note_hq_makes_is_remembered_with_its_session_until_the_owner_writes_it() {
+    let fx = Fixture::new();
+    let recorder = fx.recorder();
+    let rel = "Notebooks/made.md";
+    let args = native("s-made", "hq", &[]);
+
+    // Nothing exists yet: this write makes the note.
+    recorder.before_write(rel, &args);
+    std::fs::create_dir_all(fx.dir.path().join("Notebooks")).unwrap();
+    std::fs::write(fx.dir.path().join(rel), "first").unwrap();
+    recorder.after_write(rel, &args);
+    let born = |fx: &Fixture| {
+        fx.db
+            .with_conn(|c| hq_db::note_keep::born_in(c, rel))
+            .unwrap()
+    };
+    assert_eq!(born(&fx).as_deref(), Some("s-made"));
+    assert!(
+        fx.db
+            .with_conn(|c| hq_db::note_keep::get(c, rel))
+            .unwrap()
+            .is_none(),
+        "a made note has no earlier text"
+    );
+
+    // A second HQ write to the same note does not make it again.
+    recorder.before_write(rel, &native("s-later", "hq", &[]));
+    assert_eq!(born(&fx).as_deref(), Some("s-made"));
+
+    // The owner writing it takes it over.
+    std::fs::write(fx.dir.path().join(rel), "mine").unwrap();
+    recorder.record(rel, &Writer::owner());
+    assert_eq!(born(&fx), None);
+
+    // A write that fails to make a note leaves nothing remembered.
+    let ghost = "Notebooks/ghost.md";
+    recorder.before_write(ghost, &args);
+    assert_eq!(
+        fx.db
+            .with_conn(|c| hq_db::note_keep::born_in(c, ghost))
+            .unwrap()
+            .as_deref(),
+        Some("s-made")
+    );
+    recorder.discard_kept(ghost, &args);
+    assert_eq!(
+        fx.db
+            .with_conn(|c| hq_db::note_keep::born_in(c, ghost))
+            .unwrap(),
+        None
+    );
+}
