@@ -247,6 +247,12 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   usePrintInLight()
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
   const pathname = useRouterState({ select: (r) => r.location.pathname })
+  // The page shell is made once, for the home address, and shipped as the first paint. Hydrating a
+  // deep link (/notes, /settings) with its own title makes the text differ from that shell, which
+  // React reports as error 418 and answers by redrawing the whole page. So the title and its fact
+  // use the shell's address until the page has hydrated (the server snapshot is only used then).
+  const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false)
+  const titlePath = hydrated ? pathname : '/'
   // Where the person was, kept for the Vault: a page that mounts reads it during render, before this effect moves it on.
   useEffect(() => {
     routeTrail.current = pathname
@@ -405,9 +411,9 @@ function VaultShell({ embedded }: { embedded: boolean }) {
         {!embedded && (
           <header className="a-top">
             <HeaderTitle
-              title={placeTitle(pathname)}
+              title={placeTitle(titlePath)}
               connection={connection}
-              fact={placeFact(pathname, { activeTasks, workingHelpers })}
+              fact={placeFact(titlePath, { activeTasks, workingHelpers })}
               onClick={() => setSheetOpen(true)}
               buttonRef={statusLineRef}
             />
@@ -443,6 +449,8 @@ function VaultShell({ embedded }: { embedded: boolean }) {
     </div>
   )
 }
+
+const noSubscribe = () => () => {}
 
 // Lets the first route's lazy chunks finish loading before they are reported to the worker.
 const ROUTE_CHUNKS_SETTLE_MS = 3000
