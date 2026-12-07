@@ -1,0 +1,1 @@
+**A huge `cat` or build log no longer garbles a terminal.** When output arrives faster than the window can draw it, the terminal now catches up and repaints from the host's copy of the pane instead of dropping text, and a lost graphics context is asked for again. `scripts/terminal-bench.sh` times heavy output the same way in any terminal.
