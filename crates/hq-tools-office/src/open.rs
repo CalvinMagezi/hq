@@ -297,7 +297,7 @@ pub async fn open_file(
             ));
         }
         warnings.push(
-            "formatting and pictures in the workbook are not carried; the note holds the cells and the charts named above"
+            "cell colours, fonts and pictures in the workbook are not carried (percent and currency formats are kept as column types); the note holds the cells and the charts named above"
                 .into(),
         );
         return Ok(Opened {

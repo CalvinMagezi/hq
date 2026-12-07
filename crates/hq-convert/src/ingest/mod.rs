@@ -49,6 +49,7 @@ pub use sheet_formulas::{
 };
 pub use sniff::{By, Kind, Sniffed, sniff};
 pub use xlsx_charts::{CellRange, SeriesRefs, WorkbookChart, read_charts};
+pub use xlsx_formats::number_codes;
 
 use crate::types::ConvertError;
 
