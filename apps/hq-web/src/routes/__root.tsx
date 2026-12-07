@@ -35,6 +35,10 @@ import { BottomNav } from '~/components/BottomNav'
 import { useNeedsYouCount } from '~/components/sessions/useNeedsYouCount'
 import alignedCss from '~/styles/aligned-ui.css?url'
 import appCss from '../../app.css?url'
+// Tasks' shared utility classes ride in the main stylesheet. As the tasks route's own file, its link
+// is in the head only on /tasks, which the shell (made once, for the home address) lacks: React
+// reports the differing <link> as hydration error 418 and redraws the page.
+import '~/components/tasks/leaf.css'
 import { t } from '~/strings'
 import { startDataCounter } from '~/lib/dataUsage'
 import { useRefreshOn } from '~/lib/useRefreshOn'
