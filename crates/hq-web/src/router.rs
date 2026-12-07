@@ -694,6 +694,8 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/workbench/lockdown",
             post(workbench_api::lockdown_handler),
         )
+        // The owner's one control that takes everything back. Owner-only; Lite does not serve it.
+        .route("/api/stop-everything", post(stop_everything::stop_handler))
         .route(
             "/api/workbench/hosts/{host}/dirs",
             get(workbench_api::list_dirs_handler).post(workbench_api::make_dir_handler),

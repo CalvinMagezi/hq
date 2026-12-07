@@ -72,6 +72,16 @@ pub fn revoke(db: &Database, id: i64) -> Result<bool> {
     })
 }
 
+/// Revokes every live grant: the owner's "stop everything". Returns how many.
+pub fn revoke_every(db: &Database) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE session_folder_grants SET revoked_at = ?1 WHERE revoked_at IS NULL",
+            params![Utc::now().timestamp()],
+        )?)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

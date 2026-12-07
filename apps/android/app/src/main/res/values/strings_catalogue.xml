@@ -3334,6 +3334,13 @@
     <string name="helpers_stop_all_why_hint">Helpers I did not start</string>
     <string name="helpers_stop_all_failed">Couldn\'t stop the helpers.</string>
     <string name="helpers_stop_all_done">Done</string>
+    <string name="stop_everything_act">Stop everything</string>
+    <string name="stop_everything_title">Stop everything\?</string>
+    <string name="stop_everything_body">HQ takes back every permission you gave it on a computer, declines every request waiting for you, and stops every running helper. Helpers keep their work and can be resumed. Anything HQ needs again asks you again.</string>
+    <string name="stop_everything_keep">Keep things as they are</string>
+    <string name="stop_everything_failed">Couldn\'t reach HQ, so nothing was stopped.</string>
+    <string name="stop_everything_try_again">Try again</string>
+    <string name="stop_everything_done">Done</string>
     <string name="helpers_new_first">What should it do first\? (optional)</string>
     <string name="helpers_new_which">Which helper</string>
     <string name="helpers_new_group_coding">Coding helpers</string>

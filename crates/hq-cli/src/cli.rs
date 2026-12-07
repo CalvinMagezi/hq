@@ -682,6 +682,11 @@ pub(crate) enum Commands {
         json: bool,
     },
 
+    /// Take back everything HQ was allowed to do, now: every computer permission and standing
+    /// rule, every waiting request (declined), every approval to run without a sandbox, and every
+    /// running helper. Nothing is kept. Only you can run it: no tool a model can call does
+    StopEverything,
+
     // ─── Usage ───────────────────────────────────────────────────────
     /// Show LLM cost and tokens from recorded calls
     Usage {
