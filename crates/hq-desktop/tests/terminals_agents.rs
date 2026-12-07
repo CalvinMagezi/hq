@@ -26,7 +26,9 @@ fn a_pane_with_claude_in_it_reads_as_working_and_a_plain_one_does_not() {
     let bin = root.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let fake = bin.join("claude");
-    std::fs::copy(which("sleep"), &fake).unwrap();
+    // A link, not a copy: a freshly written program can fail to start (text file busy) when
+    // another process forks while it is open for writing.
+    std::os::unix::fs::symlink(which("sleep").canonicalize().unwrap(), &fake).unwrap();
     let screen =
         "printf '\\342\\217\\265\\342\\217\\265 bypass permissions \\302\\267 esc to interrupt\\n'";
     let with_agent = format!("{screen}; {} 60", fake.display());
