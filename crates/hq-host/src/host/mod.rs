@@ -242,11 +242,6 @@ const STATE_WATCH_INTERVAL: Duration = Duration::from_millis(250);
 /// Environment variables a pane gets so its hooks can reach the host.
 pub const PANE_TOKEN_ENV: &str = "HQ_HOST_TOKEN";
 pub const RUN_DIR_ENV: &str = "HQ_HOST_DIR";
-/// Set to `1` in the environment of `hq host serve` to keep it from opening the TCP gate the
-/// config names. The desktop app's own terminal host sets it: the gate belongs to the machine's
-/// helper host, and a second host asking for the same port either fails to start or takes the
-/// port from the real one. An environment variable, so an older `hq` ignores it.
-pub const NO_GATE_ENV: &str = "HQ_HOST_NO_GATE";
 
 type Registry = Arc<Mutex<BTreeMap<String, Arc<Pane>>>>;
 type AcpRegistry = Arc<Mutex<BTreeMap<String, Arc<AcpPane>>>>;

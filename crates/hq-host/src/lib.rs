@@ -135,8 +135,8 @@ pub use hooks::{
 };
 #[cfg(unix)]
 pub use host::{
-    AcpFacts, Answered, AwaitingInfo, BurstLimit, Host, McpEndpoint, NO_GATE_ENV, PANE_TOKEN_ENV,
-    PaneInfo, PaneStatus, RUN_DIR_ENV, ReadSource, RestoreReport, SpawnSpec, Transport, valid_name,
+    AcpFacts, Answered, AwaitingInfo, BurstLimit, Host, McpEndpoint, PANE_TOKEN_ENV, PaneInfo,
+    PaneStatus, RUN_DIR_ENV, ReadSource, RestoreReport, SpawnSpec, Transport, valid_name,
 };
 #[cfg(unix)]
 pub use keys::encode_key;
@@ -184,3 +184,9 @@ pub use worktree::{
 };
 #[cfg(unix)]
 pub use worktree_copy::INCLUDE_FILE as WORKTREE_INCLUDE_FILE;
+
+/// Set to `1` in the environment of `hq host serve` to keep it from opening the TCP gate the
+/// config names. The desktop app's own terminal host sets it: the gate belongs to the machine's
+/// helper host, and a second host asking for the same port either fails to start or takes the
+/// port from the real one. An environment variable, so an older `hq` ignores it.
+pub const NO_GATE_ENV: &str = "HQ_HOST_NO_GATE";
