@@ -64,6 +64,28 @@ fn notebook_folder(raw: &str) -> String {
     }
 }
 
+/// Longest title, in characters, that becomes a file name.
+const MAX_TITLE_CHARS: usize = 120;
+
+/// `title`, or `title 2`, `title 3`... when `Notebooks/<folder>/<title>.md` exists. The flag says
+/// whether a number was added. Past 99 the last candidate is used with a timestamp.
+fn free_title(vault: &std::path::Path, folder: &str, title: String) -> (String, bool) {
+    let taken = |t: &str| vault.join(format!("Notebooks/{folder}/{t}.md")).exists();
+    if !taken(&title) {
+        return (title, false);
+    }
+    for n in 2..=99 {
+        let candidate = format!("{title} {n}");
+        if !taken(&candidate) {
+            return (candidate, true);
+        }
+    }
+    (
+        format!("{title} {}", chrono::Local::now().format("%Y%m%d-%H%M%S")),
+        true,
+    )
+}
+
 #[async_trait::async_trait]
 impl HqTool for VaultFindShortcut {
     fn name(&self) -> &str {
@@ -190,9 +212,22 @@ impl HqTool for VaultNoteShortcut {
             title
         };
 
+        // A file name has a limit, and a pasted paragraph is not a name.
+        let title: String = title.trim().chars().take(MAX_TITLE_CHARS).collect();
+
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+        // An existing note is never overwritten: a second "Untitled" or "Meeting notes" in the
+        // same folder is a different note, and silently replacing the first lost it.
+        let (title, renamed) = free_title(&self.vault_path, &folder, title);
         let relative_path = format!("Notebooks/{}/{}.md", folder, title);
         let note_path = self.vault_path.join(&relative_path);
+        let vault_for_hints = self.vault_path.clone();
+        let rel_for_hints = relative_path.clone();
+        let filing = tokio::task::spawn_blocking(move || {
+            hq_vault::filing::hints_for_new_note(&vault_for_hints, &rel_for_hints)
+        })
+        .await
+        .unwrap_or_default();
 
         frontmatter.insert("title".into(), serde_yaml::Value::String(title));
         frontmatter
@@ -228,7 +263,18 @@ impl HqTool for VaultNoteShortcut {
         })
         .await??;
 
-        Ok(json!({"written": true, "path": relative_path}))
+        let mut result = json!({"written": true, "path": relative_path});
+        if renamed {
+            result["renamed"] = json!(
+                "A note with that name was already in the folder, so this one was saved under a \
+                 numbered name and the existing note is untouched. To change the existing note, \
+                 use vault_append_note or vault_patch_section on it."
+            );
+        }
+        if !filing.is_empty() {
+            result["filing"] = serde_json::to_value(&filing)?;
+        }
+        Ok(result)
     }
 }
 
@@ -446,6 +492,69 @@ mod tests {
         let parsed: std::collections::HashMap<String, serde_yaml::Value> =
             serde_yaml::from_str(block.expect("a frontmatter block")).expect("valid YAML");
         assert_eq!(parsed["title"].as_str(), Some(title));
+    }
+
+    #[tokio::test]
+    async fn a_second_note_with_the_same_title_does_not_overwrite_the_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        tool.execute(json!({"content": "first body", "title": "Sync"}))
+            .await
+            .unwrap();
+        let second = tool
+            .execute(json!({"content": "second body", "title": "Sync"}))
+            .await
+            .unwrap();
+        assert_eq!(second["path"], json!("Notebooks/Inbox/Sync 2.md"));
+        assert!(second["renamed"].is_string());
+        let first = std::fs::read_to_string(tmp.path().join("Notebooks/Inbox/Sync.md")).unwrap();
+        assert!(first.contains("first body") && !first.contains("second body"));
+        let third = tool
+            .execute(json!({"content": "third", "title": "Sync"}))
+            .await
+            .unwrap();
+        assert_eq!(third["path"], json!("Notebooks/Inbox/Sync 3.md"));
+    }
+
+    #[tokio::test]
+    async fn a_pasted_paragraph_as_title_is_cut_to_a_file_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        let long = "word ".repeat(100);
+        let result = tool
+            .execute(json!({"content": "body", "title": long}))
+            .await
+            .unwrap();
+        let path = result["path"].as_str().unwrap();
+        let name = path.rsplit('/').next().unwrap();
+        assert!(
+            name.chars().count() <= MAX_TITLE_CHARS + ".md".len(),
+            "{name}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_folder_spelt_like_an_existing_one_comes_back_with_advice() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        tool.execute(json!({"content": "x body", "title": "Plan", "folder": "Projects/Agent-HQ"}))
+            .await
+            .unwrap();
+        let result = tool
+            .execute(
+                json!({"content": "y body", "title": "Roadmap", "folder": "Projects/Agent HQ"}),
+            )
+            .await
+            .unwrap();
+        let filing = result["filing"].as_array().expect("filing advice");
+        assert_eq!(filing[0]["kind"], json!("similar_folder"));
+        assert_eq!(filing[0]["suggestion"], json!("Projects/Agent-HQ"));
+        // Advice only: the note was still written where it was asked.
+        assert!(
+            tmp.path()
+                .join("Notebooks/Projects/Agent HQ/Roadmap.md")
+                .exists()
+        );
     }
 
     #[tokio::test]
