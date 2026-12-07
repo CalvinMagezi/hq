@@ -80,9 +80,10 @@ fn family_of<'a>(
     (members >= MIN_FAMILY).then_some((*prefix, *what))
 }
 
-/// The first sentence of `hint`, cut to `CATALOG_HINT_CHARS`.
+/// The first sentence (or line) of `hint`, cut to `CATALOG_HINT_CHARS`.
 fn catalog_hint(hint: &str) -> String {
-    let first = hint.split_inclusive(". ").next().unwrap_or(hint).trim_end();
+    let line = hint.lines().next().unwrap_or(hint);
+    let first = line.split_inclusive(". ").next().unwrap_or(line).trim_end();
     match first.char_indices().nth(CATALOG_HINT_CHARS) {
         Some((i, _)) => format!("{}...", first[..i].trim_end()),
         None => first.to_string(),
@@ -110,6 +111,11 @@ mod tests {
             "{hint}"
         );
         assert_eq!(catalog_hint("short"), "short");
+        // A description that runs on to a usage list is cut at its first line.
+        assert_eq!(
+            catalog_hint("Replace text in a file\n\nUsage:\n- read it first"),
+            "Replace text in a file"
+        );
     }
 
     #[test]
