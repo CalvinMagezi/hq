@@ -211,6 +211,7 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         // What HQ remembers: the owner's own page. Owner-only, and Lite does not serve it.
         .route("/api/memory", get(memory_api::list_handler))
         .route("/api/memory/export", get(memory_api::export_handler))
+        .route("/api/memory/saved", get(memory_api::saved_handler))
         .route("/api/memory/{id}", get(memory_api::get_handler))
         .route("/api/memory/{id}/edit", post(memory_api::edit_handler))
         .route("/api/memory/{id}/pin", post(memory_api::pin_handler))

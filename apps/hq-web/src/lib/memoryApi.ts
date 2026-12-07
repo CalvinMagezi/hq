@@ -142,3 +142,12 @@ export function standingAction(item: MemoryItem): { label: StringKey; to: Standi
   if (item.status === 'superseded' || item.status === 'archived') return { label: 'memory_use_again', to: 'active' }
   return { label: 'memory_mark_outdated', to: 'outdated' }
 }
+
+/** A memory HQ saved on its own while answering one message. */
+export interface SavedMemory {
+  id: number
+  summary: string
+}
+
+/** What HQ saved on its own for the reply to this owner message (`meta.turn`); memories are written just after the reply shows. */
+export const fetchSavedFor = (turn: string): Promise<{ saved: SavedMemory[] }> => hqJson(`/api/memory/saved?turn=${encodeURIComponent(turn)}`)

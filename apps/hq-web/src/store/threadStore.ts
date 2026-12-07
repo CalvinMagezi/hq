@@ -99,6 +99,8 @@ export interface ThreadMessage {
   fromTopics?: TopicRef[]
   /** What HQ changed in the notes while answering: the line with the one Undo. */
   changedNotes?: ChangedNotes
+  /** The owner's message this reply answered: what the "HQ saved" line asks about. */
+  turn?: string
   /** HQ's offer to fold messages into a topic, on the message that makes it. */
   foldOffer?: { name: string; messageIds: string[] }
 }

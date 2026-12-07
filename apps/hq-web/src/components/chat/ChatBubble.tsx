@@ -19,6 +19,7 @@ import { ThinkingPanel } from './ThinkingPanel'
 import { IdText } from './IdChip'
 import { FromChips } from './FromChips'
 import { ChangedNotes } from './ChangedNotes'
+import { SavedMemories } from './SavedMemories'
 import type { ChangedNotes as ChangedNotesMeta } from '~/lib/turnUndo'
 import type { TopicRef } from '~/lib/topicRef'
 import { shortId } from '~/lib/idChips'
@@ -66,6 +67,8 @@ interface DisplayMessage {
   fromTopics?: TopicRef[]
   /** The notes HQ changed while answering, with the one Undo. */
   changedNotes?: ChangedNotesMeta
+  /** The owner's message this reply answered, which the "HQ saved" line asks about. */
+  turn?: string
   /** Settings cards this reply shows, by id. */
   settingsCards?: string[]
 }
@@ -182,6 +185,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       {!isUser && !live && message.fromTopics && <FromChips topics={message.fromTopics} />}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
       {!isUser && !live && message.changedNotes && <ChangedNotes changed={message.changedNotes} />}
+      {!isUser && !live && message.turn && <SavedMemories turn={message.turn} at={message.timestamp} />}
       {!isUser && !live && message.settingsCards?.map((id) => <SettingsCard key={id} id={id} />)}
       {!isUser && !live && quick && onQuickPick && onQuickOther && <QuickReplies state={quick} onPick={onQuickPick} onOther={onQuickOther} />}
 
