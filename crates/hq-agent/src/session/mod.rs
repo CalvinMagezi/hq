@@ -3,6 +3,7 @@
 //! Manages a conversation with an LLM, dispatching tool calls and handling
 //! compaction when the context window fills up.
 
+mod catalog;
 pub mod context;
 mod credits;
 pub mod job_budget;
