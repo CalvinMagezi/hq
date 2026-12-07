@@ -334,6 +334,7 @@ impl HqTool for TaskListTool {
                 "top_level_only": { "type": "boolean", "description": "Exclude sub-tasks" },
                 "include_description": { "type": "boolean", "description": "Include each full description" },
                 "assignee": { "type": "string", "description": "Only tasks assigned to this agent or person (your queue)" },
+                "topic": { "type": "string", "description": "Only this topic's tasks: its tag from the topic list" },
                 "search": { "type": "string", "description": "Words that must all appear in the title, description or id" },
                 "updated_since": { "type": "string", "description": "Only tasks changed after this UTC time or date. Pass the previous reply's `as_of` to poll." },
                 "sort": { "type": "string", "enum": ["updated", "created", "priority"], "description": "Latest activity (default), newest or most urgent first" },
@@ -403,6 +404,7 @@ impl HqTool for TaskListTool {
             .clamp(1, t::MAX_LIST_LIMIT);
         let offset = arg_usize(&args, "offset").unwrap_or(0);
         let caller = crate::harness_session::caller_session(&args).map(str::to_string);
+        let topic_tag = opt_str(&args, "topic");
         let want_stale = args.get("stale").and_then(Value::as_bool).unwrap_or(false);
         let stale_hours = i64::try_from(self.settings.stale_hours()).unwrap_or(i64::MAX);
         let ttl = super::tools_lease::ttl_secs(&self.settings);
@@ -433,6 +435,22 @@ impl HqTool for TaskListTool {
                 (Some(only), None) | (None, Some(only)) => Some(only.into_iter().collect()),
                 (None, None) => None,
             };
+            // A topic narrows the same way: only its ids, and a tag that names no topic finds
+            // nothing rather than everything.
+            if let Some(tag) = &topic_tag {
+                let ids: Vec<String> = match crate::topic_read::topics_on(&self.db)
+                    .then(|| hq_db::topics::store::resolve(c, tag))
+                    .transpose()?
+                    .flatten()
+                {
+                    Some(topic) => hq_db::topics::work::task_ids(c, &topic)?,
+                    None => Vec::new(),
+                };
+                filter.ids = Some(match filter.ids.take() {
+                    Some(have) => have.into_iter().filter(|id| ids.contains(id)).collect(),
+                    None => ids.into_iter().collect(),
+                });
+            }
             filter.limit = Some(limit);
             filter.offset = offset;
             Ok((t::list_tasks(c, &filter)?, t::count_tasks(c, &filter)?))

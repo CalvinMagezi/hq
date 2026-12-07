@@ -340,11 +340,26 @@ pub const MIN_MEANING_SIMILARITY: f32 = 0.55;
 /// How many memories the meaning arm may add before ranking.
 const MEANING_CANDIDATES: usize = 8;
 
+/// What a memory from the topic the owner is in gains in rank, enough to win a near tie and not
+/// enough to bring up something that barely fits (it only reorders what already qualified).
+const TOPIC_BOOST: f64 = 0.08;
+
 /// [`recall`], also looking by meaning when the question has been embedded.
 pub fn recall_with_meaning(
     db: &Database,
     query: &RecallQuery<'_>,
     meaning: Option<Meaning<'_>>,
+) -> Result<Recalled> {
+    recall_preferring(db, query, meaning, &[])
+}
+
+/// [`recall_with_meaning`] where memories in `preferred` (the ones that came from the topic the
+/// owner is in) rank a little higher. Nothing is added or left out because of it.
+pub fn recall_preferring(
+    db: &Database,
+    query: &RecallQuery<'_>,
+    meaning: Option<Meaning<'_>>,
+    preferred: &[i64],
 ) -> Result<Recalled> {
     if query.audience != Audience::Owner {
         return Ok(Recalled::silent("not the owner"));
@@ -399,6 +414,11 @@ pub fn recall_with_meaning(
     }
     if scored.is_empty() {
         return Ok(Recalled::silent("nothing fits"));
+    }
+    for s in &mut scored {
+        if preferred.contains(&s.id) {
+            s.score += TOPIC_BOOST;
+        }
     }
     scored.sort_by(|a, b| b.score.total_cmp(&a.score).then(b.id.cmp(&a.id)));
     let scored = newest_of_each_kind(scored);
@@ -1232,6 +1252,34 @@ mod tests {
         .unwrap();
 
         assert_eq!(ids(&ask(&db, "When does Acme Feeds deliver?")), vec![id]);
+    }
+
+    #[test]
+    fn a_memory_from_the_topic_in_front_wins_a_tie_and_cannot_be_brought_up_for_nothing() {
+        let db = db();
+        let office = add(&db, "The office rent is due on the first", &[], &[], 0.5);
+        let home = add(&db, "The home rent is due on the fifth", &[], &[], 0.5);
+        let unrelated = add(&db, "Fertiliser arrives on Thursday", &[], &[], 0.5);
+        let query = RecallQuery {
+            message: "when is the rent due",
+            prior_message: None,
+            audience: Audience::Owner,
+            exclude: &[],
+        };
+        let order = |preferred: &[i64]| -> Vec<i64> {
+            recall_preferring(&db, &query, None, preferred)
+                .unwrap()
+                .items
+                .iter()
+                .map(|i| i.id)
+                .collect()
+        };
+        let plain = order(&[]);
+        assert!(plain.contains(&office) && plain.contains(&home));
+        assert_eq!(order(&[home])[0], home);
+        assert_eq!(order(&[office])[0], office);
+        // A memory that does not fit the question stays out even when it is from the topic.
+        assert!(!order(&[unrelated]).contains(&unrelated));
     }
 
     #[test]
