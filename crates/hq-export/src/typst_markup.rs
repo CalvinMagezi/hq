@@ -39,11 +39,28 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
     };
     let body = w.blocks(&doc.blocks);
     let mut source = preamble(doc, theme, mode);
-    let _ = write!(
-        source,
-        "#block(below: 1.3em)[#text(size: 22pt, weight: \"bold\", fill: accent, {})\n#v(3pt)\n#line(length: 100%, stroke: 1.2pt + accent)]\n\n",
-        literal(&doc.title)
-    );
+    if theme.cover.is_some() && matches!(mode, PageMode::Paged) {
+        // A page of its own: the title low in the upper half, a short rule, the cover lines.
+        let _ = write!(
+            source,
+            "#page(footer: none)[\n  #v(1fr)\n  #text(size: 34pt, weight: \"bold\", fill: accent, {})\n  #v(10pt)\n  #line(length: 35%, stroke: 2pt + accent)\n  #v(10pt)\n",
+            literal(&doc.title)
+        );
+        for line in theme.cover_lines() {
+            let _ = writeln!(
+                source,
+                "  #block(below: 0.6em, text(size: 14pt, fill: luma(90), {}))",
+                literal(&line)
+            );
+        }
+        source.push_str("  #v(2fr)\n]\n\n");
+    } else {
+        let _ = write!(
+            source,
+            "#block(below: 1.3em)[#text(size: 22pt, weight: \"bold\", fill: accent, {})\n#v(3pt)\n#line(length: 100%, stroke: 1.2pt + accent)]\n\n",
+            literal(&doc.title)
+        );
+    }
     source.push_str(&body);
     let mut assets: Vec<(String, Vec<u8>)> = w
         .assets
@@ -433,6 +450,30 @@ mod tests {
         let side = build(&doc, &theme, PageMode::Paged, None);
         assert!(up.source.contains("flipped: false"), "{}", up.source);
         assert!(side.source.contains("flipped: true"), "{}", side.source);
+    }
+
+    #[test]
+    fn a_cover_is_a_page_without_a_footer_and_only_in_paged_mode() {
+        let doc = Document::from_markdown("Supplier brief", "hello\n");
+        let theme = Theme {
+            cover: Some("Prepared for X | December 2026".into()),
+            ..Theme::default()
+        };
+        let paged = build(&doc, &theme, PageMode::Paged, None).source;
+        assert!(paged.contains("#page(footer: none)["), "{paged}");
+        assert!(
+            paged.contains("\"Prepared for X\"") && paged.contains("\"December 2026\""),
+            "{paged}"
+        );
+        assert_eq!(
+            paged.matches("\"Supplier brief\"").count(),
+            2,
+            "set document title and the cover, no second title"
+        );
+        let single = build(&doc, &theme, PageMode::Single, None).source;
+        assert!(!single.contains("#page(footer: none)["), "{single}");
+        let plain = build(&doc, &Theme::default(), PageMode::Paged, None).source;
+        assert!(!plain.contains("#page(footer: none)["));
     }
 
     #[test]

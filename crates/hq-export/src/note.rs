@@ -57,12 +57,16 @@ pub struct PageLook {
     pub landscape: bool,
     /// Six hex digits, as [`crate::hex6`] gives them.
     pub accent: Option<String>,
+    /// A cover page (`suite_cover`): the lines under the title, separated by `|`; empty for a
+    /// cover with the title alone. `None` for no cover.
+    pub cover: Option<String>,
 }
 
 impl PageLook {
     fn theme(&self, base: Theme) -> Theme {
         Theme {
             landscape: self.landscape,
+            cover: self.cover.clone(),
             accent: self
                 .accent
                 .as_deref()

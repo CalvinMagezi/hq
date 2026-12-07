@@ -31,6 +31,7 @@ pub fn page_look(text: &str, landscape: bool) -> hq_export::PageLook {
     hq_export::PageLook {
         landscape,
         accent: meta.accent,
+        cover: meta.cover,
     }
 }
 

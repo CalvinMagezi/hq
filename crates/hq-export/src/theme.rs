@@ -21,6 +21,9 @@ pub struct Theme {
     pub header: String,
     /// PDF only: pages are A4 on their side, for a sheet or any note with wide tables.
     pub landscape: bool,
+    /// A cover page before the document: the title, then these lines, separated by `|`. `None`
+    /// for no cover page; `Some("")` for a cover with only the title.
+    pub cover: Option<String>,
 }
 
 impl Default for Theme {
@@ -32,7 +35,30 @@ impl Default for Theme {
             toc: false,
             header: String::new(),
             landscape: false,
+            cover: None,
         }
+    }
+}
+
+impl Theme {
+    /// The lines a cover page prints under the title: the cover text split on `|`, trimmed, with
+    /// control characters dropped and at most four lines of 120 characters.
+    pub fn cover_lines(&self) -> Vec<String> {
+        self.cover
+            .as_deref()
+            .unwrap_or_default()
+            .split('|')
+            .map(|l| {
+                l.chars()
+                    .filter(|c| !c.is_control())
+                    .take(120)
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
+            })
+            .filter(|l| !l.is_empty())
+            .take(4)
+            .collect()
     }
 }
 

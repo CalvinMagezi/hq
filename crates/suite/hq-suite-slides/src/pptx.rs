@@ -67,6 +67,8 @@ const GAP: i64 = 304_800;
 const TITLE_SIZE: u32 = 3200;
 const DECK_TITLE_SIZE: u32 = 4800;
 const BODY_SIZE: u32 = 2400;
+/// The top level text of a card short enough to sit in the middle of the slide.
+const SPARSE_SIZE: u32 = 2800;
 const NESTED_SIZE: u32 = 2000;
 const CODE_SIZE: u32 = 1800;
 const TABLE_SIZE: u32 = 1800;
@@ -148,15 +150,13 @@ fn bullet_ppr(level: u8, number: bool) -> String {
     format!("<a:pPr marL=\"{mar}\" indent=\"-{INDENT}\" lvl=\"{level}\">{mark}</a:pPr>")
 }
 
-fn size_for(level: u8) -> u32 {
-    if level == 0 { BODY_SIZE } else { NESTED_SIZE }
-}
-
 fn plain_ppr() -> &'static str {
     "<a:pPr marL=\"0\" indent=\"0\"><a:buNone/></a:pPr>"
 }
 
-fn items_xml(items: &[Item]) -> String {
+/// The paragraphs of a card, with the top level text at `body` (a sparse card is set larger).
+fn items_xml_sized(items: &[Item], body: u32) -> String {
+    let size_for = |level: u8| if level == 0 { body } else { NESTED_SIZE };
     let mut out = String::new();
     for item in items {
         match item {
@@ -166,7 +166,7 @@ fn items_xml(items: &[Item]) -> String {
             Item::Number { level, runs } => {
                 out.push_str(&para(&bullet_ppr(*level, true), runs, size_for(*level)));
             }
-            Item::Paragraph(runs) => out.push_str(&para(plain_ppr(), runs, BODY_SIZE)),
+            Item::Paragraph(runs) => out.push_str(&para(plain_ppr(), runs, body)),
             Item::Code(text) => {
                 for line in text.lines() {
                     let run = Run {
@@ -186,7 +186,33 @@ fn items_xml(items: &[Item]) -> String {
     out
 }
 
-fn shape(id: u32, name: &str, ph: &str, xfrm: Option<(i64, i64, i64, i64)>, body: &str) -> String {
+/// Whether a card's text is short enough to sit in the middle of the slide instead of hanging
+/// from the title: one column, nothing under it, at most four top-level lines and 220 characters.
+fn is_sparse(owned: &[Item], columns: usize, has_below: bool) -> bool {
+    if columns != 1 || has_below || owned.is_empty() || owned.len() > 4 {
+        return false;
+    }
+    let mut chars = 0;
+    for item in owned {
+        let runs = match item {
+            Item::Bullet { level: 0, runs } | Item::Number { level: 0, runs } => runs,
+            Item::Paragraph(runs) => runs,
+            _ => return false,
+        };
+        chars += runs.iter().map(|r| r.text.chars().count()).sum::<usize>();
+    }
+    chars <= 220
+}
+
+fn shape(
+    id: u32,
+    name: &str,
+    ph: &str,
+    xfrm: Option<(i64, i64, i64, i64)>,
+    centered: bool,
+    body: &str,
+) -> String {
+    let anchor = if centered { " anchor=\"ctr\"" } else { "" };
     let sp_pr = match xfrm {
         Some((x, y, w, h)) => format!(
             "<p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm></p:spPr>"
@@ -194,7 +220,7 @@ fn shape(id: u32, name: &str, ph: &str, xfrm: Option<(i64, i64, i64, i64)>, body
         None => "<p:spPr/>".to_string(),
     };
     format!(
-        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph {ph}/></p:nvPr></p:nvSpPr>{sp_pr}<p:txBody><a:bodyPr><a:normAutofit/></a:bodyPr><a:lstStyle/>{body}</p:txBody></p:sp>"
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"{name}\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph {ph}/></p:nvPr></p:nvSpPr>{sp_pr}<p:txBody><a:bodyPr{anchor}><a:normAutofit/></a:bodyPr><a:lstStyle/>{body}</p:txBody></p:sp>"
     )
 }
 
@@ -454,6 +480,7 @@ fn title_slide(deck: &Deck, accent: &str) -> String {
         "Title 1",
         "type=\"title\"",
         Some((MARGIN, 1_900_000, SLIDE_W - 2 * MARGIN, 1_600_000)),
+        false,
         &para("", &[title], DECK_TITLE_SIZE),
     );
     if plain {
@@ -473,6 +500,7 @@ fn title_slide(deck: &Deck, accent: &str) -> String {
             "Content Placeholder 2",
             "idx=\"1\"",
             Some((MARGIN, 3_850_000, SLIDE_W - 2 * MARGIN, 1_371_600)),
+            false,
             &body,
         ));
     }
@@ -502,6 +530,7 @@ fn card_slide(card: &Card, media: &mut Media<'_>) -> (String, Vec<usize>) {
         "Title 1",
         "type=\"title\"",
         None,
+        false,
         &para("", &[title], TITLE_SIZE),
     );
     let columns = card.columns.len().max(1);
@@ -543,6 +572,7 @@ fn card_slide(card: &Card, media: &mut Media<'_>) -> (String, Vec<usize>) {
             .cloned()
             .collect();
         let has_below = !tables.is_empty() || !pictures.is_empty();
+        let sparse = is_sparse(&owned, columns, has_below);
         let idx = i + 1;
         // Room for the text above a table: a line each, but never more than half the body.
         let text_h = if !has_below {
@@ -560,7 +590,8 @@ fn card_slide(card: &Card, media: &mut Media<'_>) -> (String, Vec<usize>) {
                 } else {
                     Some((x, BODY_TOP, col_w, text_h))
                 },
-                &items_xml(&owned),
+                sparse,
+                &items_xml_sized(&owned, if sparse { SPARSE_SIZE } else { BODY_SIZE }),
             ));
             id += 1;
         }
