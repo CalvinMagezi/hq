@@ -719,7 +719,13 @@ fn a_config_saved_while_topics_defaulted_off_comes_up_on_and_stays_clean() {
     // The next save repairs the file, and it keeps no default of the day in it.
     super::HqConfig::save_patch_to_path(&path, |c| c.default_model = "other".into()).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(!text.contains("classify: false") && !text.contains("enabled: false"));
+    let saved: serde_yaml::Value = serde_yaml::from_str(&text).unwrap();
+    // Other sections may carry their own `enabled`; only the topics block is looked at.
+    let block = saved.get("topics").and_then(|t| t.as_mapping());
+    assert!(
+        block.is_none_or(|b| b.is_empty()),
+        "a saved file keeps no topics default: {block:?}"
+    );
     let again = super::HqConfig::load_from_path(&path).unwrap();
     assert!(again.topics.enabled && again.topics.classify);
     assert_eq!(again.default_model, "other");
