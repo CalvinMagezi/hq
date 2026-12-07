@@ -119,6 +119,7 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
     assert!(hq_db::folder_grants::list(&db).unwrap().is_empty());
     assert_eq!(state_of(&db, &call), "dismissed");
     assert_eq!(state_of(&db, &access), "dismissed");
+    assert_eq!(state_of(&db, &command), "dismissed");
     assert_eq!(
         state_of(&db, &note),
         "pending",
