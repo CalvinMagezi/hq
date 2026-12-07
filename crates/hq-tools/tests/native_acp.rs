@@ -70,6 +70,7 @@ fn acp_request(name: &str) -> LaunchRequest {
         strict: false,
         unsandboxed: None,
         grants: Default::default(),
+        meta: vec![],
     }
 }
 
