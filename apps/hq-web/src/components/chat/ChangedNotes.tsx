@@ -17,7 +17,10 @@ export function ChangedNotes({ changed }: { changed: Changed }) {
     onSuccess: (r) => {
       const n = undone(r)
       const line = undoLine(r)
-      setSaid(line === 'none' ? t('chat_changed_nothing') : line === 'all' ? tn('chat_changed_undone', n) : t('chat_changed_undone_some', { n: String(n), total: String(n + r.left) }))
+      // A turn that only changed notes keeps the sentences about notes; anything more speaks of changes.
+      const notes = changed.items === 0
+      const some = notes ? 'chat_changed_undone_some' : 'chat_changed_undone_some_things'
+      setSaid(line === 'none' ? t('chat_changed_nothing') : line === 'all' ? tn(notes ? 'chat_changed_undone' : 'chat_changed_undone_things', n) : t(some, { n: String(n), total: String(n + r.left) }))
       void qc.invalidateQueries()
     },
     onError: () => setSaid(t('chat_changed_failed')),
@@ -25,7 +28,7 @@ export function ChangedNotes({ changed }: { changed: Changed }) {
   const canUndo = said === null && (status.data?.undoable ?? 0) > 0
   return (
     <p className="a-cap a-muted hq-changed" data-testid="changed-notes">
-      <span>{said ?? tn('chat_changed_notes', changed.count)}</span>
+      <span>{said ?? (changed.items === 0 ? tn('chat_changed_notes', changed.count) : tn('chat_changed_things', changed.count + changed.items))}</span>
       {canUndo && (
         <button type="button" className="a-btn quiet hq-meta-gap" disabled={undo.isPending} onClick={() => undo.mutate()} aria-label={t('chat_changed_undo_label')}>
           {t('chat_changed_undo')}

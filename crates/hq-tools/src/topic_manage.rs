@@ -72,6 +72,19 @@ fn outcome(o: &actions::Outcome, what: &str) -> Value {
     })
 }
 
+/// Remembers the move against the turn that made it, so that reply's Undo can take it back.
+/// The session comes from the runtime's own argument, never from anything the model wrote.
+fn note_for_undo(conn: &rusqlite::Connection, args: &Value, o: &actions::Outcome) {
+    if let (Some(event), false) = (o.event_id, o.replay) {
+        let _ = hq_db::turn_actions::record_for_call(
+            conn,
+            args,
+            hq_db::turn_actions::KIND_TOPIC,
+            &event.to_string(),
+        );
+    }
+}
+
 fn refused(e: &actions::ActionError) -> Value {
     let why = match e.code() {
         "unknown_topic" => "no topic has that tag: use one from the topic list",
@@ -229,7 +242,10 @@ impl HqTool for TopicManageTool {
                         }
                     };
                     Ok(match actions::fold(conn, &ids, &into, hq_ctx()) {
-                        Ok(o) => outcome(&o, &format!("folded {} messages", ids.len())),
+                        Ok(o) => {
+                            note_for_undo(conn, &args, &o);
+                            outcome(&o, &format!("folded {} messages", ids.len()))
+                        }
                         Err(e) => refused(&e),
                     })
                 }
@@ -271,7 +287,10 @@ impl HqTool for TopicManageTool {
                         _ => actions::bring_back(conn, &topic.id, hq_ctx()),
                     };
                     Ok(match done {
-                        Ok(o) => outcome(&o, action),
+                        Ok(o) => {
+                            note_for_undo(conn, &args, &o);
+                            outcome(&o, action)
+                        }
                         Err(e) => refused(&e),
                     })
                 }
@@ -316,6 +335,44 @@ mod tests {
             .iter()
             .map(|i| format!("m:{}", &ids[*i][..8]))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_move_in_a_chat_turn_is_remembered_for_that_replys_undo_and_one_outside_is_not() {
+        let (db, ids) = chat(4);
+        let tool = TopicManageTool::new(db.clone());
+        let out = tool
+            .execute(json!({
+                "action": "fold", "name": "Laptop", "messages": refs(&ids, &[0, 1]),
+                hq_db::turn_actions::SESSION_ARG: "s-turn",
+            }))
+            .await
+            .unwrap();
+        let event = out["event"].as_i64().unwrap().to_string();
+        db.with_conn(|c| {
+            let m = hq_db::chat::main_thread(c)?.thread_id;
+            let msg = hq_db::chat::add_message(c, &m, "user", "tidy")?;
+            hq_db::turn_sessions::record(c, "s-turn", &msg.message_id)?;
+            let acts = hq_db::turn_actions::for_message(c, &msg.message_id)?;
+            assert_eq!(acts.len(), 1);
+            assert_eq!(
+                (acts[0].kind.as_str(), acts[0].reference.as_str()),
+                ("topic", event.as_str())
+            );
+            Ok(())
+        })
+        .unwrap();
+        // With no session argument there is no turn to remember it against.
+        let n: i64 = db
+            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM turn_actions", [], |r| r.get(0))?))
+            .unwrap();
+        tool.execute(json!({"action": "fold", "name": "Other", "messages": refs(&ids, &[2, 3])}))
+            .await
+            .unwrap();
+        let after: i64 = db
+            .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM turn_actions", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!((n, after), (1, 1));
     }
 
     #[tokio::test]

@@ -9,6 +9,8 @@ export interface ChangedNotes {
   count: number
   paths: string[]
   turn: string
+  /** Topic moves and Needs-you clears besides the notes. With any, the line speaks of changes, not notes. */
+  items: number
 }
 
 export interface TurnUndoStatus {
@@ -19,6 +21,8 @@ export interface TurnUndoStatus {
 export interface TurnUndoResult {
   put_back: number
   removed: number
+  topics: number
+  restored: number
   left: number
 }
 
@@ -26,11 +30,13 @@ export interface TurnUndoResult {
 export function toChangedNotes(raw: unknown): ChangedNotes | undefined {
   if (!raw || typeof raw !== 'object') return undefined
   const r = raw as Record<string, unknown>
-  const count = typeof r.count === 'number' && Number.isInteger(r.count) ? r.count : 0
+  const whole = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : 0)
+  const count = whole(r.count)
+  const items = whole(r.items)
   const turn = typeof r.turn === 'string' ? r.turn.trim() : ''
-  if (count < 1 || turn === '') return undefined
+  if (count + items < 1 || turn === '') return undefined
   const paths = Array.isArray(r.paths) ? r.paths.filter((p): p is string => typeof p === 'string') : []
-  return { count, paths, turn }
+  return { count, paths, turn, items }
 }
 
 export const fetchTurnUndo = (turn: string): Promise<TurnUndoStatus> =>
@@ -39,8 +45,8 @@ export const fetchTurnUndo = (turn: string): Promise<TurnUndoStatus> =>
 export const undoTurn = (turn: string): Promise<TurnUndoResult> =>
   hqJson('/api/turn/undo', 'POST', { message_id: turn })
 
-/** Notes put back or sent to the Trash by one press. */
-export const undone = (r: TurnUndoResult): number => r.put_back + r.removed
+/** Everything one press took back: notes, topic moves and cleared items. */
+export const undone = (r: TurnUndoResult): number => r.put_back + r.removed + (r.topics ?? 0) + (r.restored ?? 0)
 
 export type UndoLine = 'all' | 'some' | 'none'
 
