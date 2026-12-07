@@ -221,10 +221,15 @@ async fn main() {
     for (args, fmt) in jobs {
         let made = create.execute(args).await.expect("create");
         let note = made["note"].as_str().unwrap().to_string();
-        for f in [fmt, "pdf"] {
+        for f in [fmt, "pdf", "png"] {
             let out = export.execute(json!({"path": note, "format": f})).await;
             match out {
-                Ok(v) => println!("{note} -> {}: {}", v["web_path"], v["fidelity"]),
+                Ok(v) => {
+                    println!("{note} -> {}: {}", v["web_path"], v["fidelity"]);
+                    if let Some(w) = v.get("warnings") {
+                        println!("   warnings: {w}");
+                    }
+                }
                 Err(e) => println!("{note} -> {f}: ERROR {e}"),
             }
         }

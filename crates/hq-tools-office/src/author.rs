@@ -147,8 +147,11 @@ async fn pictures_of_pages(
     };
     let mut files = Vec::new();
     for (i, png) in looked.images.iter().enumerate() {
-        let path =
-            hq_tool_api::files::unique_path(&dir, &format!("{stem}-{what}-{}", i + 1), "png");
+        let path = hq_tool_api::files::unique_path(
+            &dir,
+            &format!("{stem}-{}-{}", what.replace(' ', "-"), i + 1),
+            "png",
+        );
         std::fs::write(&path, png)?;
         let rel = path
             .strip_prefix(vault)

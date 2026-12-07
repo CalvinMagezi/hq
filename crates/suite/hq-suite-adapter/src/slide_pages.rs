@@ -215,7 +215,7 @@ impl Build<'_> {
         let all: Vec<Item> = card.columns.iter().flatten().cloned().collect();
         let w = weight(&all);
         let base = match w {
-            0..=45 => 32.0,
+            0..=45 => 34.0,
             46..=80 => 26.0,
             81..=120 => 21.0,
             _ => 17.0,
@@ -241,6 +241,14 @@ impl Build<'_> {
             for col in &card.columns {
                 body.push_str(&self.items(col, size));
             }
+        }
+        // A few short lines read better in the middle of the slide than hung from the title.
+        let sparse = w <= 45
+            && !all
+                .iter()
+                .any(|it| matches!(it, Item::Table(_) | Item::Chart(_) | Item::Picture { .. }));
+        if sparse {
+            body = format!("#align(horizon)[{body}]\n");
         }
         let fill = bg.map_or(String::new(), |c| format!("fill: rgb(\"#{c}\"), "));
         let color = ink.unwrap_or_else(|| INK.into());
