@@ -155,6 +155,13 @@ impl HqTool for VaultWriteNoteTool {
         let db = self.db.clone();
         let path_ret = path.clone();
         let written = content.clone();
+        // Before the write: afterwards the note exists and is no longer a filing decision.
+        let filing = {
+            let (v, p) = (self.vault.vault_path().to_path_buf(), path.clone());
+            tokio::task::spawn_blocking(move || hq_vault::filing::hints_for_new_note(&v, &p))
+                .await
+                .unwrap_or_default()
+        };
         // Run keep + write + record inside spawn_blocking so the NoteGuard is never held across .await.
         tokio::task::spawn_blocking(move || {
             crate::provenance::locked_tool_write(
@@ -173,10 +180,12 @@ impl HqTool for VaultWriteNoteTool {
 
         let abs_path = self.vault.vault_path().join(&path_ret);
         let warnings = link_warnings(self.vault.clone(), path_ret.clone(), written).await;
-        Ok(with_warnings(
-            json!({ "ok": true, "path": path_ret, "abs_path": abs_path.to_string_lossy() }),
-            warnings,
-        ))
+        let mut result =
+            json!({ "ok": true, "path": path_ret, "abs_path": abs_path.to_string_lossy() });
+        if !filing.is_empty() {
+            result["filing"] = serde_json::to_value(&filing)?;
+        }
+        Ok(with_warnings(result, warnings))
     }
 }
 
@@ -540,5 +549,49 @@ mod link_warning_tests {
             .unwrap();
         assert_eq!(patched["warnings"].as_array().unwrap().len(), 1);
         assert_eq!(patched["warnings"][0]["link"], "[[Nowhere At All]]");
+    }
+}
+
+#[cfg(test)]
+mod filing_tests {
+    use super::*;
+
+    fn vault() -> (tempfile::TempDir, Arc<VaultClient>) {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("Notebooks/Projects/Chamuka/Plan.md");
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, "# Plan").unwrap();
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        (dir, vault)
+    }
+
+    #[tokio::test]
+    async fn a_new_note_in_a_run_together_folder_is_told_where_it_belongs() {
+        let (_dir, vault) = vault();
+        let out = VaultWriteNoteTool::new(vault)
+            .execute(json!({
+                "path": "Notebooks/ProjectsChamuka/Pitch.md",
+                "title": "Pitch",
+                "content": "Body",
+            }))
+            .await
+            .unwrap();
+        assert_eq!(out["ok"], true);
+        assert_eq!(out["filing"][0]["kind"], "joined_folder");
+        assert_eq!(out["filing"][0]["suggestion"], "Projects/Chamuka");
+    }
+
+    #[tokio::test]
+    async fn rewriting_an_existing_note_has_no_filing_advice() {
+        let (_dir, vault) = vault();
+        let out = VaultWriteNoteTool::new(vault)
+            .execute(json!({
+                "path": "Notebooks/Projects/Chamuka/Plan.md",
+                "title": "Plan",
+                "content": "New body",
+            }))
+            .await
+            .unwrap();
+        assert!(out.get("filing").is_none(), "{out}");
     }
 }
