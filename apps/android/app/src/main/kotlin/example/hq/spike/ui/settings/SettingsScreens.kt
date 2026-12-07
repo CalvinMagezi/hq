@@ -5,6 +5,8 @@ import example.hq.spike.ui.shell.AttentionOrInline
 import example.hq.spike.ui.shell.SnackbarRow
 import example.hq.spike.ui.shell.rememberAttentionKey
 import example.hq.spike.R
+import example.hq.spike.ui.firstrun.CopilotPanel
+import example.hq.spike.ui.firstrun.CopilotWords
 import example.hq.spike.ui.firstrun.FirstRunWords
 import example.hq.spike.ui.firstrun.StoredKeysPage
 import androidx.activity.compose.BackHandler
@@ -677,10 +679,29 @@ private fun HelperPolicy(current: SettingsWords.HelperPolicy?) {
 /** The one row that opens the model sheet. */
 @Composable
 private fun ModelPickRow(actions: SettingsActions) {
+    var connecting by remember { mutableStateOf(false) }
     Group {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onModelOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.settings_model_row), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
             Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+        }
+        Divider()
+        // A GitHub Copilot seat, personal or an organization's, connected in a few taps: the same panel as first run.
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { connecting = true }.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(CopilotWords.ENTRY, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+            Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+        }
+    }
+    if (connecting) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = { connecting = false }) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Mts.Surface000).verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(CopilotWords.TITLE, style = HqType.BodyBold, color = Mts.Ink)
+                Text(CopilotWords.BODY, style = HqType.BodySm, color = Mts.InkMuted)
+                CopilotPanel(onDone = { connecting = false }, onBack = { connecting = false }, doneLabel = "Done")
+            }
         }
     }
     Text(stringResource(R.string.settings_model_row_note), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))

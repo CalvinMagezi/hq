@@ -6,6 +6,7 @@
 
 use crate::copilot::{
     COPILOT_BASE_URL, COPILOT_INTEGRATION_ID, EDITOR_VERSION, cached_session_token,
+    cached_session_token_at,
 };
 use crate::provider::LlmError;
 use serde::{Deserialize, Serialize};
@@ -118,6 +119,21 @@ pub fn summarize_catalog(body: &Value) -> Vec<CopilotModelInfo> {
 /// Fetch the live catalog, both the summaries and the raw entries (for full detail on request).
 pub async fn fetch_live_catalog() -> Result<(Vec<CopilotModelInfo>, Vec<Value>), LlmError> {
     let session = cached_session_token(false).await?;
+    fetch_with_session(session).await
+}
+
+/// The catalog a just-signed-in token sees, before that sign-in is stored anywhere.
+pub async fn fetch_catalog_for(
+    ep: &crate::copilot_signin::Endpoints,
+    raw_token: &str,
+) -> Result<Vec<CopilotModelInfo>, LlmError> {
+    let session = cached_session_token_at(ep, raw_token, true).await?;
+    Ok(fetch_with_session(session).await?.0)
+}
+
+async fn fetch_with_session(
+    session: crate::copilot::SessionToken,
+) -> Result<(Vec<CopilotModelInfo>, Vec<Value>), LlmError> {
     let api_base = session.api_base.as_deref().unwrap_or(COPILOT_BASE_URL);
     let resp = crate::http::SHARED_HTTP_CLIENT
         .get(format!("{api_base}/models"))

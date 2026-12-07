@@ -33,6 +33,8 @@ pub struct ProvisionSetup {
     pub bind: Vec<SocketAddr>,
     pub config: PathBuf,
     pub key_test: KeyTest,
+    /// The Copilot sign-in (`bridge_copilot.rs`) shares this setup's config file.
+    pub copilot: super::CopilotSetup,
 }
 
 impl ProvisionSetup {
@@ -41,6 +43,7 @@ impl ProvisionSetup {
         Self {
             bind: vec![SocketAddr::from(([0, 0, 0, 0], 0))],
             config: HqConfig::config_file_path(),
+            copilot: super::CopilotSetup::default(),
             key_test: Arc::new(|provider, key| {
                 Box::pin(async move { hq_llm::key_check::try_key(provider, &key).await })
             }),
@@ -90,7 +93,11 @@ impl Reason {
 fn config_keyed(path: &std::path::Path) -> Result<bool> {
     let config = HqConfig::load_from_path(path)?;
     let keyed = KeyedProviders::of(&config, |_| None);
-    Ok(keyed.openrouter || keyed.anthropic || keyed.google || !config.providers.is_empty())
+    Ok(keyed.openrouter
+        || keyed.anthropic
+        || keyed.google
+        || !config.providers.is_empty()
+        || hq_core::config::copilot_active(&config))
 }
 
 impl Control {

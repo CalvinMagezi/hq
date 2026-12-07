@@ -10,6 +10,9 @@
 //! shows, the app forwards the typed text, and the comparison happens here. A button that says
 //! "yes" cannot be built on this protocol.
 
+#[path = "bridge_copilot.rs"]
+mod copilot;
+pub use copilot::CopilotSetup;
 #[path = "bridge_provision.rs"]
 mod provision;
 pub use provision::ProvisionSetup;
@@ -96,6 +99,14 @@ enum Command {
     },
     /// The app sealed the key it was handed.
     ProvisionSaved,
+    /// Sign in to a Copilot seat with a short code (`bridge_copilot.rs`). `host` is the
+    /// `name.ghe.com` address of an organization on GitHub Enterprise Cloud, or absent.
+    CopilotSignin {
+        host: Option<String>,
+    },
+    /// The app sealed the token it was handed.
+    CopilotSaved,
+    CopilotCancel,
     Quit,
 }
 
@@ -115,6 +126,7 @@ struct Slots {
     join: Option<JoinHandle<()>>,
     keep: Option<JoinHandle<()>>,
     provision: Option<JoinHandle<()>>,
+    copilot: Option<JoinHandle<()>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
     pings: tokio::task::JoinSet<()>,
 }
@@ -131,6 +143,8 @@ pub struct Control {
     provision: ProvisionSetup,
     /// The giver's model, until the app says the key it was handed is sealed.
     pending: Mutex<Option<provision::Pending>>,
+    /// The Copilot model and address, until the app says the token it was handed is sealed.
+    copilot_pending: Mutex<Option<copilot::Pending>>,
 }
 
 /// Runs until `quit` or the end of `input`. Every event goes to `output`, one line each; nothing
@@ -199,6 +213,7 @@ where
         network,
         provision,
         pending: Mutex::new(None),
+        copilot_pending: Mutex::new(None),
     });
     control
         .emit(json!({
@@ -290,6 +305,9 @@ impl Control {
             Command::KeepStop => self.keep_stop(),
             Command::ProvisionReceive { link } => self.provision_receive(link),
             Command::ProvisionSaved => self.provision_saved().await,
+            Command::CopilotSignin { host } => self.copilot_signin(host),
+            Command::CopilotSaved => self.copilot_saved().await,
+            Command::CopilotCancel => self.copilot_cancel(),
             Command::Quit => return false,
         }
         true
@@ -300,7 +318,12 @@ impl Control {
         if let Some(ticket) = slots.ticket.take() {
             let _ = ticket.stop.send(true);
         }
-        let tasks = [slots.join.take(), slots.keep.take(), slots.provision.take()];
+        let tasks = [
+            slots.join.take(),
+            slots.keep.take(),
+            slots.provision.take(),
+            slots.copilot.take(),
+        ];
         for task in tasks.into_iter().flatten() {
             task.abort();
         }
@@ -371,13 +394,18 @@ impl Control {
         if let Some(ticket) = slots.ticket.take() {
             let _ = ticket.stop.send(true);
         }
-        for task in [slots.join.take(), slots.provision.take()]
-            .into_iter()
-            .flatten()
+        for task in [
+            slots.join.take(),
+            slots.provision.take(),
+            slots.copilot.take(),
+        ]
+        .into_iter()
+        .flatten()
         {
             task.abort();
         }
         *self.pending.lock().unwrap() = None;
+        *self.copilot_pending.lock().unwrap() = None;
     }
 
     /// Owns the ticket until it ends. A device that passed the code waits here for the digits.
@@ -804,6 +832,14 @@ mod tests {
         }
 
         async fn with_handler(name: &str, handler: hq_bridge::StreamHandler) -> Self {
+            Self::build(name, handler, CopilotSetup::default()).await
+        }
+
+        async fn build(
+            name: &str,
+            handler: hq_bridge::StreamHandler,
+            copilot: CopilotSetup,
+        ) -> Self {
             let dir = tempfile::tempdir().unwrap();
             let db = Database::open_memory().unwrap();
             let bridge = Bridge::start(
@@ -826,6 +862,7 @@ mod tests {
             let setup = ProvisionSetup {
                 bind: vec![LOOPBACK.parse().unwrap()],
                 config: dir.path().join("config.yaml"),
+                copilot,
                 key_test: Arc::new(|_, key: String| {
                     Box::pin(async move {
                         if key.contains("refused") {
@@ -1289,5 +1326,149 @@ mod tests {
             failed["why"].as_str().is_some_and(|why| !why.is_empty()),
             "{failed}"
         );
+    }
+
+    // ---- connecting a Copilot seat
+
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// A stand-in for GitHub where the code is entered at once. `seat` is the answer to the token
+    /// exchange; `None` is a working seat whose own API address is this same server.
+    async fn github(seat: Option<ResponseTemplate>) -> (MockServer, CopilotSetup) {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        let json_200 = |v: Value| ResponseTemplate::new(200).set_body_json(v);
+        Mock::given(method("POST"))
+            .and(path("/login/device/code"))
+            .respond_with(json_200(json!({
+                "device_code": "dc", "user_code": "ABCD-1234",
+                "verification_uri": format!("{uri}/login/device"), "expires_in": 900, "interval": 0
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/login/oauth/access_token"))
+            .respond_with(json_200(json!({"access_token": "gho_secret"})))
+            .mount(&server)
+            .await;
+        let seat = seat.unwrap_or_else(|| {
+            json_200(json!({"token": "tid=x;exp=1", "refresh_in": 1500, "endpoints": {"api": uri}}))
+        });
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/v2/token"))
+            .respond_with(seat)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/user"))
+            .respond_with(json_200(json!({
+                "login": "octo", "copilot_plan": "business", "organization_login_list": ["acme"]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(json_200(json!({"data": [{
+                "id": "claude-haiku-5.5", "model_picker_enabled": true,
+                "policy": {"state": "enabled"},
+                "capabilities": {"type": "chat", "supports": {"tool_calls": true}},
+                "supported_endpoints": ["/v1/messages"]
+            }]})))
+            .mount(&server)
+            .await;
+        let setup = CopilotSetup {
+            endpoints: Some(hq_llm::copilot_signin::Endpoints::custom(&uri, &uri)),
+            poll_floor: Duration::ZERO,
+        };
+        (server, setup)
+    }
+
+    #[tokio::test]
+    async fn an_organization_seat_reaches_the_app_and_is_written_only_after_it_is_sealed() {
+        let (_github, setup) = github(None).await;
+        let mut phone = Side::build("phone", echo_handler(), setup).await;
+        let config = phone._dir.path().join("config.yaml");
+        phone.send(json!({"cmd": "copilot_signin"})).await;
+        let code = phone.until("copilot_code").await;
+        assert_eq!(code["user_code"], "ABCD-1234");
+        phone.until("copilot_checking").await;
+        let given = phone.until("copilot_given").await;
+        assert_eq!(given["credential"], "COPILOT_GITHUB_TOKEN");
+        assert_eq!(given["token"], "gho_secret");
+        assert_eq!(given["model"], "claude-haiku-5.5");
+        assert_eq!(given["plan"], "business");
+        assert!(given["line"].as_str().unwrap().contains("acme"));
+        assert!(
+            !config.exists(),
+            "nothing is written before the app seals the token"
+        );
+
+        phone.send(json!({"cmd": "copilot_saved"})).await;
+        let done = phone.until("copilot_done").await;
+        assert_eq!(done["model"], "claude-haiku-5.5");
+        let saved = hq_core::config::HqConfig::load_from_path(&config).unwrap();
+        assert_eq!(saved.backends.primary, "copilot");
+        assert!(
+            !std::fs::read_to_string(&config)
+                .unwrap()
+                .contains("gho_secret")
+        );
+
+        phone.send(json!({"cmd": "copilot_saved"})).await;
+        assert_eq!(phone.until("error").await["cmd"], "copilot_saved");
+    }
+
+    #[tokio::test]
+    async fn an_organization_that_blocks_copilot_ends_with_words_and_leaves_no_config() {
+        let blocked = ResponseTemplate::new(403).set_body_json(json!({"message": "forbidden"}));
+        let (_github, setup) = github(Some(blocked)).await;
+        let mut phone = Side::build("phone", echo_handler(), setup).await;
+        phone.send(json!({"cmd": "copilot_signin"})).await;
+        let failed = phone.until("copilot_failed").await;
+        assert_eq!(failed["reason"], "org_blocked");
+        assert!(failed["message"].as_str().unwrap().starts_with("acme "));
+        assert!(failed["next"].as_str().unwrap().contains("admin"));
+        assert!(!phone._dir.path().join("config.yaml").exists());
+    }
+
+    #[tokio::test]
+    async fn a_bad_enterprise_address_is_refused_before_anything_is_asked() {
+        let mut phone = Side::new("phone").await;
+        phone
+            .send(json!({"cmd": "copilot_signin", "host": "evil.example.com"}))
+            .await;
+        assert_eq!(phone.until("copilot_failed").await["reason"], "bad_host");
+    }
+
+    #[tokio::test]
+    async fn cancel_ends_a_sign_in_that_is_waiting() {
+        let server = MockServer::start().await;
+        let uri = server.uri();
+        Mock::given(method("POST"))
+            .and(path("/login/device/code"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "device_code": "dc", "user_code": "ABCD-1234", "expires_in": 900, "interval": 1
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/login/oauth/access_token"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"error": "authorization_pending"})),
+            )
+            .mount(&server)
+            .await;
+        let setup = CopilotSetup {
+            endpoints: Some(hq_llm::copilot_signin::Endpoints::custom(&uri, &uri)),
+            poll_floor: Duration::from_millis(50),
+        };
+        let mut phone = Side::build("phone", echo_handler(), setup).await;
+        phone.send(json!({"cmd": "copilot_signin"})).await;
+        phone.until("copilot_code").await;
+        phone.send(json!({"cmd": "copilot_cancel"})).await;
+        // A new sign-in can start at once: the cancelled one no longer holds the slot.
+        phone.send(json!({"cmd": "copilot_signin"})).await;
+        phone.until("copilot_code").await;
     }
 }

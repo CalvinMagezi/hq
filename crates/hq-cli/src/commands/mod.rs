@@ -6,6 +6,7 @@ pub mod clean;
 pub mod config;
 pub mod content;
 pub mod copilot;
+pub mod copilot_signin;
 pub mod cursor_mcp_config;
 pub mod daemon;
 pub mod decide;

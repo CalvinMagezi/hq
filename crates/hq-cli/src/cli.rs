@@ -363,9 +363,10 @@ pub(crate) enum Commands {
         cmd: commands::task::TaskCmd,
     },
 
-    /// Link the GitHub Copilot seat this machine is signed in to
+    /// Connect a GitHub Copilot seat (personal or organization)
     Copilot {
-        /// Subcommand: link, or init (write HQ's terminal instructions for coding agents)
+        /// Subcommand: signin (connect with a short code), signout, status, link (use the seat
+        /// `gh` is signed in to), or init (write HQ's terminal instructions for coding agents)
         #[arg(default_value = "link")]
         sub: String,
         /// Use this model instead of the preference list
@@ -377,6 +378,10 @@ pub(crate) enum Commands {
         /// With `init`: write AGENTS.md instead of .github/copilot-instructions.md
         #[arg(long)]
         agents: bool,
+        /// With `signin`: the GitHub Enterprise Cloud address (name.ghe.com) of an organization
+        /// that keeps its accounts there. Leave out for github.com.
+        #[arg(long)]
+        host: Option<String>,
     },
 
     // ─── Chat & Agents ───────────────────────────────────────────────

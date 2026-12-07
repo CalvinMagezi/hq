@@ -71,6 +71,36 @@ Your screen shows six digits. Read them out; they type them on theirs. Only then
 
 The web setup screen cannot receive model access this way yet; on a computer, the person runs `hq provision receive`.
 
+## Connect GitHub Copilot
+
+If you have a GitHub Copilot seat, a personal plan or one your organization gives you, you do not need a key at all. HQ signs in to GitHub with a short code and uses the seat as its AI.
+
+- **Phone:** first run, "Your AI model", **Connect GitHub Copilot**. Settings has the same row under the AI service. HQ shows a code and **Open GitHub**; type the code there and approve. HQ checks the seat, seals the sign-in on the phone and starts on a model your plan offers.
+- **Web app:** the Connect a model screen and Settings have the same button.
+- **Terminal:** `hq copilot signin`, `hq copilot signout`, `hq copilot status`.
+
+**Organizations.** Most organizations on github.com need nothing extra. If yours signs in at its own address (GitHub Enterprise Cloud with data residency, `name.ghe.com`), open "My company has its own GitHub address" and type it, or run `hq copilot signin --host name.ghe.com`. The address is kept in `github_copilot.host`.
+
+**Where the sign-in lives.** On the phone it is sealed in the key store under `COPILOT_GITHUB_TOKEN`. On a computer or server it is a file named `copilot-token` (mode 600) beside `config.yaml`. It is never written to the config, never returned by any API and never logged. `COPILOT_GITHUB_TOKEN` in the environment, or `gh auth token`, still wins where set. Only GitHub and Copilot are contacted.
+
+**What HQ picks.** The first usable chat model from your live Copilot list, in the order of `github_copilot.model_preference`, else the cheapest. If a Copilot model is already your primary, it is kept. Your old primary stays as the first fallback.
+
+**If it does not work.** Every failure says what happened and what to do next, and changes nothing:
+
+| What it says | What to do |
+|---|---|
+| Not a GitHub address HQ can sign in to | Leave the address empty for github.com, or use `name.ghe.com`. |
+| No Copilot seat on this account | Sign in with the account that has the seat, or ask the organization to assign one. |
+| The organization has Copilot turned off for this use | An organization owner turns on Copilot for you and allows third-party clients in the Copilot policies. |
+| The organization needs a one-time approval | Open the link shown and approve (single sign-on), then start again. |
+| Signing in with a code is not allowed | An admin allows device sign-in, or use the company address. |
+| Signed in, but no chat model is on | An owner enables a chat model for the seat in the Copilot policies. |
+| Could not reach GitHub, code ran out, cancelled on GitHub | Check the connection and start again. |
+
+**A restored backup.** A backup never carries sign-ins, which are sealed per phone. After a restore on a phone with none, first run lands on "Your AI model" with a note, so one tap connects Copilot again.
+
+This uses the sign-in GitHub's own Copilot tools use, not a public API. If GitHub changes it, the failure says so and a key still works. The documented route for a machine with `gh` is `hq copilot link`.
+
 ## Changing the model later
 
 Once a key is set, **Settings**, **AI service** has a picker (on the phone the row is "Choose which AI HQ uses"). It lists the GitHub Copilot models your account can use right now, 1M-context variants included, and the other AI services you have set up. HQ keeps your pick, so every chat and task uses it from the next message, and the chat, Settings and the picker name the same model. The Copilot list is read from Copilot and saved for six hours, so it still opens offline. If the picker says the HQ is older than the app and cannot switch models yet, update that HQ. For one terminal chat only, `hq chat -m <model>` names a model without changing your pick.

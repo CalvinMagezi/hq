@@ -9,11 +9,12 @@ import java.io.IOException
 
 /**
  * The screens of the first-run flow. The required path is [Welcome], [Model], [Start].
- * [Gift] hangs off [Model]: model access someone the person trusts hands over, instead of a key they paste.
+ * [Gift] and [Copilot] hang off [Model]: model access someone the person trusts hands over, or a GitHub Copilot seat
+ * the person signs in to, instead of a key they paste.
  * [Restore] hangs off [Welcome] and ends at [Start]. [Moved] opens the flow on a phone the vault was copied to.
  * [Chat] and [Notify] are kept so a saved step from before the cut still decodes and lands on [Start].
  */
-enum class Step { Welcome, Moved, Model, Chat, Notify, Start, Restore, Gift }
+enum class Step { Welcome, Moved, Model, Chat, Notify, Start, Restore, Gift, Copilot }
 
 /** The pure rules: which screen shows on launch, and where each button leads. */
 object FirstRunLogic {
@@ -42,7 +43,14 @@ object FirstRunLogic {
         Step.Start -> Step.Start
         Step.Restore -> Step.Start
         Step.Gift -> Step.Start
+        Step.Copilot -> Step.Start
     }
+
+    /**
+     * Where a finished restore goes. A backup never carries AI sign-ins (they are sealed per phone), so with none on this
+     * phone the person lands on [Step.Model] to connect one, instead of on a Start that would open a chat nothing answers.
+     */
+    fun afterRestore(hasModelKey: Boolean): Step = if (hasModelKey) Step.Start else Step.Model
 
     fun back(step: Step, moved: Boolean = false): Step = when (step) {
         Step.Welcome -> Step.Welcome
@@ -53,6 +61,7 @@ object FirstRunLogic {
         Step.Start -> Step.Model
         Step.Restore -> Step.Welcome
         Step.Gift -> Step.Model
+        Step.Copilot -> Step.Model
     }
 }
 

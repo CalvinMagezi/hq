@@ -252,7 +252,12 @@ command `provision_receive` (a link) and the events `provision_digits` (read the
 `bad_key`). `provision_given` is the one event that carries a key: `hq` has tested it, the app seals it in its key store
 at once (`BridgeSupervisor.sealGift`) and answers `provision_saved`, and only then does `hq` write the giver's model to
 `config.yaml` and say `provision_done`. The code is `crates/hq-cli/src/commands/bridge_provision.rs` and
-`apps/android/.../ui/firstrun/Gift.kt`. The six digits
+`apps/android/.../ui/firstrun/Gift.kt`. Connecting a GitHub Copilot seat (`docs/FIRST_RUN.md`, "Connect GitHub Copilot") adds the commands
+`copilot_signin` (an optional `host`, the `name.ghe.com` address of an organization), `copilot_saved` and `copilot_cancel`, and the events
+`copilot_code` (`user_code`, `verification_uri`, `expires_in`), `copilot_checking`, `copilot_given`, `copilot_done` and `copilot_failed` (a stable
+`reason` word plus hq's own `message` and `next`). `copilot_given` is the one that carries the token: the app seals it under
+`COPILOT_GITHUB_TOKEN` at once (`BridgeSupervisor.sealCopilot`) and answers `copilot_saved`, and only then does `hq` write the model to
+`config.yaml`. The code is `crates/hq-cli/src/commands/bridge_copilot.rs` and `apps/android/.../ui/firstrun/CopilotStep.kt`. The six digits
 are compared inside `hq`: the app forwards what was typed and never learns the right answer, so a
 "yes" button cannot be built on it. Unknown events are skipped, so a newer `hq` does not break an older
 app. The code is `crates/hq-cli/src/commands/bridge_control.rs` (the loop works over any reader and

@@ -78,12 +78,15 @@ fn env_token_source_in(lookup: impl Fn(&str) -> Option<String>) -> Option<&'stat
 /// holding the Copilot seat when several accounts are logged in.
 const COPILOT_GH_USER_ENV: &str = "COPILOT_GH_USER";
 
-/// GitHub's internal token-exchange endpoint: trades the raw OAuth token for
-/// a short-lived Copilot session token scoped to the correct integrator and
-/// account tier, plus the account's real API base URL. Mirrors Hermes's own
-/// pre-request exchange (`hermes_cli`), which sees none of the integrator
-/// misclassification failures the raw token hits.
-const TOKEN_EXCHANGE_URL: &str = "https://api.github.com/copilot_internal/v2/token";
+/// GitHub's internal token-exchange endpoint (`<api>/copilot_internal/v2/token`, on
+/// `api.github.com` or, for a data-residency instance, `api.<name>.ghe.com`): trades the raw
+/// OAuth token for a short-lived Copilot session token scoped to the correct integrator and
+/// account tier, plus the account's real API base URL. Mirrors Hermes's own pre-request exchange
+/// (`hermes_cli`), which sees none of the integrator misclassification failures the raw token
+/// hits.
+fn token_exchange_url(ep: &crate::copilot_signin::Endpoints) -> String {
+    format!("{}/copilot_internal/v2/token", ep.api)
+}
 
 /// `User-Agent` the exchange endpoint expects (matches VS Code's Copilot
 /// Chat extension, which mints the exchangeable tokens in the first place).
@@ -463,6 +466,16 @@ pub(crate) async fn cached_session_token_for(
     raw_token: &str,
     force: bool,
 ) -> Result<SessionToken, LlmError> {
+    cached_session_token_at(&crate::copilot_signin::configured(), raw_token, force).await
+}
+
+/// [`cached_session_token_for`] against an explicit GitHub host: a sign-in that has not yet
+/// written its host to the config file uses it to look at the new seat.
+pub(crate) async fn cached_session_token_at(
+    ep: &crate::copilot_signin::Endpoints,
+    raw_token: &str,
+    force: bool,
+) -> Result<SessionToken, LlmError> {
     if !force {
         let cache = session_cache().read().await;
         if let Some(session) = cache.get(raw_token)
@@ -471,7 +484,7 @@ pub(crate) async fn cached_session_token_for(
             return Ok(session.clone());
         }
     }
-    let session = match exchange_session_token(raw_token).await {
+    let session = match exchange_session_token(ep, raw_token).await {
         Ok(session) => session,
         Err(e) => {
             tracing::warn!(
@@ -495,9 +508,12 @@ pub(crate) async fn cached_session_token_for(
 /// Live-verified header shape (matches VS Code / the Copilot CLI): the
 /// `token` scheme here, not `Bearer` — unlike every other Copilot request in
 /// this module, which the exchanged token itself *is* sent with as Bearer.
-async fn exchange_session_token(raw_token: &str) -> Result<SessionToken, LlmError> {
+async fn exchange_session_token(
+    ep: &crate::copilot_signin::Endpoints,
+    raw_token: &str,
+) -> Result<SessionToken, LlmError> {
     let resp = crate::http::SHARED_HTTP_CLIENT
-        .get(TOKEN_EXCHANGE_URL)
+        .get(token_exchange_url(ep))
         .header("Authorization", format!("token {raw_token}"))
         .header("Editor-Version", EDITOR_VERSION)
         .header("User-Agent", EXCHANGE_USER_AGENT)
@@ -556,7 +572,7 @@ fn derive_base_url_from_proxy_ep(token: &str) -> Option<String> {
 
 /// Pure parse of a `GET /copilot_internal/v2/token` response body. Split out
 /// from [`exchange_session_token`] so it's testable without a live request.
-fn parse_session_token(json: &serde_json::Value) -> Result<SessionToken, LlmError> {
+pub(crate) fn parse_session_token(json: &serde_json::Value) -> Result<SessionToken, LlmError> {
     let jwt = json
         .get("token")
         .and_then(|v| v.as_str())
@@ -641,7 +657,8 @@ impl CopilotProvider {
         cached_session_token(force).await
     }
 
-    /// Resolve a raw GitHub token: env vars first, else `gh auth token`.
+    /// Resolve a raw GitHub token: env vars first, then the one HQ's own sign-in stored
+    /// (`hq copilot signin`), else `gh auth token`.
     ///
     /// `pub` (not `pub(crate)`): also used by [`live_context_window`]'s
     /// cross-crate callers (e.g. `hq-agent`'s session builder) to authenticate
@@ -657,6 +674,9 @@ impl CopilotProvider {
             env_values[1].as_deref(),
             env_values[2].as_deref(),
         ]) {
+            return Ok(token);
+        }
+        if let Some(token) = crate::copilot_signin::store::read_stored() {
             return Ok(token);
         }
 

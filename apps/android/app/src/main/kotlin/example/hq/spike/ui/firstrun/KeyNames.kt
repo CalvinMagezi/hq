@@ -8,6 +8,7 @@ object KeyNames {
         "OPENAI_API_KEY" to "OpenAI",
         "GOOGLE_API_KEY" to "Google",
         "GEMINI_API_KEY" to "Google",
+        "COPILOT_GITHUB_TOKEN" to "GitHub Copilot",
         "BRAVE_API_KEY" to "Brave Search",
         "TELEGRAM_BOT_TOKEN" to "Telegram",
         "DISCORD_BOT_TOKEN" to "Discord",

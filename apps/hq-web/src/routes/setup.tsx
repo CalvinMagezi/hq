@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { AlertTriangle, Check, Eye, EyeOff, Loader2 } from 'lucide-react'
+import { CopilotConnect } from '~/components/settings/CopilotConnect'
 import {
   KEY_ANSWER_STRING,
   SETUP_PROVIDERS,
@@ -43,6 +44,8 @@ export function SetupNoSignIn() {
 }
 
 export interface SetupFormProps {
+  /** Opens HQ once a Copilot seat is connected. */
+  onCopilotOpen?: () => void
   provider: SetupProviderId
   apiKey: string
   checking: boolean
@@ -67,6 +70,8 @@ export function SetupForm(p: SetupFormProps) {
   }
   return (
     <Column>
+      <CopilotConnect onOpen={p.onCopilotOpen} />
+      <p className="a-body-sm a-muted">{t('setup_or_copilot')}</p>
       <form onSubmit={submit} className="flex flex-col gap-5">
         <div className="flex flex-col gap-1">
           <h2 className="a-h2">{t('setup_heading')}</h2>
@@ -221,6 +226,7 @@ function SetupPage() {
       }}
       onCheck={() => void onCheck()}
       onOpen={() => void onOpen()}
+      onCopilotOpen={() => void navigate({ to: '/chat' })}
     />
   )
 }

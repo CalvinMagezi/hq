@@ -20,11 +20,16 @@ object KeyVault {
 
     /** True when [name] is an AI key and no other AI key is stored; tool keys such as Brave Search never count. */
     fun isOnlyModelKey(names: List<String>, name: String): Boolean {
-        fun model(n: String) = n.endsWith("_API_KEY") && !n.startsWith("BRAVE")
+        fun model(n: String) = isModelName(n)
         return model(name) && names.none { it != name && model(it) }
     }
 
-    fun hasModelKey(names: List<String>): Boolean = names.any { it.endsWith("_API_KEY") }
+    fun hasModelKey(names: List<String>): Boolean = names.any { it.endsWith("_API_KEY") || it == COPILOT_TOKEN }
+
+    /** The name a Copilot sign-in is sealed under. It opens a model like a key does, so it counts as one. */
+    const val COPILOT_TOKEN = "COPILOT_GITHUB_TOKEN"
+
+    private fun isModelName(n: String) = (n.endsWith("_API_KEY") && !n.startsWith("BRAVE")) || n == COPILOT_TOKEN
 
     /** Seals one credential. Returns the reason it was refused, or null when it is stored; hq has to restart to read it. */
     fun put(context: Context, name: String, value: String): String? = try {

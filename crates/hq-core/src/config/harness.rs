@@ -24,6 +24,12 @@ pub struct GitHubCopilotConfig {
     /// organization enabled, so this is a preference, not a promise.
     #[serde(default = "default_copilot_model_preference")]
     pub model_preference: Vec<String>,
+
+    /// The GitHub Enterprise Cloud instance the Copilot seat lives on (`name.ghe.com`), for an
+    /// organization that keeps its accounts there. Absent for github.com. Set by `hq copilot
+    /// signin --host`, or by the phone's sign-in; `COPILOT_GITHUB_HOST` overrides it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
 }
 
 /// What `hq copilot link` prefers: a small, fast model before a larger one.
@@ -43,6 +49,7 @@ impl Default for GitHubCopilotConfig {
             cwd: None,
             timeout_secs: default_github_copilot_timeout_secs(),
             model_preference: default_copilot_model_preference(),
+            host: None,
         }
     }
 }

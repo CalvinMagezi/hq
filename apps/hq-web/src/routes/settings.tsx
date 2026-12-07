@@ -37,6 +37,7 @@ import { DevicesSection } from '~/components/settings/DevicesSection'
 import { GithubConnect } from '~/components/sessions/GithubConnect'
 import { GITHUB_QUERY_KEY, githubApi } from '~/lib/github'
 import { ProviderKeysSection } from '~/components/settings/ProviderKeysSection'
+import { CopilotConnect } from '~/components/settings/CopilotConnect'
 import { ModelPicker } from '~/components/settings/ModelPicker'
 import {
   SESSION_FOLDERS_QUERY_KEY,
@@ -149,6 +150,7 @@ function WhichAi({ s }: { s: HqSettings }) {
   return (
     <section className="flex flex-col gap-2">
       <h3 className="a-grp">{t('settings_which_ai')}</h3>
+      <CopilotConnect />
       <ModelPicker />
       <div className="a-set">
         <div className="a-li">

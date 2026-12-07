@@ -4247,6 +4247,7 @@ dependencies = [
  "tracing",
  "url",
  "uuid",
+ "wiremock",
  "x509-parser",
  "zeroize",
 ]

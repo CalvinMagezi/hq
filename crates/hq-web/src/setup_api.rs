@@ -67,8 +67,10 @@ pub(crate) async fn status_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let config = load_config().await?;
+    // A connected Copilot seat is a model too: the setup page must not ask for a key it does not need.
+    let copilot = crate::copilot_signin_api::connection(&config).0;
     Ok(Json(json!({
-        "needs_setup": !config.has_llm_key(),
+        "needs_setup": !config.has_llm_key() && !copilot,
         "available": state.web_auth_enabled(),
     })))
 }
