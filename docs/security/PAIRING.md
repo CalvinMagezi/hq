@@ -322,7 +322,7 @@ phone"). What that adds, and what it does not.
   in a build that is not debuggable the code and the digits screens carry `FLAG_SECURE` (no screenshots,
   no recents thumbnail) and ignore touches that pass through another app's window.
 - **A line in `files/bridge_relay` cannot become a flag.** Only `none`, `default` or an `https://` address
-  without spaces is passed to `--relay`; anything else is the default.
+  without spaces is passed to `--relay`; anything else is `default` (n0's public relays).
 - **The child has no credentials.** It starts with an environment of its own (home, temp, the vault
   path) and none of the hub's secrets, and the paired list and key are in the app's private directory.
 - **The camera is used while the scan screen is in front.** Frames go to the QR decoder and nowhere
