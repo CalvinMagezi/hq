@@ -790,6 +790,15 @@ impl HqConfig {
         self.has_llm_key_with(|name| std::env::var(name).ok())
     }
 
+    /// Whether HQ has a model to talk to: a provider key (`has_llm_key`) or an enabled backend
+    /// chain (Ollama on this machine, a model a paired computer lends, an OpenAI-compatible
+    /// server), which needs no key in these fields. Use this to ask "can HQ answer", and
+    /// `has_llm_key` only for "is a key stored or exported".
+    pub fn has_model(&self) -> bool {
+        self.has_llm_key()
+            || (self.backends.is_configured() && self.backends.backends.iter().any(|b| b.enabled))
+    }
+
     fn has_llm_key_with(&self, env: impl Fn(&str) -> Option<String>) -> bool {
         let set = |k: &Option<String>| k.as_deref().is_some_and(|k| !k.trim().is_empty());
         let from_env = |names: &[&str]| {
