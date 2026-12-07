@@ -47,7 +47,7 @@ fn a_pane_with_claude_in_it_reads_as_working_and_a_plain_one_does_not() {
     store::save(&store::path_in(&desktop_dir), &layout).unwrap();
 
     let sink: Sink = Arc::new(|_, _| {});
-    let app = App::new(desktop_dir, root.path().to_path_buf(), sink);
+    let app = App::new(desktop_dir.clone(), root.path().to_path_buf(), sink);
     app.open(&agent_pane.id, 24, 80).unwrap();
     app.open(&plain_pane.id, 24, 80).unwrap();
 
