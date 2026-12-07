@@ -845,3 +845,82 @@ async fn recent_runs_name_the_task_each_ask_worked_newest_first() {
     assert_eq!(runs[1].task.as_ref().unwrap().status, t::STATUS_BLOCKED);
     assert!(db.with_conn(|c| recent_runs(c, 1)).unwrap().len() == 1);
 }
+
+#[test]
+fn the_chat_that_started_a_job_is_told_the_pull_request_and_what_it_cost() {
+    let db = db();
+    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO chat_threads (thread_id, title, created_at, updated_at) VALUES ('th-1', 't', '2026-01-01', '2026-01-01')",
+            [],
+        )?;
+        coder_jobs::ensure(
+            c,
+            &coder_jobs::NewJob {
+                origin_thread: Some("th-1"),
+                ..job_row("tk-a", 2.0, None)
+            },
+        )?;
+        coder_jobs::begin_attempt(c, "tk-a")?;
+        coder_jobs::add_spend(c, "tk-a", 0.41)?;
+        t::add_comment(
+            c,
+            "tk-a",
+            CALLER,
+            "Opened https://github.com/o/r/pull/7 (CI passing).",
+            None,
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    set_status(&db, "tk-a", t::STATUS_READY_FOR_REVIEW);
+    report_finished(&db);
+    let said = db
+        .with_conn(|c| hq_db::chat::get_messages(c, "th-1", 10))
+        .unwrap();
+    let last = said.last().expect("a message").content.clone();
+    assert!(
+        last.contains("https://github.com/o/r/pull/7") && last.contains("$0.41 of $2.00"),
+        "{last}"
+    );
+}
+
+#[test]
+fn a_job_parked_before_its_first_run_is_still_reported_to_its_chat() {
+    let db = db();
+    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO chat_threads (thread_id, title, created_at, updated_at) VALUES ('th-1', 't', '2026-01-01', '2026-01-01')",
+            [],
+        )?;
+        coder_jobs::ensure(
+            c,
+            &coder_jobs::NewJob {
+                origin_thread: Some("th-1"),
+                ..job_row("tk-a", 0.1, None)
+            },
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let t = task(&db, "tk-a");
+    park(&db, &t, "it used its budget of $0.10").unwrap();
+    report_finished(&db);
+    let said = db
+        .with_conn(|c| hq_db::chat::get_messages(c, "th-1", 10))
+        .unwrap();
+    assert!(
+        said.last()
+            .unwrap()
+            .content
+            .contains("stopped: it used its budget")
+    );
+    // Once told, never again.
+    report_finished(&db);
+    let again = db
+        .with_conn(|c| hq_db::chat::get_messages(c, "th-1", 10))
+        .unwrap();
+    assert_eq!(said.len(), again.len());
+}
