@@ -9,8 +9,18 @@ import type { Action, Space, Tab, View } from './types'
 const POLL_MS = 1500
 const CLOCK_MS = 10_000
 const SUGGEST_MS = 120
+/** Terminals of other tabs kept attached and out of sight. Each holds its scrollback in memory. */
+const KEEP_HIDDEN = 8
 
 type Attrs = Record<string, string>
+
+/** HQ's own places, shown over the stage. The first three are pages of the web app. */
+const HQ_VIEWS: Array<{ view: string; label: string; title: string }> = [
+  { view: 'web:/chat', label: 'Chat', title: 'Chat (Option Cmd 2)' },
+  { view: 'web:/inbox', label: 'Needs you', title: 'Needs you (Option Cmd 3)' },
+  { view: 'web:/notes', label: 'Notes and topics', title: 'Notes and topics (Option Cmd 1)' },
+  { view: 'hub', label: 'This computer', title: 'Pairing, helpers and settings of this computer' },
+]
 
 function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = '', attrs: Attrs = {}): HTMLElementTagNameMap[K] {
   const el = doc.createElement(tag)
@@ -22,6 +32,7 @@ function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, classNa
 
 export function startPage(backend: Backend, doc: Document = document): { stop(): void } {
   const $ = <T extends HTMLElement>(id: string) => doc.getElementById(id) as T
+  const hqEl = $('hq-views')
   const spacesEl = $('spaces')
   const agentsEl = $('agents')
   const tabsEl = $('tabs')
@@ -35,16 +46,64 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   let view: View | undefined
   const terms = new Map<string, PaneTerm>()
+  /** When each pane was last on screen. */
+  const used = new Map<string, number>()
   const dividers: HTMLElement[] = []
   let lastSide = ''
+  /** What the stage shows: `terminals`, `hub` or `web:/…`. */
+  let current = 'terminals'
   let lastTabs = ''
   let busy = false
   let stopped = false
   const unlisteners: Array<() => void> = []
+  /** Settles when the terminal host runs (or could not be started, which the foot says). */
+  let hostSettled = false
+  const hostReady: Promise<void> = backend
+    .start()
+    .catch((e) => {
+      footEl.textContent = String(e)
+    })
+    .then(() => {
+      hostSettled = true
+    })
+
+  /** Swaps `label` for a text field. Enter keeps what was typed (empty goes back to the automatic
+   * name), Escape and leaving the field keep the old name. */
+  function renameIn(label: HTMLElement, current: string, commit: (name: string | null) => void): void {
+    const input = h(doc, 'input', 'rename', '', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name' })
+    input.value = current
+    let done = false
+    const finish = (save: boolean) => {
+      if (done) return
+      done = true
+      if (save) commit(input.value.trim() === '' ? null : input.value.trim())
+      else input.replaceWith(label)
+      markFocus()
+    }
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation()
+      if (e.key === 'Enter') finish(true)
+      else if (e.key === 'Escape') finish(false)
+    })
+    input.addEventListener('blur', () => finish(false))
+    input.addEventListener('click', (e) => e.stopPropagation())
+    label.replaceWith(input)
+    input.focus()
+    input.select()
+  }
 
   // ---- doing things --------------------------------------------------------------------------
+  /** Brings the terminals back in front when a view of HQ covers them. */
+  async function toTerminals(): Promise<void> {
+    if (current === 'terminals') return
+    current = 'terminals'
+    lastSide = ''
+    await backend.show('terminals').catch(() => undefined)
+  }
+
   async function act(action: Action): Promise<void> {
     try {
+      await toTerminals()
       show(await backend.act(action))
     } catch (e) {
       footEl.textContent = String(e)
@@ -70,6 +129,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const pane = tab.focus
     const go = (a: Action) => void act(a)
     if (command === 'new_tab') return go({ type: 'new_tab', space: space.id })
+    if (command === 'rename_tab') {
+      tabsEl.querySelector<HTMLElement>('.tab.on .label')?.dispatchEvent(new MouseEvent('dblclick'))
+      return
+    }
+    if (command === 'rename_space') {
+      spacesEl.querySelector<HTMLElement>('.row.on .name')?.dispatchEvent(new MouseEvent('dblclick'))
+      return
+    }
     if (command === 'split_right') return go({ type: 'split', pane, dir: 'right' })
     if (command === 'split_down') return go({ type: 'split', pane, dir: 'down' })
     if (command === 'close_pane') return go({ type: 'close_pane', pane })
@@ -105,7 +172,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const dot = h(doc, 'span', 'dot')
     dot.style.background = dotColor(space.id)
     const git = v.git[space.id]
-    row.append(dot, h(doc, 'span', 'name', spaceTitle(space)))
+    const nameEl = h(doc, 'span', 'name', spaceTitle(space), { title: 'Double-click to rename' })
+    nameEl.addEventListener('dblclick', (e) => {
+      e.stopPropagation()
+      renameIn(nameEl, spaceTitle(space), (name) => void act({ type: 'rename_space', space: space.id, name }))
+    })
+    row.append(dot, nameEl)
     if (git?.branch) row.append(h(doc, 'span', 'branch', git.branch))
     const dist = distance(git)
     if (dist) row.append(h(doc, 'span', 'dist', dist))
@@ -115,7 +187,17 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       void act({ type: 'close_space', space: space.id })
     })
     row.append(close)
-    row.addEventListener('click', () => void act({ type: 'show_space', space: space.id }))
+    row.addEventListener('click', () => {
+      // Already the one on show: nothing to do, and the row stays put so a double-click can rename it.
+      if (!on || current !== 'terminals') void act({ type: 'show_space', space: space.id })
+    })
+    return row
+  }
+
+  function hqRow(entry: (typeof HQ_VIEWS)[number]): HTMLElement {
+    const row = h(doc, 'div', current === entry.view ? 'row on' : 'row', '', { role: 'button', tabindex: '0', title: entry.title })
+    row.append(h(doc, 'span', 'name', entry.label))
+    row.addEventListener('click', () => void backend.show(entry.view).catch((e) => (footEl.textContent = String(e))))
     return row
   }
 
@@ -137,10 +219,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function drawSide(v: View): void {
     const space = activeSpace(v.layout)
     const rows = agentRows(v)
-    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable])
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable, current])
     if (key === lastSide) return
     lastSide = key
-    const list = v.layout.spaces.map((s) => spaceRow(s, s.id === space?.id, v))
+    const onTerminals = current === 'terminals'
+    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v))
+    hqEl.replaceChildren(...HQ_VIEWS.map(hqRow))
     spacesEl.replaceChildren(...list)
     const focusedPane = focused()
     const g = groups(rows)
@@ -150,7 +234,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       parts.push(h(doc, 'div', `group ${cls}`, title, {}))
       const count = h(doc, 'span', '', String(items.length))
       parts[parts.length - 1].append(count)
-      for (const r of items) parts.push(agentRow(r, r.pane === focusedPane))
+      for (const r of items) parts.push(agentRow(r, onTerminals && r.pane === focusedPane))
     }
     section('Needs you', 'blocked', g.blocked)
     section('Working', 'working', g.working)
@@ -158,7 +242,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
     agentsEl.replaceChildren(...parts)
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
-    footEl.textContent = v.reachable ? '' : 'The terminal host is not answering.'
+    footEl.textContent = v.reachable || !hostSettled ? '' : 'The terminal host is not answering.'
   }
 
   function drawTabs(v: View): void {
@@ -170,14 +254,21 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       lastTabs = key
       const items: HTMLElement[] = (space?.tabs ?? []).map((t, i) => {
         const el = h(doc, 'div', t.id === tab?.id ? 'tab on' : 'tab', '', { role: 'tab' })
-        el.append(h(doc, 'span', 'label', labels[i]))
+        const labelEl = h(doc, 'span', 'label', labels[i], { title: 'Double-click to rename' })
+        labelEl.addEventListener('dblclick', (e) => {
+          e.stopPropagation()
+          renameIn(labelEl, t.name ?? labels[i], (name) => void act({ type: 'rename_tab', tab: t.id, name }))
+        })
+        el.append(labelEl)
         const close = h(doc, 'button', 'close', '×', { title: 'Close terminal', 'aria-label': 'Close terminal' })
         close.addEventListener('click', (e) => {
           e.stopPropagation()
           void act({ type: 'close_tab', tab: t.id })
         })
         el.append(close)
-        el.addEventListener('click', () => void act({ type: 'show_tab', tab: t.id }))
+        el.addEventListener('click', () => {
+          if (t.id !== tab?.id || current !== 'terminals') void act({ type: 'show_tab', tab: t.id })
+        })
         return el
       })
       if (space) {
@@ -201,7 +292,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.el.classList.toggle('focus', id === tab?.focus)
       t.el.classList.toggle('solo', solo)
     }
-    if (tab && !newSpace.contains(doc.activeElement)) terms.get(tab.focus)?.focus()
+    // Not while a field (the new space folder, a name being typed) has the keyboard.
+    if (tab && !(doc.activeElement instanceof HTMLInputElement)) terms.get(tab.focus)?.focus()
   }
 
   function place(el: HTMLElement, box: { x: number; y: number; w: number; h: number }): void {
@@ -218,11 +310,26 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (v.layout.spaces.length === 0) openNewSpace()
     const want = tab ? layoutOf(tab.root) : { panes: [], dividers: [] }
     const wantIds = new Set(want.panes.map((p) => p.id))
+    const existing = new Set(v.layout.spaces.flatMap((s) => s.tabs.flatMap((t) => panesOf(t.root))))
+    const now = Date.now()
+    for (const id of wantIds) used.set(id, now)
     for (const [id, t] of terms) {
-      if (!wantIds.has(id)) {
+      if (!existing.has(id)) {
+        // Closed for good.
         t.dispose()
         terms.delete(id)
+        used.delete(id)
+      } else if (!wantIds.has(id)) {
+        // In another tab: kept attached and out of sight, so coming back is instant.
+        t.hide()
       }
+    }
+    // Only so many may wait out of sight; the ones used longest ago go first. Their shells run on.
+    const waiting = [...terms.keys()].filter((id) => !wantIds.has(id)).sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0))
+    for (const id of waiting.slice(0, Math.max(0, waiting.length - KEEP_HIDDEN))) {
+      terms.get(id)?.dispose()
+      terms.delete(id)
+      used.delete(id)
     }
     for (const box of want.panes) {
       let t = terms.get(box.id)
@@ -241,7 +348,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         stage.append(t.el)
       }
       place(t.el, box)
-      if (fresh) t.start()
+      t.reveal()
+      if (fresh) t.start(hostReady)
     }
     for (const d of dividers.splice(0)) d.remove()
     for (const d of want.dividers) addDivider(d)
@@ -367,18 +475,46 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   })
   resizer.observe(stage)
 
-  const timers = [setInterval(() => void refresh(), POLL_MS), setInterval(drawStatus, CLOCK_MS)]
+  // After the computer sleeps, timers stood still and a view may have been dropped. Look at once on
+  // coming back, and let every pane that gave up try again.
+  let lastBeat = Date.now()
+  const wake = () => {
+    lastBeat = Date.now()
+    for (const t of terms.values()) t.wake()
+    void refresh()
+  }
+  const beat = setInterval(() => {
+    const now = Date.now()
+    if (now - lastBeat > POLL_MS * 6) wake()
+    lastBeat = now
+  }, POLL_MS)
+  const onVisible = () => {
+    if (!doc.hidden) wake()
+  }
+  doc.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('focus', wake)
+
+  const timers = [beat, setInterval(() => void refresh(), POLL_MS), setInterval(drawStatus, CLOCK_MS)]
   void backend.onPane((event) => terms.get(event.pane)?.handle(event)).then((u) => unlisteners.push(u))
   void backend.onCommand(run).then((u) => unlisteners.push(u))
   void backend
-    .start()
-    .catch((e) => (footEl.textContent = String(e)))
-    .then(refresh)
+    .onView((name) => {
+      current = name
+      lastSide = ''
+      if (view) drawSide(view)
+      if (name === 'terminals') setTimeout(markFocus, 30)
+    })
+    .then((u) => unlisteners.push(u))
+  // The layout is drawn at once; the shells attach as soon as the host answers.
+  void refresh()
+  void hostReady.then(refresh)
 
   return {
     stop() {
       stopped = true
       for (const t of timers) clearInterval(t)
+      doc.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', wake)
       for (const u of unlisteners) u()
       resizer.disconnect()
       for (const t of terms.values()) t.dispose()

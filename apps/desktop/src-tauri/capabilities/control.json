@@ -1,9 +1,6 @@
 {
   "identifier": "control",
-  "description": "The control window: its own commands and event listening, nothing else. The web window gets no capability, so it has no way to call the app.",
-  "windows": [
-    "control"
-  ],
+  "description": "The control page: its own commands and event listening, nothing else. The web view gets no capability, so it has no way to call the app.",
   "permissions": [
     "allow-startup-warning",
     "allow-host-status",
@@ -36,5 +33,8 @@
     "allow-share-set",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
+  ],
+  "webviews": [
+    "control"
   ]
 }

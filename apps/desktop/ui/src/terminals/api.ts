@@ -11,7 +11,10 @@ export interface Backend {
   resize(pane: string, rows: number, cols: number): Promise<void>
   detach(pane: string): Promise<void>
   complete(typed: string): Promise<string[]>
-  /** Pane output, and which menu command was chosen. Each returns what stops the listening. */
+  /** Shows a view of the stage: `terminals`, `hub` or `web:/chat`. */
+  show(view: string): Promise<void>
+  /** Pane output, which menu command was chosen, and which view the stage shows now. Each returns what stops the listening. */
   onPane(handler: (event: PaneEvent) => void): Promise<() => void>
   onCommand(handler: (command: string) => void): Promise<() => void>
+  onView(handler: (view: string) => void): Promise<() => void>
 }

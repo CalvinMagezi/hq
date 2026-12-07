@@ -14,6 +14,8 @@ async function call<T>(name: string, args: Record<string, unknown> = {}): Promis
 const commands = new Set<(c: string) => void>()
 ;(window as unknown as { hqCommand: (c: string) => void }).hqCommand = (c) => commands.forEach((h) => h(c))
 
+const views = new Set<(v: string) => void>()
+
 const backend: Backend = {
   start: () => call('terminals_start'),
   view: () => call('terminals_view'),
@@ -23,6 +25,7 @@ const backend: Backend = {
   resize: (pane, rows, cols) => call('terminal_resize', { pane, rows, cols }),
   detach: (pane) => call('terminal_detach', { pane }),
   complete: (typed) => call('terminals_complete', { typed }),
+  show: async (view) => views.forEach((h) => h(view)),
   onPane: async (handler) => {
     const source = new EventSource('/events')
     source.onmessage = (m) => handler(JSON.parse(m.data) as PaneEvent)
@@ -31,6 +34,10 @@ const backend: Backend = {
   onCommand: async (handler) => {
     commands.add(handler)
     return () => commands.delete(handler)
+  },
+  onView: async (handler) => {
+    views.add(handler)
+    return () => views.delete(handler)
   },
 }
 

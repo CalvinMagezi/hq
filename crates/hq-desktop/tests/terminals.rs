@@ -31,6 +31,27 @@ impl Running {
         }
     }
 
+    /// A host that remembers its shells in `<run>/session.json`, started again from `state` (a
+    /// copy of what an earlier host saved), as after a restart of the host.
+    fn start_remembering(state: Option<&std::path::Path>) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let run = dir.path().join("run");
+        std::fs::create_dir_all(&run).unwrap();
+        if let Some(state) = state {
+            std::fs::copy(state, run.join("session.json")).unwrap();
+        }
+        let host = Host::new().with_state_dir(&run);
+        host.restore();
+        let server = Server::bind(&run, Arc::new(host)).unwrap();
+        let stop = server.stop_handle();
+        let thread = std::thread::spawn(move || server.serve());
+        Self {
+            dir,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
     fn host_dir(&self) -> PathBuf {
         self.dir.path().join("run")
     }
@@ -140,4 +161,26 @@ fn typing_into_a_pane_that_is_not_open_is_refused() {
     assert!(sessions.input("nope", b"x").is_err());
     assert!(sessions.resize("nope", 24, 80).is_err());
     sessions.remove("nope").unwrap();
+}
+
+#[test]
+fn a_shell_the_host_remembers_after_its_restart_is_started_again_on_open() {
+    let first = Running::start_remembering(None);
+    let (sessions1, rx1) = sessions(&first);
+    let pane = pane("echo before-restart; exec cat");
+    sessions1.open(&pane, 24, 80).unwrap();
+    assert!(shown_until(&rx1, "before-restart").contains("before-restart"));
+    let keep = tempfile::tempdir().unwrap();
+    let saved = keep.path().join("saved.json");
+    std::fs::copy(first.host_dir().join("session.json"), &saved).unwrap();
+    drop(sessions1);
+    drop(first);
+
+    // The new host knows the shell by name but is waiting for its starter to bring it back, so a
+    // plain start would be told the name is taken and an attach would not find it.
+    let second = Running::start_remembering(Some(&saved));
+    let (sessions2, rx2) = sessions(&second);
+    sessions2.open(&pane, 24, 80).unwrap();
+    sessions2.input(&pane.id, b"after-restart\n").unwrap();
+    assert!(shown_until(&rx2, "after-restart").contains("after-restart"));
 }

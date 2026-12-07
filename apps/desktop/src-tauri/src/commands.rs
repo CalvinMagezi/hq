@@ -65,6 +65,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::terminal_commands::terminal_resize,
         crate::terminal_commands::terminal_detach,
         crate::terminal_commands::terminals_complete,
+        crate::terminal_commands::workspace_show,
     ]
 }
 
@@ -136,7 +137,7 @@ fn settings_save(app: App<'_>, settings: Settings) -> Reply<()> {
 
 #[tauri::command]
 async fn open_main_window(handle: AppHandle, app: App<'_>, path: Option<String>) -> Reply<()> {
-    crate::show_main(&handle, &app, path.as_deref().unwrap_or("/")).await
+    crate::workspace::show_main(&handle, &app, path.as_deref().unwrap_or("/")).await
 }
 
 #[tauri::command]

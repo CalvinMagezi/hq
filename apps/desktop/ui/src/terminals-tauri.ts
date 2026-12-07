@@ -13,6 +13,8 @@ export const tauriBackend: Backend = {
   resize: (pane, rows, cols) => invoke('terminal_resize', { pane, rows, cols }),
   detach: (pane) => invoke('terminal_detach', { pane }),
   complete: (typed) => invoke('terminals_complete', { typed }),
+  show: (view) => invoke('workspace_show', { view }),
   onPane: (handler) => listen<PaneEvent>('terminal-event', (e) => handler(e.payload)),
   onCommand: (handler) => listen<string>('terminals-command', (e) => handler(e.payload)),
+  onView: (handler) => listen<string>('view-changed', (e) => handler(e.payload)),
 }

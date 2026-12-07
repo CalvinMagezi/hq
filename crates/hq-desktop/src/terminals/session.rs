@@ -12,6 +12,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// What a pane's viewer is told, in the order the host sends it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -113,6 +114,7 @@ pub struct Sessions {
     sink: Sink,
     links: Arc<Mutex<HashMap<String, Link>>>,
     next_link: Mutex<u64>,
+    opening: Mutex<()>,
 }
 
 impl Sessions {
@@ -123,15 +125,19 @@ impl Sessions {
             sink,
             links: Arc::default(),
             next_link: Mutex::new(1),
+            opening: Mutex::new(()),
         }
     }
 
     /// Starts the pane's shell when the host has none by that name, then attaches a view to it.
     /// An earlier view of the same pane is ended first, so the pane has one viewer. Blocking.
     pub fn open(&self, pane: &PaneSpec, rows: u16, cols: u16) -> Result<(), SessionError> {
+        // One open at a time: two views of the same pane starting at once would each see the other's
+        // half-made shell (one removes what the other just started).
+        let _one_at_a_time = self.opening.lock().unwrap_or_else(|e| e.into_inner());
         self.start_if_needed(pane, rows, cols)?;
         self.detach(&pane.id);
-        let attach = match Client::connect(&self.dir)?.attach(&pane.id, Some((rows, cols)), None) {
+        let attach = match self.attach_when_there(&pane.id, rows, cols) {
             Ok(attach) => attach,
             // It ended between the start and the attach. Show what it printed and how it ended,
             // so a shell that fails at once (a folder that is gone) says why.
@@ -163,6 +169,26 @@ impl Sessions {
             sink(&name, PaneEvent::Closed { reason });
         });
         Ok(())
+    }
+
+    /// Attaches. A shell the host is bringing back after its own restart is named but not there
+    /// for a moment, so "not found" is tried again for a few seconds.
+    fn attach_when_there(
+        &self,
+        pane: &str,
+        rows: u16,
+        cols: u16,
+    ) -> Result<hq_host::Attach, ClientError> {
+        let mut tries = 0;
+        loop {
+            match Client::connect(&self.dir)?.attach(pane, Some((rows, cols)), None) {
+                Err(e) if e.code() == Some("agent_not_found") && tries < 30 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                other => return other,
+            }
+        }
     }
 
     fn show_ended(&self, pane: &str) {
@@ -219,6 +245,20 @@ impl Sessions {
             .iter()
             .map(|(k, v)| (k.clone(), json!(v)))
             .collect();
+        // After the host restarted, a shell it remembers waits to be started again with the
+        // environment its starter supplies: this is that starter.
+        if let Ok(waiting) = client.call("agent.awaiting", json!({}))
+            && waiting
+                .get("agents")
+                .and_then(|a| a.as_array())
+                .is_some_and(|all| {
+                    all.iter()
+                        .any(|a| a.get("name").and_then(|n| n.as_str()) == Some(pane.id.as_str()))
+                })
+        {
+            client.call("agent.resume", json!({ "name": pane.id, "env": env }))?;
+            return Ok(());
+        }
         let spawned = client.call(
             "agent.spawn",
             json!({

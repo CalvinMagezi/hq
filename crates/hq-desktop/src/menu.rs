@@ -1,6 +1,7 @@
-//! The menu bar of the HQ window, as data: which items it has, their keys, and what each does.
+//! The menu bar items for HQ's web pages, as data: which items there are, their keys, and what each
+//! does. They act on the web view of the one app window.
 //!
-//! Inside a desktop window there are no browser tabs, so Cmd 1, 2 and 3 are free here. A menu item
+//! Inside a desktop window there are no browser tabs, so these keys are free here. A menu item
 //! with a key takes the key before the page sees it, so every item does what the page's own key
 //! would: it opens a place, or sends the page the same event the page's key sends. Building the real
 //! menu from this model is the shell's job (`apps/desktop`); what each item may do is decided here
@@ -93,19 +94,19 @@ pub fn sections() -> Vec<Section> {
                 Item {
                     id: "go-vault",
                     label: "hub_menu_vault",
-                    accelerator: "CmdOrCtrl+1",
+                    accelerator: "Alt+CmdOrCtrl+1",
                     action: Action::Go("/notes"),
                 },
                 Item {
                     id: "go-chat",
                     label: "hub_menu_chat",
-                    accelerator: "CmdOrCtrl+2",
+                    accelerator: "Alt+CmdOrCtrl+2",
                     action: Action::Go("/chat"),
                 },
                 Item {
                     id: "go-inbox",
                     label: "hub_menu_inbox",
-                    accelerator: "CmdOrCtrl+3",
+                    accelerator: "Alt+CmdOrCtrl+3",
                     action: Action::Go("/inbox"),
                 },
                 Item {
@@ -195,11 +196,12 @@ mod tests {
     }
 
     #[test]
-    fn the_three_places_take_command_1_2_and_3() {
+    fn the_three_places_take_option_command_1_2_and_3() {
+        // Cmd 1 to 9 pick a terminal (`terminals::menu`), so the places sit one modifier over.
         let key = |id: &str| find(id).unwrap().accelerator;
-        assert_eq!(key("go-vault"), "CmdOrCtrl+1");
-        assert_eq!(key("go-chat"), "CmdOrCtrl+2");
-        assert_eq!(key("go-inbox"), "CmdOrCtrl+3");
+        assert_eq!(key("go-vault"), "Alt+CmdOrCtrl+1");
+        assert_eq!(key("go-chat"), "Alt+CmdOrCtrl+2");
+        assert_eq!(key("go-inbox"), "Alt+CmdOrCtrl+3");
     }
 
     #[test]

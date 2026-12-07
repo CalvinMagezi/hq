@@ -1,10 +1,12 @@
 //! The menu bar, built from the model in `hq_desktop::menu`. Without it macOS shows Tauri's default
-//! menu, which has no Reload: Cmd-R did nothing and the HQ window kept running whatever build it
-//! first loaded. Every item acts on the HQ window, whichever window has focus.
+//! menu, which has no Reload: Cmd-R did nothing and the HQ view kept running whatever build it
+//! first loaded. HQ's items act on its web view, the Terminal items on the Terminals page.
 
+use crate::workspace::TERMINALS;
 use hq_desktop::Desktop;
 use hq_desktop::menu::{Action, find, name, sections};
 use hq_desktop::terminals::menu as terminals;
+use hq_desktop::workspace::View;
 use std::sync::Arc;
 use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, Wry};
@@ -107,58 +109,47 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
-/// Whether the Terminals window has the keyboard.
-fn terminals_focused(app: &AppHandle) -> bool {
-    app.get_webview_window(crate::TERMINALS)
-        .is_some_and(|w| w.is_focused().unwrap_or(false))
-}
-
-/// Tells the Terminals window which command was chosen, opening it first when it is closed.
+/// Tells the Terminals page which command was chosen, showing it first when a covering view
+/// (HQ's web app or the control page) is in front.
 fn send_to_terminals(app: &AppHandle, command: terminals::Command) {
-    let opened = app.get_webview_window(crate::TERMINALS).is_some();
-    if let Err(e) = crate::show_terminals(app) {
-        eprintln!("menu: could not open the Terminals window: {e}");
-        return;
-    }
-    if opened {
-        let _ = app.emit_to(crate::TERMINALS, "terminals-command", command.name());
-    }
+    let app = app.clone();
+    let desktop = app.state::<Arc<Desktop>>().inner().clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = crate::workspace::show_view(&app, &desktop, View::Terminals).await {
+            eprintln!("menu: could not show the terminals: {e}");
+            return;
+        }
+        let _ = app.emit_to(TERMINALS, "terminals-command", command.name());
+    });
 }
 
-/// Closes the window that has the keyboard.
-fn close_focused(app: &AppHandle) {
-    let focused = app
-        .webview_windows()
-        .into_values()
-        .find(|w| w.is_focused().unwrap_or(false));
-    if let Some(Err(e)) = focused.map(|w| w.close()) {
-        eprintln!("menu: could not close the window: {e}");
-    }
+fn show(app: &AppHandle, view: View) {
+    let app = app.clone();
+    let desktop = app.state::<Arc<Desktop>>().inner().clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = crate::workspace::show_view(&app, &desktop, view).await {
+            eprintln!("menu: could not show the view: {e}");
+        }
+    });
 }
 
 /// Runs one of the model's items. Ids the model does not know (the system items) are not ours.
 pub fn handle(app: &AppHandle, event: MenuEvent) {
     let id = event.id().0.as_str();
     if id == terminals::SHOW_ID {
-        if let Err(e) = crate::show_terminals(app) {
-            eprintln!("menu: could not open the Terminals window: {e}");
-        }
+        show(app, View::Terminals);
         return;
     }
     if let Some(item) = terminals::find(id) {
         send_to_terminals(app, item.command);
         return;
     }
-    // Cmd 1, 2, 3 and Cmd W are the HQ menu's; the Terminals window takes them over while it has
-    // the keyboard.
-    if terminals_focused(app)
-        && let Some(command) = terminals::for_hub_item(id)
-    {
-        send_to_terminals(app, command);
-        return;
-    }
+    // Cmd W closes the pane while the terminals are showing, and the covering view otherwise.
     if id == terminals::CLOSE_ID {
-        close_focused(app);
+        match (crate::workspace::current(app), terminals::for_hub_item(id)) {
+            (View::Terminals, Some(command)) => send_to_terminals(app, command),
+            _ => show(app, View::Terminals),
+        }
         return;
     }
     let Some(item) = find(id) else {
@@ -169,21 +160,21 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
             let app = app.clone();
             let desktop = app.state::<Arc<Desktop>>().inner().clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = crate::show_main(&app, &desktop, path).await {
+                if let Err(e) = crate::workspace::show_main(&app, &desktop, path).await {
                     eprintln!("menu: could not open {path}: {e}");
                 }
             });
         }
         Action::Web(event) => {
             if let (Some(window), Some(script)) = (
-                app.get_webview_window(crate::MAIN),
+                app.get_webview(crate::workspace::MAIN),
                 hq_desktop::menu::web_event_script(event),
             ) {
                 let _ = window.eval(script);
             }
         }
         Action::Reload => {
-            if let Some(window) = app.get_webview_window(crate::MAIN) {
+            if let Some(window) = app.get_webview(crate::workspace::MAIN) {
                 let _ = window.eval(hq_desktop::menu::RELOAD_SCRIPT);
             }
         }

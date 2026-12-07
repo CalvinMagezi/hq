@@ -81,3 +81,14 @@ pub async fn terminals_complete(term: Term<'_>, typed: String) -> Reply<Vec<Stri
     let term = term.inner().clone();
     blocking(move || Ok(term.complete(&typed))).await
 }
+
+/// Shows one view of the stage: `terminals`, `hub` or `web:/chat`. Anything else is refused.
+#[tauri::command]
+pub async fn workspace_show(
+    app: tauri::AppHandle,
+    desktop: State<'_, Arc<Desktop>>,
+    view: String,
+) -> Reply<()> {
+    let view = hq_desktop::workspace::View::parse(&view).ok_or("that is not a view")?;
+    crate::workspace::show_view(&app, &desktop, view).await
+}

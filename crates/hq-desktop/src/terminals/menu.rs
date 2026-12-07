@@ -2,9 +2,9 @@
 //! a key takes the key before the page sees it, so every Terminals key lives in the menu and the
 //! window only hears which command was chosen (`terminals-command`, the id's `command` string).
 //!
-//! Cmd 1, 2 and 3 already open the HQ window's Vault, Chat and Inbox, and Cmd W closes a window.
-//! While the Terminals window has the keyboard those three keys mean tabs 1 to 3 and Cmd W closes
-//! the pane: [`for_hub_item`] says which command each of them becomes there.
+//! Cmd 1 to 9 pick a terminal, always. HQ's own places (Vault, Chat, Inbox) are Option Cmd 1 to 3.
+//! Cmd W closes the pane while the Terminals view is showing, and the view otherwise:
+//! [`for_hub_item`] says which command the HQ menu's Close becomes.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -21,6 +21,8 @@ pub enum Command {
     PrevPane,
     NextPane,
     ClosePane,
+    RenameTab,
+    RenameSpace,
 }
 
 impl Command {
@@ -39,6 +41,8 @@ impl Command {
             Command::PrevPane => "prev_pane".into(),
             Command::NextPane => "next_pane".into(),
             Command::ClosePane => "close_pane".into(),
+            Command::RenameTab => "rename_tab".into(),
+            Command::RenameSpace => "rename_space".into(),
         }
     }
 }
@@ -52,8 +56,8 @@ pub struct Item {
     pub command: Command,
 }
 
-/// The Terminals menu. Cmd 1 to 3 and Cmd W are not here: they belong to the HQ menu and are
-/// redirected (see [`for_hub_item`]).
+/// The Terminals menu. Cmd W is not here: it is the Close item of the File menu (see
+/// [`for_hub_item`]).
 pub fn items() -> Vec<Item> {
     let item = |id, label, accelerator, command| Item {
         id,
@@ -111,6 +115,18 @@ pub fn items() -> Vec<Item> {
             Command::NextSpace,
         ),
         item(
+            "term-rename-tab",
+            "Rename Terminal…",
+            "Shift+CmdOrCtrl+R",
+            Command::RenameTab,
+        ),
+        item(
+            "term-rename-space",
+            "Rename Space…",
+            "Alt+CmdOrCtrl+R",
+            Command::RenameSpace,
+        ),
+        item(
             "term-prev-pane",
             "Previous Pane",
             "Alt+CmdOrCtrl+Left",
@@ -124,19 +140,25 @@ pub fn items() -> Vec<Item> {
         ),
     ];
     for (n, id, key) in [
-        (4u8, "term-tab-4", "CmdOrCtrl+4"),
+        (1u8, "term-tab-1", "CmdOrCtrl+1"),
+        (2, "term-tab-2", "CmdOrCtrl+2"),
+        (3, "term-tab-3", "CmdOrCtrl+3"),
+        (4, "term-tab-4", "CmdOrCtrl+4"),
         (5, "term-tab-5", "CmdOrCtrl+5"),
         (6, "term-tab-6", "CmdOrCtrl+6"),
         (7, "term-tab-7", "CmdOrCtrl+7"),
         (8, "term-tab-8", "CmdOrCtrl+8"),
         (9, "term-tab-9", "CmdOrCtrl+9"),
     ] {
-        all.push(item(id, TAB_LABELS[n as usize - 4], key, Command::Tab(n)));
+        all.push(item(id, TAB_LABELS[n as usize - 1], key, Command::Tab(n)));
     }
     all
 }
 
-const TAB_LABELS: [&str; 6] = [
+const TAB_LABELS: [&str; 9] = [
+    "Terminal 1",
+    "Terminal 2",
+    "Terminal 3",
     "Terminal 4",
     "Terminal 5",
     "Terminal 6",
@@ -150,12 +172,9 @@ pub fn find(id: &str) -> Option<Item> {
     items().into_iter().find(|i| i.id == id)
 }
 
-/// The command a key of the HQ menu stands for while the Terminals window has the keyboard.
+/// The command an item of the HQ menu stands for while the Terminals view is showing.
 pub fn for_hub_item(id: &str) -> Option<Command> {
     match id {
-        "go-vault" => Some(Command::Tab(1)),
-        "go-chat" => Some(Command::Tab(2)),
-        "go-inbox" => Some(Command::Tab(3)),
         "close" => Some(Command::ClosePane),
         _ => None,
     }
@@ -201,28 +220,15 @@ mod tests {
 
     #[test]
     fn cmd_1_to_9_all_pick_a_terminal() {
-        let mut tabs: Vec<u8> = ["go-vault", "go-chat", "go-inbox"]
+        let mut tabs: Vec<u8> = items()
             .iter()
-            .filter_map(|id| for_hub_item(id))
-            .filter_map(|c| match c {
+            .filter_map(|i| match i.command {
                 Command::Tab(n) => Some(n),
                 _ => None,
             })
             .collect();
-        tabs.extend(items().iter().filter_map(|i| match i.command {
-            Command::Tab(n) => Some(n),
-            _ => None,
-        }));
         tabs.sort();
         assert_eq!(tabs, (1..=9).collect::<Vec<u8>>());
-    }
-
-    #[test]
-    fn the_hq_keys_follow_the_hub_menu_ids() {
-        // If the HQ menu renames an item, the redirect must follow.
-        for id in ["go-vault", "go-chat", "go-inbox"] {
-            assert!(menu::find(id).is_some(), "{id} is gone from the HQ menu");
-        }
     }
 
     #[test]
