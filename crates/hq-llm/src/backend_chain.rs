@@ -135,6 +135,8 @@ pub fn api_provider(
     creds: &ConfigCredentials,
 ) -> Result<Option<Arc<dyn LlmProvider>>, String> {
     Ok(build_api_provider(entry, creds)?.map(|provider| {
+        // A model on an Ollama (lent by a paired machine, or local) is kept loaded between turns.
+        let provider = crate::hold::HoldProvider::wrap(entry, provider);
         InstrumentedProvider::wrap(
             provider,
             &entry.name,

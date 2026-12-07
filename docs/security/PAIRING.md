@@ -487,7 +487,8 @@ hubs over `hq/share/1` (`crates/hq-bridge/src/share.rs`): `{v, model, tools, con
 model when it stops. The hub stores it on the machine's `bridge_setup` row, opens a forward to the
 machine's `llm` service on a unix socket in `~/.hq/bridge` (fail-fast 3 s), and lists it in
 `~/.hq/bridge/shared-models.json` (0600). HQ's backend chains put a listed model in front of the
-configured primary, which becomes its first fallback (`HqConfig::backends_in_force`); the entry is
+configured primary, which becomes its first fallback (`HqConfig::backends_in_force`) unless the
+owner picked another model over it (a `lent-off` marker beside the list); the entry is
 never written to `config.yaml`.
 
 | # | Who | Tries | What happens | Test |
@@ -497,6 +498,7 @@ never written to `config.yaml`.
 | L3 | Another app on the hub | Uses the lent model through the forward | The forward is a `0600` socket in a directory only HQ's user can enter (S8); a loopback port is never used for it | `fs_private::tests::*` |
 | L4 | A revoked machine | Stays the hub's primary | Revoking deletes the row with the model; within a few seconds the forward closes and the listing drops it | `revoking_the_machine_takes_its_model_off_the_hub` |
 | L5 | The hub's generic API key | Goes to the lent model | The listed backend names `HQ_SHARED_MODEL_KEY`, never set, so the config's `openai_api_key` is not used for it (#404); the socket endpoint gets the `local` placeholder | `a_shared_model_goes_in_front_and_the_configured_primary_becomes_its_fallback` |
+| L6 | The hub | Keeps a lent model loaded, or unloads it, on the machine | Only through the `llm` door the machine already opened to this hub (`/api/generate` with `keep_alive`, the one Ollama call that sets how long a model stays); nothing new is opened, and the hub could already do more through that door. HQ asks after each answer to keep the model for an hour (`hq_core::config::KEEP_LOADED`), and the owner's pick of another model asks to unload it now (`hq_llm::hold`). A hub that is away leaves the model to Ollama's own timer, so a phone that vanishes costs the machine at most an hour of memory | `a_finished_answer_keeps_the_model_and_a_failed_one_does_not`, `a_stream_keeps_the_model_once_when_it_ends_and_when_it_is_dropped_half_way` |
 
 A "machine" here is any device the owner paired that ran setup as a machine (section 15): pairing,
 with its six digits, is the owner's consent, so a paired laptop that shares its model can become the
