@@ -211,7 +211,11 @@ pub async fn convert_bytes(
             finish_with(parsed, &mut losses, "native:docx".into(), codec)
         }
         Kind::Pptx => {
-            let parsed = native(bytes.clone(), opts, pptx::read).await?;
+            let markers = opts.image_markers;
+            let parsed = native(bytes.clone(), opts, move |pkg| {
+                pptx::read_with(pkg, markers)
+            })
+            .await?;
             finish(parsed, &mut losses, "native:pptx".into())
         }
         Kind::Odt => {

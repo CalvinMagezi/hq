@@ -54,7 +54,7 @@ A plain note the owner already has, one `office_create` did not make, goes out w
 
 ## A file somebody else made
 
-An .xlsx, .docx or .pptx the owner uploaded or was sent (it sits in the vault, often under `_media/`) is opened with `office_open`, which makes a note you can change with `office_edit`, then `office_export` sends the changed file back. Do not retype it with `office_create`. A workbook keeps its formulas and tabs; a Word file keeps headings, lists, tables, bold and italic; a deck becomes one card per slide with its speaker notes. Pictures, charts and cell formatting do not come across: read `warnings`, and tell the owner what the new file will lack before you hand it over. The original is never changed, so the owner can always go back to it. A file the owner only wants read goes through `vault_import`.
+An .xlsx, .docx or .pptx the owner uploaded or was sent (it sits in the vault, often under `_media/`) is opened with `office_open`, which makes a note you can change with `office_edit`, then `office_export` sends the changed file back. Do not retype it with `office_create`. A workbook keeps its formulas and tabs; a Word file keeps headings, lists, tables, bold and italic; a deck becomes one card per slide with its speaker notes. Still pictures (png, jpeg, gif, webp) in a Word file or deck stay where they sat. Charts, other picture types and cell formatting do not come across: read `warnings`, and tell the owner what the new file will lack before you hand it over. The original is never changed, so the owner can always go back to it. A file the owner only wants read goes through `vault_import`.
 
 ## Data you gathered
 

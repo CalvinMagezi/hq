@@ -3837,6 +3837,7 @@ dependencies = [
  "hq-suite-docs",
  "hq-suite-exchange",
  "hq-suite-governor",
+ "hq-suite-ingest",
  "hq-suite-md",
  "hq-suite-shrink",
  "hq-suite-sinks",

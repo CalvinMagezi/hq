@@ -25,6 +25,7 @@ pub mod import;
 pub mod look;
 pub mod measure;
 pub mod peer;
+pub mod pictures;
 pub mod preview;
 pub mod prune;
 pub mod quality;

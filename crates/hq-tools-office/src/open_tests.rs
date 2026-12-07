@@ -246,3 +246,115 @@ async fn a_document_that_opens_with_a_heading_is_named_by_it() {
         .unwrap();
     assert_eq!(opened["note"], "Notebooks/Office/Supplier brief.md");
 }
+
+/// A 1x1 PNG.
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+fn zip_file(path: &Path, parts: &[(&str, &[u8])]) {
+    use std::io::Write;
+    let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    let o = zip::write::SimpleFileOptions::default();
+    for (name, data) in parts {
+        z.start_file(*name, o).unwrap();
+        z.write_all(data).unwrap();
+    }
+    z.finish().unwrap();
+}
+
+#[tokio::test]
+async fn pictures_in_a_word_file_and_a_deck_are_kept_where_they_sat() {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vault.path().join("_media")).unwrap();
+    let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture""#;
+    let doc = format!(
+        r#"<w:document {ns}><w:body><w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="Picture 1" descr="Site plan"/><a:graphic><a:graphicData><pic:pic><pic:blipFill><a:blip r:embed="rId5"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>"#;
+    zip_file(
+        &vault.path().join("_media/plan.docx"),
+        &[
+            ("word/document.xml", doc.as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/media/image1.png", PNG),
+        ],
+    );
+    let opened = open_tool(vault.path())
+        .execute(json!({"file": "_media/plan.docx"}))
+        .await
+        .unwrap();
+    let text =
+        std::fs::read_to_string(vault.path().join(opened["note"].as_str().unwrap())).unwrap();
+    assert!(
+        text.contains("![Site plan](../../_media/cas/") && text.contains(".png)"),
+        "{text}"
+    );
+    assert!(
+        opened["summary"]
+            .as_str()
+            .unwrap()
+            .contains("1 picture kept"),
+        "{opened}"
+    );
+    assert!(
+        opened["warnings"].as_array().unwrap().is_empty(),
+        "{opened}"
+    );
+    let stored: Vec<_> = std::fs::read_dir(vault.path().join("_media/cas"))
+        .unwrap()
+        .collect();
+    assert_eq!(stored.len(), 1, "the picture is stored once");
+
+    // It goes back out: the exported document holds the picture.
+    let tools = create_author_tools(vault.path().to_path_buf(), None);
+    let out = tool_named(&tools, "office_export")
+        .execute(json!({"path": opened["note"], "format": "docx"}))
+        .await
+        .unwrap();
+    let exported = vault.path().join(out["files"][0]["path"].as_str().unwrap());
+    let mut z = zip::ZipArchive::new(std::fs::File::open(exported).unwrap()).unwrap();
+    let media: Vec<String> = (0..z.len())
+        .map(|i| z.by_index(i).unwrap().name().unwrap().to_string())
+        .filter(|n| n.starts_with("word/media/") && !n.ends_with('/'))
+        .collect();
+    assert_eq!(media.len(), 1, "{media:?}");
+}
+
+#[tokio::test]
+async fn a_picture_of_a_kind_that_cannot_be_drawn_is_named_in_the_warnings() {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vault.path().join("_media")).unwrap();
+    let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing""#;
+    let doc = format!(
+        r#"<w:document {ns}><w:body><w:p><w:r><w:t>Text</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline><wp:docPr id="1" name="P" descr="Logo"/><a:graphic><a:graphicData><a:blip r:embed="rId5"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#
+    );
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId5" Target="media/image1.svg"/></Relationships>"#;
+    zip_file(
+        &vault.path().join("_media/logo.docx"),
+        &[
+            ("word/document.xml", doc.as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            (
+                "word/media/image1.svg",
+                b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+            ),
+        ],
+    );
+    let opened = open_tool(vault.path())
+        .execute(json!({"file": "_media/logo.docx"}))
+        .await
+        .unwrap();
+    let warnings = opened["warnings"].to_string();
+    assert!(
+        warnings.contains("1 picture") && warnings.contains("Logo"),
+        "{warnings}"
+    );
+    let text =
+        std::fs::read_to_string(vault.path().join(opened["note"].as_str().unwrap())).unwrap();
+    assert!(!text.contains("image"), "{text}");
+}
