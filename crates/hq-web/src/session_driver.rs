@@ -227,12 +227,19 @@ async fn handle_due(
         .with_conn(|c| registry::settle::done_report(c, &row.id))
         .ok()
         .flatten();
-    let prompt = driver_prompt_with(
+    // No secret row means HQ's tools were never handed to this agent (or were withdrawn).
+    let has_tools = state
+        .db
+        .with_conn(|c| hq_db::session_tokens::standing(c, &row.id))
+        .ok()
+        .is_none_or(|standing| standing.is_some());
+    let prompt = driver_prompt_for(
         &row,
         task.as_ref(),
         &reason,
         cfg.nudge_budget() - row.nudges_sent,
         done.as_ref(),
+        has_tools,
     );
     match crate::ws::start_driver_turn(state, &thread, prompt, meta(MODE_DRIVE)).await {
         crate::ws::DriverStart::Started => {
@@ -599,19 +606,26 @@ pub(crate) fn driver_prompt(
 
 /// What a finished helper is closed with: asked of HQ on the finished turn, on the helper's own
 /// `report_done`, and again on each repeat ask.
-fn closing_step(reason: &str) -> &'static str {
+fn closing_step(reason: &str, has_tools: bool) -> String {
     if !matches!(
         reason,
         WAKE_FINISHED | registry::settle::WAKE_REPORTED_DONE | registry::settle::WAKE_FINISH_PING
     ) {
-        return "";
+        return String::new();
     }
-    "4. Closing: a finished helper is not left running. After you have read its result, do exactly one of these in this turn and say which in your reply:\n\
+    let missing = if has_tools {
+        "- Its result did not arrive where it should: it says a note or comment could not be saved, its HQ tools were refused or unreachable, `report_done` listed what it could not save, or it never called `report_done` and its task has no comment from it. Do not close it. Treat it as blocked work: send it what it needs or say `Needs you:`, and `harness_session_keep` it.\n"
+    } else {
+        "- This agent has no HQ tools, so it cannot call `report_done` or write a task comment, and the lack of one is not a fault. Its result is what it printed: read it in the logs and, if it wrote a file, check the file is there. If the output is missing or says it failed, treat it as blocked work: send it what it needs or say `Needs you:`, and `harness_session_keep` it.\n"
+    };
+    format!(
+        "4. Closing: a finished helper is not left running. After you have read its result, do exactly one of these in this turn and say which in your reply:\n\
      - The work it was started for is finished, or it has nothing more to give: call `harness_session_stop` with its session_id. Its output, task comments and resume point are kept and `harness_session_resume` brings it back, so close it even when its result is unverified, and say what is unverified.\n\
      - It needs another step: `harness_session_send` it the step. Sending it work ends the closing for now.\n\
      - You are waiting on the owner before it can go on, or expect to send it more work soon: call `harness_session_keep` and say `Needs you:` with the one question.\n\
-     - Its result did not arrive where it should: it says a note or comment could not be saved, its HQ tools were refused or unreachable, `report_done` listed what it could not save, or it never called `report_done` and its task has no comment from it. Do not close it. Treat it as blocked work: send it what it needs or say `Needs you:`, and `harness_session_keep` it.\n\
+     {missing}\
      HQ asks again a few times while a finished helper is undecided and closes it after a grace period, so deciding now is the quiet path. For a close, reply `Closed <session>: <what it did and where its output is>.`\n\n"
+    )
 }
 
 /// `driver_prompt` with what the helper said with `report_done`, when it did.
@@ -621,6 +635,20 @@ pub(crate) fn driver_prompt_with(
     reason: &str,
     instructions_left: i64,
     done: Option<&registry::settle::DoneReport>,
+) -> String {
+    driver_prompt_for(row, task, reason, instructions_left, done, true)
+}
+
+/// The prompt, told whether the helper was handed HQ's session tools. An agent without them
+/// (a terminal Cursor, Antigravity or pi session) can never `report_done`, so its silence is not
+/// a sign that its result went missing.
+pub(crate) fn driver_prompt_for(
+    row: &HarnessSessionRow,
+    task: Option<&Task>,
+    reason: &str,
+    instructions_left: i64,
+    done: Option<&registry::settle::DoneReport>,
+    has_tools: bool,
 ) -> String {
     let goal = match (row.goal.as_deref(), task) {
         (Some(goal), _) => format!(
@@ -663,7 +691,7 @@ pub(crate) fn driver_prompt_with(
             "This session is a worker in a team. Its lead is session `{lead}`, which hears every finished turn of it and sends the next step itself, and which was told about this event too. Step in only for what the lead cannot do: answer a permission prompt or dialog within the goal, or unblock it. Do not give it instructions about the work and do not message the lead, which already has the report. If the lead is no longer running, you are its lead: treat it like any other session. If you would have to guess, say `Needs you:` with the question.\n\n"
         )
     });
-    let closing = closing_step(reason);
+    let closing = closing_step(reason, has_tools);
     let named = done.map_or_else(String::new, |d| {
         let output = if d.artifacts.is_empty() {
             "It named no output paths".to_string()
