@@ -71,7 +71,7 @@ pub const KEYS: &[Key] = &[
     Key {
         path: "topics.route",
         ty: Ty::Choice(&["off", "shadow", "card"]),
-        what: "work out which topic each message is about on this device (shadow: only write down the guess, card: also give HQ a short note of links for it)",
+        what: "work out which topic each message is about on this device (shadow, the default: only write down the guess; card: also give HQ a short note of links when it is sure; off: neither)",
     },
     Key {
         path: "topics.classify",
