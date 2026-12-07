@@ -12,8 +12,8 @@
 
 use crate::links::fold;
 use crate::walk::{NOTES_DIR, Walked, walk};
-use serde::Serialize;
-use std::collections::BTreeSet;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// Most other notes named in a [`HintKind::SameNameElsewhere`] hint.
@@ -152,9 +152,17 @@ fn is_generic(stem: &str) -> bool {
 
 /// The existing folders under `Notebooks/`, with every ancestor, as `A`, `A/B`.
 fn folders_of(walked: &Walked) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for n in &walked.notes {
-        let Some(inner) = n.rel.strip_prefix("Notebooks/") else {
+    folder_counts(walked.notes.iter().map(|n| n.rel.as_str()))
+        .into_keys()
+        .collect()
+}
+
+/// Every folder under `Notebooks/` with the notes directly in it (0 for a folder that holds only
+/// other folders), from note paths.
+fn folder_counts<'a>(rels: impl Iterator<Item = &'a str>) -> BTreeMap<String, usize> {
+    let mut out: BTreeMap<String, usize> = BTreeMap::new();
+    for rel in rels {
+        let Some(inner) = rel.strip_prefix("Notebooks/") else {
             continue;
         };
         let mut acc = String::new();
@@ -167,7 +175,10 @@ fn folders_of(walked: &Walked) -> BTreeSet<String> {
                 acc.push('/');
             }
             acc.push_str(part);
-            out.insert(acc.clone());
+            out.entry(acc.clone()).or_insert(0);
+        }
+        if let Some((folder, _)) = inner.rsplit_once('/') {
+            *out.entry(folder.to_string()).or_insert(0) += 1;
         }
     }
     out
@@ -252,6 +263,94 @@ fn folder_hint(walked: &Walked, folder: &str) -> Option<Hint> {
         }
     }
     None
+}
+
+/// Folders that are one folder written two ways.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TwinFolders {
+    /// `(folder, notes directly in it)`, the fullest first.
+    pub folders: Vec<(String, usize)>,
+}
+
+/// A top-level folder that is two nested folders with the slash dropped.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JoinedFolder {
+    pub folder: String,
+    pub notes: usize,
+    /// The nested folder it was probably meant to be.
+    pub belongs_in: String,
+}
+
+/// How the notes are filed and named, found from paths alone.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilingReport {
+    pub twin_folders: Vec<TwinFolders>,
+    pub joined_folders: Vec<JoinedFolder>,
+    /// Notes whose name says nothing.
+    pub placeholder_names: Vec<String>,
+}
+
+impl FilingReport {
+    /// Things worth a look. Not damage, and never counted as a problem.
+    pub fn total(&self) -> usize {
+        self.twin_folders.len() + self.joined_folders.len() + self.placeholder_names.len()
+    }
+}
+
+/// The filing problems in a set of note paths (vault-relative).
+pub fn audit<'a>(rels: impl Iterator<Item = &'a str> + Clone) -> FilingReport {
+    let counts = folder_counts(rels.clone());
+    let mut groups: BTreeMap<(String, String), Vec<(String, usize)>> = BTreeMap::new();
+    for (folder, n) in &counts {
+        let (parent, leaf) = folder.rsplit_once('/').unwrap_or(("", folder.as_str()));
+        let key = squash(leaf);
+        if !key.is_empty() {
+            groups
+                .entry((parent.to_string(), key))
+                .or_default()
+                .push((folder.clone(), *n));
+        }
+    }
+    let mut twin_folders: Vec<TwinFolders> = groups
+        .into_values()
+        .filter(|g| g.len() > 1)
+        .map(|mut folders| {
+            folders.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            TwinFolders { folders }
+        })
+        .collect();
+    twin_folders.sort_by(|a, b| a.folders[0].0.cmp(&b.folders[0].0));
+
+    let mut joined_folders = Vec::new();
+    for (folder, n) in counts.iter().filter(|(f, _)| !f.contains('/')) {
+        let key = squash(folder);
+        if key.is_empty() {
+            continue;
+        }
+        let hit = counts.keys().find(|f| {
+            f.split_once('/')
+                .filter(|(_, b)| !b.contains('/'))
+                .is_some_and(|(a, b)| format!("{}{}", squash(a), squash(b)) == key)
+        });
+        if let Some(belongs_in) = hit {
+            joined_folders.push(JoinedFolder {
+                folder: folder.clone(),
+                notes: *n,
+                belongs_in: belongs_in.clone(),
+            });
+        }
+    }
+
+    let mut placeholder_names: Vec<String> = rels
+        .filter(|r| r.starts_with("Notebooks/") && is_generic(file_stem(r)))
+        .map(str::to_string)
+        .collect();
+    placeholder_names.sort();
+    FilingReport {
+        twin_folders,
+        joined_folders,
+        placeholder_names,
+    }
 }
 
 #[cfg(test)]
@@ -352,5 +451,42 @@ mod tests {
         let v = vault(&["Notebooks/People/ada/profile.md", "Notebooks/A/Index.md"]);
         assert!(hints_for_new_note(v.path(), "Notebooks/People/ben/profile.md").is_empty());
         assert!(hints_for_new_note(v.path(), "Notebooks/B/index.md").is_empty());
+    }
+
+    #[test]
+    fn the_audit_groups_twin_and_joined_folders_and_placeholder_names() {
+        let rels = [
+            "Notebooks/Projects/Agent-HQ/Plan.md",
+            "Notebooks/Projects/Agent-HQ/Roadmap.md",
+            "Notebooks/Projects/Agent HQ/Notes.md",
+            "Notebooks/Projects/Chamuka/Plan.md",
+            "Notebooks/ProjectsChamuka/Pitch.md",
+            "Notebooks/Inbox/Untitled 2.md",
+            "Notebooks/Inbox/Matooke prices.md",
+        ];
+        let r = audit(rels.iter().copied());
+        assert_eq!(r.twin_folders.len(), 1);
+        assert_eq!(
+            r.twin_folders[0].folders,
+            [
+                ("Projects/Agent-HQ".to_string(), 2),
+                ("Projects/Agent HQ".to_string(), 1)
+            ]
+        );
+        assert_eq!(r.joined_folders.len(), 1);
+        assert_eq!(r.joined_folders[0].folder, "ProjectsChamuka");
+        assert_eq!(r.joined_folders[0].belongs_in, "Projects/Chamuka");
+        assert_eq!(r.placeholder_names, ["Notebooks/Inbox/Untitled 2.md"]);
+        assert_eq!(r.total(), 3);
+    }
+
+    #[test]
+    fn a_tidy_vault_audits_clean() {
+        let rels = [
+            "Notebooks/Projects/Agent-HQ/Plan.md",
+            "Notebooks/Projects/Chamuka/Plan.md",
+            "Notebooks/Inbox/Matooke prices.md",
+        ];
+        assert_eq!(audit(rels.iter().copied()).total(), 0);
     }
 }
