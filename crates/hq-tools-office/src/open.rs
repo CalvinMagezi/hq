@@ -261,7 +261,11 @@ pub async fn open_file(
         });
     }
 
-    let opts = ConvertOptions::default();
+    // Pictures are named where they sat, so they can be stored and linked in the same place.
+    let opts = ConvertOptions {
+        image_markers: true,
+        ..ConvertOptions::default()
+    };
     let converted = convert_file(&file, &opts)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -269,9 +273,23 @@ pub async fn open_file(
         .report
         .warnings
         .iter()
+        // Pictures are counted below, from what is really left out after they are carried.
+        .filter(|w| w.kind != hq_convert::ingest::LossKind::ImagesOmitted)
         .map(|w| w.detail.clone())
         .collect();
-    let (text, pic_warnings) = drop_pictures(&converted.markdown);
+    let package = std::fs::read(&file).with_context(|| format!("`{rel}` cannot be read"))?;
+    let carried = hq_suite_adapter::pictures::carry(
+        vault,
+        &package,
+        if kind == "slides" {
+            hq_convert::ingest::sniff::Kind::Pptx
+        } else {
+            hq_convert::ingest::sniff::Kind::Docx
+        },
+        &converted.markdown,
+        folder,
+    )?;
+    let (text, pic_warnings) = drop_pictures(&carried.markdown);
     warnings.extend(pic_warnings);
     let (kind_enum, text) = if kind == "slides" {
         let (cards, hidden) = deck_cards(&text);
@@ -302,7 +320,7 @@ pub async fn open_file(
     let note = create_note(vault, kind_enum, &title, Some(folder), Some(&text), &[])
         .context("the opened file would not make a valid note")?;
     let stats = &converted.report.stats;
-    let summary = if kind == "slides" {
+    let mut summary = if kind == "slides" {
         format!(
             "Opened as a deck note, one card per slide ({} words).",
             stats.words
@@ -313,6 +331,14 @@ pub async fn open_file(
             stats.headings, stats.tables, stats.list_items, stats.words
         )
     };
+    if carried.placed > 0 {
+        summary.push_str(&format!(
+            " {} picture{} kept where {} sat.",
+            carried.placed,
+            if carried.placed == 1 { "" } else { "s" },
+            if carried.placed == 1 { "it" } else { "they" }
+        ));
+    }
     Ok(Opened {
         note,
         kind,
@@ -337,7 +363,8 @@ impl HqTool for OfficeOpenTool {
         "Open an .xlsx, .docx or .pptx file that HQ did not make (an upload, an attachment) as a note you can change with \
          `office_edit` and send back with `office_export`. `file` is its path in the vault. A workbook keeps its formulas \
          and tabs; a Word file keeps headings, lists, tables, bold and italic; a deck becomes one card per slide with its \
-         speaker notes. Pictures, charts and cell formatting are not carried, and `warnings` says what was left out: tell \
+         speaker notes. Still pictures (png, jpeg, gif, webp) in a Word file or deck are kept where they sat; charts, \
+         other picture types and cell formatting are not carried, and `warnings` says what was left out: tell \
          the owner before sending the new file. The original is never changed and a note is never replaced (a second open \
          makes a second note). Optional `folder` (default Notebooks/Office) and `title`. Returns `note` and its `kind`."
     }

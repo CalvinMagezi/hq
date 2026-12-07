@@ -23,6 +23,7 @@ calamine = { version = "0.39", features = ["chrono"] }
 hq-suite-calc = { workspace = true }
 hq-suite-docs = { workspace = true }
 hq-suite-exchange = { workspace = true }
+hq-suite-ingest = { workspace = true }
 hq-suite-governor = { workspace = true }
 hq-suite-md = { workspace = true }
 hq-suite-sinks = { workspace = true }

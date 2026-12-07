@@ -1,0 +1,1 @@
+A Word file or deck opened with `office_open` keeps its still pictures (png, jpeg, gif, webp): each is stored once in the media store and linked where it sat, so the file sent back out still has them. The PowerPoint reader can now name each picture's part, as the Word reader already could.

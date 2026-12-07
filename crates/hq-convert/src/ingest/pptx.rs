@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use roxmltree::Node;
 
-use super::ir::{Block, Inline, ListItem, Parsed, Run, Table, clean_alt, is_mono_font};
+use super::ir::{Block, Inline, ListItem, Parsed, Run, Table, clean_alt, is_mono_font, marked_alt};
 use super::package::{Package, attr, child, core_title, is, parse_xml, read_rels, resolve_part};
 use super::report::{LossKind, Losses};
 use crate::types::ConvertError;
@@ -16,6 +16,13 @@ const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relations
 const MC: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
 
 pub fn read(pkg: &mut Package<'_>) -> Result<Parsed, ConvertError> {
+    read_with(pkg, false)
+}
+
+/// Like [`read`], and with `markers` each picture's part is named in the output
+/// (`ConvertOptions::image_markers`), so a caller that stores the pictures can link each one where
+/// it sat on the slide.
+pub fn read_with(pkg: &mut Package<'_>, markers: bool) -> Result<Parsed, ConvertError> {
     let max = pkg.nodes_limit();
     let slides = slide_paths(pkg, max)?;
     if slides.is_empty() {
@@ -52,6 +59,8 @@ pub fn read(pkg: &mut Package<'_>) -> Result<Parsed, ConvertError> {
         let hidden = doc.root_element().attribute("show") == Some("0");
         let mut slide = Slide {
             rels: &rels,
+            dir: &dir,
+            markers,
             losses: &mut losses,
             title: None,
             body: Vec::new(),
@@ -138,6 +147,8 @@ fn notes_blocks(xml: &str, max: u32, losses: &mut Losses) -> Vec<Block> {
     let rels = HashMap::new();
     let mut slide = Slide {
         rels: &rels,
+        dir: "",
+        markers: false,
         losses,
         title: None,
         body: Vec::new(),
@@ -160,6 +171,9 @@ fn notes_blocks(xml: &str, max: u32, losses: &mut Losses) -> Vec<Block> {
 
 struct Slide<'a> {
     rels: &'a HashMap<String, (String, bool)>,
+    /// The folder the slide's own part sits in, which its relationship targets are relative to.
+    dir: &'a str,
+    markers: bool,
     losses: &'a mut Losses,
     title: Option<String>,
     body: Vec<Block>,
@@ -176,6 +190,16 @@ fn placeholder(sp: Node<'_, '_>) -> Option<(String, Option<String>)> {
 }
 
 impl Slide<'_> {
+    /// The package part a picture's `a:blip` points to through `r:embed`, if it is inside the file.
+    fn picture_part(&self, pic: Node<'_, '_>) -> Option<String> {
+        let blip = pic.descendants().find(|d| is(*d, A, "blip"))?;
+        let id = attr(blip, R, "embed")?;
+        match self.rels.get(id)? {
+            (target, false) => Some(resolve_part(self.dir, target)),
+            _ => None,
+        }
+    }
+
     fn shapes(&mut self, tree: Node<'_, '_>) {
         for n in tree.children().filter(|n| n.is_element()) {
             match (n.tag_name().namespace(), n.tag_name().name()) {
@@ -203,8 +227,12 @@ impl Slide<'_> {
                         .and_then(|d| d.attribute("descr").or_else(|| d.attribute("title")))
                         .unwrap_or("")
                         .to_string();
-                    self.body
-                        .push(Block::Para(vec![Inline::Image(clean_alt(&alt))]));
+                    let alt = clean_alt(&alt);
+                    let alt = match self.picture_part(n) {
+                        Some(part) if self.markers => marked_alt(&part, &alt),
+                        _ => alt,
+                    };
+                    self.body.push(Block::Para(vec![Inline::Image(alt)]));
                     self.losses.hit(LossKind::ImagesOmitted);
                 }
                 (Some(P), "graphicFrame") => self.frame(n),
@@ -447,6 +475,31 @@ mod tests {
         assert_eq!(
             out,
             "## Slide 1: Costs\n\n| Item | UGX |\n| --- | --- |\n| Bag | 6,000 |\n\n*[image: Field photo]*\n"
+        );
+    }
+
+    #[test]
+    fn a_marked_picture_names_its_part_and_an_unmarked_read_does_not() {
+        let pic = r#"<p:pic><p:nvPicPr><p:cNvPr id="4" name="Picture 3" descr="Field photo"/></p:nvPicPr><p:blipFill><a:blip r:embed="rId7"/></p:blipFill></p:pic>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Target="../media/image3.png"/></Relationships>"#;
+        let bytes = zip_of(&[
+            (
+                "ppt/slides/slide1.xml",
+                slide(&format!("{}{pic}", title("Costs"))).into_bytes(),
+            ),
+            ("ppt/slides/_rels/slide1.xml.rels", rels.as_bytes().to_vec()),
+        ]);
+        let mut pkg = Package::open(&bytes, &Limits::default()).unwrap();
+        let marked = super::super::ir::render(read_with(&mut pkg, true).unwrap().blocks);
+        assert!(
+            marked.contains("![Field photo](hqmedia:ppt/media/image3.png)"),
+            "{marked}"
+        );
+        let mut pkg = Package::open(&bytes, &Limits::default()).unwrap();
+        let plain = super::super::ir::render(read(&mut pkg).unwrap().blocks);
+        assert!(
+            plain.contains("*[image: Field photo]*") && !plain.contains("hqmedia"),
+            "{plain}"
         );
     }
 
