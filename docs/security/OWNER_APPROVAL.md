@@ -223,7 +223,7 @@ The owner's one control that takes everything back (`crates/hq-web/src/stop_ever
 `POST /api/stop-everything`, `hq stop-everything`). One press, in this order: it revokes every
 command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
 there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
-call that asked for approval, and a helper's access, folder, merge or publish request); ends every
+call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every
 approval to run a helper without its sandbox, which stops that helper; and stops every other
 running helper. There is no list of things to keep. A helper keeps its work and can be resumed, and
 anything HQ needs again asks again.

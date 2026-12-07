@@ -36,6 +36,7 @@ use crate::error::ApiError;
 /// approval, whoever asked.
 const REQUEST_SOURCES: &[&str] = &[
     "sandbox-grants",
+    "session-command",
     "session-folders",
     "session-merge",
     "session-publish",

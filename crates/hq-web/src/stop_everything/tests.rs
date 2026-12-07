@@ -69,6 +69,12 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
         ValueKind::ActionNeeded,
         "sandbox-grant:x",
     );
+    let command = waiting_item(
+        &db,
+        "session-command",
+        ValueKind::ActionNeeded,
+        "command-approval:x",
+    );
     let note = waiting_item(&db, "notify_owner", ValueKind::Fyi, "n-1");
     let question = waiting_item(&db, "notify_owner", ValueKind::ActionNeeded, "q-1");
 
@@ -81,7 +87,7 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
         "the live grant and the standing rule"
     );
     assert_eq!(report.standing_rules, 1);
-    assert_eq!(report.declined, 2);
+    assert_eq!(report.declined, 3);
     assert!(report.complete(), "{:?}", report.failed);
     assert_eq!(
         sandbox::get(&db, &live).unwrap().unwrap().state,
