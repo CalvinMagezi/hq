@@ -40,6 +40,22 @@ pub trait Emulator: Send {
     fn bracketed_paste(&self) -> bool;
     /// The terminal title the program set, or empty.
     fn title(&self) -> String;
+    /// What a viewer that attaches now needs to draw this pane. An emulator that cannot say gives nothing.
+    fn first_paint(&mut self, _scrollback_limit: usize) -> FirstPaint {
+        FirstPaint::default()
+    }
+}
+
+/// What a viewer is sent when it attaches: the scrollback to put above the screen, then the screen
+/// with its colors, cursor and input modes (alternate screen, mouse, bracketed paste).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FirstPaint {
+    /// Older rows, oldest first, each logical line ended with `\r\n`. Empty on the alternate screen.
+    pub scrollback: Vec<u8>,
+    /// Escape sequences that redraw the screen from a blank terminal of the same size.
+    pub screen: Vec<u8>,
+    pub rows: u16,
+    pub cols: u16,
 }
 
 /// Keeps the latest window title the program set.
@@ -320,6 +336,64 @@ impl Emulator for VtEmulator {
             .unwrap_or_else(|p| p.into_inner())
             .clone()
     }
+
+    fn first_paint(&mut self, scrollback_limit: usize) -> FirstPaint {
+        let (rows, cols) = self.parser.screen().size();
+        let mut scrollback = Vec::new();
+        if scrollback_limit > 0 && !self.parser.screen().alternate_screen() {
+            let page = (rows as usize).max(1);
+            self.parser.screen_mut().set_scrollback(usize::MAX);
+            let history_len = self.parser.screen().scrollback();
+            // Newest page first, so a long scrollback is read only as far back as asked.
+            let mut by_index: BTreeMap<usize, (Vec<u8>, bool)> = BTreeMap::new();
+            let mut back = 0;
+            loop {
+                if history_len == 0 {
+                    break;
+                }
+                let offset = back.min(history_len);
+                self.parser.screen_mut().set_scrollback(offset);
+                let first_index = history_len - offset;
+                let rows_here: Vec<(Vec<u8>, bool)> = self
+                    .parser
+                    .screen()
+                    .rows_formatted(0, cols)
+                    .enumerate()
+                    .map(|(i, bytes)| (bytes, self.parser.screen().row_wrapped(i as u16)))
+                    .collect();
+                for (i, row) in rows_here.into_iter().enumerate() {
+                    if first_index + i < history_len {
+                        by_index.entry(first_index + i).or_insert(row);
+                    }
+                }
+                if offset == history_len || by_index.len() >= scrollback_limit {
+                    break;
+                }
+                back += page;
+            }
+            self.parser.screen_mut().set_scrollback(0);
+            let skip = by_index.len().saturating_sub(scrollback_limit);
+            let mut joining = false;
+            for (bytes, wrapped) in by_index.into_values().skip(skip) {
+                scrollback.extend_from_slice(&bytes);
+                // A wrapped row continues on the next one, so the viewer wraps it again by itself.
+                if !wrapped {
+                    scrollback.extend_from_slice(b"\x1b[0m\r\n");
+                }
+                joining = wrapped;
+            }
+            if joining {
+                scrollback.extend_from_slice(b"\x1b[0m\r\n");
+            }
+        }
+        self.parser.screen_mut().set_scrollback(0);
+        FirstPaint {
+            scrollback,
+            screen: self.parser.screen().state_formatted(),
+            rows,
+            cols,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -536,5 +610,46 @@ mod tests {
         bytes.push(0x07);
         emu.process(&bytes);
         assert!(!emu.title().contains('\u{fffd}'));
+    }
+
+    #[test]
+    fn a_first_paint_redraws_the_screen_and_carries_the_older_rows_above_it() {
+        let mut text = String::new();
+        for n in 1..=30 {
+            text.push_str(&format!("line{n}\r\n"));
+        }
+        let mut emu = fed(10, 40, &text);
+        let paint = emu.first_paint(100);
+        assert_eq!((paint.rows, paint.cols), (10, 40));
+        let above = String::from_utf8_lossy(&paint.scrollback).into_owned();
+        assert!(
+            above.starts_with("\x1b[") || above.contains("line1"),
+            "{above:?}"
+        );
+        assert!(
+            above.contains("line1") && above.contains("line20"),
+            "{above:?}"
+        );
+        // The newest rows are on the screen, not repeated above it.
+        assert!(!above.contains("line25"), "{above:?}");
+        assert!(String::from_utf8_lossy(&paint.screen).contains("line30"));
+        // Asking for fewer older rows keeps the newest of them.
+        let few = String::from_utf8_lossy(&emu.first_paint(3).scrollback).into_owned();
+        assert!(few.contains("line20") && !few.contains("line10"), "{few:?}");
+    }
+
+    #[test]
+    fn a_first_paint_on_the_alternate_screen_has_no_scrollback_and_keeps_the_modes() {
+        let mut emu = fed(
+            10,
+            40,
+            "shell output\r\n\x1b[?1049h\x1b[?2004h\x1b[?1000hfull screen",
+        );
+        let paint = emu.first_paint(100);
+        assert!(paint.scrollback.is_empty());
+        let screen = String::from_utf8_lossy(&paint.screen).into_owned();
+        assert!(screen.contains("full screen"), "{screen:?}");
+        assert!(screen.contains("\x1b[?2004h"), "{screen:?}");
+        assert!(screen.contains("\x1b[?1000h"), "{screen:?}");
     }
 }

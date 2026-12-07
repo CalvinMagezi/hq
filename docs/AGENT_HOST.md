@@ -99,6 +99,7 @@ version gets `protocol_mismatch`.
 | `agent.prompt` | `name`, `text` | `{}` (paste, short pause, Enter) |
 | `agent.send_keys` | `name`, `keys` (`enter`, `esc`, `tab`, arrows, `pageup`, `ctrl+c`, ...) | `{}` |
 | `agent.resize` | `name`, `rows`, `cols` | `{}` |
+| `agent.attach` | `name`, optional `rows` and `cols` (the viewer's window; the pane is resized to it first), optional `scrollback` (most older rows to send, default 5,000, at most 20,000) | `{rows, cols, attach: 1}`, then the connection becomes a stream of frames (see "Attaching a window"). Operator socket only; not for ACP agents |
 | `agent.wait` | `name`, `until` (`exit`, `quiet` or `state`), optional `timeout_ms`; for `quiet` `quiet_ms`; for `state` `states` (list, required) and `stable_ms` (default 300) | `exit_code`, or agent info |
 | `events.poll` | optional `after` (a `last_seq`), `timeout_ms` (default 25000, at most 60000) | `{events, last_seq, lost}`: waits for events after `after`; without `after` it returns the current `last_seq` at once. An event is `{seq, name, kind (spawned, state, exited, removed), state, rule}`. `lost` means events were dropped, so re-read `agent.list`. Numbers start from the clock, so they keep rising across host restarts. |
 | `agent.report` | `event` (a hook event name), optional `session_id`, `notification_type`; `name` for the operator (a pane token implies its own) | `{}` |
@@ -130,6 +131,32 @@ Agent names match `[a-z][a-z0-9_-]{0,31}` and are unique. Agent info has `name`,
 `agent_blocked`, `no_dialog`, `stale_dialog`, `invalid_option`, `typed_option`,
 `no_cursor`, `answer_unverified`, `timeout`, `invalid_params`, `unknown_method`,
 `bad_request`.
+
+
+## Attaching a window
+
+`agent.attach` is for a window that draws one terminal pane live (the desktop app's Terminals).
+It answers like any request, then the connection stops being JSON lines and carries binary frames
+in both directions until either side leaves. The process keeps running when the viewer goes.
+
+Frame: `[kind u8][length u32 little-endian][payload]`, payload at most 1 MiB.
+
+| kind | name | direction | payload |
+|---|---|---|---|
+| 1 | `SCROLLBACK` | host to viewer | older rows to write above the screen, each logical line ended with `\r\n`. Always sent first, empty on the alternate screen |
+| 2 | `SCREEN` | host to viewer | rows u16, cols u16, then escape sequences that redraw the screen from a blank terminal of that size, including colors, cursor and input modes (alternate screen, mouse, bracketed paste) |
+| 3 | `OUT` | host to viewer | output bytes, exactly as the process wrote them |
+| 4 | `EXIT` | host to viewer | exit code, u32 |
+| 5 | `CLOSE` | host to viewer | short reason; the stream ends |
+| 16 | `INPUT` | viewer to host | bytes to type into the pane |
+| 17 | `RESIZE` | viewer to host | cols u16, rows u16 |
+
+The paint and the stream are taken under the emulator's lock, so no output falls between them.
+A viewer that falls more than about 8 MiB behind is dropped (`CLOSE`, "too slow or detached"), so
+it can never slow the pane; it attaches again and gets a fresh paint. Unknown frame kinds are
+ignored, so a newer viewer can talk to an older host. The last resize wins when two viewers are
+attached. Typing is raw bytes: nothing here answers a dialog or checks what is typed, which is why
+the call is on the operator socket only.
 
 ## Agent state
 

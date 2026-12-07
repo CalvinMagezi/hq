@@ -18,6 +18,8 @@ pub use turn_record::{ChangedFile, MAX_FILES as MAX_CHANGED_FILES, PlanProgress,
 #[cfg(unix)]
 mod acp_pane;
 #[cfg(unix)]
+pub mod attach;
+#[cfg(unix)]
 mod awake;
 #[cfg(unix)]
 mod claude_trust;
@@ -37,6 +39,8 @@ mod env;
 mod error;
 #[cfg(unix)]
 mod events;
+#[cfg(unix)]
+mod exe_stamp;
 #[cfg(unix)]
 mod exec;
 #[cfg(unix)]
@@ -103,7 +107,7 @@ mod worktree_copy;
 #[cfg(unix)]
 pub use awake::{KeepAwake, assertion_command};
 #[cfg(unix)]
-pub use client::{Client, ClientError};
+pub use client::{Attach, AttachReader, AttachWriter, Client, ClientError};
 #[cfg(unix)]
 pub use detect::{
     AgentState, AnswerMethod, Detection, Detector, Dialog, DialogKind, DialogOption,

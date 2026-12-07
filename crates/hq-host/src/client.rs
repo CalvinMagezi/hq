@@ -31,6 +31,63 @@ impl ClientError {
     }
 }
 
+/// A live view of one pane, after a successful `agent.attach`.
+pub struct Attach {
+    pub rows: u16,
+    pub cols: u16,
+    reader: BufReader<UnixStream>,
+    writer: UnixStream,
+}
+
+/// The receiving half of an attach: frames from the host (see `attach.rs`).
+pub struct AttachReader(BufReader<UnixStream>);
+
+/// The sending half: typing and the window size.
+pub struct AttachWriter(UnixStream);
+
+impl Attach {
+    /// Splits the view so one thread can read frames while another types.
+    pub fn split(self) -> (AttachReader, AttachWriter) {
+        (AttachReader(self.reader), AttachWriter(self.writer))
+    }
+}
+
+impl AttachReader {
+    /// How long `next_frame` may wait for the host; `None` waits for ever.
+    pub fn set_timeout(&self, timeout: Option<Duration>) {
+        let _ = self.0.get_ref().set_read_timeout(timeout);
+    }
+
+    /// The next frame as `(kind, payload)`; `None` once the host has ended the stream.
+    pub fn next_frame(&mut self) -> Result<Option<(u8, Vec<u8>)>, ClientError> {
+        crate::attach::read_frame(&mut self.0).map_err(|e| ClientError::Unreachable(e.to_string()))
+    }
+}
+
+impl AttachWriter {
+    /// Types bytes into the pane, in frames the host accepts.
+    pub fn input(&mut self, bytes: &[u8]) -> Result<(), ClientError> {
+        for chunk in bytes.chunks(crate::attach::MAX_PAYLOAD) {
+            crate::attach::write_frame(&mut self.0, crate::attach::KIND_INPUT, chunk)
+                .map_err(|e| ClientError::Unreachable(e.to_string()))?;
+        }
+        Ok(())
+    }
+
+    pub fn resize(&mut self, rows: u16, cols: u16) -> Result<(), ClientError> {
+        let mut p = [0u8; 4];
+        p[..2].copy_from_slice(&cols.to_le_bytes());
+        p[2..].copy_from_slice(&rows.to_le_bytes());
+        crate::attach::write_frame(&mut self.0, crate::attach::KIND_RESIZE, &p)
+            .map_err(|e| ClientError::Unreachable(e.to_string()))
+    }
+
+    /// Ends the view. The process keeps running.
+    pub fn detach(&mut self) {
+        let _ = self.0.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 pub struct Client {
     reader: BufReader<UnixStream>,
     writer: UnixStream,
@@ -81,6 +138,34 @@ impl Client {
         )?;
         client.set_timeout(None);
         Ok(client)
+    }
+
+    /// Turns this connection into a live view of the pane `name`. The host resizes the pane to
+    /// `size` (`rows`, `cols`) first, so the first paint fits the viewer's window. Scrollback is the
+    /// most older rows to send (the host's default when `None`).
+    pub fn attach(
+        mut self,
+        name: &str,
+        size: Option<(u16, u16)>,
+        scrollback: Option<usize>,
+    ) -> Result<Attach, ClientError> {
+        let mut params = json!({ "name": name });
+        if let Some((rows, cols)) = size {
+            params["rows"] = json!(rows);
+            params["cols"] = json!(cols);
+        }
+        if let Some(n) = scrollback {
+            params["scrollback"] = json!(n);
+        }
+        let reply = self.call("agent.attach", params)?;
+        let dim = |k: &str| reply.get(k).and_then(Value::as_u64).unwrap_or(0) as u16;
+        self.set_timeout(None);
+        Ok(Attach {
+            rows: dim("rows"),
+            cols: dim("cols"),
+            reader: self.reader,
+            writer: self.writer,
+        })
     }
 
     pub fn set_timeout(&self, timeout: Option<Duration>) {

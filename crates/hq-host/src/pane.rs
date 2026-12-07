@@ -1,7 +1,7 @@
 //! One agent process in a pseudo-terminal, with its emulated screen.
 
 use crate::detect::Dialog;
-use crate::emu::{Emulator, Row};
+use crate::emu::{Emulator, FirstPaint, Row};
 use crate::error::HostError;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
@@ -9,6 +9,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -36,6 +37,26 @@ struct Shared {
     emu: Mutex<Box<dyn Emulator>>,
     state: Mutex<State>,
     changed: Condvar,
+    /// Viewers attached to this pane. Locked only while the emulator is, in that order.
+    viewers: Mutex<Vec<SyncSender<Frame>>>,
+}
+
+/// What a viewer is sent after its first paint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Frame {
+    /// Output exactly as the process wrote it.
+    Out(Vec<u8>),
+    /// The process ended with this code; nothing follows.
+    Exit(u32),
+}
+
+/// How many output chunks a viewer may fall behind before it is cut loose (16 KiB each at most).
+const VIEWER_QUEUE: usize = 512;
+
+/// A viewer's first paint and the stream that follows it, with nothing between them lost.
+pub(crate) struct Attached {
+    pub paint: FirstPaint,
+    pub frames: Receiver<Frame>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -43,6 +64,25 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    /// Sends output to every viewer. One that is full or gone is dropped, so a stuck viewer can
+    /// never slow the pane; it sees its stream end and attaches again for a fresh paint.
+    fn broadcast(&self, bytes: &[u8]) {
+        let mut viewers = lock(&self.viewers);
+        if viewers.is_empty() {
+            return;
+        }
+        viewers.retain(|tx| match tx.try_send(Frame::Out(bytes.to_vec())) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
+        });
+    }
+
+    fn broadcast_exit(&self, code: u32) {
+        for tx in lock(&self.viewers).drain(..) {
+            let _ = tx.try_send(Frame::Exit(code));
+        }
+    }
+
     /// Blocks until the process exits, returning its exit code.
     fn wait_exit(&self, timeout: Duration) -> Result<u32, HostError> {
         let deadline = Instant::now() + timeout;
@@ -211,6 +251,7 @@ impl Pane {
                 reader_done: false,
             }),
             changed: Condvar::new(),
+            viewers: Mutex::new(Vec::new()),
         });
         spawn_reader(reader, shared.clone());
         spawn_waiter(child, shared.clone(), args.on_exit);
@@ -307,6 +348,17 @@ impl Pane {
             Ok(result) => result.map_err(|e| HostError::Io(e.to_string())),
             Err(_) => Err(HostError::Timeout(WRITE_TIMEOUT)),
         }
+    }
+
+    /// Starts a viewer: the screen as it is now and every byte the process writes after it. Both
+    /// are taken under the emulator's lock, which the reader also holds while it feeds the
+    /// emulator and the viewers, so no byte falls between the paint and the stream.
+    pub(crate) fn attach(&self, scrollback_limit: usize) -> Attached {
+        let mut emu = lock(&self.shared.emu);
+        let paint = emu.first_paint(scrollback_limit);
+        let (tx, frames) = sync_channel(VIEWER_QUEUE);
+        lock(&self.shared.viewers).push(tx);
+        Attached { paint, frames }
     }
 
     pub(crate) fn resize(&self, rows: u16, cols: u16) -> Result<(), HostError> {
@@ -509,7 +561,11 @@ fn spawn_reader(mut reader: Box<dyn Read + Send>, shared: Arc<Shared>) {
             if n == 0 {
                 break;
             }
-            lock(&shared.emu).process(&buf[..n]);
+            {
+                let mut emu = lock(&shared.emu);
+                emu.process(&buf[..n]);
+                shared.broadcast(&buf[..n]);
+            }
             let mut state = lock(&shared.state);
             state.last_output = Instant::now();
             state.bytes += n as u64;
@@ -546,6 +602,7 @@ fn spawn_waiter(
         state.exit = Some(code);
         drop(state);
         shared.changed.notify_all();
+        shared.broadcast_exit(code);
         if let Some(hook) = on_exit {
             hook();
         }
