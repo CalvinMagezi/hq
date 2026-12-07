@@ -18,6 +18,8 @@ const EPOCH_OFFSET_DAYS: i64 = 25_569;
 pub(crate) enum Style {
     Plain,
     Header,
+    /// A header over a column of numbers, aligned the way the numbers are.
+    HeaderRight,
     Int,
     Pct,
     Date,
@@ -58,6 +60,10 @@ pub(crate) struct BuiltSheet {
     /// Rows of (column, cell), header first. Blank cells are absent.
     pub rows: Vec<Vec<(u32, Cell)>>,
     pub widths: Vec<usize>,
+    /// Zero-based row indexes (header is row 0) that are total rows: they get their own look.
+    pub total_rows: Vec<usize>,
+    /// Columns whose header is right-aligned over numbers.
+    pub numeric_cols: Vec<u32>,
 }
 
 pub(crate) struct Built {
@@ -119,7 +125,9 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
     for ((spec, &si), sheet_kinds) in specs.iter().zip(&indices).zip(&kinds) {
         let name = names[sheets.len()].clone();
         let mut rows: Vec<Vec<(u32, Cell)>> = Vec::new();
-        let mut widths: Vec<usize> = spec.header.iter().map(|h| h.chars().count()).collect();
+        // Header text is bold and carries a filter arrow, so it needs more room than plain text.
+        let mut widths: Vec<usize> = spec.header.iter().map(|h| h.chars().count() + 3).collect();
+        let mut total_rows = Vec::new();
         rows.push(
             spec.header
                 .iter()
@@ -130,6 +138,9 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
         );
         for (r, row) in spec.rows.iter().enumerate() {
             let mut out = Vec::new();
+            if is_total_row(row) {
+                total_rows.push(r + 1);
+            }
             for (c, text) in row.iter().enumerate() {
                 let style = style_for(spec.types.get(c));
                 let cell = match &sheet_kinds[r][c] {
@@ -151,7 +162,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                     if widths.len() <= c {
                         widths.resize(c + 1, 0);
                     }
-                    widths[c] = widths[c].max(shown_len(text));
+                    widths[c] = widths[c].max(shown_len(&cell));
                     out.push((c as u32, cell));
                 }
             }
@@ -166,13 +177,96 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                 .into_iter()
                 .map(|w| w.clamp(MIN_WIDTH, MAX_WIDTH))
                 .collect(),
+            total_rows,
+            numeric_cols: spec
+                .types
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| {
+                    matches!(
+                        t,
+                        ColType::Int
+                            | ColType::Num
+                            | ColType::Pct
+                            | ColType::Money(_)
+                            | ColType::Date
+                    )
+                })
+                .map(|(i, _)| i as u32)
+                .collect(),
         });
     }
     Built { sheets, report }
 }
 
-fn shown_len(text: &str) -> usize {
-    text.chars().count() + 2
+/// Whether a row is a total row: its first filled cell starts with `total`, `grand total` or
+/// `subtotal`, as a ledger's closing line does.
+fn is_total_row(row: &[String]) -> bool {
+    let first = row.iter().map(|c| c.trim()).find(|c| !c.is_empty());
+    first.is_some_and(|c| {
+        let lower = c.to_ascii_lowercase();
+        ["total", "grand total", "subtotal", "sub-total"]
+            .iter()
+            .any(|w| {
+                lower == *w
+                    || lower.starts_with(&format!("{w} "))
+                    || lower.starts_with(&format!("{w}:"))
+            })
+    })
+}
+
+/// How wide a column must be to show this cell as the program will draw it: the calculated value
+/// of a formula and the number format's own text (`UGX 12,650,000`, `19.0%`), not what was typed.
+fn shown_len(cell: &Cell) -> usize {
+    let n = match cell {
+        Cell::Text(t) => t.lines().map(|l| l.chars().count()).max().unwrap_or(0),
+        Cell::Bool(_) => 5,
+        Cell::Number(n, style) => shown_number(*n, style).chars().count(),
+        Cell::Formula { value, style, .. } => match value {
+            Some(CachedValue::Number(n)) => shown_number(*n, style).chars().count(),
+            Some(CachedValue::Text(t)) => t.chars().count(),
+            Some(CachedValue::Bool(_)) => 5,
+            Some(CachedValue::Error(e)) => e.chars().count(),
+            // No value stored: the program works it out, so leave room for a common size.
+            None => 14,
+        },
+    };
+    n + 2
+}
+
+/// A number as its column's format draws it, close enough to size a column by.
+fn shown_number(n: f64, style: &Style) -> String {
+    match style {
+        Style::Pct => format!("{:.1}%", n * 100.0),
+        Style::Date => "yyyy-mm-dd".to_string(),
+        Style::Int => group(n, 0),
+        Style::Money(code) => {
+            let decimals = usize::from(!crate::package::is_whole_currency(code)) * 2;
+            format!("{} {}", code, group(n, decimals))
+        }
+        _ => format!("{n}"),
+    }
+}
+
+/// `12650000.5` as `12,650,001` or `12,650,000.50`.
+fn group(n: f64, decimals: usize) -> String {
+    let text = format!("{:.*}", decimals, n.abs());
+    let (whole, frac) = text.split_once('.').unwrap_or((&text, ""));
+    let mut out = String::new();
+    for (i, ch) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    if !frac.is_empty() {
+        out.push('.');
+        out.push_str(frac);
+    }
+    if n < 0.0 {
+        out.insert(0, '-');
+    }
+    out
 }
 
 /// The formula's body when the cell is a formula: `=B2*C2` gives `B2*C2`.

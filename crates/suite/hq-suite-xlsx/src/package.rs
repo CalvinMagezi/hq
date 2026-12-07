@@ -12,6 +12,15 @@ const PKG_REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relatio
 /// Custom number format ids start here; lower ids are built in.
 const FIRST_CUSTOM_FORMAT: u32 = 164;
 const WHOLE_CURRENCIES: &[&str] = &["ugx", "kes", "rwf", "tzs", "jpy"];
+/// The accent of a header row, the same blue a Word file's headings use (`hq-export`'s default).
+const ACCENT: &str = "1F4E79";
+/// The fill of a total row.
+const TOTAL_FILL: &str = "E8EEF5";
+
+/// Whether the currency is written without cents.
+pub(crate) fn is_whole_currency(code: &str) -> bool {
+    WHOLE_CURRENCIES.contains(&code.to_lowercase().as_str())
+}
 
 pub(crate) fn pack(built: &Built, charts: &[ChartSpec]) -> Result<Vec<u8>, XlsxError> {
     let styles = StyleTable::from(&built.sheets);
@@ -154,18 +163,26 @@ fn workbook_rels(sheets: usize) -> String {
 }
 
 /// The distinct cell styles, in the order their `s=` numbers are given out.
-/// Each entry is a style and whether the cell is unlocked (only exchange sheets unlock cells).
-struct StyleTable(Vec<(Style, bool)>);
+/// Each entry is a style, whether the cell is unlocked (only exchange sheets unlock cells) and
+/// whether it sits in a total row.
+struct StyleTable(Vec<(Style, bool, bool)>);
 
 impl StyleTable {
     fn from(sheets: &[BuiltSheet]) -> Self {
-        let mut all = vec![(Style::Plain, false), (Style::Header, false)];
+        let mut all = vec![
+            (Style::Plain, false, false),
+            (Style::Header, false, false),
+            (Style::HeaderRight, false, false),
+        ];
         for sh in sheets {
             if let Some(layout) = &sh.layout
                 && !layout.unlocked_cols.is_empty()
-                && !all.contains(&(Style::Plain, true))
+                && !all.contains(&(Style::Plain, true, false))
             {
-                all.push((Style::Plain, true));
+                all.push((Style::Plain, true, false));
+            }
+            if !sh.total_rows.is_empty() && !all.contains(&(Style::Plain, false, true)) {
+                all.push((Style::Plain, false, true));
             }
             for (r, row) in sh.rows.iter().enumerate() {
                 for (c, cell) in row {
@@ -173,7 +190,11 @@ impl StyleTable {
                         Cell::Number(_, s) | Cell::Formula { style: s, .. } => s,
                         _ => continue,
                     };
-                    let entry = (style.clone(), r > 0 && sh.is_unlocked(*c));
+                    let entry = (
+                        style.clone(),
+                        r > 0 && sh.is_unlocked(*c),
+                        sh.total_rows.contains(&r),
+                    );
                     if !all.contains(&entry) {
                         all.push(entry);
                     }
@@ -183,10 +204,10 @@ impl StyleTable {
         StyleTable(all)
     }
 
-    fn index(&self, style: &Style, unlocked: bool) -> usize {
+    fn index(&self, style: &Style, unlocked: bool, total: bool) -> usize {
         self.0
             .iter()
-            .position(|s| s.0 == *style && s.1 == unlocked)
+            .position(|s| s.0 == *style && s.1 == unlocked && s.2 == total)
             .unwrap_or(0)
     }
 
@@ -196,14 +217,10 @@ impl StyleTable {
             Style::Pct => Some("0.0%".into()),
             Style::Date => Some("yyyy-mm-dd".into()),
             Style::Money(code) => {
-                let decimals = if WHOLE_CURRENCIES.contains(&code.as_str()) {
-                    ""
-                } else {
-                    ".00"
-                };
+                let decimals = if is_whole_currency(code) { "" } else { ".00" };
                 Some(format!("\"{}\" #,##0{decimals}", code.to_uppercase()))
             }
-            Style::Plain | Style::Header => None,
+            Style::Plain | Style::Header | Style::HeaderRight => None,
         }
     }
 
@@ -229,18 +246,60 @@ impl StyleTable {
             }
             s.push_str("</numFmts>");
         }
-        s.push_str(r#"<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#);
+        s.push_str(&format!(r#"<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF{ACCENT}"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF{TOTAL_FILL}"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FF{ACCENT}"/></top><bottom style="double"><color rgb="FF{ACCENT}"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#));
         s.push_str(&format!(r#"<cellXfs count="{}">"#, self.0.len()));
-        for ((style, unlocked), code) in self.0.iter().zip(&codes) {
+        for ((style, unlocked, total), code) in self.0.iter().zip(&codes) {
             let fmt = code
                 .as_ref()
                 .and_then(|c| custom.iter().position(|x| *x == c))
                 .map_or(0, |i| FIRST_CUSTOM_FORMAT as usize + i);
-            let font = usize::from(*style == Style::Header);
-            if *unlocked {
-                s.push_str(&format!(r#"<xf numFmtId="{fmt}" fontId="{font}" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyProtection="1"><protection locked="0"/></xf>"#));
+            let header = matches!(style, Style::Header | Style::HeaderRight);
+            // Header: white bold on the accent. Total row: bold on a tint with a rule above and a
+            // double rule below, as a ledger closes. Everything else keeps the default look.
+            let (font, fill, border) = match (header, total) {
+                (true, _) => (2, 2, 0),
+                (false, true) => (1, 3, 1),
+                (false, false) => (0, 0, 0),
+            };
+            let align = match style {
+                Style::Header => r#"<alignment horizontal="left" vertical="center" wrapText="1"/>"#,
+                Style::HeaderRight => {
+                    r#"<alignment horizontal="right" vertical="center" wrapText="1"/>"#
+                }
+                _ => "",
+            };
+            let protection = if *unlocked {
+                r#"<protection locked="0"/>"#
             } else {
-                s.push_str(&format!(r#"<xf numFmtId="{fmt}" fontId="{font}" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1"/>"#));
+                ""
+            };
+            let apply = format!(
+                r#" applyNumberFormat="1" applyFont="1"{}{}{}{}"#,
+                if fill > 0 { r#" applyFill="1""# } else { "" },
+                if border > 0 {
+                    r#" applyBorder="1""#
+                } else {
+                    ""
+                },
+                if align.is_empty() {
+                    ""
+                } else {
+                    r#" applyAlignment="1""#
+                },
+                if *unlocked {
+                    r#" applyProtection="1""#
+                } else {
+                    ""
+                },
+            );
+            let inner = format!("{align}{protection}");
+            let xf = format!(
+                r#"<xf numFmtId="{fmt}" fontId="{font}" fillId="{fill}" borderId="{border}" xfId="0"{apply}"#
+            );
+            if inner.is_empty() {
+                s.push_str(&format!("{xf}/>"));
+            } else {
+                s.push_str(&format!("{xf}>{inner}</xf>"));
             }
         }
         s.push_str(r#"</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#);
@@ -249,8 +308,14 @@ impl StyleTable {
 }
 
 fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
+    // A sheet that is printed or turned into a PDF fits its width on the page.
+    let fit = if sheet.layout.is_none() {
+        r#"<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>"#
+    } else {
+        ""
+    };
     let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NS}" xmlns:r="{REL_NS}"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NS}" xmlns:r="{REL_NS}">{fit}<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>"#
     );
     if !sheet.widths.is_empty() {
         s.push_str("<cols>");
@@ -266,7 +331,7 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
                 (*w, "")
             };
             let style = if sheet.is_unlocked(col) {
-                format!(r#" style="{}""#, styles.index(&Style::Plain, true))
+                format!(r#" style="{}""#, styles.index(&Style::Plain, true, false))
             } else {
                 String::new()
             };
@@ -282,10 +347,35 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
         if row.is_empty() {
             continue;
         }
-        s.push_str(&format!(r#"<row r="{}">"#, r + 1));
+        let total = sheet.total_rows.contains(&r);
+        let height = if r == 0 && sheet.layout.is_none() {
+            r#" ht="22" customHeight="1""#
+        } else {
+            ""
+        };
+        s.push_str(&format!(r#"<row r="{}"{height}>"#, r + 1));
+        // A header or total row is filled right across, so a blank cell in it is written styled.
+        let filled = (r == 0 || total) && sheet.layout.is_none();
+        let mut next = 0u32;
         for (c, cell) in row {
+            if filled {
+                for blank in next..*c {
+                    s.push_str(&blank_xml(&cell_ref(blank, r), r == 0, total, styles));
+                }
+                next = c + 1;
+            }
             let unlocked = r > 0 && sheet.is_unlocked(*c);
-            s.push_str(&cell_xml(&cell_ref(*c, r), cell, r == 0, unlocked, styles));
+            let kind = RowKind {
+                header: r == 0,
+                total,
+                numeric: sheet.numeric_cols.contains(c),
+            };
+            s.push_str(&cell_xml(&cell_ref(*c, r), cell, kind, unlocked, styles));
+        }
+        if filled {
+            for blank in next..sheet.widths.len() as u32 {
+                s.push_str(&blank_xml(&cell_ref(blank, r), r == 0, total, styles));
+            }
         }
         s.push_str("</row>");
     }
@@ -294,6 +384,24 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
         // Advisory only: it stops an accidental edit of HQ's columns, with no password.
         s.push_str(r#"<sheetProtection sheet="1" formatColumns="0" formatRows="0" insertRows="0" deleteRows="0" sort="0" autoFilter="0"/>"#);
     }
+    if sheet.layout.is_none() && sheet.rows.len() > 2 && !sheet.widths.is_empty() {
+        // A filter over the data rows; a closing total row stays out of it so a sort cannot move it.
+        let last_row = sheet.rows.len() - 1;
+        let last = if sheet.total_rows.contains(&last_row) {
+            last_row - 1
+        } else {
+            last_row
+        };
+        if last >= 1 {
+            s.push_str(&format!(
+                r#"<autoFilter ref="A1:{}"/>"#,
+                cell_ref(sheet.widths.len() as u32 - 1, last)
+            ));
+        }
+    }
+    if sheet.layout.is_none() {
+        s.push_str(r#"<pageMargins left="0.5" right="0.5" top="0.6" bottom="0.6" header="0.3" footer="0.3"/><pageSetup orientation="landscape" fitToWidth="1" fitToHeight="0"/>"#);
+    }
     if drawing {
         s.push_str(r#"<drawing r:id="rId1"/>"#);
     }
@@ -301,15 +409,34 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
     s
 }
 
-fn cell_xml(at: &str, cell: &Cell, header: bool, unlocked: bool, styles: &StyleTable) -> String {
-    let style_attr = |style: &Style| match styles.index(style, unlocked) {
+/// Where a cell sits: the header row, a total row, and whether its column holds numbers.
+struct RowKind {
+    header: bool,
+    total: bool,
+    numeric: bool,
+}
+
+fn blank_xml(at: &str, header: bool, total: bool, styles: &StyleTable) -> String {
+    let style = if header { Style::Header } else { Style::Plain };
+    match styles.index(&style, false, total) {
+        0 => String::new(),
+        n => format!(r#"<c r="{at}" s="{n}"/>"#),
+    }
+}
+
+fn cell_xml(at: &str, cell: &Cell, kind: RowKind, unlocked: bool, styles: &StyleTable) -> String {
+    let style_attr = |style: &Style| match styles.index(style, unlocked, kind.total) {
         0 => String::new(),
         n => format!(r#" s="{n}""#),
     };
     match cell {
         Cell::Text(t) => {
-            let style = if header {
-                style_attr(&Style::Header)
+            let style = if kind.header {
+                style_attr(if kind.numeric {
+                    &Style::HeaderRight
+                } else {
+                    &Style::Header
+                })
             } else {
                 style_attr(&Style::Plain)
             };
