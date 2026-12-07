@@ -277,6 +277,32 @@ pub(crate) fn turn_history(
     (history, None)
 }
 
+/// The topic card for the owner's own message on a relay, as the web and the phone build it
+/// (`topics.route: card`): a few lines naming the topic the router was sure of, for the turn
+/// note in place of the plain topic list. Only the owner's chat (the main thread) has one, and a
+/// turn that cannot be routed gets none and keeps the list.
+pub(crate) async fn topic_card(
+    db: Option<&Database>,
+    config: &HqConfig,
+    mirror: &Mirror,
+) -> Option<String> {
+    if !mirror.place.main {
+        return None;
+    }
+    let db = db?;
+    let asked = mirror.thread_sync.last_user_message(&mirror.place)?;
+    let main = db.with_conn(hq_db::chat::main_thread).ok()?;
+    hq_agent::fold::topic_card::for_turn(
+        db,
+        config.topics.route,
+        &config.context_fold,
+        &main.thread_id,
+        &asked,
+    )
+    .await
+    .map(|card| card.text)
+}
+
 /// The fold blocks of a relay chat's mirrored thread, to go in front of the channel's own
 /// history. Empty when folding is off, the chat was never mirrored or the database is missing.
 pub(crate) fn fold_blocks(
@@ -532,5 +558,54 @@ mod approval_scope_tests {
         let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
         assert_eq!(row(true).approval_scope(&db), format!("web:{main}"));
         assert_eq!(row(false).approval_scope(&db), "relay:telegram:42");
+    }
+}
+
+#[cfg(test)]
+mod topic_card_tests {
+    use super::*;
+
+    fn mirror(db: &Arc<Database>, main: bool) -> Mirror {
+        Mirror {
+            place: crate::thread_sync::ChatPlace {
+                platform: "telegram",
+                external_id: "42".into(),
+                title: "Telegram".into(),
+                main,
+            },
+            thread_sync: crate::thread_sync::ThreadSync::new(db.clone(), None),
+            taint: Default::default(),
+        }
+    }
+
+    /// The owner's own message on Telegram gets the card the phone would get, a guest's gets none.
+    #[tokio::test]
+    async fn the_owners_relay_message_gets_a_topic_card_and_a_guests_does_not() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        hq_db::owner_prefs::set(&db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        let config = HqConfig::default();
+        let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
+        db.with_conn(|c| {
+            use hq_db::topics::{filing, store};
+            let topic = store::create(c, &main, "Hosting quote", store::NameSource::Owner, None)?;
+            let a = hq_db::chat::add_message(c, &main, "user", "the hosting quote is too high")?;
+            filing::file(c, &a.message_id, &topic.id, filing::Source::Composer)?;
+            hq_db::chat::add_message(c, &main, "assistant", "I will ask about the hosting quote")?;
+            Ok(())
+        })
+        .unwrap();
+        let owner = mirror(&db, true);
+        owner
+            .thread_sync
+            .record(&owner.place, "user", "any news on #hosting-quote", None);
+        let card = topic_card(Some(&db), &config, &owner).await;
+        assert!(
+            card.as_deref().is_some_and(|c| c.contains("hosting-quote")),
+            "{card:?}"
+        );
+
+        let guest = mirror(&db, false);
+        assert!(topic_card(Some(&db), &config, &guest).await.is_none());
+        assert!(topic_card(None, &config, &owner).await.is_none());
     }
 }
