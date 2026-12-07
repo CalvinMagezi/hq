@@ -688,6 +688,8 @@ private fun StarredPage(ui: NotesUi, actions: NotesActions) {
 @Composable
 private fun HealthPage(ui: NotesUi, actions: NotesActions) {
     val health = ui.health
+    // Two identical broken links in one note are two rows, so note and text alone repeat.
+    val keys = remember(health?.items) { ListKeys.unique(health?.items.orEmpty()) { it.note + "|" + it.text } }
     Column(Modifier.fillMaxSize()) {
         TopBar(stringResource(R.string.notes_health_page), null, actions.onBack)
         LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
@@ -714,7 +716,7 @@ private fun HealthPage(ui: NotesUi, actions: NotesActions) {
                 }
             }
             if (health != null) {
-                items(health.items, key = { it.note + "|" + it.text }) { item ->
+                itemsIndexed(health.items, key = { i, _ -> keys[i] }) { _, item ->
                     val trail = NoteRefs.folderTrail(item.note).ifEmpty { stringResource(R.string.notes_your_notes) }
                     Column(
                         Modifier.fillMaxWidth().drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }

@@ -1,0 +1,1 @@
+**The notes check no longer crashes on a repeated broken link.** Two identical broken links in one note (or two comments on one block) gave two rows the same key, and the list threw when it opened. Repeated rows now get their own keys.
