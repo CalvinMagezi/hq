@@ -54,6 +54,7 @@ pub mod pool;
 pub mod provenance;
 pub mod push_subscriptions;
 pub mod reminders;
+pub mod routines;
 pub mod sandbox_grants;
 pub mod search;
 pub mod self_tools;

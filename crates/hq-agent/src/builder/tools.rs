@@ -209,6 +209,14 @@ impl SessionBuilder {
                 .into_iter()
                 .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
         );
+        // Routines (recurring prompts): the owner's own typed turn only, from the same table.
+        if let Some(ref db) = shared_db {
+            tools.extend(
+                hq_tools::routines::create_routine_tools(db.clone(), vault_path.to_path_buf())
+                    .into_iter()
+                    .filter(|t| !hq_core::self_management::is_withheld(t.name(), provenance)),
+            );
+        }
         if let Some(ref db) = shared_db {
             tools.extend(hq_tools::notify::create_notify_tools(
                 db.clone(),
