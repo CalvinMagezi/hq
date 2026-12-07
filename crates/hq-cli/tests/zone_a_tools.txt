@@ -51,6 +51,7 @@ office_create
 office_edit
 office_export
 office_file
+office_open
 remind_cancel
 remind_create
 remind_update

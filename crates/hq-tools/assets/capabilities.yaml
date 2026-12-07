@@ -110,7 +110,7 @@
   group: documents
   says: Edit a sheet, doc or deck you have
   example: Add June's sales to my stock sheet
-  tools: [office_edit, office_export]
+  tools: [office_open, office_edit, office_export]
   needs: [model]
 
 - id: share-file
