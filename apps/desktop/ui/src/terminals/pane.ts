@@ -45,6 +45,8 @@ export class PaneTerm {
   private reopens = 0
   private lastSize = ''
   private opened = false
+  /** Keys typed while the shell is still being attached; sent once it is. */
+  private typed = ''
   private sizeTimer: ReturnType<typeof setTimeout> | undefined
   private note: HTMLDivElement | undefined
 
@@ -79,14 +81,14 @@ export class PaneTerm {
         return false
       }
       if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey) {
-        void this.backend.input(this.id, NEWLINE)
+        this.send(NEWLINE)
         return false
       }
       return true
     })
     this.term.onData((data) => {
       this.hooks.focused()
-      void this.backend.input(this.id, data)
+      this.send(data)
     })
     this.term.onResize(() => this.sendSize())
     this.el.addEventListener('mousedown', () => this.hooks.focused())
@@ -113,6 +115,11 @@ export class PaneTerm {
       await this.backend.open(this.id, this.term.rows, this.term.cols)
       this.opened = true
       this.lastSize = size
+      if (this.typed) {
+        const early = this.typed
+        this.typed = ''
+        void this.backend.input(this.id, early).catch(() => undefined)
+      }
       // The box may have settled on another size while the host was answering.
       if (`${this.term.rows}x${this.term.cols}` !== size) this.sendSize()
     } catch (e) {
@@ -138,6 +145,15 @@ export class PaneTerm {
       this.lastSize = size
       void this.backend.resize(this.id, this.term.rows, this.term.cols).catch(() => undefined)
     }, 40)
+  }
+
+  private send(data: string): void {
+    if (!this.opened) {
+      // A fresh pane takes keys before its shell is attached; keep them rather than drop them.
+      if (this.typed.length < 65536) this.typed += data
+      return
+    }
+    void this.backend.input(this.id, data)
   }
 
   focus(): void {

@@ -219,7 +219,7 @@ impl Sessions {
             .iter()
             .map(|(k, v)| (k.clone(), json!(v)))
             .collect();
-        client.call(
+        let spawned = client.call(
             "agent.spawn",
             json!({
                 "name": pane.id,
@@ -231,8 +231,13 @@ impl Sessions {
                 "rows": rows,
                 "cols": cols,
             }),
-        )?;
-        Ok(())
+        );
+        match spawned {
+            Ok(_) => Ok(()),
+            // Another view of the same pane started it a moment ago: the shell is there, attach.
+            Err(e) if e.code() == Some("name_taken") => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Types into a pane. Blocking only for as long as the socket takes to accept the bytes.
