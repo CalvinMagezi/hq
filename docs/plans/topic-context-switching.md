@@ -241,7 +241,7 @@ Rules, each with the test that enforces it:
 
 ### 7.1 Shadow mode (the main source of truth, no labelling work)
 
-`topics.route = off | shadow | card`, default `off`, switched from chat with `config_edit` like `daemon.memory_recall`. In `shadow` the router runs and writes `topic_route_log` (message id, top 3 topic ids and scores, band, signal bitmap, latency, whether the embedding was available, card size it would have had). No text. Nothing is injected.
+`topics.route = off | shadow | card`, default `off` at the first build and `card` since 2026-12-07 (Calvin asked for it fully on; a message the router is not sure about still gets the plain topic list), switched from chat with `config_edit` like `daemon.memory_recall`. In `shadow` the router runs and writes `topic_route_log` (message id, top 3 topic ids and scores, band, signal bitmap, latency, whether the embedding was available, card size it would have had). No text. Nothing is injected.
 
 Free labels arrive from Calvin's own actions: sending from inside a topic, a swipe reply, moving or folding a message, a `#tag`. Each is ground truth for the stretch around it. A script (`scripts/measure/route-shadow.py`, counts only, like `chat-baseline.py`) scores:
 

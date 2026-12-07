@@ -44,9 +44,10 @@ pub struct TopicsConfig {
     pub settle_after_days: u32,
 
     /// Work out which topic each of your messages is about, on this device with no model
-    /// (`docs/plans/topic-context-switching.md`). `shadow` only writes down what it would have
-    /// chosen, to be checked against what you do, and shows nothing to HQ. `card` also gives HQ a
-    /// short note of links for the topic you are on. Needs Topics on.
+    /// (`docs/plans/topic-context-switching.md`). `card` (the default) gives HQ a short note of
+    /// links for the topic you are on when the router is sure, and the plain topic list when it
+    /// is not. `shadow` only writes down what it would have chosen, to be checked against what
+    /// you do, and shows nothing to HQ. `off` does neither. Needs Topics on.
     #[serde(default)]
     pub route: TopicRoute,
 }
@@ -55,9 +56,9 @@ pub struct TopicsConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TopicRoute {
-    #[default]
     Off,
     Shadow,
+    #[default]
     Card,
 }
 
@@ -109,7 +110,7 @@ impl Default for TopicsConfig {
             classify_calls_per_day: default_classify_calls(),
             summary_calls_per_day: default_summary_calls(),
             settle_after_days: default_settle_after_days(),
-            route: TopicRoute::Off,
+            route: TopicRoute::default(),
         }
     }
 }
@@ -133,7 +134,9 @@ mod tests {
         let off: TopicsConfig = serde_yaml::from_str("{enabled: false, classify: false}").unwrap();
         assert!(!off.enabled && !off.classify);
         assert_eq!(parsed.fold_after_minutes, 60);
-        assert_eq!(parsed.route, TopicRoute::Off);
+        assert_eq!(parsed.route, TopicRoute::Card);
+        let off_route: TopicsConfig = serde_yaml::from_str("route: off").unwrap();
+        assert_eq!(off_route.route, TopicRoute::Off);
         let routed: TopicsConfig = serde_yaml::from_str("route: shadow").unwrap();
         assert_eq!(routed.route, TopicRoute::Shadow);
         assert_eq!(routed.settle_after_days, 7);
