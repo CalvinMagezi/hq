@@ -42,7 +42,7 @@ You cannot see the file, so write the note the way a careful designer would lay 
 
 ## Look at it (an agent that can read pictures)
 
-`office_export` with `format: png` on a deck, document or sheet draws a picture per slide or page here, with no Office app, and returns them as files. The owner sees them as cards on a phone. If you can open an image (Claude Code, Codex, any helper with a file viewer), open them for anything that matters, check the title slide, the busiest slide, any table and any chart, fix the note and export again. A warning that says a slide "does not fit" or "needed smaller type" comes from this drawing, so believe it. If you cannot read images, rely on the warnings and do not describe how the file looks.
+`office_export` with `format: png` on a deck, document or sheet draws a picture per slide or page here, with no Office app, and returns them as files. The owner sees them as cards on a phone. If you can see pictures, open them: in chat call `look_at_image` on the returned png paths (up to 4 at a time), and a helper with a file viewer (Claude Code, Codex) can open them directly. Do it for anything that matters, check the title slide, the busiest slide, any table and any chart, fix the note and export again. A warning that says a slide "does not fit" or "needed smaller type" comes from this drawing, so believe it. If a picture does not come back, rely on the warnings and do not describe how the file looks.
 
 A deck sent as `pdf` is one landscape page per slide in the house look, so it can go to a client as it is. `pptx` is for a deck the owner will keep editing.
 
