@@ -363,7 +363,7 @@ impl HqTool for OfficeOpenTool {
         "Open an .xlsx, .docx or .pptx file that HQ did not make (an upload, an attachment) as a note you can change with \
          `office_edit` and send back with `office_export`. `file` is its path in the vault. A workbook keeps its formulas \
          and tabs; a Word file keeps headings, lists, tables, bold and italic; a deck becomes one card per slide with its \
-         speaker notes. Still pictures (png, jpeg, gif, webp) in a Word file or deck are kept where they sat; charts, \
+         speaker notes. Still pictures (png, jpeg, gif, webp) in a Word file or deck are kept where they sat, and the common charts in them come back as data-only `chart` blocks; other charts, \
          other picture types and cell formatting are not carried, and `warnings` says what was left out: tell \
          the owner before sending the new file. The original is never changed and a note is never replaced (a second open \
          makes a second note). Optional `folder` (default Notebooks/Office) and `title`. Returns `note` and its `kind`."
