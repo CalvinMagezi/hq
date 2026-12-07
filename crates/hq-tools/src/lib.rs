@@ -58,6 +58,7 @@ pub mod pr_merge;
 pub mod prose_lint;
 pub mod provenance;
 pub mod reminders;
+pub mod routines;
 pub mod scorecard;
 pub mod self_update;
 pub mod session_policy;

@@ -598,6 +598,10 @@ fn every_change_in_the_self_management_table_asks_the_owner() {
         ("host_update", json!({"action": "apply", "host": "mac"})),
         ("helper_setup", json!({"action": "install"})),
         ("my_tool", json!({"action": "remove", "name": "tally"})),
+        (
+            "routine",
+            json!({"action": "create", "title": "t", "prompt": "p", "at": "07:00"}),
+        ),
     ];
     for entry in TOOLS.iter().filter(|e| e.class == Class::Change) {
         let asks = if let Some((_, args)) = by_arguments.iter().find(|(t, _)| *t == entry.tool) {
@@ -634,6 +638,33 @@ fn only_bringing_a_made_tool_back_or_removing_it_waits_for_the_owner() {
         ));
     }
     assert_eq!(zone_of("my_tool"), Zone::C);
+}
+
+/// A routine asks the model on a schedule with nobody there: making one, editing one and turning
+/// one back on wait for the owner's card, which shows their own words. Looking, pausing and
+/// removing ask nobody.
+#[test]
+fn only_making_editing_or_resuming_a_routine_waits_for_the_owner() {
+    for action in ["create", "update", "resume"] {
+        assert!(
+            needs_owner("routine", "scheduling", &json!({"action": action})),
+            "{action}"
+        );
+    }
+    for action in ["list", "pause", "remove"] {
+        assert!(
+            !needs_owner("routine", "scheduling", &json!({"action": action})),
+            "{action}"
+        );
+    }
+    assert_eq!(zone_of("routine"), Zone::C);
+    // The card text is built from the call: the schedule in words and the owner's prompt.
+    let card = hq_tools::approval_note::for_call(
+        "routine",
+        &json!({"action": "create", "title": "Build", "prompt": "Check the build.", "at": "07:00", "days": "weekdays"}),
+    )
+    .unwrap();
+    assert!(card.contains("every weekday at 07:00") && card.contains("Check the build."));
 }
 
 /// Reading through a tool that also changes HQ asks nobody; only the change asks.
