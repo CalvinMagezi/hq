@@ -56,6 +56,7 @@ pub(crate) struct AcpLaunch {
     pub cwd: PathBuf,
     pub sandbox: Option<SandboxSpec>,
     pub idle_ttl: Option<Duration>,
+    pub meta: std::collections::BTreeMap<String, String>,
     pub mcp: Option<crate::host::McpEndpoint>,
     /// A stored session to load instead of opening a new one.
     pub resume_session: Option<String>,
@@ -106,6 +107,7 @@ pub(crate) struct AcpPane {
     pub cwd: PathBuf,
     pub sandbox: Option<SandboxSpec>,
     pub idle_ttl: Option<Duration>,
+    pub meta: std::collections::BTreeMap<String, String>,
     pub started: Instant,
     pid: u32,
     session_id: String,
@@ -208,6 +210,7 @@ impl AcpPane {
             cwd: l.cwd,
             sandbox: l.sandbox,
             idle_ttl: l.idle_ttl,
+            meta: l.meta,
             started: now,
             pid,
             session_id,
@@ -233,6 +236,7 @@ impl AcpPane {
         let v = lock(&self.view);
         let process_sandbox = self.sandbox.as_ref().filter(|s| s.mode == Mode::Process);
         PaneInfo {
+            meta: self.meta.clone(),
             name: name.to_string(),
             argv: self.argv.clone(),
             agent: self.agent.clone(),

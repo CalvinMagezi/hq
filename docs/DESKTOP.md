@@ -96,6 +96,16 @@ shells behind a loopback server and a throwaway folder.
 
 To compare terminals on heavy output, run `scripts/terminal-bench.sh` in each (HQ's Terminals, Ghostty and so on) and compare the three lines it prints. If a flood outruns the page (xterm.js throws away what it has queued past 50 MB), the pane stops feeding xterm at 12 MB, waits for it to catch up and repaints from the host's own copy of the pane.
 
+### Agents that know about each other
+
+Every few seconds the app writes one small note per space under `~/.hq/desktop/presence/<space>.json`: the space's
+folder, and for each pane its folder, the agent found in it (Claude Code, Codex and so on), whether it is working,
+waiting for you or idle, and for how long. Each terminal also gets `HQ_PANE` (its own name) and `HQ_PRESENCE_DIR`.
+An agent that runs `hq space` sees who else is working in its space and where, and a one-line reminder that agents in
+one space share its folder and branch. `hq space --json` prints the same for a script. The note never leaves the
+computer, holds only what the sidebar already shows, and carries each terminal's own title as plain data. Without the
+app running the note goes stale and `hq space` says so.
+
 ## The phone as the hub
 
 When HQ lives on a paired phone, the laptop's config (`~/.hq/config.yaml`) says so with the
