@@ -105,6 +105,14 @@ one space share its folder and branch. `hq space --json` prints the same for a s
 computer, holds only what the sidebar already shows, and carries each terminal's own title as plain data. Without the
 app running the note goes stale and `hq space` says so.
 
+For Claude Code there is an opt-in switch, **This computer, Agents know about each other**. It adds three hooks to
+`~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`): a session that starts beside other agents is told who
+they are (`hq space hook session-start`), and every write is noted (`post-edit`) so an agent about to edit a file another
+agent wrote in the last ten minutes gets a heads-up (`pre-edit`). The hooks only inform, they never refuse a tool, and
+any problem is silence. The first change keeps the file as it was beside it (`settings.json.hq-backup`); a file that does
+not parse is left alone; turning the switch off removes exactly these entries. The app never changes that file except
+when you press the switch.
+
 ## The phone as the hub
 
 When HQ lives on a paired phone, the laptop's config (`~/.hq/config.yaml`) says so with the

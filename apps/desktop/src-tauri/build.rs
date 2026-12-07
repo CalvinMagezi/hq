@@ -31,6 +31,8 @@ const COMMANDS: &[&str] = &[
     "helper_signin",
     "share_status",
     "share_set",
+    "awareness_status",
+    "awareness_set",
     "terminals_start",
     "terminals_view",
     "terminals_act",
