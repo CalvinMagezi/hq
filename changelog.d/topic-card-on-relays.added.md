@@ -1,0 +1,1 @@
+**Telegram and Discord get the topic note too.** Your own message there is routed to a topic on the device the same way a phone or web message is, and when the router is sure HQ gets that topic's short note of links for the turn instead of the plain topic list. Other people's chats are untouched.
