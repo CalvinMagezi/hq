@@ -1,7 +1,7 @@
 //! A deck as a native `.pptx` file: the package parts written by hand, no template and no tool.
 //!
-//! One slide master, two layouts (title and content, title and two columns), a theme in neutral
-//! grays and one part per card. Placeholders carry the titles and bodies so PowerPoint's outline
+//! One slide master, two layouts (title and content, title and two columns), a theme in the house
+//! blue with a bar across the top, and one part per card. Placeholders carry the titles and bodies so PowerPoint's outline
 //! view, accessibility checker and other readers find them. Tables are real tables. Pictures are
 //! not placed yet; the deck says how many were left out.
 
@@ -12,6 +12,7 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 use std::collections::HashMap;
 
 use crate::deck::{Card, Deck, Item, Kind, Layout, Look, Run, Speed};
+use hq_export::chart::Chart;
 
 /// A picture ready to go in the file: PNG bytes and their size in pixels.
 #[derive(Debug, Clone)]
@@ -60,17 +61,28 @@ const BODY_TOP: i64 = 1_752_600;
 const BODY_H: i64 = SLIDE_H - BODY_TOP - 457_200;
 const GAP: i64 = 304_800;
 /// Hundredths of a point.
-const TITLE_SIZE: u32 = 3600;
+const TITLE_SIZE: u32 = 3200;
 const DECK_TITLE_SIZE: u32 = 4800;
 const BODY_SIZE: u32 = 2400;
 const NESTED_SIZE: u32 = 2000;
 const CODE_SIZE: u32 = 1800;
 const TABLE_SIZE: u32 = 1800;
+/// The house blue (the same as a Word file's headings and a sheet's header row), the tint under a
+/// banded row, a hairline between rows and the grey of a slide number.
+const ACCENT: &str = "1F4E79";
+const BAND: &str = "F2F6FA";
+const HAIRLINE: &str = "D5DAE0";
+const MUTED: &str = "7F7F7F";
+/// Height of the bar across the top of a content card.
+const BAR_H: i64 = 118_872;
 const INDENT: i64 = 342_900;
 const ROW_H: i64 = 400_050;
 /// About one line of body text, and the space left between text and a table.
 const LINE_H: i64 = 457_200;
 const TABLE_GAP: i64 = 152_400;
+/// EMU one character of text takes per hundredth of a point of size: half an em, 12,700 EMU a point.
+const CHAR_EMU_PER_SIZE: f64 = 63.5;
+const CELL_PAD_EMU: i64 = 2 * 91_440;
 
 const NS_A: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -163,7 +175,7 @@ fn items_xml(items: &[Item]) -> String {
                     out.push_str(&para(plain_ppr(), &[run], CODE_SIZE));
                 }
             }
-            Item::Table(_) | Item::Picture { .. } => {}
+            Item::Table(_) | Item::Picture { .. } | Item::Chart(_) => {}
         }
     }
     if out.is_empty() {
@@ -184,19 +196,113 @@ fn shape(id: u32, name: &str, ph: &str, xfrm: Option<(i64, i64, i64, i64)>, body
     )
 }
 
-fn border(side: &str) -> String {
-    format!(
-        "<a:{side} w=\"12700\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:srgbClr val=\"808080\"/></a:solidFill><a:prstDash val=\"solid\"/></a:{side}>"
-    )
+/// A cell edge: a hairline, or nothing.
+fn edge(side: &str, color: Option<&str>) -> String {
+    match color {
+        Some(c) => format!(
+            "<a:{side} w=\"9525\" cap=\"flat\" cmpd=\"sng\" algn=\"ctr\"><a:solidFill><a:srgbClr val=\"{c}\"/></a:solidFill><a:prstDash val=\"solid\"/></a:{side}>"
+        ),
+        None => format!("<a:{side} w=\"0\"><a:noFill/></a:{side}>"),
+    }
+}
+
+/// Whether a cell reads as a number (`1,150`, `19.0%`, `UGX 12,100,000`, `(40)`), so its column is
+/// aligned to the right.
+fn looks_numeric(text: &str) -> bool {
+    let t = text
+        .trim()
+        .trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '$' || c == ' ');
+    t.chars().any(|c| c.is_ascii_digit())
+        && t.chars()
+            .all(|c| c.is_ascii_digit() || ",.%-+() ".contains(c))
+}
+
+/// Column widths (EMU) that fit `width`, and the text size to use. Every column first gets what its
+/// longest word needs, so a number is never broken across lines, then the rest is shared by how
+/// much text the column holds. When the words alone do not fit, the text steps down a size at a
+/// time, to 12 pt, before the columns are squeezed.
+fn table_layout(rows: &[Vec<String>], cols: usize, width: i64) -> (Vec<i64>, u32) {
+    let mut longest = vec![0usize; cols];
+    let mut total = vec![0usize; cols];
+    for (r, row) in rows.iter().enumerate() {
+        for c in 0..cols {
+            let text = row.get(c).map_or("", String::as_str);
+            let bold = if r == 0 { 1.1 } else { 1.0 };
+            let w = text
+                .split_whitespace()
+                .map(|w| w.chars().count())
+                .max()
+                .unwrap_or(0);
+            longest[c] = longest[c].max((w as f64 * bold).ceil() as usize);
+            total[c] = total[c].max((text.chars().count() as f64 * bold).ceil() as usize);
+        }
+    }
+    let mut size: u32 = if cols <= 4 {
+        TABLE_SIZE
+    } else if cols <= 6 {
+        1600
+    } else {
+        1400
+    };
+    let emu = |chars: usize, size: u32| {
+        (chars as f64 * f64::from(size) * CHAR_EMU_PER_SIZE) as i64 + CELL_PAD_EMU
+    };
+    let mut need: Vec<i64> = longest.iter().map(|c| emu((*c).max(2), size)).collect();
+    while need.iter().sum::<i64>() > width && size > 1200 {
+        size -= 200;
+        need = longest.iter().map(|c| emu((*c).max(2), size)).collect();
+    }
+    let need_sum: i64 = need.iter().sum();
+    let mut widths: Vec<i64> = if need_sum >= width {
+        need.iter().map(|n| n * width / need_sum).collect()
+    } else {
+        let want: Vec<i64> = total
+            .iter()
+            .zip(&need)
+            .map(|(t, n)| emu((*t).min(60), size).max(*n))
+            .collect();
+        let room: Vec<i64> = want.iter().zip(&need).map(|(w, n)| w - n).collect();
+        let room_sum: i64 = room.iter().sum();
+        let spare = width - need_sum;
+        // Half the spare room is shared equally, so a table of short columns is not lopsided, and
+        // half goes by how much text each column holds.
+        let (even, by_text) = (spare / 2, spare - spare / 2);
+        need.iter()
+            .zip(&room)
+            .map(|(n, r)| {
+                let share = if room_sum == 0 {
+                    0
+                } else {
+                    by_text * r / room_sum
+                };
+                let base = if room_sum == 0 { spare } else { even };
+                n + base / cols as i64 + share
+            })
+            .collect()
+    };
+    // Rounding leaves a few EMU: the last column takes them.
+    let sum: i64 = widths.iter().sum();
+    if let Some(last) = widths.last_mut() {
+        *last += width - sum;
+    }
+    (widths, size)
 }
 
 fn table_xml(id: u32, rows: &[Vec<String>], x: i64, y: i64, w: i64) -> String {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
-    let col_w = w / cols as i64;
-    let grid: String = (0..cols)
-        .map(|_| format!("<a:gridCol w=\"{col_w}\"/>"))
+    let (widths, size) = table_layout(rows, cols, w);
+    let grid: String = widths
+        .iter()
+        .map(|cw| format!("<a:gridCol w=\"{cw}\"/>"))
         .collect();
-    let borders = ["lnL", "lnR", "lnT", "lnB"].map(border).concat();
+    // A column is aligned right when most of its body cells are numbers.
+    let right: Vec<bool> = (0..cols)
+        .map(|c| {
+            let body: Vec<&String> = rows.iter().skip(1).filter_map(|r| r.get(c)).collect();
+            !body.is_empty() && body.iter().filter(|t| looks_numeric(t)).count() * 2 >= body.len()
+        })
+        .collect();
+    let row_h = (ROW_H * i64::from(size) / 1800).max(300_000);
     let body: String = rows
         .iter()
         .enumerate()
@@ -208,19 +314,44 @@ fn table_xml(id: u32, rows: &[Vec<String>], x: i64, y: i64, w: i64) -> String {
                         bold: r == 0,
                         ..Run::default()
                     };
+                    let ppr = if right[c] {
+                        "<a:pPr algn=\"r\"/>"
+                    } else {
+                        ""
+                    };
+                    let mut text = para(ppr, &[run], size);
+                    let fill = if r == 0 {
+                        text = tint(&text, "FFFFFF");
+                        solid(ACCENT)
+                    } else if r % 2 == 0 {
+                        solid(BAND)
+                    } else {
+                        String::new()
+                    };
+                    let rule = if r == 0 { None } else { Some(HAIRLINE) };
                     format!(
-                        "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>{}</a:txBody><a:tcPr>{borders}</a:tcPr></a:tc>",
-                        para("", &[run], TABLE_SIZE)
+                        "<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>{text}</a:txBody><a:tcPr marL=\"91440\" marR=\"91440\" marT=\"54864\" marB=\"54864\" anchor=\"ctr\">{}{}{}{}{fill}</a:tcPr></a:tc>",
+                        edge("lnL", None),
+                        edge("lnR", None),
+                        edge("lnT", None),
+                        edge("lnB", rule),
                     )
                 })
                 .collect();
-            format!("<a:tr h=\"{ROW_H}\">{cells}</a:tr>")
+            format!("<a:tr h=\"{row_h}\">{cells}</a:tr>")
         })
         .collect();
-    let h = ROW_H * rows.len() as i64;
+    let h = row_h * rows.len() as i64;
     format!(
-        "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"Table {id}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr firstRow=\"1\"/><a:tblGrid>{grid}</a:tblGrid>{body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
+        "<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id=\"{id}\" name=\"Table {id}\"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/table\"><a:tbl><a:tblPr firstRow=\"1\" bandRow=\"1\"/><a:tblGrid>{grid}</a:tblGrid>{body}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>"
     )
+}
+
+/// The height a table takes, for placing what comes under it.
+fn table_height(rows: &[Vec<String>], width: i64) -> i64 {
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let (_, size) = table_layout(rows, cols, width);
+    (ROW_H * i64::from(size) / 1800).max(300_000) * rows.len() as i64
 }
 
 fn solid(hex: &str) -> String {
@@ -239,7 +370,10 @@ fn tint(xml: &str, hex: &str) -> String {
         };
         let end = at + close + 1;
         out.push_str(&rest[..end]);
-        out.push_str(&fill);
+        // A run that already has a colour (a table's white header text) keeps it.
+        if !rest[end..].starts_with("<a:solidFill>") {
+            out.push_str(&fill);
+        }
         rest = &rest[end..];
     }
     out.push_str(rest);
@@ -274,13 +408,19 @@ fn transition_xml(look: &Look) -> String {
 }
 
 fn slide_part(shapes: &str, look: &Look) -> String {
+    slide_part_with(shapes, look, false)
+}
+
+/// `bare` keeps the master's bar off the slide (the title card, whose background is the accent).
+fn slide_part_with(shapes: &str, look: &Look, bare: bool) -> String {
     let shapes = match look.color.as_deref() {
         Some(hex) => tint(shapes, hex),
         None => shapes.to_string(),
     };
     let (bg, transition) = (background_xml(look), transition_xml(look));
+    let master = if bare { " showMasterSp=\"0\"" } else { "" };
     format!(
-        "{XML}<p:sld xmlns:a=\"{NS_A}\" xmlns:r=\"{NS_R}\" xmlns:p=\"{NS_P}\"><p:cSld>{bg}<p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}</p:sld>"
+        "{XML}<p:sld xmlns:a=\"{NS_A}\" xmlns:r=\"{NS_R}\" xmlns:p=\"{NS_P}\"{master}><p:cSld>{bg}<p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>{shapes}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}</p:sld>"
     )
 }
 
@@ -290,13 +430,32 @@ fn title_slide(deck: &Deck) -> String {
         ..Run::default()
     };
     let subtitle: Vec<Vec<Run>> = deck.subtitle.clone();
+    // A deck that names no colour opens on the accent with white text. One that names a colour
+    // keeps exactly what it asked for.
+    let plain = deck.look.background.is_none() && deck.look.color.is_none();
+    let look = if plain {
+        Look {
+            background: Some(ACCENT.to_string()),
+            color: Some("FFFFFF".to_string()),
+            ..deck.look.clone()
+        }
+    } else {
+        deck.look.clone()
+    };
     let mut shapes = shape(
         2,
         "Title 1",
         "type=\"title\"",
-        Some((MARGIN, 2_057_400, SLIDE_W - 2 * MARGIN, 1_371_600)),
+        Some((MARGIN, 1_900_000, SLIDE_W - 2 * MARGIN, 1_600_000)),
         &para("", &[title], DECK_TITLE_SIZE),
     );
+    if plain {
+        // A short white rule between the title and the subtitle.
+        shapes.push_str(&format!(
+            "<p:sp><p:nvSpPr><p:cNvPr id=\"9\" name=\"Rule\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{}\" y=\"3600000\"/><a:ext cx=\"1371600\" cy=\"45720\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr></p:sp>",
+            MARGIN + 91_440
+        ));
+    }
     if !subtitle.is_empty() {
         let body: String = subtitle
             .iter()
@@ -306,11 +465,22 @@ fn title_slide(deck: &Deck) -> String {
             3,
             "Content Placeholder 2",
             "idx=\"1\"",
-            Some((MARGIN, 3_657_600, SLIDE_W - 2 * MARGIN, 1_371_600)),
+            Some((MARGIN, 3_850_000, SLIDE_W - 2 * MARGIN, 1_371_600)),
             &body,
         ));
     }
-    slide_part(&shapes, &deck.look)
+    slide_part_with(&shapes, &look, plain)
+}
+
+/// The slide number, small and grey at the bottom right of a card.
+fn slide_number(id: u32) -> String {
+    let (w, h) = (914_400, 320_000);
+    format!(
+        "<p:sp><p:nvSpPr><p:cNvPr id=\"{id}\" name=\"Slide number\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{w}\" cy=\"{h}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"none\" lIns=\"0\" rIns=\"0\" anchor=\"ctr\"/><a:lstStyle/><a:p><a:pPr algn=\"r\"/><a:fld id=\"{{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}}\" type=\"slidenum\"><a:rPr lang=\"en-US\" sz=\"1200\" dirty=\"0\">{}</a:rPr><a:t>&#8249;#&#8250;</a:t></a:fld><a:endParaRPr lang=\"en-US\" sz=\"1200\" dirty=\"0\"/></a:p></p:txBody></p:sp>",
+        SLIDE_W - MARGIN - w,
+        SLIDE_H - 420_000,
+        solid(MUTED),
+    )
 }
 
 /// The slide's XML and the media it uses (indexes into `media.files`, in the order its relationships list them).
@@ -330,7 +500,27 @@ fn card_slide(card: &Card, media: &mut Media<'_>) -> (String, Vec<usize>) {
     let columns = card.columns.len().max(1);
     let col_w = (SLIDE_W - 2 * MARGIN - GAP * (columns as i64 - 1)) / columns as i64;
     let mut id = 3;
-    for (i, items) in card.columns.iter().enumerate() {
+    // A chart becomes a picture when it can be drawn, and its table when it cannot.
+    let drawn: Vec<Vec<Item>> = card
+        .columns
+        .iter()
+        .map(|items| {
+            items
+                .iter()
+                .flat_map(|it| match it {
+                    Item::Chart(c) => match media.draw_chart(c) {
+                        Some(src) => vec![Item::Picture {
+                            src,
+                            alt: c.title.clone().unwrap_or_else(|| "Chart".into()),
+                        }],
+                        None => chart_table(c),
+                    },
+                    other => vec![other.clone()],
+                })
+                .collect()
+        })
+        .collect();
+    for (i, items) in drawn.iter().enumerate() {
         let x = MARGIN + (col_w + GAP) * i as i64;
         let tables: Vec<&Item> = items
             .iter()
@@ -338,11 +528,11 @@ fn card_slide(card: &Card, media: &mut Media<'_>) -> (String, Vec<usize>) {
             .collect();
         let pictures: Vec<&Item> = items
             .iter()
-            .filter(|it| matches!(it, Item::Picture { .. }))
+            .filter(|it| matches!(it, Item::Picture { .. } | Item::Chart(_)))
             .collect();
         let owned: Vec<Item> = items
             .iter()
-            .filter(|it| !matches!(it, Item::Table(_) | Item::Picture { .. }))
+            .filter(|it| !matches!(it, Item::Table(_) | Item::Picture { .. } | Item::Chart(_)))
             .cloned()
             .collect();
         let has_below = !tables.is_empty() || !pictures.is_empty();
@@ -376,17 +566,15 @@ fn card_slide(card: &Card, media: &mut Media<'_>) -> (String, Vec<usize>) {
         for t in tables {
             if let Item::Table(rows) = t {
                 shapes.push_str(&table_xml(id, rows, x, table_top, col_w));
-                below += ROW_H * rows.len() as i64 + TABLE_GAP;
+                below += table_height(rows, col_w) + TABLE_GAP;
                 id += 1;
             }
         }
-        let loaded: Vec<(usize, &str)> = pictures
+        let loaded: Vec<(usize, String)> = pictures
             .iter()
-            .filter_map(|p| {
-                let Item::Picture { src, alt } = p else {
-                    return None;
-                };
-                media.place(src).map(|n| (n, alt.as_str()))
+            .filter_map(|p| match p {
+                Item::Picture { src, alt } => media.place(src).map(|n| (n, alt.clone())),
+                _ => None,
             })
             .collect();
         let room = (BODY_TOP + BODY_H - below).max(MIN_PICTURE_H);
@@ -407,10 +595,25 @@ fn card_slide(card: &Card, media: &mut Media<'_>) -> (String, Vec<usize>) {
             id += 1;
         }
     }
+    shapes.push_str(&slide_number(id));
     (slide_part(&shapes, &card.look), used)
 }
 
 impl Media<'_> {
+    /// A drawn chart stored as a picture. Returns the key `place` finds it under, or `None` when
+    /// it could not be drawn (the card then carries the chart's table instead).
+    fn draw_chart(&mut self, chart: &Chart) -> Option<String> {
+        if self.files.len() >= MAX_PICTURES {
+            return None;
+        }
+        let png = hq_export::render::chart_png(chart)?;
+        let (width, height) = png_size(&png)?;
+        self.files.push(Picture { png, width, height });
+        let key = format!("\u{0}chart{}", self.files.len());
+        self.by_src.insert(key.clone(), self.files.len() - 1);
+        Some(key)
+    }
+
     /// The picture's place in the file, loading it the first time, or `None` if it is left out.
     fn place(&mut self, src: &str) -> Option<usize> {
         if let Some(&n) = self.by_src.get(src) {
@@ -436,6 +639,31 @@ impl Media<'_> {
             }
         }
     }
+}
+
+/// A chart the file could not draw, as the numbers it holds: its title, then a table.
+fn chart_table(chart: &Chart) -> Vec<Item> {
+    let plain = |cell: &[hq_export::doc::Inline]| hq_export::doc::plain_text(cell);
+    let t = chart.table();
+    let mut rows = vec![t.header.iter().map(|c| plain(c)).collect::<Vec<String>>()];
+    rows.extend(t.rows.iter().map(|r| r.iter().map(|c| plain(c)).collect()));
+    let mut out = Vec::new();
+    if let Some(title) = &chart.title {
+        out.push(Item::Paragraph(vec![Run {
+            text: title.clone(),
+            bold: true,
+            ..Run::default()
+        }]));
+    }
+    out.push(Item::Table(rows));
+    out
+}
+
+/// The pixel size a PNG's header states.
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    let w = u32::from_be_bytes(png.get(16..20)?.try_into().ok()?);
+    let h = u32::from_be_bytes(png.get(20..24)?.try_into().ok()?);
+    (w > 0 && h > 0).then_some((w, h))
 }
 
 fn picture_xml(id: u32, rid: usize, alt: &str, (x, y, w, h): (i64, i64, i64, i64)) -> String {
@@ -484,26 +712,26 @@ fn master_part() -> String {
     let level = |n: u32, size: u32| {
         let mar = INDENT * i64::from(n);
         format!(
-            "<a:lvl{n}pPr marL=\"{mar}\" indent=\"-{INDENT}\" algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\"><a:lnSpc><a:spcPct val=\"100000\"/></a:lnSpc><a:spcBef><a:spcPts val=\"600\"/></a:spcBef><a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/><a:defRPr sz=\"{size}\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill><a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/></a:defRPr></a:lvl{n}pPr>"
+            "<a:lvl{n}pPr marL=\"{mar}\" indent=\"-{INDENT}\" algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\"><a:lnSpc><a:spcPct val=\"105000\"/></a:lnSpc><a:spcBef><a:spcPts val=\"1000\"/></a:spcBef><a:buFont typeface=\"Arial\"/><a:buChar char=\"&#8226;\"/><a:defRPr sz=\"{size}\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill><a:latin typeface=\"+mn-lt\"/><a:ea typeface=\"+mn-ea\"/><a:cs typeface=\"+mn-cs\"/></a:defRPr></a:lvl{n}pPr>"
         )
     };
     let body_levels: String = (1..=5)
         .map(|n| level(n, if n == 1 { BODY_SIZE } else { NESTED_SIZE }))
         .collect();
     format!(
-        "{XML}<p:sldMaster xmlns:a=\"{NS_A}\" xmlns:r=\"{NS_R}\" xmlns:p=\"{NS_P}\"><p:cSld><p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title Placeholder 1\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{MARGIN}\" y=\"457200\"/><a:ext cx=\"{tw}\" cy=\"{TITLE_H}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert=\"horz\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" rtlCol=\"0\" anchor=\"ctr\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>Title</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Text Placeholder 2\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{MARGIN}\" y=\"{BODY_TOP}\"/><a:ext cx=\"{tw}\" cy=\"{BODY_H}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert=\"horz\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" rtlCol=\"0\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr lvl=\"0\"/><a:r><a:rPr lang=\"en-US\"/><a:t>Text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/><p:sldLayoutId id=\"2147483650\" r:id=\"rId2\"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\"><a:lnSpc><a:spcPct val=\"90000\"/></a:lnSpc><a:spcBef><a:spcPct val=\"0\"/></a:spcBef><a:buNone/><a:defRPr sz=\"{TITLE_SIZE}\" b=\"1\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx1\"/></a:solidFill><a:latin typeface=\"+mj-lt\"/><a:ea typeface=\"+mj-ea\"/><a:cs typeface=\"+mj-cs\"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>{body_levels}</p:bodyStyle><p:otherStyle><a:defPPr><a:defRPr lang=\"en-US\"/></a:defPPr></p:otherStyle></p:txStyles></p:sldMaster>",
+        "{XML}<p:sldMaster xmlns:a=\"{NS_A}\" xmlns:r=\"{NS_R}\" xmlns:p=\"{NS_P}\"><p:cSld><p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr><p:sp><p:nvSpPr><p:cNvPr id=\"20\" name=\"Accent bar\"/><p:cNvSpPr/><p:nvPr userDrawn=\"1\"/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{SLIDE_W}\" cy=\"{BAR_H}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:solidFill><a:schemeClr val=\"accent1\"/></a:solidFill><a:ln><a:noFill/></a:ln></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang=\"en-US\"/></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"Title Placeholder 1\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"title\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{MARGIN}\" y=\"457200\"/><a:ext cx=\"{tw}\" cy=\"{TITLE_H}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert=\"horz\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" rtlCol=\"0\" anchor=\"ctr\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:r><a:rPr lang=\"en-US\"/><a:t>Title</a:t></a:r></a:p></p:txBody></p:sp><p:sp><p:nvSpPr><p:cNvPr id=\"3\" name=\"Text Placeholder 2\"/><p:cNvSpPr><a:spLocks noGrp=\"1\"/></p:cNvSpPr><p:nvPr><p:ph type=\"body\" idx=\"1\"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{MARGIN}\" y=\"{BODY_TOP}\"/><a:ext cx=\"{tw}\" cy=\"{BODY_H}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr vert=\"horz\" lIns=\"91440\" tIns=\"45720\" rIns=\"91440\" bIns=\"45720\" rtlCol=\"0\"><a:normAutofit/></a:bodyPr><a:lstStyle/><a:p><a:pPr lvl=\"0\"/><a:r><a:rPr lang=\"en-US\"/><a:t>Text</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\" accent1=\"accent1\" accent2=\"accent2\" accent3=\"accent3\" accent4=\"accent4\" accent5=\"accent5\" accent6=\"accent6\" hlink=\"hlink\" folHlink=\"folHlink\"/><p:sldLayoutIdLst><p:sldLayoutId id=\"2147483649\" r:id=\"rId1\"/><p:sldLayoutId id=\"2147483650\" r:id=\"rId2\"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn=\"l\" defTabSz=\"914400\" rtl=\"0\" eaLnBrk=\"1\" latinLnBrk=\"0\" hangingPunct=\"1\"><a:lnSpc><a:spcPct val=\"90000\"/></a:lnSpc><a:spcBef><a:spcPct val=\"0\"/></a:spcBef><a:buNone/><a:defRPr sz=\"{TITLE_SIZE}\" b=\"1\" kern=\"1200\"><a:solidFill><a:schemeClr val=\"tx2\"/></a:solidFill><a:latin typeface=\"+mj-lt\"/><a:ea typeface=\"+mj-ea\"/><a:cs typeface=\"+mj-cs\"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>{body_levels}</p:bodyStyle><p:otherStyle><a:defPPr><a:defRPr lang=\"en-US\"/></a:defPPr></p:otherStyle></p:txStyles></p:sldMaster>",
         tw = SLIDE_W - 2 * MARGIN,
     )
 }
 
-/// Neutral grays only: the deck takes a color from the person, not from the writer.
+/// The house blue and a few companions for charts and shapes. A card's own colours still win.
 fn theme_part() -> String {
     let fill = "<a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:fillStyleLst>";
     let line = "<a:lnStyleLst><a:ln w=\"6350\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln><a:ln w=\"12700\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln><a:ln w=\"19050\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln></a:lnStyleLst>";
     let effect = "<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>";
     let bg = "<a:bgFillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:bgFillStyleLst>";
     format!(
-        "{XML}<a:theme xmlns:a=\"{NS_A}\" name=\"HQ Slides\"><a:themeElements><a:clrScheme name=\"Neutral\"><a:dk1><a:srgbClr val=\"000000\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"404040\"/></a:dk2><a:lt2><a:srgbClr val=\"F2F2F2\"/></a:lt2><a:accent1><a:srgbClr val=\"595959\"/></a:accent1><a:accent2><a:srgbClr val=\"7F7F7F\"/></a:accent2><a:accent3><a:srgbClr val=\"A6A6A6\"/></a:accent3><a:accent4><a:srgbClr val=\"BFBFBF\"/></a:accent4><a:accent5><a:srgbClr val=\"D9D9D9\"/></a:accent5><a:accent6><a:srgbClr val=\"262626\"/></a:accent6><a:hlink><a:srgbClr val=\"404040\"/></a:hlink><a:folHlink><a:srgbClr val=\"7F7F7F\"/></a:folHlink></a:clrScheme><a:fontScheme name=\"Plain\"><a:majorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme><a:fmtScheme name=\"Plain\">{fill}{line}{effect}{bg}</a:fmtScheme></a:themeElements></a:theme>"
+        "{XML}<a:theme xmlns:a=\"{NS_A}\" name=\"HQ Slides\"><a:themeElements><a:clrScheme name=\"HQ\"><a:dk1><a:srgbClr val=\"222222\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"1F4E79\"/></a:dk2><a:lt2><a:srgbClr val=\"F2F6FA\"/></a:lt2><a:accent1><a:srgbClr val=\"1F4E79\"/></a:accent1><a:accent2><a:srgbClr val=\"E07B00\"/></a:accent2><a:accent3><a:srgbClr val=\"2A9D5C\"/></a:accent3><a:accent4><a:srgbClr val=\"C0392B\"/></a:accent4><a:accent5><a:srgbClr val=\"8E5BB5\"/></a:accent5><a:accent6><a:srgbClr val=\"5F6B73\"/></a:accent6><a:hlink><a:srgbClr val=\"1F4E79\"/></a:hlink><a:folHlink><a:srgbClr val=\"5F6B73\"/></a:folHlink></a:clrScheme><a:fontScheme name=\"HQ\"><a:majorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme><a:fmtScheme name=\"Plain\">{fill}{line}{effect}{bg}</a:fmtScheme></a:themeElements></a:theme>"
     )
 }
 
