@@ -93,7 +93,7 @@ fn is_known_function(name: &str) -> bool {
 }
 
 /// A date cell's `YYYY-MM-DD[THH:MM:SS]` text as a spreadsheet serial (days since 1899-12-30).
-fn serial_of(iso: &str) -> Option<f64> {
+pub(crate) fn serial_of(iso: &str) -> Option<f64> {
     let epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)?.and_hms_opt(0, 0, 0)?;
     let when = chrono::NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%S")
         .ok()
@@ -179,6 +179,15 @@ fn looks_like_number(text: &str) -> bool {
 
 /// Imports the workbook at `file` as one note in `vault`. Never replaces a note.
 pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Result<ImportReport> {
+    if matches!(
+        file.extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("csv" | "tsv")
+    ) {
+        return crate::import_csv::import_csv(vault, file, opts);
+    }
     let bytes =
         std::fs::read(file).with_context(|| format!("{} cannot be read", file.display()))?;
     let book = read_formulas(&bytes, &Limits::default(), &FormulaCaps::default())
@@ -475,11 +484,13 @@ pub fn report_text(r: &ImportReport) -> String {
         r.path,
         r.bytes.div_ceil(1024)
     );
-    let _ = writeln!(
-        out,
-        "{kept} formula{} kept and calculated here, {frozen} saved as the value the file held.",
-        if kept == 1 { "" } else { "s" }
-    );
+    if kept + frozen > 0 {
+        let _ = writeln!(
+            out,
+            "{kept} formula{} kept and calculated here, {frozen} saved as the value the file held.",
+            if kept == 1 { "" } else { "s" }
+        );
+    }
     if !r.frozen_by.is_empty() {
         let mut by: Vec<_> = r.frozen_by.iter().collect();
         by.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));

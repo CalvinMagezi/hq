@@ -46,11 +46,11 @@ fn kind_of(file: &Path) -> Result<&'static str> {
         .map(str::to_ascii_lowercase)
         .as_deref()
     {
-        Some("xlsx") | Some("xlsm") => Ok("sheet"),
+        Some("xlsx") | Some("xlsm") | Some("csv") | Some("tsv") => Ok("sheet"),
         Some("docx") => Ok("doc"),
         Some("pptx") => Ok("slides"),
         _ => bail!(
-            "office_open reads .xlsx, .docx and .pptx files; for anything else use vault_import"
+            "office_open reads .xlsx, .csv, .tsv, .docx and .pptx files; for anything else use vault_import"
         ),
     }
 }
@@ -296,10 +296,21 @@ pub async fn open_file(
                 }
             ));
         }
-        warnings.push(
-            "cell colours, fonts and pictures in the workbook are not carried (percent and currency formats are kept as column types); the note holds the cells and the charts named above"
-                .into(),
-        );
+        let is_csv = file
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("csv") || e.eq_ignore_ascii_case("tsv"));
+        if is_csv {
+            warnings.push(
+                "a CSV holds text only: column types (date, int, num, text) were chosen from the values, and a column with a leading zero stays text. Check them before sending the sheet on"
+                    .into(),
+            );
+        } else {
+            warnings.push(
+                "cell colours, fonts and pictures in the workbook are not carried (percent and currency formats are kept as column types); the note holds the cells and the charts named above"
+                    .into(),
+            );
+        }
         return Ok(Opened {
             note: report.path.clone(),
             kind,
@@ -441,12 +452,12 @@ impl HqTool for OfficeOpenTool {
 
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Open an Excel, Word or PowerPoint file you were sent or uploaded, so you can change it and send it back. Edit an existing xlsx docx pptx someone else made",
+            "Open an Excel, Word or PowerPoint file you were sent or uploaded, so you can change it and send it back. Edit an existing xlsx docx pptx someone else made, or turn a csv statement into a sheet",
         )
     }
 
     fn description(&self) -> &str {
-        "Open an .xlsx, .docx or .pptx file that HQ did not make (an upload, an attachment) as a note you can change with \
+        "Open an .xlsx, .csv, .docx or .pptx file that HQ did not make (an upload, an attachment) as a note you can change with \
          `office_edit` and send back with `office_export`. `file` is its path in the vault. A workbook keeps its formulas \
          and tabs; a Word file keeps headings, lists, tables, bold and italic; a deck becomes one card per slide with its \
          speaker notes. Still pictures (png, jpeg, gif, webp) in a Word file or deck are kept where they sat, and the common charts in them come back as data-only `chart` blocks; other charts, \
@@ -460,7 +471,7 @@ impl HqTool for OfficeOpenTool {
             "type": "object",
             "required": ["file"],
             "properties": {
-                "file": {"type": "string", "description": "Vault-relative path of the .xlsx, .docx or .pptx file, such as `_media/budget.xlsx`."},
+                "file": {"type": "string", "description": "Vault-relative path of the .xlsx, .csv, .docx or .pptx file, such as `_media/budget.xlsx`."},
                 "folder": {"type": "string", "description": "Vault-relative folder for the note, default Notebooks/Office."},
                 "title": {"type": "string", "description": "The note's title, default the file's own title or its name."}
             }
