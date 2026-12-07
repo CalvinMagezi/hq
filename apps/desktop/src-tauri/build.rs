@@ -41,6 +41,7 @@ const COMMANDS: &[&str] = &[
     "terminals_complete",
     "terminals_choose_folder",
     "workspace_show",
+    "workspace_sidebar",
 ];
 
 fn main() {

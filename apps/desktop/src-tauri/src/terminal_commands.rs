@@ -100,3 +100,10 @@ pub async fn workspace_show(
     let view = hq_desktop::workspace::View::parse(&view).ok_or("that is not a view")?;
     crate::workspace::show_view(&app, &desktop, view).await
 }
+
+/// Tells the shell how wide the sidebar is, so the covering views start where it ends. Returns the
+/// width that was used (the page's own is made usable first).
+#[tauri::command]
+pub async fn workspace_sidebar(app: tauri::AppHandle, width: f64) -> Reply<f64> {
+    Ok(crate::workspace::set_sidebar(&app, width))
+}

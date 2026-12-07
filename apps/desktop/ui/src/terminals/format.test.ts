@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agentRows, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { agentRows, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -23,6 +23,13 @@ describe('the sidebar words', () => {
     expect(folderName('/')).toBe('/')
     expect(spaceTitle({ id: 's1', folder: '/a/hq-oss', tabs: [], active_tab: '' })).toBe('hq-oss')
     expect(spaceTitle({ id: 's1', name: 'Work', folder: '/a/hq-oss', tabs: [], active_tab: '' })).toBe('Work')
+  })
+
+  test('a collapsed space shows one letter', () => {
+    expect(initial('kolaborate-monorepo')).toBe('K')
+    expect(initial('~/docs')).toBe('D')
+    expect(initial('7up')).toBe('7')
+    expect(initial('///')).toBe('·')
   })
 
   test('how far from upstream: behind first, nothing when level', () => {

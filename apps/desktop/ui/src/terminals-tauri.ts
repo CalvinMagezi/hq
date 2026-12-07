@@ -14,6 +14,7 @@ export const tauriBackend: Backend = {
   detach: (pane) => invoke('terminal_detach', { pane }),
   complete: (typed) => invoke('terminals_complete', { typed }),
   chooseFolder: () => invoke('terminals_choose_folder'),
+  setSidebar: (width) => invoke('workspace_sidebar', { width }),
   show: (view) => invoke('workspace_show', { view }),
   onPane: (handler) => listen<PaneEvent>('terminal-event', (e) => handler(e.payload)),
   onCommand: (handler) => listen<string>('terminals-command', (e) => handler(e.payload)),

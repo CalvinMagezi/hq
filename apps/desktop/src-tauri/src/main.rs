@@ -106,6 +106,7 @@ fn main() {
         .manage(terminals.clone())
         .manage(startup)
         .manage(workspace::Current::default())
+        .manage(workspace::Sidebar::default())
         .invoke_handler(commands::handler())
         .menu(menu::build)
         .on_menu_event(menu::handle)
