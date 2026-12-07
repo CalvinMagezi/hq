@@ -18,6 +18,8 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
     "google_workspace",
     "convert_to_markdown",
     "vault_import",
+    // A workbook, document or deck someone else made, opened as a note.
+    "office_open",
     "ocr_extract_text",
     "agent_read_inbox",
     "harness_session_logs",

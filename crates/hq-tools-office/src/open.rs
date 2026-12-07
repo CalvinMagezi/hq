@@ -1,0 +1,396 @@
+//! `office_open`: take an Excel, Word or PowerPoint file HQ did not make and turn it into a note
+//! the agent can change with `office_edit` and send back out with `office_export`.
+//!
+//! Until now a file that came from somewhere else (an upload, a mail attachment, a file a
+//! colleague sent) could only be read as text with `vault_import`, which keeps no formula, or be
+//! rebuilt by hand from that text. This opens it as a native note instead: a workbook keeps every
+//! formula the engine can calculate (`hq-suite-adapter::import`), a Word file keeps its headings,
+//! lists, tables, bold and italic, and a deck keeps its cards and speaker notes. What the note
+//! cannot hold (pictures, charts, hidden tabs, formulas the engine does not know) is said in
+//! `warnings`, so the agent tells the owner before the file goes back out. The original is never
+//! changed.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use async_trait::async_trait;
+use hq_convert::ingest::{ConvertOptions, convert_file};
+use hq_suite_adapter::author::{Kind, create_note};
+use hq_suite_adapter::import::{self, ImportOptions};
+use serde_json::{Value, json};
+
+use hq_tool_api::registry::HqTool;
+
+const DEFAULT_FOLDER: &str = "Notebooks/Office";
+/// Pictures named in a warning before the rest are only counted.
+const MAX_NAMED: usize = 5;
+
+pub struct OfficeOpenTool {
+    pub(crate) vault: PathBuf,
+}
+
+/// What opening a file made.
+#[derive(Debug)]
+pub struct Opened {
+    pub note: String,
+    pub kind: &'static str,
+    pub summary: String,
+    pub warnings: Vec<String>,
+}
+
+/// Which kind of note a file becomes, from its extension.
+fn kind_of(file: &Path) -> Result<&'static str> {
+    match file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("xlsx") | Some("xlsm") => Ok("sheet"),
+        Some("docx") => Ok("doc"),
+        Some("pptx") => Ok("slides"),
+        _ => bail!(
+            "office_open reads .xlsx, .docx and .pptx files; for anything else use vault_import"
+        ),
+    }
+}
+
+/// The file's real path, inside the vault and not through a link.
+fn resolve(vault: &Path, rel: &str) -> Result<PathBuf> {
+    let rel = rel.trim().trim_start_matches("./");
+    if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') || rel.contains("..") {
+        bail!("`file` must be a path inside the vault, such as `_media/budget.xlsx`");
+    }
+    hq_tool_api::util::assert_within_vault(vault, rel)?;
+    let mut cur = vault.to_path_buf();
+    for part in rel.split('/') {
+        cur.push(part);
+        if std::fs::symlink_metadata(&cur).is_ok_and(|m| m.file_type().is_symlink()) {
+            bail!("`{rel}` goes through a link, which office_open does not follow");
+        }
+    }
+    if !cur.is_file() {
+        bail!("no file at `{rel}` in the vault");
+    }
+    Ok(cur)
+}
+
+fn stem_title(file: &Path) -> String {
+    file.file_stem()
+        .map(|s| s.to_string_lossy().replace(['_', '-'], " "))
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Opened file".into())
+}
+
+/// `*[image: Field photo]*`, the line the importer leaves where a picture sat.
+fn picture_alt(line: &str) -> Option<&str> {
+    let t = line.trim();
+    let inner = t.strip_prefix("*[image")?.strip_suffix("]*")?;
+    Some(inner.trim_start_matches(':').trim())
+}
+
+/// Takes the picture placeholders out of imported Markdown and says what was left behind.
+fn drop_pictures(md: &str) -> (String, Vec<String>) {
+    let mut kept = Vec::new();
+    let mut alts = Vec::new();
+    for line in md.lines() {
+        match picture_alt(line) {
+            Some(alt) => alts.push(alt.to_string()),
+            None => kept.push(line),
+        }
+    }
+    let mut out = kept.join("\n");
+    out.push('\n');
+    let mut warnings = Vec::new();
+    if !alts.is_empty() {
+        let named: Vec<&str> = alts
+            .iter()
+            .map(String::as_str)
+            .filter(|a| !a.is_empty())
+            .take(MAX_NAMED)
+            .collect();
+        let mut w = format!(
+            "{} picture{} in the original {} not carried into the note",
+            alts.len(),
+            if alts.len() == 1 { "" } else { "s" },
+            if alts.len() == 1 { "is" } else { "are" },
+        );
+        if !named.is_empty() {
+            w.push_str(&format!(" ({})", named.join(", ")));
+        }
+        w.push_str("; a file exported from this note will not have them");
+        warnings.push(w);
+    }
+    (out, warnings)
+}
+
+/// A converted deck as hqmd cards: `## Slide 2: Title` becomes `## Title`, and the `### Notes`
+/// section becomes the card's `<!-- notes: -->` comment. Returns the text and how many slides
+/// were hidden in the original (a card has no hidden state, so they are shown).
+fn deck_cards(md: &str) -> (String, usize) {
+    let mut hidden = 0;
+    let mut cards: Vec<Vec<&str>> = vec![Vec::new()];
+    for line in md.lines() {
+        if line.starts_with("## ") {
+            cards.push(Vec::new());
+        }
+        cards.last_mut().expect("one card exists").push(line);
+    }
+    let mut out = Vec::new();
+    for card in cards {
+        let Some((head, rest)) = card.split_first() else {
+            continue;
+        };
+        if !head.starts_with("## ") {
+            out.extend(card.iter().map(|l| l.to_string()));
+            continue;
+        }
+        let mut title = head[3..].trim().to_string();
+        if let Some(t) = title.strip_suffix(" (hidden)") {
+            hidden += 1;
+            title = t.to_string();
+        }
+        if let Some(after) = title.strip_prefix("Slide ") {
+            let digits = after.chars().take_while(char::is_ascii_digit).count();
+            if digits > 0 {
+                let rest_title = after[digits..].trim_start_matches(':').trim();
+                // A slide with no title keeps a number so the card is not empty.
+                title = if rest_title.is_empty() {
+                    format!("Slide {}", &after[..digits])
+                } else {
+                    rest_title.to_string()
+                };
+            }
+        }
+        let notes_at = rest.iter().position(|l| l.trim() == "### Notes");
+        let (body, notes) = match notes_at {
+            Some(i) => (&rest[..i], rest[i + 1..].join("\n").trim().to_string()),
+            None => (rest, String::new()),
+        };
+        out.push(format!("## {title}"));
+        if !notes.is_empty() {
+            // A comment cannot hold its own closer.
+            out.push(format!("<!-- notes: {} -->", notes.replace("-->", "->")));
+        }
+        out.extend(body.iter().map(|l| l.to_string()));
+    }
+    let mut text = out.join("\n");
+    text.push('\n');
+    (text, hidden)
+}
+
+/// Opens `rel` (a file in the vault) as a note in `folder`.
+pub async fn open_file(
+    vault: &Path,
+    rel: &str,
+    folder: Option<&str>,
+    title: Option<&str>,
+) -> Result<Opened> {
+    let file = resolve(vault, rel)?;
+    let kind = kind_of(&file)?;
+    let folder = folder
+        .map(str::trim)
+        .filter(|f| !f.is_empty())
+        .unwrap_or(DEFAULT_FOLDER);
+    let title = title
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string);
+    if kind == "sheet" {
+        let (v, f, fo, t) = (
+            vault.to_path_buf(),
+            file.clone(),
+            folder.to_string(),
+            title.clone(),
+        );
+        let report = tokio::task::spawn_blocking(move || {
+            import::import_workbook(
+                &v,
+                &f,
+                &ImportOptions {
+                    title: t,
+                    folder: Some(fo),
+                },
+            )
+        })
+        .await??;
+        let mut warnings = Vec::new();
+        let frozen: usize = report.sheets.iter().map(|s| s.frozen).sum();
+        if frozen > 0 {
+            let why: Vec<String> = report
+                .frozen_by
+                .iter()
+                .map(|(k, n)| format!("{k} ({n})"))
+                .collect();
+            warnings.push(format!(
+                "{frozen} formula{} kept as the value the file last saved, not as a formula: {}",
+                if frozen == 1 { " is" } else { "s are" },
+                why.join(", ")
+            ));
+        }
+        let differs: usize = report.sheets.iter().map(|s| s.differs_total).sum();
+        if differs > 0 {
+            let at: Vec<String> = report
+                .sheets
+                .iter()
+                .flat_map(|s| s.differs.iter().map(|c| format!("{}!{c}", s.name)))
+                .take(MAX_NAMED * 2)
+                .collect();
+            warnings.push(format!(
+                "{differs} calculated cell{} differ from the value the file saved (check {})",
+                if differs == 1 { "" } else { "s" },
+                at.join(", ")
+            ));
+        }
+        if !report.hidden_skipped.is_empty() {
+            warnings.push(format!(
+                "hidden tabs left out: {}",
+                report.hidden_skipped.join(", ")
+            ));
+        }
+        warnings.push(
+            "formatting, charts and pictures in the workbook are not carried; the note holds the cells"
+                .into(),
+        );
+        return Ok(Opened {
+            note: report.path.clone(),
+            kind,
+            summary: import::report_text(&report),
+            warnings,
+        });
+    }
+
+    let opts = ConvertOptions::default();
+    let converted = convert_file(&file, &opts)
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut warnings: Vec<String> = converted
+        .report
+        .warnings
+        .iter()
+        .map(|w| w.detail.clone())
+        .collect();
+    let (text, pic_warnings) = drop_pictures(&converted.markdown);
+    warnings.extend(pic_warnings);
+    let (kind_enum, text) = if kind == "slides" {
+        let (cards, hidden) = deck_cards(&text);
+        if hidden > 0 {
+            warnings.push(format!(
+                "{hidden} hidden slide{} will show in the deck made from this note",
+                if hidden == 1 { "" } else { "s" }
+            ));
+        }
+        (Kind::Slides, cards)
+    } else {
+        (Kind::Doc, text)
+    };
+    if text.trim().is_empty() {
+        bail!("that file has no text to open");
+    }
+    // The file's own title wins over its name: a document that opens with a heading is named by it.
+    let first_heading = text
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("# "))
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty());
+    let title = title
+        .or_else(|| converted.title.clone().filter(|t| !t.trim().is_empty()))
+        .or(first_heading)
+        .unwrap_or_else(|| stem_title(&file));
+    let note = create_note(vault, kind_enum, &title, Some(folder), Some(&text), &[])
+        .context("the opened file would not make a valid note")?;
+    let stats = &converted.report.stats;
+    let summary = if kind == "slides" {
+        format!(
+            "Opened as a deck note, one card per slide ({} words).",
+            stats.words
+        )
+    } else {
+        format!(
+            "Opened as a document note: {} headings, {} tables, {} list items, {} words.",
+            stats.headings, stats.tables, stats.list_items, stats.words
+        )
+    };
+    Ok(Opened {
+        note,
+        kind,
+        summary,
+        warnings,
+    })
+}
+
+#[async_trait]
+impl HqTool for OfficeOpenTool {
+    fn name(&self) -> &str {
+        "office_open"
+    }
+
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Open an Excel, Word or PowerPoint file you were sent or uploaded, so you can change it and send it back. Edit an existing xlsx docx pptx someone else made",
+        )
+    }
+
+    fn description(&self) -> &str {
+        "Open an .xlsx, .docx or .pptx file that HQ did not make (an upload, an attachment) as a note you can change with \
+         `office_edit` and send back with `office_export`. `file` is its path in the vault. A workbook keeps its formulas \
+         and tabs; a Word file keeps headings, lists, tables, bold and italic; a deck becomes one card per slide with its \
+         speaker notes. Pictures, charts and cell formatting are not carried, and `warnings` says what was left out: tell \
+         the owner before sending the new file. The original is never changed and a note is never replaced (a second open \
+         makes a second note). Optional `folder` (default Notebooks/Office) and `title`. Returns `note` and its `kind`."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["file"],
+            "properties": {
+                "file": {"type": "string", "description": "Vault-relative path of the .xlsx, .docx or .pptx file, such as `_media/budget.xlsx`."},
+                "folder": {"type": "string", "description": "Vault-relative folder for the note, default Notebooks/Office."},
+                "title": {"type": "string", "description": "The note's title, default the file's own title or its name."}
+            }
+        })
+    }
+
+    fn category(&self) -> &str {
+        "office"
+    }
+
+    async fn execute(&self, args: Value) -> Result<Value> {
+        let file = hq_tool_api::util::arg_str(&args, "file");
+        let folder = hq_tool_api::util::arg_str(&args, "folder");
+        let title = hq_tool_api::util::arg_str(&args, "title");
+        let opened = open_file(
+            &self.vault,
+            &file,
+            Some(folder.as_str()),
+            Some(title.as_str()),
+        )
+        .await?;
+        let next = match opened.kind {
+            "sheet" => {
+                "Read it with office_edit (action `blocks`), change cells, then office_export xlsx."
+            }
+            "slides" => {
+                "Read the cards with office_edit (action `cards`), change them, then office_export pptx."
+            }
+            _ => {
+                "Read it with office_edit (action `blocks`), change blocks, then office_export docx."
+            }
+        };
+        Ok(json!({
+            "note": opened.note,
+            "kind": opened.kind,
+            "source": file,
+            "summary": opened.summary,
+            "warnings": opened.warnings,
+            "next": next,
+        }))
+    }
+}
+
+#[cfg(test)]
+#[path = "open_tests.rs"]
+mod tests;

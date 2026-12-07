@@ -328,25 +328,43 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
         }
     }
 
-    // A column is a date column when most of its numbers are dates.
+    // A column is a date column when most of its numbers are dates, and a number column when
+    // every cell in it is a number or a formula: a file written as numbers must stay numbers
+    // when it is written out again, or `SUM` over it would add up text and answer 0.
     let blocks: Vec<String> = tabs
         .iter()
         .enumerate()
         .map(|(si, t)| {
             let types: Vec<&str> = (0..t.cols)
                 .map(|c| {
-                    let (mut dates, mut numbers) = (0usize, 0usize);
-                    for r in 1..t.rows {
-                        if let Some(&i) = t.at.get(&(r as u32, c as u32)) {
+                    let (mut dates, mut numbers, mut others) = (0usize, 0usize, 0usize);
+                    let (mut formulas, mut fractions) = (0usize, 0usize);
+                    for (r, row) in texts[si].iter().enumerate().skip(1) {
+                        if kept_cells[si].contains(&(r as u32, c as u32)) {
+                            formulas += 1;
+                        } else if let Some(&i) = t.at.get(&(r as u32, c as u32)) {
                             match t.sheet.cells[i].kind {
                                 ValueKind::Date => dates += 1,
-                                ValueKind::Number => numbers += 1,
-                                _ => {}
+                                ValueKind::Number => {
+                                    numbers += 1;
+                                    if row[c].trim().parse::<f64>().is_ok_and(|n| n.fract() != 0.0)
+                                    {
+                                        fractions += 1;
+                                    }
+                                }
+                                _ if row[c].trim().is_empty() => {}
+                                _ => others += 1,
                             }
                         }
                     }
                     if dates > 0 && dates >= numbers {
                         "date"
+                    } else if numbers + formulas > 0 && dates == 0 && others == 0 {
+                        if formulas > 0 || fractions > 0 {
+                            "num"
+                        } else {
+                            "int"
+                        }
                     } else {
                         "text"
                     }

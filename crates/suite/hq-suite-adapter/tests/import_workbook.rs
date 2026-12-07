@@ -186,3 +186,15 @@ fn an_import_never_replaces_a_note() {
     assert_ne!(first.path, again.path);
     assert!(vault.join(&first.path).exists());
 }
+
+#[test]
+fn a_column_of_numbers_stays_numbers_so_a_sum_over_it_adds_up() {
+    let (dir, r) = imported();
+    let note = std::fs::read_to_string(dir.path().join("vault").join(&r.path)).unwrap();
+    // `amount` holds numbers and a total formula, so it is `num`; the account reference and the
+    // kind column are text, so neither is turned into a number.
+    assert!(
+        note.contains(r#"types="date,num,text,text""#),
+        "the ledger's column types: {note}"
+    );
+}
