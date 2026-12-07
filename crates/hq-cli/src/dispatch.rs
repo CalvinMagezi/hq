@@ -321,7 +321,11 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Errors { target, lines } => commands::logs::run(&target, lines, false, true),
         Commands::Follow { target } => commands::logs::run(&target, 30, true, false),
         Commands::Ps => commands::ps::run(config).await,
-        Commands::Space { json } => commands::space::run(json),
+        Commands::Space {
+            command: Some(crate::cli::SpaceCommand::Hook { event }),
+            ..
+        } => commands::space::run_hook(&event),
+        Commands::Space { json, .. } => commands::space::run(json),
 
         // Vault Operations
         Commands::Vault { sub, args } => commands::vault::run(config, &sub, &args).await,
