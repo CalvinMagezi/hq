@@ -481,3 +481,196 @@ fn every_row_a_card_offers_is_a_setting_the_chat_tool_may_also_change_or_an_owne
         assert!(KEYS.iter().any(|k| k.path == *key), "{key} is not in KEYS");
     }
 }
+
+/// The rules rows of the Memory card: a suggestion is not in use until Keep, Keep writes the pinned
+/// note as the owner, and taking a rule back leaves the note without it.
+#[tokio::test]
+async fn keeping_a_suggested_rule_writes_the_pinned_note_and_dropping_it_takes_it_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = WsState::new(dir.path().join("vault"), None);
+    let now = chrono::Utc::now().timestamp();
+    let (a, b) = state
+        .db
+        .with_conn(|c| {
+            let a = hq_db::standing_rules::insert(c, "Always use UGX.", "ugx", false, true, now)?;
+            let b = hq_db::standing_rules::insert(
+                c,
+                "Never use bullet lists.",
+                "bullet list",
+                true,
+                true,
+                now,
+            )?;
+            // A candidate has not come up twice yet and is never shown.
+            hq_db::standing_rules::insert(c, "Avoid emoji.", "emoji", true, false, now)?;
+            Ok((a, b))
+        })
+        .unwrap();
+    let key = |id: &str| format!("rule:{id}");
+    let note = state.vault_path.join(hq_memory::rules::NOTE_PATH);
+
+    let rows = rules::rows(&state);
+    assert_eq!(rows.len(), 2, "the candidate is not shown");
+    assert!(rows.iter().all(|r| r.value == json!("suggested")));
+    assert!(!note.exists(), "a suggestion writes nothing HQ reads");
+
+    rules::write(&state, &key(&a.id), &json!("kept")).unwrap();
+    let raw = std::fs::read_to_string(&note).unwrap();
+    assert!(raw.contains("pinned: true") && raw.contains("- Always use UGX."));
+    assert!(
+        !raw.contains("bullet lists"),
+        "the other is still only a suggestion"
+    );
+    let rows = rules::rows(&state);
+    assert_eq!(rows[0].value, json!("kept"), "kept rules come first");
+    let who = state
+        .db
+        .with_conn(|c| hq_db::provenance::pin_suggested_by(c, hq_memory::rules::NOTE_PATH, &raw))
+        .unwrap();
+    assert_eq!(who, None, "written as the owner, so HQ trusts the pin");
+
+    // Dropping the other changes nothing HQ reads; taking the kept one back unpins the note.
+    rules::write(&state, &key(&b.id), &json!("dropped")).unwrap();
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), raw);
+    rules::write(&state, &key(&a.id), &json!("suggested")).unwrap();
+    let raw = std::fs::read_to_string(&note).unwrap();
+    assert!(raw.contains("pinned: false") && !raw.contains("UGX"));
+
+    // A dropped rule stays on the card for a day so its Undo works, and is not offered again.
+    let rows = rules::rows(&state);
+    let dropped = rows.iter().find(|r| r.key == key(&b.id)).unwrap();
+    assert_eq!(dropped.value, json!("dropped"));
+    assert!(rules::write(&state, "rule:nope", &json!("kept")).is_err());
+    assert!(rules::write(&state, &key(&a.id), &json!("maybe")).is_err());
+    assert!(rules::write(&state, "daemon.x", &json!("kept")).is_err());
+}
+
+#[tokio::test]
+async fn no_more_than_ten_rules_can_be_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = WsState::new(dir.path().join("vault"), None);
+    let now = chrono::Utc::now().timestamp();
+    let ids: Vec<String> = state
+        .db
+        .with_conn(|c| {
+            (0..=hq_memory::rules::MAX_KEPT)
+                .map(|i| {
+                    Ok(hq_db::standing_rules::insert(
+                        c,
+                        &format!("Always do thing {i}."),
+                        &format!("thing{i}"),
+                        false,
+                        true,
+                        now,
+                    )?
+                    .id)
+                })
+                .collect()
+        })
+        .unwrap();
+    for id in &ids[..hq_memory::rules::MAX_KEPT] {
+        rules::write(&state, &format!("rule:{id}"), &json!("kept")).unwrap();
+    }
+    let refused = rules::write(
+        &state,
+        &format!("rule:{}", ids[hq_memory::rules::MAX_KEPT]),
+        &json!("kept"),
+    );
+    assert!(refused.unwrap_err().contains("Drop one first"));
+    let last = state
+        .db
+        .with_conn(|c| hq_db::standing_rules::get(c, &ids[hq_memory::rules::MAX_KEPT]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(last.status, hq_db::standing_rules::Status::Suggested);
+}
+
+#[tokio::test]
+async fn the_memory_card_names_a_kept_rule_that_hq_is_not_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = WsState::new(dir.path().join("vault"), None);
+    let now = chrono::Utc::now().timestamp();
+    let id = state
+        .db
+        .with_conn(|c| {
+            Ok(hq_db::standing_rules::insert(c, "Always use UGX.", "ugx", false, true, now)?.id)
+        })
+        .unwrap();
+    assert!(rules::unread_note(&state).is_none(), "nothing kept yet");
+    // Ten notes pinned ahead of it fill what HQ reads.
+    let notebooks = state.vault_path.join("Notebooks");
+    std::fs::create_dir_all(&notebooks).unwrap();
+    for i in 0..hq_vault::system::PINNED_CAP {
+        std::fs::write(
+            notebooks.join(format!("p{i}.md")),
+            "---\npinned: true\n---\nnote",
+        )
+        .unwrap();
+    }
+    rules::write(&state, &format!("rule:{id}"), &json!("kept")).unwrap();
+    assert!(
+        rules::unread_note(&state)
+            .unwrap()
+            .contains("not reading your rules note")
+    );
+    std::fs::remove_file(notebooks.join("p0.md")).unwrap();
+    assert!(rules::unread_note(&state).is_none());
+}
+
+/// A tap on a rule goes through the same engine as every other row: a summary, an Undo that puts
+/// the old choice back, and a refusal for an old card.
+#[tokio::test]
+async fn a_rule_row_takes_a_tap_an_undo_and_refuses_a_stale_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = WsState::new(dir.path().join("vault"), None);
+    let now = chrono::Utc::now().timestamp();
+    let id = state
+        .db
+        .with_conn(|c| {
+            Ok(hq_db::standing_rules::insert(c, "Always use UGX.", "ugx", false, true, now)?.id)
+        })
+        .unwrap();
+    let key = format!("rule:{id}");
+    let kept = ok(apply_to(
+        &state,
+        Card::Memory,
+        change(&key, json!("kept"), Some(json!("suggested"))),
+    )
+    .await);
+    assert_eq!(kept.summary, "Always use UGX.: Keep");
+    let undo = kept.undo.expect("keeping can be undone");
+    assert_eq!(
+        (undo.value.clone(), undo.expect.clone()),
+        (json!("suggested"), json!("kept"))
+    );
+    let dropped = ok(apply_to(
+        &state,
+        Card::Memory,
+        change(&key, json!("dropped"), Some(json!("kept"))),
+    )
+    .await);
+    assert_eq!(dropped.card.row(&key).unwrap().value, json!("dropped"));
+    match apply_to(
+        &state,
+        Card::Memory,
+        change(&key, undo.value, Some(undo.expect)),
+    )
+    .await
+    {
+        Err(Refusal::Changed(card)) => assert_eq!(card.row(&key).unwrap().value, json!("dropped")),
+        _ => panic!("an Undo from before the drop must be refused"),
+    }
+    let back = dropped.undo.expect("a drop can be undone within the day");
+    ok(apply_to(
+        &state,
+        Card::Memory,
+        change(&back.key, back.value, Some(back.expect)),
+    )
+    .await);
+    let now_rule = state
+        .db
+        .with_conn(|c| hq_db::standing_rules::get(c, &id))
+        .unwrap()
+        .unwrap();
+    assert_eq!(now_rule.status, hq_db::standing_rules::Status::Kept);
+}

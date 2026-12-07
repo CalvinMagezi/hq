@@ -45,6 +45,13 @@ suggestion. An agent may unpin its own suggestions but not the owner's pins.
 Pinning a note in a system folder through a claude.ai connector waits for the
 owner's approval, like any other write there.
 
+## A pin HQ writes for the owner
+
+`_system/STANDING_RULES.md` holds the standing rules the owner kept (`docs/STANDING_RULES.md`). It is
+written when the owner presses Keep on the Memory card, recorded as the owner's write, so it is a
+trusted pin from the first line. It sits after `Notebooks` in the walk below, so with ten pins ahead
+of it HQ would not read it; the Memory card says so when that happens.
+
 ## Which pins HQ reads
 
 HQ loads at most 10 pins into a chat (`hq_vault::system::PINNED_CAP`), found by one walk,

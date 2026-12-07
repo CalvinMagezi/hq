@@ -100,7 +100,9 @@ impl Card {
         match self {
             Card::Model => "the model every chat runs on",
             Card::Switches => "the weekly digests, tips and nudges HQ sends by itself",
-            Card::Memory => "what HQ saves about you and how it brings it up",
+            Card::Memory => {
+                "what HQ saves about you, the standing rules it suggests (\"show my rules\") and how it brings it up"
+            }
             Card::Topics => "topics on or off, and how long a quiet topic waits",
             Card::Notifications => "which kinds of update reach your phone, and a pause",
             Card::Spending => {

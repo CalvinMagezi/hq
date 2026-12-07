@@ -168,6 +168,15 @@ pub async fn run_adoption_digest(db: &Database, config: &HqConfig) -> Result<()>
             item.body.push('\n');
             item.body.push_str(&line);
         }
+        // Whether the rules the owner kept worked: said or corrected again since. Counted on this
+        // device from their own messages; the digest is device-only.
+        let rules = db
+            .with_conn(|c| hq_db::standing_rules::digest_lines(c, now.timestamp()))
+            .unwrap_or_default();
+        for line in rules {
+            item.body.push('\n');
+            item.body.push_str(&line);
+        }
         hq_db::value_items::emit(db, &item)?;
         info!(
             used = r.used_this_week.len(),

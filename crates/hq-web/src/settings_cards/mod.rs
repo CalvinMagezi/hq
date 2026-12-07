@@ -26,6 +26,7 @@ mod memory;
 mod model;
 mod notifications;
 mod rows;
+mod rules;
 mod spending;
 mod switches;
 #[cfg(test)]
