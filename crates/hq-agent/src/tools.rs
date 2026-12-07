@@ -208,11 +208,28 @@ impl ToolRegistry {
     /// Non-deferred tools are excluded since their full schemas are sent directly.
     /// Sorted by name for the same prompt-cache reason as `definitions()`.
     pub fn deferred_catalog(&self) -> Vec<(String, String)> {
-        let mut out: Vec<(String, String)> = self
+        self.deferred_catalog_entries()
+            .into_iter()
+            .map(|(name, hint, _)| (name, hint))
+            .collect()
+    }
+
+    /// [`Self::deferred_catalog`] with one more field: whether the tool has a search hint of its
+    /// own (keywords somebody wrote for it) rather than its description standing in for one. The
+    /// catalog in the prompt shortens only the second kind.
+    pub fn deferred_catalog_entries(&self) -> Vec<(String, String, bool)> {
+        let mut out: Vec<(String, String, bool)> = self
             .tools
             .iter()
             .filter(|(name, t)| self.is_deferred(name, t))
-            .map(|(_, t)| (t.name().to_string(), t.search_hint().to_string()))
+            .map(|(_, t)| {
+                let hint = t.search_hint();
+                (
+                    t.name().to_string(),
+                    hint.to_string(),
+                    hint != t.description(),
+                )
+            })
             .collect();
         out.sort_by(|a, b| a.0.cmp(&b.0));
         out
