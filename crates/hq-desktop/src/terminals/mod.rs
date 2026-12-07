@@ -1,0 +1,9 @@
+//! Terminals: the layout of spaces, tabs and split panes, kept on disk, and the live sessions
+//! behind them. The terminals live in a host of their own (`own_host`), so they outlive the app
+//! window and a restart of it, and HQ's own helper host and its sandbox policy are left alone.
+
+pub mod git;
+pub mod layout;
+pub mod own_host;
+pub mod session;
+pub mod store;
