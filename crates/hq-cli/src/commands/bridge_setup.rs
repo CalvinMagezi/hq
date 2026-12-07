@@ -13,9 +13,10 @@ use std::process::Command;
 /// Where the host's gate listens when `--setup` turns it on: loopback, where bridge traffic arrives.
 pub(crate) const GATE_LISTEN: &str = "127.0.0.1:7747";
 const LOOPBACK: &str = "127.0.0.1";
-/// The relay a computer set up this way uses unless `--relay` names another: the phone app's own
-/// default, so a phone on mobile data can still find a computer behind a home router.
-pub(crate) const SETUP_RELAY: &str = "default";
+/// The relay a computer set up this way uses unless `--relay` names another: none, like the phone
+/// app's own default (PR 971) and `hq bridge` everywhere else, so no third party carries even
+/// encrypted traffic. A phone on mobile data then needs a relay the owner runs (`--relay <url>`).
+pub(crate) const SETUP_RELAY: &str = "none";
 const SERVE_LABEL: &str = "com.hq.bridge";
 const SERVE_UNIT: &str = "hq-bridge.service";
 /// Coding agents a helper can be, by the command that starts them.
@@ -292,6 +293,23 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn setup_uses_no_relay_unless_told() {
+        // Calvin's 2026-12-05 decision: no third-party relay by default, on the phone or here.
+        assert_eq!(SETUP_RELAY, "none");
+        assert_eq!(
+            serve_args(SETUP_RELAY).unwrap(),
+            ["bridge", "serve", "--relay", "none"]
+        );
+        let unit = serve_unit(
+            Path::new("/home/example/.local/bin/hq"),
+            Path::new("/home/example"),
+            SETUP_RELAY,
+        )
+        .unwrap();
+        assert!(!unit.contains("default"));
     }
 
     #[test]
