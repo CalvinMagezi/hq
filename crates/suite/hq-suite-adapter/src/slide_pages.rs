@@ -11,8 +11,7 @@ use std::fmt::Write as _;
 
 use hq_suite_slides::{Card, Deck, Item, Layout, Picture, Run};
 
-const ACCENT: &str = "1F4E79";
-const BAND: &str = "F2F6FA";
+const DEFAULT_ACCENT: &str = "1F4E79";
 const RULE: &str = "D5DAE0";
 const MUTED: &str = "7F7F7F";
 const INK: &str = "1A1A1A";
@@ -120,6 +119,8 @@ fn weight(items: &[Item]) -> usize {
 }
 
 struct Build<'a> {
+    accent: String,
+    band: String,
     assets: Vec<(String, Vec<u8>)>,
     load: &'a dyn Fn(&str) -> Option<Picture>,
     files: usize,
@@ -134,6 +135,7 @@ impl Build<'_> {
     }
 
     fn items(&mut self, items: &[Item], size: f64) -> String {
+        let (accent, band) = (self.accent.clone(), self.band.clone());
         let mut out = String::new();
         let mut number = 0usize;
         for it in items {
@@ -145,7 +147,7 @@ impl Build<'_> {
                     let indent = f64::from(*level) * 26.0 * size / 24.0;
                     let _ = writeln!(
                         out,
-                        "#block(below: {b}pt, inset: (left: {indent}pt))[#grid(columns: ({g}pt, 1fr), text(fill: rgb(\"#{ACCENT}\"))[•], [{}])]",
+                        "#block(below: {b}pt, inset: (left: {indent}pt))[#grid(columns: ({g}pt, 1fr), text(fill: rgb(\"#{accent}\"))[•], [{}])]",
                         runs(rs),
                         b = size * 0.7,
                         g = size * 0.8,
@@ -156,7 +158,7 @@ impl Build<'_> {
                     let indent = f64::from(*level) * 26.0 * size / 24.0;
                     let _ = writeln!(
                         out,
-                        "#block(below: {b}pt, inset: (left: {indent}pt))[#grid(columns: ({g}pt, 1fr), text(fill: rgb(\"#{ACCENT}\"), weight: \"bold\")[{number}.], [{}])]",
+                        "#block(below: {b}pt, inset: (left: {indent}pt))[#grid(columns: ({g}pt, 1fr), text(fill: rgb(\"#{accent}\"), weight: \"bold\")[{number}.], [{}])]",
                         runs(rs),
                         b = size * 0.7,
                         g = size * 1.3,
@@ -168,13 +170,13 @@ impl Build<'_> {
                 Item::Code(c) => {
                     let _ = writeln!(
                         out,
-                        "#block(fill: rgb(\"#{BAND}\"), inset: 10pt, radius: 3pt, width: 100%, below: {}pt)[#text(size: {}pt)[#raw(block: true, \"{}\")]]",
+                        "#block(fill: rgb(\"#{band}\"), inset: 10pt, radius: 3pt, width: 100%, below: {}pt)[#text(size: {}pt)[#raw(block: true, \"{}\")]]",
                         size * 0.5,
                         size * 0.7,
                         c.replace('\\', "\\\\").replace('"', "\\\"")
                     );
                 }
-                Item::Table(rows) => out.push_str(&table(rows, size)),
+                Item::Table(rows) => out.push_str(&table(rows, size, &accent, &band)),
                 Item::Picture { src, alt } => match (self.load)(src) {
                     Some(p) => {
                         let name = self.asset("png", p.png);
@@ -209,6 +211,7 @@ impl Build<'_> {
     }
 
     fn slide(&mut self, deck: &Deck, card: &Card, scale: f64) -> String {
+        let accent = self.accent.clone();
         let all: Vec<Item> = card.columns.iter().flatten().cloned().collect();
         let w = weight(&all);
         let base = match w {
@@ -242,17 +245,18 @@ impl Build<'_> {
         let fill = bg.map_or(String::new(), |c| format!("fill: rgb(\"#{c}\"), "));
         let color = ink.unwrap_or_else(|| INK.into());
         format!(
-            "#page({fill}margin: (left: 64pt, right: 64pt, top: 96pt, bottom: 52pt), background: place(top + left, rect(width: 100%, height: 10pt, fill: rgb(\"#{ACCENT}\"))), footer: context {{ set text(size: 11pt, fill: rgb(\"#{MUTED}\")); align(right, counter(page).display()) }})[\n#set text(size: {size}pt, fill: rgb(\"#{color}\"))\n#place(top + left, dy: -62pt, text(size: 34pt, weight: \"bold\", fill: rgb(\"#{ACCENT}\"))[{}])\n{body}]\n",
+            "#page({fill}margin: (left: 64pt, right: 64pt, top: 96pt, bottom: 52pt), background: place(top + left, rect(width: 100%, height: 10pt, fill: rgb(\"#{accent}\"))), footer: context {{ set text(size: 11pt, fill: rgb(\"#{MUTED}\")); align(right, counter(page).display()) }})[\n#set text(size: {size}pt, fill: rgb(\"#{color}\"))\n#place(top + left, dy: -62pt, text(size: 34pt, weight: \"bold\", fill: rgb(\"#{accent}\"))[{}])\n{body}]\n",
             text(&card.title)
         )
     }
 
     fn title_slide(&mut self, deck: &Deck) -> String {
+        let accent = self.accent.clone();
         let bg = deck
             .look
             .background
             .clone()
-            .unwrap_or_else(|| ACCENT.into());
+            .unwrap_or_else(|| accent.clone());
         let ink = deck.look.color.clone().unwrap_or_else(|| "FFFFFF".into());
         let mut sub = String::new();
         for line in &deck.subtitle {
@@ -265,7 +269,7 @@ impl Build<'_> {
     }
 }
 
-fn table(rows: &[Vec<String>], size: f64) -> String {
+fn table(rows: &[Vec<String>], size: f64, accent: &str, band: &str) -> String {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let longest: Vec<usize> = (0..cols)
         .map(|c| {
@@ -283,7 +287,7 @@ fn table(rows: &[Vec<String>], size: f64) -> String {
     let fit = (832.0 - 20.0 * cols as f64) / (0.58 * chars as f64);
     let font = (size * 0.78).min(fit).max(10.0);
     let mut out = format!(
-        "#block(below: {}pt)[#set text(size: {}pt)\n#table(columns: ({}), inset: (x: 10pt, y: 9pt), stroke: 0.5pt + rgb(\"#{RULE}\"), fill: (_, y) => if y == 0 {{ rgb(\"#{ACCENT}\") }} else if calc.odd(y) {{ rgb(\"#{BAND}\") }} else {{ none }},\n",
+        "#block(below: {}pt)[#set text(size: {}pt)\n#table(columns: ({}), inset: (x: 10pt, y: 9pt), stroke: 0.5pt + rgb(\"#{RULE}\"), fill: (_, y) => if y == 0 {{ rgb(\"#{accent}\") }} else if calc.odd(y) {{ rgb(\"#{band}\") }} else {{ none }},\n",
         size * 0.5,
         font,
         widths.join(", ")
@@ -318,7 +322,14 @@ pub fn layout(
     load: &dyn Fn(&str) -> Option<Picture>,
     pages_of: &PageCounter,
 ) -> SlidePages {
+    let accent = deck
+        .accent
+        .as_deref()
+        .and_then(hq_export::hex6)
+        .unwrap_or_else(|| DEFAULT_ACCENT.to_string());
     let mut b = Build {
+        band: hq_export::tint(&accent, 0.92),
+        accent,
         assets: Vec::new(),
         load,
         files: 0,
@@ -456,5 +467,14 @@ mod tests {
             "{warnings:?}"
         );
         assert!(images[0].starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    #[test]
+    fn the_brand_colour_replaces_the_house_blue_on_every_slide() {
+        let mut d = deck("## A\n\n- one\n\n| a | b |\n|---|---|\n| 1 | 2 |\n");
+        d.accent = Some("0b6e4f".into());
+        let pages = layout(&d, &no_pictures, &|_, _| Some(1));
+        assert!(pages.source.contains("#0B6E4F"), "{}", pages.source);
+        assert!(!pages.source.contains("1F4E79"));
     }
 }

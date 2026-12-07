@@ -64,6 +64,17 @@ pub fn placeholders(text: &str) -> Option<String> {
     None
 }
 
+/// The note's brand colour when white text would be hard to read on it: headings, table headers
+/// and the title slide all put white on the accent.
+pub fn accent(text: &str) -> Option<String> {
+    let doc = hq_suite_md::Document::parse(text);
+    let (meta, _) = hq_suite_md::SuiteMeta::read(doc.frontmatter());
+    let hex = meta.accent?;
+    (hq_export::contrast_with_white(&hex) < 3.0).then(|| {
+        format!("The brand colour #{hex} is too light for white text on it (table headers, the title slide). Pick a darker colour.")
+    })
+}
+
 /// Faults in a deck, slide by slide (the title card is slide 1).
 pub fn deck(deck: &Deck) -> Vec<String> {
     let (mut out, mut more) = (Vec::new(), 0);

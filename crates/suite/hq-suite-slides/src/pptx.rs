@@ -40,6 +40,9 @@ struct Media<'a> {
     files: Vec<Picture>,
     by_src: HashMap<String, usize>,
     report: PptxReport,
+    /// The deck's accent and the pale tint of a banded row, six hex digits each.
+    accent: String,
+    band: String,
 }
 
 /// Most pictures one file may hold, so a hostile note cannot ask for unbounded memory.
@@ -69,8 +72,7 @@ const CODE_SIZE: u32 = 1800;
 const TABLE_SIZE: u32 = 1800;
 /// The house blue (the same as a Word file's headings and a sheet's header row), the tint under a
 /// banded row, a hairline between rows and the grey of a slide number.
-const ACCENT: &str = "1F4E79";
-const BAND: &str = "F2F6FA";
+pub(crate) const DEFAULT_ACCENT: &str = "1F4E79";
 const HAIRLINE: &str = "D5DAE0";
 const MUTED: &str = "7F7F7F";
 /// Height of the bar across the top of a content card.
@@ -288,7 +290,12 @@ fn table_layout(rows: &[Vec<String>], cols: usize, width: i64) -> (Vec<i64>, u32
     (widths, size)
 }
 
-fn table_xml(id: u32, rows: &[Vec<String>], x: i64, y: i64, w: i64) -> String {
+fn table_xml(
+    id: u32,
+    rows: &[Vec<String>],
+    (x, y, w): (i64, i64, i64),
+    (accent, band): (&str, &str),
+) -> String {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
     let (widths, size) = table_layout(rows, cols, w);
     let grid: String = widths
@@ -322,9 +329,9 @@ fn table_xml(id: u32, rows: &[Vec<String>], x: i64, y: i64, w: i64) -> String {
                     let mut text = para(ppr, &[run], size);
                     let fill = if r == 0 {
                         text = tint(&text, "FFFFFF");
-                        solid(ACCENT)
+                        solid(accent)
                     } else if r % 2 == 0 {
-                        solid(BAND)
+                        solid(band)
                     } else {
                         String::new()
                     };
@@ -424,7 +431,7 @@ fn slide_part_with(shapes: &str, look: &Look, bare: bool) -> String {
     )
 }
 
-fn title_slide(deck: &Deck) -> String {
+fn title_slide(deck: &Deck, accent: &str) -> String {
     let title = Run {
         text: deck.title.clone(),
         ..Run::default()
@@ -435,7 +442,7 @@ fn title_slide(deck: &Deck) -> String {
     let plain = deck.look.background.is_none() && deck.look.color.is_none();
     let look = if plain {
         Look {
-            background: Some(ACCENT.to_string()),
+            background: Some(accent.to_string()),
             color: Some("FFFFFF".to_string()),
             ..deck.look.clone()
         }
@@ -565,7 +572,12 @@ fn card_slide(card: &Card, media: &mut Media<'_>) -> (String, Vec<usize>) {
         let mut below = table_top;
         for t in tables {
             if let Item::Table(rows) = t {
-                shapes.push_str(&table_xml(id, rows, x, table_top, col_w));
+                shapes.push_str(&table_xml(
+                    id,
+                    rows,
+                    (x, table_top, col_w),
+                    (&media.accent, &media.band),
+                ));
                 below += table_height(rows, col_w) + TABLE_GAP;
                 id += 1;
             }
@@ -725,13 +737,13 @@ fn master_part() -> String {
 }
 
 /// The house blue and a few companions for charts and shapes. A card's own colours still win.
-fn theme_part() -> String {
+fn theme_part(accent: &str, band: &str) -> String {
     let fill = "<a:fillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:fillStyleLst>";
     let line = "<a:lnStyleLst><a:ln w=\"6350\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln><a:ln w=\"12700\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln><a:ln w=\"19050\"><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:ln></a:lnStyleLst>";
     let effect = "<a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst>";
     let bg = "<a:bgFillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill></a:bgFillStyleLst>";
     format!(
-        "{XML}<a:theme xmlns:a=\"{NS_A}\" name=\"HQ Slides\"><a:themeElements><a:clrScheme name=\"HQ\"><a:dk1><a:srgbClr val=\"222222\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"1F4E79\"/></a:dk2><a:lt2><a:srgbClr val=\"F2F6FA\"/></a:lt2><a:accent1><a:srgbClr val=\"1F4E79\"/></a:accent1><a:accent2><a:srgbClr val=\"E07B00\"/></a:accent2><a:accent3><a:srgbClr val=\"2A9D5C\"/></a:accent3><a:accent4><a:srgbClr val=\"C0392B\"/></a:accent4><a:accent5><a:srgbClr val=\"8E5BB5\"/></a:accent5><a:accent6><a:srgbClr val=\"5F6B73\"/></a:accent6><a:hlink><a:srgbClr val=\"1F4E79\"/></a:hlink><a:folHlink><a:srgbClr val=\"5F6B73\"/></a:folHlink></a:clrScheme><a:fontScheme name=\"HQ\"><a:majorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme><a:fmtScheme name=\"Plain\">{fill}{line}{effect}{bg}</a:fmtScheme></a:themeElements></a:theme>"
+        "{XML}<a:theme xmlns:a=\"{NS_A}\" name=\"HQ Slides\"><a:themeElements><a:clrScheme name=\"HQ\"><a:dk1><a:srgbClr val=\"222222\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1><a:dk2><a:srgbClr val=\"{accent}\"/></a:dk2><a:lt2><a:srgbClr val=\"{band}\"/></a:lt2><a:accent1><a:srgbClr val=\"{accent}\"/></a:accent1><a:accent2><a:srgbClr val=\"E07B00\"/></a:accent2><a:accent3><a:srgbClr val=\"2A9D5C\"/></a:accent3><a:accent4><a:srgbClr val=\"C0392B\"/></a:accent4><a:accent5><a:srgbClr val=\"8E5BB5\"/></a:accent5><a:accent6><a:srgbClr val=\"5F6B73\"/></a:accent6><a:hlink><a:srgbClr val=\"{accent}\"/></a:hlink><a:folHlink><a:srgbClr val=\"5F6B73\"/></a:folHlink></a:clrScheme><a:fontScheme name=\"HQ\"><a:majorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:majorFont><a:minorFont><a:latin typeface=\"Calibri\"/><a:ea typeface=\"\"/><a:cs typeface=\"\"/></a:minorFont></a:fontScheme><a:fmtScheme name=\"Plain\">{fill}{line}{effect}{bg}</a:fmtScheme></a:themeElements></a:theme>"
     )
 }
 
@@ -740,11 +752,18 @@ pub fn render_pptx(
     deck: &Deck,
     load: PictureLoader<'_>,
 ) -> Result<(Vec<u8>, PptxReport), PptxError> {
+    let accent = deck
+        .accent
+        .as_deref()
+        .and_then(hq_export::hex6)
+        .unwrap_or_else(|| DEFAULT_ACCENT.to_string());
     let mut media = Media {
         load,
         files: Vec::new(),
         by_src: HashMap::new(),
         report: PptxReport::default(),
+        accent: accent.clone(),
+        band: hq_export::tint(&accent, 0.92),
     };
     let mut parts: Vec<(String, String)> = Vec::new();
     let n = deck.cards.len() + 1;
@@ -823,8 +842,14 @@ pub fn render_pptx(
             rels(&[("rId1", "slideMaster", "../slideMasters/slideMaster1.xml")]),
         ));
     }
-    parts.push(("ppt/theme/theme1.xml".into(), theme_part()));
-    parts.push(("ppt/slides/slide1.xml".into(), title_slide(deck)));
+    parts.push((
+        "ppt/theme/theme1.xml".into(),
+        theme_part(&media.accent, &media.band),
+    ));
+    parts.push((
+        "ppt/slides/slide1.xml".into(),
+        title_slide(deck, &media.accent),
+    ));
     parts.push((
         "ppt/slides/_rels/slide1.xml.rels".into(),
         rels(&[("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")]),
@@ -881,7 +906,10 @@ pub fn render_pptx(
             "ppt/notesMasters/_rels/notesMaster1.xml.rels".into(),
             rels(&[("rId1", "theme", "../theme/theme2.xml")]),
         ));
-        parts.push(("ppt/theme/theme2.xml".into(), theme_part()));
+        parts.push((
+            "ppt/theme/theme2.xml".into(),
+            theme_part(&media.accent, &media.band),
+        ));
         let overrides: String = notes_slides
             .iter()
             .map(|n| format!("<Override PartName=\"/ppt/notesSlides/notesSlide{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml\"/>"))

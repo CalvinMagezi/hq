@@ -102,16 +102,64 @@ pub fn write_xlsx(sheets: &[SheetSpec]) -> Result<(Vec<u8>, XlsxReport), XlsxErr
     write_xlsx_with_charts(sheets, &[])
 }
 
+/// The colours a workbook's header and total rows use: the accent, and the pale tint behind a
+/// total row. Six uppercase hex digits each. The default is the house blue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct XlsxStyle {
+    pub accent: String,
+    pub tint: String,
+}
+
+impl Default for XlsxStyle {
+    fn default() -> Self {
+        XlsxStyle {
+            accent: package::DEFAULT_ACCENT.into(),
+            tint: package::DEFAULT_TOTAL_FILL.into(),
+        }
+    }
+}
+
+impl XlsxStyle {
+    /// A style from colours that may not be valid: a value that is not six hex digits is replaced
+    /// by the house default, so a bad value can never reach the file's XML.
+    pub fn new(accent: &str, tint: &str) -> Self {
+        let ok = |c: &str| c.len() == 6 && c.chars().all(|ch| ch.is_ascii_hexdigit());
+        let d = XlsxStyle::default();
+        XlsxStyle {
+            accent: if ok(accent) {
+                accent.to_ascii_uppercase()
+            } else {
+                d.accent
+            },
+            tint: if ok(tint) {
+                tint.to_ascii_uppercase()
+            } else {
+                d.tint
+            },
+        }
+    }
+}
+
 /// As [`write_xlsx`], with native charts. A chart that cannot be drawn
 /// ([`ChartSpec::is_drawable`]) or names a sheet that is not there is left out and not counted.
 pub fn write_xlsx_with_charts(
     sheets: &[SheetSpec],
     charts: &[ChartSpec],
 ) -> Result<(Vec<u8>, XlsxReport), XlsxError> {
+    write_xlsx_styled(sheets, charts, &XlsxStyle::default())
+}
+
+/// As [`write_xlsx_with_charts`], with the header and total rows in `style`'s colours.
+pub fn write_xlsx_styled(
+    sheets: &[SheetSpec],
+    charts: &[ChartSpec],
+    style: &XlsxStyle,
+) -> Result<(Vec<u8>, XlsxReport), XlsxError> {
     if sheets.is_empty() {
         return Err(XlsxError::NoSheets);
     }
     let mut built = cells::build(sheets);
+    built.style = XlsxStyle::new(&style.accent, &style.tint);
     let drawable: Vec<ChartSpec> = charts
         .iter()
         .filter(|c| c.is_drawable() && c.sheet < built.sheets.len())

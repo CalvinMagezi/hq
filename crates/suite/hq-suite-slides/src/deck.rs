@@ -196,6 +196,9 @@ pub struct Card {
 pub struct Deck {
     /// The look every card has unless it says otherwise; the title card has it as it is.
     pub look: Look,
+    /// The brand colour (six hex digits) the file's bars, table headers and theme use, in place
+    /// of the house blue. Set by the caller from the note's `suite_accent`.
+    pub accent: Option<String>,
     /// Sentences about a transition or colour the suite could not use, or that is hard to read.
     pub look_problems: Vec<String>,
     pub title: String,

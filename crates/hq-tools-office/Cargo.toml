@@ -18,4 +18,5 @@ tokio = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 tempfile = { workspace = true }

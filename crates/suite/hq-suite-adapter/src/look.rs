@@ -23,6 +23,17 @@ pub struct Looked {
     pub warnings: Vec<String>,
 }
 
+/// How the PDF and the page pictures of a note are drawn: the brand colour its frontmatter names
+/// (`suite_accent`), and landscape pages when asked.
+pub fn page_look(text: &str, landscape: bool) -> hq_export::PageLook {
+    let doc = Document::parse(text);
+    let (meta, _) = hq_suite_md::SuiteMeta::read(doc.frontmatter());
+    hq_export::PageLook {
+        landscape,
+        accent: meta.accent,
+    }
+}
+
 /// The `suite_kind` a note declares, as written.
 pub fn declared_kind(text: &str) -> Option<String> {
     let doc = Document::parse(text);
@@ -54,7 +65,7 @@ pub fn render(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Looked> 
                 vault,
                 &abs,
                 &prepared.text,
-                prepared.landscape,
+                &page_look(&text, prepared.landscape),
                 1.4,
                 max_pages,
             )
@@ -62,9 +73,15 @@ pub fn render(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Looked> 
             (images, pages, Vec::new())
         }
         _ => {
-            let (images, pages) =
-                hq_export::note_pages_png(vault, &abs, &text, false, 1.4, max_pages)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+            let (images, pages) = hq_export::note_pages_png(
+                vault,
+                &abs,
+                &text,
+                &page_look(&text, false),
+                1.4,
+                max_pages,
+            )
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
             (images, pages, Vec::new())
         }
     };

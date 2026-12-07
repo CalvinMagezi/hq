@@ -18,7 +18,19 @@ pub fn pptx_from_markdown(
     markdown: &str,
     load: PictureLoader<'_>,
 ) -> Result<(Deck, Vec<u8>, PptxReport), PptxError> {
-    let deck = Deck::from_markdown(title, markdown);
+    pptx_from_markdown_with(title, markdown, None, load)
+}
+
+/// As [`pptx_from_markdown`], in the brand colour `accent` (six hex digits, or `None` for the
+/// house blue).
+pub fn pptx_from_markdown_with(
+    title: &str,
+    markdown: &str,
+    accent: Option<&str>,
+    load: PictureLoader<'_>,
+) -> Result<(Deck, Vec<u8>, PptxReport), PptxError> {
+    let mut deck = Deck::from_markdown(title, markdown);
+    deck.accent = accent.map(str::to_string);
     let (bytes, report) = render_pptx(&deck, load)?;
     Ok((deck, bytes, report))
 }

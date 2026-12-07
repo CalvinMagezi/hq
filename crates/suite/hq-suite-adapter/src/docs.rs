@@ -142,8 +142,13 @@ pub fn render_slides(vault: &Path, note: &Path, out: Option<&Path>) -> Result<Sl
     let n = read_note(vault, note)?;
     let dir = n.rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
     let load = |src: &str| load_picture(vault, &dir, src);
-    let (deck, bytes, report) = hq_suite_slides::pptx_from_markdown(&n.title, &n.body, &load)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let (deck, bytes, report) = hq_suite_slides::pptx_from_markdown_with(
+        &n.title,
+        &n.body,
+        n.docx.accent.as_deref(),
+        &load,
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
     let target = target_for(vault, &n.rel, out, "pptx")?;
     fsx::atomic_write(&target, &bytes)?;
     Ok(SlidesMade {
@@ -179,7 +184,8 @@ type Loader = Box<dyn Fn(&str) -> Option<hq_suite_slides::Picture>>;
 fn deck_of(vault: &Path, note: &Path) -> Result<(hq_suite_slides::Deck, Loader)> {
     let n = read_note(vault, note)?;
     let dir = n.rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
-    let deck = hq_suite_slides::Deck::from_markdown(&n.title, &n.body);
+    let mut deck = hq_suite_slides::Deck::from_markdown(&n.title, &n.body);
+    deck.accent = n.docx.accent.clone();
     let root = vault.to_path_buf();
     let load: Loader = Box::new(move |src| load_picture(&root, &dir, src));
     Ok((deck, load))
