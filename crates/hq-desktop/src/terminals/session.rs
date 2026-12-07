@@ -278,6 +278,14 @@ impl Sessions {
         }
     }
 
+    /// Tells the host to read a pane's screen as an agent of this kind (`None` to stop), because
+    /// someone started one in its shell.
+    pub fn set_detect(&self, pane: &str, kind: Option<&str>) -> Result<(), SessionError> {
+        Client::connect(&self.dir)?
+            .call("agent.set_detect", json!({ "name": pane, "agent": kind }))?;
+        Ok(())
+    }
+
     /// What the host knows of every pane: the sidebar's Working and Idle groups come from it.
     pub fn status(&self) -> agents::AgentsView {
         agents::read(&self.dir)

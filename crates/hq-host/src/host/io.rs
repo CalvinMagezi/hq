@@ -3,6 +3,20 @@
 use super::*;
 
 impl Host {
+    /// Reads the pane's screen with the rules of agent kind `kind` from now on (`None` stops),
+    /// for a shell that someone started an agent in. A pane started as an agent keeps its own
+    /// kind. A kind with no rule file is refused.
+    pub fn set_detect_as(&self, name: &str, kind: Option<String>) -> Result<(), HostError> {
+        if self.acp_pane(name).is_some() {
+            return Err(HostError::Unsupported("an ACP agent has no screen to read"));
+        }
+        if kind.as_deref().is_some_and(|k| !self.detector.knows(k)) {
+            return Err(HostError::Unsupported("that agent kind has no state rules"));
+        }
+        self.pane(name)?.set_detect_as(kind);
+        Ok(())
+    }
+
     /// Answers the dialog numbered `seq`: picks option `id`, or declines it when `id` is `None`.
     /// Refused when the agent is at another dialog by now. Arrow keys move the cursor and Enter
     /// is pressed only once the screen shows the cursor on that option. Then waits a moment for

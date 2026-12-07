@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, workingText } from './format'
+import { agentRows, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
-const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, ...over })
+const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
 
 describe('the sidebar words', () => {
   test('elapsed time is the short form the old sidebar used', () => {
@@ -62,17 +62,25 @@ describe('the Agents list', () => {
       ],
     },
     panes: {
-      t1: info({ name: 't1', need: 'working', title: 'Fix the build', age_secs: 600 }),
+      t1: info({ name: 't1', need: 'working', title: 'Fix the build', age_secs: 9999, since_secs: 600 }),
       t2: info({ name: 't2', agent: null, need: 'unknown' }),
-      t3: info({ name: 't3', need: 'idle', age_secs: 30 }),
+      t3: info({ name: 't3', need: 'idle', since_secs: 30 }),
     },
   }
 
   test('only panes with an agent are listed, each with where it lives', () => {
     const rows = agentRows(view)
     expect(rows.map((r) => r.pane)).toEqual(['t1', 't3'])
-    expect(rows[0]).toMatchObject({ space: 's1', tab: 'b1', label: 'Fix the build', secs: 600 })
+    expect(rows[0]).toMatchObject({ space: 's1', tab: 'b1', label: 'hq', secs: 600 })
     expect(rows[1].label).toBe('docs')
+  })
+
+  test('a space with two agents tells them apart by what each is doing', () => {
+    expect(rowLabel('hq', 'Fix the build', true)).toBe('hq · Fix the build')
+    expect(rowLabel('hq', '  ', true)).toBe('hq')
+    expect(rowLabel('hq', 'Fix the build', false)).toBe('hq')
+    const two: View = { ...view, panes: { ...view.panes, t2: info({ name: 't2', need: 'idle', title: 'Write docs' }) } }
+    expect(agentRows(two).map((r) => r.label)).toEqual(['hq · Fix the build', 'hq · Write docs', 'docs'])
   })
 
   test('blocked comes first, then working, then idle, longest first', () => {

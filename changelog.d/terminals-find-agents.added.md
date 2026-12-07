@@ -1,0 +1,1 @@
+**The Terminals window lists the agents running in your shells.** Start `claude` (or another agent HQ knows) in any pane and it appears under Needs you, Working or Idle with how long it has been in that state, and the status line counts how many are working. Nothing to set up: the app finds the agent by the programs running under the pane's shell.

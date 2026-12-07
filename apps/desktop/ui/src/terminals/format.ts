@@ -60,6 +60,12 @@ export interface AgentRow {
 /** The panes with an agent in them, with where each lives, ready for the Agents list. */
 export function agentRows(view: View): AgentRow[] {
   const rows: AgentRow[] = []
+  // A space with more than one agent says which, by what each one's title is.
+  const perSpace = new Map<string, number>()
+  for (const space of view.layout.spaces) {
+    const n = space.tabs.reduce((sum, tab) => sum + paneIds(tab).filter((p) => view.panes[p]?.agent).length, 0)
+    perSpace.set(space.id, n)
+  }
   for (const space of view.layout.spaces) {
     for (const tab of space.tabs) {
       for (const pane of paneIds(tab)) {
@@ -69,14 +75,20 @@ export function agentRows(view: View): AgentRow[] {
           pane,
           space: space.id,
           tab: tab.id,
-          label: info.title?.trim() || spaceTitle(space),
+          label: rowLabel(spaceTitle(space), info.title, (perSpace.get(space.id) ?? 0) > 1),
           need: info.need,
-          secs: info.age_secs,
+          secs: info.since_secs,
         })
       }
     }
   }
   return rows
+}
+
+/** The space's name, and when it holds several agents, what this one is doing. */
+export function rowLabel(space: string, title: string | undefined, several: boolean): string {
+  const t = title?.trim()
+  return several && t ? `${space} · ${t}` : space
 }
 
 function paneIds(tab: Tab): string[] {

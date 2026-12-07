@@ -157,6 +157,9 @@ pub(crate) struct Pane {
     announced: Mutex<Option<crate::detect::AgentState>>,
     /// A later command to resume with, replacing `resume.argv`.
     resume_argv: Mutex<Option<Vec<String>>>,
+    /// The agent kind to read this pane's screen as, set while it runs: a shell that a person
+    /// started an agent in. A kind given at spawn wins.
+    detect_as: Mutex<Option<String>>,
     /// What the agent last said about itself through a hook.
     reported: Mutex<Option<Reported>>,
     /// The agent's own id for its conversation, as its hooks reported it.
@@ -271,6 +274,7 @@ impl Pane {
             done: AtomicBool::new(false),
             announced: Mutex::new(None),
             resume_argv: Mutex::new(None),
+            detect_as: Mutex::new(None),
             reported: Mutex::new(None),
             session_id: Mutex::new(None),
             dialog_read: Mutex::new(None),
@@ -413,6 +417,16 @@ impl Pane {
 
     pub(crate) fn state_seq(&self) -> u64 {
         self.state_seq.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn set_detect_as(&self, kind: Option<String>) {
+        *lock(&self.detect_as) = kind;
+    }
+
+    /// The agent kind whose rules read this pane: the one it was started as, else the one set
+    /// since.
+    pub(crate) fn detect_kind(&self) -> Option<String> {
+        self.agent.clone().or_else(|| lock(&self.detect_as).clone())
     }
 
     pub(crate) fn set_resume_argv(&self, argv: Vec<String>) {
