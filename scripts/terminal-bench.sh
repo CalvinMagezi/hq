@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # How fast does a terminal take heavy output? Run the same script in each terminal you want to compare
-# (HQ's Terminals, Ghostty, herdr, Terminal.app) and compare the three lines it prints. Each time is
+# (HQ's Terminals, Ghostty, Terminal.app) and compare the three lines it prints. Each time is
 # wall clock for the program to finish writing, which is limited by how fast the terminal reads.
 #
 #   scripts/terminal-bench.sh          # about 35 MB of output in total, a few seconds
