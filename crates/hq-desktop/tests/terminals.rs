@@ -62,13 +62,14 @@ fn shown_until(rx: &Receiver<(String, PaneEvent)>, needle: &str) -> String {
     let mut text = String::new();
     let end = Instant::now() + WAIT;
     while Instant::now() < end && !text.contains(needle) {
-        if let Ok((_, event)) = rx.recv_timeout(Duration::from_millis(200)) {
-            match event {
-                PaneEvent::Scrollback { bytes }
-                | PaneEvent::Screen { bytes, .. }
-                | PaneEvent::Out { bytes } => text.push_str(&String::from_utf8_lossy(&bytes)),
-                _ => {}
-            }
+        if let Ok((
+            _,
+            PaneEvent::Scrollback { bytes }
+            | PaneEvent::Screen { bytes, .. }
+            | PaneEvent::Out { bytes },
+        )) = rx.recv_timeout(Duration::from_millis(200))
+        {
+            text.push_str(&String::from_utf8_lossy(&bytes));
         }
     }
     text
