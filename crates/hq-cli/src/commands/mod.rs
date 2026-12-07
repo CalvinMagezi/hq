@@ -121,6 +121,7 @@ pub mod stack;
 pub mod start;
 pub mod status;
 pub mod stop;
+pub mod stop_everything;
 pub mod suite;
 pub mod task;
 pub mod tasks;

@@ -593,6 +593,28 @@ pub fn retire(db: &Database, id: &str) -> Result<bool> {
     })
 }
 
+/// Ids of the requests waiting for an owner's yes or no: the call of every tool that asked first
+/// (`owner_approvals`), and the action-needed items `sources` raise (a helper asking for access, a
+/// folder, a merge, a publish). Not questions, reminders or an agent's open dialog.
+pub fn waiting_requests(db: &Database, sources: &[&str]) -> Result<Vec<String>> {
+    db.with_conn(|c| {
+        let marks = vec!["?"; sources.len()].join(",");
+        let sql = format!(
+            "SELECT id FROM value_items WHERE state IN ('pending','routed','delivered')
+               AND (id IN (SELECT item_id FROM owner_approvals)
+                    OR (kind = 'action_needed' AND source_task IN ({marks})))
+             ORDER BY created_at"
+        );
+        let mut stmt = c.prepare(&sql)?;
+        let ids = stmt
+            .query_map(rusqlite::params_from_iter(sources.iter()), |r| {
+                r.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    })
+}
+
 /// Which producer wrote the item `id`, and its dedup key (empty when it has none). `None` when
 /// there is no such item. For an answer that has to act on what the item was about.
 pub fn source_and_key(db: &Database, id: &str) -> Result<Option<(String, String)>> {
