@@ -477,6 +477,13 @@ pub(crate) enum Commands {
     #[command(alias = "p")]
     Ps,
 
+    /// Who else is working in this desktop-app space: the other agents, where, and what they are doing
+    Space {
+        /// Print the note as JSON instead of text
+        #[arg(long)]
+        json: bool,
+    },
+
     // ─── Vault Operations ────────────────────────────────────────────
     /// Vault operations (list, read, write, export, export-pdf, inventory, import, stats, context)
     Vault {
