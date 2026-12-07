@@ -133,6 +133,11 @@ impl App {
         own_host::ensure(hq_program, &self.desktop_dir)
     }
 
+    /// Whether any space is saved, so the app can open the window at launch.
+    pub fn has_spaces(&self) -> bool {
+        !self.layout.lock().unwrap().spaces.is_empty()
+    }
+
     pub fn view(&self) -> View {
         let layout = self.layout.lock().unwrap().clone();
         let git = layout

@@ -1,5 +1,5 @@
-// Every command the control window may call is listed here, and each one needs a permission in
-// capabilities/control.json. With this manifest Tauri refuses any command that is not granted to
+// Every command a window may call is listed here, and each one needs a permission in the
+// capability of the window that calls it (capabilities/control.json or terminals.json). With this manifest Tauri refuses any command that is not granted to
 // the window asking, whatever page that window shows.
 const COMMANDS: &[&str] = &[
     "startup_warning",
@@ -31,6 +31,14 @@ const COMMANDS: &[&str] = &[
     "helper_signin",
     "share_status",
     "share_set",
+    "terminals_start",
+    "terminals_view",
+    "terminals_act",
+    "terminal_open",
+    "terminal_input",
+    "terminal_resize",
+    "terminal_detach",
+    "terminals_complete",
 ];
 
 fn main() {

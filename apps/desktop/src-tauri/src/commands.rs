@@ -1,6 +1,7 @@
-//! The commands the control window can call. Each is a thin call into `hq-desktop`; the list is
-//! mirrored in `build.rs` and `capabilities/control.json`, and a test in `hq-desktop` checks that
-//! the three agree.
+//! The commands the control window can call, and the handler for both windows' commands (the
+//! Terminals window's are in `terminal_commands.rs`). Each is a thin call into `hq-desktop`; the
+//! list is mirrored in `build.rs` and the capabilities, and a test in `hq-desktop` checks that they
+//! agree.
 
 use crate::Startup;
 use hq_desktop::{
@@ -56,6 +57,14 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         helper_signin,
         share_status,
         share_set,
+        crate::terminal_commands::terminals_start,
+        crate::terminal_commands::terminals_view,
+        crate::terminal_commands::terminals_act,
+        crate::terminal_commands::terminal_open,
+        crate::terminal_commands::terminal_input,
+        crate::terminal_commands::terminal_resize,
+        crate::terminal_commands::terminal_detach,
+        crate::terminal_commands::terminals_complete,
     ]
 }
 

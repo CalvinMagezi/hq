@@ -1,0 +1,17 @@
+// The calls the Terminals page makes, behind one interface so the page can be run against a mock.
+import type { Action, PaneEvent, View } from './types'
+
+export interface Backend {
+  /** Starts the terminal host if it is not running. */
+  start(): Promise<void>
+  view(): Promise<View>
+  act(action: Action): Promise<View>
+  open(pane: string, rows: number, cols: number): Promise<void>
+  input(pane: string, data: string): Promise<void>
+  resize(pane: string, rows: number, cols: number): Promise<void>
+  detach(pane: string): Promise<void>
+  complete(typed: string): Promise<string[]>
+  /** Pane output, and which menu command was chosen. Each returns what stops the listening. */
+  onPane(handler: (event: PaneEvent) => void): Promise<() => void>
+  onCommand(handler: (command: string) => void): Promise<() => void>
+}

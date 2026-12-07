@@ -4,9 +4,10 @@
 
 use hq_desktop::Desktop;
 use hq_desktop::menu::{Action, find, name, sections};
+use hq_desktop::terminals::menu as terminals;
 use std::sync::Arc;
 use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Manager, Wry};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 /// The app's own menu, Edit (copy and paste need it), the model's menus, then Window.
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
@@ -54,7 +55,14 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         }
         // The system items the default menu kept in these two.
         let tail: Option<Box<dyn IsMenuItem<Wry>>> = match section.title {
-            "hub_menu_file" => Some(Box::new(PredefinedMenuItem::close_window(app, None)?)),
+            // Cmd W closes the pane while the Terminals window has the keyboard, else the window.
+            "hub_menu_file" => Some(Box::new(MenuItem::with_id(
+                app,
+                terminals::CLOSE_ID,
+                terminals::CLOSE_LABEL,
+                true,
+                Some(terminals::CLOSE_ACCELERATOR),
+            )?)),
             "hub_menu_view" => Some(Box::new(PredefinedMenuItem::fullscreen(app, None)?)),
             _ => None,
         };
@@ -68,23 +76,92 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             menu.append(&edit)?;
         }
     }
+    let terminal = Submenu::new(app, "Terminal", true)?;
+    for item in terminals::items() {
+        terminal.append(&MenuItem::with_id(
+            app,
+            item.id,
+            item.label,
+            true,
+            Some(item.accelerator),
+        )?)?;
+    }
+    menu.append(&terminal)?;
     menu.append(&Submenu::with_items(
         app,
         "Window",
         true,
         &[
+            &MenuItem::with_id(
+                app,
+                terminals::SHOW_ID,
+                terminals::SHOW_LABEL,
+                true,
+                Some(terminals::SHOW_ACCELERATOR),
+            )?,
+            &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::minimize(app, None)?,
             &PredefinedMenuItem::maximize(app, None)?,
-            &PredefinedMenuItem::separator(app)?,
-            &PredefinedMenuItem::close_window(app, None)?,
         ],
     )?)?;
     Ok(menu)
 }
 
+/// Whether the Terminals window has the keyboard.
+fn terminals_focused(app: &AppHandle) -> bool {
+    app.get_webview_window(crate::TERMINALS)
+        .is_some_and(|w| w.is_focused().unwrap_or(false))
+}
+
+/// Tells the Terminals window which command was chosen, opening it first when it is closed.
+fn send_to_terminals(app: &AppHandle, command: terminals::Command) {
+    let opened = app.get_webview_window(crate::TERMINALS).is_some();
+    if let Err(e) = crate::show_terminals(app) {
+        eprintln!("menu: could not open the Terminals window: {e}");
+        return;
+    }
+    if opened {
+        let _ = app.emit_to(crate::TERMINALS, "terminals-command", command.name());
+    }
+}
+
+/// Closes the window that has the keyboard.
+fn close_focused(app: &AppHandle) {
+    let focused = app
+        .webview_windows()
+        .into_values()
+        .find(|w| w.is_focused().unwrap_or(false));
+    if let Some(Err(e)) = focused.map(|w| w.close()) {
+        eprintln!("menu: could not close the window: {e}");
+    }
+}
+
 /// Runs one of the model's items. Ids the model does not know (the system items) are not ours.
 pub fn handle(app: &AppHandle, event: MenuEvent) {
-    let Some(item) = find(event.id().0.as_str()) else {
+    let id = event.id().0.as_str();
+    if id == terminals::SHOW_ID {
+        if let Err(e) = crate::show_terminals(app) {
+            eprintln!("menu: could not open the Terminals window: {e}");
+        }
+        return;
+    }
+    if let Some(item) = terminals::find(id) {
+        send_to_terminals(app, item.command);
+        return;
+    }
+    // Cmd 1, 2, 3 and Cmd W are the HQ menu's; the Terminals window takes them over while it has
+    // the keyboard.
+    if terminals_focused(app)
+        && let Some(command) = terminals::for_hub_item(id)
+    {
+        send_to_terminals(app, command);
+        return;
+    }
+    if id == terminals::CLOSE_ID {
+        close_focused(app);
+        return;
+    }
+    let Some(item) = find(id) else {
         return;
     };
     match item.action {

@@ -1,0 +1,37 @@
+// A dev-only entry: the Terminals page against `cargo run -p hq-desktop --example terminals_bridge`
+// instead of Tauri, so it can be driven in an ordinary browser. Never bundled into the app.
+import type { Backend } from '../src/terminals/api'
+import { startPage } from '../src/terminals/page'
+import type { PaneEvent } from '../src/terminals/types'
+
+async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
+  const res = await fetch(`/api/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) })
+  const body = await res.json()
+  if (!res.ok) throw new Error(String(body))
+  return body as T
+}
+
+const commands = new Set<(c: string) => void>()
+;(window as unknown as { hqCommand: (c: string) => void }).hqCommand = (c) => commands.forEach((h) => h(c))
+
+const backend: Backend = {
+  start: () => call('terminals_start'),
+  view: () => call('terminals_view'),
+  act: (action) => call('terminals_act', { action }),
+  open: (pane, rows, cols) => call('terminal_open', { pane, rows, cols }),
+  input: (pane, data) => call('terminal_input', { pane, data }),
+  resize: (pane, rows, cols) => call('terminal_resize', { pane, rows, cols }),
+  detach: (pane) => call('terminal_detach', { pane }),
+  complete: (typed) => call('terminals_complete', { typed }),
+  onPane: async (handler) => {
+    const source = new EventSource('/events')
+    source.onmessage = (m) => handler(JSON.parse(m.data) as PaneEvent)
+    return () => source.close()
+  },
+  onCommand: async (handler) => {
+    commands.add(handler)
+    return () => commands.delete(handler)
+  },
+}
+
+startPage(backend)

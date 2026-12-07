@@ -5,6 +5,8 @@
 pub mod app;
 pub mod git;
 pub mod layout;
+pub mod menu;
 pub mod own_host;
 pub mod session;
 pub mod store;
+pub mod wire;

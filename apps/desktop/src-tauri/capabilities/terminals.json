@@ -1,0 +1,19 @@
+{
+  "identifier": "terminals",
+  "description": "The Terminals window: its own commands and event listening, nothing else.",
+  "windows": [
+    "terminals"
+  ],
+  "permissions": [
+    "allow-terminals-start",
+    "allow-terminals-view",
+    "allow-terminals-act",
+    "allow-terminal-open",
+    "allow-terminal-input",
+    "allow-terminal-resize",
+    "allow-terminal-detach",
+    "allow-terminals-complete",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten"
+  ]
+}

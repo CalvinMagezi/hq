@@ -91,11 +91,11 @@ fn the_web_view_is_locked_down() {
     assert_eq!(conf["app"]["withGlobalTauri"], false);
     assert_eq!(conf["app"]["security"]["freezePrototype"], true);
     assert_eq!(conf["app"]["macOSPrivateApi"], false);
-    // Both windows are made in code, each with its navigation guard; none is declared here.
+    // Every window is made in code, each with its navigation guard; none is declared here.
     assert_eq!(conf["app"]["windows"], serde_json::json!([]));
     assert_eq!(
         conf["app"]["security"]["capabilities"],
-        serde_json::json!(["control"])
+        serde_json::json!(["control", "terminals"])
     );
     assert!(
         conf.get("plugins").is_none(),
@@ -115,30 +115,51 @@ fn the_web_view_is_locked_down() {
     }
 }
 
-#[test]
-fn only_the_control_window_has_a_capability_and_it_grants_exactly_the_app_commands() {
-    let dir = shell().join("src-tauri/capabilities");
-    let files: Vec<_> = std::fs::read_dir(&dir)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    assert_eq!(files.len(), 1, "{files:?}");
-    let cap = json(&files[0]);
-    assert_eq!(cap["identifier"], "control");
-    assert_eq!(cap["windows"], serde_json::json!(["control"]));
+/// The permissions of one capability file, after checking it is for that window alone.
+fn capability(name: &str) -> BTreeSet<String> {
+    let cap = json(&shell().join(format!("src-tauri/capabilities/{name}.json")));
+    assert_eq!(cap["identifier"], name);
+    assert_eq!(cap["windows"], serde_json::json!([name]));
     assert!(cap.get("remote").is_none() && cap.get("webviews").is_none());
-
     let granted: BTreeSet<String> = cap["permissions"]
         .as_array()
         .unwrap()
         .iter()
         .map(|p| p.as_str().unwrap().to_owned())
         .collect();
-    let app_permissions: BTreeSet<String> = granted
+    let others: BTreeSet<&str> = granted
+        .iter()
+        .filter(|p| !p.starts_with("allow-"))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(
+        others,
+        BTreeSet::from(["core:event:allow-listen", "core:event:allow-unlisten"]),
+        "{name} may do more than call its commands and listen"
+    );
+    granted
         .iter()
         .filter_map(|p| p.strip_prefix("allow-"))
         .map(|c| c.replace('-', "_"))
+        .collect()
+}
+
+#[test]
+fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands() {
+    let dir = shell().join("src-tauri/capabilities");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
+    files.sort();
+    assert_eq!(files, ["control.json", "terminals.json"]);
+
+    let control = capability("control");
+    let terminals = capability("terminals");
+    assert!(
+        control.is_disjoint(&terminals),
+        "a command is granted to both windows"
+    );
     for command in [
         "helpers_list",
         "helpers_check",
@@ -149,28 +170,31 @@ fn only_the_control_window_has_a_capability_and_it_grants_exactly_the_app_comman
         "helper_restore",
         "helper_signin",
     ] {
-        assert!(
-            app_permissions.contains(command),
-            "{command} is not granted"
-        );
+        assert!(control.contains(command), "{command} is not granted");
     }
     for folded in ["claude_status", "claude_change"] {
-        assert!(
-            !app_permissions.contains(folded),
-            "{folded} was folded away"
-        );
+        assert!(!control.contains(folded), "{folded} was folded away");
     }
-    let others: BTreeSet<&str> = granted
-        .iter()
-        .filter(|p| !p.starts_with("allow-"))
-        .map(String::as_str)
-        .collect();
+    // The Terminals window can run shells, so it gets no command that is not about them.
     assert_eq!(
-        others,
-        BTreeSet::from(["core:event:allow-listen", "core:event:allow-unlisten"])
+        terminals,
+        BTreeSet::from(
+            [
+                "terminals_start",
+                "terminals_view",
+                "terminals_act",
+                "terminal_open",
+                "terminal_input",
+                "terminal_resize",
+                "terminal_detach",
+                "terminals_complete",
+            ]
+            .map(String::from)
+        )
     );
 
-    // The build manifest and the handler list say the same thing as the capability.
+    // The build manifest and the handler list say the same thing as the capabilities together.
+    let all: BTreeSet<String> = control.union(&terminals).cloned().collect();
     let build = read(&shell().join("src-tauri/build.rs"));
     let manifest = build
         .split("const COMMANDS")
@@ -179,8 +203,8 @@ fn only_the_control_window_has_a_capability_and_it_grants_exactly_the_app_comman
         .expect("a COMMANDS list in build.rs");
     assert_eq!(
         quoted(manifest),
-        app_permissions,
-        "build.rs and the capability disagree"
+        all,
+        "build.rs and the capabilities disagree"
     );
     let commands = read(&shell().join("src-tauri/src/commands.rs"));
     let handler = commands
@@ -192,12 +216,17 @@ fn only_the_control_window_has_a_capability_and_it_grants_exactly_the_app_comman
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+        .map(|s| s.rsplit("::").next().unwrap().to_owned())
         .collect();
-    assert_eq!(
-        in_handler, app_permissions,
-        "the handler and the capability disagree"
-    );
+    assert_eq!(in_handler, all, "the handler and the capabilities disagree");
+    // Each command lives where its window's list says it does.
+    let terminal_source = read(&shell().join("src-tauri/src/terminal_commands.rs"));
+    for command in &terminals {
+        assert!(
+            terminal_source.contains(&format!("pub async fn {command}(")),
+            "{command} is not in terminal_commands.rs"
+        );
+    }
 }
 
 #[test]
@@ -214,6 +243,7 @@ fn the_shell_has_no_plugin_and_so_no_login_item_shell_access_or_updater() {
     let sources = [
         read(&shell().join("src-tauri/src/main.rs")),
         read(&shell().join("src-tauri/src/commands.rs")),
+        read(&shell().join("src-tauri/src/terminal_commands.rs")),
     ]
     .join("\n");
     for needle in ["LaunchAgents", "SMAppService", "launchctl", "Login Items"] {
@@ -222,11 +252,12 @@ fn the_shell_has_no_plugin_and_so_no_login_item_shell_access_or_updater() {
 }
 
 #[test]
-fn both_windows_are_made_in_code_with_a_navigation_guard_and_no_new_windows() {
+fn every_window_is_made_in_code_with_a_navigation_guard_and_no_new_windows() {
     let main = read(&shell().join("src-tauri/src/main.rs"));
-    assert_eq!(main.matches("WebviewWindowBuilder::new").count(), 2);
-    assert_eq!(main.matches(".on_navigation(").count(), 2);
-    assert_eq!(main.matches("NewWindowResponse::Deny").count(), 2);
+    // The control window, the Terminals window and the HQ window.
+    assert_eq!(main.matches("WebviewWindowBuilder::new").count(), 3);
+    assert_eq!(main.matches(".on_navigation(").count(), 3);
+    assert_eq!(main.matches("NewWindowResponse::Deny").count(), 3);
     assert!(main.contains("app_page_allowed") && main.contains("navigation_allowed"));
 }
 
@@ -258,6 +289,62 @@ fn the_control_window_loads_nothing_from_outside() {
         !ts.contains("innerHTML") && !ts.contains("insertAdjacentHTML") && !ts.contains("eval(")
     );
     assert!(!ts.contains("fetch(") && !ts.contains("XMLHttpRequest") && !ts.contains("WebSocket"));
+}
+
+#[test]
+fn the_terminals_window_loads_nothing_from_outside_and_builds_no_markup_from_text() {
+    let ui = shell().join("ui");
+    for name in ["terminals.html", "terminals.css"] {
+        let text = read(&ui.join(name));
+        assert!(
+            !text.contains("http://") && !text.contains("https://"),
+            "{name} names a remote URL"
+        );
+        assert!(!text.contains("@import"), "{name}");
+    }
+    let html = read(&ui.join("terminals.html"));
+    assert!(
+        !html.contains(" style="),
+        "an inline style needs a CSP exception"
+    );
+    for tag in html.split("<script").skip(1) {
+        let head = tag.split('>').next().unwrap();
+        assert!(
+            head.contains("src=\"terminals.js\""),
+            "an inline or foreign script: <script{head}>"
+        );
+    }
+    // What a terminal, a folder or the host says is text, never markup, and the page opens no
+    // connection of its own: it only calls the app's commands.
+    let mut sources = vec![
+        read(&ui.join("src/terminals.ts")),
+        read(&ui.join("src/terminals-tauri.ts")),
+    ];
+    for entry in std::fs::read_dir(ui.join("src/terminals")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "ts")
+            && !path.to_string_lossy().ends_with(".test.ts")
+        {
+            sources.push(read(&path));
+        }
+    }
+    for ts in sources {
+        for banned in [
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "eval(",
+            "new Function",
+            "fetch(",
+            "XMLHttpRequest",
+            "WebSocket",
+            "EventSource",
+            "setAttribute('style'",
+            "cssText",
+        ] {
+            assert!(!ts.contains(banned), "{banned} in a Terminals page source");
+        }
+    }
 }
 
 #[test]

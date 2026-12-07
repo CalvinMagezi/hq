@@ -39,6 +39,47 @@ web address opens when you press Open HQ. The app never registers a login item, 
 host it started when it quits (Cmd-Q, closing the window or a plain kill). A host it did not start (one you run in a terminal, or a service)
 is shown as "Running elsewhere" and cannot be stopped from the app.
 
+## Terminals
+
+A window of your own shells, for the work that does not run through HQ: a column of **Spaces** (one
+folder each, with a coloured dot, the git branch and how far it is from its upstream, like `↓29` or
+`↑1`), tabs across the top, panes you can split, and an **Agents** list under the spaces that groups
+agents as Needs you, Working and Idle with how long each has been at it. The status line at the top
+right says how many are working and shows the clock. The window opens from **Window, Terminals**
+(Shift Cmd T), and at launch when you left spaces open.
+
+| Key | Does |
+|---|---|
+| Cmd T | A new terminal (tab) in this space |
+| Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last |
+| Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
+| Cmd D, Shift Cmd D | Split right, split down |
+| Alt Cmd arrows | Up and down change space, left and right change pane |
+| Shift Cmd `[` and `]` | The previous and next terminal |
+| Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
+
+Cmd 1, 2 and 3 open the Vault, Chat and Inbox when the HQ window has the keyboard; the Terminals window
+takes them over while it has it. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
+so a key is changed in one place.
+
+Every pane is a login shell (`$SHELL -l`, so your profile runs) in the pane's folder, kept by a
+**host of its own** (`hq host serve --dir ~/.hq/desktop/terminals --allow-unsandboxed`) that the app
+starts on first use and never stops. Closing the window, or quitting the app, leaves every shell and
+every agent running; opening the window again paints each pane as it is now, with up to 5,000 rows of
+what scrolled off. The shells run without the helper sandbox: they are yours, like a Terminal window,
+and the host that runs HQ's helpers is a different one with its sandbox untouched. After a reboot the
+shells are gone and each pane starts a fresh one in its folder.
+
+The layout is `~/.hq/desktop/terminals.json` (owner-only, written whole and swapped into place). A file
+that cannot be read is set aside as `terminals.json.bad` and the window starts empty. The window talks to
+the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
+telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires.
+
+To try the window in an ordinary browser, without the app: build the page with `bun run build:ui` in
+`apps/desktop`, bundle `ui/dev/terminals-http.ts` over `ui/dist/terminals.js`, and run
+`cargo run -p hq-desktop --example terminals_bridge -- <ui/dist copy> <port>`. It is a real host with real
+shells behind a loopback server and a throwaway folder.
+
 ## The phone as the hub
 
 When HQ lives on a paired phone, the laptop's config (`~/.hq/config.yaml`) says so with the

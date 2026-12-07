@@ -1,0 +1,85 @@
+// What the Rust side sends, as plain data. Mirrors crates/hq-desktop/src/terminals.
+
+export type Dir = 'right' | 'down'
+
+export interface PaneSpec {
+  id: string
+  folder: string
+  argv?: string[]
+}
+
+export type Node = ({ kind: 'pane' } & PaneSpec) | { kind: 'split'; id: string; dir: Dir; ratio: number; a: Node; b: Node }
+
+export interface Tab {
+  id: string
+  name?: string
+  root: Node
+  focus: string
+}
+
+export interface Space {
+  id: string
+  name?: string
+  folder: string
+  tabs: Tab[]
+  active_tab: string
+}
+
+export interface Layout {
+  version: number
+  spaces: Space[]
+  active?: string
+}
+
+export interface GitInfo {
+  branch: string | null
+  ahead: number
+  behind: number
+}
+
+export type Need = 'blocked' | 'done' | 'working' | 'idle' | 'unknown' | 'exited'
+
+export interface PaneInfo {
+  name: string
+  agent: string | null
+  need: Need
+  title: string
+  cwd: string
+  quiet_secs: number
+  age_secs: number
+}
+
+export interface View {
+  layout: Layout
+  git: Record<string, GitInfo>
+  reachable: boolean
+  panes: Record<string, PaneInfo>
+  home: string
+}
+
+export type Action =
+  | { type: 'new_space'; folder: string }
+  | { type: 'new_tab'; space: string }
+  | { type: 'split'; pane: string; dir: Dir }
+  | { type: 'close_pane'; pane: string }
+  | { type: 'close_tab'; tab: string }
+  | { type: 'close_space'; space: string }
+  | { type: 'focus'; pane: string }
+  | { type: 'show_space'; space: string }
+  | { type: 'show_tab'; tab: string }
+  | { type: 'set_ratio'; split: string; ratio: number }
+  | { type: 'rename_space'; space: string; name: string | null }
+  | { type: 'rename_tab'; tab: string; name: string | null }
+  | { type: 'move_space'; space: string; to: number }
+  | { type: 'move_tab'; tab: string; to: number }
+
+/** One piece of what a pane shows or says, as the host sends it. */
+export interface PaneEvent {
+  pane: string
+  kind: 'scrollback' | 'screen' | 'out' | 'exit' | 'closed'
+  data?: string
+  rows?: number
+  cols?: number
+  code?: number
+  reason?: string
+}
