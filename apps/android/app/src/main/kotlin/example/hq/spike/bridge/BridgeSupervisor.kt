@@ -29,7 +29,7 @@ object BridgeSupervisor {
     private const val PREFS = "bridge"
     private const val KEY_ENABLED = "enabled"
     private const val RELAY_FILE = "bridge_relay"
-    private const val DEFAULT_RELAY = "none"
+    private const val DEFAULT_RELAY = "default"
     private const val BACKOFF_MIN_MS = 2_000L
     private const val BACKOFF_MAX_MS = 60_000L
     private const val STABLE_RUN_MS = 60_000L
@@ -266,14 +266,14 @@ object BridgeSupervisor {
         return pb.start()
     }
 
-    /** The relay to use: "none" (the default: devices connect directly) or the owner's own relay URL, from files/bridge_relay. A third party's public relay is never a default. */
+    /** The relay to use, from files/bridge_relay: "default" (n0's public relays, the default, so a phone is found again after a network change), "none" (direct only) or the owner's own relay URL. */
     internal fun relay(context: Context): String {
         val text = runCatching { File(context.filesDir, RELAY_FILE).takeIf { it.isFile && it.length() < MAX_RELAY_FILE_BYTES }?.readText()?.trim() }.getOrNull()
         return relayOrDefault(text)
     }
 
-    /** Only the two forms this app passes to `hq`, so a stray line in the file can never become a command-line flag. */
-    internal fun relayOrDefault(text: String?): String = text?.takeIf { it == "none" || validRelay(it) } ?: DEFAULT_RELAY
+    /** Only the three forms `hq` takes, so a stray line in the file can never become a command-line flag. */
+    internal fun relayOrDefault(text: String?): String = text?.takeIf { it == "none" || it == "default" || validRelay(it) } ?: DEFAULT_RELAY
 
     /** An https address with a host and no spaces. */
     internal fun validRelay(text: String): Boolean =
@@ -281,16 +281,16 @@ object BridgeSupervisor {
             runCatching { java.net.URI(text).host }.getOrNull()?.isNotEmpty() == true
 
     /**
-     * The owner's own relay: an https address, or null or empty for none. Returns false for an address it will not keep.
+     * The relay choice: an https address, "none" for direct only, or null, empty or "default" for n0's public relays. Returns false for an address it will not keep.
      * A running bridge is ended so the supervisor starts it again with the new choice.
      */
     fun setRelay(context: Context, value: String?): Boolean {
         val file = File(context.filesDir, RELAY_FILE)
         val text = value?.trim().orEmpty()
-        if (text.isEmpty() || text == "none") {
+        if (text.isEmpty() || text == DEFAULT_RELAY) {
             file.delete()
         } else {
-            if (!validRelay(text)) return false
+            if (text != "none" && !validRelay(text)) return false
             if (runCatching { file.writeText(text) }.isFailure) return false
         }
         process?.destroy()

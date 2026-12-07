@@ -31,9 +31,8 @@ It installs `hq` from a signed release (without the web UI: the phone holds HQ) 
    macOS, user unit `hq-bridge.service` on Linux), so the phone reaches the computer whenever it
    is on.
 
-The computer is named after itself (the Mac's name, else its host name) and uses no relay unless you
-pass `--relay` (`--relay <url>` for one you run, which the phone's pairing page can name too). With no
-relay the phone and the computer need to be on the same network, or one reachable from the other. The coding agent must be
+The computer is named after itself (the Mac's name, else its host name) and uses the phone app's
+relay (none by default, or the one set on the phone's pairing page) unless you pass `--relay`. The coding agent must be
 installed and signed in on the computer; the command says so when it finds neither Claude Code nor
 Codex. Where a service cannot be installed (no systemd user session), it says which command to keep
 running instead. `hq bridge join --setup` does the same from the other direction, with a link the

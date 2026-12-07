@@ -232,12 +232,15 @@ and leaving the screen without one stops it again. A link the owner confirmed bu
 leaves the phone as it was. Turning the switch off stops the child, and kills it if it has not gone in
 three seconds.
 
-**The relay.** The default is no relay (`--relay none`): devices connect directly, and nothing a third party
-runs carries even encrypted traffic. Some mobile networks block a direct path, and then pairing or
-reconnecting fails; the pairing page says so and has a "Your own relay" row to set a relay the household
-runs (the `hq edge` co-hosted relay). The choice is one line in `files/bridge_relay`: `none` or an
-https relay URL (the app never takes n0's public relays from it). With a relay the ticket carries no IP
-addresses (`--no-addrs`), which makes the QR code about half the size.
+**The relay.** The default is n0's public relays (`--relay default`). A phone has no fixed address: its
+Wi-Fi, its address and its port change, and a computer that only has the address from pairing cannot
+find it again. The relay is how a paired device finds the phone after any network change. n0's relays carry
+only encrypted traffic, but n0 can see IP addresses and connection timing, and n0 says they are for
+development and testing. The pairing page has a "Relay" row: leave it empty for the default, type `none`
+for direct only (then a network change can lose the other device, and some mobile networks block the
+direct path), or give the address of a relay the household runs (the `hq edge` co-hosted relay). The
+choice is one line in `files/bridge_relay`: `default`, `none` or an https relay URL. With a relay the
+ticket carries no IP addresses (`--no-addrs`), which makes the QR code about half the size.
 
 **The control protocol.** One JSON object per line. Commands, from the app: `open` (show a ticket;
 `ttl_secs` optional), `cancel`, `digits` (the digits the person typed for a waiting device), `join` (a

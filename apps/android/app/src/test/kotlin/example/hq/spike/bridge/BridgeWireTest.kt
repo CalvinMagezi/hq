@@ -72,14 +72,15 @@ class BridgeWireTest {
         assertEquals("hqpair://ticket/a\"b\\c", JSONObject(line).getString("link"))
     }
 
-    @Test fun theRelayFileCanOnlyHoldWhatHqTakesAndNothingMeansNoRelay() {
+    @Test fun theRelayFileCanOnlyHoldWhatHqTakesAndNothingMeansTheDefaultRelay() {
         assertEquals("none", BridgeSupervisor.relayOrDefault("none"))
-        assertEquals("none", BridgeSupervisor.relayOrDefault(null))
+        assertEquals("default", BridgeSupervisor.relayOrDefault(null))
         assertEquals("https://relay.example.com", BridgeSupervisor.relayOrDefault("https://relay.example.com"))
-        assertEquals("none", BridgeSupervisor.relayOrDefault("--no-addrs"))
-        assertEquals("none", BridgeSupervisor.relayOrDefault("https://relay.example.com --bind 0.0.0.0:1"))
-        assertEquals("none", BridgeSupervisor.relayOrDefault("default")) // a third party's public relay is never taken from the file
-        assertEquals("none", BridgeSupervisor.relayOrDefault("https://"))
+        assertEquals("default", BridgeSupervisor.relayOrDefault("--no-addrs"))
+        assertEquals("default", BridgeSupervisor.relayOrDefault("https://relay.example.com --bind 0.0.0.0:1"))
+        assertEquals("default", BridgeSupervisor.relayOrDefault("default"))
+        assertEquals("none", BridgeSupervisor.relayOrDefault("none"))
+        assertEquals("default", BridgeSupervisor.relayOrDefault("https://"))
         assertFalse(BridgeSupervisor.validRelay("http://relay.example.com"))
     }
 }
