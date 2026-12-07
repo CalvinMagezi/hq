@@ -42,7 +42,7 @@ describe('the sidebar words', () => {
   test('a tab is named by the person, else by its pane, else by the shell', () => {
     const tab = { id: 'b1', root: { kind: 'pane' as const, id: 't1', folder: '/w' }, focus: 't1' }
     expect(tabLabel({ ...tab, name: 'Deploy' }, info({ title: 'x' }))).toBe('Deploy')
-    expect(tabLabel(tab, info({ title: ' Herdr telemetry disable ' }))).toBe('Herdr telemetry disable')
+    expect(tabLabel(tab, info({ title: ' Fix the build ' }))).toBe('Fix the build')
     expect(tabLabel(tab, info({ title: '' }))).toBe('zsh')
     expect(tabLabel(tab, undefined)).toBe('zsh')
   })
