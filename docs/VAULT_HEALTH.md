@@ -26,6 +26,14 @@ where they are.
 - **Notes nothing links to**, and **empty notes**. These are listed but are not counted as
   something to fix.
 
+- **Filing.** One subject kept in two folders (`Agent HQ` and `Agent-HQ`), a folder that is two
+  folders with the slash left out (`ProjectsChamuka` for `Projects/Chamuka`), and notes named
+  nothing useful (`Untitled`, a timestamp). These are suggestions, not damage: they are listed in
+  `hq vault health` and in the note Vault health, never counted as something to fix, and HQ never
+  moves a note for them. The weekly Inbox note mentions them once there is a pair of folders or
+  five or more such names. The same checks run as a note is written, so the writer is told
+  where it fits better before the note is filed.
+
 Links inside code blocks and code spans are code, not links. Links to the web, to a heading in
 the same note, and to pictures and files in your vault are not counted as broken.
 
