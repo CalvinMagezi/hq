@@ -214,9 +214,17 @@ hq backup pull --into ~/.hq/backups/phone-vault --key-file ~/hq-backup.key
 - The hub serves the file at `/backup/latest` and `/backup/file/<name>` only to the web token or,
   through the paired-devices door, a paired device's own key. It is the sealed file, never the key.
 - The key stays with you. Put the same key file, or the seven words in a private file
-  (`--phrase-file`), on the computer and nowhere else the backups are. To run it every hour, call
-  that command from a launchd job or cron entry: it exits quickly with "Already have" when nothing
-  is new.
+  (`--phrase-file`), on the computer and nowhere else the backups are.
+- To run it every hour, add `--schedule` to the same command (`hq backup pull --schedule --into
+  ~/hq-backups --key-file ~/hq-backup.key`). On a Mac that writes a login job
+  (`com.hq.backup-pull`, log in `~/Library/Logs/hq-backup-pull.log`) and pulls now; it refuses a
+  folder under Documents, Desktop or Downloads, which login jobs cannot read. Elsewhere it prints
+  the cron line to add. The job exits quickly with "Already have" when nothing is new.
+- **If the pulls stop.** Each ask for the newest backup leaves a marker (`.last-pulled`) in the
+  phone's backup folder. When a computer has pulled before, the last ask was more than three days
+  ago and newer backups exist, the weekly backup check puts one inbox item on the phone, "A computer
+  stopped copying backups", for as long as the gap lasts. A phone no computer has ever pulled from
+  gets no such item.
 
 ## What is in a backup
 

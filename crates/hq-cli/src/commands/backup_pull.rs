@@ -37,6 +37,10 @@ pub struct PullArgs {
     /// Do not open the copy to check it, even when a key is named or backup.key_file is set
     #[arg(long)]
     pub no_verify: bool,
+    /// Do not pull now: set this up to run every hour from now on (a login job on a Mac), with the
+    /// other options given here
+    #[arg(long)]
+    pub schedule: bool,
 }
 
 /// What the hub says about its newest backup.
@@ -57,6 +61,9 @@ pub async fn run(config: &HqConfig, args: PullArgs) -> Result<()> {
         bail!("--keep must be at least 1");
     }
     ensure_private_dir(&dir).with_context(|| format!("cannot make {}", dir.display()))?;
+    if args.schedule {
+        return schedule(&args, &dir);
+    }
     match pull(config, &args, &dir).await {
         Ok(done) => {
             record(&dir, true, &done.message, Some(&done.path), done.files);
@@ -68,6 +75,103 @@ pub async fn run(config: &HqConfig, args: PullArgs) -> Result<()> {
             Err(e)
         }
     }
+}
+
+/// How often the login job asks the hub for its newest backup. It exits at once when it already
+/// has it, so an hourly ask costs a short request.
+const SCHEDULE_EVERY_SECS: u32 = 3600;
+const SCHEDULE_LABEL: &str = "com.hq.backup-pull";
+/// Folders macOS keeps launchd jobs from reading.
+const PROTECTED_DIRS: &[&str] = &["Documents", "Desktop", "Downloads"];
+
+/// Adds `flag path` to a job's arguments, the path made absolute so the job does not depend on
+/// where it was set up from, and refused when a macOS login job could not read it.
+fn push_path(out: &mut Vec<String>, flag: &str, path: &Path, home: &Path) -> Result<()> {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if cfg!(target_os = "macos")
+        && PROTECTED_DIRS
+            .iter()
+            .any(|d| path.starts_with(home.join(d)))
+    {
+        bail!(
+            "{} is in a folder macOS keeps login jobs out of (Documents, Desktop, Downloads); \
+             use a folder directly under your home folder",
+            path.display()
+        );
+    }
+    out.push(flag.to_string());
+    out.push(path.to_string_lossy().into_owned());
+    Ok(())
+}
+
+/// The arguments the scheduled job runs `hq` with: this command without `--schedule`. A secret a
+/// job cannot hold (an environment variable) is refused.
+fn job_args(args: &PullArgs, dir: &Path, home: &Path) -> Result<Vec<String>> {
+    if args.secret.passphrase_env {
+        bail!(
+            "--passphrase-env cannot be scheduled: a login job has no such variable. \
+             Use --key-file, --phrase-file or --passphrase-file"
+        );
+    }
+    let mut out = vec!["backup".to_string(), "pull".to_string()];
+    push_path(&mut out, "--into", dir, home)?;
+    for (flag, file) in [
+        ("--key-file", &args.secret.key_file),
+        ("--phrase-file", &args.secret.phrase_file),
+        ("--passphrase-file", &args.secret.passphrase_file),
+    ] {
+        if let Some(file) = file {
+            push_path(&mut out, flag, file, home)?;
+        }
+    }
+    if let Some(hub) = &args.hub {
+        out.push("--hub".to_string());
+        out.push(hub.clone());
+    }
+    out.push("--keep".to_string());
+    out.push(args.keep.to_string());
+    if args.no_verify {
+        out.push("--no-verify".to_string());
+    }
+    Ok(out)
+}
+
+/// `hq backup pull --schedule`: a login job that pulls every hour. On a Mac it is a LaunchAgent;
+/// elsewhere the command prints the cron line to add, since a timer there is the owner's choice.
+fn schedule(args: &PullArgs, dir: &Path) -> Result<()> {
+    use super::host_install::{self, LaunchAgent};
+    let home = host_install::home()?;
+    let job = job_args(args, dir, &home)?;
+    if cfg!(target_os = "macos") {
+        let refs: Vec<&str> = job.iter().map(String::as_str).collect();
+        let log = home.join("Library/Logs/hq-backup-pull.log");
+        let plist = LaunchAgent {
+            label: SCHEDULE_LABEL,
+            args: &refs,
+            stdout: log.clone(),
+            stderr: log.clone(),
+            interval_secs: Some(SCHEDULE_EVERY_SECS),
+        }
+        .install()?;
+        println!(
+            "This computer will copy the newest backup from the phone into {} every hour, and now.\n\
+             The job is {}; what it says is in {}.",
+            dir.display(),
+            plist.display(),
+            log.display()
+        );
+    } else {
+        let exe = std::env::current_exe().context("finding this binary")?;
+        let quoted: Vec<String> = std::iter::once(exe.to_string_lossy().into_owned())
+            .chain(job)
+            .map(|a| format!("'{}'", a.replace('\'', "'\\''")))
+            .collect();
+        println!(
+            "Add this line with `crontab -e` to copy the newest backup every hour:\n\n0 * * * * {}",
+            quoted.join(" ")
+        );
+    }
+    Ok(())
 }
 
 #[derive(Debug)]
@@ -356,6 +460,61 @@ mod tests {
 
     const NAME: &str = "hq-backup-20261203T100000Z.hqbak";
 
+    fn pull_args(into: &str, key: Option<&str>) -> PullArgs {
+        PullArgs {
+            hub: None,
+            into: Some(PathBuf::from(into)),
+            keep: 7,
+            secret: SecretArgs {
+                key_file: key.map(PathBuf::from),
+                phrase_file: None,
+                passphrase_file: None,
+                passphrase_env: false,
+            },
+            no_verify: false,
+            schedule: true,
+        }
+    }
+
+    #[test]
+    fn the_scheduled_job_is_the_same_pull_with_full_paths_and_no_schedule_flag() {
+        let args = pull_args("/h/hq-backups", Some("/h/hq-backup.key"));
+        let job = job_args(&args, Path::new("/h/hq-backups"), Path::new("/h")).unwrap();
+        assert_eq!(
+            job,
+            [
+                "backup",
+                "pull",
+                "--into",
+                "/h/hq-backups",
+                "--key-file",
+                "/h/hq-backup.key",
+                "--keep",
+                "7"
+            ]
+        );
+        assert!(!job.iter().any(|a| a == "--schedule"));
+    }
+
+    #[test]
+    fn a_secret_a_job_cannot_hold_is_refused() {
+        let mut args = pull_args("/h/hq-backups", None);
+        args.secret.passphrase_env = true;
+        let err = job_args(&args, Path::new("/h/hq-backups"), Path::new("/h")).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("--passphrase-env cannot be scheduled")
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_a_mac_login_job_cannot_read_is_refused_with_what_to_do() {
+        let args = pull_args("/h/Documents/backups", None);
+        let err = job_args(&args, Path::new("/h/Documents/backups"), Path::new("/h")).unwrap_err();
+        assert!(err.to_string().contains("directly under your home folder"));
+    }
+
     /// A hub that serves `body`, honouring `Range: bytes=N-` like the real route.
     struct Hub(Vec<u8>);
     impl Respond for Hub {
@@ -439,6 +598,7 @@ mod tests {
                 passphrase_env: false,
             },
             no_verify: false,
+            schedule: false,
         }
     }
 

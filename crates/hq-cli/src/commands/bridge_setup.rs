@@ -142,6 +142,7 @@ pub(crate) fn install_serve(relay: &str) -> Result<PathBuf> {
             args: &args,
             stdout: log.clone(),
             stderr: log,
+            interval_secs: None,
         }
         .install();
     }

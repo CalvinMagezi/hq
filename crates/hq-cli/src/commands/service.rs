@@ -186,6 +186,7 @@ mod macos {
             args: &["start", "all"],
             stdout: logs().join("hq-agent.log"),
             stderr: logs().join("hq-agent.error.log"),
+            interval_secs: None,
         }
     }
 
@@ -294,6 +295,7 @@ mod macos {
                 args: &[],
                 stdout: PathBuf::new(),
                 stderr: PathBuf::new(),
+                interval_secs: None,
             };
             if old.uninstall()? {
                 println!("  Removed: {label}.plist");

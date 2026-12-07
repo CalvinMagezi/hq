@@ -90,14 +90,16 @@ fn xml_escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-/// One login-session job that runs `exe` with `args` and is restarted whenever it exits. No API
-/// keys and no `ProcessType`: keys come from ~/.hq/config.yaml, and `Background` has held jobs
-/// at spawn on slow disks.
+/// One login-session job that runs `exe` with `args` and is restarted whenever it exits, or, with
+/// `interval_secs`, runs it at login and then every that many seconds and is left alone between
+/// runs. No API keys and no `ProcessType`: keys come from ~/.hq/config.yaml, and `Background` has
+/// held jobs at spawn on slow disks.
 pub(crate) struct LaunchAgent<'a> {
     pub label: &'a str,
     pub args: &'a [&'a str],
     pub stdout: PathBuf,
     pub stderr: PathBuf,
+    pub interval_secs: Option<u32>,
 }
 
 impl LaunchAgent<'_> {
@@ -121,6 +123,10 @@ impl LaunchAgent<'_> {
                 )
             })
             .collect();
+        let schedule = match self.interval_secs {
+            Some(secs) => format!("<key>StartInterval</key><integer>{secs}</integer>"),
+            None => "<key>KeepAlive</key><true/>".to_string(),
+        };
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -134,7 +140,7 @@ impl LaunchAgent<'_> {
   </dict>
   <key>WorkingDirectory</key><string>{home}</string>
   <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
+  {schedule}
   <key>StandardOutPath</key><string>{stdout}</string>
   <key>StandardErrorPath</key><string>{stderr}</string>
 </dict></plist>
@@ -186,6 +192,7 @@ fn host_agent(home: &Path) -> LaunchAgent<'static> {
         args: &["host", "serve"],
         stdout: log.clone(),
         stderr: log,
+        interval_secs: None,
     }
 }
 
