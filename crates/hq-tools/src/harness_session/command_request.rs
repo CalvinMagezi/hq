@@ -244,6 +244,13 @@ fn tell_parent(
     rule: &str,
     reason: &str,
 ) -> Option<Result<Value>> {
+    // A parent that has ended cannot decide anything: the owner is asked instead of the worker
+    // waiting on no one.
+    let parent = row.parent_session_id.as_deref()?;
+    let parent_row = db.with_conn(|c| registry::get(c, parent)).ok().flatten()?;
+    if parent_row.status != registry::STATUS_RUNNING {
+        return None;
+    }
     let note = format!(
         "wants to run `{line}`, which its command policy refuses ({rule}). Its words: \"{reason}\". You decide whether the owner needs to be asked: if the work needs it, call command_request with command `{line}`, a reason of your own and for_session `{}`; HQ then asks the owner, and only the owner can say yes. If not, tell the worker another way.",
         row.id
