@@ -156,6 +156,25 @@ pub fn model_supports_vision(model_id: &str) -> bool {
     VISION_MODELS.contains(&model_id)
 }
 
+/// Whether a model can be shown the pictures a tool returned (a rendered slide, a screenshot).
+///
+/// Separate from [`model_supports_vision`] on purpose: that list gates the photos the owner
+/// attaches, which are read on the device first and sent as pictures only to a model they were
+/// verified on. A picture HQ itself rendered from the owner's files goes to the chat model that
+/// already reads the same files as text, so the families whose docs say they take images are
+/// enough. The provider prefix (`anthropic/`, `openai/`, `google/`) and a trailing `-preview` or
+/// date do not matter; an unknown id is not shown pictures and gets a line of words instead.
+pub fn model_reads_tool_pictures(model_id: &str) -> bool {
+    if model_supports_vision(model_id) {
+        return true;
+    }
+    let bare = model_id.rsplit_once('/').map_or(model_id, |(_, m)| m);
+    const FAMILIES: &[&str] = &[
+        "claude-", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "gemini-", "o3", "o4-",
+    ];
+    FAMILIES.iter().any(|f| bare.starts_with(f))
+}
+
 /// Get the context window size for a model, defaulting to 128K if unknown.
 pub fn context_window(model_id: &str) -> u32 {
     // A copy HQ made of a local model carries its context in its name (`hq-ctx32768-...`).
@@ -646,6 +665,30 @@ static KNOWN_MODELS: &[ModelInfo] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tool_pictures_reach_the_families_that_take_images_and_no_unknown_model() {
+        for id in [
+            "deepseek-flash",
+            "anthropic/claude-sonnet-4-6",
+            "claude-haiku-5-5",
+            "gpt-5.4",
+            "openai/gpt-4o-mini",
+            "google/gemini-2.5-pro",
+        ] {
+            assert!(model_reads_tool_pictures(id), "{id}");
+        }
+        for id in [
+            "unknown-model",
+            "deepseek-v4-pro",
+            "llama3.2",
+            "qwen/qwen3-coder",
+        ] {
+            assert!(!model_reads_tool_pictures(id), "{id}");
+        }
+        // The owner's photos keep the narrow list.
+        assert!(!model_supports_vision("anthropic/claude-sonnet-4-6"));
+    }
 
     #[test]
     fn model_supports_vision_matches_the_allowlist_only() {

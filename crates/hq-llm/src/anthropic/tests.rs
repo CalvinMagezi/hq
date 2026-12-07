@@ -694,3 +694,62 @@ fn prompt_caching_marks_the_end_of_the_history_before_the_turn_note() {
             .is_none()
     );
 }
+
+fn picture_file(dir: &std::path::Path) -> hq_core::types::ImageAttachment {
+    let path = dir.join("slide.png");
+    std::fs::write(&path, [0x89, b'P', b'N', b'G']).unwrap();
+    hq_core::types::ImageAttachment::from_path(&path).unwrap()
+}
+
+#[test]
+fn a_tool_result_with_a_picture_is_a_list_of_text_and_image_blocks() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut call = msg(MessageRole::Assistant, "");
+    call.tool_calls.push(ToolCall {
+        id: "t1".into(),
+        name: "look_at_image".into(),
+        arguments: json!({}),
+    });
+    let mut result = msg(MessageRole::Tool, "slide 1");
+    result.tool_call_id = Some("t1".into());
+    result.image_parts = vec![picture_file(dir.path())];
+    let mut req = request_for("claude-haiku-5-5");
+    req.messages = vec![msg(MessageRole::User, "check it"), call, result];
+    let body = build_messages_body(&req, 1024, false);
+    let block = &body["messages"][2]["content"][0];
+    assert_eq!(block["type"], "tool_result");
+    assert_eq!(
+        block["content"][0],
+        json!({"type": "text", "text": "slide 1"})
+    );
+    assert_eq!(block["content"][1]["type"], "image");
+    assert_eq!(block["content"][1]["source"]["type"], "base64");
+    assert_eq!(block["content"][1]["source"]["media_type"], "image/png");
+    assert!(
+        !block["content"][1]["source"]["data"]
+            .as_str()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_tool_result_without_a_picture_stays_a_plain_string() {
+    let mut result = msg(MessageRole::Tool, "ok");
+    result.tool_call_id = Some("t1".into());
+    let mut req = request_for("claude-haiku-5-5");
+    req.messages = vec![result];
+    let body = build_messages_body(&req, 1024, false);
+    assert_eq!(body["messages"][0]["content"][0]["content"], "ok");
+}
+
+#[test]
+fn a_users_own_pictures_still_do_not_go_out_on_this_wire() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut user = msg(MessageRole::User, "what is this");
+    user.image_parts = vec![picture_file(dir.path())];
+    let mut req = request_for("claude-haiku-5-5");
+    req.messages = vec![user];
+    let body = build_messages_body(&req, 1024, false);
+    assert_eq!(body["messages"][0]["content"].as_array().unwrap().len(), 1);
+}

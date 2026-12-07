@@ -21,6 +21,8 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
     // A workbook, document or deck someone else made, opened as a note.
     "office_open",
     "ocr_extract_text",
+    // A picture can carry words (a screenshot of a page) as text can.
+    "look_at_image",
     "agent_read_inbox",
     "harness_session_logs",
     "harness_session_pending",

@@ -3,6 +3,7 @@ use super::stream::{
     usage_to_chunk,
 };
 use super::*;
+use crate::provider::ChatRequest;
 use crate::provider::{LlmProvider, StreamChunk};
 use anyhow::Result;
 use async_openai::types::ChatCompletionStreamResponseDelta;
@@ -861,4 +862,75 @@ async fn a_non_ascii_error_body_from_a_failed_stream_is_cut_without_panicking() 
     };
     assert!(err.contains("streaming request failed: x错"), "{err}");
     assert!(err.len() < 400, "the body is cut: {err}");
+}
+
+fn tool_turn_with_picture(dir: &std::path::Path) -> Vec<ChatMessage> {
+    let path = dir.join("slide.png");
+    std::fs::write(&path, [0x89, b'P', b'N', b'G']).unwrap();
+    let mk = |role, content: &str| ChatMessage {
+        image_parts: Vec::new(),
+        role,
+        content: content.to_string(),
+        tool_calls: Vec::new(),
+        tool_call_id: None,
+        reasoning_content: None,
+    };
+    let mut call = mk(hq_core::types::MessageRole::Assistant, "");
+    call.tool_calls.push(hq_core::types::ToolCall {
+        id: "t1".into(),
+        name: "look_at_image".into(),
+        arguments: serde_json::json!({}),
+    });
+    let mut result = mk(hq_core::types::MessageRole::Tool, "slide 1");
+    result.tool_call_id = Some("t1".into());
+    result.image_parts = vec![hq_core::types::ImageAttachment::from_path(&path).unwrap()];
+    vec![
+        mk(hq_core::types::MessageRole::User, "check it"),
+        call,
+        result,
+    ]
+}
+
+fn wire_json(model: &str, messages: Vec<ChatMessage>) -> serde_json::Value {
+    let req = ChatRequest {
+        model: model.into(),
+        messages,
+        ..Default::default()
+    };
+    serde_json::to_value(wire::build_request(&req).unwrap()).unwrap()
+}
+
+#[test]
+fn a_tool_picture_rides_in_a_user_turn_after_the_tool_result_for_a_model_that_sees() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = wire_json(
+        "anthropic/claude-sonnet-4-6",
+        tool_turn_with_picture(dir.path()),
+    );
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[2]["role"], "tool");
+    assert_eq!(messages[2]["content"], "slide 1");
+    assert_eq!(messages[3]["role"], "user");
+    assert_eq!(messages[3]["content"][1]["type"], "image_url");
+    assert!(
+        messages[3]["content"][1]["image_url"]["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("data:image/png;base64,")
+    );
+}
+
+#[test]
+fn a_model_that_cannot_see_gets_a_line_of_words_on_the_tool_result_instead() {
+    let dir = tempfile::tempdir().unwrap();
+    let body = wire_json("some-text-only-model", tool_turn_with_picture(dir.path()));
+    let messages = body["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 3);
+    assert!(
+        messages[2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("cannot see pictures")
+    );
 }

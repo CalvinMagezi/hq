@@ -169,6 +169,13 @@ impl SessionBuilder {
             vault_path.to_path_buf(),
         ));
 
+        // Show the model a picture from the vault (a rendered slide, a screenshot). Chat only: a
+        // connector or helper over MCP has no way to be shown the picture, so it is not in the
+        // MCP registry.
+        tools.push(Box::new(hq_tools::look_at_image::LookAtImageTool::new(
+            vault_path.to_path_buf(),
+        )));
+
         // Office authoring (`office_create`, `office_export`, `office_file`): the same set the MCP
         // registry has under its `suite` feature. Without it a chat could not make a sheet.
         #[cfg(feature = "suite")]

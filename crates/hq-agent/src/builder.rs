@@ -132,16 +132,25 @@ impl AgentTool for HqToolAdapter {
         _id: &str,
         args: serde_json::Value,
     ) -> Result<hq_core::types::ToolResult> {
-        let value = hq_tool_api::registry::validate_and_execute(self.inner.as_ref(), args).await?;
+        let mut value =
+            hq_tool_api::registry::validate_and_execute(self.inner.as_ref(), args).await?;
+        // Only a tool on the picture list may hand over pictures (`hq_tool_api::pictures`).
+        let pictures = hq_tool_api::pictures::take(self.inner.name(), &mut value);
         let text = match &value {
             serde_json::Value::String(s) => s.clone(),
             other => serde_json::to_string_pretty(other).unwrap_or_default(),
         };
+        let mut content = vec![hq_core::types::ToolResultContent {
+            r#type: "text".into(),
+            text,
+        }];
+        content.extend(
+            pictures
+                .iter()
+                .map(|p| hq_core::types::ToolResultContent::image(p)),
+        );
         Ok(hq_core::types::ToolResult {
-            content: vec![hq_core::types::ToolResultContent {
-                r#type: "text".into(),
-                text,
-            }],
+            content,
             details: None,
             context_modifier: None,
         })

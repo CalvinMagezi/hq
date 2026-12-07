@@ -11,6 +11,7 @@ pub mod routing;
 mod skills;
 mod stream;
 mod timing;
+mod tool_pictures;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64};
@@ -217,6 +218,10 @@ pub struct AgentSession {
     /// When each tool call of the current batch started and how long it ran, by call id, read
     /// by `process_tool_results` to emit `SessionEvent::Timing`.
     pub(super) tool_timings: std::sync::Mutex<std::collections::HashMap<String, (u64, u64)>>,
+    /// The pictures a tool call returned, by call id, until `process_tool_results` puts them on
+    /// the call's tool message (`tool_pictures`).
+    pub(super) tool_pictures:
+        std::sync::Mutex<std::collections::HashMap<String, Vec<hq_core::types::ImageAttachment>>>,
     pub(super) tool_count: usize,
     pub(super) precomputed: Arc<Mutex<Option<PrecomputedSummary>>>,
     /// Bumped by every compaction, so a background summary of an older layout is not applied.
@@ -316,6 +321,7 @@ impl AgentSession {
             total_cost: 0.0,
             tool_call_count: 0,
             tool_timings: Default::default(),
+            tool_pictures: Default::default(),
             tool_count,
             precomputed: Arc::new(Mutex::new(None)),
             compaction_generation: 0,
