@@ -189,6 +189,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "terminal_resize",
                 "terminal_detach",
                 "terminals_complete",
+                "terminals_choose_folder",
                 "workspace_show",
             ]
             .map(String::from)

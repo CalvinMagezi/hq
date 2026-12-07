@@ -71,6 +71,8 @@ pub fn ensure(hq_program: &Path, desktop_dir: &Path) -> Result<Ensured, OwnHostE
     let mut command = Command::new(hq_program);
     command
         .args(args(&dir))
+        // The machine's own host holds the TCP gate port; this one must not ask for it too.
+        .env(hq_host::NO_GATE_ENV, "1")
         .stdin(Stdio::null())
         .stdout(log_file)
         .stderr(err_file);

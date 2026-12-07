@@ -127,3 +127,11 @@ export function workingText(rows: AgentRow[]): string {
   const n = rows.filter((r) => r.need === 'working').length
   return n > 0 ? `${n} working` : ''
 }
+
+/** The new-space field starts as `~/`. A whole path typed or pasted after it (`~/~/code`, `~//Users/me/code`)
+ * replaces that start instead of being added to it. */
+export function wholePath(typed: string): string {
+  if (!typed.startsWith('~/')) return typed
+  const rest = typed.slice(2)
+  return rest.startsWith('/') || rest.startsWith('~') ? rest : typed
+}

@@ -10,6 +10,7 @@
     "allow-terminal-resize",
     "allow-terminal-detach",
     "allow-terminals-complete",
+    "allow-terminals-choose-folder",
     "allow-workspace-show",
     "core:event:allow-listen",
     "core:event:allow-unlisten"

@@ -387,11 +387,19 @@ fn keep_awake(host: Arc<Host>) -> Option<AwakeThread> {
     Some(AwakeThread { stop, thread })
 }
 
+/// Whether the environment asks this host to leave the TCP gate alone (the desktop app's own terminal host).
+fn gate_off(value: Option<&str>) -> bool {
+    value == Some("1")
+}
+
 /// What `agent_host` asks of the TCP gate, checked before the host starts anything. A gate that
 /// is configured but invalid stops the host from starting: a typo must not leave the owner
 /// thinking the gate is closed or open when it is not. No `gate_listen` means no listener and no
 /// gate code runs. A config that cannot be read at all leaves the gate off, with a warning.
 fn plan_gate() -> Result<Option<hq_gate::ServerConfig>> {
+    if gate_off(std::env::var(hq_host::NO_GATE_ENV).ok().as_deref()) {
+        return Ok(None);
+    }
     let cfg = match hq_core::config::HqConfig::load() {
         Ok(config) => config.agent_host,
         Err(e) => {
@@ -881,6 +889,14 @@ mod tests {
 #[cfg(test)]
 mod wall_tests {
     use super::*;
+
+    #[test]
+    fn only_one_in_the_environment_turns_the_gate_off() {
+        assert!(gate_off(Some("1")));
+        assert!(!gate_off(None));
+        assert!(!gate_off(Some("0")));
+        assert!(!gate_off(Some("")));
+    }
 
     #[test]
     fn the_mcp_client_configs_hq_writes_are_kept_from_agents() {

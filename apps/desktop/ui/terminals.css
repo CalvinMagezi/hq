@@ -63,6 +63,9 @@ input { font: inherit; color: inherit; }
 #new-space-input:focus { border-color: var(--accent); }
 .error { margin: 4px 2px 0; color: var(--danger); font-size: 11px; min-height: 0; }
 .error:empty { display: none; }
+.choose { display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: var(--row); color: var(--ink); }
+.choose:hover { background: #2a2a2d; }
+.choose kbd { font: inherit; color: var(--dim); }
 #new-space-list { margin-top: 4px; display: flex; flex-direction: column; }
 #new-space-list .row { padding: 3px 7px; font-size: 12px; }
 

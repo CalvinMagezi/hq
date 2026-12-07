@@ -1,7 +1,7 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
 import type { Backend } from './api'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, workingText, type AgentRow } from './format'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText, type AgentRow } from './format'
 import { PaneTerm } from './pane'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, Space, Tab, View } from './types'
@@ -400,7 +400,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let suggestTimer: ReturnType<typeof setTimeout> | undefined
 
   function openNewSpace(): void {
-    if (!newSpace.hidden) return
+    if (!newSpace.hidden) {
+      newSpaceInput.focus()
+      newSpaceInput.select()
+      return
+    }
     newSpace.hidden = false
     newSpaceInput.value = '~/'
     newSpaceError.textContent = ''
@@ -415,7 +419,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   async function suggest(): Promise<void> {
-    const found = await backend.complete(newSpaceInput.value).catch(() => [])
+    const found = await backend.complete(wholePath(newSpaceInput.value)).catch(() => [])
     const rows = found.map((path) => {
       const row = h(doc, 'button', 'row', folderName(path), { type: 'button', title: path })
       row.addEventListener('click', () => {
@@ -430,11 +434,17 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   newSpaceInput.addEventListener('input', () => {
     newSpaceError.textContent = ''
+    // The field starts as `~/`; a whole path typed or pasted after it replaces it.
+    const whole = wholePath(newSpaceInput.value)
+    if (whole !== newSpaceInput.value) newSpaceInput.value = whole
     clearTimeout(suggestTimer)
     suggestTimer = setTimeout(() => void suggest(), SUGGEST_MS)
   })
   newSpaceInput.addEventListener('keydown', async (e) => {
-    if (e.key === 'Escape') {
+    if ((e.metaKey || e.ctrlKey) && e.key === 'o') {
+      e.preventDefault()
+      void chooseInFinder()
+    } else if (e.key === 'Escape') {
       e.preventDefault()
       if (view && view.layout.spaces.length > 0) closeNewSpace()
     } else if (e.key === 'Tab') {
@@ -448,13 +458,28 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     } else if (e.key === 'Enter') {
       e.preventDefault()
       try {
-        show(await backend.act({ type: 'new_space', folder: newSpaceInput.value }))
+        show(await backend.act({ type: 'new_space', folder: wholePath(newSpaceInput.value) }))
         closeNewSpace()
       } catch (err) {
         newSpaceError.textContent = String(err)
       }
     }
   })
+  /** Opens the Mac's folder panel and, when a folder is picked, makes a space of it. */
+  async function chooseInFinder(): Promise<void> {
+    try {
+      const picked = await backend.chooseFolder()
+      if (!picked) {
+        newSpaceInput.focus()
+        return
+      }
+      show(await backend.act({ type: 'new_space', folder: picked }))
+      closeNewSpace()
+    } catch (err) {
+      newSpaceError.textContent = String(err)
+    }
+  }
+  $('choose-folder').addEventListener('click', () => void chooseInFinder())
   $('add-space').addEventListener('click', () => (newSpace.hidden ? openNewSpace() : closeNewSpace()))
 
   // ---- keeping up ----------------------------------------------------------------------------

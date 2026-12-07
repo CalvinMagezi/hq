@@ -1,0 +1,1 @@
+**A new space can be picked in Finder.** The new-space panel has a "Choose in Finder…" button (Cmd+O in the field) that opens the Mac's own folder panel, beside the folder you are in, instead of making you type the path. Typing with completion still works.
