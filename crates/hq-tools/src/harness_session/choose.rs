@@ -100,7 +100,7 @@ pub fn pick(lanes: &[Lane], spread_after: usize, avoid: &[String]) -> Option<Cho
         && let Some(first) = usable.first().filter(|l| l.silent)
     {
         reason = format!(
-            "{} cannot call HQ's tools to report back, so {} goes first",
+            "{} has no HQ tools to report back with, so {} goes first",
             first.name, talking[0].name
         );
         usable = talking.into_iter().chain(silent).collect();
@@ -398,7 +398,7 @@ mod tests {
         let c = pick(&lanes, 3, &[]).unwrap();
         assert_eq!(c.harness, "opencode");
         assert!(
-            c.reason.contains("pi cannot call HQ's tools"),
+            c.reason.contains("pi has no HQ tools to report back with"),
             "{}",
             c.reason
         );
