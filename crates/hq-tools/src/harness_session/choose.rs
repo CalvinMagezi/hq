@@ -43,6 +43,10 @@ pub struct Lane {
     /// `Some(words)` when a fresh reading says its allowance runs out before it resets
     /// (`lane_gate::pressure`): it still takes work, but after an agent that is not in that state.
     pub pressure: Option<String>,
+    /// True when the agent would run with no HQ session tools (no `report_done`, no
+    /// `report_blocked`, no messages to its parent), so HQ would hear nothing back from it. Set
+    /// only while the order is the built-in guess: an order the owner wrote stands as written.
+    pub silent: bool,
 }
 
 /// The agent chosen, why, what was passed over, and the usable agents after it (tried in turn if
@@ -88,6 +92,18 @@ pub fn pick(lanes: &[Lane], spread_after: usize, avoid: &[String]) -> Option<Cho
             calm[0].name
         );
         usable = calm.into_iter().chain(pressed).collect();
+    }
+    // A helper HQ drives must be able to say it is done or stuck, so with a built-in order an
+    // agent that cannot is tried after those that can.
+    let (talking, silent): (Vec<&Lane>, Vec<&Lane>) = usable.iter().partition(|l| !l.silent);
+    if !talking.is_empty()
+        && let Some(first) = usable.first().filter(|l| l.silent)
+    {
+        reason = format!(
+            "{} cannot call HQ's tools to report back, so {} goes first",
+            first.name, talking[0].name
+        );
+        usable = talking.into_iter().chain(silent).collect();
     }
     let (apart, shared): (Vec<&Lane>, Vec<&Lane>) =
         usable.iter().partition(|l| !avoid.contains(&l.name));
@@ -192,6 +208,7 @@ pub fn lanes_for(
     allowed: Option<&[String]>,
 ) -> Vec<Lane> {
     let order = cfg.agent_host.routing.order_for(purpose.as_str());
+    let built_in = cfg.agent_host.routing.is_built_in(purpose.as_str());
     let counts = running_by_agent(db);
     let stored = stored_readings(db, cfg);
     let now = chrono::Utc::now();
@@ -214,6 +231,9 @@ pub fn lanes_for(
                 Err(_) => Some("not a known agent".to_string()),
                 Ok(h) => why_not(db, cfg, host, &h, purpose, running),
             };
+            let silent = built_in
+                && super::spec::resolve_in(&cfg.agent_host, &name)
+                    .is_ok_and(|h| !(host.accepts_mcp() && super::launch::wants_session_mcp(&h)));
             let pressure = crate::lane_gate::lane_for(&cfg.agent_host, &name)
                 .and_then(|lane| {
                     crate::lane_gate::pressure(&cfg.quota, &stored, host.name(), &lane, now)
@@ -224,6 +244,7 @@ pub fn lanes_for(
                 running,
                 unusable,
                 pressure,
+                silent,
             }
         })
         .collect()
@@ -278,6 +299,7 @@ mod tests {
             running,
             unusable: unusable.map(str::to_string),
             pressure: None,
+            silent: false,
         }
     }
 
@@ -361,6 +383,34 @@ mod tests {
         let lanes = [lane("claude-code", 0, None), pressed("codex", 0)];
         let writers = ["claude-code".to_string()];
         assert_eq!(pick(&lanes, 3, &writers).unwrap().harness, "codex");
+    }
+
+    fn mute(name: &str) -> Lane {
+        Lane {
+            silent: true,
+            ..lane(name, 0, None)
+        }
+    }
+
+    #[test]
+    fn an_agent_that_cannot_report_back_goes_behind_one_that_can() {
+        let lanes = [mute("pi"), mute("antigravity"), lane("opencode", 0, None)];
+        let c = pick(&lanes, 3, &[]).unwrap();
+        assert_eq!(c.harness, "opencode");
+        assert!(
+            c.reason.contains("pi cannot call HQ's tools"),
+            "{}",
+            c.reason
+        );
+        assert_eq!(c.then, ["pi", "antigravity"]);
+        // Nobody can report: the order stands and nothing is refused.
+        let all = [mute("pi"), mute("antigravity")];
+        let c = pick(&all, 3, &[]).unwrap();
+        assert_eq!(c.harness, "pi");
+        assert_eq!(c.reason, "first usable agent in your routing list");
+        // A first choice that can report is never moved.
+        let ok = [lane("codex", 0, None), mute("pi")];
+        assert_eq!(pick(&ok, 3, &[]).unwrap().harness, "codex");
     }
 
     #[test]
