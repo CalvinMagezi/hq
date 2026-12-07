@@ -219,7 +219,7 @@ impl Sessions {
             .iter()
             .map(|(k, v)| (k.clone(), json!(v)))
             .collect();
-        client.call(
+        let spawned = client.call(
             "agent.spawn",
             json!({
                 "name": pane.id,
@@ -231,8 +231,13 @@ impl Sessions {
                 "rows": rows,
                 "cols": cols,
             }),
-        )?;
-        Ok(())
+        );
+        match spawned {
+            Ok(_) => Ok(()),
+            // Another view of the same pane started it a moment ago: the shell is there, attach.
+            Err(e) if e.code() == Some("name_taken") => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Types into a pane. Blocking only for as long as the socket takes to accept the bytes.
@@ -276,6 +281,14 @@ impl Sessions {
             Err(e) if e.code() == Some("agent_not_found") => Ok(()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// Tells the host to read a pane's screen as an agent of this kind (`None` to stop), because
+    /// someone started one in its shell.
+    pub fn set_detect(&self, pane: &str, kind: Option<&str>) -> Result<(), SessionError> {
+        Client::connect(&self.dir)?
+            .call("agent.set_detect", json!({ "name": pane, "agent": kind }))?;
+        Ok(())
     }
 
     /// What the host knows of every pane: the sidebar's Working and Idle groups come from it.

@@ -851,6 +851,10 @@ impl Conn {
                     "isolation": crate::isolation::level(&p.agent).as_str(),
                 }))
             }
+            "agent.set_detect" => {
+                let p: SetDetectParams = parse(params)?;
+                done(host.set_detect_as(&p.name, p.agent))
+            }
             "agent.set_resume" => {
                 let p: SetResumeParams = parse(params)?;
                 done(host.set_resume(&p.name, p.argv))
@@ -1208,6 +1212,13 @@ struct HookFlagsParams {
 
 /// Largest command policy an agent's hook is given.
 const MAX_POLICY_BYTES: usize = 64 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetDetectParams {
+    name: String,
+    agent: Option<String>,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

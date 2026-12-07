@@ -6,7 +6,8 @@ use super::git::{self, GitInfo};
 use super::layout::{Dir, Layout, LayoutError};
 use super::own_host::{self, Ensured, OwnHostError};
 use super::session::{SessionError, Sessions, ShellSpec, Sink};
-use super::store;
+use super::watch::Watch;
+use super::{procs, store};
 use crate::agents::AgentView;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -107,6 +108,7 @@ pub struct App {
     layout: Mutex<Layout>,
     sessions: Sessions,
     git: Mutex<BTreeMap<PathBuf, (Instant, GitInfo)>>,
+    watch: Mutex<Watch>,
 }
 
 impl App {
@@ -125,6 +127,7 @@ impl App {
             layout: Mutex::new(layout),
             sessions,
             git: Mutex::default(),
+            watch: Mutex::default(),
         }
     }
 
@@ -145,18 +148,50 @@ impl App {
             .iter()
             .map(|s| (s.id.clone(), self.git_of(&s.folder)))
             .collect();
-        let status = self.sessions.status();
+        let (reachable, agents) = self.panes();
         View {
             layout,
             git,
-            reachable: status.reachable,
-            panes: status
-                .agents
-                .into_iter()
-                .map(|a| (a.name.clone(), a))
-                .collect(),
+            reachable,
+            panes: agents.into_iter().map(|a| (a.name.clone(), a)).collect(),
             home: self.home.clone(),
         }
+    }
+
+    /// What the host knows of every pane, with the agent found in each shell. A pane whose shell
+    /// runs a known agent is read with that agent's rules from then on, which is where Working,
+    /// Needs you and Idle come from.
+    fn panes(&self) -> (bool, Vec<AgentView>) {
+        let mut status = self.sessions.status();
+        let roots: BTreeMap<String, u32> = status
+            .agents
+            .iter()
+            .filter_map(|a| Some((a.name.clone(), a.pid?)))
+            .collect();
+        let kinds = if roots.is_empty() {
+            BTreeMap::new()
+        } else {
+            procs::kinds(&procs::scan(), &roots)
+        };
+        let live: Vec<String> = status.agents.iter().map(|a| a.name.clone()).collect();
+        let changes = self.watch.lock().unwrap().changes(&live, &kinds);
+        let mut changed = false;
+        for (pane, kind) in changes {
+            if self.sessions.set_detect(&pane, kind).is_ok() {
+                self.watch.lock().unwrap().told(&pane, kind);
+                changed = true;
+            }
+        }
+        if changed {
+            status = self.sessions.status();
+        }
+        let now = Instant::now();
+        let mut watch = self.watch.lock().unwrap();
+        for a in &mut status.agents {
+            a.agent = kinds.get(&a.name).map(|k| (*k).to_string());
+            a.since_secs = watch.since(&a.name, a.need, a.quiet_secs, now);
+        }
+        (status.reachable, status.agents)
     }
 
     fn git_of(&self, folder: &Path) -> GitInfo {

@@ -44,7 +44,7 @@ is shown as "Running elsewhere" and cannot be stopped from the app.
 A window of your own shells, for the work that does not run through HQ: a column of **Spaces** (one
 folder each, with a coloured dot, the git branch and how far it is from its upstream, like `↓29` or
 `↑1`), tabs across the top, panes you can split, and an **Agents** list under the spaces that groups
-agents as Needs you, Working and Idle with how long each has been at it. The status line at the top
+agents as Needs you, Working and Idle with how long each has been in that state. The app finds an agent (Claude Code, Codex, OpenCode and the other kinds HQ has state rules for) by looking at the processes under each pane's shell, then has the host read that pane's screen with the agent's rules; a space with several agents says which is which. The app never sends a notice for them. The status line at the top
 right says how many are working and shows the clock. The window opens from **Window, Terminals**
 (Shift Cmd T), and at launch when you left spaces open.
 

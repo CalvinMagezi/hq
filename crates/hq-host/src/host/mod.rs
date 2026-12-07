@@ -1431,7 +1431,7 @@ fn read_dialog(
 
 fn info_of(name: &str, pane: &Pane, detector: &Detector) -> PaneInfo {
     let (rows, cols) = pane.size();
-    let detection = pane.agent.as_deref().and_then(|agent| {
+    let detection = pane.detect_kind().as_deref().and_then(|agent| {
         let (screen, title) = screen_of(pane);
         detector.detect(
             agent,
@@ -1446,7 +1446,7 @@ fn info_of(name: &str, pane: &Pane, detector: &Detector) -> PaneInfo {
     let (state, from_hook) =
         report::combine(reported.as_ref().map(|r| r.state), screen, pane.quiet_for());
     // The dialog comes from the screen rule that saw it, even when a hook decided the state.
-    let pending = match (&detection, state, pane.agent.as_deref()) {
+    let pending = match (&detection, state, pane.detect_kind().as_deref()) {
         (Some(d), Some(AgentState::Blocked), Some(agent)) if d.state == AgentState::Blocked => {
             d.rule.as_deref().and_then(|rule| {
                 detector.dialog_spec(agent, rule)?;

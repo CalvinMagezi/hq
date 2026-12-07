@@ -47,6 +47,8 @@ export interface PaneInfo {
   cwd: string
   quiet_secs: number
   age_secs: number
+  pid: number | null
+  since_secs: number
 }
 
 export interface View {

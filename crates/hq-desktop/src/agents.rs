@@ -39,6 +39,11 @@ pub struct AgentView {
     pub quiet_secs: u64,
     /// Seconds since the host started this agent.
     pub age_secs: u64,
+    /// The process id of what runs in the pane (a shell, in the Terminals window).
+    pub pid: Option<u32>,
+    /// Seconds in the state shown in `need`. The host does not say, so this is 0 here and the
+    /// Terminals window, which keeps watching, fills it in.
+    pub since_secs: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -90,6 +95,11 @@ fn view(entry: &Value) -> Option<AgentView> {
         cwd: text("cwd").unwrap_or_default().to_string(),
         quiet_secs: entry.get("quiet_ms").and_then(Value::as_u64).unwrap_or(0) / MS_PER_SEC,
         age_secs: entry.get("age_ms").and_then(Value::as_u64).unwrap_or(0) / MS_PER_SEC,
+        pid: entry
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|p| u32::try_from(p).ok()),
+        since_secs: 0,
     })
 }
 
