@@ -667,6 +667,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         submit(q.text, replaceFrom = last.id, files = q.files, contexts = q.contexts)
     }
 
+    /** Opens the one long chat at a message, from a note that says which turn wrote it. Nothing happens on an HQ that has no main chat yet. */
+    fun openTurn(messageId: String) {
+        val main = mainThreadId ?: return
+        openAt(main, messageId)
+    }
+
     /** There is one long chat, so "a new chat" is the main chat when HQ has one; a blank chat only on an HQ that has none. */
     private fun newChat() {
         val main = mainThreadId
@@ -840,6 +846,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         submit(NoteAsks.askText(path, question), replaceFrom = null, files = emptyList(), contexts = listOf(ContextRef(ContextRef.Kind.Note, path, title)))
     }
 
+    /** Opens the main chat and sends a message about [path] with the note attached as context. */
+    fun sendAboutNote(path: String, title: String, question: String) {
+        newChat()
+        askAboutNote(path, title, question)
+    }
+
     /** Puts these notes in the main chat's box as attachments, as "Ask HQ about these notes" does from search. */
     fun startChatWith(items: List<ContextRef>) {
         newChat()
@@ -898,7 +910,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val spoken = t.id in spokenIds
             val body = if (group == Group.Today && snippet.isNotEmpty()) "${ChatTime.age(t.updatedAt)} · $snippet" else snippet
             val subtitle = if (spoken) listOf(getApplication<Application>().getString(R.string.chat_spoken), body).filter { it.isNotEmpty() }.joinToString(" · ") else body
-            ChatRow(t.id, t.title.ifBlank { ChatUiState.NEW_CHAT }, subtitle, group, t.id in list.running, t.unread > 0, spoken, isPrivate = t.isPrivate)
+            ChatRow(t.id, t.title.ifBlank { ChatUiState.NEW_CHAT }, subtitle, isPrivate = t.isPrivate)
         }
         _state.update { s -> s.copy(chats = rows, earlier = s.threadId != null && mainThreadId != null && s.threadId != mainThreadId) }
     }

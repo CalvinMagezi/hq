@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -124,7 +125,12 @@ internal fun CommentsList(comments: Result<List<CommentRow>>?, modifier: Modifie
         comments == null -> Text(stringResource(R.string.comments_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
         list == null -> Text(stringResource(R.string.comments_load_failed), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
         list.isEmpty() -> Text(stringResource(R.string.comments_empty), style = HqType.Body, color = Mts.Ink, modifier = Modifier.padding(16.dp))
-        else -> LazyColumn(modifier) { items(openFirst(list), key = { it.index to it.hash }) { CommentItem(it, onResolve) } }
+        else -> {
+            // Several comments can be about one block, so index and hash alone repeat.
+            val shown = remember(list) { openFirst(list) }
+            val keys = remember(shown) { ListKeys.unique(shown) { it.index.toString() + "|" + it.hash + "|" + it.on } }
+            LazyColumn(modifier) { itemsIndexed(shown, key = { i, _ -> keys[i] }) { _, c -> CommentItem(c, onResolve) } }
+        }
     }
 }
 

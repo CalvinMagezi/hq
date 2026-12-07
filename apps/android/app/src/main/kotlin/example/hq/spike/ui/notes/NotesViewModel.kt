@@ -229,7 +229,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { s ->
                 val ready = s.reader as? ReaderPhase.Ready
                 if (s.top != NotesRoute.Reader(path) || ready == null || (body.hash != null && ready.note.hash == body.hash && ready.note.topics == body.topics)) s
-                else s.copy(reader = ready.copy(note = ready.note.copy(body = body.content, truncated = body.truncated, hash = body.hash, writtenBy = body.writtenBy, review = body.review, why = body.why, tags = body.tags, topics = body.topics)))
+                else s.copy(reader = ready.copy(note = ready.note.copy(body = body.content, truncated = body.truncated, hash = body.hash, writtenBy = body.writtenBy, review = body.review, why = body.why, tags = body.tags, topics = body.topics, turn = body.turn)))
             }
         }
     }
@@ -275,6 +275,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         topics.loadRow()
+        checkExplainSkill()
         viewModelScope.launch {
             var status = 0
             suspend fun <T> guard(call: suspend () -> T): T? = try { call() } catch (e: HqUnavailable) { status = if (status == 0) e.status else status; null }
@@ -442,13 +443,14 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _state.update { it.copy(reader = ReaderPhase.Loading) }
+        checkExplainSkill()
         viewModelScope.launch {
             val phase = try {
                 val body = client.note(path)
                 val pins = try { client.pinned() } catch (e: HqUnavailable) { emptySet() }
                 val sheet = NoteSheet(
                     body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, body.path in pins, body.hash,
-                    body.writtenBy, body.review, body.why, body.tags, body.topics,
+                    body.writtenBy, body.review, body.why, body.tags, body.topics, body.turn,
                 )
                 if (body.review == "new") markSeen(body.path)
                 val edited = (_state.value.recent + _state.value.pinned).firstOrNull { it.path == body.path }?.let { NoteTime.edited(it.mtime) }.orEmpty()
@@ -656,6 +658,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             else -> Unit
         }
         topics.loadRow()
+        checkExplainSkill()
     }
 
     /** After a delete or a restore: the home lists and the folder showing behind the page are out of date. */
@@ -938,10 +941,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private fun reloadReader(path: String) {
         val pinned = (_state.value.reader as? ReaderPhase.Ready)?.note?.pinned ?: false
         _state.update { it.copy(reader = ReaderPhase.Loading) }
+        checkExplainSkill()
         viewModelScope.launch {
             val phase = try {
                 val body = client.note(path)
-                ReaderPhase.Ready(NoteSheet(body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, pinned, body.hash, body.writtenBy, body.review, body.why, body.tags, body.topics), "edited just now")
+                ReaderPhase.Ready(NoteSheet(body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, pinned, body.hash, body.writtenBy, body.review, body.why, body.tags, body.topics, body.turn), "edited just now")
             } catch (e: NoteNotFound) { ReaderPhase.Gone } catch (e: HqUnavailable) { ReaderPhase.Failed }
             _state.update { if (it.top == NotesRoute.Reader(path)) it.copy(reader = phase) else it }
         }
@@ -958,9 +962,17 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun draftKey(path: String?, folder: String) = path ?: "new:$folder"
 
+    private fun checkExplainSkill() {
+        if (frozen || _state.value.canExplain) return
+        viewModelScope.launch {
+            if (client.hasSkill(EXPLAINER_SKILL)) _state.update { it.copy(canExplain = true) }
+        }
+    }
+
     private companion object {
         const val SEARCH_WAIT_MS = 250L
         const val TITLE_MAX = 60
         const val SORT_KEY = "folder_sort"
+        const val EXPLAINER_SKILL = "explainer-request"
     }
 }

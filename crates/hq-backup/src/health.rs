@@ -11,6 +11,32 @@ const DAY_SECS: u64 = 24 * 60 * 60;
 /// A backup older than this is stale. Two days leaves a daily schedule room to miss one run.
 pub const STALE_AFTER: Duration = Duration::from_secs(2 * DAY_SECS);
 
+/// The file a hub touches in the backup folder each time a paired computer asks for the newest
+/// backup (`hq backup pull`, which asks even when it has nothing new to copy). Its time is when
+/// a computer last came for the copies.
+pub const PULL_MARKER: &str = ".last-pulled";
+/// A computer that has not come for the copies in this long, while newer backups exist, has
+/// stopped. Three days leaves an hourly job room to miss a weekend with the Mac shut.
+pub const PULL_STALE_AFTER: Duration = Duration::from_secs(3 * DAY_SECS);
+
+/// Records that a computer just asked for the newest backup.
+pub fn note_pull(dir: &Path) -> std::io::Result<()> {
+    std::fs::write(dir.join(PULL_MARKER), b"")
+}
+
+/// How long it has been since a computer last pulled, when it has stopped: some computer has
+/// pulled before, more than [`PULL_STALE_AFTER`] ago, and a backup newer than that pull exists.
+/// `None` when no computer ever pulled (nobody asked for this), when the last pull is recent, or
+/// when there is nothing new to have missed.
+pub fn pull_gap(dir: &Path, now: SystemTime) -> Option<Duration> {
+    let pulled = std::fs::metadata(dir.join(PULL_MARKER))
+        .and_then(|m| m.modified())
+        .ok()?;
+    let (_, written) = newest(dir).ok().flatten()?;
+    let age = now.duration_since(pulled).unwrap_or(Duration::ZERO);
+    (age > PULL_STALE_AFTER && written > pulled).then_some(age)
+}
+
 /// What a look at the backup folder found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Health {
@@ -193,6 +219,57 @@ mod tests {
         assert_eq!(five.short().unwrap(), "Last backup 5 days ago");
         failed_run(dir.path());
         assert!(at(3 * DAY).problem().unwrap().contains("hq backup status"));
+    }
+
+    #[test]
+    fn a_computer_that_stopped_pulling_is_noticed_and_one_that_never_pulled_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        backup_file(dir.path(), "hq-backup-20261203T060000Z.hqbak");
+        let now = SystemTime::now();
+        assert_eq!(pull_gap(dir.path(), now), None, "no computer ever pulled");
+
+        note_pull(dir.path()).unwrap();
+        let pulled = fs::metadata(dir.path().join(PULL_MARKER))
+            .unwrap()
+            .modified()
+            .unwrap();
+        assert_eq!(
+            pull_gap(dir.path(), pulled + 2 * DAY),
+            None,
+            "a recent pull"
+        );
+
+        // A backup written after the last pull, three days on: the pull has stopped.
+        let newer = dir.path().join("hq-backup-20261204T060000Z.hqbak");
+        backup_file(dir.path(), "hq-backup-20261204T060000Z.hqbak");
+        fs::File::options()
+            .write(true)
+            .open(&newer)
+            .unwrap()
+            .set_modified(pulled + DAY)
+            .unwrap();
+        let gap = pull_gap(dir.path(), pulled + 4 * DAY).unwrap();
+        assert_eq!(gap.as_secs() / DAY_SECS, 4);
+    }
+
+    #[test]
+    fn nothing_new_since_the_last_pull_is_not_a_gap() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("hq-backup-20261203T060000Z.hqbak");
+        fs::write(&file, b"x").unwrap();
+        note_pull(dir.path()).unwrap();
+        let pulled = fs::metadata(dir.path().join(PULL_MARKER))
+            .unwrap()
+            .modified()
+            .unwrap();
+        // The newest backup is older than the last pull: the computer has everything.
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(pulled - DAY)
+            .unwrap();
+        assert_eq!(pull_gap(dir.path(), pulled + 30 * DAY), None);
     }
 
     #[test]

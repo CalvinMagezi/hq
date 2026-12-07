@@ -314,6 +314,13 @@ impl HqTool for RemindCreate {
             now,
             self.0.limits,
         )?;
+        // Set while a topic was in front of the owner: it stays with that topic's card.
+        if let Some(thread) = origin.thread_id.as_deref() {
+            let _ = self.0.db.with_conn(|c| {
+                hq_db::topics::work::bind_reminder(c, &reminder.id, thread)?;
+                Ok(())
+            });
+        }
         Ok(reminder_json(&reminder, now))
     }
 }

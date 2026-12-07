@@ -24,6 +24,9 @@ pub struct NoteMark {
     pub review: Option<&'static str>,
     /// "Saved from your chat, 10 Nov"; none when the owner wrote the note.
     pub why: Option<String>,
+    /// The owner's chat message whose turn wrote this version, when HQ recorded one and the
+    /// message still exists. The apps open the chat there from the `why` line.
+    pub turn: Option<String>,
 }
 
 impl NoteMark {
@@ -32,6 +35,7 @@ impl NoteMark {
             written_by: WRITTEN_BY_YOU,
             review: None,
             why: None,
+            turn: None,
         }
     }
 
@@ -41,6 +45,7 @@ impl NoteMark {
             "written_by": self.written_by,
             "review": self.review,
             "why": self.why,
+            "turn": self.turn,
         })
     }
 }
@@ -165,10 +170,16 @@ pub fn mark(
     } else {
         Some(REVIEW_NEW)
     };
+    // Only a version a chat turn wrote has a turn to go back to; a task's or an import's has none.
+    let turn = match (&v.session, &v.task) {
+        (Some(session), None) => crate::turn_sessions::message_for_session(conn, session)?,
+        _ => None,
+    };
     Ok(NoteMark {
         written_by,
         review,
         why: Some(why_of(&v, written_by)),
+        turn,
     })
 }
 
@@ -272,6 +283,32 @@ mod tests {
             mark_seen(c, "a.md", "h1")?;
             assert_eq!(mark_of(c, "a.md", "h1").review, None);
             assert!(!any_new(c, |_| Some("h1".into()))?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_note_a_chat_turn_wrote_names_the_message_that_began_the_turn() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            let thread = crate::chat::main_thread(c)?;
+            let m = crate::chat::add_message(c, &thread.thread_id, "user", "save this")?;
+            // Written in a session no turn was recorded for: nothing to open.
+            record(c, "a.md", "h1", &agent())?;
+            assert_eq!(mark_of(c, "a.md", "h1").turn, None);
+            crate::turn_sessions::record(c, "s1", &m.message_id)?;
+            record(c, "b.md", "h2", &agent())?;
+            let mark = mark_of(c, "b.md", "h2");
+            assert_eq!(mark.turn.as_deref(), Some(m.message_id.as_str()));
+            assert_eq!(mark.to_json()["turn"], m.message_id.as_str());
+            // A task's note belongs to its task, not to the chat turn.
+            let task_note = Attribution {
+                task_id: Some("t-1"),
+                ..agent()
+            };
+            record(c, "c.md", "h3", &task_note)?;
+            assert_eq!(mark_of(c, "c.md", "h3").turn, None);
             Ok(())
         })
         .unwrap();

@@ -118,6 +118,7 @@ pub(super) async fn dispatch_hq(
     .in_main_chat(mirror.place.main);
     let (history, history_taint) =
         crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
+    let topic_card = crate::native_run::topic_card(row.db.as_deref(), &config, &mirror).await;
     let (place, on_taint) = (mirror.place.clone(), mirror.taint_sink());
     // A long turn's files go on to the owner's own chat only, never a guest's.
     let files = crate::turn_files::FileDelivery::for_turn(
@@ -154,6 +155,7 @@ pub(super) async fn dispatch_hq(
         hq_agent::native_hq::NativeHqHooks {
             history,
             history_taint,
+            topic_card,
             on_taint,
             image_parts: inputs.images,
             on_event: Some(on_event),

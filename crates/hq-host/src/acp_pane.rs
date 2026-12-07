@@ -681,7 +681,27 @@ fn facts_of(t: &hq_acp::Tracker, changes: &Option<TurnChanges>) -> AcpFacts {
         result: result.filter(|r| !r.is_empty()),
         failure,
         changes: changes.clone(),
+        plan: plan_of(t.plan()),
     }
+}
+
+/// How far a plan has got. `now` is the step in progress, else the first one not done.
+fn plan_of(steps: &[hq_acp::PlanStep]) -> Option<crate::PlanProgress> {
+    use hq_acp::StepState;
+    if steps.is_empty() {
+        return None;
+    }
+    let done = steps.iter().filter(|s| s.state == StepState::Done).count();
+    let now = steps
+        .iter()
+        .find(|s| s.state == StepState::Doing)
+        .or_else(|| steps.iter().find(|s| s.state == StepState::Pending))
+        .map(|s| s.text.clone());
+    Some(crate::PlanProgress {
+        done: done as u32,
+        total: steps.len() as u32,
+        now,
+    })
 }
 
 fn failure_label(kind: FailureKind) -> String {
@@ -756,4 +776,42 @@ fn open_dialog(d: &hq_acp::Dialog) -> (Dialog, Vec<String>, Choice) {
     };
     let ids = d.options.iter().map(|o| o.id.clone()).collect();
     (dialog, ids, decline)
+}
+
+#[cfg(test)]
+mod plan_tests {
+    use super::plan_of;
+    use hq_acp::{PlanStep, StepState};
+
+    fn step(text: &str, state: StepState) -> PlanStep {
+        PlanStep {
+            text: text.into(),
+            state,
+        }
+    }
+
+    #[test]
+    fn no_plan_is_no_progress() {
+        assert!(plan_of(&[]).is_none());
+    }
+
+    #[test]
+    fn progress_counts_done_steps_and_names_the_one_in_progress() {
+        let p = plan_of(&[
+            step("a", StepState::Done),
+            step("b", StepState::Doing),
+            step("c", StepState::Pending),
+        ])
+        .unwrap();
+        assert_eq!((p.done, p.total), (1, 3));
+        assert_eq!(p.now.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn with_none_started_now_is_the_first_pending_step_and_when_all_done_it_is_none() {
+        let p = plan_of(&[step("a", StepState::Done), step("b", StepState::Pending)]).unwrap();
+        assert_eq!(p.now.as_deref(), Some("b"));
+        let all = plan_of(&[step("a", StepState::Done)]).unwrap();
+        assert_eq!((all.done, all.total, all.now), (1, 1, None));
+    }
 }

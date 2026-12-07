@@ -741,6 +741,7 @@ fn forget_edge(db: &Database) -> Result<()> {
 }
 
 async fn serve(net: &NetArgs, db: Database) -> Result<()> {
+    hq_bridge::open_files::raise();
     let role = net.role_or(Role::Machine);
     let bridge = start(net, db, true, Some(role)).await?;
     start_set_up(&bridge, role).await?;
@@ -840,8 +841,6 @@ async fn share_offer(share: &hq_core::config::ShareModel) -> Result<hq_bridge::s
     #[derive(serde::Deserialize)]
     struct Named {
         name: String,
-        #[serde(default)]
-        context_length: Option<u64>,
     }
     #[derive(serde::Deserialize)]
     struct Models {
@@ -867,10 +866,11 @@ async fn share_offer(share: &hq_core::config::ShareModel) -> Result<hq_bridge::s
                 .await?
                 .json()
                 .await?;
+            // The copies HQ made of the others are not a model of their own.
             tags.models
                 .into_iter()
-                .next()
                 .map(|m| m.name)
+                .find(|name| !name.starts_with(hq_core::model_server::ALIAS_PREFIX))
                 .ok_or_else(|| anyhow!("the model server at {} has no models", share.to))?
         }
     };
@@ -886,17 +886,14 @@ async fn share_offer(share: &hq_core::config::ShareModel) -> Result<hq_bridge::s
         Ok(resp) => resp.json().await.ok(),
         Err(_) => None,
     };
-    let loaded: Option<Models> = match client.get(format!("{base}/api/ps")).send().await {
-        Ok(resp) => resp.json().await.ok(),
-        Err(_) => None,
-    };
-    let context = loaded
-        .and_then(|ps| ps.models.into_iter().find(|m| m.name == model))
-        .and_then(|m| m.context_length);
+    // Lend HQ's copy of the model with the context HQ needs: the hub reaches the server through
+    // Ollama's `/v1` route, which cannot ask for a context, so a model lent as it is would be
+    // cut short at the server's default without anyone being told.
+    let lend = hq_core::model_server::lendable(&client, &base, &model).await;
     Ok(hq_bridge::share::Offered {
         tools: show.map(|s| s.capabilities.iter().any(|c| c == "tools")),
-        context,
-        model,
+        context: lend.context,
+        model: lend.name,
     })
 }
 

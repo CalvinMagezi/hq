@@ -211,6 +211,30 @@ impl Host {
         })
     }
 
+    /// Starts a viewer on a terminal pane: resizes it to the viewer's window when asked, then
+    /// returns the pane with its first paint and the stream after it.
+    pub(crate) fn attach(
+        &self,
+        name: &str,
+        size: Option<(u16, u16)>,
+        scrollback_limit: usize,
+    ) -> Result<(Arc<Pane>, crate::pane::Attached), HostError> {
+        if self.acp_pane(name).is_some() {
+            return Err(HostError::Unsupported(
+                "an ACP agent has no terminal to attach to",
+            ));
+        }
+        let pane = self.live_pane(name)?;
+        if let Some((rows, cols)) = size {
+            check_size(rows, cols)?;
+            if pane.size() != (rows, cols) {
+                pane.resize(rows, cols)?;
+            }
+        }
+        let attached = pane.attach(scrollback_limit);
+        Ok((pane, attached))
+    }
+
     fn live_pane(&self, name: &str) -> Result<Arc<Pane>, HostError> {
         let pane = self.pane(name)?;
         if pane.status() != PaneStatus::Running {

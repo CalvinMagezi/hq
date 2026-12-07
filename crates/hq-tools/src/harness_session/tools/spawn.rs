@@ -378,6 +378,31 @@ impl HarnessSessionSpawnTool {
                 &arg_str_list(&args, "skills"),
             )?
         );
+        // Started while the owner was in a topic: what that topic holds (name, where it stands, its
+        // open tasks, reminders and notes) goes in as background. Not for a connector, which is
+        // not the owner's own chat, and never the owner's messages.
+        let prompt = match self.chat.as_ref() {
+            Some(chat)
+                if hq_db::owner_prefs::topics_on(
+                    &self.db,
+                    hq_core::config::HqConfig::load()
+                        .map(|c| c.topics.enabled)
+                        .unwrap_or(false),
+                ) && matches!(
+                    crate::harness_session::CwdBound::of(&args),
+                    crate::harness_session::CwdBound::Any
+                ) =>
+            {
+                match self
+                    .db
+                    .with_conn(|c| hq_db::topics::card::for_helper(c, &chat.thread))
+                {
+                    Ok(Some(block)) if !prompt.is_empty() => format!("{prompt}\n\n{block}"),
+                    _ => prompt,
+                }
+            }
+            _ => prompt,
+        };
         if self.chat.as_ref().is_some_and(|c| c.driver_turn) {
             anyhow::bail!("a driver turn cannot start sessions; tell the user what you need");
         }

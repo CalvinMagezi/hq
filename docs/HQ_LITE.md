@@ -38,8 +38,8 @@ edition is fixed for the life of a process: a running daemon ignores a config ch
 A route Lite does not serve answers with the same JSON 404 as a path that does not exist. The gate
 is on the server, not in the web app. `/health` is unchanged, so it still reports the version.
 
-The scheduler in Lite keeps six housekeeping tasks (`expire-approvals`, `vault-health`,
-`thread-log-rotation`, `vault-cleanup`, `db-vacuum`, `vault-cap-enforcer`) and none of the startup
+The scheduler in Lite keeps five housekeeping tasks (`expire-approvals`, `vault-health`,
+`vault-cleanup`, `db-vacuum`, `vault-cap-enforcer`) and none of the startup
 loops. It does not poll mail, embed notes, supervise agent sessions, ask a provider for usage or post
 to a relay.
 

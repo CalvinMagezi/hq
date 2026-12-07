@@ -41,6 +41,7 @@ pub(crate) const MAPPED: &[Mapped] = &[
     m("topic_events", "thread_id", Thing::ChatThread),
     m("chat_seen", "thread_id", Thing::ChatThread),
     m("topic_classified", "thread_id", Thing::ChatThread),
+    m("topic_tidy_log", "thread_id", Thing::ChatThread),
     m("topic_links", "thread_id", Thing::ChatThread),
     m("topic_route_log", "thread_id", Thing::ChatThread),
     m(

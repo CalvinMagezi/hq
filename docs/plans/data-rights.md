@@ -157,7 +157,7 @@ The table pass reads every stored column of every table from the schema at run t
 | `V/_data/books/customers.md`, `ledger.md`, stale temp files | B:`crates/hq-books/src/store.rs:20-21` | C. `remove_customer` removes the customer's rows and line, the stale temp files and every exchange snapshot. Prose the owner typed into these notes is L. |
 | Originals: `V/_data/books/originals/c<id>/` | no writer yet (see Open question 1) | L (not removed) |
 | `V/Notebooks/**` (owner notes, insight notes `Notebooks/Memories/*`) | `hq-memory/src/consolidator.rs:578` | L |
-| `V/_threads/*.jsonl`, including `_threads/active` and `_threads/archived` (never trimmed) | `hq-agent/src/threads.rs:37`, trim at `:153` | L |
+| `V/_threads/*.jsonl`, including `_threads/active` and `_threads/archived` (never trimmed) | Nothing writes these any more (2026-12-06); old files stay on disk and the erase still removes them (`hq-rights/src/files.rs`) | L |
 | `V/_system/MEMORY.md`, `USER.md`, `notif-gate-log.jsonl`, `decision-shadow/*.jsonl`, `pending-emails.json` | `consolidator.rs:227`, `hq-daemon/src/user_model.rs:28`, `hq-daemon/src/notif_gate.rs:126`, `hq-llm/src/decision.rs:397`, `hq-daemon/src/email_triage.rs:17` | L |
 | `V/_graph/*.md`, `V/_graph/_archive/*.md` (never pruned) | `hq-memory/src/concept_pages.rs:162` | L |
 | `V/_archive/memories/*.jsonl`, `V/_archive/originals/**` | `hq-tools/src/vault/import.rs:949` | L |

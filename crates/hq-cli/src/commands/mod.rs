@@ -6,6 +6,7 @@ pub mod clean;
 pub mod config;
 pub mod content;
 pub mod copilot;
+pub mod copilot_signin;
 pub mod cursor_mcp_config;
 pub mod daemon;
 pub mod decide;
@@ -17,6 +18,8 @@ pub mod focus;
 pub mod health;
 #[cfg(unix)]
 pub mod host;
+#[cfg(unix)]
+pub mod host_hello;
 #[cfg(unix)]
 pub mod host_install;
 #[cfg(unix)]

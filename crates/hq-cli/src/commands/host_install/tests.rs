@@ -140,6 +140,7 @@ fn a_launch_agent_carries_its_arguments_and_no_keys_or_process_type() {
         args: &["start", "all"],
         stdout: PathBuf::from("/h/Library/Logs/out.log"),
         stderr: PathBuf::from("/h/Library/Logs/err.log"),
+        interval_secs: None,
     };
     let plist = agent.plist(Path::new("/h/.local/bin/hq"), Path::new("/h"));
     assert!(
@@ -150,4 +151,20 @@ fn a_launch_agent_carries_its_arguments_and_no_keys_or_process_type() {
     assert!(plist.contains("<string>com.example.daemon</string>"));
     assert!(plist.contains("/h/Library/Logs/err.log"));
     assert!(!plist.contains("API_KEY") && !plist.contains("ProcessType"));
+    assert!(plist.contains("<key>KeepAlive</key><true/>") && !plist.contains("StartInterval"));
+}
+
+#[test]
+fn a_timed_launch_agent_runs_every_so_often_and_is_not_kept_alive() {
+    let agent = LaunchAgent {
+        label: "com.example.pull",
+        args: &["backup", "pull"],
+        stdout: PathBuf::from("/h/Library/Logs/out.log"),
+        stderr: PathBuf::from("/h/Library/Logs/out.log"),
+        interval_secs: Some(3600),
+    };
+    let plist = agent.plist(Path::new("/h/.local/bin/hq"), Path::new("/h"));
+    assert!(plist.contains("<key>StartInterval</key><integer>3600</integer>"));
+    assert!(!plist.contains("KeepAlive"));
+    assert!(plist.contains("<key>RunAtLoad</key><true/>"));
 }

@@ -90,6 +90,27 @@ class VoiceSheetTest {
         assertEquals(1, dropped)
     }
 
+    @Test fun theScreenTextIsOfferedByAppAndOnlyGoesAfterATap() {
+        var shared = 0
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Idle, textOffer = TextOffer("Chrome", 900)), DlState.Ready, item, {}, { null }, {}, {}, onShareText = { shared++ }) } }
+        assertEquals(0, shared)
+        rule.onNodeWithText("Share the text from Chrome").performClick()
+        assertEquals(1, shared)
+    }
+
+    @Test fun onceSharedTheChipSaysSoAndItsXKeepsTheTextOnThePhone() {
+        var dropped = 0
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Checking, textOffer = TextOffer("Chrome", 900), textShared = true), DlState.Ready, item, {}, { null }, {}, {}, onDropText = { dropped++ }) } }
+        rule.onNodeWithText("The text from Chrome goes with this question").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Leave the screen text out").performClick()
+        assertEquals(1, dropped)
+    }
+
+    @Test fun noOfferIsShownWhileHqIsAnswering() {
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Answering, textOffer = TextOffer("Chrome", 900)), DlState.Ready, item, {}, { null }, {}, {}) } }
+        rule.onAllNodesWithText("Share the text from Chrome").assertCountEquals(0)
+    }
+
     @Test fun withNoChipThereIsNoXAndWithTheHintThereIsAWayToTheSwitch() {
         var opened = 0
         rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Idle, screenHint = true), DlState.Ready, item, {}, { null }, {}, {}, onScreenHint = { opened++ }) } }

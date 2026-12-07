@@ -170,6 +170,16 @@ fn note_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
 fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
         .route("/api/settings", get(settings_api::settings_handler))
+        .route(
+            "/api/copilot/signin",
+            get(copilot_signin_api::status_handler)
+                .post(copilot_signin_api::start_handler)
+                .delete(copilot_signin_api::cancel_handler),
+        )
+        .route(
+            "/api/copilot/signout",
+            post(copilot_signin_api::signout_handler),
+        )
         .route("/api/models", get(model_api::list_handler))
         .route("/api/model", post(model_api::pick_handler))
         .route(
@@ -781,6 +791,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     reply_notice::spawn(state.clone());
     topic_idle::spawn(state.clone());
     tasks_watch::spawn_tasks_watcher(state.clone());
+    routine_runner::spawn_routine_runner(state.clone());
     // Both act on coding-agent sessions and sub-agent runs, which Lite does not have.
     if !state.profile().is_lite() {
         session_driver::spawn_session_driver(state.clone());

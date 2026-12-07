@@ -40,6 +40,17 @@ pub struct ContextFoldConfig {
     /// vault, or a chat that helpers drive, changes the front far more often.
     #[serde(default)]
     pub stable_prompt: bool,
+
+    /// Let a fold use the owner's topics: label messages with their `#tag` so a block's summary
+    /// keeps a section per subject, and keep the newest stretch of the topic in front as it was
+    /// said, up to half a tail more than the target. On by default; off, a fold goes by age and
+    /// size only.
+    #[serde(default = "default_topic_aware")]
+    pub topic_aware: bool,
+}
+
+fn default_topic_aware() -> bool {
+    true
 }
 
 fn default_enabled() -> bool {
@@ -71,6 +82,7 @@ impl Default for ContextFoldConfig {
             blocks_budget_tokens: default_blocks_budget_tokens(),
             model: default_model(),
             stable_prompt: false,
+            topic_aware: default_topic_aware(),
         }
     }
 }

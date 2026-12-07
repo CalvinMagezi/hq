@@ -29,6 +29,14 @@ fn session_ref(session_id: &str) -> String {
     format!("session:{session_id}")
 }
 
+fn routine_ref(routine_id: &str) -> String {
+    format!("routine:{routine_id}")
+}
+
+fn reminder_ref(reminder_id: &str) -> String {
+    format!("reminder:{reminder_id}")
+}
+
 /// The topic the owner's latest message of `thread_id` is filed in, if the thread is the main chat,
 /// the message is on the record, newer than [`WINDOW_MINUTES`] before `now`, and its topic is live.
 pub fn topic_in_front(
@@ -59,10 +67,31 @@ pub fn topic_in_front(
     if off_record || !fresh {
         return Ok(None);
     }
-    let Some(topic_id) = super::filing::topic_id_of(conn, &message_id)? else {
-        return Ok(None);
+    let topic_id = match super::filing::topic_id_of(conn, &message_id)? {
+        Some(id) => id,
+        // Not filed yet (the classifier works in batches, later): use what the router worked out
+        // for this very message, but only when it was sure.
+        None => match routed_topic(conn, &message_id)? {
+            Some(id) => id,
+            None => return Ok(None),
+        },
     };
     store::resolve(conn, &topic_id)
+}
+
+/// The topic the router was sure (`certain` or `confident`) a message is about. Derived on the
+/// device from the log of ids and scores, so it names nothing a model has not been shown.
+fn routed_topic(conn: &Connection, message_id: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT primary_topic FROM topic_route_log
+              WHERE message_id = ?1 AND band IN ('certain', 'confident')
+                AND primary_topic IS NOT NULL
+              ORDER BY id DESC LIMIT 1",
+            params![message_id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?)
 }
 
 fn bind(conn: &Connection, work_ref: &str, thread_id: &str) -> Result<Option<String>> {
@@ -92,6 +121,34 @@ pub fn bind_session(
     bind(conn, &session_ref(session_id), thread_id)
 }
 
+/// Same for a routine the owner sets up from the chat: the runs' answers are filed there.
+pub fn bind_routine(
+    conn: &Connection,
+    routine_id: &str,
+    thread_id: &str,
+) -> Result<Option<String>> {
+    bind(conn, &routine_ref(routine_id), thread_id)
+}
+
+/// Same for a reminder.
+pub fn bind_reminder(
+    conn: &Connection,
+    reminder_id: &str,
+    thread_id: &str,
+) -> Result<Option<String>> {
+    bind(conn, &reminder_ref(reminder_id), thread_id)
+}
+
+/// Puts a routine under a topic the owner named, replacing a binding it had. The topic must be live.
+pub fn set_routine_topic(conn: &Connection, routine_id: &str, topic: &TopicRow) -> Result<()> {
+    conn.execute(
+        "INSERT INTO topic_work (ref, topic_id, created_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(ref) DO UPDATE SET topic_id = excluded.topic_id",
+        params![routine_ref(routine_id), topic.id, Utc::now().to_rfc3339()],
+    )?;
+    Ok(())
+}
+
 fn lookup(conn: &Connection, work_ref: &str) -> Result<Option<TopicRow>> {
     let id: Option<String> = conn
         .query_row(
@@ -106,16 +163,49 @@ fn lookup(conn: &Connection, work_ref: &str) -> Result<Option<TopicRow>> {
     }
 }
 
+/// Ids of the tasks that belong to a topic: those of the initiative it is a piece of and those the
+/// owner asked for while it was in front of them. Archived tasks are left to the caller's filter.
+pub fn task_ids(conn: &Connection, topic: &TopicRow) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM tasks WHERE initiative_id = ?1
+         UNION
+         SELECT substr(ref, 6) FROM topic_work WHERE topic_id = ?2 AND ref LIKE 'task:%'",
+    )?;
+    let ids = stmt
+        .query_map(params![topic.initiative_id, topic.id], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(ids)
+}
+
+/// Ids of the newest memories that came from a message filed in the topic (`source_message_id`), so
+/// recall can lean toward what was said while the owner was on that subject.
+pub fn memory_ids(conn: &Connection, topic_id: &str, limit: usize) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT id FROM memories
+          WHERE source_message_id IN (SELECT message_id FROM topic_messages WHERE topic_id = ?1)
+          ORDER BY id DESC LIMIT ?2",
+    )?;
+    let ids = stmt
+        .query_map(params![topic_id, limit as i64], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<i64>>>()?;
+    Ok(ids)
+}
+
 /// The live topic the work a message is stamped with was started from: its task's, else its
-/// session's. A topic the owner removed gives none.
+/// session's, else its routine's. A topic the owner removed gives none.
 pub fn topic_of(conn: &Connection, work: &WorkStamp) -> Result<Option<TopicRow>> {
     if let Some(task) = work.task_id.as_deref()
         && let Some(t) = lookup(conn, &task_ref(task))?
     {
         return Ok(Some(t));
     }
-    match work.session_id.as_deref() {
-        Some(session) => lookup(conn, &session_ref(session)),
+    if let Some(session) = work.session_id.as_deref()
+        && let Some(t) = lookup(conn, &session_ref(session))?
+    {
+        return Ok(Some(t));
+    }
+    match work.routine_id.as_deref() {
+        Some(routine) => lookup(conn, &routine_ref(routine)),
         None => Ok(None),
     }
 }
@@ -209,6 +299,104 @@ mod tests {
         }))
         .unwrap();
         assert_ne!(by_initiative, topic);
+    }
+
+    #[test]
+    fn memories_from_a_topics_messages_are_listed_newest_first() {
+        let conn = migrated();
+        let (thread, ids) = main_with_messages(&conn, 2);
+        let topic = actions::fold(
+            &conn,
+            &ids,
+            &Target::New {
+                name: "Shop site".into(),
+            },
+            Ctx::owner(None),
+        )
+        .unwrap()
+        .topics[0]
+            .id
+            .clone();
+        let loose = crate::chat::add_message(&conn, &thread, "user", "something else").unwrap();
+        let add = |summary: &str, source: &str| {
+            conn.execute(
+                "INSERT INTO memories (source, harness, summary, content, source_message_id, created_at) VALUES ('chat-turn', 'web', ?1, ?1, ?2, '2026-12-07')",
+                params![summary, source],
+            )
+            .unwrap();
+            conn.last_insert_rowid()
+        };
+        let first = add("the quote is 40k", &ids[0]);
+        let second = add("the host is Acme", &ids[1]);
+        add("unrelated", &loose.message_id);
+        assert_eq!(memory_ids(&conn, &topic, 10).unwrap(), vec![second, first]);
+        assert_eq!(memory_ids(&conn, &topic, 1).unwrap(), vec![second]);
+    }
+
+    #[test]
+    fn a_routines_answer_is_filed_in_the_topic_it_was_set_up_in() {
+        let conn = migrated();
+        let (thread, topic) = in_a_topic(&conn);
+        assert_eq!(
+            bind_routine(&conn, "rt-1", &thread).unwrap().as_deref(),
+            Some(topic.as_str())
+        );
+        let answer = |routine: &str| {
+            let meta = serde_json::json!({
+                "driver": { "mode": "routine", "routine_id": routine, "planned_at": 1 }
+            });
+            let m = crate::chat::add_message_with_meta(
+                &conn,
+                &thread,
+                "assistant",
+                "Result: all quiet",
+                Some(&meta),
+            )
+            .unwrap();
+            filing::topic_id_of(&conn, &m.message_id).unwrap()
+        };
+        assert_eq!(answer("rt-1").as_deref(), Some(topic.as_str()));
+        assert_eq!(answer("rt-2"), None, "another routine stays loose");
+    }
+
+    #[test]
+    fn a_loose_message_the_router_was_sure_about_still_gives_the_topic_in_front() {
+        let conn = migrated();
+        let (thread, ids) = main_with_messages(&conn, 2);
+        let topic = actions::fold(
+            &conn,
+            &ids,
+            &Target::New {
+                name: "Shop site".into(),
+            },
+            Ctx::owner(None),
+        )
+        .unwrap()
+        .topics[0]
+            .id
+            .clone();
+        let said = crate::chat::add_message(&conn, &thread, "user", "add a contact page").unwrap();
+        let log = |band: &str, topic: &str| {
+            conn.execute(
+                "INSERT INTO topic_route_log (thread_id, message_id, created_at, mode, band, primary_topic)
+                 VALUES (?1, ?2, ?3, 'card', ?4, ?5)",
+                params![thread, said.message_id, Utc::now().to_rfc3339(), band, topic],
+            )
+            .unwrap();
+        };
+        // Unsure: nothing. Sure: the topic, though the message was never filed.
+        log("maybe", &topic);
+        assert!(bind_task(&conn, "tk-1", &thread).unwrap().is_none());
+        log("confident", &topic);
+        assert_eq!(
+            bind_task(&conn, "tk-1", &thread).unwrap().as_deref(),
+            Some(topic.as_str())
+        );
+        assert!(
+            filing::topic_id_of(&conn, &said.message_id)
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[test]

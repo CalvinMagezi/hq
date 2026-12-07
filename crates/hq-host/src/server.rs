@@ -4,6 +4,7 @@
 
 use crate::detect::{AgentState, Dialog};
 use crate::error::HostError;
+use crate::exe_stamp::ExeStamp;
 use crate::host::{Host, McpEndpoint, PaneInfo, PaneStatus, ReadSource, SpawnSpec, Transport};
 use crate::proto::{ErrorBody, MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
 use crate::token;
@@ -12,7 +13,7 @@ use serde_json::{Value, json};
 use std::cell::Cell;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -67,43 +68,6 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(200);
 /// Most text one `agent.read` returns. JSON escaping can double newlines and
 /// quotes, and the whole reply must stay under `MAX_LINE_BYTES`.
 const MAX_READ_TEXT_BYTES: usize = 400 * 1024;
-
-/// Identity of the executable file the host was started from. If the file on
-/// disk differs later (a new build was installed), the running host is stale.
-#[derive(Clone, PartialEq, Eq)]
-struct ExeStamp {
-    path: PathBuf,
-    dev: u64,
-    ino: u64,
-    mtime: i64,
-    size: u64,
-}
-
-impl ExeStamp {
-    fn of(path: &Path) -> Option<(u64, u64, i64, u64)> {
-        let m = std::fs::metadata(path).ok()?;
-        Some((m.dev(), m.ino(), m.mtime(), m.size()))
-    }
-
-    fn current() -> Option<Self> {
-        Self::at(std::env::current_exe().ok()?)
-    }
-
-    fn at(path: PathBuf) -> Option<Self> {
-        let (dev, ino, mtime, size) = Self::of(&path)?;
-        Some(Self {
-            path,
-            dev,
-            ino,
-            mtime,
-            size,
-        })
-    }
-
-    fn is_stale(&self) -> bool {
-        Self::of(&self.path) != Some((self.dev, self.ino, self.mtime, self.size))
-    }
-}
 
 pub fn socket_path(dir: &Path) -> PathBuf {
     dir.join(SOCKET_FILE)
@@ -465,7 +429,16 @@ impl Conn {
                 );
                 return;
             }
-            let response = match serde_json::from_slice::<Request>(&line) {
+            let parsed = match serde_json::from_slice::<Request>(&line) {
+                // Attaching turns the connection into a stream, so it leaves this loop for good.
+                Ok(req)
+                    if req.method == "agent.attach" && matches!(scope, Some(Scope::Operator)) =>
+                {
+                    return self.attach(req, reader, writer);
+                }
+                other => other,
+            };
+            let response = match parsed {
                 Ok(req) => self.dispatch(req, &mut scope),
                 Err(e) => Response::err(Value::Null, "bad_request", e.to_string()),
             };
@@ -490,6 +463,21 @@ impl Conn {
                     }
                 };
                 let _ = reader.get_ref().set_read_timeout(idle);
+            }
+        }
+    }
+
+    /// `agent.attach`: answers once, then serves a live view of the pane (see `attach.rs`).
+    fn attach(&self, req: Request, reader: BufReader<UnixStream>, mut writer: UnixStream) {
+        match crate::attach::open(&self.host, &req.params) {
+            Ok(opened) => {
+                let reply = Response::ok(req.id, opened.reply());
+                if send(&mut writer, &reply).is_ok() {
+                    opened.serve(reader, writer);
+                }
+            }
+            Err(e) => {
+                let _ = send(&mut writer, &Response::err(req.id, &e.code, e.message));
             }
         }
     }
@@ -1491,6 +1479,7 @@ fn info_json(i: &PaneInfo) -> Value {
             "result": a.result,
             "failure": a.failure,
             "changes": a.changes,
+            "plan": a.plan,
         })),
     })
 }

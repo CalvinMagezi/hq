@@ -111,9 +111,14 @@ fn input_for(due: &Due, messages: &[StoredMessage]) -> String {
         Some(p) => out.push_str(&format!("PREVIOUS SUMMARY:\n{}\n\n", p.summary.trim())),
         None => out.push_str("PREVIOUS SUMMARY: none yet.\n\n"),
     }
+    // A name HQ made itself never goes back to a model (`topics::trust`): the summary says what
+    // the messages are about without it.
+    let subject = match due.topic.name_source {
+        hq_db::topics::store::NameSource::Hq => "(not named by the owner)",
+        _ => due.topic.name.as_str(),
+    };
     out.push_str(&format!(
-        "SUBJECT: {}\n\nNEW MESSAGES:\n{}",
-        due.topic.name,
+        "SUBJECT: {subject}\n\nNEW MESSAGES:\n{}",
         render_input(messages, OWNER_SPEAKER)
     ));
     out

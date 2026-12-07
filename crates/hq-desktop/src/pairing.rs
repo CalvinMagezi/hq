@@ -30,6 +30,9 @@ const SHOWN_NAME_CHARS: usize = 60;
 const SHORT_ID_CHARS: usize = 8;
 /// How often the model server is asked for a first model while it has none to name.
 const FIRST_MODEL_RECHECK: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long the context copy of a model may take to make, and how often the chosen model is looked at.
+const COPY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+const COPY_RECHECK: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub struct PairingConfig {
     pub key: PathBuf,
@@ -276,6 +279,52 @@ impl PairingController {
                 tokio::time::sleep(FIRST_MODEL_RECHECK).await;
             }
         });
+        // HQ's copy of the model with the context HQ needs, made on the model server (hubs reach
+        // it through Ollama's `/v1` route, which cannot ask for one). Made again only when the
+        // chosen model changes; until it is ready, or when it cannot be made, the model itself
+        // is lent, as before.
+        type Copy = Arc<Mutex<Option<(String, hq_core::model_server::Lendable)>>>;
+        let copy: Copy = Arc::default();
+        let (server, switch_c, chosen_c, first_c, fill) = (
+            self.model_server(),
+            self.share.clone(),
+            self.shared_model.clone(),
+            first.clone(),
+            copy.clone(),
+        );
+        tokio::spawn(async move {
+            let client = reqwest::Client::builder()
+                .timeout(COPY_TIMEOUT)
+                .no_proxy()
+                .build()
+                .unwrap_or_default();
+            loop {
+                let wanted = switch_c
+                    .is_on()
+                    .then(|| {
+                        chosen_c
+                            .lock()
+                            .unwrap()
+                            .clone()
+                            .or_else(|| first_c.lock().unwrap().clone())
+                    })
+                    .flatten()
+                    .filter(|m| hq_bridge::share::valid_model(m));
+                let current = fill.lock().unwrap().as_ref().map(|(m, _)| m.clone());
+                if let Some(model) = wanted
+                    && current.as_deref() != Some(model.as_str())
+                {
+                    let lend = hq_core::model_server::lendable(
+                        &client,
+                        &format!("http://{server}"),
+                        &model,
+                    )
+                    .await;
+                    *fill.lock().unwrap() = Some((model, lend));
+                }
+                tokio::time::sleep(COPY_RECHECK).await;
+            }
+        });
         let source = Arc::new(move || {
             if !switch.is_on() {
                 return None;
@@ -286,10 +335,23 @@ impl PairingController {
                 .clone()
                 .or_else(|| first.lock().unwrap().clone())
                 .filter(|m| hq_bridge::share::valid_model(m))?;
-            Some(hq_bridge::share::Offered {
-                model,
-                tools: None,
-                context: None,
+            let lend = copy
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(m, l)| *m == model && hq_bridge::share::valid_model(&l.name))
+                .map(|(_, l)| l.clone());
+            Some(match lend {
+                Some(l) => hq_bridge::share::Offered {
+                    model: l.name,
+                    tools: None,
+                    context: l.context,
+                },
+                None => hq_bridge::share::Offered {
+                    model,
+                    tools: None,
+                    context: None,
+                },
             })
         });
         bridge.announce_shared_model(source, self.hub.config.configured_hubs());

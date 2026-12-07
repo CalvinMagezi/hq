@@ -1,0 +1,1 @@
+**Tap "Saved from your chat" to see where it came from.** On the phone, the line under a note that says why it exists now opens the chat at the message whose turn saved it, when HQ recorded one. Notes saved for a task or imported keep the plain line.

@@ -5333,6 +5333,30 @@ async fn a_tainted_turn_types_only_into_a_session_its_own_chat_watches() {
 }
 
 #[test]
+fn the_session_view_carries_the_plan_progress() {
+    let Liveness::Alive(mut agent) = alive("hs-plan") else {
+        unreachable!()
+    };
+    agent.acp = Some(crate::agent_host::AcpFacts {
+        plan: Some(hq_host::PlanProgress {
+            done: 3,
+            total: 6,
+            now: Some("run the tests".into()),
+        }),
+        ..Default::default()
+    });
+    let mut view = json!({});
+    with_turn(&mut view, &agent);
+    assert_eq!(view["turn"]["plan"]["done"], 3);
+    assert_eq!(view["turn"]["plan"]["total"], 6);
+    assert_eq!(view["turn"]["plan"]["now"], "run the tests");
+    agent.acp = Some(crate::agent_host::AcpFacts::default());
+    let mut bare = json!({});
+    with_turn(&mut bare, &agent);
+    assert!(bare["turn"].get("plan").is_none(), "no plan, no field");
+}
+
+#[test]
 fn a_finished_acp_turn_adds_its_report_to_a_session_view() {
     let Liveness::Alive(mut agent) = alive("hs-acp") else {
         unreachable!()

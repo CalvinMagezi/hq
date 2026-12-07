@@ -7,15 +7,21 @@ use hq_core::config::model_switch::{
     ModelResolution, declare_backend, resolve_model_arg, set_primary_backend,
 };
 use hq_core::config::{BackendEntry, BackendKind, WireApi, resolve_session_model};
-use hq_core::config::{HqConfig, copilot_active};
+use hq_core::config::{HqConfig, copilot_active, set_lent_off};
 use hq_llm::copilot_catalog::{CopilotModelInfo, fetch_live_catalog};
 use serde_json::{Value, json};
 
 use crate::copilot_credits;
 use crate::registry::HqTool;
 
+mod link;
+pub use link::{
+    Done as LinkDone, Prepared as LinkPrepared, TOKEN_ENV as COPILOT_TOKEN_ENV,
+    apply as apply_copilot_link, choose_model, commit as commit_copilot_link,
+    prepare as prepare_copilot_link, store_and_commit as store_and_commit_copilot_link,
+};
 mod picker;
-pub use picker::{Catalog, PickerList, load_catalog, picker_list};
+pub use picker::{Catalog, Lent, PickerList, load_catalog, picker_list};
 
 pub fn create_model_tools() -> Vec<Box<dyn HqTool>> {
     vec![
@@ -468,9 +474,39 @@ pub async fn switch_primary(
 ) -> Result<SwitchOutcome> {
     let _one_at_a_time = SWITCH_LOCK.lock().await;
     let config = HqConfig::load().unwrap_or_default();
-    let before = resolve_session_model(&config);
+    let lent = picker::Lent::of(&config);
+    // What turns run on now: a model a paired computer lends leads the chain while it is on.
+    let before = match &lent.front {
+        Some(front) => hq_core::model_server::plain_name(&front.model),
+        None => resolve_session_model(&config),
+    };
+    let previous_primary = match &lent.front {
+        Some(front) => front.name.clone(),
+        None => config.backends.primary.clone(),
+    };
+    let resolution = resolve_model_arg(&config.backends, name);
+    // A lent model has no entry in `config.yaml` (it is never written there), so picking it is
+    // turning the lent models back on.
+    if matches!(resolution, ModelResolution::NoMatch(_))
+        && let Some(picked) = lent_named(&lent, name)
+    {
+        let was_off = lent.front.is_none();
+        if was_off {
+            set_lent_off(&HqConfig::bridge_dir(), false)?;
+            // The model the owner left stays where it is until its own idle time runs out.
+        }
+        return Ok(SwitchOutcome {
+            changed: was_off,
+            backend: picked.name.clone(),
+            previous_primary,
+            previous_model: before,
+            model: Some(hq_core::model_server::plain_name(&picked.model)),
+            active_model: hq_core::model_server::plain_name(&picked.model),
+            declared: None,
+        });
+    }
     let mut declared = None;
-    let backend = match resolve_model_arg(&config.backends, name) {
+    let backend = match resolution {
         ModelResolution::Backend(b) => b,
         ModelResolution::NoMatch(_) => {
             let entry = declare_from_catalog(&config, name, catalog).await?;
@@ -484,7 +520,8 @@ pub async fn switch_primary(
             entry.name
         }
     };
-    if backend == config.backends.primary {
+    let leaving_lent = lent.front.is_some();
+    if backend == config.backends.primary && !leaving_lent {
         return Ok(SwitchOutcome {
             changed: false,
             backend,
@@ -495,17 +532,70 @@ pub async fn switch_primary(
             declared,
         });
     }
-    let (model, _) = set_primary_backend(&backend)?;
-    let after = resolve_session_model(&HqConfig::load().unwrap_or_default());
+    let model = if backend == config.backends.primary {
+        // The configured primary was already the pick; only the lent model in front of it goes.
+        config
+            .backends
+            .backend(&backend)
+            .and_then(|b| b.model.clone())
+    } else {
+        set_primary_backend(&backend)?.0
+    };
+    if leaving_lent {
+        set_lent_off(&HqConfig::bridge_dir(), true)?;
+    }
+    let after_config = HqConfig::load().unwrap_or_default();
+    let after = resolve_session_model(&after_config);
+    // Let go of the local model that was in use, so a computer does not hold it for nobody.
+    release_previous(&config, &lent, &after_config).await;
     Ok(SwitchOutcome {
         changed: true,
         backend,
-        previous_primary: config.backends.primary.clone(),
+        previous_primary,
         previous_model: before,
         model,
         active_model: after,
         declared,
     })
+}
+
+/// The lent model `name` names (its computer's name or its model), if any.
+fn lent_named<'a>(
+    lent: &'a picker::Lent,
+    name: &str,
+) -> Option<&'a hq_core::config::SharedBackend> {
+    let needle = name.trim();
+    lent.all.iter().find(|l| {
+        l.name.eq_ignore_ascii_case(needle)
+            || l.model.eq_ignore_ascii_case(needle)
+            || hq_core::model_server::plain_name(&l.model).eq_ignore_ascii_case(needle)
+    })
+}
+
+/// After a switch away from a model that runs on an Ollama (lent by a paired computer, or local),
+/// ask that server to unload it now. The server not answering is no error: the model leaves by
+/// itself within the hour (`hq_core::config::KEEP_LOADED`).
+async fn release_previous(before: &HqConfig, lent: &picker::Lent, after: &HqConfig) {
+    let still_leads = |entry: &BackendEntry| {
+        after
+            .lent_in_front()
+            .is_some_and(|front| entry.unix_socket.as_deref() == Some(front.socket.as_path()))
+            || (entry.name == after.backends.primary && after.lent_in_front().is_none())
+    };
+    let previous: Option<BackendEntry> = match &lent.front {
+        Some(front) => Some(front.entry(front.name.clone())),
+        None => before.backends.backend(&before.backends.primary).cloned(),
+    };
+    if let Some(entry) = previous
+        && !still_leads(&entry)
+    {
+        hq_llm::hold::release(&entry).await;
+    }
+    // The router's own `ollama/` models, on installs with no backends chain.
+    let old = resolve_session_model(before);
+    if old.starts_with("ollama/") && !resolve_session_model(after).starts_with("ollama/") {
+        let _ = hq_llm::ollama::unload_ollama_model(&old).await;
+    }
 }
 
 #[cfg(test)]
@@ -643,6 +733,10 @@ mod tests {
         )
         .unwrap();
         unsafe { std::env::set_var("HQ_CONFIG_PATH", &path) };
+        // The bridge directory is under the home directory, so a lent model of this test stays in
+        // the temporary one.
+        let home = dir.path().join("home");
+        unsafe { std::env::set_var("HOME", &home) };
         let catalog = vec![catalog_model(
             "claude-sonnet-5-1m",
             &["/v1/messages", "/chat/completions"],
@@ -677,6 +771,54 @@ mod tests {
             .unwrap_err();
         assert!(err.to_string().contains("neither a declared backend"));
         assert_eq!(HqConfig::load().unwrap().backends.primary, "copilot");
+
+        // A model a paired computer lends leads the chain until the owner picks another one.
+        let bridge = HqConfig::bridge_dir();
+        std::fs::create_dir_all(&bridge).unwrap();
+        std::fs::write(
+            bridge.join(hq_core::config::SHARED_MODELS_FILE),
+            serde_json::to_vec(&[hq_core::config::SharedBackend {
+                name: "laptop".into(),
+                model: "qwen3:8b".into(),
+                socket: bridge.join("laptop-llm.sock"),
+                prompted_tools: false,
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+        let lent = || picker::Lent::of(&HqConfig::load().unwrap());
+        assert_eq!(lent().front.unwrap().name, "laptop");
+
+        // Picking the configured primary while the lent model leads turns the lent model off,
+        // though the config's own primary does not change.
+        let off = switch_primary("copilot", Some(&catalog)).await.unwrap();
+        assert!(
+            off.changed,
+            "the lent model was in front, so this is a change"
+        );
+        assert_eq!(
+            (off.previous_primary.as_str(), off.previous_model.as_str()),
+            ("laptop", "qwen3:8b")
+        );
+        assert_eq!(off.active_model, "claude-sonnet-5");
+        assert!(lent().front.is_none() && lent().all.len() == 1);
+        assert_eq!(HqConfig::load().unwrap().backends.primary, "copilot");
+        let same = switch_primary("copilot", Some(&catalog)).await.unwrap();
+        assert!(!same.changed);
+
+        // Picking the lent model again, by its computer's name or its model, turns it back on.
+        let on = switch_primary("laptop", Some(&catalog)).await.unwrap();
+        assert!(on.changed && on.model.as_deref() == Some("qwen3:8b"));
+        assert_eq!(on.active_model, "qwen3:8b");
+        assert_eq!(lent().front.unwrap().name, "laptop");
+        let again = switch_primary("qwen3:8b", Some(&catalog)).await.unwrap();
+        assert!(!again.changed);
+
+        // Picking another configured model while it leads moves the primary and turns it off.
+        let moved = switch_primary("luna", Some(&catalog)).await.unwrap();
+        assert!(moved.changed);
+        assert_eq!(HqConfig::load().unwrap().backends.primary, "luna");
+        assert!(lent().front.is_none());
     }
 
     #[test]

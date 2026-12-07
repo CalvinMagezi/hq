@@ -49,8 +49,9 @@ pub use agent_host::{
 };
 pub use agent_routing::RoutingConfig;
 pub use backends::{
-    BACKENDS_SCHEMA_VERSION, BackendEntry, BackendKind, BackendsConfig, SHARED_MODEL_ENDPOINT,
-    SHARED_MODEL_KEY_ENV, SHARED_MODELS_FILE, SharedBackend, WireApi, read_shared_backends,
+    BACKENDS_SCHEMA_VERSION, BackendEntry, BackendKind, BackendsConfig, KEEP_LOADED, LENT_OFF_FILE,
+    SHARED_MODEL_ENDPOINT, SHARED_MODEL_KEY_ENV, SHARED_MODELS_FILE, SharedBackend, WireApi,
+    lent_is_off, read_shared_backends, set_lent_off,
 };
 pub use backup::BackupConfig;
 pub use bridge::{
@@ -696,6 +697,8 @@ fn unrecognized_top_level_keys(raw_yaml: &str) -> Vec<String> {
 fn config_yaml(text: &str) -> figment::providers::Data<Yaml> {
     const OLD: &str = OLD_AGENT_HOST_HEADING;
     const NEW: &str = "agent_host:";
+    let cleaned = topics::without_frozen_old_defaults(text);
+    let text = cleaned.as_ref();
     let has = |key: &str| text.lines().any(|l| l.starts_with(key));
     if has(OLD) && !has(NEW) {
         let upgraded: String = text
@@ -886,7 +889,9 @@ impl HqConfig {
         if let Some(parent) = config_path.parent() {
             crate::fs_private::create_private_dir_all(parent)?;
         }
-        let yaml = serde_yaml::to_string(&updated)?;
+        let mut doc = serde_yaml::to_value(&updated)?;
+        topics::drop_default_values(&mut doc);
+        let yaml = serde_yaml::to_string(&doc)?;
         crate::fs_private::write_private(config_path, yaml)?;
         Ok(updated)
     }
@@ -934,11 +939,30 @@ impl HqConfig {
     /// front (the hub's bridge keeps them in `~/.hq/bridge/shared-models.json`). Every builder of
     /// a chain reads this; nothing saves it, so a lent model never lands in `config.yaml`.
     pub fn backends_in_force(&self) -> BackendsConfig {
-        let path = Self::hq_dir()
-            .join("bridge")
-            .join(backends::SHARED_MODELS_FILE);
-        self.backends
-            .with_shared(&backends::read_shared_backends(&path))
+        self.backends.with_shared(&self.lent_models())
+    }
+
+    /// The hub's bridge directory, where the lent models and the owner's choice about them live.
+    pub fn bridge_dir() -> PathBuf {
+        Self::hq_dir().join("bridge")
+    }
+
+    /// The models machines lend this hub, unless the owner picked another model over them.
+    pub fn lent_models(&self) -> Vec<backends::SharedBackend> {
+        let dir = Self::bridge_dir();
+        if backends::lent_is_off(&dir) {
+            return Vec::new();
+        }
+        backends::read_shared_backends(&dir.join(backends::SHARED_MODELS_FILE))
+    }
+
+    /// The lent model turns run on first right now, if any: the one in front of the chain.
+    pub fn lent_in_front(&self) -> Option<backends::SharedBackend> {
+        let lent = self.lent_models();
+        let forced = self.backends.with_shared(&lent);
+        let first = forced.backend(&forced.primary)?;
+        lent.into_iter()
+            .find(|l| first.unix_socket.as_deref() == Some(l.socket.as_path()))
     }
 
     /// HQ data directory: ~/.hq/

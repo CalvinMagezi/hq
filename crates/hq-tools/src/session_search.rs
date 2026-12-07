@@ -100,6 +100,11 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             if messages.is_empty() {
                 messages = substring_scan(conn, &filters)?;
             }
+            // No topic named: the topic the owner is in is a tiebreaker. Its hits come first in the
+            // order the search gave them, and every other hit is still there after them.
+            if filters.topic_id.is_none() && crate::topic_read::topics_on(&self.db) {
+                prefer_the_topic_in_front(conn, &mut messages);
+            }
             // Fold summaries are cut by date and mix subjects, so a topic search has none.
             let mut summaries = if filters.topic_id.is_some() {
                 Vec::new()
@@ -126,6 +131,26 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             })
         })
     }
+}
+
+/// Moves the hits filed in the topic the owner is in to the front, keeping each group's order.
+fn prefer_the_topic_in_front(conn: &rusqlite::Connection, messages: &mut [MessageHit]) {
+    let Ok(Some(main)) = hq_db::chat::find_main_thread(conn) else {
+        return;
+    };
+    let Ok(Some(topic)) =
+        hq_db::topics::work::topic_in_front(conn, &main.thread_id, chrono::Utc::now())
+    else {
+        return;
+    };
+    let in_topic = |m: &MessageHit| {
+        matches!(
+            hq_db::topics::filing::topic_id_of(conn, &m.message.message_id),
+            Ok(Some(ref id)) if *id == topic.id
+        )
+    };
+    // A stable sort on "not in the topic" keeps the relevance order inside each group.
+    messages.sort_by_cached_key(|m| !in_topic(m));
 }
 
 /// The substring scan session_search always had: finds partial words, ids and code fragments
@@ -804,6 +829,53 @@ mod tests {
             .unwrap();
         assert_eq!(none["count"], 0, "an unknown topic never widens the search");
         assert!(none["note"].as_str().unwrap().contains("topic"));
+    }
+
+    #[tokio::test]
+    async fn the_topic_in_front_is_a_tiebreaker_and_hides_nothing() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let (_office, home) = two_topics(&db);
+        let provider = SqliteSessionSearchProvider {
+            db: db.clone(),
+            embedder: None,
+        };
+        let ids = |outcome: SearchOutcome| -> Vec<String> {
+            outcome
+                .messages
+                .into_iter()
+                .map(|h| h.message.content)
+                .collect()
+        };
+        async fn ask(provider: &SqliteSessionSearchProvider) -> Result<SearchOutcome> {
+            provider
+                .search(SearchFilters {
+                    query: "rent".into(),
+                    thread_id: None,
+                    role: None,
+                    after: None,
+                    before: None,
+                    topic: None,
+                    topic_id: None,
+                    limit: 20,
+                })
+                .await
+        }
+        let before = ids(ask(&provider).await.unwrap());
+        assert_eq!(before.len(), 3);
+
+        // The owner is now talking in Home: its hit leads and the others follow.
+        db.with_conn(|c| {
+            use hq_db::topics::{filing, store};
+            let main = hq_db::chat::main_thread(c)?.thread_id;
+            let topic = store::resolve(c, &home)?.unwrap();
+            let m = add_message(c, &main, "user", "and the home bills?")?;
+            filing::file(c, &m.message_id, &topic.id, filing::Source::Composer)?;
+            Ok(())
+        })
+        .unwrap();
+        let after = ids(ask(&provider).await.unwrap());
+        assert_eq!(after.len(), 3, "nothing is hidden");
+        assert_eq!(after[0], "home rent is due");
     }
 
     #[tokio::test]

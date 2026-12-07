@@ -241,6 +241,7 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     }
     let stop = server.stop_handle();
     let awake = keep_awake(host.clone());
+    super::host_hello::spawn();
     println!("hq host serving {}", socket_path(&dir).display());
     let serving = tokio::task::spawn_blocking(move || server.serve());
 

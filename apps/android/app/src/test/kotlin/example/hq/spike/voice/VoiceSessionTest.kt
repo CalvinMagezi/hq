@@ -196,6 +196,39 @@ class VoiceSessionTest {
         assertTrue(stored.contains("\"thread\":\"t1\""))
     }
 
+    @Test fun aLookupSendsTheOwnerToTheChatByItselfButAQuickAnswerStaysOnTheSheet() {
+        session.onOutput(TurnOutput.Thread("t1"))
+        session.onOutput(TurnOutput.Text("Two tasks."))
+        assertFalse(session.state.value.handover)
+        session.onOutput(TurnOutput.Working)
+        assertTrue(session.state.value.handover)
+    }
+
+    @Test fun closingAfterOpeningTheChatLeavesTheWatchingToTheChat() {
+        session.onOutput(TurnOutput.Thread("t1"))
+        session.onOutput(TurnOutput.Working)
+        session.chatOpened()
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(10))
+        session.quiet()
+        assertTrue(stored.isEmpty() || !stored.contains("\"thread\":\"t1\""))
+    }
+
+    @Test fun thePicturesXLeavesItOutAndANewPressBringsItBack() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setPicture(ScreenPicture(byteArrayOf(1), "YouTube", System.currentTimeMillis()))
+        session.dropPicture()
+        assertNull(session.state.value.picture)
+        ScreenContexts.begin(off = false)
+        assertNull(ScreenContexts.latestPicture())
+    }
+
+    @Test fun closingTheSheetLetsGoOfThePicture() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setPicture(ScreenPicture(byteArrayOf(1), "YouTube", System.currentTimeMillis()))
+        session.quiet()
+        assertNull(ScreenContexts.latestPicture())
+    }
+
     @Test fun closingWithNothingRunningHandsOverNothing() {
         session.quiet()
         assertTrue(stored.isEmpty())
@@ -206,5 +239,59 @@ class VoiceSessionTest {
         assertEquals("t9", handoff.unseenAnswer())
         session.chatOpened()
         assertNull(handoff.unseenAnswer())
+    }
+
+    private fun pageText(app: String = "Chrome") =
+        ScreenText(example.hq.spike.data.ScreenShare(app, "A sentence long enough to be worth offering to share."), System.currentTimeMillis())
+
+    @Test fun aPressThatReadTheScreenOffersItsTextButSharesNothingByItself() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setText(pageText())
+        session.micNeeded()
+        assertEquals(TextOffer("Chrome", 53), session.state.value.textOffer)
+        assertFalse(session.state.value.textShared)
+    }
+
+    @Test fun shareTextMarksItForTheNextQuestionAndTheXTakesItBack() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setText(pageText())
+        session.micNeeded()
+        session.shareText()
+        assertTrue(session.state.value.textShared)
+        session.dropText()
+        assertFalse(session.state.value.textShared)
+    }
+
+    @Test fun shareWithNothingReadDoesNothing() {
+        ScreenContexts.begin(off = false)
+        session.micNeeded()
+        assertNull(session.state.value.textOffer)
+        session.shareText()
+        assertFalse(session.state.value.textShared)
+    }
+
+    @Test fun aNewPressDoesNotInheritTheLastPressesShareTap() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setText(pageText())
+        session.micNeeded()
+        session.shareText()
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setText(pageText("Firefox"))
+        session.micNeeded()
+        assertEquals("Firefox", session.state.value.textOffer?.app)
+        assertFalse(session.state.value.textShared)
+    }
+
+    @Test fun closingTheSheetForgetsThePagesWords() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setText(pageText())
+        session.quiet()
+        assertNull(ScreenContexts.latestText())
+    }
+
+    @Test fun aNewPressClearsWhatTheLastOneRead() {
+        ScreenContexts.setText(pageText())
+        ScreenContexts.begin(off = true)
+        assertNull(ScreenContexts.latestText())
     }
 }

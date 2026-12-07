@@ -31,7 +31,7 @@ const DEFAULT_COLS: u16 = 120;
 const DEFAULT_SCROLLBACK_ROWS: usize = 10_000;
 /// Rows and columns each must be in `1..=MAX_DIMENSION`; the screen grid is
 /// allocated up front and a zero size panics inside the emulator.
-const MAX_DIMENSION: u16 = 1000;
+pub(crate) const MAX_DIMENSION: u16 = 1000;
 const MAX_SCROLLBACK_ROWS: usize = 100_000;
 /// Pause between pasting a prompt and pressing Enter, so a TUI that handles the
 /// paste first does not swallow the Enter.
@@ -217,6 +217,9 @@ pub struct AcpFacts {
     /// What the last turn changed in the folder, read from git and not from the agent; None
     /// outside a repository, while a turn runs, or when git could not be read.
     pub changes: Option<crate::turn_record::TurnChanges>,
+    /// How far the agent says it is through the plan it announced this turn; None when it sent
+    /// none. The agent's own word.
+    pub plan: Option<crate::turn_record::PlanProgress>,
 }
 
 /// Most agents the host runs at once, and the most bytes of command line one

@@ -9,8 +9,8 @@ import java.net.URISyntaxException
 import java.util.Locale
 
 /**
- * What the app under the sheet says it is showing: one web address, and a title for the chip. Nothing else is read from the
- * screen (not its text, not a picture), and nothing here is saved: the address goes into the question as one visible line.
+ * What the app under the sheet says it is showing: one web address, and a title for the chip. The address goes into the question
+ * as one visible line and nothing here is saved. The screen's words are held apart ([ScreenText]) and need the owner's tap.
  */
 data class ScreenContext(val address: String, val host: String, val title: String?, val at: Long) {
     /** The chip's words: the page's own title when the app gave one, else where it is from. */
@@ -69,15 +69,21 @@ object ScreenContextRules {
     }
 
     /** The question as it is sent: the owner's words, then one visible line. HQ may fetch the address; the owner reads the same line in the chat. */
-    fun withReference(question: String, ctx: ScreenContext?): String =
-        if (ctx == null) question else "$question\n\n(on my screen: ${ctx.address})"
+    fun withReference(question: String, ctx: ScreenContext?, textApp: String? = null): String {
+        val lines = listOfNotNull(ctx?.let { "(on my screen: ${it.address})" }, textApp?.let(ScreenTextRules::reference))
+        return if (lines.isEmpty()) question else question + "\n\n" + lines.joinToString("\n")
+    }
 }
 
-/** The context of the latest Home hold, in memory only. Each press clears the last one, so an old page can never ride along on a new question. */
+/** The context of the latest Home hold, in memory only (the address, and the page's text the owner may choose to share). Each press clears the last one, so an old page can never ride along on a new question. */
 object ScreenContexts {
     private const val FRESH_MS = 10 * 60_000L
+    /** A page's words are not kept as long as its address: a sheet left open this long asks again from a fresh press. */
+    private const val TEXT_FRESH_MS = 3 * 60_000L
 
     @Volatile private var current: ScreenContext? = null
+    @Volatile private var text: ScreenText? = null
+    @Volatile private var picture: ScreenPicture? = null
 
     /** Android did not offer the screen to this press (the owner's "use text from screen" switch is off, or the phone has none). */
     @Volatile var systemOff: Boolean = false
@@ -85,6 +91,8 @@ object ScreenContexts {
 
     fun begin(off: Boolean) {
         current = null
+        text = null
+        picture = null
         systemOff = off
     }
 
@@ -93,6 +101,28 @@ object ScreenContexts {
     }
 
     fun latest(now: Long = System.currentTimeMillis()): ScreenContext? = current?.takeIf { now - it.at in 0..FRESH_MS }
+
+    /** What the app drew, offered to the owner as one tap. Memory only; it is gone when the sheet closes or the next press begins. */
+    fun setText(t: ScreenText?) {
+        text = t
+    }
+
+    fun latestText(now: Long = System.currentTimeMillis()): ScreenText? = text?.takeIf { now - it.at in 0..TEXT_FRESH_MS }
+
+    fun clearText() {
+        text = null
+    }
+
+    /** A picture of the screen this press, memory only, kept as long as the page's words. */
+    fun setPicture(p: ScreenPicture?) {
+        picture = p
+    }
+
+    fun latestPicture(now: Long = System.currentTimeMillis()): ScreenPicture? = picture?.takeIf { now - it.at in 0..TEXT_FRESH_MS }
+
+    fun clearPicture() {
+        picture = null
+    }
 
     /** Reads an assist callback's pieces without keeping any of them. */
     fun read(context: Context, component: ComponentName?, webUri: Uri?, structuredData: String?): ScreenContext? =

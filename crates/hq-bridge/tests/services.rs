@@ -664,6 +664,59 @@ async fn without_fail_fast_a_forward_still_waits_for_a_peer_that_is_gone() {
     assert!(time_to_close(port).await > FAIL_FAST + MARGIN);
 }
 
+/// Connections waiting behind a dial that fails end with it, not one dial each: they hold a local
+/// socket (a descriptor) the whole time, and a forward to a phone that was away filled the process.
+#[tokio::test]
+async fn connections_queued_behind_a_failed_dial_end_together() {
+    let (phone, mac) = pair().await;
+    let port = forward(&mac, &phone.id(), "web").await;
+    assert!(with_timeout(round_trip(port, b"up")).await.is_some());
+    let Machine { bridge, .. } = phone;
+    Arc::try_unwrap(bridge).ok().unwrap().shutdown().await;
+    let started = tokio::time::Instant::now();
+    tokio::join!(
+        time_to_close(port),
+        time_to_close(port),
+        time_to_close(port),
+        time_to_close(port)
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20) + MARGIN * 3,
+        "four connections took {:?}",
+        started.elapsed()
+    );
+}
+
+/// The address a peer was reached at is kept, first: the one from pairing goes stale when a phone
+/// with no relay takes a new port, and a bridge that restarts forgets what it learned live.
+#[tokio::test]
+async fn the_address_a_peer_was_reached_at_is_kept_for_the_next_dial() {
+    let (phone, mac) = pair().await;
+    let card = phone.bridge.card();
+    // A stale address first and the real one after it: a dial tries both.
+    let stale = "127.0.0.1:1".to_string();
+    let real = card.addrs[0].clone();
+    peers::add_peer(
+        &mac.db,
+        &card.id,
+        &card.name,
+        &card.relays,
+        &[stale, real.clone()],
+    )
+    .unwrap();
+    let port = forward(&mac, &phone.id(), "web").await;
+    assert!(with_timeout(round_trip(port, b"hello")).await.is_some());
+    for _ in 0..40 {
+        let addrs = peers::get(&mac.db, &card.id).unwrap().unwrap().addrs;
+        if addrs.first() == Some(&real) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let addrs = peers::get(&mac.db, &card.id).unwrap().unwrap().addrs;
+    panic!("the address it was reached at did not come first: {addrs:?}");
+}
+
 /// A peer that is gone costs one `fail_fast` wait, then connections end at once until it is back,
 /// and the first connection after a background try reached it gets through.
 #[tokio::test]

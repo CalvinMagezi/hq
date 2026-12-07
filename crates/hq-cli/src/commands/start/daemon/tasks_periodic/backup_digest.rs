@@ -27,6 +27,20 @@ pub fn digest_item(health: &Health, week: &str) -> Option<ValueItem> {
     Some(item.with_dedup_key(format!("backup-{week}")))
 }
 
+/// The week's item when a computer that used to copy the backups has stopped, or none.
+pub fn pull_item(age: std::time::Duration, week: &str) -> ValueItem {
+    let days = age.as_secs() / 86_400;
+    let title = "A computer stopped copying backups".to_string();
+    let body = format!(
+        "A computer last copied your backup {days} days ago, and newer backups have been made \
+         since. Open that computer and run `hq backup pull` to see why; if it runs from a login \
+         job, `hq backup pull --schedule` sets it up again (docs/BACKUP.md).\n\
+         This item comes once a week for as long as the gap lasts."
+    );
+    ValueItem::new(BACKUP_DIGEST_SOURCE, ValueKind::Fyi, title, body)
+        .with_dedup_key(format!("backup-pull-{week}"))
+}
+
 /// Weekly backup check. Reports only.
 pub async fn run_backup_digest(db: &Database, config: &HqConfig) -> Result<()> {
     if !config.daemon.backup_digest {
@@ -44,6 +58,18 @@ pub async fn run_backup_digest(db: &Database, config: &HqConfig) -> Result<()> {
         info!(
             ?health,
             "backup-digest: told the owner about the backup gap"
+        );
+    }
+    if let Some(age) = config
+        .backup
+        .dir
+        .as_deref()
+        .and_then(|dir| hq_backup::health::pull_gap(dir, SystemTime::now()))
+    {
+        hq_db::value_items::emit(db, &pull_item(age, &week))?;
+        info!(
+            days = age.as_secs() / 86_400,
+            "backup-digest: told the owner a computer stopped copying backups"
         );
     }
     Ok(())
@@ -110,6 +136,16 @@ mod tests {
         run_backup_digest(&db, &config).await.unwrap();
         run_backup_digest(&db, &config).await.unwrap();
         assert_eq!(count(&db), 1, "the same week does not repeat");
+    }
+
+    #[test]
+    fn a_stopped_pull_is_one_item_a_week_that_names_the_days_and_the_fix() {
+        let item = pull_item(std::time::Duration::from_secs(5 * 86_400), "2026-W49");
+        assert_eq!(item.title, "A computer stopped copying backups");
+        assert!(item.body.contains("5 days ago"));
+        assert!(item.body.contains("hq backup pull --schedule"));
+        assert_eq!(item.dedup_key.as_deref(), Some("backup-pull-2026-W49"));
+        assert!(item.title.len() <= 40);
     }
 
     #[tokio::test]

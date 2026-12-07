@@ -69,9 +69,24 @@ pub const KEYS: &[Key] = &[
         what: "keep the system prompt the same every turn (memories and the tool list go in a note), so a provider's cache keeps the chat history",
     },
     Key {
+        path: "context_fold.topic_aware",
+        ty: Ty::Bool,
+        what: "when the chat folds, keep a section per topic in the summary and keep the newest stretch of the topic the owner is in as it was said (off: fold by age and size only)",
+    },
+    Key {
         path: "topics.route",
         ty: Ty::Choice(&["off", "shadow", "card"]),
-        what: "work out which topic each message is about on this device (shadow: only write down the guess, card: also give HQ a short note of links for it)",
+        what: "work out which topic each message is about on this device (card, the default: also give HQ a short note of links when it is sure; shadow: only write down the guess; off: neither)",
+    },
+    Key {
+        path: "topics.classify",
+        ty: Ty::Bool,
+        what: "tidy the chat while the owner is away: sort read chat into topics and fold it behind cards with Undo (the messages go to the fold model, as chat folds do)",
+    },
+    Key {
+        path: "topics.classify_calls_per_day",
+        ty: Ty::Int(1, 100),
+        what: "most sorting calls to the model in any 24 hours while tidying the chat",
     },
     Key {
         path: "topics.fold_after_minutes",

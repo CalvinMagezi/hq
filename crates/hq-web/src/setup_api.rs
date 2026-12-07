@@ -28,6 +28,11 @@ use crate::error::ApiError;
 /// Settings' key replacement takes it too.
 pub(crate) static SAVE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Tests that set `HQ_CONFIG_PATH` hold this for their whole run. `cargo test` runs a binary's
+/// tests as threads of one process, so two of them setting the variable would overwrite each other.
+#[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 #[derive(Deserialize)]
 pub(crate) struct KeyBody {
     /// Absent from older clients, which only ever offered OpenRouter.
@@ -62,8 +67,10 @@ pub(crate) async fn status_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let config = load_config().await?;
+    // A connected Copilot seat is a model too: the setup page must not ask for a key it does not need.
+    let copilot = crate::copilot_signin_api::connection(&config).0;
     Ok(Json(json!({
-        "needs_setup": !config.has_llm_key(),
+        "needs_setup": !config.has_llm_key() && !copilot,
         "available": state.web_auth_enabled(),
     })))
 }
@@ -141,10 +148,11 @@ mod tests {
         assert!(clean_key("two words").is_err());
     }
 
-    /// One test owns the process env (HQ_CONFIG_PATH and the provider key variables),
-    /// so nothing else in the crate can race it.
+    /// This test owns the process env (HQ_CONFIG_PATH and the provider key variables) while it holds
+    /// `TEST_ENV_LOCK`, so nothing else in the crate can race it.
     #[tokio::test]
     async fn setup_needs_a_token_writes_once_and_never_touches_the_real_config() {
+        let _env = TEST_ENV_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let config_path = dir.path().join("config.yaml");
         unsafe {

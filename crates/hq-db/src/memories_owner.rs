@@ -37,6 +37,10 @@ pub struct OwnerRow {
     pub thread_id: Option<String>,
     /// The interface it was learned in: web, telegram, discord, cli.
     pub harness: String,
+    /// The owner's message it was learned from, when known (older memories have none).
+    pub source_message_id: Option<String>,
+    /// The topic that message is filed under now, read live so a renamed or moved topic shows.
+    pub source_topic: Option<String>,
 }
 
 /// A memory's standing, as the owner can set it.
@@ -73,7 +77,11 @@ pub struct ListFilter {
 }
 
 const SELECT: &str = "SELECT id, COALESCE(NULLIF(summary, ''), content, ''), entities, topics,
-        importance, created_at, status, origin, provenance, pinned, access_count, thread_id, harness
+        importance, created_at, status, origin, provenance, pinned, access_count, thread_id, harness,
+        source_message_id,
+        (SELECT t.name FROM topic_messages tm JOIN topics t ON t.id = tm.topic_id
+          WHERE tm.message_id = memories.source_message_id
+            AND t.removed_at IS NULL AND t.merged_into IS NULL LIMIT 1)
    FROM memories";
 
 fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<OwnerRow> {
@@ -103,6 +111,8 @@ fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<OwnerRow> {
         used: r.get(10)?,
         thread_id: r.get(11)?,
         harness: r.get(12)?,
+        source_message_id: r.get(13)?,
+        source_topic: r.get(14)?,
     })
 }
 
@@ -283,6 +293,43 @@ mod tests {
             limit: 100,
             ..ListFilter::default()
         }
+    }
+
+    #[test]
+    fn a_memory_points_at_the_message_it_came_from_and_the_topic_that_message_is_in_now() {
+        use crate::topics::store::{self, NameSource};
+        let conn = db();
+        let thread = crate::chat::main_thread(&conn).unwrap().thread_id;
+        let said =
+            crate::chat::add_message(&conn, &thread, "user", "Remember that fees are due Friday")
+                .unwrap();
+        let id = add(&conn, "Fees are due Friday", "2026-12-01T00:00:00+00:00");
+        let plain = add(&conn, "Acme delivers", "2026-11-01T00:00:00+00:00");
+        conn.execute(
+            "UPDATE memories SET source_message_id = ?2 WHERE id = ?1",
+            params![id, said.message_id],
+        )
+        .unwrap();
+        let row = get(&conn, id).unwrap().unwrap();
+        assert_eq!(
+            row.source_message_id.as_deref(),
+            Some(said.message_id.as_str())
+        );
+        assert_eq!(row.source_topic, None, "not filed yet");
+        let topic = store::create(&conn, &thread, "Fees page", NameSource::Owner, None).unwrap();
+        conn.execute(
+            "INSERT INTO topic_messages (message_id, thread_id, topic_id, source, assigned_at)
+             VALUES (?1, ?2, ?3, 'owner', '2026-12-01T00:00:00+00:00')",
+            params![said.message_id, thread, topic.id],
+        )
+        .unwrap();
+        assert_eq!(
+            get(&conn, id).unwrap().unwrap().source_topic.as_deref(),
+            Some("Fees page")
+        );
+        // An older memory has neither.
+        let old = get(&conn, plain).unwrap().unwrap();
+        assert_eq!((old.source_message_id, old.source_topic), (None, None));
     }
 
     #[test]

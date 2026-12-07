@@ -1,0 +1,1 @@
+**A test keeps the bridge off public address directories.** With n0's public relay as the default, the relay is the only third party that learns a device is online. A new test fails if any bridge endpoint is built with a preset that would publish its id and addresses to n0's DNS service.

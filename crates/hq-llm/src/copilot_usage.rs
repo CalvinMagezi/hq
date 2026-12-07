@@ -1,6 +1,6 @@
 //! Copilot credit balance for the account HQ actually runs on.
 //!
-//! `GET https://api.github.com/copilot_internal/user` reports the seat's plan and a
+//! `GET <api>/copilot_internal/user` (`api.github.com`, or the data-residency host) reports the seat's plan and a
 //! `premium_interactions` snapshot: with token-based billing its `entitlement`, `credits_used` and
 //! `remaining` are AI credits. The request uses the same raw token as inference
 //! (`CopilotProvider::resolve_raw_token`), so it describes the subscription paying for HQ's turns
@@ -12,7 +12,12 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-const USER_URL: &str = "https://api.github.com/copilot_internal/user";
+fn user_url() -> String {
+    format!(
+        "{}/copilot_internal/user",
+        crate::copilot_signin::configured().api
+    )
+}
 const USER_AGENT: &str = "GitHubCopilotChat/0.26.7";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -96,7 +101,7 @@ pub fn parse_quota(body: &Value, now: DateTime<Utc>) -> Option<CopilotQuota> {
 pub async fn fetch_quota() -> Result<CopilotQuota, LlmError> {
     let raw = CopilotProvider::resolve_raw_token().await?;
     let resp = crate::http::SHARED_HTTP_CLIENT
-        .get(USER_URL)
+        .get(user_url())
         .header("Authorization", format!("token {raw}"))
         .header("Editor-Version", EDITOR_VERSION)
         .header("User-Agent", USER_AGENT)

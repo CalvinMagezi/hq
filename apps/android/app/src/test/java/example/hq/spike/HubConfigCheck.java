@@ -84,7 +84,7 @@ public class HubConfigCheck {
 
     // The app stores a credential under the same rule a secrets.in line must meet: one function decides both.
     private static void entries() {
-        for (String name : new String[] {"OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "CUSTOM_API_KEY", "HQ_RELAY__TELEGRAM_TOKEN", "HQ_RELAY__DISCORD_TOKEN"}) {
+        for (String name : new String[] {"OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "CUSTOM_API_KEY", "COPILOT_GITHUB_TOKEN", "HQ_RELAY__TELEGRAM_TOKEN", "HQ_RELAY__DISCORD_TOKEN"}) {
             assert HubConfig.entryProblem(name, "v") == null : name;
         }
         assert "name reserved for the app".equals(HubConfig.entryProblem("HQ_WEB_AUTH_TOKEN", "v"));

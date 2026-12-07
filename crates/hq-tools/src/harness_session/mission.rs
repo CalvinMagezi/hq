@@ -153,6 +153,13 @@ pub fn turn_note_owning(facts: &crate::agent_host::AcpFacts, owns: &[String]) ->
             shown.join(", ")
         ));
     }
+    if let Some(plan) = facts.plan.as_ref().filter(|p| p.total > 0) {
+        // Counts only: the step wording is the agent's, and a task comment is not its place.
+        parts.push(format!(
+            "Its own plan: {} of {} steps marked done.",
+            plan.done, plan.total
+        ));
+    }
     if let Some(tokens) = facts.turn_tokens {
         parts.push(format!("Tokens this turn: {tokens}."));
     }

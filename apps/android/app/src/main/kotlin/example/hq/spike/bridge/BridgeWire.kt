@@ -42,6 +42,22 @@ sealed interface BridgeEvent {
     data class ProvisionDone(val model: String) : BridgeEvent
     /** No key: [reason] is one of keyed, bad_link, unreachable, refused, declined, bad_key; [why] is detail. */
     data class ProvisionFailed(val reason: String, val why: String) : BridgeEvent
+    /** The code to enter on GitHub, and the page to enter it on. */
+    data class CopilotCode(val userCode: String, val verificationUri: String, val expiresInSecs: Int) : BridgeEvent
+    /** The code was entered; hq is checking that the account has a Copilot seat. */
+    data object CopilotChecking : BridgeEvent
+    /**
+     * The seat works. The only copilot event that holds a secret: [BridgeSupervisor] seals [token] under [credential] at once
+     * and it is never kept in screen state. [line] says whose seat it is; [model] is the one hq chose; [host] is the company
+     * address, or null for github.com.
+     */
+    class CopilotGiven(val credential: String, val token: String, val host: String?, val model: String, val line: String, val plan: String) : BridgeEvent {
+        override fun toString() = "CopilotGiven(credential=$credential, token=[redacted], host=$host, model=$model, plan=$plan)"
+    }
+    /** The model and address are written: HQ answers with [model]. */
+    data class CopilotDone(val model: String, val changedModel: Boolean) : BridgeEvent
+    /** No seat: [reason] is a stable word (bad_host, no_seat, org_blocked, sso_required, ...); [message] and [next] are hq's plain sentences. */
+    data class CopilotFailed(val reason: String, val message: String, val next: String) : BridgeEvent
     data object Bye : BridgeEvent
 }
 
@@ -71,6 +87,11 @@ object BridgeWire {
             "provision_given" -> BridgeEvent.ProvisionGiven(o.optString("from"), o.optString("provider"), o.optString("credential"), o.optString("key"), o.stringOrNull("model"))
             "provision_done" -> BridgeEvent.ProvisionDone(o.optString("model"))
             "provision_failed" -> BridgeEvent.ProvisionFailed(o.optString("reason"), o.optString("why"))
+            "copilot_code" -> BridgeEvent.CopilotCode(o.optString("user_code"), o.optString("verification_uri"), o.optInt("expires_in"))
+            "copilot_checking" -> BridgeEvent.CopilotChecking
+            "copilot_given" -> BridgeEvent.CopilotGiven(o.optString("credential"), o.optString("token"), o.stringOrNull("host"), o.optString("model"), o.optString("line"), o.optString("plan"))
+            "copilot_done" -> BridgeEvent.CopilotDone(o.optString("model"), o.optBoolean("changed_model"))
+            "copilot_failed" -> BridgeEvent.CopilotFailed(o.optString("reason"), o.optString("message"), o.optString("next"))
             "bye" -> BridgeEvent.Bye
             else -> null
         }
@@ -96,6 +117,10 @@ object BridgeWire {
     fun keepStop() = line("keep_stop")
     fun provisionReceive(link: String) = line("provision_receive") { put("link", link) }
     fun provisionSaved() = line("provision_saved")
+    /** [host] is `name.ghe.com` for an organization on GitHub Enterprise Cloud, or null for github.com. */
+    fun copilotSignin(host: String? = null) = line("copilot_signin") { if (!host.isNullOrBlank()) put("host", host.trim()) }
+    fun copilotSaved() = line("copilot_saved")
+    fun copilotCancel() = line("copilot_cancel")
     fun quit() = line("quit")
 
     private fun line(cmd: String, extra: JSONObject.() -> Unit = {}): String = JSONObject().put("cmd", cmd).apply(extra).toString()

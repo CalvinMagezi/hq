@@ -27,6 +27,7 @@ async fn edit_impact_is_409_off_and_counts_filed_messages_on() {
     let mut state = WsState::new(vault.path().to_path_buf(), None);
     state.web_auth_token = Some(TOKEN.to_string());
     let state = Arc::new(state);
+    hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
     let (thread, ids) = state
         .db
         .with_conn(|c| {

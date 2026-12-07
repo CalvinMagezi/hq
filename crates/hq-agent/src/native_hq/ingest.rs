@@ -1,48 +1,12 @@
-//! Thread recording, reply annotation, and post-turn memory ingestion.
+//! Reply annotation and post-turn memory ingestion.
 
 use std::path::Path;
 use std::sync::Arc;
 
-use hq_core::config::HqConfig;
-
-use super::NativeHqHooks;
 use crate::session::AgentSession;
 
 pub(super) fn estimate_tokens(text: &str) -> u32 {
     (text.len() as f32 / 4.0) as u32
-}
-
-/// Append one entry to the interface's thread file. Best-effort: continuity
-/// loss is logged, never fatal to the reply.
-pub(super) fn record_thread_entry(
-    config: &HqConfig,
-    identity: &Option<hq_core::identity::RequestIdentity>,
-    role: &str,
-    content: &str,
-) {
-    let Some(id) = identity else { return };
-    if let Err(e) = crate::threads::append_thread_entry(&config.vault_path, id, role, content) {
-        tracing::warn!(%e, role, "failed to append thread entry");
-    }
-}
-
-/// The identity whose `_threads/` file this run appends to; none when isolated.
-pub(super) fn thread_identity(hooks: &NativeHqHooks) -> Option<hq_core::identity::RequestIdentity> {
-    if hooks.isolated {
-        None
-    } else {
-        hooks.identity.clone()
-    }
-}
-
-pub(super) fn record_thread_turn(
-    config: &HqConfig,
-    identity: &Option<hq_core::identity::RequestIdentity>,
-    prompt: &str,
-    reply: &str,
-) {
-    record_thread_entry(config, identity, "user", prompt);
-    record_thread_entry(config, identity, "assistant", reply);
 }
 
 /// The reply text, annotated when the turn failed after partial output so it
@@ -239,6 +203,16 @@ pub fn wire_post_turn_ingestion(
         if !worth_a_note(reply_chars, asked_to_remember) {
             return;
         }
+        // The owner's message this turn answered, so the memory can be opened at its words.
+        let user_text = exchange
+            .iter()
+            .find(|(role, _)| role == "user")
+            .map_or("", |(_, content)| content.as_str());
+        let message_id = source.thread_id.as_deref().and_then(|t| {
+            db.with_conn(|c| Ok(hq_db::chat::message_answered(c, t, user_text)))
+                .ok()
+                .flatten()
+        });
         let (db, vault_path, source) = (db.clone(), vault_path.clone(), source.clone());
         let (session_id, llm) = (session_id.clone(), llm.clone());
         tokio::spawn(async move {
@@ -256,6 +230,7 @@ pub fn wire_post_turn_ingestion(
             };
             let trace = hq_memory::Trace {
                 thread_id: source.thread_id.as_deref(),
+                message_id: message_id.as_deref(),
                 ..hq_memory::Trace::default()
             };
             if let Err(e) = ingester

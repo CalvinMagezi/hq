@@ -159,4 +159,40 @@ class HqClientTest {
         client().unwatchSession("s1")
         assertEquals("POST /api/harness-sessions/s1/unwatch HTTP/1.1", lines.single())
     }
+
+    @Test fun skillCheckFindsPresentSkillAndCachesForTheSession() = runBlocking {
+        answer = {
+            200 to """{"tree":{"name":"skills","path":"skills","type":"dir","children":[
+                {"name":"explainer-request","path":"skills/explainer-request","type":"dir","children":[
+                    {"name":"SKILL.md","path":"skills/explainer-request/SKILL.md","type":"file"}
+                ]},
+                {"name":"_proposed","path":"skills/_proposed","type":"dir","children":[
+                    {"name":"SKILL.md","path":"skills/_proposed/SKILL.md","type":"file"}
+                ]},
+                {"name":"empty-dir","path":"skills/empty-dir","type":"dir","children":[]}
+            ]}}"""
+        }
+        val c = client()
+        assertTrue(c.hasSkill("explainer-request"))
+        assertTrue(!c.hasSkill("_proposed"))
+        assertTrue(!c.hasSkill("empty-dir"))
+        assertEquals("GET /api/tree?recursive=true&path=skills HTTP/1.1", lines.single())
+    }
+
+    @Test fun skillCheckReturnsFalseWhenSkillIsAbsent() = runBlocking {
+        answer = { 200 to """{"tree":{"name":"skills","path":"skills","type":"dir","children":[]}}""" }
+        val c = client()
+        assertTrue(!c.hasSkill("explainer-request"))
+        assertTrue(!c.hasSkill("explainer-request"))
+        assertEquals(1, lines.size)
+    }
+
+    @Test fun skillCheckFailsClosedOnErrors() = runBlocking {
+        answer = { 500 to """{"error":"boom"}""" }
+        assertTrue(!client().hasSkill("explainer-request"))
+        answer = { 404 to """{"error":"missing"}""" }
+        assertTrue(!client().hasSkill("explainer-request"))
+        answer = { 200 to "not json" }
+        assertTrue(!client().hasSkill("explainer-request"))
+    }
 }

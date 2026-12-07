@@ -247,6 +247,7 @@ impl WebPush {
 
     /// One pass of the dispatcher: claims each new item it wants and pushes it.
     pub(crate) async fn dispatch_once(&self, db: &hq_db::Database) -> Result<usize> {
+        self.gate.refresh(db, Utc::now());
         let since = Utc::now()
             - chrono::Duration::minutes(PUSH_WINDOW_MINUTES)
             - self.gate.extra_lookback();
@@ -257,7 +258,12 @@ impl WebPush {
                 hq_db::value_items::claim_push(db, &item.id)?;
                 continue;
             }
-            match self.gate.decide(Utc::now(), is_urgent(&item)) {
+            let decision = if rings_always(&item) {
+                gate::Decision::Send
+            } else {
+                self.gate.decide(Utc::now(), is_urgent(&item))
+            };
+            match decision {
                 // Left unclaimed: a later pass sends it when quiet hours end.
                 gate::Decision::Hold => continue,
                 gate::Decision::Fold => {
@@ -315,6 +321,7 @@ impl WebPush {
         count: usize,
         needs: bool,
     ) -> Result<usize> {
+        self.gate.refresh(db, Utc::now());
         if self.gate.is_quiet(Utc::now()) {
             return Ok(0);
         }
@@ -388,6 +395,15 @@ impl WebPush {
 fn is_urgent(item: &ValueItem) -> bool {
     PushKind::of(item) == PushKind::Needs
         || ALWAYS_PUSHED_SOURCES.contains(&item.source_task.as_str())
+}
+
+/// A reminder rings at the time the owner chose, quiet hours or not: the follow-ups of a nudge are
+/// already planned outside them (`reminders.quiet_hours`), and a time someone set is the point.
+fn rings_always(item: &ValueItem) -> bool {
+    matches!(
+        item.source_task.as_str(),
+        hq_core::types::DUE_REMINDER_SOURCE | hq_core::types::REMINDER_SOURCE
+    )
 }
 
 /// Which notification switch an item belongs to (`push_subscriptions.kinds`).

@@ -38,6 +38,29 @@ class ChatFrameTest {
         assertEquals(true, inTopic.getBoolean("confirm_drop"))
     }
 
+    @Test fun screenTextGoesOnlyWhenSharedAndNamesItsApp() {
+        val plain = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), "voice")
+        assertFalse(plain.has("screen"))
+        val shared = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), "voice", screen = ScreenShare("Chrome", "page words"))
+        assertEquals("Chrome", shared.getJSONObject("screen").getString("app"))
+        assertEquals("page words", shared.getJSONObject("screen").getString("text"))
+        // The words ride beside the question, never inside it.
+        assertEquals("hi", shared.getString("content"))
+    }
+
+    @Test fun aPictureOfTheScreenRidesAsTheFirstAttachmentAndSaysSo() {
+        val pic = example.hq.spike.ui.chat.blocks.Attachment("screen-1.jpg", "_media/web/2026-12-06/screen-1.jpg", "image/jpeg", 90_000)
+        val frame = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), "voice", screen = ScreenShare("YouTube", picture = pic))
+        val screen = frame.getJSONObject("screen")
+        assertEquals("YouTube", screen.getString("app"))
+        assertEquals(true, screen.getBoolean("picture"))
+        assertFalse("no words were shared, so no text key", screen.has("text"))
+        assertEquals("_media/web/2026-12-06/screen-1.jpg", frame.getJSONArray("attachments").getJSONObject(0).getString("path"))
+        val plain = ChatConnection.chatFrame("hi", "t1", "c1", null, emptyList(), "voice", screen = ScreenShare("Chrome", "page words"))
+        assertFalse(plain.getJSONObject("screen").has("picture"))
+        assertEquals(0, plain.getJSONArray("attachments").length())
+    }
+
     @Test fun storedMarksAreRead() {
         val m = StoredMessage.from(org.json.JSONObject("""{"message_id":"m1","role":"user","content":"x","reply_to":"m0","starred_at":"2026-12-02T10:00:00Z","off_record":true}"""))
         assertEquals("m0", m.replyTo)

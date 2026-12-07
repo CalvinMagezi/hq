@@ -19,7 +19,7 @@ class VoiceTurnTest {
         connected: MutableStateFlow<Boolean> = MutableStateFlow(true),
         startWaitMs: Long = VoiceTurn.START_WAIT_MS,
         script: (String) -> List<ChatEvent>,
-    ) = VoiceTurn(events, connected, { content, _, clientId ->
+    ) = VoiceTurn(events, connected, { content, _, clientId, _ ->
         sent += content
         if (accept) script(clientId).forEach { check(events.tryEmit(it)) }
         accept
@@ -82,7 +82,7 @@ class VoiceTurnTest {
     fun missedEventsAreReadAgainFromTheThread() = runBlocking {
         val events = bus()
         val asked = mutableListOf<String>()
-        val t = VoiceTurn(events, MutableStateFlow(true), { _, _, id ->
+        val t = VoiceTurn(events, MutableStateFlow(true), { _, _, id, _ ->
             events.tryEmit(ChatEvent.TurnStart("t4", id, null)); events.tryEmit(ChatEvent.Lagged(3)); true
         }, resume = { asked += it; events.tryEmit(ChatEvent.ReplySoFar("t4", false, "All done.", "m4")) }, lastReply = { "All done." })
         val out = withTimeout(TIMEOUT_MS) { t.ask("hi", null).toList() }
@@ -129,6 +129,20 @@ class VoiceTurnTest {
             listOf(TurnOutput.Thread("t9"), TurnOutput.Text("Hello there. How "), TurnOutput.Text("are you"), TurnOutput.Done),
             out,
         )
+    }
+
+    @Test
+    fun theSharedScreenTextRidesWithTheFrameAndNothingElse() = runBlocking {
+        val events = bus()
+        val posted = mutableListOf<example.hq.spike.data.ScreenShare?>()
+        val t = VoiceTurn(events, MutableStateFlow(true), { _, _, id, screen ->
+            posted += screen
+            events.tryEmit(ChatEvent.TurnStart("t8", id, null)); events.tryEmit(ChatEvent.TurnEnd("t8", "m8", false)); true
+        })
+        val share = example.hq.spike.data.ScreenShare("Chrome", "Some page words")
+        withTimeout(TIMEOUT_MS) { t.ask("what is this", null, screen = share).toList() }
+        withTimeout(TIMEOUT_MS) { t.ask("and this", null).toList() }
+        assertEquals(listOf(share, null), posted)
     }
 
     @Test

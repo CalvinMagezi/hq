@@ -20,6 +20,7 @@ pub mod mailbox;
 pub mod merge_check;
 pub mod microcompact;
 pub mod middleware;
+pub mod model_server;
 pub mod pairing;
 pub mod paths;
 pub mod presence;

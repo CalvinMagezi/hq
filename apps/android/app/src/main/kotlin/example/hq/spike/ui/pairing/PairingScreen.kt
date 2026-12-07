@@ -227,7 +227,7 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
     }
 }
 
-/** The owner's own relay: none by default, so nothing a third party runs carries even encrypted traffic. */
+/** The relay choice: n0's public relays by default, direct only, or the owner's own relay. */
 @Composable
 private fun RelayRow() {
     val context = LocalContext.current
@@ -239,7 +239,7 @@ private fun RelayRow() {
             Text(PairingWords.relayValue(current), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.testTag("relay-value"))
         }
         TextButton(onClick = { editing = true }, modifier = Modifier.testTag("relay-edit")) {
-            Text(if (current == "none") PairingWords.RELAY_SET else PairingWords.RELAY_CHANGE, color = Mts.Ink, style = HqType.BodySmBold)
+            Text(PairingWords.RELAY_CHANGE, color = Mts.Ink, style = HqType.BodySmBold)
         }
     }
     if (editing) {
@@ -249,7 +249,7 @@ private fun RelayRow() {
 
 @Composable
 private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: () -> Unit) {
-    var text by remember { mutableStateOf(if (current == "none") "" else current) }
+    var text by remember { mutableStateOf(if (current == "default") "" else current) }
     var bad by remember { mutableStateOf(false) }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onClose,

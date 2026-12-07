@@ -46,6 +46,9 @@ pub struct WorkStamp {
     pub task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initiative_id: Option<String>,
+    /// The routine whose run wrote the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routine_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<WorkKind>,
 }
@@ -53,7 +56,10 @@ pub struct WorkStamp {
 impl WorkStamp {
     /// Whether the stamp names nothing, so it should not be written.
     pub fn is_empty(&self) -> bool {
-        self.session_id.is_none() && self.task_id.is_none() && self.initiative_id.is_none()
+        self.session_id.is_none()
+            && self.task_id.is_none()
+            && self.initiative_id.is_none()
+            && self.routine_id.is_none()
     }
 
     /// The id clients group consecutive rows by: the session when there is one, else the task.

@@ -62,6 +62,14 @@ class NoteWireTest {
         assertEquals(RESTORED_VAULT, NoteWire.restoredTo(JSONObject("""{"restored_to":"vault"}""")))
     }
 
+    @Test fun `a note a chat turn wrote names the message to open, and an older HQ names none`() {
+        val with = NoteWire.body(JSONObject("""{"path":"a.md","content":"x","why":"Saved from your chat, 10 Nov","turn":"m-42"}"""), "a.md")
+        assertEquals("m-42", with.turn)
+        assertNull(NoteWire.body(JSONObject("""{"path":"a.md","content":"x","turn":null}"""), "a.md").turn)
+        assertNull(NoteWire.body(JSONObject("""{"path":"a.md","content":"x","turn":"  "}"""), "a.md").turn)
+        assertNull(NoteWire.body(JSONObject("""{"path":"a.md","content":"x"}"""), "a.md").turn)
+    }
+
     @Test fun `an unreadable answer is not the same as no answer`() {
         assertEquals(true, example.hq.spike.ui.notes.VaultRules.isOffline(0))
         assertEquals(false, example.hq.spike.ui.notes.VaultRules.isOffline(HqUnavailable.UNREADABLE))

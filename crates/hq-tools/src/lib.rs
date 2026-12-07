@@ -58,6 +58,7 @@ pub mod pr_merge;
 pub mod prose_lint;
 pub mod provenance;
 pub mod reminders;
+pub mod routines;
 pub mod scorecard;
 pub mod self_update;
 pub mod session_policy;
@@ -85,6 +86,7 @@ pub mod vault;
 pub mod vault_health;
 pub mod vault_reorg;
 pub mod vault_repair;
+pub mod wake;
 pub mod write_policy;
 
 // These modules now live in `hq-tool-api` (they depend only on `hq-core`). Re-exported under the

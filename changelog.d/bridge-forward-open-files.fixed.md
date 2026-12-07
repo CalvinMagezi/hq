@@ -1,0 +1,1 @@
+The bridge no longer runs out of open files when a paired phone is away. Connections waiting behind a failed dial now end together instead of each waiting out its own, and `hq bridge serve` raises its open-files limit at start, so the computer stays reachable and the phone can reach it again.

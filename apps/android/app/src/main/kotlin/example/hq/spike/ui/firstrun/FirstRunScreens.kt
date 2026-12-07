@@ -76,6 +76,7 @@ fun FirstRunHost(ui: FirstRunUi, actions: FirstRunActions) {
             Step.Chat, Step.Notify, Step.Start -> StartStep(ui, actions)
             Step.Restore -> RestoreStep(ui, actions)
             Step.Gift -> actions.gift?.let { GiftStep(ui.gift, it) }
+            Step.Copilot -> CopilotStep(onNext = actions.onCopilotNext, onBack = actions.onBack)
         }
     }
 }
@@ -104,6 +105,10 @@ fun Heading(title: String, body: String) {
 private fun ModelStep(ui: FirstRunUi, actions: FirstRunActions) {
     val context = LocalContext.current
     Heading(FirstRunWords.MODEL_TITLE, FirstRunWords.MODEL_BODY)
+    ui.notice?.let { Message(it) }
+    // One tap for a GitHub Copilot seat, personal or an organization's: no key to find or paste.
+    GreenPill(CopilotWords.ENTRY, enabled = !ui.busy, onClick = actions.onCopilot)
+    Text(CopilotWords.ENTRY_NOTE, style = HqType.BodySm, color = Mts.InkMuted)
     val service = if (ui.moved) ui.movedFacts?.service else null
     if (service != null) Text(stringResource(R.string.moved_ai_note, service), style = HqType.BodySm, color = Mts.InkMuted)
     Text(FirstRunWords.PROVIDER_LABEL, style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)

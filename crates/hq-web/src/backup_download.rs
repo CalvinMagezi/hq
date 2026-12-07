@@ -70,6 +70,9 @@ pub(crate) async fn latest_handler(State(state): State<Arc<WsState>>, req: Reque
     let Some(dir) = backup_dir(&state) else {
         return (StatusCode::NOT_FOUND, "no backup folder is set").into_response();
     };
+    // A computer asking for the newest backup is a pull, even when it finds nothing new to copy;
+    // the weekly check reads this to notice a pull that stopped.
+    let _ = hq_backup::health::note_pull(&dir);
     match newest(&dir) {
         Some((path, size, modified)) => {
             let name = path
@@ -178,6 +181,18 @@ mod tests {
 
     fn token() -> Vec<(&'static str, String)> {
         vec![("authorization", format!("Bearer {WEB_TOKEN}"))]
+    }
+
+    #[tokio::test]
+    async fn asking_for_the_newest_backup_leaves_the_pull_marker_and_a_refusal_does_not() {
+        let r = rig(true);
+        let marker = r._dir.path().join(hq_backup::health::PULL_MARKER);
+        let (status, _) = get(&r.router, LATEST_PATH, &[], false).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert!(!marker.exists());
+        let (status, _) = get(&r.router, LATEST_PATH, &token(), false).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(marker.exists());
     }
 
     #[tokio::test]

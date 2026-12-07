@@ -365,6 +365,12 @@ fn view_cmd(config: &HqConfig, args: &[String]) -> Result<()> {
     if let Some(thread) = &row.thread_id {
         println!("  chat:      {thread}");
     }
+    if let Some(message) = &row.source_message_id {
+        println!("  message:   {message}");
+    }
+    if let Some(topic) = &row.source_topic {
+        println!("  topic:     {topic}");
+    }
     Ok(())
 }
 
@@ -789,6 +795,8 @@ mod tests {
             used: 0,
             thread_id: None,
             harness: "web".into(),
+            source_message_id: None,
+            source_topic: None,
         }
     }
 

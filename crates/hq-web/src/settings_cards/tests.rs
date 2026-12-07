@@ -68,6 +68,30 @@ fn the_model_card_shows_the_active_model_first_and_what_it_is_called() {
 }
 
 #[test]
+fn a_lent_model_leads_the_card_while_it_is_in_front_and_stays_offered_when_it_is_not() {
+    let cfg = config("alpha", vec![entry("alpha", "alpha-model", true)]);
+    let lent = |active: bool| {
+        let mut l = list(Vec::new(), None);
+        l.chain = vec![json!({
+            "backend": "laptop", "model": "qwen3:8b", "lent": true, "active": active,
+        })];
+        l
+    };
+    let card = model::build(&cfg, &lent(true));
+    let row = card.row("model").unwrap();
+    assert_eq!(row.value, json!("laptop"));
+    assert_eq!(options(row), ["laptop", "alpha"]);
+    let card = model::build(&cfg, &lent(false));
+    let row = card.row("model").unwrap();
+    assert_eq!(row.value, json!("alpha"));
+    assert_eq!(options(row), ["alpha", "laptop"]);
+    match &row.control {
+        Control::Choice { options } => assert_eq!(options[1].label, "qwen3:8b on laptop"),
+        other => panic!("not a choice: {other:?}"),
+    }
+}
+
+#[test]
 fn a_disabled_backend_is_not_offered_and_the_list_is_capped() {
     let mut backends = vec![entry("off", "off-model", false)];
     for i in 0..4 {
@@ -160,11 +184,12 @@ fn ok(result: Result<Applied, Refusal>) -> Applied {
     }
 }
 
-/// One test owns the process env (`HQ_CONFIG_PATH`), as the setup test does. It walks every card
+/// One test owns the process env (`HQ_CONFIG_PATH`) while it holds `TEST_ENV_LOCK`, as the setup test does. It walks every card
 /// but the model through the one engine: a change, its Undo, an old card, and a refused value.
 #[tokio::test]
 async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_overwrite_a_newer_choice()
  {
+    let _env = crate::setup_api::TEST_ENV_LOCK.lock().await;
     let dir = tempfile::tempdir().unwrap();
     let config_path = dir.path().join("config.yaml");
     std::fs::write(
@@ -172,7 +197,7 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
         "daemon:\n  daily_brief: true\nbudgets:\n  background_run_usd: 1.0\n  budgets:\n    - name: Daily\n      scope: global\n      period: day\n      limit_usd: 2.5\n",
     )
     .unwrap();
-    // SAFETY: this test is the only one in the binary that reads or writes this variable.
+    // SAFETY: every test that touches this variable holds TEST_ENV_LOCK.
     unsafe { std::env::set_var("HQ_CONFIG_PATH", &config_path) };
     let state = WsState::new(dir.path().join("vault"), None);
 
@@ -339,6 +364,65 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
     )
     .await);
     assert_eq!(resumed.card.row("pause").unwrap().value, json!("off"));
+    // Quiet hours: no answer reads "Standard", a window is stored and read back, Undo returns to
+    // Standard, and a window outside the list is refused.
+    let quiet = view_of(&state, Card::Notifications).await.unwrap();
+    assert_eq!(quiet.row("quiet").unwrap().value, json!("default"));
+    assert!(
+        quiet
+            .row("quiet")
+            .unwrap()
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("time zone is not set"),
+        "it says when the clock is the computer's"
+    );
+    let night = ok(apply_to(
+        &state,
+        Card::Notifications,
+        change("quiet", json!("22:00-06:00"), Some(json!("default"))),
+    )
+    .await);
+    assert_eq!(night.summary, "Quiet hours: 10 pm to 6 am");
+    assert_eq!(
+        hq_db::owner_prefs::quiet_hours(&state.db).as_deref(),
+        Some("22:00-06:00")
+    );
+    let back = night.undo.expect("quiet hours can be put back");
+    let standard = ok(apply_to(
+        &state,
+        Card::Notifications,
+        change(&back.key, back.value, Some(back.expect)),
+    )
+    .await);
+    assert_eq!(standard.card.row("quiet").unwrap().value, json!("default"));
+    assert_eq!(hq_db::owner_prefs::quiet_hours(&state.db), None);
+    ok(apply_to(
+        &state,
+        Card::Notifications,
+        change("quiet", json!("off"), None),
+    )
+    .await);
+    assert_eq!(
+        hq_db::owner_prefs::quiet_hours(&state.db).as_deref(),
+        Some("")
+    );
+    assert!(matches!(
+        apply_to(
+            &state,
+            Card::Notifications,
+            change("quiet", json!("03:00-04:00"), None)
+        )
+        .await,
+        Err(Refusal::BadValue(_))
+    ));
+    ok(apply_to(
+        &state,
+        Card::Notifications,
+        change("quiet", json!("default"), None),
+    )
+    .await);
     assert!(matches!(
         apply_to(
             &state,

@@ -63,7 +63,7 @@ You (PWA / Discord / Telegram / Terminal)
        .vault/  <-- single source of truth
          |
          +-- _system/   SOUL - MEMORY - CRON-SCHEDULE
-         +-- _threads/  cross-platform conversation history
+         +-- _threads/  old chat logs (no longer written)
          +-- _logs/     task logs
          +-- _data/     vault.db (SQLite, WAL mode)
          +-- Notebooks/ your notes, memories, projects
@@ -80,7 +80,7 @@ Not a developer? Give [AGENTS-SETUP.md](AGENTS-SETUP.md) to your AI coding agent
 | You have | Start here |
 |---|---|
 | An Android phone | Download the [signed APK](https://github.com/CalvinMagezi/hq/releases/latest/download/agent-hq-android.apk), then [docs/HQ_MOBILE.md](docs/HQ_MOBILE.md). The phone is the home base. If the app says HQ has stopped: [docs/HQ_WONT_START.md](docs/HQ_WONT_START.md). |
-| A Mac or Linux computer to run coding agents for that phone | `curl -fsSL https://agent-hq.online/install.sh \| bash -s -- --pair`, then scan the QR code ([docs/JOIN_A_MACHINE.md](docs/JOIN_A_MACHINE.md)). On a Mac, run `brew install minisign` first. |
+| A Mac or Linux computer to run coding agents for that phone | `curl -fsSL https://agent-hq.online/install.sh \| bash -s -- --pair`, then scan the QR code ([docs/JOIN_A_MACHINE.md](docs/JOIN_A_MACHINE.md)). On a Mac with no Homebrew, the install needs the release's second signature (made once with `scripts/release/fallback-setup.sh`); until then run `brew install minisign` first. |
 | A Mac or Linux computer, HQ on the computer itself | [Install a prebuilt binary](#install-a-prebuilt-binary), then [First Run](#first-run) |
 | Windows | [Windows](#windows) |
 | A server | [Hetzner form](#quickest-deploy-on-hetzner-with-one-form) or [Deploy to a server](#deploy-to-a-server) |
@@ -578,7 +578,7 @@ The vault (`.vault/`) is the single source of truth. All agents read from it and
 ```
 .vault/
   _system/      system markdown files
-  _threads/     conversation history
+  _threads/     old chat logs (no longer written)
   _logs/        task logs
   _data/        vault.db (SQLite)
   Notebooks/    user notes, projects, knowledge

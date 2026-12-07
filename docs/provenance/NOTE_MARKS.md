@@ -16,6 +16,13 @@ Each note in `GET /api/note` (a note and a folder's `entries`), `/api/vault-sign
   - Only the owner's `accepted` settles a mark. `reviewed`, `disputed` and `superseded` can be set
     by agents and change nothing here.
 - `why`: "Saved from your chat, 10 Nov", "Saved for a task, ...", "Imported, ...".
+- `turn`: the id of the owner's chat message whose turn wrote this version, or `null`. It is set
+  only for a version written in a typed chat turn (a task's note, an import and a helper's note
+  have none) and only while that message still exists. The runtime records it
+  (`hq_db::turn_sessions`, from the saved message, never from anything the model sends): a typed
+  turn runs in one session, provenance already names that session, and the table says which
+  message began it. Links older than a year are dropped by the daily clean-up. The apps open the
+  chat at that message from the `why` line.
 - `tags`: the front matter `tags` list, read only. One parser serves every route: it reads up to
   64 KB, refuses front matter with YAML anchors or aliases, nesting deeper than 8, or more than
   64 KB (no tags), and compares tags whole and case-folded.
@@ -92,3 +99,11 @@ any case) and `folder=<path>` (400 for `..`, a leading `/` or a backslash). The 
 folder before the limit; a tag or `written_by` filter reads up to 500 index rows and checks each
 note itself, and the file walk fallback checks each file before searching its text, so `limit`
 counts only matches.
+
+## What a reply changed
+
+A reply to a typed message carries `meta.changed_notes` = `{count, paths}` when HQ wrote notes
+while answering it: the count of notes (their latest version each) and up to five paths, read from
+`note_provenance` through the same turn link. A reply that wrote none has no such key. It lists
+notes the turn wrote before the reply was saved; a note a detached or background part of the turn
+writes later is not counted. Keep and Undo stay on the notes themselves.

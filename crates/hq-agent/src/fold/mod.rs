@@ -20,6 +20,7 @@ pub mod open_matters;
 pub mod rules;
 pub mod topic_card;
 pub mod topic_classify;
+pub mod topic_fold;
 pub mod topic_index;
 pub mod topic_resume;
 pub mod topic_route;
@@ -491,7 +492,7 @@ pub fn plan_cut(tail: &[StoredMessage], cfg: &ContextFoldConfig) -> Option<usize
 }
 
 /// Whether a fold of `tail[..cut]` ends on a reply and leaves the owner's next message first.
-fn turn_boundary(tail: &[StoredMessage], cut: usize) -> bool {
+pub(crate) fn turn_boundary(tail: &[StoredMessage], cut: usize) -> bool {
     cut > 0
         && cut < tail.len()
         && tail[cut - 1].message.role == "assistant"
@@ -514,6 +515,16 @@ pub const OWNER_SPEAKER: &str = "owner";
 /// The messages as a fold call reads them: one line of ref, role and date, then the text.
 /// `speaker` labels the thread's own user messages.
 pub fn render_input(messages: &[StoredMessage], speaker: &str) -> String {
+    render_input_tagged(messages, speaker, &std::collections::HashMap::new())
+}
+
+/// [`render_input`] with the `#tag` of the owner's topic after the date of each message filed in
+/// one (`topic_fold`).
+pub fn render_input_tagged(
+    messages: &[StoredMessage],
+    speaker: &str,
+    tags: &std::collections::HashMap<String, String>,
+) -> String {
     let mut out = String::new();
     for m in messages.iter().filter(|m| !m.marks.off_record) {
         let who = match m.message.role.as_str() {
@@ -524,8 +535,12 @@ pub fn render_input(messages: &[StoredMessage], speaker: &str) -> String {
         };
         let day = m.message.created_at.get(..10).unwrap_or("");
         let text = truncate_to_tokens(&m.message.content, MAX_MESSAGE_TOKENS);
+        let tag = tags
+            .get(&m.message.message_id)
+            .map(|t| format!(", #{t}"))
+            .unwrap_or_default();
         out.push_str(&format!(
-            "[{}] {who} ({day}):\n{}\n\n",
+            "[{}] {who} ({day}{tag}):\n{}\n\n",
             message_ref(&m.message.message_id),
             text.trim()
         ));
@@ -574,6 +589,7 @@ pub async fn fold_thread(
         let Some(cut) = plan_cut(&tail, cfg) else {
             break;
         };
+        let cut = topic_fold::adjust_cut(db, thread_id, &tail, cut, cfg, MIN_FOLD_MESSAGES);
         let range = &tail[..cut];
         // Off-the-record messages never reach a summary, a relation or the open matters note.
         let on_record: Vec<StoredMessage> = range
@@ -584,8 +600,14 @@ pub async fn fold_thread(
         let raw = if on_record.is_empty() {
             OFF_RECORD_SUMMARY.to_string()
         } else {
-            let input = render_input(&on_record, OWNER_SPEAKER);
-            summarizer.summarize(rules::TIER1_RULES, &input).await?
+            let tags = if cfg.topic_aware {
+                topic_fold::tags_for(db, &on_record).unwrap_or_default()
+            } else {
+                Default::default()
+            };
+            let input = render_input_tagged(&on_record, OWNER_SPEAKER, &tags);
+            let fold_rules = topic_fold::rules_for(rules::TIER1_RULES, &tags);
+            summarizer.summarize(&fold_rules, &input).await?
         };
         let (raw, mut relations) = split_relations(&raw, &on_record);
         let tainted = range.iter().any(is_untrusted);

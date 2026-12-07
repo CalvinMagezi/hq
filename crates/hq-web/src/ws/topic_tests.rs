@@ -112,6 +112,7 @@ async fn an_edit_that_drops_filed_messages_asks_first_and_goes_through_when_conf
 #[tokio::test]
 async fn with_topics_off_an_edit_behaves_as_before() {
     let state = state();
+    hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
     let (thread, ids, _) = chat_with_topic(&state);
     let mut rx = state.tx.subscribe();
     handle_chat(&state, request(&thread, Some(&ids[4]), Some("site"), false)).await;

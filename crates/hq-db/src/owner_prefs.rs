@@ -31,12 +31,17 @@ pub const MEMORY_LEARNING: &str = "memory.learning";
 /// `false`). Without an answer the config key `daemon.memory_consolidation` decides, and that is off.
 pub const MEMORY_CONSOLIDATION: &str = "memory.consolidation";
 
-/// Whether the main chat shows topics (`true` or `false`). Off until the owner says so; the config
-/// key `topics.enabled` turns it on too, and either is enough.
+/// Whether the main chat shows topics (`true` or `false`). The owner's answer wins both ways; with
+/// none, the config key `topics.enabled` decides, and that is on unless the config turns it off.
 pub const TOPICS_ENABLED: &str = "topics.enabled";
 
+/// Hours in which HQ holds its pushes and its reminder follow-ups, as `HH:MM-HH:MM` in the owner's
+/// own time (`21:00-07:00` wraps midnight), or `off`. With no answer the config file decides
+/// (`web_push.quiet_hours_utc`, `reminders.quiet_hours`).
+pub const NOTIFY_QUIET_HOURS: &str = "notify.quiet_hours";
+
 /// Every key that may be stored.
-pub const KNOWN: [&str; 8] = [
+pub const KNOWN: [&str; 9] = [
     TOPICS_ENABLED,
     MEMORY_LEARNING,
     MEMORY_CONSOLIDATION,
@@ -45,6 +50,7 @@ pub const KNOWN: [&str; 8] = [
     FOCUS_MAX_LANES,
     VAULT_AUTO_FIX,
     OWNER_TIMEZONE,
+    NOTIFY_QUIET_HOURS,
 ];
 
 /// Whether `value` is one this key accepts.
@@ -57,8 +63,21 @@ pub fn valid(key: &str, value: &str) -> bool {
         HELPERS_ASK_LEVEL => matches!(value, "nothing" | "loses_work" | "everything"),
         FOCUS_MAX_LANES => matches!(value, "1" | "2" | "3" | "4" | "5"),
         OWNER_TIMEZONE => value.parse::<chrono_tz::Tz>().is_ok(),
+        NOTIFY_QUIET_HOURS => value == "off" || parse_window(value).is_some(),
         _ => false,
     }
+}
+
+/// `"21:00-07:00"` as minutes after midnight (start, end). Equal ends are not a window.
+fn parse_window(raw: &str) -> Option<(u32, u32)> {
+    use chrono::Timelike;
+    let (a, b) = raw.split_once('-')?;
+    let minutes = |t: &str| {
+        let t = chrono::NaiveTime::parse_from_str(t.trim(), "%H:%M").ok()?;
+        Some(t.hour() * 60 + t.minute())
+    };
+    let (start, end) = (minutes(a)?, minutes(b)?);
+    (start != end).then_some((start, end))
 }
 
 /// The stored value, or None when the owner never set it.
@@ -88,9 +107,13 @@ pub fn set(db: &Database, key: &str, value: &str) -> Result<()> {
     })
 }
 
-/// Whether topics are on: the owner's answer, or the config key.
+/// Whether topics are on: the owner's answer when they gave one (on or off), else the config key.
 pub fn topics_on(db: &Database, config_on: bool) -> bool {
-    config_on || matches!(get(db, TOPICS_ENABLED), Ok(Some(v)) if v == "true")
+    match get(db, TOPICS_ENABLED) {
+        Ok(Some(v)) if v == "true" => true,
+        Ok(Some(v)) if v == "false" => false,
+        _ => config_on,
+    }
 }
 
 /// Whether the owner said HQ may fix the links it is certain about. Off until they say so.
@@ -120,6 +143,50 @@ pub fn wall_clock(db: &Database, now: chrono::DateTime<chrono::Utc>) -> (u32, ch
             (local.hour(), local.date_naive())
         }
     }
+}
+
+/// Removes a stored answer, so the config file decides again. A key that was never set is fine.
+pub fn clear(db: &Database, key: &str) -> Result<()> {
+    if !KNOWN.contains(&key) {
+        bail!("'{key}' is not an owner preference");
+    }
+    db.with_conn(|c| {
+        c.execute("DELETE FROM owner_prefs WHERE key = ?1", params![key])?;
+        Ok(())
+    })
+}
+
+/// The owner's quiet hours in their own time: `None` when they never answered, `Some("")` for
+/// "off" (the empty text `reminders.quiet_hours` already uses for that), else `HH:MM-HH:MM`.
+pub fn quiet_hours(db: &Database) -> Option<String> {
+    match get(db, NOTIFY_QUIET_HOURS).ok().flatten()?.as_str() {
+        "off" => Some(String::new()),
+        spec if parse_window(spec).is_some() => Some(spec.to_string()),
+        _ => None,
+    }
+}
+
+/// The owner's quiet hours as minutes after midnight UTC (start, end) at `now`: the outer `None`
+/// when they never answered, the inner `None` for "off". Their zone's offset at `now` is applied, so
+/// a zone that changes its clock still lands on the right hours.
+pub fn quiet_window_utc(
+    db: &Database,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<Option<(u32, u32)>> {
+    use chrono::{Offset, TimeZone};
+    let spec = quiet_hours(db)?;
+    let Some((start, end)) = parse_window(&spec) else {
+        return Some(None);
+    };
+    let offset_secs = match timezone(db) {
+        Some(tz) => tz.offset_from_utc_datetime(&now.naive_utc()).fix(),
+        None => chrono::Local
+            .offset_from_utc_datetime(&now.naive_utc())
+            .fix(),
+    }
+    .local_minus_utc();
+    let shift = |m: u32| (i64::from(m) - i64::from(offset_secs) / 60).rem_euclid(24 * 60) as u32;
+    Some(Some((shift(start), shift(end))))
 }
 
 /// Whether HQ names chats after their first reply. On unless the owner turned it off.
@@ -190,6 +257,42 @@ mod tests {
         assert!(set(&db, CHAT_AUTO_TITLE, "maybe").is_err());
         assert!(set(&db, HELPERS_ASK_LEVEL, "always").is_err());
         assert_eq!(get(&db, "something.else").unwrap(), None);
+    }
+
+    #[test]
+    fn quiet_hours_are_the_owners_own_time_and_reach_the_clock_in_utc() {
+        use chrono::TimeZone;
+        let db = Database::open_memory().unwrap();
+        let now = chrono::Utc.with_ymd_and_hms(2030, 1, 1, 12, 0, 0).unwrap();
+        assert_eq!(quiet_hours(&db), None);
+        assert_eq!(
+            quiet_window_utc(&db, now),
+            None,
+            "no answer: the file decides"
+        );
+        set(&db, OWNER_TIMEZONE, "Africa/Kampala").unwrap();
+        set(&db, NOTIFY_QUIET_HOURS, "22:00-06:30").unwrap();
+        assert_eq!(quiet_hours(&db).as_deref(), Some("22:00-06:30"));
+        // Kampala is UTC+3: 22:00 there is 19:00 UTC, 06:30 there is 03:30 UTC.
+        assert_eq!(
+            quiet_window_utc(&db, now),
+            Some(Some((19 * 60, 3 * 60 + 30)))
+        );
+        set(&db, OWNER_TIMEZONE, "America/New_York").unwrap();
+        // January in New York is UTC-5: 22:00 there is 03:00 UTC the next day.
+        assert_eq!(
+            quiet_window_utc(&db, now),
+            Some(Some((3 * 60, 11 * 60 + 30)))
+        );
+        set(&db, NOTIFY_QUIET_HOURS, "off").unwrap();
+        assert_eq!(quiet_hours(&db).as_deref(), Some(""));
+        assert_eq!(quiet_window_utc(&db, now), Some(None));
+        clear(&db, NOTIFY_QUIET_HOURS).unwrap();
+        assert_eq!(quiet_hours(&db), None);
+        for bad in ["", "22:00", "08:00-08:00", "25:00-07:00", "night"] {
+            assert!(set(&db, NOTIFY_QUIET_HOURS, bad).is_err(), "{bad}");
+        }
+        assert!(clear(&db, "something.else").is_err());
     }
 
     #[test]

@@ -54,6 +54,6 @@ your Keep.
 | What | Path |
 |------|------|
 | Finding rules, folding, repeats, the note text | `crates/hq-memory/src/rules.rs` |
-| The table, the weekly digest lines | `crates/hq-db/src/standing_rules.rs`, `crates/hq-db/sql/189_standing_rules.sql` |
+| The table, the weekly digest lines | `crates/hq-db/src/standing_rules.rs`, `crates/hq-db/sql/194_standing_rules.sql` |
 | Reading a typed turn, the inbox item | `crates/hq-agent/src/native_hq/ingest.rs` (`learn_standing_rules`) |
 | Keep and Drop on the Memory card | `crates/hq-web/src/settings_cards/rules.rs` |

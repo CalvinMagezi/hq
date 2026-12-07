@@ -117,9 +117,9 @@ class LaterAsksTest {
         assertTrue(LaterAskDecider.blockedByOtherSlot(connected = true, hasChatNeeds = false, offered = null, offerResult = null, localOffer = local))
 
         val chats = listOf(
-            ChatRow("1", "One", "", Group.Today, running = false, unread = false),
-            ChatRow("2", "Two", "", Group.Today, running = false, unread = false),
-            ChatRow("3", "Three", "", Group.Today, running = false, unread = false),
+            ChatRow("1", "One", ""),
+            ChatRow("2", "Two", ""),
+            ChatRow("3", "Three", ""),
         )
         val initial = ChatUiState(threadId = "1", chats = chats)
         assertFalse(initial.replyCompletedInSession)

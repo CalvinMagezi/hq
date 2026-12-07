@@ -1,4 +1,4 @@
-//! Vault cleanup and maintenance tasks: thread log rotation, DB vacuuming,
+//! Vault cleanup and maintenance tasks: trash and record purges, DB vacuuming,
 //! and cap enforcement.
 
 use anyhow::Result;
@@ -7,49 +7,6 @@ use std::path::Path;
 use tracing::info;
 
 use super::super::helpers::{has_run_today, mark_run_today};
-
-/// Bound `_threads/*.jsonl` growth. Per-turn memory ingestion
-/// (`hq_agent::native_hq::wire_post_turn_ingestion`) already captures every
-/// substantive turn durably at write time, so trimming these logs costs no
-/// continuity beyond the short-term rolling window
-/// (`load_merged_thread`/`MAX_MERGED_MESSAGES`) — the trimmed-off lines are
-/// discarded here, not re-ingested, to avoid double-ingesting the same
-/// conversation through two paths.
-pub async fn run_thread_log_rotation(vault_path: &Path) -> Result<()> {
-    const KEEP_LINES: usize = 200;
-    let threads_dir = vault_path.join("_threads");
-    if !threads_dir.exists() {
-        return Ok(());
-    }
-
-    let mut rotated = 0u32;
-    if let Ok(entries) = std::fs::read_dir(&threads_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
-                continue;
-            }
-            match hq_agent::threads::rotate_thread_file(&path, KEEP_LINES) {
-                Ok(trimmed) if !trimmed.is_empty() => {
-                    rotated += 1;
-                    info!(
-                        file = %path.display(),
-                        trimmed_lines = trimmed.len(),
-                        "thread-log-rotation: trimmed"
-                    );
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::warn!(%e, file = %path.display(), "thread-log-rotation: failed")
-                }
-            }
-        }
-    }
-    if rotated > 0 {
-        info!(files = rotated, "thread-log-rotation: complete");
-    }
-    Ok(())
-}
 
 /// How long the record of who wrote a deleted note is kept, in days.
 const DELETED_PROVENANCE_DAYS: i64 = 90;
@@ -98,6 +55,15 @@ pub async fn run_vault_cleanup(vault_path: &Path, db: &Database) -> Result<()> {
             Ok(0) => {}
             Ok(n) => actions.push(format!("Dropped {n} kept earlier note text(s)")),
             Err(e) => tracing::warn!(%e, "vault-cleanup: earlier-text prune failed"),
+        }
+
+        // Links from a chat turn to the notes it wrote, past their retention.
+        match db.with_conn(|conn| {
+            hq_db::turn_sessions::prune(conn, hq_db::turn_sessions::RETENTION_DAYS)
+        }) {
+            Ok(0) => {}
+            Ok(n) => actions.push(format!("Dropped {n} old turn link(s)")),
+            Err(e) => tracing::warn!(%e, "vault-cleanup: turn link prune failed"),
         }
 
         // Raw skill invocations past the retention window become monthly counts; the skills and

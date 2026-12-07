@@ -230,6 +230,7 @@ mod tests {
     #[tokio::test]
     async fn it_is_refused_while_topics_are_off() {
         let db = Arc::new(Database::open_memory().unwrap());
+        owner_prefs::set(&db, owner_prefs::TOPICS_ENABLED, "false").unwrap();
         let out = TopicReadTool::new(db)
             .execute(json!({"topic": "fees"}))
             .await

@@ -1,0 +1,1 @@
+**A video question no longer dead-ends at "connect a computer".** HQ answers from what it can see first (the picture of your screen, the video's full title and channel), says plainly that it did not hear the video, and then gives a next step that works: a reminder when your computer is back, or the one missing piece when it is on.

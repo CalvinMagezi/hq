@@ -232,12 +232,15 @@ and leaving the screen without one stops it again. A link the owner confirmed bu
 leaves the phone as it was. Turning the switch off stops the child, and kills it if it has not gone in
 three seconds.
 
-**The relay.** The default is no relay (`--relay none`): devices connect directly, and nothing a third party
-runs carries even encrypted traffic. Some mobile networks block a direct path, and then pairing or
-reconnecting fails; the pairing page says so and has a "Your own relay" row to set a relay the household
-runs (the `hq edge` co-hosted relay). The choice is one line in `files/bridge_relay`: `none` or an
-https relay URL (the app never takes n0's public relays from it). With a relay the ticket carries no IP
-addresses (`--no-addrs`), which makes the QR code about half the size.
+**The relay.** The default is n0's public relays (`--relay default`). A phone has no fixed address: its
+Wi-Fi, its address and its port change, and a computer that only has the address from pairing cannot
+find it again. The relay is how a paired device finds the phone after any network change. n0's relays carry
+only encrypted traffic, but n0 can see IP addresses and connection timing, and n0 says they are for
+development and testing. The pairing page has a "Relay" row: leave it empty for the default, type `none`
+for direct only (then a network change can lose the other device, and some mobile networks block the
+direct path), or give the address of a relay the household runs (the `hq edge` co-hosted relay). The
+choice is one line in `files/bridge_relay`: `default`, `none` or an https relay URL. With a relay the
+ticket carries no IP addresses (`--no-addrs`), which makes the QR code about half the size.
 
 **The control protocol.** One JSON object per line. Commands, from the app: `open` (show a ticket;
 `ttl_secs` optional), `cancel`, `digits` (the digits the person typed for a waiting device), `join` (a
@@ -252,7 +255,12 @@ command `provision_receive` (a link) and the events `provision_digits` (read the
 `bad_key`). `provision_given` is the one event that carries a key: `hq` has tested it, the app seals it in its key store
 at once (`BridgeSupervisor.sealGift`) and answers `provision_saved`, and only then does `hq` write the giver's model to
 `config.yaml` and say `provision_done`. The code is `crates/hq-cli/src/commands/bridge_provision.rs` and
-`apps/android/.../ui/firstrun/Gift.kt`. The six digits
+`apps/android/.../ui/firstrun/Gift.kt`. Connecting a GitHub Copilot seat (`docs/FIRST_RUN.md`, "Connect GitHub Copilot") adds the commands
+`copilot_signin` (an optional `host`, the `name.ghe.com` address of an organization), `copilot_saved` and `copilot_cancel`, and the events
+`copilot_code` (`user_code`, `verification_uri`, `expires_in`), `copilot_checking`, `copilot_given`, `copilot_done` and `copilot_failed` (a stable
+`reason` word plus hq's own `message` and `next`). `copilot_given` is the one that carries the token: the app seals it under
+`COPILOT_GITHUB_TOKEN` at once (`BridgeSupervisor.sealCopilot`) and answers `copilot_saved`, and only then does `hq` write the model to
+`config.yaml`. The code is `crates/hq-cli/src/commands/bridge_copilot.rs` and `apps/android/.../ui/firstrun/CopilotStep.kt`. The six digits
 are compared inside `hq`: the app forwards what was typed and never learns the right answer, so a
 "yes" button cannot be built on it. Unknown events are skipped, so a newer `hq` does not break an older
 app. The code is `crates/hq-cli/src/commands/bridge_control.rs` (the loop works over any reader and

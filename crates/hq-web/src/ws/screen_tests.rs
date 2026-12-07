@@ -8,7 +8,12 @@ fn frame(app: Option<&str>, text: Option<&str>) -> Option<ScreenFrame> {
     Some(ScreenFrame {
         app: app.map(Into::into),
         text: text.map(Into::into),
+        picture: false,
     })
+}
+
+fn picture_frame(app: Option<&str>, text: Option<&str>) -> Option<ScreenFrame> {
+    frame(app, text).map(|f| ScreenFrame { picture: true, ..f })
 }
 
 fn request_with(screen: Option<ScreenShare>) -> ChatRequest {
@@ -101,4 +106,46 @@ fn the_frame_is_optional_and_older_phones_never_send_it() {
     ));
     let without: ClientMsg = serde_json::from_str(r#"{"type":"chat","content":"hi"}"#).unwrap();
     assert!(matches!(without, ClientMsg::Chat { screen: None, .. }));
+}
+
+#[test]
+fn a_picture_alone_is_a_share_and_is_not_text() {
+    let share = ScreenShare::from_frame(picture_frame(Some("YouTube"), None)).unwrap();
+    assert_eq!(share.taint_source(), "screen picture");
+    let read = share.append_to("tell me about this video");
+    assert!(read.starts_with("tell me about this video\n\n"));
+    assert!(read.contains("attached picture is the owner's screen in YouTube"));
+    assert!(
+        !read.contains("UNTRUSTED_SOURCE_DATA"),
+        "no text block when there is no text"
+    );
+}
+
+#[test]
+fn a_picture_with_words_reads_both_and_is_tainted_as_text() {
+    let share = ScreenShare::from_frame(picture_frame(Some("Chrome"), Some("page words"))).unwrap();
+    assert_eq!(share.taint_source(), "screen text");
+    let read = share.append_to("q");
+    assert!(read.contains("page words"));
+    assert!(read.contains("attached picture is the owner's screen in Chrome"));
+}
+
+#[test]
+fn the_picture_flag_is_read_from_the_frame_and_defaults_off() {
+    let with: ClientMsg = serde_json::from_str(
+        r#"{"type":"chat","content":"hi","screen":{"app":"YouTube","picture":true}}"#,
+    )
+    .unwrap();
+    let ClientMsg::Chat { screen, .. } = with else {
+        panic!("a chat frame");
+    };
+    assert!(ScreenShare::from_frame(screen).is_some());
+    let old: ClientMsg = serde_json::from_str(
+        r#"{"type":"chat","content":"hi","screen":{"app":"Chrome","text":"words"}}"#,
+    )
+    .unwrap();
+    let ClientMsg::Chat { screen, .. } = old else {
+        panic!("a chat frame");
+    };
+    assert!(!screen.unwrap().picture);
 }

@@ -87,54 +87,6 @@ fn a_stated_rule_in_a_typed_turn_is_suggested_and_the_assistants_words_are_not_r
     assert!(items[0].title.contains("Always give dates as 2026-12-05."));
 }
 
-/// A web chat is not framed as part of the Telegram conversation.
-#[tokio::test]
-async fn isolated_session_carries_no_other_interface_turns() {
-    let vault = tempfile::tempdir().unwrap();
-    let threads = vault.path().join("_threads");
-    std::fs::create_dir_all(&threads).unwrap();
-    let entry = serde_json::json!({
-        "ts": chrono::Utc::now(), "source": "telegram", "role": "user",
-        "content": "TELEGRAM-ONLY-MARKER", "session_key": "tg"
-    });
-    std::fs::write(threads.join("telegram.jsonl"), format!("{entry}\n")).unwrap();
-
-    let config = HqConfig {
-        vault_path: vault.path().to_path_buf(),
-        openrouter_api_key: Some("test-key-no-network".to_string()),
-        ..Default::default()
-    };
-    let web = hq_core::identity::RequestIdentity::from_proxy_user("web", vec!["*".into()], None);
-
-    let prompt_for = |isolated: bool| {
-        let mut hooks = NativeHqHooks {
-            identity: Some(web.clone()),
-            isolated,
-            ..Default::default()
-        };
-        native_builder(
-            &config,
-            "hi",
-            String::new(),
-            vault.path().to_path_buf(),
-            SessionConfig {
-                context_window: 200_000,
-                ..SessionConfig::default()
-            },
-            &mut hooks,
-        )
-    };
-    let shared = prompt_for(false).build().await.unwrap();
-    let isolated = prompt_for(true).build().await.unwrap();
-
-    // Merged thread lines never reach the system prompt (only System
-    // blocks do); what leaked was the cross-interface framing note.
-    assert!(shared.system_prompt().unwrap().contains("[via <interface>"));
-    let isolated = isolated.system_prompt().unwrap();
-    assert!(!isolated.contains("[via <interface>"));
-    assert!(!isolated.contains("TELEGRAM-ONLY-MARKER"));
-}
-
 /// Telegram and web never saw `report_progress` notes because this wiring
 /// was missing: the tool answered "not available" instead.
 #[tokio::test]
@@ -397,7 +349,6 @@ async fn a_read_only_preset_denies_mutating_tools_and_keeps_the_reads() {
     let build = |preset: Option<PermissionPreset>| {
         let mut hooks = NativeHqHooks {
             identity: Some(web.clone()),
-            isolated: true,
             permission_preset: preset,
             ..Default::default()
         };
@@ -762,4 +713,31 @@ fn a_topic_card_takes_the_place_of_the_index_in_the_turn_note() {
     assert_eq!(topic_note(None, index).as_deref(), Some("index"));
     assert_eq!(topic_note(card, None).as_deref(), Some("card"));
     assert_eq!(topic_note(None, None), None);
+}
+
+/// The owner's message that began a turn is recorded against the session, and a turn HQ started
+/// itself records nothing.
+#[test]
+fn a_turn_records_the_message_that_began_it() {
+    let vault = tempfile::tempdir().unwrap();
+    let config = HqConfig {
+        vault_path: vault.path().to_path_buf(),
+        ..HqConfig::default()
+    };
+    note_turn(&config, "session-1", None);
+    note_turn(&config, "session-2", Some("msg-7"));
+    let db = hq_db::Database::open(&config.db_path()).unwrap();
+    let (count, session, message): (i64, String, String) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*), MIN(session_id), MIN(message_id) FROM turn_sessions",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(
+        (count, session.as_str(), message.as_str()),
+        (1, "session-2", "msg-7")
+    );
 }
