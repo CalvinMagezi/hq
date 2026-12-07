@@ -19,6 +19,8 @@ pub struct Theme {
     pub toc: bool,
     /// Word only: plain text printed in the page header. Empty for none.
     pub header: String,
+    /// PDF only: pages are A4 on their side, for a sheet or any note with wide tables.
+    pub landscape: bool,
 }
 
 impl Default for Theme {
@@ -29,6 +31,7 @@ impl Default for Theme {
             footer: String::new(),
             toc: false,
             header: String::new(),
+            landscape: false,
         }
     }
 }

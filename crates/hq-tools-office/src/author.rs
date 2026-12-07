@@ -123,9 +123,9 @@ async fn export_snapshot(
     } else {
         hq_export::Format::Pdf
     };
-    let (v, text) = (vault.to_path_buf(), prepared.text);
+    let (v, text, landscape) = (vault.to_path_buf(), prepared.text, prepared.landscape);
     let done = tokio::task::spawn_blocking(move || {
-        hq_export::export_note_text(&v, &note, &text, fmt, None, &[])
+        hq_export::export_note_text_with(&v, &note, &text, fmt, None, &[], landscape)
     })
     .await?
     .map_err(|e| anyhow::anyhow!("{format} export failed: {e}"))?;

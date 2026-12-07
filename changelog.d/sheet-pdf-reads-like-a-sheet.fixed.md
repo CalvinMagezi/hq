@@ -1,0 +1,1 @@
+The PDF of a sheet prints on pages on their side, shows percentages as percentages (`19.1%`, not `0.190826...`), keeps a currency with its figure on one line (`UGX 12,100,000`) and shows other currencies as `USD 1,250.50`.

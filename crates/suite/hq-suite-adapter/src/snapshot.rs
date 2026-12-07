@@ -30,6 +30,8 @@ pub struct Prepared {
     /// The whole note, frontmatter included, with its typed blocks written out.
     pub text: String,
     pub fidelity: String,
+    /// The note has a sheet, so a PDF of it is printed on pages on their side.
+    pub landscape: bool,
 }
 
 /// Escapes one table cell: no pipes, no line breaks.
@@ -80,7 +82,7 @@ fn unavailable(what: &str, e: &anyhow::Error) -> String {
 
 /// The sheet at `index` as a table of calculated values, in windows of the sheet view.
 fn sheet_table(vault: &Path, note: &str, index: usize) -> Result<String> {
-    let first = crate::sheets::view(vault, note, index, 0, 0)?;
+    let first = crate::sheets::view_for_print(vault, note, index, 0, 0)?;
     let rows_wanted = first.row_count.min(MAX_SHEET_ROWS);
     let cols_wanted = first.col_count.min(MAX_SHEET_COLS);
     let mut grid: Vec<Vec<String>> = vec![Vec::new(); rows_wanted as usize];
@@ -88,11 +90,18 @@ fn sheet_table(vault: &Path, note: &str, index: usize) -> Result<String> {
     while col0 < cols_wanted {
         let mut row0 = 0;
         while row0 < rows_wanted {
-            let w = crate::sheets::view(vault, note, index, row0, col0)?;
+            let w = crate::sheets::view_for_print(vault, note, index, row0, col0)?;
             for (r, row) in w.rows.iter().enumerate() {
                 let at = row0 as usize + r;
                 if at < grid.len() {
-                    grid[at].extend(row.iter().map(|c| c.text.clone()));
+                    // A figure stays on one line: "UGX 12,100,000" must not break after "UGX".
+                    grid[at].extend(row.iter().map(|c| {
+                        if c.number {
+                            c.text.replace(' ', "\u{a0}")
+                        } else {
+                            c.text.clone()
+                        }
+                    }));
                 }
             }
             row0 += crate::sheets::MAX_ROWS;
@@ -263,6 +272,7 @@ pub fn prepare(vault: &Path, note: &str) -> Result<Prepared> {
     Ok(Prepared {
         text: out,
         fidelity,
+        landscape: sheets > 0,
     })
 }
 
@@ -296,7 +306,9 @@ mod tests {
         assert!(p.text.contains("```chart\n{"), "{}", p.text);
         assert!(p.text.contains("\"title\":\"Value by item\""), "{}", p.text);
         assert!(
-            p.text.contains("| Sugar | 40 | UGX 4,200 | UGX 168,000 |"),
+            p.text
+                .contains("| Sugar | 40 | UGX\u{a0}4,200 | UGX\u{a0}168,000 |"),
+            // A figure keeps its currency on its own line, and the sheet prints on its side.
             "{}",
             p.text
         );
@@ -311,6 +323,7 @@ mod tests {
         assert!(p.text.contains("A number could not be shown"), "{}", p.text);
         assert!(p.fidelity.contains("harts are drawn") && p.fidelity.contains("comments"));
         assert!(p.fidelity.contains("1 item(s) could not be calculated"));
+        assert!(p.landscape);
     }
 
     #[test]
