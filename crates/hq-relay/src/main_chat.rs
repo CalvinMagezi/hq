@@ -38,12 +38,16 @@ pub(crate) fn history(db: &Database, config: &HqConfig, asked: Option<&str>) -> 
     hq_agent::fold::history_from(db, &main.thread_id, view)
 }
 
-/// A sink that keeps the first source that tainted the turn.
+/// A sink that keeps the first source that tainted the turn, except that a soft one gives way to
+/// a hard one.
 pub(crate) fn taint_sink(cell: &TurnTaint) -> TaintSink {
     let cell = cell.clone();
     Arc::new(move |source: &str| {
         let mut slot = cell.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.is_none() {
+        if slot
+            .as_deref()
+            .is_none_or(hq_agent::governance::is_soft_source)
+        {
             *slot = Some(source.to_string());
         }
     })

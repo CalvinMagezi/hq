@@ -607,8 +607,13 @@ two simultaneous starts cannot both pass the cap. Sessions inside a team keep th
 
 A start is also refused when a hard (`action: block`) budget that covers harness spend is used up.
 The error names the budget and the time it resets. Soft budgets (`notify`, `downgrade`) never stop
-a start. Each refusal files one inbox item (an FYI) per limit and period: per hour for the two
-caps, per budget period for a budget, so a loop retrying a refused start does not flood the inbox.
+a start. A refusal is not a dead end: it files one owner card per rule ("Allow one more session
+start?", dedup key `spawn-limit-ok:<rule>`, at most 4 waiting, 12 hours), and the error tells the
+caller to make the same call again after the answer. One yes lets exactly one start through, past
+the live cap, the hourly cap, a lane cap or a used-up budget alike; the limit itself stays as it is,
+and a no is kept for as long as the card lives. Retrying while the card waits files nothing new.
+With four cards already waiting, a refusal falls back to one inbox FYI per limit and period (per
+hour for the caps, per budget period for a budget), so a loop retrying cannot flood the inbox.
 
 ### Refusing working directories
 
