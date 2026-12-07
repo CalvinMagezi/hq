@@ -114,6 +114,35 @@ pub fn export_note_text_with(
     })
 }
 
+/// The note as the pages its PDF has, as PNGs: the first `max_pages` of them and the page count.
+/// `raw` is prepared the way [`export_note_text_with`] prepares it. This is how a note looks
+/// printed, so a caller that can look at a picture can check it before sending the PDF.
+pub fn note_pages_png(
+    vault: &Path,
+    note_abs: &Path,
+    raw: &str,
+    landscape: bool,
+    pixels_per_pt: f64,
+    max_pages: usize,
+) -> Result<(Vec<Vec<u8>>, usize), ExportError> {
+    let stem = note_abs
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Note".to_owned());
+    let note_dir = note_abs.parent().unwrap_or(vault);
+    let prepared = prepare_note_with(raw, &stem, note_dir, vault, true);
+    let doc = Document::from_markdown(prepared.title.clone(), &prepared.markdown);
+    let opts = crate::render::RenderOptions {
+        theme: Theme {
+            landscape,
+            ..Theme::default()
+        },
+        asset_root: Some(vault.to_path_buf()),
+        ..Default::default()
+    };
+    crate::render::pages_png(&doc, &opts, pixels_per_pt, max_pages)
+}
+
 async fn legacy_pdf(
     vault: &Path,
     note_abs: &Path,

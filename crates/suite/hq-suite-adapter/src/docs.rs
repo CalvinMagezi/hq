@@ -157,6 +157,34 @@ pub fn render_slides(vault: &Path, note: &Path, out: Option<&Path>) -> Result<Sl
     })
 }
 
+/// The deck note laid out as slides (see `slide_pages`): the cards of `note` as a landscape PDF,
+/// one page per slide, and the warnings the layout found (a card that did not fit).
+pub fn slides_pdf(vault: &Path, note: &Path) -> Result<(Vec<u8>, Vec<String>)> {
+    let (deck, load) = deck_of(vault, note)?;
+    crate::slide_pages::pdf(&deck, &*load).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+/// The first `max_pages` slides of the deck note as PNGs, the slide count and the warnings.
+pub fn slides_pngs(
+    vault: &Path,
+    note: &Path,
+    max_pages: usize,
+) -> Result<crate::slide_pages::SlidePngs> {
+    let (deck, load) = deck_of(vault, note)?;
+    crate::slide_pages::pngs(&deck, &*load, max_pages).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+type Loader = Box<dyn Fn(&str) -> Option<hq_suite_slides::Picture>>;
+
+fn deck_of(vault: &Path, note: &Path) -> Result<(hq_suite_slides::Deck, Loader)> {
+    let n = read_note(vault, note)?;
+    let dir = n.rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
+    let deck = hq_suite_slides::Deck::from_markdown(&n.title, &n.body);
+    let root = vault.to_path_buf();
+    let load: Loader = Box::new(move |src| load_picture(&root, &dir, src));
+    Ok((deck, load))
+}
+
 pub fn slides_text(m: &SlidesMade) -> String {
     let mut out = format!(
         "Wrote {} ({} card(s) after the title).\n",

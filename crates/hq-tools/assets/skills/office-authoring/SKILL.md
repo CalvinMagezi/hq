@@ -39,6 +39,12 @@ You cannot see the file, so write the note the way a careful designer would lay 
 - Decks: one idea per slide, the headline a full sentence that states the point ("Rent is 40% of costs", not "Costs"). At most 5 bullets of about 10 words each. Put a number, a table (at most 5 columns and 7 rows) or a chart on the slide that argues it. Use `<!-- layout: two-column -->` with `---` for a comparison. Put what you would say aloud in `<!-- notes: ... -->`, not on the slide. End with a slide that says what happens next.
 - Never leave `TBD`, `TODO`, `Lorem ipsum` or `[insert ...]` in a note you export. Write the real thing or leave it out.
 
+## Look at it (an agent that can read pictures)
+
+`office_export` with `format: png` on a deck, document or sheet draws a picture per slide or page here, with no Office app, and returns them as files. The owner sees them as cards on a phone. If you can open an image (Claude Code, Codex, any helper with a file viewer), open them for anything that matters, check the title slide, the busiest slide, any table and any chart, fix the note and export again. A warning that says a slide "does not fit" or "needed smaller type" comes from this drawing, so believe it. If you cannot read images, rely on the warnings and do not describe how the file looks.
+
+A deck sent as `pdf` is one landscape page per slide in the house look, so it can go to a client as it is. `pptx` is for a deck the owner will keep editing.
+
 ## Export, read the warnings, fix once
 
 The export result has a `fidelity` line saying what was kept. If it also has `warnings`, they are faults a person would see at once (a crowded slide, a table too wide to read, a chart that fell back to a table, a formula that shows an error, a placeholder left in). Fix the note for each one, with `vault_patch_section` or a new version, and export again once. Then pass the `fidelity` line on to the owner in your reply, in your own words, together with the name of the file. Do not paste a link: the chat shows the file as a card by itself.

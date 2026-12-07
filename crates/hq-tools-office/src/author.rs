@@ -66,7 +66,16 @@ pub async fn export_to_exports_stamped(
         format.to_string(),
         out.clone(),
     );
-    let done = if fmt == "pdf" || fmt == "png" {
+    let declared = std::fs::read_to_string(vault.join(path))
+        .ok()
+        .and_then(|t| hq_suite_adapter::look::declared_kind(&t));
+    let kind = declared.as_deref().unwrap_or("");
+    if fmt == "png" && matches!(kind, "slides" | "doc" | "sheet") {
+        return pictures_of_pages(vault, path, &out, stem_for_pages(&out)).await;
+    }
+    let done = if fmt == "pdf" && kind == "slides" {
+        slides_pdf(&vault_owned, &note, &dest).await?
+    } else if fmt == "pdf" || fmt == "png" {
         export_snapshot(&vault_owned, &note, &fmt, &dest).await?
     } else {
         tokio::task::spawn_blocking(move || {
@@ -90,6 +99,87 @@ pub async fn export_to_exports_stamped(
         out["warnings"] = json!(done.warnings);
     }
     Ok(out)
+}
+
+fn stem_for_pages(out: &Path) -> String {
+    out.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("pages")
+        .to_string()
+}
+
+/// A deck as a PDF with one landscape page per slide, laid out by `slide_pages`.
+async fn slides_pdf(
+    vault: &Path,
+    note_rel: &str,
+    dest: &Path,
+) -> Result<hq_suite_adapter::author::Exported> {
+    let (v, rel) = (vault.to_path_buf(), note_rel.to_string());
+    let (bytes, warnings) =
+        tokio::task::spawn_blocking(move || hq_suite_adapter::docs::slides_pdf(&v, &v.join(&rel)))
+            .await??;
+    std::fs::write(dest, bytes)?;
+    Ok(hq_suite_adapter::author::Exported {
+        fidelity: "One landscape page per slide, in the house look. A close layout, not PowerPoint's own pixels.".into(),
+        warnings,
+    })
+}
+
+/// `png` of a deck, a document or a sheet: a picture per slide or page, saved beside each other
+/// in `Exports/` and returned as `files`. The owner sees them on a phone with no Office app, and an
+/// agent that reads pictures can open them to check the layout.
+async fn pictures_of_pages(
+    vault: &Path,
+    note_rel: &str,
+    out: &Path,
+    stem: String,
+) -> Result<Value> {
+    const MAX_PAGES: usize = 12;
+    let (v, rel) = (vault.to_path_buf(), note_rel.to_string());
+    let looked =
+        tokio::task::spawn_blocking(move || hq_suite_adapter::look::render(&v, &rel, MAX_PAGES))
+            .await??;
+    let dir = out.parent().unwrap_or(vault).to_path_buf();
+    let what = match looked.kind.as_str() {
+        "slides" => "slide",
+        "sheet" => "sheet page",
+        _ => "page",
+    };
+    let mut files = Vec::new();
+    for (i, png) in looked.images.iter().enumerate() {
+        let path =
+            hq_tool_api::files::unique_path(&dir, &format!("{stem}-{what}-{}", i + 1), "png");
+        std::fs::write(&path, png)?;
+        let rel = path
+            .strip_prefix(vault)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut entry = hq_tool_api::files::file_entry(vault, &rel);
+        entry["note"] = json!(note_rel);
+        files.push(entry);
+    }
+    let fidelity = format!(
+        "{} of {} {what}(s) as pictures, drawn here: a close look at the layout, not the pixels Word, Excel or PowerPoint draw.",
+        looked.images.len(),
+        looked.pages
+    );
+    let mut result = json!({
+        "files": files,
+        "web_path": files_first(&files),
+        "fidelity": fidelity,
+    });
+    if !looked.warnings.is_empty() {
+        result["warnings"] = json!(looked.warnings);
+    }
+    Ok(result)
+}
+
+fn files_first(files: &[Value]) -> String {
+    files
+        .first()
+        .and_then(|f| f["path"].as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The formats a note of this kind can be exported as, in the order the Export sheet lists them.
@@ -289,7 +379,7 @@ impl HqTool for OfficeExportTool {
 
     fn description(&self) -> &str {
         "Turn an office note into a file the owner can open or share: `path` is the note, \
-         `format` is xlsx or csv (a note with sheets), docx (a document), pptx (a deck), pdf, or png (a dashboard as one picture to share). \
+         `format` is xlsx or csv (a note with sheets), docx (a document), pptx (a deck), pdf (a deck is one landscape page per slide), or png (a dashboard as one picture; a deck, document or sheet as a picture per slide or page, to look at the layout or share it from a phone). \
          The file is saved under Exports/ in the vault and returned as a `files` entry the chat \
          shows as a card. The result's `fidelity` says in one line what was kept; repeat it to \
          the owner. If it has `warnings` (a slide with too many bullets, a table too wide, a \
@@ -452,6 +542,42 @@ mod tests {
         let csv_text =
             std::fs::read_to_string(vault.path().join(csv["web_path"].as_str().unwrap())).unwrap();
         assert!(csv_text.contains("NVDA,120.5,10,1205,"), "{csv_text}");
+    }
+
+    #[tokio::test]
+    async fn png_of_a_deck_is_a_picture_per_slide_and_its_pdf_is_one_landscape_page_per_slide() {
+        let vault = tempfile::tempdir().unwrap();
+        let (create, export) = author_tools(vault.path());
+        let deck = create
+            .execute(json!({"kind": "slides", "title": "Pitch", "content": "## Problem\n\n- slow\n\n## Plan\n\n- fast"}))
+            .await
+            .unwrap();
+        let pngs = export
+            .execute(json!({"path": deck["note"], "format": "png"}))
+            .await
+            .unwrap();
+        let files = pngs["files"].as_array().unwrap();
+        assert_eq!(files.len(), 3, "title slide and two cards: {pngs}");
+        for f in files {
+            let bytes = std::fs::read(vault.path().join(f["path"].as_str().unwrap())).unwrap();
+            assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        }
+        assert!(
+            pngs["fidelity"].as_str().unwrap().contains("3 of 3 slide"),
+            "{pngs}"
+        );
+
+        let pdf = export
+            .execute(json!({"path": deck["note"], "format": "pdf"}))
+            .await
+            .unwrap();
+        let bytes = std::fs::read(vault.path().join(pdf["web_path"].as_str().unwrap())).unwrap();
+        assert!(bytes.starts_with(b"%PDF"));
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("/MediaBox [0 0 960 540]") || text.contains("960"),
+            "landscape slide pages"
+        );
     }
 
     #[tokio::test]

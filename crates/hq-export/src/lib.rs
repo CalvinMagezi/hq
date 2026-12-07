@@ -31,6 +31,7 @@ pub use error::ExportError;
 pub use formats::{ExportOptions, Format, Output, export};
 pub use note::{
     NoteExport, export_note, export_note_blocking, export_note_text, export_note_text_with,
+    note_pages_png,
 };
 pub use render::RenderOptions;
 pub use theme::Theme;
