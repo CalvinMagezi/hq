@@ -88,6 +88,8 @@ pub async fn check(config: &HqConfig) -> usize {
         ok(&format!("API keys configured ({})", keys.join(" + ")));
     } else if config.has_llm_key() {
         ok("API key found in the environment (not saved to the config file)");
+    } else if config.has_model() {
+        ok("A model is set up through the backend chain (no provider key needed)");
     } else {
         warn("No LLM API keys set — configure in ~/.hq/config.yaml or set HQ_OPENROUTER_API_KEY");
     }

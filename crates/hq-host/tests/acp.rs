@@ -247,3 +247,32 @@ fn names_are_shared_with_terminal_agents() {
     assert!(matches!(host.spawn(pty), Err(HostError::NameTaken(_))));
     host.kill("same").unwrap();
 }
+
+/// An agent wrapped so that Linux kills it when its parent thread ends (what bubblewrap's
+/// `--die-with-parent` does) stays up after the request that started it has answered.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_agent_that_dies_with_its_parent_thread_outlives_the_request_that_started_it() {
+    if std::process::Command::new("setpriv")
+        .arg("--help")
+        .output()
+        .is_err()
+    {
+        eprintln!("skipped: setpriv is not installed");
+        return;
+    }
+    let host = std::sync::Arc::new(Host::new());
+    let mut s = spec("acp-parent", "turn");
+    let bin = env!("CARGO_BIN_EXE_hq-host-fake-acp-agent");
+    s.argv = ["setpriv", "--pdeathsig", "KILL", bin, "turn"]
+        .map(String::from)
+        .to_vec();
+    let h = host.clone();
+    std::thread::spawn(move || h.spawn(s).unwrap())
+        .join()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let info = host.info("acp-parent").unwrap();
+    assert_eq!(info.status, PaneStatus::Running, "the agent was killed");
+    host.kill("acp-parent").unwrap();
+}
