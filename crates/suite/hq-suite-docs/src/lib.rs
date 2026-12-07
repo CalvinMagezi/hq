@@ -59,6 +59,9 @@ pub fn render_docx_with(
     options: &DocxOptions,
 ) -> Result<Vec<u8>, DocsError> {
     let markdown = hq_suite_md::strip_comments(markdown);
+    // The Word file prints the title on its own line, so a first heading that says the same thing
+    // (every note `office_create` makes starts with one) would print it twice.
+    let markdown = without_leading_title(title, &markdown);
     let doc = Document::from_markdown(title, &markdown);
     let opts = ExportOptions {
         render: RenderOptions {
@@ -75,6 +78,25 @@ pub fn render_docx_with(
     hq_export::export(&doc, Format::Docx, &opts)
         .map(|o| o.bytes)
         .map_err(|e| DocsError::Render(e.to_string()))
+}
+
+/// `markdown` without its first line when that line is a level 1 heading equal to `title`
+/// (ignoring case and spacing). Anything else is returned as it was.
+fn without_leading_title(title: &str, markdown: &str) -> String {
+    let norm = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    let trimmed = markdown.trim_start_matches(['\n', '\r']);
+    let (first, rest) = trimmed.split_once('\n').unwrap_or((trimmed, ""));
+    match first.trim_end().strip_prefix("# ") {
+        Some(heading) if !title.trim().is_empty() && norm(heading) == norm(title) => {
+            rest.trim_start_matches(['\n', '\r']).to_string()
+        }
+        _ => markdown.to_string(),
+    }
 }
 
 /// `markdown` with every relative picture link written from the vault's root instead of from the
