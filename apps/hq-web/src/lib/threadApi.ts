@@ -1,3 +1,4 @@
+import { toChangedNotes } from './turnUndo'
 import { hqJson } from './hqAuth'
 import { useThreadStore, type NextStep, type Thread, type ThreadMessage, type ToolStep } from '~/store/threadStore'
 import { splitAttachments } from './chatUploads'
@@ -82,6 +83,7 @@ interface ApiMessageMeta {
   work?: unknown
   notice?: unknown
   from_topics?: unknown
+  changed_notes?: unknown
   fold_offer?: unknown
 }
 
@@ -220,6 +222,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     work: toWorkStamp(m.meta?.work),
     notice: toNotice(m.meta?.notice),
     fromTopics: toFromTopics(m.meta?.from_topics),
+    changedNotes: toChangedNotes(m.meta?.changed_notes),
     foldOffer: toFoldOffer(m.meta?.fold_offer),
   }
 }
