@@ -1,0 +1,416 @@
+//! The Terminals window's whole behaviour behind a few calls: edit the layout, keep it on disk,
+//! start and view panes, and describe what the sidebar shows. The Tauri shell turns these calls
+//! into commands and carries pane output to the window; nothing here knows about a window.
+
+use super::git::{self, GitInfo};
+use super::layout::{Dir, Layout, LayoutError};
+use super::own_host::{self, Ensured, OwnHostError};
+use super::session::{SessionError, Sessions, ShellSpec, Sink};
+use super::store;
+use crate::agents::AgentView;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How long a branch and its counts are reused before git is asked again.
+const GIT_FRESH: Duration = Duration::from_secs(8);
+/// Most folders offered while someone types a path.
+const MAX_SUGGESTIONS: usize = 12;
+
+/// One change to the layout, as the window sends it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Action {
+    /// A new space for a folder, typed or chosen. `~` stands for the home folder.
+    NewSpace {
+        folder: String,
+    },
+    /// A new tab (a new terminal) in a space, in the space's folder.
+    NewTab {
+        space: String,
+    },
+    Split {
+        pane: String,
+        dir: Dir,
+    },
+    ClosePane {
+        pane: String,
+    },
+    CloseTab {
+        tab: String,
+    },
+    CloseSpace {
+        space: String,
+    },
+    Focus {
+        pane: String,
+    },
+    ShowSpace {
+        space: String,
+    },
+    ShowTab {
+        tab: String,
+    },
+    SetRatio {
+        split: String,
+        ratio: f32,
+    },
+    RenameSpace {
+        space: String,
+        name: Option<String>,
+    },
+    RenameTab {
+        tab: String,
+        name: Option<String>,
+    },
+    MoveSpace {
+        space: String,
+        to: usize,
+    },
+    MoveTab {
+        tab: String,
+        to: usize,
+    },
+}
+
+/// Everything the window draws, in one read.
+#[derive(Debug, Clone, Serialize)]
+pub struct View {
+    pub layout: Layout,
+    /// The branch of each space's folder, by space id.
+    pub git: BTreeMap<String, GitInfo>,
+    /// False when the terminal host does not answer.
+    pub reachable: bool,
+    /// What the host knows of each pane, by pane id.
+    pub panes: BTreeMap<String, AgentView>,
+    pub home: PathBuf,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AppError {
+    #[error("{0}")]
+    Layout(#[from] LayoutError),
+    #[error("{0}")]
+    Session(#[from] SessionError),
+    #[error("{0} is not a folder on this computer")]
+    NotAFolder(String),
+    #[error("could not save the layout: {0}")]
+    Save(String),
+}
+
+pub struct App {
+    desktop_dir: PathBuf,
+    home: PathBuf,
+    layout_path: PathBuf,
+    layout: Mutex<Layout>,
+    sessions: Sessions,
+    git: Mutex<BTreeMap<PathBuf, (Instant, GitInfo)>>,
+}
+
+impl App {
+    pub fn new(desktop_dir: PathBuf, home: PathBuf, sink: Sink) -> Self {
+        let layout_path = store::path_in(&desktop_dir);
+        let layout = store::load(&layout_path);
+        let sessions = Sessions::new(
+            own_host::host_dir(&desktop_dir),
+            ShellSpec::from_env(),
+            sink,
+        );
+        Self {
+            desktop_dir,
+            home,
+            layout_path,
+            layout: Mutex::new(layout),
+            sessions,
+            git: Mutex::default(),
+        }
+    }
+
+    /// Makes sure the terminal host runs. Blocking.
+    pub fn start(&self, hq_program: &Path) -> Result<Ensured, OwnHostError> {
+        own_host::ensure(hq_program, &self.desktop_dir)
+    }
+
+    pub fn view(&self) -> View {
+        let layout = self.layout.lock().unwrap().clone();
+        let git = layout
+            .spaces
+            .iter()
+            .map(|s| (s.id.clone(), self.git_of(&s.folder)))
+            .collect();
+        let status = self.sessions.status();
+        View {
+            layout,
+            git,
+            reachable: status.reachable,
+            panes: status
+                .agents
+                .into_iter()
+                .map(|a| (a.name.clone(), a))
+                .collect(),
+            home: self.home.clone(),
+        }
+    }
+
+    fn git_of(&self, folder: &Path) -> GitInfo {
+        if let Some((at, info)) = self.git.lock().unwrap().get(folder)
+            && at.elapsed() < GIT_FRESH
+        {
+            return info.clone();
+        }
+        // Outside the lock: git can take a moment.
+        let info = git::read(folder);
+        self.git
+            .lock()
+            .unwrap()
+            .insert(folder.to_path_buf(), (Instant::now(), info.clone()));
+        info
+    }
+
+    /// Applies one edit, saves, stops the shells of whatever was closed, and returns the new view.
+    pub fn act(&self, action: Action) -> Result<View, AppError> {
+        let closed = {
+            let mut layout = self.layout.lock().unwrap();
+            let closed = apply(&mut layout, action, &self.home)?;
+            store::save(&self.layout_path, &layout).map_err(|e| AppError::Save(e.to_string()))?;
+            closed
+        };
+        for pane in closed {
+            // A shell that is already gone is the state asked for.
+            let _ = self.sessions.remove(&pane);
+        }
+        Ok(self.view())
+    }
+
+    /// Shows a pane: starts its shell if the host has none, then attaches. Blocking.
+    pub fn open(&self, pane: &str, rows: u16, cols: u16) -> Result<(), AppError> {
+        let spec = self
+            .layout
+            .lock()
+            .unwrap()
+            .pane(pane)
+            .cloned()
+            .ok_or_else(|| LayoutError::Missing(pane.to_string()))?;
+        Ok(self.sessions.open(&spec, rows, cols)?)
+    }
+
+    pub fn input(&self, pane: &str, bytes: &[u8]) -> Result<(), AppError> {
+        Ok(self.sessions.input(pane, bytes)?)
+    }
+
+    pub fn resize(&self, pane: &str, rows: u16, cols: u16) -> Result<(), AppError> {
+        Ok(self.sessions.resize(pane, rows, cols)?)
+    }
+
+    pub fn detach(&self, pane: &str) {
+        self.sessions.detach(pane);
+    }
+
+    /// Ends every view, as when the window closes. The shells keep running.
+    pub fn detach_all(&self) {
+        self.sessions.detach_all();
+    }
+
+    /// Folders that start with what has been typed, for the new-space field.
+    pub fn complete(&self, typed: &str) -> Vec<String> {
+        complete(typed, &self.home)
+    }
+}
+
+/// Applies `action` to `layout`; returns the panes whose shells must stop.
+fn apply(layout: &mut Layout, action: Action, home: &Path) -> Result<Vec<String>, AppError> {
+    Ok(match action {
+        Action::NewSpace { folder } => {
+            let folder = resolve_folder(&folder, home)?;
+            layout.new_space(folder, None, None)?;
+            vec![]
+        }
+        Action::NewTab { space } => {
+            layout.new_tab(&space, None, None)?;
+            vec![]
+        }
+        Action::Split { pane, dir } => {
+            layout.split(&pane, dir, None)?;
+            vec![]
+        }
+        Action::ClosePane { pane } => {
+            layout.close_pane(&pane)?;
+            vec![pane]
+        }
+        Action::CloseTab { tab } => layout.close_tab(&tab)?,
+        Action::CloseSpace { space } => layout.close_space(&space)?,
+        Action::Focus { pane } => {
+            layout.focus(&pane)?;
+            vec![]
+        }
+        Action::ShowSpace { space } => {
+            layout.show_space(&space)?;
+            vec![]
+        }
+        Action::ShowTab { tab } => {
+            layout.show_tab(&tab)?;
+            vec![]
+        }
+        Action::SetRatio { split, ratio } => {
+            layout.set_ratio(&split, ratio)?;
+            vec![]
+        }
+        Action::RenameSpace { space, name } => {
+            layout.rename_space(&space, name)?;
+            vec![]
+        }
+        Action::RenameTab { tab, name } => {
+            layout.rename_tab(&tab, name)?;
+            vec![]
+        }
+        Action::MoveSpace { space, to } => {
+            layout.move_space(&space, to)?;
+            vec![]
+        }
+        Action::MoveTab { tab, to } => {
+            layout.move_tab(&tab, to)?;
+            vec![]
+        }
+    })
+}
+
+/// `~` and `~/x` mean the home folder; the rest must be an absolute folder that exists.
+pub fn resolve_folder(typed: &str, home: &Path) -> Result<PathBuf, AppError> {
+    let typed = typed.trim();
+    let path = if typed == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = typed.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        PathBuf::from(typed)
+    };
+    if typed.is_empty() || !path.is_absolute() || !path.is_dir() {
+        return Err(AppError::NotAFolder(typed.to_string()));
+    }
+    // A folder is kept as typed, tidied of a trailing slash.
+    Ok(path.components().collect())
+}
+
+/// The folders whose names start with the last part of `typed`, inside the part before it. Hidden
+/// folders only when the typed part starts with a dot.
+pub fn complete(typed: &str, home: &Path) -> Vec<String> {
+    let expanded = if typed == "~" {
+        format!("{}/", home.display())
+    } else if let Some(rest) = typed.strip_prefix("~/") {
+        format!("{}/{rest}", home.display())
+    } else {
+        typed.to_string()
+    };
+    if !expanded.starts_with('/') {
+        return Vec::new();
+    }
+    let (parent, prefix) = match expanded.rfind('/') {
+        Some(0) => ("/", &expanded[1..]),
+        Some(i) => (&expanded[..i], &expanded[i + 1..]),
+        None => return Vec::new(),
+    };
+    let Ok(read) = std::fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let lower = prefix.to_lowercase();
+    let mut names: Vec<String> = read
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| prefix.starts_with('.') || !n.starts_with('.'))
+        .filter(|n| n.to_lowercase().starts_with(&lower))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.truncate(MAX_SUGGESTIONS);
+    names
+        .into_iter()
+        .map(|n| Path::new(parent).join(n).display().to_string())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(dir: &Path, name: &str) -> PathBuf {
+        let p = dir.join(name);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn a_typed_folder_must_exist_and_may_start_with_a_tilde() {
+        let home = tempfile::tempdir().unwrap();
+        folder(home.path(), "work");
+        assert_eq!(
+            resolve_folder("~/work", home.path()).unwrap(),
+            home.path().join("work")
+        );
+        assert_eq!(resolve_folder("~", home.path()).unwrap(), home.path());
+        assert!(resolve_folder("~/nothing", home.path()).is_err());
+        assert!(resolve_folder("relative/path", home.path()).is_err());
+        assert!(resolve_folder("  ", home.path()).is_err());
+    }
+
+    #[test]
+    fn completing_lists_matching_folders_and_hides_dot_folders() {
+        let home = tempfile::tempdir().unwrap();
+        folder(home.path(), "Documents");
+        folder(home.path(), "docs-old");
+        folder(home.path(), ".config");
+        std::fs::write(home.path().join("doc.txt"), "x").unwrap();
+        let got = complete("~/Do", home.path());
+        assert_eq!(
+            got,
+            [
+                home.path().join("docs-old").display().to_string(),
+                home.path().join("Documents").display().to_string()
+            ]
+        );
+        assert_eq!(complete("~/.c", home.path()).len(), 1);
+        let all = complete("~", home.path());
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!(complete("work", home.path()).is_empty());
+    }
+
+    #[test]
+    fn closing_a_tab_hands_back_its_panes_to_stop() {
+        let home = tempfile::tempdir().unwrap();
+        let work = folder(home.path(), "work");
+        let mut layout = Layout::default();
+        apply(
+            &mut layout,
+            Action::NewSpace {
+                folder: work.display().to_string(),
+            },
+            home.path(),
+        )
+        .unwrap();
+        let space = layout.spaces[0].id.clone();
+        apply(&mut layout, Action::NewTab { space }, home.path()).unwrap();
+        let tab = layout.spaces[0].tabs[1].id.clone();
+        let pane = layout.spaces[0].tabs[1].focus.clone();
+        let closed = apply(&mut layout, Action::CloseTab { tab }, home.path()).unwrap();
+        assert_eq!(closed, [pane]);
+        assert_eq!(layout.spaces[0].tabs.len(), 1);
+    }
+
+    #[test]
+    fn an_action_arrives_as_the_window_writes_it() {
+        let a: Action =
+            serde_json::from_str(r#"{"type":"split","pane":"t1","dir":"right"}"#).unwrap();
+        assert!(matches!(
+            a,
+            Action::Split {
+                dir: Dir::Right,
+                ..
+            }
+        ));
+        let b: Action =
+            serde_json::from_str(r#"{"type":"rename_tab","tab":"b1","name":null}"#).unwrap();
+        assert!(matches!(b, Action::RenameTab { name: None, .. }));
+        assert!(serde_json::from_str::<Action>(r#"{"type":"explode"}"#).is_err());
+    }
+}

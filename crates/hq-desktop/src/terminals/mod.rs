@@ -2,6 +2,7 @@
 //! behind them. The terminals live in a host of their own (`own_host`), so they outlive the app
 //! window and a restart of it, and HQ's own helper host and its sandbox policy are left alone.
 
+pub mod app;
 pub mod git;
 pub mod layout;
 pub mod own_host;
