@@ -12,7 +12,7 @@ use hq_suite_md::{
     BlockType, ColType, Document, Grid, Severity, TypedBlock, frontmatter, has_errors, validate,
 };
 use hq_suite_store::{SuitePaths, fsx};
-use hq_suite_xlsx::{SheetSpec, write_xlsx_with_charts};
+use hq_suite_xlsx::{SheetSpec, XlsxStyle};
 use serde::Deserialize;
 
 use crate::docs;
@@ -143,6 +143,60 @@ fn sheet_block(input: &SheetInput, index: usize) -> Result<String> {
         &grid.render("\n"),
     );
     Ok(block.render("\n"))
+}
+
+/// How a made note should look beyond the house default: a brand colour for every file made from
+/// it, a table of contents and a page header for the Word file.
+#[derive(Debug, Clone, Default)]
+pub struct NoteStyle {
+    /// A colour like `#0B6E4F` (or `0B6E4F`).
+    pub accent: Option<String>,
+    pub toc: bool,
+    pub header: Option<String>,
+}
+
+/// Writes `style` into the note's frontmatter (`suite_accent`, `suite_toc`, `suite_header`). A bad
+/// colour is refused with a sentence, so the model can try again.
+pub fn style_note(vault: &Path, note_rel: &str, style: &NoteStyle) -> Result<()> {
+    use hq_suite_md::frontmatter::{Scalar, set};
+    let accent = match &style.accent {
+        Some(raw) => Some(
+            hq_export::hex6(raw)
+                .with_context(|| format!("`accent` must be a colour like #0B6E4F, not `{raw}`"))?,
+        ),
+        None => None,
+    };
+    let paths = SuitePaths::new(vault);
+    let target = paths.resolve(note_rel)?;
+    let text =
+        std::fs::read_to_string(&target).with_context(|| format!("{note_rel} cannot be read"))?;
+    let doc = Document::parse(&text);
+    let mut front = doc.frontmatter().to_string();
+    let eol = if front.contains("\r\n") { "\r\n" } else { "\n" };
+    let fail = |e: hq_suite_md::frontmatter::FrontmatterError| anyhow::anyhow!("{e:?}");
+    if let Some(hex) = accent {
+        front = set(&front, "suite_accent", &Scalar::Str(format!("#{hex}")), eol).map_err(fail)?;
+    }
+    if style.toc {
+        front = set(&front, "suite_toc", &Scalar::Bool(true), eol).map_err(fail)?;
+    }
+    if let Some(h) = style
+        .header
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+    {
+        front = set(
+            &front,
+            "suite_header",
+            &Scalar::Str(h.chars().take(200).collect()),
+            eol,
+        )
+        .map_err(fail)?;
+    }
+    let body = text.strip_prefix(doc.frontmatter()).unwrap_or(&text);
+    fsx::atomic_write(&target, format!("{front}{body}").as_bytes())?;
+    Ok(())
 }
 
 /// Writes a native note and returns its vault-relative path. Never replaces a note.
@@ -329,7 +383,8 @@ fn xlsx_with_charts(
     specs: &[SheetSpec],
 ) -> Result<(Vec<u8>, String, Vec<String>)> {
     let native = crate::charts::native_charts(text, note);
-    let (bytes, report) = write_xlsx_with_charts(specs, &native.charts)?;
+    let style = xlsx_style(text);
+    let (bytes, report) = hq_suite_xlsx::write_xlsx_styled(specs, &native.charts, &style)?;
     let mut line = report.fidelity_line();
     if native.left_out > 0 {
         line.push_str(&format!(
@@ -340,6 +395,20 @@ fn xlsx_with_charts(
         ));
     }
     Ok((bytes, line, report.warnings))
+}
+
+/// The note's brand colour (`suite_accent`) for the workbook's header and total rows, or the house
+/// blue.
+fn xlsx_style(text: &str) -> XlsxStyle {
+    let doc = Document::parse(text);
+    let (meta, _) = hq_suite_md::SuiteMeta::read(doc.frontmatter());
+    match meta.accent {
+        Some(accent) => {
+            let tint = hq_export::tint(&accent, 0.9);
+            XlsxStyle::new(&accent, &tint)
+        }
+        None => XlsxStyle::default(),
+    }
 }
 
 fn csv_fidelity(sheets: usize) -> String {
@@ -363,8 +432,9 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
         std::fs::read_to_string(&note).with_context(|| format!("{note_rel} cannot be read"))?;
     match format {
         "xlsx" => {
-            let (bytes, fidelity, warnings) =
+            let (bytes, fidelity, mut warnings) =
                 xlsx_with_charts(&text, note_rel, &sheets_of(&text)?)?;
+            warnings.extend(crate::quality::accent(&text));
             fsx::atomic_write(out, &bytes)?;
             Ok(Exported { fidelity, warnings })
         }
@@ -389,6 +459,7 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
             let mut warnings =
                 crate::quality::doc(&note_title(&text).unwrap_or_default(), docs::body_of(&text));
             warnings.extend(crate::quality::placeholders(&text));
+            warnings.extend(crate::quality::accent(&text));
             Ok(Exported {
                 fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as plain text.".into(),
                 warnings,
@@ -405,6 +476,7 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
             }
             let mut warnings = made.warnings;
             warnings.extend(crate::quality::placeholders(&text));
+            warnings.extend(crate::quality::accent(&text));
             Ok(Exported {
                 fidelity: line,
                 warnings,
@@ -417,4 +489,34 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
 /// The title of a note, from its frontmatter.
 pub fn note_title(text: &str) -> Option<String> {
     frontmatter::get(Document::parse(text).frontmatter(), "title")
+}
+
+#[cfg(test)]
+mod style_tests {
+    use super::*;
+
+    #[test]
+    fn a_brand_colour_toc_and_header_are_written_to_the_frontmatter_and_a_bad_colour_is_refused() {
+        let v = tempfile::tempdir().unwrap();
+        let rel = write_note(v.path(), "doc", "Report", None, "# Report\n\nHello.\n").unwrap();
+        let style = NoteStyle {
+            accent: Some("0b6e4f".into()),
+            toc: true,
+            header: Some("Draft".into()),
+        };
+        style_note(v.path(), &rel, &style).unwrap();
+        let text = std::fs::read_to_string(v.path().join(&rel)).unwrap();
+        assert!(text.contains("suite_accent: \"#0B6E4F\""), "{text}");
+        assert!(text.contains("suite_toc: true") && text.contains("suite_header: \"Draft\""));
+        assert!(
+            text.contains("suite_kind: doc") && text.ends_with("Hello.\n"),
+            "{text}"
+        );
+        let bad = NoteStyle {
+            accent: Some("green".into()),
+            ..NoteStyle::default()
+        };
+        let err = style_note(v.path(), &rel, &bad).unwrap_err().to_string();
+        assert!(err.contains("#0B6E4F"), "{err}");
+    }
 }

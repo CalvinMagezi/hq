@@ -14,6 +14,29 @@ pub const KEY_SHRUNK_AT: &str = "suite_shrunk_at";
 pub const KEY_SAVED_BYTES: &str = "suite_saved_bytes";
 pub const KEY_TOC: &str = "suite_toc";
 pub const KEY_HEADER: &str = "suite_header";
+pub const KEY_ACCENT: &str = "suite_accent";
+
+/// `#rgb`, `#rrggbb`, `rgb` or `rrggbb` as six uppercase hex digits.
+fn hex6(value: &str) -> Option<String> {
+    let digits = value
+        .trim()
+        .trim_matches(['"', '\''])
+        .trim_start_matches('#');
+    if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    match digits.len() {
+        3 => Some(
+            digits
+                .chars()
+                .flat_map(|c| [c, c])
+                .collect::<String>()
+                .to_ascii_uppercase(),
+        ),
+        6 => Some(digits.to_ascii_uppercase()),
+        _ => None,
+    }
+}
 
 macro_rules! vocabulary {
     ($(#[$doc:meta])* $name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -88,6 +111,9 @@ pub struct SuiteMeta {
     pub toc: Option<bool>,
     /// Plain text for the page header of a Word export (`suite_header`).
     pub header: Option<String>,
+    /// The brand colour of every file made from the note (`suite_accent: "#0B6E4F"`), as six
+    /// uppercase hex digits with no `#`. Unset means the house blue.
+    pub accent: Option<String>,
 }
 
 /// A problem with the suite's keys on one note.
@@ -168,6 +194,12 @@ impl SuiteMeta {
             }
         }
         meta.header = frontmatter::get(raw, KEY_HEADER).filter(|s| !s.trim().is_empty());
+        if let Some(v) = frontmatter::get(raw, KEY_ACCENT) {
+            match hex6(&v) {
+                Some(hex) => meta.accent = Some(hex),
+                None => bad(KEY_ACCENT, format!("`{v}` is not a colour like #0B6E4F")),
+            }
+        }
 
         // Keys that only make sense together.
         if meta.original_state == Some(OriginalState::Offloaded) && meta.original_sink.is_none() {
@@ -267,6 +299,16 @@ mod tests {
         let (_, p) =
             SuiteMeta::read("---\nsuite_fidelity: view\nsuite_original_state: trash\n---\n");
         assert!(p.iter().any(|x| x.key == KEY_FIDELITY));
+    }
+
+    #[test]
+    fn an_accent_is_read_as_six_hex_digits_and_a_bad_one_is_reported() {
+        let (m, p) = SuiteMeta::read("---\nsuite_accent: \"#0b6e4f\"\n---\n");
+        assert_eq!((m.accent.as_deref(), p.len()), (Some("0B6E4F"), 0));
+        let (m, _) = SuiteMeta::read("---\nsuite_accent: 0b6\n---\n");
+        assert_eq!(m.accent.as_deref(), Some("00BB66"));
+        let (m, p) = SuiteMeta::read("---\nsuite_accent: green\n---\n");
+        assert_eq!((m.accent, p.len()), (None, 1));
     }
 
     #[test]

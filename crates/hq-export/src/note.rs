@@ -50,6 +50,29 @@ pub async fn export_note(
     .map_err(|e| ExportError::Render(format!("export task failed: {e}")))?
 }
 
+/// How a PDF or a page picture of a note is drawn beyond what the note says: pages on their side
+/// (a sheet), and a brand colour in place of the house blue.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PageLook {
+    pub landscape: bool,
+    /// Six hex digits, as [`crate::hex6`] gives them.
+    pub accent: Option<String>,
+}
+
+impl PageLook {
+    fn theme(&self, base: Theme) -> Theme {
+        Theme {
+            landscape: self.landscape,
+            accent: self
+                .accent
+                .as_deref()
+                .and_then(crate::hex6)
+                .map_or(base.accent.clone(), |c| format!("#{c}")),
+            ..base
+        }
+    }
+}
+
 /// The synchronous form of [`export_note`], for callers already off the
 /// async runtime.
 pub fn export_note_blocking(
@@ -74,7 +97,15 @@ pub fn export_note_text(
     brand: Option<&BrandKit>,
     languages: &[String],
 ) -> Result<NoteExport, ExportError> {
-    export_note_text_with(vault, note_abs, raw, format, brand, languages, false)
+    export_note_text_with(
+        vault,
+        note_abs,
+        raw,
+        format,
+        brand,
+        languages,
+        &PageLook::default(),
+    )
 }
 
 /// [`export_note_text`] with the PDF's pages on their side (`landscape`), for a sheet or any note
@@ -86,7 +117,7 @@ pub fn export_note_text_with(
     format: Format,
     brand: Option<&BrandKit>,
     languages: &[String],
-    landscape: bool,
+    look: &PageLook,
 ) -> Result<NoteExport, ExportError> {
     let stem = note_abs
         .file_stem()
@@ -98,10 +129,7 @@ pub fn export_note_text_with(
     let doc = Document::from_markdown(prepared.title.clone(), &prepared.markdown);
     let opts = ExportOptions {
         render: RenderOptions {
-            theme: Theme {
-                landscape,
-                ..brand.map(Theme::from_brand).unwrap_or_default()
-            },
+            theme: look.theme(brand.map(Theme::from_brand).unwrap_or_default()),
             asset_root: Some(vault.to_path_buf()),
             ..Default::default()
         },
@@ -112,6 +140,32 @@ pub fn export_note_text_with(
         title: prepared.title,
         output,
     })
+}
+
+/// The note as the pages its PDF has, as PNGs: the first `max_pages` of them and the page count.
+/// `raw` is prepared the way [`export_note_text_with`] prepares it. This is how a note looks
+/// printed, so a caller that can look at a picture can check it before sending the PDF.
+pub fn note_pages_png(
+    vault: &Path,
+    note_abs: &Path,
+    raw: &str,
+    look: &PageLook,
+    pixels_per_pt: f64,
+    max_pages: usize,
+) -> Result<(Vec<Vec<u8>>, usize), ExportError> {
+    let stem = note_abs
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Note".to_owned());
+    let note_dir = note_abs.parent().unwrap_or(vault);
+    let prepared = prepare_note_with(raw, &stem, note_dir, vault, true);
+    let doc = Document::from_markdown(prepared.title.clone(), &prepared.markdown);
+    let opts = crate::render::RenderOptions {
+        theme: look.theme(Theme::default()),
+        asset_root: Some(vault.to_path_buf()),
+        ..Default::default()
+    };
+    crate::render::pages_png(&doc, &opts, pixels_per_pt, max_pages)
 }
 
 async fn legacy_pdf(

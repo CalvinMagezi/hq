@@ -66,7 +66,16 @@ pub async fn export_to_exports_stamped(
         format.to_string(),
         out.clone(),
     );
-    let done = if fmt == "pdf" || fmt == "png" {
+    let declared = std::fs::read_to_string(vault.join(path))
+        .ok()
+        .and_then(|t| hq_suite_adapter::look::declared_kind(&t));
+    let kind = declared.as_deref().unwrap_or("");
+    if fmt == "png" && matches!(kind, "slides" | "doc" | "sheet") {
+        return pictures_of_pages(vault, path, &out, stem_for_pages(&out)).await;
+    }
+    let done = if fmt == "pdf" && kind == "slides" {
+        slides_pdf(&vault_owned, &note, &dest).await?
+    } else if fmt == "pdf" || fmt == "png" {
         export_snapshot(&vault_owned, &note, &fmt, &dest).await?
     } else {
         tokio::task::spawn_blocking(move || {
@@ -90,6 +99,90 @@ pub async fn export_to_exports_stamped(
         out["warnings"] = json!(done.warnings);
     }
     Ok(out)
+}
+
+fn stem_for_pages(out: &Path) -> String {
+    out.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("pages")
+        .to_string()
+}
+
+/// A deck as a PDF with one landscape page per slide, laid out by `slide_pages`.
+async fn slides_pdf(
+    vault: &Path,
+    note_rel: &str,
+    dest: &Path,
+) -> Result<hq_suite_adapter::author::Exported> {
+    let (v, rel) = (vault.to_path_buf(), note_rel.to_string());
+    let (bytes, warnings) =
+        tokio::task::spawn_blocking(move || hq_suite_adapter::docs::slides_pdf(&v, &v.join(&rel)))
+            .await??;
+    std::fs::write(dest, bytes)?;
+    Ok(hq_suite_adapter::author::Exported {
+        fidelity: "One landscape page per slide, in the house look. A close layout, not PowerPoint's own pixels.".into(),
+        warnings,
+    })
+}
+
+/// `png` of a deck, a document or a sheet: a picture per slide or page, saved beside each other
+/// in `Exports/` and returned as `files`. The owner sees them on a phone with no Office app, and an
+/// agent that reads pictures can open them to check the layout.
+async fn pictures_of_pages(
+    vault: &Path,
+    note_rel: &str,
+    out: &Path,
+    stem: String,
+) -> Result<Value> {
+    const MAX_PAGES: usize = 12;
+    let (v, rel) = (vault.to_path_buf(), note_rel.to_string());
+    let looked =
+        tokio::task::spawn_blocking(move || hq_suite_adapter::look::render(&v, &rel, MAX_PAGES))
+            .await??;
+    let dir = out.parent().unwrap_or(vault).to_path_buf();
+    let what = match looked.kind.as_str() {
+        "slides" => "slide",
+        "sheet" => "sheet page",
+        _ => "page",
+    };
+    let mut files = Vec::new();
+    for (i, png) in looked.images.iter().enumerate() {
+        let path = hq_tool_api::files::unique_path(
+            &dir,
+            &format!("{stem}-{}-{}", what.replace(' ', "-"), i + 1),
+            "png",
+        );
+        std::fs::write(&path, png)?;
+        let rel = path
+            .strip_prefix(vault)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut entry = hq_tool_api::files::file_entry(vault, &rel);
+        entry["note"] = json!(note_rel);
+        files.push(entry);
+    }
+    let fidelity = format!(
+        "{} of {} {what}(s) as pictures, drawn here: a close look at the layout, not the pixels Word, Excel or PowerPoint draw.",
+        looked.images.len(),
+        looked.pages
+    );
+    let mut result = json!({
+        "files": files,
+        "web_path": files_first(&files),
+        "fidelity": fidelity,
+    });
+    if !looked.warnings.is_empty() {
+        result["warnings"] = json!(looked.warnings);
+    }
+    Ok(result)
+}
+
+fn files_first(files: &[Value]) -> String {
+    files
+        .first()
+        .and_then(|f| f["path"].as_str())
+        .unwrap_or_default()
+        .to_string()
 }
 
 /// The formats a note of this kind can be exported as, in the order the Export sheet lists them.
@@ -123,9 +216,10 @@ async fn export_snapshot(
     } else {
         hq_export::Format::Pdf
     };
-    let (v, text, landscape) = (vault.to_path_buf(), prepared.text, prepared.landscape);
+    let (v, text) = (vault.to_path_buf(), prepared.text);
+    let look = hq_suite_adapter::look::page_look(&text, prepared.landscape);
     let done = tokio::task::spawn_blocking(move || {
-        hq_export::export_note_text_with(&v, &note, &text, fmt, None, &[], landscape)
+        hq_export::export_note_text_with(&v, &note, &text, fmt, None, &[], &look)
     })
     .await?
     .map_err(|e| anyhow::anyhow!("{format} export failed: {e}"))?;
@@ -165,7 +259,8 @@ impl HqTool for OfficeCreateTool {
          `office_export` next to make the .xlsx, .docx or .pptx file the owner opens. Never \
          write a deliverable anywhere else. To start from a ready-made note instead, give \
          `template` (invoice, stock, savings-group, school-fees, sales-dashboard or board-deck) \
-         and a `title`; money is in UGX and the owner overwrites the sample rows. For a \
+         and a `title`; give `accent` (a colour like #0B6E4F) to put the owner's brand colour on \
+         the Word, Excel, PowerPoint and PDF files made from it; money is in UGX and the owner overwrites the sample rows. For a \
          dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
          export to PDF and PNG. Do not hand-write an HTML page and save it with \
          `vault_write_note`; only if the owner asks for a custom HTML page, make it one \
@@ -184,6 +279,9 @@ impl HqTool for OfficeCreateTool {
                 "title": { "type": "string" },
                 "folder": { "type": "string", "description": "Vault-relative folder, default Notebooks/Office." },
                 "content": { "type": "string", "description": "Markdown body for doc or slides." },
+                "accent": { "type": "string", "description": "A brand colour like #0B6E4F for the headings, table headers and bars of every file made from this note (Word, Excel, PowerPoint, PDF). Leave out for the house blue. Pick a dark colour: white text sits on it." },
+                "toc": { "type": "boolean", "description": "Word only: a table of contents after the title." },
+                "header": { "type": "string", "description": "Word only: text for the page header, such as the company name." },
                 "sheets": {
                     "type": "array",
                     "description": "For kind=sheet: one entry per sheet.",
@@ -229,6 +327,7 @@ impl HqTool for OfficeCreateTool {
                 hq_suite_adapter::templates::create(&vault, &name, &title, folder.as_deref())
             })
             .await??;
+            self.apply_style(&rel, &args).await?;
             if let Some(seam) = &self.seam {
                 seam.created(&rel, &args);
             }
@@ -258,6 +357,7 @@ impl HqTool for OfficeCreateTool {
             )
         })
         .await??;
+        self.apply_style(&rel, &args).await?;
         if let Some(seam) = &self.seam {
             seam.created(&rel, &args);
         }
@@ -265,6 +365,31 @@ impl HqTool for OfficeCreateTool {
             "note": rel,
             "next": "Call office_export with this note to make the file the owner opens.",
         }))
+    }
+}
+
+impl OfficeCreateTool {
+    /// Writes `accent`, `toc` and `header` from the call into the note's frontmatter.
+    async fn apply_style(&self, rel: &str, args: &Value) -> Result<()> {
+        let style = hq_suite_adapter::author::NoteStyle {
+            accent: args
+                .get("accent")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            toc: args.get("toc").and_then(Value::as_bool).unwrap_or(false),
+            header: args
+                .get("header")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        };
+        if style.accent.is_none() && !style.toc && style.header.is_none() {
+            return Ok(());
+        }
+        let (vault, rel) = (self.vault.clone(), rel.to_string());
+        tokio::task::spawn_blocking(move || {
+            hq_suite_adapter::author::style_note(&vault, &rel, &style)
+        })
+        .await?
     }
 }
 
@@ -289,7 +414,7 @@ impl HqTool for OfficeExportTool {
 
     fn description(&self) -> &str {
         "Turn an office note into a file the owner can open or share: `path` is the note, \
-         `format` is xlsx or csv (a note with sheets), docx (a document), pptx (a deck), pdf, or png (a dashboard as one picture to share). \
+         `format` is xlsx or csv (a note with sheets), docx (a document), pptx (a deck), pdf (a deck is one landscape page per slide), or png (a dashboard as one picture; a deck, document or sheet as a picture per slide or page, to look at the layout or share it from a phone). \
          The file is saved under Exports/ in the vault and returned as a `files` entry the chat \
          shows as a card. The result's `fidelity` says in one line what was kept; repeat it to \
          the owner. If it has `warnings` (a slide with too many bullets, a table too wide, a \
@@ -452,6 +577,124 @@ mod tests {
         let csv_text =
             std::fs::read_to_string(vault.path().join(csv["web_path"].as_str().unwrap())).unwrap();
         assert!(csv_text.contains("NVDA,120.5,10,1205,"), "{csv_text}");
+    }
+
+    #[tokio::test]
+    async fn png_of_a_deck_is_a_picture_per_slide_and_its_pdf_is_one_landscape_page_per_slide() {
+        let vault = tempfile::tempdir().unwrap();
+        let (create, export) = author_tools(vault.path());
+        let deck = create
+            .execute(json!({"kind": "slides", "title": "Pitch", "content": "## Problem\n\n- slow\n\n## Plan\n\n- fast"}))
+            .await
+            .unwrap();
+        let pngs = export
+            .execute(json!({"path": deck["note"], "format": "png"}))
+            .await
+            .unwrap();
+        let files = pngs["files"].as_array().unwrap();
+        assert_eq!(files.len(), 3, "title slide and two cards: {pngs}");
+        for f in files {
+            let bytes = std::fs::read(vault.path().join(f["path"].as_str().unwrap())).unwrap();
+            assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        }
+        assert!(
+            pngs["fidelity"].as_str().unwrap().contains("3 of 3 slide"),
+            "{pngs}"
+        );
+
+        let pdf = export
+            .execute(json!({"path": deck["note"], "format": "pdf"}))
+            .await
+            .unwrap();
+        let bytes = std::fs::read(vault.path().join(pdf["web_path"].as_str().unwrap())).unwrap();
+        assert!(bytes.starts_with(b"%PDF"));
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(
+            text.contains("/MediaBox [0 0 960 540]") || text.contains("960"),
+            "landscape slide pages"
+        );
+    }
+
+    fn zip_part(vault: &Path, file: &Value, part: &str) -> String {
+        use std::io::Read;
+        let bytes = std::fs::read(vault.join(file["path"].as_str().unwrap())).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut text = String::new();
+        zip.by_name(part)
+            .unwrap()
+            .read_to_string(&mut text)
+            .unwrap();
+        text
+    }
+
+    #[tokio::test]
+    async fn a_brand_colour_reaches_the_word_excel_and_powerpoint_files_and_a_bad_one_is_refused() {
+        let vault = tempfile::tempdir().unwrap();
+        let (create, export) = author_tools(vault.path());
+        let doc = create
+            .execute(json!({"kind": "doc", "title": "Brief", "content": "## Scope\n\nOne page.\n\n| a | b |\n|---|---|\n| 1 | 2 |", "accent": "#0b6e4f", "toc": true, "header": "Kolaborate"}))
+            .await
+            .unwrap();
+        let docx = export
+            .execute(json!({"path": doc["note"], "format": "docx"}))
+            .await
+            .unwrap();
+        let xml = zip_part(vault.path(), &docx["files"][0], "word/document.xml").to_lowercase()
+            + &zip_part(vault.path(), &docx["files"][0], "word/styles.xml").to_lowercase();
+        assert!(
+            xml.contains("0b6e4f") && !xml.contains("1f4e79"),
+            "docx accent"
+        );
+
+        let deck = create
+            .execute(json!({"kind": "slides", "title": "Pitch", "content": "## A\n\n| a | b |\n|---|---|\n| 1 | 2 |", "accent": "0B6E4F"}))
+            .await
+            .unwrap();
+        let pptx = export
+            .execute(json!({"path": deck["note"], "format": "pptx"}))
+            .await
+            .unwrap();
+        let theme = zip_part(vault.path(), &pptx["files"][0], "ppt/theme/theme1.xml");
+        assert!(
+            theme.contains("0B6E4F") && !theme.contains("1F4E79"),
+            "{theme}"
+        );
+        let slide = zip_part(vault.path(), &pptx["files"][0], "ppt/slides/slide1.xml");
+        assert!(slide.contains("0B6E4F"), "the title slide is on the accent");
+
+        let sheet = create
+            .execute(json!({"kind": "sheet", "title": "Stock", "sheets": [{"columns": [{"name": "item"}, {"name": "qty", "type": "int"}], "rows": [["Sugar", 4]]}], "accent": "#0B6E4F"}))
+            .await
+            .unwrap();
+        let xlsx = export
+            .execute(json!({"path": sheet["note"], "format": "xlsx"}))
+            .await
+            .unwrap();
+        let styles = zip_part(vault.path(), &xlsx["files"][0], "xl/styles.xml");
+        assert!(
+            styles.contains("FF0B6E4F") && !styles.contains("1F4E79"),
+            "{styles}"
+        );
+
+        let bad = create
+            .execute(json!({"kind": "doc", "title": "X", "content": "## a", "accent": "green"}))
+            .await
+            .unwrap_err();
+        assert!(bad.to_string().contains("#0B6E4F"), "{bad}");
+
+        // A colour too pale for white text is named at export.
+        let pale = create
+            .execute(json!({"kind": "doc", "title": "Pale", "content": "## a\n\ntext", "accent": "#F5D90A"}))
+            .await
+            .unwrap();
+        let out = export
+            .execute(json!({"path": pale["note"], "format": "docx"}))
+            .await
+            .unwrap();
+        assert!(
+            out["warnings"][0].as_str().unwrap().contains("too light"),
+            "{out}"
+        );
     }
 
     #[tokio::test]

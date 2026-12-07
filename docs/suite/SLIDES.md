@@ -68,3 +68,7 @@ Notes and look are written as the comments above (`<!-- notes: ... -->`, `<!-- t
 ## Export warnings
 
 `office_export` (and `hq_suite_adapter::quality`) lists, from the note and before the file is written, the faults a person would see at once: more than 7 bullets or 80 words on a slide, an empty slide, a table over 7 columns or 9 rows on a slide, an unknown layout, a hard-to-read colour. Documents get the same for a table over 8 columns, a chart that cannot be drawn and a long text with no headings; sheets list formulas that calculate to an error and text in a numeric column. Placeholder text (`TBD`, `Lorem ipsum`, `[insert ...]`) is named for all three. Nothing looks at the file, calls a model or leaves the device, and a clean note adds no field.
+
+## Slides as slides (PDF and pictures)
+
+`hq_suite_adapter::slide_pages` lays the deck out again for the screen: one 16:9 landscape page per card, the house blue bar, title and slide number, a title slide on the accent colour, bullets and numbers, tables sized so every column fits, drawn charts, linked pictures and the two-column layout. Typst does the layout, through `hq-export`, so there is no tool to install and nothing leaves the device. It is the deck's PDF (`office_export` `pdf`) and the source of the pictures (`png`, via `look::render`). The type size is chosen from how much is on the card; a card that overflows one page is compiled again at 82%, 68% and 56%, and one that still overflows is named. This is a close look at the deck, not the pixels PowerPoint draws.

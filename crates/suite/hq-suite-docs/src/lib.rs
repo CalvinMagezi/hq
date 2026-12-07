@@ -19,13 +19,15 @@ pub enum DocsError {
     Render(String),
 }
 
-/// What the note's frontmatter asks of the Word file (`suite_toc`, `suite_header`).
+/// What the note's frontmatter asks of the Word file (`suite_toc`, `suite_header`, `suite_accent`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocxOptions {
     /// A table of contents after the title.
     pub toc: bool,
     /// Plain text for the page header.
     pub header: String,
+    /// The brand colour (six hex digits) for headings and table headers; none is the house blue.
+    pub accent: Option<String>,
 }
 
 impl DocxOptions {
@@ -35,6 +37,7 @@ impl DocxOptions {
         DocxOptions {
             toc: meta.toc.unwrap_or(false),
             header: meta.header.unwrap_or_default(),
+            accent: meta.accent,
         }
     }
 }
@@ -69,6 +72,10 @@ pub fn render_docx_with(
             theme: hq_export::Theme {
                 toc: options.toc,
                 header: options.header.clone(),
+                accent: options
+                    .accent
+                    .as_ref()
+                    .map_or_else(|| hq_export::Theme::default().accent, |c| format!("#{c}")),
                 ..hq_export::Theme::default()
             },
             ..RenderOptions::default()

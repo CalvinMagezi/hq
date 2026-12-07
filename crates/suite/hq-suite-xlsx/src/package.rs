@@ -13,9 +13,9 @@ const PKG_REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relatio
 const FIRST_CUSTOM_FORMAT: u32 = 164;
 const WHOLE_CURRENCIES: &[&str] = &["ugx", "kes", "rwf", "tzs", "jpy"];
 /// The accent of a header row, the same blue a Word file's headings use (`hq-export`'s default).
-const ACCENT: &str = "1F4E79";
+pub(crate) const DEFAULT_ACCENT: &str = "1F4E79";
 /// The fill of a total row.
-const TOTAL_FILL: &str = "E8EEF5";
+pub(crate) const DEFAULT_TOTAL_FILL: &str = "E8EEF5";
 
 /// Whether the currency is written without cents.
 pub(crate) fn is_whole_currency(code: &str) -> bool {
@@ -35,7 +35,7 @@ pub(crate) fn pack(built: &Built, charts: &[ChartSpec]) -> Result<Vec<u8>, XlsxE
             "xl/_rels/workbook.xml.rels".into(),
             workbook_rels(built.sheets.len()),
         ),
-        ("xl/styles.xml".into(), styles.xml()),
+        ("xl/styles.xml".into(), styles.xml(&built.style)),
     ];
     // Charts are numbered across the workbook; a sheet with charts gets one drawing.
     let mut next_chart = 1;
@@ -224,7 +224,8 @@ impl StyleTable {
         }
     }
 
-    fn xml(&self) -> String {
+    fn xml(&self, style: &crate::XlsxStyle) -> String {
+        let (accent, total_fill) = (style.accent.as_str(), style.tint.as_str());
         let codes: Vec<Option<String>> = self.0.iter().map(|e| Self::format_code(&e.0)).collect();
         let mut custom: Vec<&String> = Vec::new();
         for c in codes.iter().flatten() {
@@ -246,7 +247,7 @@ impl StyleTable {
             }
             s.push_str("</numFmts>");
         }
-        s.push_str(&format!(r#"<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF{ACCENT}"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF{TOTAL_FILL}"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FF{ACCENT}"/></top><bottom style="double"><color rgb="FF{ACCENT}"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#));
+        s.push_str(&format!(r#"<fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF{accent}"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF{total_fill}"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left/><right/><top style="thin"><color rgb="FF{accent}"/></top><bottom style="double"><color rgb="FF{accent}"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>"#));
         s.push_str(&format!(r#"<cellXfs count="{}">"#, self.0.len()));
         for ((style, unlocked, total), code) in self.0.iter().zip(&codes) {
             let fmt = code

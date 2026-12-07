@@ -172,6 +172,78 @@ pub fn png(doc: &Document, opts: &RenderOptions) -> Result<Vec<u8>, ExportError>
     png_of(page, opts.png_pixels_per_pt)
 }
 
+/// Typst source the caller wrote itself (a deck laid out as pages, say), compiled with the same
+/// fonts as a note. `assets` are the files the source names, such as `chart0.svg`.
+fn compile_source(
+    source: &str,
+    assets: &[(String, Vec<u8>)],
+) -> Result<PagedDocument, ExportError> {
+    let files: Vec<(&str, &[u8])> = assets
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let engine = TypstEngine::builder()
+        .main_file(source)
+        .search_fonts_with(font_options(PLATFORM_FONTS, font_dirs(&[])))
+        .with_static_file_resolver(files)
+        .build();
+    engine
+        .compile::<PagedDocument>()
+        .output
+        .map_err(|e| ExportError::Layout(e.to_string()))
+}
+
+/// How many pages Typst source lays out to.
+pub fn source_page_count(source: &str, assets: &[(String, Vec<u8>)]) -> Result<usize, ExportError> {
+    Ok(compile_source(source, assets)?.pages().len())
+}
+
+/// Typst source as a PDF, one PDF page per laid-out page.
+pub fn source_pdf(source: &str, assets: &[(String, Vec<u8>)]) -> Result<Vec<u8>, ExportError> {
+    let compiled = compile_source(source, assets)?;
+    typst_pdf::pdf(&compiled, &Default::default()).map_err(|e| {
+        let msgs: Vec<String> = e.iter().map(|d| d.message.to_string()).collect();
+        ExportError::Render(msgs.join("; "))
+    })
+}
+
+/// Typst source as PNGs, the first `max_pages` pages, and how many pages there are in all.
+pub fn source_pngs(
+    source: &str,
+    assets: &[(String, Vec<u8>)],
+    pixels_per_pt: f64,
+    max_pages: usize,
+) -> Result<(Vec<Vec<u8>>, usize), ExportError> {
+    let compiled = compile_source(source, assets)?;
+    let total = compiled.pages().len();
+    let pngs = compiled
+        .pages()
+        .iter()
+        .take(max_pages)
+        .map(|p| png_of(p, pixels_per_pt))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((pngs, total))
+}
+
+/// The paged (print) layout of a note as PNGs, the first `max_pages` pages, and the page count.
+/// This is what the PDF looks like, page by page.
+pub fn pages_png(
+    doc: &Document,
+    opts: &RenderOptions,
+    pixels_per_pt: f64,
+    max_pages: usize,
+) -> Result<(Vec<Vec<u8>>, usize), ExportError> {
+    let compiled = compile(doc, opts, PageMode::Paged)?;
+    let total = compiled.pages().len();
+    let pngs = compiled
+        .pages()
+        .iter()
+        .take(max_pages)
+        .map(|p| png_of(p, pixels_per_pt))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((pngs, total))
+}
+
 /// A drawable chart as a PNG, for writers that carry pictures but no drawing (Word, PowerPoint).
 /// `None` for a chart this crate cannot draw, or when the engine fails: the caller then writes the
 /// chart's table, so nothing is dropped. The picture is 960 pixels wide (twice a 480 pt page).

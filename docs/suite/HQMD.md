@@ -220,6 +220,7 @@ only strings, numbers, booleans and lists. Keys HQ's importer already writes (`s
 | `suite_saved_bytes` | whole number | Net bytes saved (may be negative) |
 | `suite_toc` | `true`, `false` | Word export only: put a table of contents (heading levels 1 to 3) after the title. It is a real Word field; Word offers to refresh it with page numbers on open |
 | `suite_header` | plain text | Word export only: text for the page header. Markup is not interpreted; it is cut at 200 characters |
+| `suite_accent` | a colour, `#0B6E4F` or `0B6E4F` (`#rgb` too) | The brand colour of every file made from the note: Word headings and table headers, the Excel header and total rows, the PowerPoint theme, title slide and table headers, and the PDF and slide pictures. Unset is the house blue. A colour too pale for white text is named in the export's `warnings` |
 
 A `view` note must keep its original. Changing one key changes one line: every other line of
 the frontmatter is returned as it was, and a key that holds a list or a multi-line value is

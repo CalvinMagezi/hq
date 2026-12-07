@@ -15,6 +15,7 @@ fn libreoffice_opens_the_file_with_contents_and_header_and_makes_a_pdf() {
     let opts = DocxOptions {
         toc: true,
         header: "Draft for review".into(),
+        accent: None,
     };
     let bytes = render_docx_with("Field report", NOTE, None, &opts).unwrap();
     let dir = match std::env::var_os("HQ_SUITE_RENDER_OUT") {

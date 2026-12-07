@@ -69,6 +69,7 @@ pub(crate) struct BuiltSheet {
 pub(crate) struct Built {
     pub sheets: Vec<BuiltSheet>,
     pub report: XlsxReport,
+    pub style: crate::XlsxStyle,
 }
 
 pub(crate) fn build(specs: &[SheetSpec]) -> Built {
@@ -228,7 +229,11 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
     if more > 0 {
         report.warnings.push(format!("{more} more like these."));
     }
-    Built { sheets, report }
+    Built {
+        sheets,
+        report,
+        style: crate::XlsxStyle::default(),
+    }
 }
 
 /// Whether a row is a total row: its first filled cell starts with `total`, `grand total` or

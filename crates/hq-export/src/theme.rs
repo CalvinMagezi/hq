@@ -54,6 +54,52 @@ fn valid_hex(value: &str) -> Option<String> {
     ok.then(|| format!("#{}", digits.to_ascii_lowercase()))
 }
 
+/// A colour written as `#rgb`, `#rrggbb`, `rgb` or `rrggbb` as six uppercase hex digits with no
+/// `#`, the form the Office file formats take. `None` for anything else.
+pub fn hex6(value: &str) -> Option<String> {
+    let digits = value.trim().trim_start_matches('#');
+    if !digits.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    match digits.len() {
+        3 => Some(
+            digits
+                .chars()
+                .flat_map(|c| [c, c])
+                .collect::<String>()
+                .to_ascii_uppercase(),
+        ),
+        6 => Some(digits.to_ascii_uppercase()),
+        _ => None,
+    }
+}
+
+/// `hex` mixed with white: `share` 0.0 is the colour, 1.0 is white. For the pale fill behind a
+/// banded row or a total row. `hex` must be six hex digits (see [`hex6`]).
+pub fn tint(hex: &str, share: f64) -> String {
+    let channel = |i: usize| {
+        let v = u8::from_str_radix(hex.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0);
+        (f64::from(v) + (255.0 - f64::from(v)) * share.clamp(0.0, 1.0)).round() as u8
+    };
+    format!("{:02X}{:02X}{:02X}", channel(0), channel(2), channel(4))
+}
+
+/// WCAG contrast of white text on `hex`: 21 for black, 1 for white. Below 3 white text is hard to
+/// read on that colour.
+pub fn contrast_with_white(hex: &str) -> f64 {
+    let lin = |i: usize| {
+        let v = f64::from(u8::from_str_radix(hex.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0))
+            / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * lin(0) + 0.7152 * lin(2) + 0.0722 * lin(4);
+    1.05 / (luminance + 0.05)
+}
+
 fn clean_name(value: &str) -> Option<String> {
     let name: String = value
         .chars()
@@ -66,6 +112,20 @@ fn clean_name(value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn colours_are_normalised_tinted_and_judged_for_white_text() {
+        assert_eq!(hex6("#1f4e79").as_deref(), Some("1F4E79"));
+        assert_eq!(hex6("0b6").as_deref(), Some("00BB66"));
+        assert!(hex6("green").is_none() && hex6("#12345").is_none());
+        assert_eq!(tint("000000", 0.5), "808080");
+        assert_eq!(tint("1F4E79", 1.0), "FFFFFF");
+        assert!(contrast_with_white("1F4E79") > 7.0);
+        assert!(
+            contrast_with_white("F5D90A") < 3.0,
+            "a pale yellow cannot carry white text"
+        );
+    }
 
     #[test]
     fn hex_colours_are_validated() {

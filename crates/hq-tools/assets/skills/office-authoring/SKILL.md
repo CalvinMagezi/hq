@@ -37,7 +37,14 @@ You cannot see the file, so write the note the way a careful designer would lay 
 - Sheets: one header row of short names, one kind of thing per column, one row per record. Give every column its real `type` (a currency code for money, `pct` for rates, `date` for dates) so figures are right-aligned and formatted. Put a `Total` row last with `=SUM(...)` formulas. Name the sheet for what it holds. Keep text columns short: put long remarks in a notes column at the end.
 - Documents: the title is written for you, so start the content at the first `##` heading. A short opening paragraph says what the document is for and the one thing the reader must do or decide. Use `##` sections of a few short paragraphs, a table for anything compared across the same columns (at most 6 columns), and a ` ```chart ` block (bar, line, pie or donut) for a trend or a split, with a one-line sentence after it saying what it shows. No section is a single huge paragraph.
 - Decks: one idea per slide, the headline a full sentence that states the point ("Rent is 40% of costs", not "Costs"). At most 5 bullets of about 10 words each. Put a number, a table (at most 5 columns and 7 rows) or a chart on the slide that argues it. Use `<!-- layout: two-column -->` with `---` for a comparison. Put what you would say aloud in `<!-- notes: ... -->`, not on the slide. End with a slide that says what happens next.
+- Brand: when the owner names a company or colour ("use the Kolaborate green"), pass `accent` to `office_create` as a dark hex colour. It colours the headings, table headers and bars in the Word, Excel, PowerPoint and PDF files at once. Use `header` for the company name on every Word page and `toc` for a table of contents on a long report. Do not set a colour nobody asked for: the house blue is the default.
 - Never leave `TBD`, `TODO`, `Lorem ipsum` or `[insert ...]` in a note you export. Write the real thing or leave it out.
+
+## Look at it (an agent that can read pictures)
+
+`office_export` with `format: png` on a deck, document or sheet draws a picture per slide or page here, with no Office app, and returns them as files. The owner sees them as cards on a phone. If you can open an image (Claude Code, Codex, any helper with a file viewer), open them for anything that matters, check the title slide, the busiest slide, any table and any chart, fix the note and export again. A warning that says a slide "does not fit" or "needed smaller type" comes from this drawing, so believe it. If you cannot read images, rely on the warnings and do not describe how the file looks.
+
+A deck sent as `pdf` is one landscape page per slide in the house look, so it can go to a client as it is. `pptx` is for a deck the owner will keep editing.
 
 ## Export, read the warnings, fix once
 
