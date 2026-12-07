@@ -364,6 +364,28 @@ agent_host:
 - **Drive** does not answer a command dialog of a session with a policy: the policy decided
   it, and what it left open is the owner's. A remote client may still answer an escalation.
 
+### When the owner wants a denied command anyway (`command_request`)
+
+A deny guards against a slip; it is not a wall the owner cannot lift. A helper whose policy
+declined a command it truly needs calls `command_request` (`command`, `reason`). HQ checks that
+the policy really denies that exact line (an allowed one needs no request, one the policy only
+leaves to the owner just runs and asks in its dialog), files one inbox approval that names the
+helper, the policy, the rule and the line word for word (and says when the command can lose work),
+and returns `waiting_for_owner`. After the owner's yes the helper calls again: the approval is
+spent, the line is added to the session's stored policy (`Policy::approved`, whole lines only,
+whitespace collapsed, at most 20, an event `policy_exception` and a task comment record it) and the
+session restarts once with a note, because Claude Code's hook and Copilot's launch denies cannot
+change on a live process. `git push origin main` approved does not approve `git push origin main
+--force` or a longer line holding it. A decline is final for that line. The approval belongs to one
+session: a worker it starts resolves its own policy afresh and never inherits it.
+
+**A worker asks its parent first.** A session another session delegated does not file the card
+itself: HQ tells the parent (the same message a finish or a block sends), and the parent decides
+whether the owner needs to be asked. If it does, it calls `command_request` with `for_session` set
+to the worker (only a session it started, at any depth); the card then says which session asked.
+Only the owner's yes counts, whoever filed the card. A root session, started from the owner's chat
+or by hand, files the card directly.
+
 ### What actually stops each deny
 
 A deny guards against a slip. What stops the action for certain is the agent not having what

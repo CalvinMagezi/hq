@@ -34,7 +34,7 @@ const KINDS: &[(&str, &str)] = &[
     ),
     (
         "command",
-        "a command HQ's command policy refuses (the owner decides whether it runs)",
+        "a command HQ's command policy refuses (the helper asks with command_request, and the owner decides on a card)",
     ),
     ("decision", "a decision or an answer from the owner"),
     ("other", "something else, in its own words"),
