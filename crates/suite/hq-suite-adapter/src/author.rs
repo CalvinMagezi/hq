@@ -153,9 +153,12 @@ pub struct NoteStyle {
     pub accent: Option<String>,
     pub toc: bool,
     pub header: Option<String>,
+    /// A cover page for the Word and PDF files: the lines under the title, separated by `|`. An
+    /// empty string is a cover with the title alone.
+    pub cover: Option<String>,
 }
 
-/// Writes `style` into the note's frontmatter (`suite_accent`, `suite_toc`, `suite_header`). A bad
+/// Writes `style` into the note's frontmatter (`suite_accent`, `suite_toc`, `suite_header`, `suite_cover`). A bad
 /// colour is refused with a sentence, so the model can try again.
 pub fn style_note(vault: &Path, note_rel: &str, style: &NoteStyle) -> Result<()> {
     use hq_suite_md::frontmatter::{Scalar, set};
@@ -193,6 +196,19 @@ pub fn style_note(vault: &Path, note_rel: &str, style: &NoteStyle) -> Result<()>
             eol,
         )
         .map_err(fail)?;
+    }
+    if let Some(cover) = &style.cover {
+        let cover: String = cover
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(400)
+            .collect();
+        let value = if cover.trim().is_empty() {
+            Scalar::Bool(true)
+        } else {
+            Scalar::Str(cover.trim().to_string())
+        };
+        front = set(&front, "suite_cover", &value, eol).map_err(fail)?;
     }
     let body = text.strip_prefix(doc.frontmatter()).unwrap_or(&text);
     fsx::atomic_write(&target, format!("{front}{body}").as_bytes())?;
@@ -503,11 +519,16 @@ mod style_tests {
             accent: Some("0b6e4f".into()),
             toc: true,
             header: Some("Draft".into()),
+            cover: Some("Prepared for X | 2026".into()),
         };
         style_note(v.path(), &rel, &style).unwrap();
         let text = std::fs::read_to_string(v.path().join(&rel)).unwrap();
         assert!(text.contains("suite_accent: \"#0B6E4F\""), "{text}");
         assert!(text.contains("suite_toc: true") && text.contains("suite_header: \"Draft\""));
+        assert!(
+            text.contains("suite_cover: \"Prepared for X | 2026\""),
+            "{text}"
+        );
         assert!(
             text.contains("suite_kind: doc") && text.ends_with("Hello.\n"),
             "{text}"

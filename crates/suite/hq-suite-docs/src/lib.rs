@@ -28,6 +28,8 @@ pub struct DocxOptions {
     pub header: String,
     /// The brand colour (six hex digits) for headings and table headers; none is the house blue.
     pub accent: Option<String>,
+    /// A cover page: the lines under the title, separated by `|` (empty for the title alone).
+    pub cover: Option<String>,
 }
 
 impl DocxOptions {
@@ -38,6 +40,7 @@ impl DocxOptions {
             toc: meta.toc.unwrap_or(false),
             header: meta.header.unwrap_or_default(),
             accent: meta.accent,
+            cover: meta.cover,
         }
     }
 }
@@ -72,6 +75,7 @@ pub fn render_docx_with(
             theme: hq_export::Theme {
                 toc: options.toc,
                 header: options.header.clone(),
+                cover: options.cover.clone(),
                 accent: options
                     .accent
                     .as_ref()
