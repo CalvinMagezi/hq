@@ -51,6 +51,17 @@ const UNTRUSTED_SOURCE_TOOLS: &[&str] = &[
     "hq",
 ];
 
+/// The source a local read-only look on the owner's computer (`ls`, `cat`, `git log` inside a
+/// project folder) leaves behind. Its text may come from other people, so the chat counts as
+/// tainted for every rule, but it can carry nothing out, so a second such look need not ask. Any
+/// other source replaces it, and it is stored like any source, so a later turn knows it was soft.
+pub const SOFT_SOURCE: &str = "host_run_look";
+
+/// Whether `source` is [`SOFT_SOURCE`].
+pub fn is_soft_source(source: &str) -> bool {
+    source == SOFT_SOURCE
+}
+
 /// Tool category whose every member is an untrusted source.
 const UNTRUSTED_SOURCE_CATEGORY: &str = "remote_mcp";
 
@@ -68,7 +79,8 @@ static OWNER_HOST: LazyLock<Regex> = LazyLock::new(|| {
         .expect("static host pattern must compile")
 });
 
-/// Called once, with the source, the first time a tracker becomes tainted.
+/// Called with the source when a tracker first becomes tainted, and again when a hard source
+/// replaces a soft one.
 pub type MarkHook = Box<dyn Fn(&str) + Send + Sync>;
 
 /// A shareable [`MarkHook`], for a caller that hands one to a builder.
@@ -107,18 +119,22 @@ impl TaintTracker {
         Self::default()
     }
 
-    /// Record that `tool_name` returned untrusted content. The first source
-    /// is kept for the denial message.
+    /// Record that `tool_name` returned untrusted content. The first source is kept for the
+    /// denial message, except that a soft source ([`SOFT_SOURCE`]) gives way to the first hard one:
+    /// the chat is then hard tainted, and the hook hears the hard source too.
     pub fn mark(&self, tool_name: &str) {
-        let first = {
+        let fire = {
             let mut guard = self.source.lock().expect("TaintTracker lock poisoned");
-            let first = guard.is_none();
-            if first {
+            let replace = match guard.as_deref() {
+                None => true,
+                Some(current) => is_soft_source(current) && !is_soft_source(tool_name),
+            };
+            if replace {
                 *guard = Some(tool_name.to_string());
             }
-            first
+            replace
         };
-        if first
+        if fire
             && let Some(hook) = &*self
                 .on_first_mark
                 .lock()
@@ -147,6 +163,13 @@ impl TaintTracker {
 
     pub fn is_tainted(&self) -> bool {
         self.source().is_some()
+    }
+
+    /// Whether anything but a soft read ([`SOFT_SOURCE`]) tainted the session: a web page, mail,
+    /// another agent, an outside file, a command the owner approved. A soft taint still holds every
+    /// outward-facing rule; it only lets one more local read-only look run with no card.
+    pub fn is_hard_tainted(&self) -> bool {
+        self.source().is_some_and(|s| !is_soft_source(&s))
     }
 
     /// Remember the hosts named in text the owner wrote themselves (their chat
@@ -235,5 +258,45 @@ impl TaintTracker {
 
     pub fn is_driver_turn(&self) -> bool {
         self.driver_turn.load(Ordering::Relaxed)
+    }
+}
+
+#[cfg(test)]
+mod soft_tests {
+    use super::*;
+
+    #[test]
+    fn a_soft_source_counts_as_tainted_but_not_hard_tainted() {
+        let t = TaintTracker::new();
+        assert!(!t.is_tainted() && !t.is_hard_tainted());
+        t.mark(SOFT_SOURCE);
+        assert!(t.is_tainted());
+        assert!(!t.is_hard_tainted());
+        assert_eq!(t.source().as_deref(), Some(SOFT_SOURCE));
+    }
+
+    #[test]
+    fn a_hard_source_replaces_a_soft_one_and_tells_the_hook_again() {
+        let t = TaintTracker::new();
+        let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+        let h = heard.clone();
+        t.on_first_mark(Box::new(move |s| h.lock().unwrap().push(s.to_string())));
+        t.mark(SOFT_SOURCE);
+        t.mark(SOFT_SOURCE);
+        t.mark("web_fetch");
+        t.mark("vault_read");
+        assert!(t.is_hard_tainted());
+        assert_eq!(t.source().as_deref(), Some("web_fetch"));
+        assert_eq!(*heard.lock().unwrap(), vec![SOFT_SOURCE, "web_fetch"]);
+        // A soft mark after a hard one changes nothing.
+        t.mark(SOFT_SOURCE);
+        assert_eq!(t.source().as_deref(), Some("web_fetch"));
+    }
+
+    #[test]
+    fn an_approved_command_taints_hard_under_its_own_name() {
+        let t = TaintTracker::new();
+        t.mark("host_run");
+        assert!(t.is_hard_tainted());
     }
 }

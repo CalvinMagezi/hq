@@ -84,14 +84,21 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
 /// `--help`) also runs once the chat read outside text: there is one long chat, so one web page in
 /// the last few messages would otherwise put a card in front of every `which`. It cannot carry
 /// anything out (no URL, no file, no program that runs another) and its output stays clean. A look
-/// at files, history or GitHub (text other people wrote) still needs a chat that read none.
+/// at files, history or GitHub (text other people wrote) still needs a chat that read none, with
+/// one exception: a chat whose only outside text came from an earlier local look (`ls`, `cat`,
+/// `git log` in a project folder, `SOFT_SOURCE`) may make another local look. That cannot carry
+/// anything out, and anything else that read outside text (a web page, mail, an approved command)
+/// makes the chat hard tainted again.
 pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
     if tool != hq_tools::host_run::TOOL || taint.is_unattended() {
         return false;
     }
     match hq_tools::host_run::read_only_probe(args) {
         Some(hq_tools::host_run::ProbeKind::Static) => true,
-        Some(hq_tools::host_run::ProbeKind::Reads) => !taint.is_tainted(),
+        Some(hq_tools::host_run::ProbeKind::Reads) => {
+            !taint.is_tainted()
+                || (!taint.is_hard_tainted() && hq_tools::host_run::local_look(args))
+        }
         None => false,
     }
 }

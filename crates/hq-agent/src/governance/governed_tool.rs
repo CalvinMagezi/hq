@@ -794,9 +794,17 @@ impl AgentTool for GovernedTool {
             || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args))
             || (tool_name == hq_tools::topic_read::TOOL
                 && !hq_tools::topic_read::output_taints(&args));
+        let args_for_mark = args.clone();
         let mut result = self.execute_governed(id, args).await;
         if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {
-            self.taint.mark(tool_name);
+            // A local look on the owner's computer taints softly (see `SOFT_SOURCE`).
+            let soft = tool_name == hq_tools::host_run::TOOL
+                && hq_tools::host_run::local_look(&args_for_mark);
+            self.taint.mark(if soft {
+                super::taint::SOFT_SOURCE
+            } else {
+                tool_name
+            });
         }
         if SEEN_URL_SOURCES.contains(&tool_name)
             && let Ok(tr) = &result

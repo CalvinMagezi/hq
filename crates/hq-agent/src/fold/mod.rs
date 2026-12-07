@@ -241,6 +241,7 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
         return Some(TAINTED_FOLD_SOURCE.to_string());
     }
     let mut unstamped = false;
+    let mut soft = None;
     for m in &view.tail {
         if is_untrusted(m) {
             return Some(UNTRUSTED_QUESTION_SOURCE.to_string());
@@ -249,16 +250,20 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
             continue;
         }
         match reply_taint(m) {
+            // A soft source (a local look on the owner's computer) never hides a hard one later.
+            ReplyTaint::Tainted(source) if crate::governance::is_soft_source(&source) => {
+                soft.get_or_insert(source);
+            }
             ReplyTaint::Tainted(source) => return Some(source),
             ReplyTaint::Unstamped => unstamped = true,
             ReplyTaint::Clean => {}
         }
     }
     if !unstamped {
-        return None;
+        return soft;
     }
     match legacy {
-        Ok(source) => source,
+        Ok(source) => source.or(soft),
         Err(()) => Some(UNREADABLE_TAINT_SOURCE.to_string()),
     }
 }
