@@ -158,6 +158,25 @@ pub struct BackendEntry {
 }
 
 impl BackendEntry {
+    /// The address of the model server's own API (not its OpenAI-style `/v1` one) when this
+    /// backend runs on an Ollama that HQ may keep warm: a model a paired machine lends, or a
+    /// server on this machine's port 11434. `None` for every other backend, which HQ never
+    /// touches. A lent model is reached through its socket, so the address is only a `Host`.
+    pub fn model_server(&self) -> Option<String> {
+        if self.kind != BackendKind::OpenaiCompatible {
+            return None;
+        }
+        if self.unix_socket.is_some() {
+            return (self.credential_env.as_deref() == Some(SHARED_MODEL_KEY_ENV))
+                .then(|| "http://localhost".to_string());
+        }
+        let endpoint = self.resolved_endpoint()?;
+        let rest = endpoint.split("://").nth(1)?;
+        let host = rest.split(['/', '?', '#']).next()?;
+        matches!(host, "localhost:11434" | "127.0.0.1:11434" | "[::1]:11434")
+            .then(|| format!("http://{host}"))
+    }
+
     /// Resolve the effective endpoint: explicit value, else the kind default.
     pub fn resolved_endpoint(&self) -> Option<String> {
         self.endpoint
@@ -258,6 +277,35 @@ pub fn read_shared_backends(path: &std::path::Path) -> Vec<SharedBackend> {
         Vec::new()
     })
 }
+
+/// The file whose presence says the owner picked another model over the ones machines lend: the
+/// hub's bridge directory, beside [`SHARED_MODELS_FILE`]. A marker and not a config key, because
+/// a lent model is never written to `config.yaml` and so has no entry there to pick.
+pub const LENT_OFF_FILE: &str = "lent-off";
+
+/// Whether the owner has turned the lent models off by picking another one.
+pub fn lent_is_off(dir: &std::path::Path) -> bool {
+    dir.join(LENT_OFF_FILE).exists()
+}
+
+/// Turn the lent models off (`off`) or back on. Nothing else about a lent model changes: it stays
+/// listed, so picking it again needs no new pairing.
+pub fn set_lent_off(dir: &std::path::Path, off: bool) -> std::io::Result<()> {
+    let marker = dir.join(LENT_OFF_FILE);
+    if off {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(&marker, b"")
+    } else {
+        match std::fs::remove_file(&marker) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// How long a backend that runs on a model server asks it to keep the model loaded after each
+/// call: Ollama's own default is five minutes, which a person reading a long answer outlasts.
+pub const KEEP_LOADED: &str = "1h";
 
 impl Default for BackendsConfig {
     fn default() -> Self {
@@ -632,6 +680,49 @@ mod tests {
         assert_eq!(chain.with_shared(&[]).primary, "luna");
         let unconfigured = BackendsConfig::default();
         assert!(!unconfigured.with_shared(&[shared]).is_configured());
+    }
+
+    #[test]
+    fn only_a_lent_model_or_a_local_ollama_is_kept_warm() {
+        let lent = SharedBackend {
+            name: "laptop".into(),
+            model: "qwen3:8b".into(),
+            socket: "/data/hq/bridge/laptop-llm.sock".into(),
+            prompted_tools: false,
+        }
+        .entry("laptop".into());
+        assert_eq!(lent.model_server().as_deref(), Some("http://localhost"));
+        let mut local = openai_entry("local");
+        local.endpoint = Some("http://localhost:11434/v1".into());
+        assert_eq!(
+            local.model_server().as_deref(),
+            Some("http://localhost:11434")
+        );
+        local.endpoint = Some("http://127.0.0.1:11434".into());
+        assert_eq!(
+            local.model_server().as_deref(),
+            Some("http://127.0.0.1:11434")
+        );
+        // A hosted API, another local port, and a socket that is not a lent model are left alone.
+        assert_eq!(openai_entry("hosted").model_server(), None);
+        local.endpoint = Some("http://localhost:8080/v1".into());
+        assert_eq!(local.model_server(), None);
+        let mut by_hand = lent.clone();
+        by_hand.credential_env = Some("MY_KEY".into());
+        assert_eq!(by_hand.model_server(), None);
+    }
+
+    #[test]
+    fn turning_the_lent_models_off_is_a_marker_that_comes_and_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!lent_is_off(dir.path()));
+        set_lent_off(dir.path(), true).unwrap();
+        assert!(lent_is_off(dir.path()));
+        set_lent_off(dir.path(), true).unwrap();
+        set_lent_off(dir.path(), false).unwrap();
+        assert!(!lent_is_off(dir.path()));
+        // Turning it back on when it was never off is not an error.
+        set_lent_off(dir.path(), false).unwrap();
     }
 
     #[test]

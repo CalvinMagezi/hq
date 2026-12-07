@@ -166,10 +166,8 @@ impl OllamaProvider {
             // Ollama strips <think> but not </think>, leaking it into content.
             "think": false,
         });
-        // Keep the model resident for 2 minutes of inactivity. The post-response
-        // unload call already evicts the model immediately; this is a fallback
-        // if that call fails (e.g., network error during the unload spawn).
-        body["keep_alive"] = serde_json::json!("2m");
+        // How long the model stays loaded is not said here: this route ignores `keep_alive`.
+        // `chat` asks the native API once the answer is in (see `crate::hold`).
         Ok(body)
     }
 }
@@ -267,24 +265,23 @@ impl LlmProvider for OllamaProvider {
             .send()
             .await
             .context("Ollama HTTP request")?;
-        // Check the loaded context once per copy, then release VRAM via the native API after the
-        // response body lands. The /v1 route silently ignores keep_alive in the request body; the
-        // native /api/generate endpoint is the only reliable way to force-unload a model.
+        // Check the loaded context once per copy. The /v1 route cannot say how long to keep the
+        // model, so once the answer is in, the native API is asked to keep it (below).
         let first_use = self
             .verified
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .insert(serving.clone());
-        let (native, unload_model) = (self.native.clone(), serving.clone());
-        tokio::spawn(async move {
-            if first_use
-                && let Some(warning) =
-                    context_shortfall(loaded_context(&native, &unload_model).await, num_ctx)
-            {
-                tracing::warn!(model = %unload_model, "{warning}");
-            }
-            let _ = unload_ollama_model_at(&native, &unload_model).await;
-        });
+        if first_use {
+            let (native, checked) = (self.native.clone(), serving.clone());
+            tokio::spawn(async move {
+                if let Some(warning) =
+                    context_shortfall(loaded_context(&native, &checked).await, num_ctx)
+                {
+                    tracing::warn!(model = %checked, "{warning}");
+                }
+            });
+        }
 
         let status = resp.status().as_u16();
         if !resp.status().is_success() {
@@ -293,6 +290,10 @@ impl LlmProvider for OllamaProvider {
         }
 
         let json: serde_json::Value = resp.json().await.context("parse Ollama response")?;
+        // The model stays loaded while HQ is using it, and is let go when the owner picks another
+        // one (`hold::release`); it no longer leaves the moment each answer lands.
+        crate::hold::ModelHandle::at(&self.native, &serving)
+            .keep_in_background(crate::hold::Keep::For(hq_core::config::KEEP_LOADED));
 
         // Parse using async-openai type so we can reuse parse_assistant_message.
         let response: async_openai::types::CreateChatCompletionResponse =
@@ -363,23 +364,19 @@ impl LlmProvider for OllamaProvider {
     }
 }
 
-/// Force-unload a model from Ollama VRAM using the native API.
-///
-/// The OpenAI-compatible `/v1/chat/completions` endpoint ignores `keep_alive`
-/// in the request body. The native `/api/generate` endpoint is the only
-/// reliable way to release a model from VRAM immediately after use.
+/// Unload a model from Ollama now, through the native API (the `/v1` route ignores `keep_alive`).
+/// Used when the owner picks another model, so the one HQ was using does not sit in memory.
 pub async fn unload_ollama_model(model: &str) -> anyhow::Result<()> {
-    unload_ollama_model_at(OLLAMA_NATIVE, model).await
-}
-
-async fn unload_ollama_model_at(native: &str, model: &str) -> anyhow::Result<()> {
-    let body = serde_json::json!({"model": model, "keep_alive": 0});
-    crate::http::SHARED_HTTP_CLIENT
-        .post(format!("{native}/api/generate"))
-        .json(&body)
-        .send()
-        .await?;
-    Ok(())
+    let model = model.strip_prefix("ollama/").unwrap_or(model);
+    // What is loaded is HQ's context copy of the model, so both names are let go.
+    let copy = alias_name(model, OllamaProvider::num_ctx(model));
+    let copy_gone = crate::hold::ModelHandle::at(OLLAMA_NATIVE, &copy)
+        .keep(crate::hold::Keep::Unload)
+        .await;
+    let plain_gone = crate::hold::ModelHandle::at(OLLAMA_NATIVE, model)
+        .keep(crate::hold::Keep::Unload)
+        .await;
+    copy_gone.and(plain_gone)
 }
 
 #[cfg(test)]
@@ -468,6 +465,49 @@ mod tests {
             assert_eq!(reply.model, "qwen3:8b");
             assert_eq!(reply.input_tokens, 12);
         }
+    }
+
+    #[tokio::test]
+    async fn after_an_answer_the_model_is_asked_to_stay_loaded_and_is_never_unloaded_by_the_call() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/create"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"status": "success"})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/chat/completions"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer("hq-ctx32768-qwen3:8b")))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/generate"))
+            .and(body_partial_json(serde_json::json!({
+                "model": "hq-ctx32768-qwen3:8b", "keep_alive": "1h"
+            })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({"done": true})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        // Any unload (keep_alive 0) fails the test.
+        Mock::given(method("POST"))
+            .and(path("/api/generate"))
+            .and(body_partial_json(serde_json::json!({ "keep_alive": 0 })))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        OllamaProvider::at(&server.uri())
+            .chat(&user("Hi."))
+            .await
+            .unwrap();
+        // The keep-alive call runs in the background; give it a moment to land.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        server.verify().await;
     }
 
     #[tokio::test]

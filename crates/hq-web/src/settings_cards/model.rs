@@ -20,7 +20,13 @@ const MAX_NAME: usize = 200;
 
 /// The card from the config and the picker's list. Pure, so its shape is testable.
 pub(super) fn build(config: &HqConfig, list: &PickerList) -> CardView {
-    let primary = config.backends.primary.clone();
+    // The backend turns run on first: a model a paired computer lends, or the configured primary.
+    let lent_now = list
+        .chain
+        .iter()
+        .find(|r| r["lent"].as_bool() == Some(true) && r["active"].as_bool() == Some(true))
+        .and_then(|r| r["backend"].as_str());
+    let primary = lent_now.map_or_else(|| config.backends.primary.clone(), str::to_string);
     let mut options: Vec<Choice> = Vec::new();
     let mut push = |value: String, label: String| {
         if options.len() < MAX_OPTIONS && !options.iter().any(|o| o.value == value) {
@@ -28,6 +34,21 @@ pub(super) fn build(config: &HqConfig, list: &PickerList) -> CardView {
         }
     };
     // The active model first, so the card always shows what is in force.
+    let lent_row = |r: &&Value| r["lent"].as_bool().unwrap_or(false);
+    let row_label = |r: &Value| {
+        format!(
+            "{} on {}",
+            r["model"].as_str().unwrap_or("Local model"),
+            r["backend"].as_str().unwrap_or("a paired computer")
+        )
+    };
+    for r in list.chain.iter().filter(lent_row) {
+        if r["active"].as_bool().unwrap_or(false)
+            && let Some(name) = r["backend"].as_str()
+        {
+            push(name.to_string(), row_label(r));
+        }
+    }
     for b in config
         .backends
         .backends
@@ -36,7 +57,13 @@ pub(super) fn build(config: &HqConfig, list: &PickerList) -> CardView {
     {
         push(b.name.clone(), label_of(b.model.as_deref(), &b.name, list));
     }
-    // Then what is already set up: choosing it needs nothing declared.
+    // Then the models paired computers lend, and what is already set up: choosing any of them
+    // needs nothing declared.
+    for r in list.chain.iter().filter(lent_row) {
+        if let Some(name) = r["backend"].as_str() {
+            push(name.to_string(), row_label(r));
+        }
+    }
     for b in config.backends.backends.iter().filter(|b| b.enabled) {
         push(b.name.clone(), label_of(b.model.as_deref(), &b.name, list));
     }
@@ -100,7 +127,11 @@ pub(super) async fn apply(state: &WsState, change: Change) -> Result<Applied, Re
     else {
         return Err(Refusal::BadValue("pick a model from the card".into()));
     };
-    let before = HqConfig::load().unwrap_or_default().backends.primary;
+    let config = HqConfig::load().unwrap_or_default();
+    let before = match hq_tools::model_control::Lent::of(&config).front {
+        Some(lent) => lent.name,
+        None => config.backends.primary,
+    };
     if let Some(expect) = &change.expect
         && expect.as_str() != Some(before.as_str())
     {

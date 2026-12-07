@@ -68,6 +68,30 @@ fn the_model_card_shows_the_active_model_first_and_what_it_is_called() {
 }
 
 #[test]
+fn a_lent_model_leads_the_card_while_it_is_in_front_and_stays_offered_when_it_is_not() {
+    let cfg = config("alpha", vec![entry("alpha", "alpha-model", true)]);
+    let lent = |active: bool| {
+        let mut l = list(Vec::new(), None);
+        l.chain = vec![json!({
+            "backend": "laptop", "model": "qwen3:8b", "lent": true, "active": active,
+        })];
+        l
+    };
+    let card = model::build(&cfg, &lent(true));
+    let row = card.row("model").unwrap();
+    assert_eq!(row.value, json!("laptop"));
+    assert_eq!(options(row), ["laptop", "alpha"]);
+    let card = model::build(&cfg, &lent(false));
+    let row = card.row("model").unwrap();
+    assert_eq!(row.value, json!("alpha"));
+    assert_eq!(options(row), ["alpha", "laptop"]);
+    match &row.control {
+        Control::Choice { options } => assert_eq!(options[1].label, "qwen3:8b on laptop"),
+        other => panic!("not a choice: {other:?}"),
+    }
+}
+
+#[test]
 fn a_disabled_backend_is_not_offered_and_the_list_is_capped() {
     let mut backends = vec![entry("off", "off-model", false)];
     for i in 0..4 {

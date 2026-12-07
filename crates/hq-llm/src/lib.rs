@@ -13,6 +13,7 @@ pub mod cost;
 pub mod decision;
 pub mod decision_report;
 pub mod forecast;
+pub mod hold;
 pub mod http;
 pub mod instrument;
 pub mod key_check;

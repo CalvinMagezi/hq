@@ -10,7 +10,7 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
-use hq_core::config::HqConfig;
+use hq_core::config::{HqConfig, SharedBackend, read_shared_backends};
 use hq_llm::copilot_catalog::{CopilotModelInfo, fetch_live_catalog};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -135,8 +135,28 @@ pub struct PickerList {
     pub chain: Vec<Value>,
 }
 
-/// Build the list from a catalog and the config. Pure, so the shape is testable.
-pub fn build_list(config: &HqConfig, catalog: &Catalog) -> PickerList {
+/// The models paired computers lend this one, and which of them turns run on first right now.
+#[derive(Debug, Default, Clone)]
+pub struct Lent {
+    /// Every lent model, whether or not the owner has picked another over them.
+    pub all: Vec<SharedBackend>,
+    /// The one in front of the chain, none when the owner picked something else.
+    pub front: Option<SharedBackend>,
+}
+
+impl Lent {
+    pub fn of(config: &HqConfig) -> Self {
+        Self {
+            all: read_shared_backends(
+                &HqConfig::bridge_dir().join(hq_core::config::SHARED_MODELS_FILE),
+            ),
+            front: config.lent_in_front(),
+        }
+    }
+}
+
+/// Build the list from a catalog, the config and the lent models. Pure, so the shape is testable.
+pub fn build_list(config: &HqConfig, catalog: &Catalog, lent: &Lent) -> PickerList {
     let backends = &config.backends;
     let model_of = |id: &str| {
         backends.backends.iter().find(|b| {
@@ -147,10 +167,14 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog) -> PickerList {
                     .is_some_and(|m| m.eq_ignore_ascii_case(id))
         })
     };
-    let primary_model = backends
-        .backend(&backends.primary)
-        .and_then(|b| b.model.clone())
-        .unwrap_or_default();
+    // A lent model in front means the configured primary is not what turns run on.
+    let primary_model = match &lent.front {
+        Some(front) => front.model.clone(),
+        None => backends
+            .backend(&backends.primary)
+            .and_then(|b| b.model.clone())
+            .unwrap_or_default(),
+    };
     let copilot: Vec<Value> = catalog
         .models
         .iter()
@@ -165,7 +189,9 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog) -> PickerList {
                 "million": context.is_some_and(|c| c >= MILLION_FLOOR),
                 "preview": m.preview,
                 "declared": model_of(&m.id).is_some(),
-                "active": !primary_model.is_empty() && m.id.eq_ignore_ascii_case(&primary_model),
+                "active": lent.front.is_none()
+                    && !primary_model.is_empty()
+                    && m.id.eq_ignore_ascii_case(&primary_model),
             })
         })
         .collect();
@@ -175,7 +201,17 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog) -> PickerList {
         .filter(|m| pickable(m))
         .map(|m| m.id.as_str())
         .collect();
-    let chain: Vec<Value> = backends
+    let lent_rows = lent.all.iter().map(|l| {
+        json!({
+            "backend": l.name,
+            "model": l.model,
+            "host": "a paired computer",
+            "copilot": false,
+            "lent": true,
+            "active": lent.front.as_ref().is_some_and(|f| f.name == l.name),
+        })
+    });
+    let configured_rows = backends
         .backends
         .iter()
         .filter(|b| b.enabled)
@@ -191,13 +227,19 @@ pub fn build_list(config: &HqConfig, catalog: &Catalog) -> PickerList {
                 "model": b.model,
                 "host": b.endpoint.as_deref().map(host_of),
                 "copilot": is_copilot_backend(b),
-                "active": b.name == backends.primary,
+                "active": lent.front.is_none() && b.name == backends.primary,
             })
-        })
-        .collect();
+        });
+    let chain: Vec<Value> = lent_rows.chain(configured_rows).collect();
     PickerList {
-        active_model: hq_core::config::resolve_session_model(config),
-        active_backend: backends.primary.clone(),
+        active_model: match &lent.front {
+            Some(front) => front.model.clone(),
+            None => hq_core::config::resolve_session_model(config),
+        },
+        active_backend: match &lent.front {
+            Some(front) => front.name.clone(),
+            None => backends.primary.clone(),
+        },
         fetched_at: catalog.fetched_at,
         stale: catalog.stale,
         note: catalog.error.as_ref().map(|e| {
@@ -237,7 +279,8 @@ pub async fn picker_list(refresh: bool) -> PickerList {
             error: None,
         }
     };
-    build_list(&config, &catalog)
+    let lent = Lent::of(&config);
+    build_list(&config, &catalog, &lent)
 }
 
 #[cfg(test)]
@@ -310,7 +353,11 @@ mod tests {
 
     #[test]
     fn only_usable_chat_models_with_tools_are_offered() {
-        let list = build_list(&config(), &fresh(summarize_catalog(&catalog_body())));
+        let list = build_list(
+            &config(),
+            &fresh(summarize_catalog(&catalog_body())),
+            &Lent::default(),
+        );
         let ids: Vec<&str> = list
             .copilot
             .iter()
@@ -321,7 +368,11 @@ mod tests {
 
     #[test]
     fn a_one_million_window_is_flagged_and_a_smaller_one_is_not() {
-        let list = build_list(&config(), &fresh(summarize_catalog(&catalog_body())));
+        let list = build_list(
+            &config(),
+            &fresh(summarize_catalog(&catalog_body())),
+            &Lent::default(),
+        );
         assert_eq!(list.copilot[0]["million"], json!(false));
         assert_eq!(list.copilot[1]["million"], json!(true));
         assert_eq!(list.copilot[1]["context"], json!(1_000_000));
@@ -329,7 +380,11 @@ mod tests {
 
     #[test]
     fn the_active_model_and_declared_backends_are_marked() {
-        let list = build_list(&config(), &fresh(summarize_catalog(&catalog_body())));
+        let list = build_list(
+            &config(),
+            &fresh(summarize_catalog(&catalog_body())),
+            &Lent::default(),
+        );
         assert_eq!(list.active_model, "alpha-1");
         assert_eq!(list.copilot[0]["active"], json!(true));
         assert_eq!(list.copilot[0]["declared"], json!(true));
@@ -338,7 +393,11 @@ mod tests {
 
     #[test]
     fn other_backends_are_listed_and_a_listed_copilot_one_is_not_repeated() {
-        let list = build_list(&config(), &fresh(summarize_catalog(&catalog_body())));
+        let list = build_list(
+            &config(),
+            &fresh(summarize_catalog(&catalog_body())),
+            &Lent::default(),
+        );
         let names: Vec<&str> = list
             .chain
             .iter()
@@ -356,10 +415,47 @@ mod tests {
             stale: false,
             error: Some("offline".into()),
         };
-        let list = build_list(&config(), &none);
+        let list = build_list(&config(), &none, &Lent::default());
         assert!(list.copilot.is_empty());
         assert_eq!(list.chain.len(), 2);
         assert!(list.note.unwrap().contains("could not be read"));
+    }
+
+    #[test]
+    fn a_lent_model_is_listed_first_and_marks_the_configured_ones_inactive_while_it_leads() {
+        let laptop = SharedBackend {
+            name: "laptop".into(),
+            model: "qwen3:8b".into(),
+            socket: "/data/hq/bridge/laptop-llm.sock".into(),
+            prompted_tools: false,
+        };
+        let catalog = fresh(summarize_catalog(&catalog_body()));
+        let leading = Lent {
+            all: vec![laptop.clone()],
+            front: Some(laptop.clone()),
+        };
+        let list = build_list(&config(), &catalog, &leading);
+        assert_eq!(list.active_model, "qwen3:8b");
+        assert_eq!(list.active_backend, "laptop");
+        assert_eq!(list.chain[0]["backend"], json!("laptop"));
+        assert_eq!(list.chain[0]["lent"], json!(true));
+        assert_eq!(list.chain[0]["active"], json!(true));
+        assert_eq!(list.copilot[0]["active"], json!(false));
+        assert!(
+            list.chain[1..]
+                .iter()
+                .all(|row| row["active"] == json!(false))
+        );
+        // Picked away from: still offered, no longer active, and the configured primary leads.
+        let passed_over = Lent {
+            all: vec![laptop],
+            front: None,
+        };
+        let list = build_list(&config(), &catalog, &passed_over);
+        assert_eq!(list.active_model, "alpha-1");
+        assert_eq!(list.chain[0]["backend"], json!("laptop"));
+        assert_eq!(list.chain[0]["active"], json!(false));
+        assert_eq!(list.copilot[0]["active"], json!(true));
     }
 
     #[test]
@@ -370,7 +466,7 @@ mod tests {
             stale: true,
             error: Some("offline".into()),
         };
-        let list = build_list(&config(), &stale);
+        let list = build_list(&config(), &stale, &Lent::default());
         assert!(list.stale);
         assert!(list.note.unwrap().starts_with("Showing the last list"));
         assert_eq!(list.copilot.len(), 2);
