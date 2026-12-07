@@ -8,15 +8,16 @@ import type { Backend } from './api'
 import type { PaneEvent } from './types'
 
 const THEME = {
-  background: '#16171a',
-  foreground: '#d7d9de',
-  cursor: '#d7d9de',
-  selectionBackground: '#3b4a6b',
+  background: '#17181b',
+  foreground: '#e6e6e7',
+  cursor: '#e6e6e7',
+  selectionBackground: '#33405e',
   black: '#2a2c31',
-  brightBlack: '#5b5e66',
+  brightBlack: '#6b6c70',
 }
 
 /** Option+Enter, which Claude Code and most shells take as a new line; Shift+Enter is sent as it. */
+const FONT_SIZE = 13
 const NEWLINE = '\x1b\r'
 const REOPEN_AFTER_MS = 500
 const REOPEN_LIMIT = 3
@@ -68,8 +69,8 @@ export class PaneTerm {
     this.inner.className = 'pane-term'
     this.el.append(this.inner)
     this.term = new Terminal({
-      fontFamily: "'SF Mono', Menlo, Monaco, 'JetBrains Mono', monospace",
-      fontSize: 13,
+      fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Monaco, monospace",
+      fontSize: FONT_SIZE,
       lineHeight: 1.15,
       scrollback: 5000,
       cursorBlink: false,
@@ -105,7 +106,22 @@ export class PaneTerm {
     this.term.open(this.inner)
     this.drawFast()
     this.refit()
+    this.measureWhenFontIsIn()
     void ready.then(() => (this.disposed ? undefined : this.connect()))
+  }
+
+  /** The bundled face loads on first use, after xterm has measured a cell in the fallback. Once it is in,
+   * a changed family makes xterm measure again, and the box is fitted to the real cell. */
+  private measureWhenFontIsIn(): void {
+    const fonts = this.inner.ownerDocument.fonts
+    if (!fonts) return
+    void fonts.load(`${FONT_SIZE}px 'JetBrains Mono'`).then(() => {
+      if (this.disposed) return
+      const family = this.term.options.fontFamily
+      this.term.options.fontFamily = 'monospace'
+      this.term.options.fontFamily = family
+      this.refit()
+    }, () => undefined)
   }
 
   /** The fast renderer, which only a terminal that is on screen holds (the page keeps a few). */

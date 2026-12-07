@@ -1,0 +1,1 @@
+**The terminals look like the screenshot you sent of your old setup.** A darker sidebar and tab bar on a slightly lighter terminal, muted rounded-square space colours, amber "Working", small orange agent marks with the status ring on the right, and JetBrains Mono (bundled, so it is the same on every Mac) for the terminal text.

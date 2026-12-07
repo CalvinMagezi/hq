@@ -32,7 +32,7 @@ export function distance(git: GitInfo | undefined): string {
   return [git.behind > 0 ? `↓${git.behind}` : '', git.ahead > 0 ? `↑${git.ahead}` : ''].filter(Boolean).join(' ')
 }
 
-const DOTS = ['#6ea8ff', '#f2c14e', '#a58bff', '#e5778a', '#6fcf97', '#56c2d6', '#f2994a', '#c28bd8']
+const DOTS = ['#83b3ba', '#d0b880', '#8ea7cf', '#ad97c6', '#9bb588', '#d5848b']
 
 /** A space keeps its colour for good: it follows the number in its id (`s7`). */
 export function dotColor(spaceId: string): string {

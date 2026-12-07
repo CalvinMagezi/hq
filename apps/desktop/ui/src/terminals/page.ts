@@ -207,7 +207,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
     else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
     else mark.append(h(doc, 'span', 'ring'))
-    row.append(mark, h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)))
+    row.append(h(doc, 'span', 'crab'), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
     row.addEventListener('click', async () => {
       await act({ type: 'show_space', space: r.space })
       await act({ type: 'show_tab', tab: r.tab })
