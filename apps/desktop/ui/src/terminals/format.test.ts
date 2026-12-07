@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agentRows, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, workingText } from './format'
+import { agentRows, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -95,5 +95,17 @@ describe('the Agents list', () => {
     const rows = agentRows(view)
     expect(workingText(rows)).toBe('1 working')
     expect(workingText([])).toBe('')
+  })
+})
+
+describe('wholePath', () => {
+  test('a whole path typed after the starting ~/ replaces it', () => {
+    expect(wholePath('~/~/code')).toBe('~/code')
+    expect(wholePath('~//Users/me/code')).toBe('/Users/me/code')
+  })
+  test('a path under the home folder is left alone', () => {
+    expect(wholePath('~/')).toBe('~/')
+    expect(wholePath('~/Documents/hq')).toBe('~/Documents/hq')
+    expect(wholePath('/tmp')).toBe('/tmp')
   })
 })

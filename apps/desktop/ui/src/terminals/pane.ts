@@ -94,16 +94,20 @@ export class PaneTerm {
         this.hooks.finished()
         return false
       }
-      if (e.type === 'keydown' && e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey) {
-        this.send(NEWLINE)
+      if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey) {
+        // The browser raises keydown, keypress and keyup for it. xterm turns a keypress into a plain
+        // Return, which Claude Code takes as "send", so every one of them is swallowed and the newline
+        // goes out once, on keydown.
+        e.preventDefault()
+        if (e.type === 'keydown') this.send(NEWLINE)
         return false
       }
       return true
     })
-    this.term.onData((data) => {
-      this.hooks.focused()
-      this.send(data)
-    })
+    // Only sends. `onData` also carries what the terminal says on its own (answers to a program's
+    // queries, focus reports), including from a pane that is out of sight; letting that move focus
+    // pulled the view back to an agent's tab. Focus follows clicks and the app's own commands.
+    this.term.onData((data) => this.send(data))
     this.term.onResize(() => this.sendSize())
     this.el.addEventListener('mousedown', () => this.hooks.focused())
   }
