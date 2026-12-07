@@ -42,13 +42,18 @@ object TurnUndo {
 
     fun body(turn: String): JSONObject = JSONObject().put("message_id", turn)
 
-    /** What one press did: notes put back, notes sent to the Trash (made by HQ), notes left as they were. */
-    data class Result(val putBack: Int, val removed: Int, val left: Int) {
-        val undone: Int get() = putBack + removed
+    /**
+     * What one press did: notes put back, notes sent to the Trash (made by HQ), topic moves undone, cleared items brought back, and
+     * everything left as it was.
+     */
+    data class Result(val putBack: Int, val removed: Int, val left: Int, val topics: Int = 0, val restored: Int = 0) {
+        val undone: Int get() = putBack + removed + topics + restored
     }
 
-    fun result(answer: JSONObject): Result =
-        Result(answer.optInt("put_back", 0).coerceAtLeast(0), answer.optInt("removed", 0).coerceAtLeast(0), answer.optInt("left", 0).coerceAtLeast(0))
+    fun result(answer: JSONObject): Result {
+        fun n(key: String) = answer.optInt(key, 0).coerceAtLeast(0)
+        return Result(n("put_back"), n("removed"), n("left"), n("topics"), n("restored"))
+    }
 
     enum class Line { All, Some, Nothing }
 
@@ -77,7 +82,8 @@ fun ChangedNotesLine(changed: ChangedNotes, modifier: Modifier = Modifier) {
     val label = stringResource(R.string.chat_changed_undo_label)
     Row(modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            said ?: pluralStringResource(R.plurals.chat_changed_notes, changed.count, changed.count),
+            said ?: if (changed.items == 0) pluralStringResource(R.plurals.chat_changed_notes, changed.count, changed.count)
+            else pluralStringResource(R.plurals.chat_changed_things, changed.count + changed.items, changed.count + changed.items),
             style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false),
         )
         if (said == null && undoable > 0) {
@@ -93,8 +99,12 @@ fun ChangedNotesLine(changed: ChangedNotes, modifier: Modifier = Modifier) {
                                 val r = TurnUndo.result(client.postJson("/api/turn/undo", TurnUndo.body(changed.turn)))
                                 when (TurnUndo.line(r)) {
                                     TurnUndo.Line.Nothing -> context.getString(R.string.chat_changed_nothing)
-                                    TurnUndo.Line.All -> context.resources.getQuantityString(R.plurals.chat_changed_undone, r.undone, r.undone)
-                                    TurnUndo.Line.Some -> context.getString(R.string.chat_changed_undone_some, r.undone, r.undone + r.left)
+                                    TurnUndo.Line.All -> context.resources.getQuantityString(
+                                        if (changed.items == 0) R.plurals.chat_changed_undone else R.plurals.chat_changed_undone_things, r.undone, r.undone,
+                                    )
+                                    TurnUndo.Line.Some -> context.getString(
+                                        if (changed.items == 0) R.string.chat_changed_undone_some else R.string.chat_changed_undone_some_things, r.undone, r.undone + r.left,
+                                    )
                                 }
                             } catch (e: HqUnavailable) {
                                 context.getString(R.string.chat_changed_failed)
