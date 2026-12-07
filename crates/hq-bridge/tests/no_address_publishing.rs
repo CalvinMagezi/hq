@@ -5,7 +5,13 @@
 
 use std::{fs, path::Path};
 
-const FORBIDDEN: &[&str] = &["presets::N0", "presets::N0DisableRelay", "PkarrPublisher", "DnsDiscovery", "address_lookup("];
+const FORBIDDEN: &[&str] = &[
+    "presets::N0",
+    "presets::N0DisableRelay",
+    "PkarrPublisher",
+    "DnsDiscovery",
+    "address_lookup(",
+];
 
 fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(dir).unwrap().flatten() {
@@ -21,12 +27,19 @@ fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 #[test]
 fn no_bridge_endpoint_publishes_or_looks_up_addresses_in_a_public_directory() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    rust_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut files,
+    );
     assert!(!files.is_empty());
     for file in files {
         let text = fs::read_to_string(&file).unwrap();
         for word in FORBIDDEN {
-            assert!(!text.contains(word), "{} uses {word}: a bridge endpoint must not use a public address directory", file.display());
+            assert!(
+                !text.contains(word),
+                "{} uses {word}: a bridge endpoint must not use a public address directory",
+                file.display()
+            );
         }
     }
 }
