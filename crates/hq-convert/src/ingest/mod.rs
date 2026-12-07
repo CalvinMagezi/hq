@@ -9,6 +9,7 @@
 mod chart;
 mod docx;
 mod docx_comments;
+mod docx_header;
 mod html;
 pub mod ir;
 mod keep;
@@ -39,6 +40,7 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
+pub use docx_header::{HeaderFooter, read_header_footer};
 pub use ir::CommentCodec;
 pub use package::Limits;
 pub use report::{ConversionReport, LossKind, Losses, Outcome, Stats, Warning};
