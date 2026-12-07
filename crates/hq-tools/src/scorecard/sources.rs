@@ -407,7 +407,7 @@ fn topic_route(db: &Database, i: &Inputs) -> Measure {
             LABEL,
             Unit::Percent,
             Better::Up,
-            "the router has not run (topics.route is off, or no message was sent from the main chat)",
+            "the router has not run (topics.route is off, or no message was sent from the main chat since it was on)",
         ),
         Ok(s) => {
             let shape = format!(

@@ -697,6 +697,8 @@ fn unrecognized_top_level_keys(raw_yaml: &str) -> Vec<String> {
 fn config_yaml(text: &str) -> figment::providers::Data<Yaml> {
     const OLD: &str = OLD_AGENT_HOST_HEADING;
     const NEW: &str = "agent_host:";
+    let cleaned = topics::without_frozen_old_defaults(text);
+    let text = cleaned.as_ref();
     let has = |key: &str| text.lines().any(|l| l.starts_with(key));
     if has(OLD) && !has(NEW) {
         let upgraded: String = text
@@ -887,7 +889,9 @@ impl HqConfig {
         if let Some(parent) = config_path.parent() {
             crate::fs_private::create_private_dir_all(parent)?;
         }
-        let yaml = serde_yaml::to_string(&updated)?;
+        let mut doc = serde_yaml::to_value(&updated)?;
+        topics::drop_default_values(&mut doc);
+        let yaml = serde_yaml::to_string(&doc)?;
         crate::fs_private::write_private(config_path, yaml)?;
         Ok(updated)
     }
