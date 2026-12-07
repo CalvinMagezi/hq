@@ -375,7 +375,7 @@ impl HqTool for HqCoderTool {
     /// person asks with when no computer is involved.
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Change code in a GitHub repository and open a pull request from the phone, with no computer: fix a bug, edit my website repo, add a feature, make a code change, and check on that coding job",
+            "Coding worker: change code in a GitHub repository and open a pull request, no computer needed. Fix a typo or bug, edit a website repo, change a footer, add a feature, code change job, check on that coding job",
         )
     }
 

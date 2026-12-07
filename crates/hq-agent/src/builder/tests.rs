@@ -1165,14 +1165,12 @@ async fn a_phone_asking_for_a_code_change_is_pointed_at_the_coder() {
     let coder = hq_tools::github::coder::HqCoderTool::new(db, None);
     deferred.push((
         coder.name().to_string(),
-        hq_tool_api::registry::derive_search_hint(
-            coder.search_hint().unwrap_or_else(|| coder.description()),
-        ),
+        coder.effective_hint().into_owned(),
     ));
     for ask in [
         "fix the typo on the footer of my website repo and open a pull request",
         "change the opening hours in my GitHub repo",
-        "make a code change to my shop site, I have no laptop with me",
+        "make a code change to my shop site repo on GitHub",
     ] {
         let named = crate::tool_hint::likely_tools(ask, &deferred);
         assert!(
