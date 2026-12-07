@@ -526,6 +526,9 @@ pub struct LaunchRequest {
     /// What this session's active sandbox grants add to the plan (`hq_db::sandbox_grants`),
     /// read again at every launch so a resumed session keeps them.
     pub grants: hq_core::grants::SandboxDelta,
+    /// Who started the session and for what (`spawned_by_kind`, `spawned_by`, `purpose`), listed with the
+    /// agent on a host that knows the field. Shown to the owner, never acted on.
+    pub meta: Vec<(String, String)>,
 }
 
 /// The HQ endpoint and the session's own token.

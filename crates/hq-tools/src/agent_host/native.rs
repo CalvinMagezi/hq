@@ -360,8 +360,15 @@ impl NativeBackend {
     fn launch_acp(&self, req: &LaunchRequest, argv: &[String]) -> Result<Launched, AgentHostError> {
         let params = acp_spawn_params(req, argv, &self.sandbox_for(req), self.idle_ttl_secs);
         let within = req.start_timeout + self.command_timeout;
-        self.call_within("agent.spawn", params, within)
-            .map_err(|e| older_host_hint(e, self.name().to_string()))?;
+        let first = self.call_within("agent.spawn", params.clone(), within);
+        match first {
+            Err(e) => match without_meta(&params, &e) {
+                Some(plain) => self.call_within("agent.spawn", plain, within),
+                None => Err(e),
+            },
+            ok => ok,
+        }
+        .map_err(|e| older_host_hint(e, self.name().to_string()))?;
         Ok(Launched {
             workspace_id: req.name.clone(),
             pane_id: req.name.clone(),
@@ -552,7 +559,33 @@ fn acp_spawn_params(
     if let Some(model) = &req.acp_model {
         params["model"] = json!(model);
     }
+    add_meta(&mut params, req);
     params
+}
+
+/// The starter's note about the agent, sent only when there is one.
+fn add_meta(params: &mut Value, req: &LaunchRequest) {
+    if req.meta.is_empty() {
+        return;
+    }
+    let meta: serde_json::Map<String, Value> = req
+        .meta
+        .iter()
+        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+        .collect();
+    params["meta"] = Value::Object(meta);
+}
+
+/// A host that predates `meta` refuses the whole spawn for the unknown field. The note is only
+/// a label, so the spawn goes ahead without it.
+fn without_meta(params: &Value, error: &AgentHostError) -> Option<Value> {
+    let refused = matches!(error, AgentHostError::Api { code, .. } if code == "invalid_params");
+    if !refused || params.get("meta").is_none() {
+        return None;
+    }
+    let mut plain = params.clone();
+    plain.as_object_mut()?.remove("meta");
+    Some(plain)
 }
 
 /// The program and arguments to start. A wrapper command runs through a shell,
@@ -776,13 +809,20 @@ impl HostBackend for NativeBackend {
                 .collect::<Vec<_>>()
         });
         let req = &self.with_hooks(req)?;
-        let params = json!({
+        let mut params = json!({
             "name": req.name, "argv": argv_for(req), "cwd": req.cwd,
             "agent": req.kind, "resume_argv": resume, "env": env,
             "sandbox": self.sandbox_for(req),
             "idle_ttl_secs": self.idle_ttl_secs,
         });
-        let spawned = self.call("agent.spawn", params)?;
+        add_meta(&mut params, req);
+        let spawned = match self.call("agent.spawn", params.clone()) {
+            Err(e) => match without_meta(&params, &e) {
+                Some(plain) => self.call("agent.spawn", plain)?,
+                None => return Err(e),
+            },
+            Ok(spawned) => spawned,
+        };
         // A kind without a rule file has no state to wait for, but it still needs a
         // drawn screen: a prompt typed before its interface is up is lost.
         let detected = spawned.get("state").is_some_and(|s| !s.is_null());
@@ -1228,6 +1268,35 @@ mod tests {
         assert!(own_host_dir(&tmp.path().join("mine"), &real));
     }
 
+    #[test]
+    fn a_starters_note_goes_with_the_spawn_only_when_there_is_one() {
+        let mut r = req("claude", None);
+        let mut params = json!({"name": "x"});
+        add_meta(&mut params, &r);
+        assert!(params.get("meta").is_none());
+        r.meta = vec![("spawned_by_kind".into(), "ask".into())];
+        add_meta(&mut params, &r);
+        assert_eq!(params["meta"]["spawned_by_kind"], "ask");
+    }
+
+    #[test]
+    fn a_host_that_refuses_the_note_gets_the_spawn_again_without_it() {
+        let params = json!({"name": "x", "meta": {"purpose": "p"}});
+        let refused = AgentHostError::Api {
+            code: "invalid_params".into(),
+            message: "unknown field".into(),
+        };
+        let plain = without_meta(&params, &refused).unwrap();
+        assert!(plain.get("meta").is_none());
+        assert_eq!(plain["name"], "x");
+        let other = AgentHostError::Api {
+            code: "name_taken".into(),
+            message: "x".into(),
+        };
+        assert!(without_meta(&params, &other).is_none());
+        assert!(without_meta(&json!({"name": "x"}), &refused).is_none());
+    }
+
     fn req(kind: &str, command: Option<&str>) -> LaunchRequest {
         LaunchRequest {
             name: "a".into(),
@@ -1246,6 +1315,7 @@ mod tests {
             strict: false,
             unsandboxed: None,
             grants: Default::default(),
+            meta: Vec::new(),
         }
     }
 

@@ -7,6 +7,7 @@ use crate::error::HostError;
 use crate::exe_stamp::ExeStamp;
 use crate::host::{Host, McpEndpoint, PaneInfo, PaneStatus, ReadSource, SpawnSpec, Transport};
 use crate::proto::{ErrorBody, MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
+use crate::spawn_params::McpParams;
 use crate::token;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -804,6 +805,7 @@ impl Conn {
                 spec.idle_ttl = p.idle_ttl_secs.map(Duration::from_secs);
                 spec.transport = Transport::parse(p.transport.as_deref()).map_err(host_err)?;
                 spec.model = p.model;
+                spec.meta = crate::spawn_params::clean_meta(p.meta).map_err(host_err)?;
                 spec.mcp = p.mcp.map(|m| McpEndpoint {
                     url: m.url,
                     token: m.token,
@@ -1155,13 +1157,9 @@ struct SpawnParams {
     mcp: Option<McpParams>,
     /// The model an ACP agent is switched to once its session is open.
     model: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct McpParams {
-    url: String,
-    token: String,
+    /// What the starter says about the agent: who started it, for what. Shown with the agent.
+    #[serde(default)]
+    meta: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -1459,6 +1457,7 @@ fn info_json(i: &PaneInfo) -> Value {
     };
     json!({
         "name": i.name,
+        "meta": i.meta,
         "argv": i.argv,
         "agent": i.agent,
         "resumable": i.resumable,

@@ -154,6 +154,25 @@ pub(super) struct Launch<'a> {
     pub(super) policy: Option<&'a hq_core::command_policy::Policy>,
 }
 
+/// What a host is told about who started a session and why, so a window that lists the host's
+/// agents (the desktop app's Helpers) can group them without asking HQ. Display only.
+fn launch_meta(l: &Launch<'_>) -> Vec<(String, String)> {
+    let mut meta = vec![
+        (
+            "spawned_by_kind".to_string(),
+            l.origin.unwrap_or("user").to_string(),
+        ),
+        ("purpose".to_string(), l.purpose.as_str().to_string()),
+    ];
+    if let Some((parent, _)) = l.parent {
+        meta.push(("spawned_by".to_string(), parent.to_string()));
+    }
+    if !l.label.is_empty() {
+        meta.push(("label".to_string(), l.label.chars().take(80).collect()));
+    }
+    meta
+}
+
 /// Copilot's default start allows every tool and denies a fixed list; under a policy the
 /// denies are the policy's. A profile with its own arguments is left as it is.
 pub(super) fn with_policy_args(
@@ -679,6 +698,7 @@ async fn launch_with(
         strict,
         unsandboxed,
         grants,
+        meta: launch_meta(&l),
     };
     let began = std::time::Instant::now();
     let host = l.host.clone();

@@ -142,6 +142,7 @@ fn a_reported_conversation_id_becomes_the_hosts_restart_command() {
             strict: false,
             unsandboxed: None,
             grants: Default::default(),
+            meta: vec![],
         })
         .unwrap();
     let mut client = Client::connect(&dir).unwrap();

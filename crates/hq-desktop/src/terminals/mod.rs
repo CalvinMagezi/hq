@@ -10,6 +10,7 @@ pub mod layout;
 pub mod menu;
 pub mod notices;
 pub mod own_host;
+pub mod presence_out;
 pub mod procs;
 pub mod session;
 pub mod store;
