@@ -214,7 +214,7 @@ manifest and each channel pointer with that ECDSA P-256 key (`<file>.ecdsa`, DER
 checks it with the system `openssl`. The fallback key is embedded in `install.sh` as
 `FALLBACK_PUBKEY`; `scripts/check-site-install-scripts.sh` fails the site build if that differs from
 the committed key. It is only used when the stronger check is unavailable, and `hq update` never
-uses it. The key ceremony is `scripts/release/fallback-key.sh`; the secret is `FALLBACK_SIGNING_KEY`.
+uses it. The key ceremony is one command for the owner, `scripts/release/fallback-setup.sh` (it runs `fallback-key.sh`, stores the secret `FALLBACK_SIGNING_KEY` with `gh`, writes the public key and the `install.sh` line, and opens the pull request); a lost key is replaced by running it again with `--rotate`.
 The release job requires the second signature on the build it makes (`verify.sh --require-fallback`); older releases have none and are still verified by minisign alone. Until the key is made, `FALLBACK_PUBKEY` is empty and `install.sh` behaves as before.
 
 The public key is resolved in this order:
