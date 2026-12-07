@@ -135,11 +135,13 @@ mod tests {
     }
 
     #[test]
-    fn an_hq_made_name_and_other_chats_add_nothing() {
+    fn an_hq_made_name_is_listed_and_other_chats_add_nothing() {
         let (db, main) = db_with_topic("Guess", NameSource::Hq);
         let mut h = History::default();
         append_if(&mut h, &db, &main);
-        assert!(h.messages.is_empty());
+        assert_eq!(h.messages.len(), 1);
+        assert!(h.messages[0].content.contains("Guess"));
+        let mut h = History::default();
         let (db, _) = db_with_topic("Website", NameSource::Owner);
         let other = db
             .with_conn(|c| hq_db::chat::create_thread(c, "Side", "user", "user"))

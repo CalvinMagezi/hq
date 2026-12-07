@@ -104,7 +104,7 @@ mod tests {
     }
 
     #[test]
-    fn it_lists_owner_names_sorted_and_leaves_hq_names_out() {
+    fn it_lists_owner_and_hq_names_sorted() {
         let conn = testkit::migrated();
         let (thread, m) = testkit::main_with_messages(&conn, 4);
         topic(&conn, &thread, &m[0], "Website", NameSource::Owner);
@@ -112,7 +112,7 @@ mod tests {
         topic(&conn, &thread, &m[2], "Guessed by HQ", NameSource::Hq);
         let index = model_index(&conn, &thread, MAX_ENTRIES).unwrap();
         let tags: Vec<&str> = index.entries.iter().map(|e| e.tag.as_str()).collect();
-        assert_eq!(tags, ["fees", "website"]);
+        assert_eq!(tags, ["fees", "guessed-by-hq", "website"]);
         assert_eq!(index.more, 0);
     }
 

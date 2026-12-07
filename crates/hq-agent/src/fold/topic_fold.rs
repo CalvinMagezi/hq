@@ -7,7 +7,7 @@
 //!   the fold's input, and the summary is asked to keep one short section per tag, loose chat last.
 //!   Blocks stop mixing subjects, so a later `history_restore #tag` or a topic card can point into
 //!   them. Only topics whose name a model may be shown ([`hq_db::topics::trust::model_name`]) are
-//!   labelled; a topic HQ named itself is left as loose chat here.
+//!   labelled, HQ-made names included (as one short plain line).
 //! * **The cut.** Blocks are contiguous and append-only, so a topic's stretch cannot be skipped. What
 //!   can be done is to stop the cut inside the stretch the owner is in right now: the newest
 //!   messages of the topic in front stay as they were said, up to half a tail more than the target,

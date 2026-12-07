@@ -258,12 +258,13 @@ mod tests {
     }
 
     #[test]
-    fn an_hq_made_name_hides_the_summary_too() {
+    fn an_hq_made_name_shows_the_summary_too() {
         let conn = testkit::migrated();
         let (topic, ids) = topic_with(&conn, 2, "Guess", NameSource::Hq);
         summary::save(&conn, &topic, "s", "l", &ids[1], false, "m").unwrap();
         let row = store::get(&conn, &topic).unwrap().unwrap();
-        assert_eq!(summary_for_model(&conn, &row).unwrap(), None);
+        let shown = summary_for_model(&conn, &row).unwrap().unwrap();
+        assert_eq!(shown.name, "Guess");
     }
 
     #[test]

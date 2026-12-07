@@ -11,8 +11,8 @@
 //! * `bring_back`: a settled topic returns as a card.
 //!
 //! Every change is a topic event with actor `hq`, so the owner's Undo works exactly as for their
-//! own folds. A topic HQ makes carries an HQ-made name, which never reaches a model
-//! (`hq_db::topics::trust`). `fold`, `suggest` and `settle` file messages, hide a topic or put
+//! own folds. A topic HQ makes carries an HQ-made name, which a model sees as one short
+//! plain line (`hq_db::topics::trust`). `fold`, `suggest` and `settle` file messages, hide a topic or put
 //! words on the owner's screen, so governance refuses them once the chat has read outside text
 //! (`governance::tainted_calls::topic_refusal`); a helper or an outside caller never gets here.
 
@@ -389,7 +389,7 @@ mod tests {
         let topic = out["topic"].as_str().unwrap().to_string();
         db.with_conn(|c| {
             let t = store::resolve(c, &topic)?.unwrap();
-            assert_eq!(t.name_source, NameSource::Hq, "an HQ-made name never reaches a model");
+            assert_eq!(t.name_source, NameSource::Hq, "a topic HQ makes carries an HQ-made name");
             let (actor, by): (String, String) = c.query_row(
                 "SELECT (SELECT actor FROM topic_events ORDER BY id DESC LIMIT 1), folded_by FROM topic_folds",
                 [],
