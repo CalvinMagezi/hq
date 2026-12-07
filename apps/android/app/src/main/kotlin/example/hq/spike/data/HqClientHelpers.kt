@@ -49,6 +49,16 @@ suspend fun HqClient.revokeUnsandboxed(id: String) {
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/revoke-unsandboxed").post(HqClient.EMPTY_JSON).build()) { }
 }
 
+/** What one press of Stop everything did: the server's one-sentence receipt, and whether every step went through. */
+data class StopEverythingResult(val summary: String, val complete: Boolean)
+
+/** Takes back every permission, declines what waits, ends sandbox-off approvals and stops every helper. Nothing is kept, so there is nothing to send. */
+suspend fun HqClient.stopEverything(): StopEverythingResult =
+    send(authed("/api/stop-everything").post(HqClient.EMPTY_JSON).build()) { text ->
+        val json = JSONObject(text)
+        StopEverythingResult(json.optString("summary"), (json.optJSONObject("report")?.optJSONArray("failed")?.length() ?: 0) == 0)
+    }
+
 /** Opens the chat that follows this helper, making one if no chat does yet; returns that chat's id. Asking again returns the same chat. */
 suspend fun HqClient.followHelper(id: String): String =
     send(authed("/api/harness-sessions/${java.net.URLEncoder.encode(id, "UTF-8")}/adopt").post(HqClient.EMPTY_JSON).build()) { JSONObject(it).optString("thread_id") }

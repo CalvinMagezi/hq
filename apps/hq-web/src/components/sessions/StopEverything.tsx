@@ -54,7 +54,7 @@ export function StopEverythingDialog({ onClose, onStopped }: { onClose: () => vo
         {t('stop_everything_keep')}
       </button>
       <button type="button" onClick={() => void stop()} disabled={busy} aria-busy={busy || undefined} className="a-btn danger">
-        {busy ? t('stop_everything_busy') : t('stop_everything_act')}
+        {busy ? t('confirm_busy_stopping') : t('stop_everything_act')}
       </button>
     </>
   )

@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -67,7 +68,10 @@ fun HelpersScreen(shownUi: HelpersUi, actions: HelpersActions) {
     val ui = shownUi.copy(words = example.hq.spike.ui.shell.rememberWords())
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Chips(ui, actions)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { Chips(ui, actions) }
+                StopEverythingPill(Modifier.padding(end = 16.dp)) { actions.onStopEverythingAsk(true) }
+            }
             Feed(ui, actions)
         }
         StartButton(Modifier.align(Alignment.BottomEnd).padding(16.dp), actions.onStartOpen)
@@ -93,6 +97,12 @@ private fun Chips(ui: HelpersUi, actions: HelpersActions) {
             }
         }
     }
+}
+
+/** Always there at the top of Helpers, whatever the filter and whether or not any helper runs: the one control that takes everything back. */
+@Composable
+private fun StopEverythingPill(modifier: Modifier, onClick: () -> Unit) {
+    OutlineButton(stringResource(R.string.stop_everything_act), modifier.testTag("stop-everything"), color = Mts.DangerText, onClick = onClick)
 }
 
 @Composable
