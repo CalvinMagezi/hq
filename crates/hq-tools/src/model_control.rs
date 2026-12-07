@@ -471,7 +471,7 @@ pub async fn switch_primary(
     let lent = picker::Lent::of(&config);
     // What turns run on now: a model a paired computer lends leads the chain while it is on.
     let before = match &lent.front {
-        Some(front) => front.model.clone(),
+        Some(front) => hq_core::model_server::plain_name(&front.model),
         None => resolve_session_model(&config),
     };
     let previous_primary = match &lent.front {
@@ -494,8 +494,8 @@ pub async fn switch_primary(
             backend: picked.name.clone(),
             previous_primary,
             previous_model: before,
-            model: Some(picked.model.clone()),
-            active_model: picked.model.clone(),
+            model: Some(hq_core::model_server::plain_name(&picked.model)),
+            active_model: hq_core::model_server::plain_name(&picked.model),
             declared: None,
         });
     }
@@ -559,9 +559,11 @@ fn lent_named<'a>(
     name: &str,
 ) -> Option<&'a hq_core::config::SharedBackend> {
     let needle = name.trim();
-    lent.all
-        .iter()
-        .find(|l| l.name.eq_ignore_ascii_case(needle) || l.model.eq_ignore_ascii_case(needle))
+    lent.all.iter().find(|l| {
+        l.name.eq_ignore_ascii_case(needle)
+            || l.model.eq_ignore_ascii_case(needle)
+            || hq_core::model_server::plain_name(&l.model).eq_ignore_ascii_case(needle)
+    })
 }
 
 /// After a switch away from a model that runs on an Ollama (lent by a paired computer, or local),
