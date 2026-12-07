@@ -612,3 +612,81 @@ async fn a_range_of_only_off_the_record_messages_is_folded_without_a_model() {
     let blocks = db.with_conn(|c| thread_folds::active(c, &t)).unwrap();
     assert!(blocks[0].summary.contains("off the record"));
 }
+
+/// Remembers the rules and the input it was given.
+struct Capture {
+    seen: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+#[async_trait]
+impl Summarizer for Capture {
+    fn model(&self) -> String {
+        "capture".into()
+    }
+    async fn summarize(&self, rules: &str, input: &str) -> Result<String> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push((rules.to_string(), input.to_string()));
+        Ok("Goal as of this block: test\n- FACT: kept".into())
+    }
+}
+
+/// A main chat of 14 messages where messages 4 to 12 are filed in the owner's topic "shop", the
+/// newest owner message among them: the topic in front.
+fn main_chat_in_a_topic(db: &Database) -> String {
+    hq_db::owner_prefs::set(db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+    db.with_conn(|conn| {
+        use hq_db::topics::{filing, store};
+        let main = hq_db::chat::main_thread(conn)?.thread_id;
+        let topic = store::create(conn, &main, "Shop", store::NameSource::Owner, None)?;
+        for i in 0..14 {
+            let role = if i % 2 == 0 { "user" } else { "assistant" };
+            let m = add_message(conn, &main, role, &format!("FACT: item {i}"))?;
+            if (4..13).contains(&i) {
+                filing::file(conn, &m.message_id, &topic.id, filing::Source::Composer)?;
+            }
+        }
+        Ok(main)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_fold_labels_messages_with_their_topic_and_keeps_the_stretch_in_front() {
+    let db = Database::open_memory().unwrap();
+    let main = main_chat_in_a_topic(&db);
+    let s = Capture {
+        seen: Default::default(),
+    };
+    let done = fold_thread(&db, &main, &cfg(6), &s).await.unwrap();
+    let FoldOutcome::Folded { messages, .. } = &done[0] else {
+        panic!("{done:?}");
+    };
+    // The age rule would fold 8; the topic's stretch (4 to 12) is kept as far as 1.5 tails allow.
+    assert_eq!(*messages, 6);
+    let (rules, input) = s.seen.lock().unwrap()[0].clone();
+    assert!(rules.contains("SECTIONS"), "{rules}");
+    assert!(input.contains(", #shop):"), "{input}");
+    assert!(input.contains("FACT: item 3") && !input.contains("FACT: item 6"));
+}
+
+#[tokio::test]
+async fn with_topic_aware_off_a_fold_is_age_and_size_only() {
+    let db = Database::open_memory().unwrap();
+    let main = main_chat_in_a_topic(&db);
+    let s = Capture {
+        seen: Default::default(),
+    };
+    let off = ContextFoldConfig {
+        topic_aware: false,
+        ..cfg(6)
+    };
+    let done = fold_thread(&db, &main, &off, &s).await.unwrap();
+    let FoldOutcome::Folded { messages, .. } = &done[0] else {
+        panic!("{done:?}");
+    };
+    assert_eq!(*messages, 8);
+    let (rules, input) = s.seen.lock().unwrap()[0].clone();
+    assert!(!rules.contains("SECTIONS") && !input.contains("#shop"));
+}
