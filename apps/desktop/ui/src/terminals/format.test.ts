@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -150,5 +150,14 @@ describe('the mark on a tab', () => {
     expect(tabNeed(rows, 'b2')).toBe('working')
     expect(tabNeed(rows, 'b3')).toBeUndefined()
     expect(tabNeed(rows, 'zz')).toBeUndefined()
+  })
+})
+
+describe('a dropped path for the shell', () => {
+  test('plain paths stay as they are, others are quoted safely', () => {
+    expect(shellQuote('/Users/me/code/hq')).toBe('/Users/me/code/hq')
+    expect(shellQuote('/Users/me/My Files/a b.txt')).toBe("'/Users/me/My Files/a b.txt'")
+    expect(shellQuote("/tmp/it's")).toBe("'/tmp/it'\\''s'")
+    expect(shellQuote('/tmp/$(rm -rf x)')).toBe("'/tmp/$(rm -rf x)'")
   })
 })
