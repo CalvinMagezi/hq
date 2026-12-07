@@ -10,14 +10,16 @@
 <body>
   <div id="app">
     <aside id="side">
+      <div id="side-grip" role="separator" aria-orientation="vertical" title="Drag to resize, double-click to reset"></div>
+      <div id="side-top"><button type="button" id="toggle-side" class="icon" aria-label="Collapse sidebar"></button></div>
       <section class="side-block side-hq">
         <div id="hq-views"></div>
       </section>
       <section class="side-block side-spaces">
-        <div class="side-head"><span>Spaces</span><button type="button" id="add-space" class="icon" title="New space (Cmd N)" aria-label="New space">+</button></div>
+        <div class="side-head"><span>Spaces</span><button type="button" id="add-space" class="icon" title="New space (Cmd N)" aria-label="New space"></button></div>
         <div id="new-space" hidden>
           <input id="new-space-input" type="text" spellcheck="false" autocomplete="off" placeholder="Folder, such as ~/Documents" aria-label="Folder for the new space">
-          <button type="button" id="choose-folder" class="choose">Choose in Finder… <kbd>⌘O</kbd></button>
+          <button type="button" id="choose-folder" class="choose"><span class="choose-label">Choose in Finder…</span><kbd>⌘O</kbd></button>
           <p id="new-space-error" class="error"></p>
           <div id="new-space-list"></div>
         </div>

@@ -1,8 +1,10 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
 import type { Backend } from './api'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText, type AgentRow } from './format'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow } from './format'
+import { icon, type IconName } from './icons'
 import { PaneTerm } from './pane'
+import * as side from './sidebar'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, Space, Tab, View } from './types'
 
@@ -15,11 +17,11 @@ const KEEP_HIDDEN = 8
 type Attrs = Record<string, string>
 
 /** HQ's own places, shown over the stage. The first three are pages of the web app. */
-const HQ_VIEWS: Array<{ view: string; label: string; title: string }> = [
-  { view: 'web:/chat', label: 'Chat', title: 'Chat (Option Cmd 2)' },
-  { view: 'web:/inbox', label: 'Needs you', title: 'Needs you (Option Cmd 3)' },
-  { view: 'web:/notes', label: 'Notes and topics', title: 'Notes and topics (Option Cmd 1)' },
-  { view: 'hub', label: 'This computer', title: 'Pairing, helpers and settings of this computer' },
+const HQ_VIEWS: Array<{ view: string; label: string; title: string; icon: IconName }> = [
+  { view: 'web:/chat', label: 'Chat', title: 'Chat (Option Cmd 2)', icon: 'chat' },
+  { view: 'web:/inbox', label: 'Needs you', title: 'Needs you (Option Cmd 3)', icon: 'bell' },
+  { view: 'web:/notes', label: 'Notes and topics', title: 'Notes and topics (Option Cmd 1)', icon: 'notes' },
+  { view: 'hub', label: 'This computer', title: 'Pairing, helpers and settings of this computer', icon: 'computer' },
 ]
 
 function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = '', attrs: Attrs = {}): HTMLElementTagNameMap[K] {
@@ -55,6 +57,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let lastTabs = ''
   let busy = false
   let stopped = false
+  let sidebar = side.load(localStorage)
+  let dragging = false
   const unlisteners: Array<() => void> = []
   /** Settles when the terminal host runs (or could not be started, which the foot says). */
   let hostSettled = false
@@ -125,6 +129,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const space = layout && activeSpace(layout)
     const tab = activeTab(space)
     if (command === 'new_space') return openNewSpace()
+    if (command === 'toggle_sidebar') return setSide(side.toggled(sidebar))
     if (!space || !tab) return
     const pane = tab.focus
     const go = (a: Action) => void act(a)
@@ -168,20 +173,31 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   function spaceRow(space: Space, on: boolean, v: View): HTMLElement {
-    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id })
-    const dot = h(doc, 'span', 'dot')
-    dot.style.background = dotColor(space.id)
     const git = v.git[space.id]
-    const nameEl = h(doc, 'span', 'name', spaceTitle(space), { title: 'Double-click to rename' })
+    const title = spaceTitle(space)
+    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, git?.branch ? `Branch ${git.branch}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
+    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id, title: tip })
+    const dot = h(doc, 'span', 'dot', initial(title))
+    dot.style.background = dotColor(space.id)
+    const nameEl = h(doc, 'span', 'name', title)
     nameEl.addEventListener('dblclick', (e) => {
       e.stopPropagation()
-      renameIn(nameEl, spaceTitle(space), (name) => void act({ type: 'rename_space', space: space.id, name }))
+      renameIn(nameEl, title, (name) => void act({ type: 'rename_space', space: space.id, name }))
     })
-    row.append(dot, nameEl)
-    if (git?.branch) row.append(h(doc, 'span', 'branch', git.branch))
+    const line = h(doc, 'span', 'line')
+    line.append(nameEl)
     const dist = distance(git)
-    if (dist) row.append(h(doc, 'span', 'dist', dist))
-    const close = h(doc, 'button', 'close', '×', { title: 'Close space', 'aria-label': 'Close space' })
+    if (dist) line.append(h(doc, 'span', 'dist', dist))
+    const stack = h(doc, 'span', 'stack')
+    stack.append(line)
+    if (git?.branch) {
+      const sub = h(doc, 'span', 'sub')
+      sub.append(icon(doc, 'branch', 11), h(doc, 'span', 'branch', git.branch))
+      stack.append(sub)
+    }
+    row.append(dot, stack)
+    const close = h(doc, 'button', 'close', '', { title: 'Close space', 'aria-label': 'Close space' })
+    close.append(icon(doc, 'close', 11))
     close.addEventListener('click', (e) => {
       e.stopPropagation()
       void act({ type: 'close_space', space: space.id })
@@ -196,7 +212,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   function hqRow(entry: (typeof HQ_VIEWS)[number]): HTMLElement {
     const row = h(doc, 'div', current === entry.view ? 'row on' : 'row', '', { role: 'button', tabindex: '0', title: entry.title })
-    row.append(h(doc, 'span', 'name', entry.label))
+    row.append(icon(doc, entry.icon), h(doc, 'span', 'name', entry.label))
     row.addEventListener('click', () => void backend.show(entry.view).catch((e) => (footEl.textContent = String(e))))
     return row
   }
@@ -207,6 +223,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
     else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
     else mark.append(h(doc, 'span', 'ring'))
+    row.title = `${r.label}: ${r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : 'idle'} for ${elapsed(r.secs)}`
     row.append(h(doc, 'span', 'crab'), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
     row.addEventListener('click', async () => {
       await act({ type: 'show_space', space: r.space })
@@ -400,6 +417,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let suggestTimer: ReturnType<typeof setTimeout> | undefined
 
   function openNewSpace(): void {
+    // A folded sidebar has no room for the field: open it first.
+    if (sidebar.collapsed) setSide(side.toggled(sidebar))
     if (!newSpace.hidden) {
       newSpaceInput.focus()
       newSpaceInput.select()
@@ -480,7 +499,71 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
   }
   $('choose-folder').addEventListener('click', () => void chooseInFinder())
+  $('add-space').append(icon(doc, 'plus', 14))
   $('add-space').addEventListener('click', () => (newSpace.hidden ? openNewSpace() : closeNewSpace()))
+  $('choose-folder').prepend(icon(doc, 'folder', 14))
+
+  // ---- the sidebar's width -------------------------------------------------------------------
+  const appEl = $('app')
+  const toggle = $('toggle-side')
+  toggle.append(icon(doc, 'sidebar', 15))
+  /** The newest width not yet given to the shell; only one call is in flight at a time. */
+  let wanted: number | undefined
+  let telling = false
+  async function tell(): Promise<void> {
+    if (telling) return
+    telling = true
+    try {
+      while (wanted !== undefined) {
+        const width = wanted
+        wanted = undefined
+        await backend.setSidebar(width).catch(() => undefined)
+      }
+    } finally {
+      telling = false
+    }
+  }
+  /** Draws the sidebar at `next` and, unless a drag is still going, keeps it for next time. */
+  function setSide(next: side.Side, keep = true): void {
+    sidebar = next
+    const px = side.shown(next)
+    appEl.style.setProperty('--side-w', `${px}px`)
+    appEl.classList.toggle('rail', next.collapsed)
+    toggle.title = next.collapsed ? 'Show sidebar (Cmd B)' : 'Hide sidebar (Cmd B)'
+    toggle.setAttribute('aria-label', next.collapsed ? 'Show sidebar' : 'Hide sidebar')
+    wanted = px
+    void tell()
+    if (keep) {
+      side.save(localStorage, next)
+      refitAll()
+    }
+  }
+  function refitAll(): void {
+    for (const t of terms.values()) t.refit()
+  }
+  toggle.addEventListener('click', () => setSide(side.toggled(sidebar)))
+  const grip = $('side-grip')
+  grip.addEventListener('dblclick', () => setSide({ width: side.DEFAULT, collapsed: false }))
+  grip.addEventListener('pointerdown', (down) => {
+    down.preventDefault()
+    grip.setPointerCapture(down.pointerId)
+    const from = sidebar
+    dragging = true
+    appEl.classList.add('resizing')
+    const move = (e: PointerEvent) => setSide(side.dragged(from, e.clientX - down.clientX), false)
+    const up = () => {
+      dragging = false
+      appEl.classList.remove('resizing')
+      grip.removeEventListener('pointermove', move)
+      grip.removeEventListener('pointerup', up)
+      grip.removeEventListener('pointercancel', up)
+      setSide(sidebar)
+    }
+    grip.addEventListener('pointermove', move)
+    grip.addEventListener('pointerup', up)
+    grip.addEventListener('pointercancel', up)
+  })
+  setSide(sidebar, false)
 
   // ---- keeping up ----------------------------------------------------------------------------
   async function refresh(): Promise<void> {
@@ -495,8 +578,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
   }
 
+  // While the sidebar is being dragged the shells keep their size; they follow once it lets go.
   const resizer = new ResizeObserver(() => {
-    for (const t of terms.values()) t.refit()
+    if (!dragging) refitAll()
   })
   resizer.observe(stage)
 

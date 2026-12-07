@@ -26,6 +26,12 @@ export function spaceTitle(space: Space): string {
   return space.name ?? folderName(space.folder)
 }
 
+/** The letter a collapsed sidebar shows for a space: the first letter or digit of its title. */
+export function initial(title: string): string {
+  const match = title.match(/[\p{L}\p{N}]/u)
+  return match ? match[0].toUpperCase() : '·'
+}
+
 /** `↓29`, `↑1`, both, or nothing. */
 export function distance(git: GitInfo | undefined): string {
   if (!git) return ''

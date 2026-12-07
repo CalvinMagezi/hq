@@ -12,6 +12,7 @@
     "allow-terminals-complete",
     "allow-terminals-choose-folder",
     "allow-workspace-show",
+    "allow-workspace-sidebar",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ],
