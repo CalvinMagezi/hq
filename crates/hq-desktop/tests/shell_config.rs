@@ -115,12 +115,13 @@ fn the_web_view_is_locked_down() {
     }
 }
 
-/// The permissions of one capability file, after checking it is for that window alone.
+/// The permissions of one capability file, after checking it is for that web view alone.
 fn capability(name: &str) -> BTreeSet<String> {
     let cap = json(&shell().join(format!("src-tauri/capabilities/{name}.json")));
     assert_eq!(cap["identifier"], name);
-    assert_eq!(cap["windows"], serde_json::json!([name]));
-    assert!(cap.get("remote").is_none() && cap.get("webviews").is_none());
+    // The pages share one window, so a capability is for one web view, never for the window.
+    assert_eq!(cap["webviews"], serde_json::json!([name]));
+    assert!(cap.get("remote").is_none() && cap.get("windows").is_none());
     let granted: BTreeSet<String> = cap["permissions"]
         .as_array()
         .unwrap()
@@ -188,6 +189,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "terminal_resize",
                 "terminal_detach",
                 "terminals_complete",
+                "workspace_show",
             ]
             .map(String::from)
         )
@@ -252,13 +254,22 @@ fn the_shell_has_no_plugin_and_so_no_login_item_shell_access_or_updater() {
 }
 
 #[test]
-fn every_window_is_made_in_code_with_a_navigation_guard_and_no_new_windows() {
+fn the_one_window_and_its_three_web_views_are_made_in_code_each_with_a_navigation_guard() {
     let main = read(&shell().join("src-tauri/src/main.rs"));
-    // The control window, the Terminals window and the HQ window.
-    assert_eq!(main.matches("WebviewWindowBuilder::new").count(), 3);
-    assert_eq!(main.matches(".on_navigation(").count(), 3);
-    assert_eq!(main.matches("NewWindowResponse::Deny").count(), 3);
-    assert!(main.contains("app_page_allowed") && main.contains("navigation_allowed"));
+    assert!(
+        !main.contains("WebviewWindowBuilder"),
+        "main.rs makes a window"
+    );
+    let workspace = read(&shell().join("src-tauri/src/workspace.rs"));
+    // One window; in it the Terminals page, the control page and the HQ web app.
+    assert_eq!(workspace.matches("WindowBuilder::new").count(), 1);
+    assert_eq!(workspace.matches("WebviewBuilder::new").count(), 3);
+    assert_eq!(workspace.matches(".on_navigation(").count(), 3);
+    assert_eq!(workspace.matches("NewWindowResponse::Deny").count(), 3);
+    assert!(workspace.contains("app_page_allowed") && workspace.contains("navigation_allowed"));
+    // Only the web app is External, and it is the only one with downloads and no capability.
+    assert_eq!(workspace.matches("WebviewUrl::External").count(), 1);
+    assert_eq!(workspace.matches("WebviewUrl::App").count(), 2);
 }
 
 #[test]
@@ -354,10 +365,11 @@ fn the_app_asks_macos_for_the_local_network_with_a_reason() {
 }
 
 #[test]
-fn the_app_is_named_agenthq_and_the_windows_carry_their_titles() {
+fn the_app_is_named_agenthq_and_the_window_and_pages_carry_their_titles() {
     assert_eq!(conf()["productName"], "AgentHQ");
-    let main = read(&shell().join("src-tauri/src/main.rs"));
-    assert!(main.contains("CONTROL_TITLE") && main.contains("main_title"));
+    let workspace = read(&shell().join("src-tauri/src/workspace.rs"));
+    assert!(workspace.contains("model::TITLE"));
+    assert_eq!(hq_desktop::workspace::TITLE, "AgentHQ");
     let html = read(&shell().join("ui/index.html"));
     assert!(html.contains("<title>HQ Hub</title>"));
 }

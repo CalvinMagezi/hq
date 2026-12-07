@@ -1,9 +1,6 @@
 {
   "identifier": "terminals",
-  "description": "The Terminals window: its own commands and event listening, nothing else.",
-  "windows": [
-    "terminals"
-  ],
+  "description": "The Terminals page: its own commands and event listening, nothing else.",
   "permissions": [
     "allow-terminals-start",
     "allow-terminals-view",
@@ -13,7 +10,11 @@
     "allow-terminal-resize",
     "allow-terminal-detach",
     "allow-terminals-complete",
+    "allow-workspace-show",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
+  ],
+  "webviews": [
+    "terminals"
   ]
 }

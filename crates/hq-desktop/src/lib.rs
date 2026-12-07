@@ -24,5 +24,6 @@ pub mod share;
 pub mod terminals;
 pub mod window;
 pub mod words;
+pub mod workspace;
 
 pub use desktop::{Desktop, DesktopInit, Revoked};

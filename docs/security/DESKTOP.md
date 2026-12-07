@@ -117,7 +117,7 @@ any more; the proxy's routes and checks are unchanged.
   directory or token file that others can read or write. The one method the app calls is
   `agent.list`, with a two-second limit. The window gets names, kinds, states, titles and folders,
   never the token. It cannot answer an agent or send it input, and it sends no notice: alerts stay
-  in the owner's inbox.
+  in the owner's inbox. (Agents in the owner's own terminals are the exception, section 11.)
 - **Settings are owner-only, unknown keys are refused, and a corrupt file is an error**, not a
   silent reset.
 
@@ -232,7 +232,7 @@ Each guard below was broken one at a time and `cargo test -p hq-desktop` run; ev
 - New control commands: `host_log` (the last 200 lines of the host log with secret-looking values replaced by `[hidden]`), `host_unlock` (runs `hq host unlock` and nothing else) and `pick_program`. They are in `build.rs`, the handler list and the capability, and `shell_config.rs` fails if the three disagree.
 - `pick_program` takes either an `NSOpenPanel` choice or a pasted path. Both go through `chooser::check_program`: a path that is, or sits under, a world-writable directory is refused before anything runs, then the file must answer `--version` with `hq <version>` within five seconds.
 - `open_main_window(path)` accepts only `/`, `/chat`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` with an id of letters, digits, `_` and `-` (at most 64). Anything with a query or fragment is refused before the proxy starts.
-- The app posts no system notice at all. A helper that needs the owner reaches them through HQ (its chat, the inbox, web push), never by a notice that names a helper.
+- The app posts no system notice for an HQ helper. A helper that needs the owner reaches them through HQ (its chat, the inbox, web push), never by a notice that names a helper. The agents in the owner's own terminals have notices of their own (section 11).
 - The rename rewrite touches only Claude Desktop entries named `hq` or `hq-<hub>` whose args are exactly `mcp-serve --remote <hub>` and whose command is the old `HQ.app` path. It writes a temp file, renames it over the original and keeps a dated backup.
 - Adoption and usage data stay on the device: the start times and last runs are in memory or in `settings.json`, never sent anywhere.
 
@@ -249,14 +249,26 @@ Each guard below was broken one at a time and `cargo test -p hq-desktop` run; ev
 
 ## 11. The Terminals window
 
-A third window, made in code like the other two, that shows files bundled in the app
-(`terminals.html`, one script, the same CSP) and can call eight commands, granted by
-`capabilities/terminals.json` to that window alone (`control.json` and `terminals.json` share no
-command; a test checks it). Its navigation guard and the denial of new windows are the control
-window's. What a terminal, a folder name or the host sends goes into the page as text, never markup;
+The app is one window holding three web views: the Terminals page (bundled `terminals.html`, one
+script, the same CSP), the control page and HQ's web app. The last two are made when first shown and
+cover the part of the window right of the sidebar, one at a time. Each keeps the limits it had as a window
+of its own: a capability names a web view, not the window (`webviews`, never `windows`, a test checks it), so
+the Terminals page calls nine commands and no others, the control page its own, and the web app none, and
+`control.json` and `terminals.json` share no command. Each view has its own navigation guard and denies new
+windows. The nine include `workspace_show`, which takes `terminals`, `hub` or `web:<path>` and refuses
+anything else (the web paths are the ones a card or link may already open). The page's own text
+goes into the page as text, never markup; the guard test bans `innerHTML`, `eval`, `fetch` and
+sockets in its sources. What a terminal, a folder name or the host sends goes into the page as text, never markup;
 the guard test bans `innerHTML`, `eval`, `fetch` and sockets in its sources.
 
 What is new here is that the window can run commands as you, which is what a terminal is.
+
+- **Notices for agents in the terminals.** When an agent in one of the owner's own terminals is
+  blocked on a question, or ends a stretch of work of at least fifteen seconds, and the owner is not
+  looking at that pane, the app runs `osascript` to show a macOS notice. The words are the agent's kind
+  and the space's name, passed as arguments (never put in the script), and nothing the agent printed. It
+  is the owner's own machine telling the owner about the owner's own shells; nothing goes to HQ, a
+  phone or the network.
 
 - **Where the shells run.** In `hq host serve --allow-unsandboxed` on `~/.hq/desktop/terminals` (mode
   0700, operator token 0600), a host separate from the one that runs HQ's helpers. The flag lifts the

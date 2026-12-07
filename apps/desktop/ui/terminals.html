@@ -3,14 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HQ Terminals</title>
+  <title>AgentHQ</title>
   <link rel="stylesheet" href="xterm.css">
   <link rel="stylesheet" href="terminals.css">
 </head>
 <body>
   <div id="app">
     <aside id="side">
-      <section class="side-block">
+      <section class="side-block side-hq">
+        <div id="hq-views"></div>
+      </section>
+      <section class="side-block side-spaces">
         <div class="side-head"><span>Spaces</span><button type="button" id="add-space" class="icon" title="New space (Cmd N)" aria-label="New space">+</button></div>
         <div id="new-space" hidden>
           <input id="new-space-input" type="text" spellcheck="false" autocomplete="off" placeholder="Folder, such as ~/Documents" aria-label="Folder for the new space">

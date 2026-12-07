@@ -1,14 +1,16 @@
-//! The macOS app: a control window of its own (bundled files, strict CSP, with access to the
-//! commands in `commands.rs`), a Terminals window of its own (bundled files, the commands in
-//! `terminal_commands.rs`), and a window that shows HQ's web app through the app's loopback proxy,
-//! with no way to call the app and nowhere to navigate but that proxy.
+//! The macOS app: one window (`workspace.rs`) with three web views in it: the Terminals page
+//! (bundled files, the commands in `terminal_commands.rs`), the control page (bundled files, the
+//! commands in `commands.rs`) and HQ's web app through the app's loopback proxy, which has no way
+//! to call the app and nowhere to navigate but that proxy.
 //! All logic lives in `hq-desktop`; this file only turns its calls into commands and windows.
 
 mod commands;
 mod menu;
 #[cfg(target_os = "macos")]
 mod native;
+mod notify;
 mod terminal_commands;
+mod workspace;
 
 use hq_core::config::HqConfig;
 use hq_desktop::terminals::app::App as Terminals;
@@ -16,21 +18,13 @@ use hq_desktop::terminals::wire::wire;
 use hq_desktop::{Desktop, DesktopInit};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use tauri::{
-    Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder,
-    webview::{DownloadEvent, NewWindowResponse},
-};
+use tauri::{Emitter, Manager, RunEvent};
+use workspace::{CONTROL, TERMINALS};
 
 // Where the app is in closing, so a second quit never cuts the first one short.
 const RUNNING: u8 = 0;
 const CLOSING: u8 = 1;
 const CLOSED: u8 = 2;
-
-pub const CONTROL: &str = "control";
-pub const MAIN: &str = "hq";
-pub const TERMINALS: &str = "terminals";
-const TERMINALS_SIZE: (f64, f64) = (1280.0, 800.0);
-const TERMINALS_MIN: (f64, f64) = (640.0, 400.0);
 
 /// Where pane output is sent. Set once the app exists; the terminals are made before it does.
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
@@ -45,10 +39,11 @@ fn open_terminals() -> Arc<Terminals> {
             let _ = handle.emit_to(TERMINALS, "terminal-event", wire(pane, &event));
         }
     });
+    // A flood of output (a build, a long diff) reaches the window in few large events, not
+    // thousands of small ones; a typed key's echo is never held.
+    let sink = hq_desktop::terminals::batch::batched(sink);
     Arc::new(Terminals::new(home.join(".hq").join("desktop"), home, sink))
 }
-const CONTROL_SIZE: (f64, f64) = (940.0, 700.0);
-const CONTROL_MIN: (f64, f64) = (640.0, 480.0);
 
 /// What the control window reads when it loads: a problem found while opening the app or a link.
 pub struct Startup {
@@ -110,15 +105,26 @@ fn main() {
         .manage(desktop.clone())
         .manage(terminals.clone())
         .manage(startup)
+        .manage(workspace::Current::default())
         .invoke_handler(commands::handler())
         .menu(menu::build)
         .on_menu_event(menu::handle)
         .setup(move |app| {
             let _ = APP_HANDLE.set(app.handle().clone());
-            build_control(app.handle())?;
-            // The person's terminals come back where they left them.
-            if terminals_for_setup.has_spaces() {
-                show_terminals(app.handle())?;
+            // The person's terminals come back where they left them. A first start, with no
+            // terminal yet, opens on the control page, where this computer is set up.
+            workspace::build(app.handle())?;
+            notify::watch(app.handle().clone(), terminals_for_setup.clone());
+            if !terminals_for_setup.has_spaces() {
+                let (handle, desktop) = (app.handle().clone(), for_setup.clone());
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) =
+                        workspace::show_view(&handle, &desktop, hq_desktop::workspace::View::Hub)
+                            .await
+                    {
+                        eprintln!("could not open the control page: {e}");
+                    }
+                });
             }
             let handle = app.handle().clone();
             let mut changed = for_setup.pairing.subscribe();
@@ -165,7 +171,28 @@ fn main() {
             label,
             event: tauri::WindowEvent::Destroyed,
             ..
-        } if label == TERMINALS => terminals.detach_all(),
+        } if label == workspace::WINDOW => terminals.detach_all(),
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. },
+            ..
+        } if label == workspace::WINDOW => workspace::lay_out(app),
+        // The Dock icon brings the window back after it was closed; the app (and the phone's link
+        // to it) kept running meanwhile.
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen {
+            has_visible_windows: false,
+            ..
+        } => {
+            if let Err(e) = workspace::build(app) {
+                eprintln!("could not reopen the window: {e}");
+            }
+        }
+        // Closing the last window does not end the app: it stays for the phone and the shells.
+        // Quitting does (Cmd-Q reaches `Exit` below, and the menu's Quit asks with a code).
+        RunEvent::ExitRequested {
+            api, code: None, ..
+        } => api.prevent_exit(),
         RunEvent::ExitRequested { api, .. } => {
             // Close what the app opened, including a host it started, before the process ends.
             // Until that is done every quit request is held, so a second one cannot skip it.
@@ -187,62 +214,24 @@ fn main() {
     });
 }
 
-fn build_control(app: &tauri::AppHandle) -> tauri::Result<()> {
-    WebviewWindowBuilder::new(app, CONTROL, WebviewUrl::App("index.html".into()))
-        .title(hq_desktop::window::CONTROL_TITLE)
-        .inner_size(CONTROL_SIZE.0, CONTROL_SIZE.1)
-        .min_inner_size(CONTROL_MIN.0, CONTROL_MIN.1)
-        .on_navigation(|url| hq_desktop::window::app_page_allowed(url.as_str()))
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
-    Ok(())
-}
-
-/// Shows the Terminals window, or brings it forward when it is open.
-pub fn show_terminals(app: &tauri::AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(TERMINALS) {
-        return bring_forward(&window);
-    }
-    WebviewWindowBuilder::new(app, TERMINALS, WebviewUrl::App("terminals.html".into()))
-        .title("HQ Terminals")
-        .inner_size(TERMINALS_SIZE.0, TERMINALS_SIZE.1)
-        .min_inner_size(TERMINALS_MIN.0, TERMINALS_MIN.1)
-        .on_navigation(|url| hq_desktop::window::app_page_allowed(url.as_str()))
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        .build()?;
-    Ok(())
-}
-
-fn bring_forward(window: &tauri::WebviewWindow) -> tauri::Result<()> {
-    window.unminimize()?;
-    window.set_focus()
-}
-
 /// Opens the page a link names. Anything else only brings the app forward, and no link starts the
 /// host or switches pairing on. When the page cannot open, the Hub window says why.
 async fn open_link(app: tauri::AppHandle, desktop: Arc<Desktop>, url: tauri::Url) {
     let Some(path) = hq_desktop::window::link_path(url.as_str()) else {
-        let window = app
-            .get_webview_window(MAIN)
-            .or_else(|| app.get_webview_window(CONTROL));
-        if let Some(Err(e)) = window.as_ref().map(bring_forward) {
+        if let Err(e) = workspace::build(&app) {
             eprintln!("link: could not bring the app forward: {e}");
         }
         return;
     };
-    let Err(reason) = show_main(&app, &desktop, &path).await else {
+    let Err(reason) = workspace::show_main(&app, &desktop, &path).await else {
         return;
     };
     eprintln!("link: could not open it: {reason}");
     if let Ok(mut warning) = app.state::<Startup>().warning.lock() {
         *warning = Some(reason.clone());
     }
-    let shown = match app.get_webview_window(CONTROL) {
-        Some(window) => bring_forward(&window),
-        None => build_control(&app),
-    };
-    if let Err(e) = shown {
-        eprintln!("link: could not show the Hub window: {e}");
+    if let Err(e) = workspace::show_view(&app, &desktop, hq_desktop::workspace::View::Hub).await {
+        eprintln!("link: could not show the control page: {e}");
     }
     let _ = app.emit_to(CONTROL, "link-failed", reason);
 }
@@ -279,84 +268,4 @@ pub async fn choose_program_file(app: &tauri::AppHandle) -> Option<std::path::Pa
         let _ = (app, tx);
     }
     rx.await.ok().flatten()
-}
-
-/// Takes the open window to `path` inside the page it already shows. False when it shows anything
-/// else, which only a fresh load can fix.
-fn move_within(window: &tauri::WebviewWindow, origin: &str, path: &str) -> bool {
-    let showing_hq = window
-        .url()
-        .is_ok_and(|u| hq_desktop::window::main_page_allowed(u.as_str(), origin));
-    showing_hq
-        && hq_desktop::window::move_script(path).is_some_and(|script| window.eval(script).is_ok())
-}
-
-/// Shows HQ's web app at one page, or brings its window forward and takes it there.
-pub async fn show_main(
-    app: &tauri::AppHandle,
-    desktop: &Desktop,
-    path: &str,
-) -> Result<(), String> {
-    let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
-    if let Some(window) = app.get_webview_window(MAIN) {
-        if path != "/" && !move_within(&window, &origin, path) {
-            let url = desktop
-                .main_window_url_at(path)
-                .await
-                .map_err(|e| format!("{e:#}"))?;
-            let parsed: tauri::Url = url
-                .parse()
-                .map_err(|_| "the proxy address is not a URL".to_string())?;
-            window.navigate(parsed).map_err(|e| e.to_string())?;
-        }
-        return bring_forward(&window).map_err(|e| e.to_string());
-    }
-    let url = desktop
-        .main_window_url_at(path)
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    let parsed: tauri::Url = url
-        .parse()
-        .map_err(|_| "the proxy address is not a URL".to_string())?;
-    let download_origin = origin.clone();
-    let pending = Arc::new(hq_desktop::downloads::PendingDownloads::default());
-    WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(parsed))
-        .title(hq_desktop::window::main_title(desktop.hub_web_active()))
-        .inner_size(1200.0, 800.0)
-        .on_navigation(move |url| hq_desktop::window::navigation_allowed(url.as_str(), &origin))
-        .on_new_window(|_, _| NewWindowResponse::Deny)
-        // The page's own files (a blob it made, or something the proxy served) go to Downloads and
-        // the page is told how it ended. The page learns it through a DOM event the shell
-        // evaluates, not through a command: this window still cannot call the app.
-        .on_download(move |webview, event| match event {
-            DownloadEvent::Requested { url, destination } => {
-                if !hq_desktop::downloads::download_allowed(url.as_str(), &download_origin) {
-                    return false;
-                }
-                let dir = hq_desktop::downloads::downloads_dir();
-                match hq_desktop::downloads::destination_for(destination, dir.as_deref(), |p| {
-                    p.exists()
-                }) {
-                    Some(path) => {
-                        pending.remember(url.as_str(), &path);
-                        *destination = path;
-                        true
-                    }
-                    None => {
-                        let _ = webview.eval(hq_desktop::downloads::finished_script(None, false));
-                        false
-                    }
-                }
-            }
-            DownloadEvent::Finished { url, path, success } => {
-                let path = pending.resolve(url.as_str(), path);
-                let script = hq_desktop::downloads::finished_script(path.as_deref(), success);
-                let _ = webview.eval(script);
-                true
-            }
-            _ => true,
-        })
-        .build()
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }

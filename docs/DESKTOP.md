@@ -23,11 +23,17 @@ Pairing itself: [PAIRING.md](PAIRING.md).
 |---|---|
 | This computer | What HQ is doing on this computer, in one card: working, ready, slow to start, stopped (with what the log says), locked after too many starts, or waiting on a held port. Start, Open HQ, Stop (a red confirmation when helpers are working, a green one otherwise) and Restart for a slow start. A switch that starts HQ when HQ Hub opens, the `hq` program in use with **Change…** (a file panel, or a pasted path), and the log of the last run with Copy details. A locked host is cleared with **Allow helpers again**, which runs `hq host unlock`. |
 | Devices | Switch the app on for paired devices, show a pairing code (QR and the `hqpair://` link), type the six digits the other device shows, list paired devices, revoke one. While the app is on it also lists what it shares with paired devices and the forwards it opened, with "running elsewhere" for a forward whose port another process already holds. |
-| Helpers | The coding helpers on this computer, the ones waiting for you first, with a count on the tab. Each helper has its own page (see "Helpers"). The app posts no macOS notice for a helper: the owner hears from HQ, not from helpers. |
+| Helpers | The coding helpers on this computer, the ones waiting for you first, with a count on the tab. Each helper has its own page (see "Helpers"). The app posts no macOS notice for an HQ helper: the owner hears from HQ, not from helpers. (The agents in your own terminals are a different thing; see "Terminals".) |
 
-The app is named AgentHQ in the Dock and Finder, and its control window is titled HQ Hub. The HQ window is
-titled HQ, or "HQ · HQ on your phone" while a phone is the hub. HQ Hub opens `/`, `/chat`,
-`/settings/devices`, `/helpers/<id>` and `/inbox/<id>` in that window and nothing else.
+The app is one window, named AgentHQ in the Dock, Finder and title bar. The left column is always
+there: HQ's own places (Chat, Needs you, Notes and topics, This computer), then your Spaces and
+Agents. Choosing an HQ place covers the right-hand part of the window with it; choosing a space, an
+agent or a terminal key brings the terminals back. "Chat", "Needs you" and "Notes and topics" are HQ's
+web app (`/chat`, `/inbox`, `/notes`; Option Cmd 2, 3 and 1), and "This computer" is the control page
+described above. Behind the scenes they are three web views in the one window, each with the
+limits it had as a window of its own (`docs/security/DESKTOP.md`, section 11). The web app opens `/`,
+`/chat`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` and nothing else. Closing the window leaves the app
+running (your phone's link and your shells stay up); the Dock icon brings the window back.
 On the first start after the rename, Claude Desktop entries that point at the old `HQ.app` path are
 rewritten to the new one (a dated `.bak` copy is kept) and the Helpers tab says which.
 Windows and Linux are not built yet.
@@ -41,25 +47,32 @@ is shown as "Running elsewhere" and cannot be stopped from the app.
 
 ## Terminals
 
-A window of your own shells, for the work that does not run through HQ: a column of **Spaces** (one
+The terminals are the first view of the window: your own shells, for the work that does not run through HQ: a column of **Spaces** (one
 folder each, with a coloured dot, the git branch and how far it is from its upstream, like `↓29` or
 `↑1`), tabs across the top, panes you can split, and an **Agents** list under the spaces that groups
-agents as Needs you, Working and Idle with how long each has been in that state. The app finds an agent (Claude Code, Codex, OpenCode and the other kinds HQ has state rules for) by looking at the processes under each pane's shell, then has the host read that pane's screen with the agent's rules; a space with several agents says which is which. The app never sends a notice for them. The status line at the top
-right says how many are working and shows the clock. The window opens from **Window, Terminals**
-(Shift Cmd T), and at launch when you left spaces open.
+agents as Needs you, Working and Idle with how long each has been in that state. The app finds an agent (Claude Code, Codex, OpenCode and the other kinds HQ has state rules for) by looking at the processes under each pane's shell, then has the host read that pane's screen with the agent's rules; a space with several agents says which is which. The status line at the top
+right says how many are working and shows the clock. **Window, Terminals** (Shift Cmd T) brings the
+terminals back in front of an HQ view.
+
+**Notices.** When an agent in one of your terminals stops to ask you something, or finishes after at
+least fifteen seconds of work, and you are not looking at that pane, macOS shows a notice ("Claude
+needs you", "in hq"). It names the agent and the space, never anything the agent printed, comes from
+`osascript` (so it is shown as Script Editor) and goes nowhere else. The same pane is not announced
+twice within thirty seconds. It keeps working with the window closed.
 
 | Key | Does |
 |---|---|
 | Cmd T | A new terminal (tab) in this space |
-| Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last |
+| Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last. Always, whatever the window is showing |
+| Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
+| Option Cmd 1, 2, 3 | Notes and topics, Chat, Needs you |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
 | Shift Cmd `[` and `]` | The previous and next terminal |
 | Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
 
-Cmd 1, 2 and 3 open the Vault, Chat and Inbox when the HQ window has the keyboard; the Terminals window
-takes them over while it has it. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
+Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
 so a key is changed in one place.
 
 Every pane is a login shell (`$SHELL -l`, so your profile runs) in the pane's folder, kept by a
@@ -73,7 +86,7 @@ shells are gone and each pane starts a fresh one in its folder.
 The layout is `~/.hq/desktop/terminals.json` (owner-only, written whole and swapped into place). A file
 that cannot be read is set aside as `terminals.json.bad` and the window starts empty. The window talks to
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
-telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires.
+telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant, and the window draws your layout before the host answers.
 
 To try the window in an ordinary browser, without the app: build the page with `bun run build:ui` in
 `apps/desktop`, bundle `ui/dev/terminals-http.ts` over `ui/dist/terminals.js`, and run

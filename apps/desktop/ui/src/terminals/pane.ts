@@ -43,6 +43,11 @@ export class PaneTerm {
   private disposed = false
   private ended = false
   private reopens = 0
+  private gaveUp = false
+  private hidden = false
+  private outbox = ''
+  private sending = false
+  private gl: WebglAddon | undefined
   private lastSize = ''
   private opened = false
   /** Keys typed while the shell is still being attached; sent once it is. */
@@ -94,18 +99,48 @@ export class PaneTerm {
     this.el.addEventListener('mousedown', () => this.hooks.focused())
   }
 
-  /** Puts the terminal on the page and connects it to its pane. Call once the box has its size. */
-  start(): void {
+  /** Puts the terminal on the page and connects it to its pane, once `ready` (the host is up).
+   * Call once the box has its size. */
+  start(ready: Promise<unknown> = Promise.resolve()): void {
     this.term.open(this.inner)
+    this.drawFast()
+    this.refit()
+    void ready.then(() => (this.disposed ? undefined : this.connect()))
+  }
+
+  /** The fast renderer, which only a terminal that is on screen holds (the page keeps a few). */
+  private drawFast(): void {
+    if (this.gl) return
     try {
       const gl = new WebglAddon()
-      gl.onContextLoss(() => gl.dispose())
+      gl.onContextLoss(() => {
+        gl.dispose()
+        if (this.gl === gl) this.gl = undefined
+      })
       this.term.loadAddon(gl)
+      this.gl = gl
     } catch {
       this.say('This computer cannot draw the terminal quickly; text may look wrong.')
     }
+  }
+
+  /** Takes the terminal out of view but keeps it attached, so showing it again is instant. */
+  hide(): void {
+    if (this.hidden || this.disposed) return
+    this.hidden = true
+    this.el.style.display = 'none'
+    this.gl?.dispose()
+    this.gl = undefined
+  }
+
+  /** Brings a hidden terminal back and fits it to the box it now has. */
+  reveal(): void {
+    if (!this.hidden || this.disposed) return
+    this.hidden = false
+    this.el.style.display = ''
+    this.drawFast()
     this.refit()
-    void this.connect()
+    this.term.refresh(0, this.term.rows - 1)
   }
 
   private async connect(): Promise<void> {
@@ -118,7 +153,7 @@ export class PaneTerm {
       if (this.typed) {
         const early = this.typed
         this.typed = ''
-        void this.backend.input(this.id, early).catch(() => undefined)
+        this.queue(early)
       }
       // The box may have settled on another size while the host was answering.
       if (`${this.term.rows}x${this.term.cols}` !== size) this.sendSize()
@@ -153,7 +188,27 @@ export class PaneTerm {
       if (this.typed.length < 65536) this.typed += data
       return
     }
-    void this.backend.input(this.id, data)
+    this.queue(data)
+  }
+
+  /** Sends keys in the order they were typed. Calls to the app run on separate threads, so two
+   * sent together could arrive swapped (a line's Return ahead of its text); one goes at a time, and
+   * what is typed meanwhile goes next as one piece. */
+  private queue(data: string): void {
+    this.outbox += data
+    if (this.sending) return
+    this.sending = true
+    void (async () => {
+      try {
+        while (this.outbox) {
+          const chunk = this.outbox
+          this.outbox = ''
+          await this.backend.input(this.id, chunk).catch(() => undefined)
+        }
+      } finally {
+        this.sending = false
+      }
+    })()
   }
 
   focus(): void {
@@ -167,6 +222,8 @@ export class PaneTerm {
       case 'scrollback':
       case 'screen':
         this.reopens = 0
+        this.gaveUp = false
+        this.note?.remove()
         this.term.write(bytes(event.data))
         break
       case 'out':
@@ -186,9 +243,19 @@ export class PaneTerm {
     }
   }
 
+  /** The computer woke or the window came back: a pane that gave up on its view tries again. */
+  wake(): void {
+    if (this.disposed || this.ended || !this.gaveUp) return
+    this.gaveUp = false
+    this.reopens = 0
+    this.term.reset()
+    void this.connect()
+  }
+
   /** The view ended but the shell did not: paint it again. */
   private reconnect(reason: string): void {
     if (this.reopens >= REOPEN_LIMIT) {
+      this.gaveUp = true
       this.say(`Disconnected: ${reason}`)
       return
     }

@@ -20,7 +20,7 @@ tauri-build = { version = "=2.7.3", default-features = false , features = [] }
 [dependencies]
 hq-desktop = { path = "../../../crates/hq-desktop" }
 hq-core = { path = "../../../crates/hq-core" }
-tauri = { version = "=2.12.4", default-features = false, features = ["wry", "compression"] }
+tauri = { version = "=2.12.4", default-features = false, features = ["wry", "compression", "unstable"] }
 tokio = { version = "1", features = ["time", "sync"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

@@ -4,6 +4,7 @@
 
 use super::git::{self, GitInfo};
 use super::layout::{Dir, Layout, LayoutError};
+use super::notices::{Notice, Notices};
 use super::own_host::{self, Ensured, OwnHostError};
 use super::session::{SessionError, Sessions, ShellSpec, Sink};
 use super::watch::Watch;
@@ -109,6 +110,10 @@ pub struct App {
     sessions: Sessions,
     git: Mutex<BTreeMap<PathBuf, (Instant, GitInfo)>>,
     watch: Mutex<Watch>,
+    /// What the last full look found, so an edit can answer without looking again.
+    seen: Mutex<(bool, Vec<AgentView>)>,
+    seen_at: Mutex<Instant>,
+    notices: Mutex<Notices>,
 }
 
 impl App {
@@ -128,6 +133,9 @@ impl App {
             sessions,
             git: Mutex::default(),
             watch: Mutex::default(),
+            seen: Mutex::new((true, Vec::new())),
+            seen_at: Mutex::new(Instant::now() - Duration::from_secs(3600)),
+            notices: Mutex::default(),
         }
     }
 
@@ -141,14 +149,61 @@ impl App {
         !self.layout.lock().unwrap().spaces.is_empty()
     }
 
+    /// A full look: asks the host and the process list what each pane runs. Takes a moment (the
+    /// process list is the slow part), so the window asks for it on a timer, not on every click.
     pub fn view(&self) -> View {
+        let (reachable, agents) = self.panes();
+        *self.seen.lock().unwrap() = (reachable, agents.clone());
+        *self.seen_at.lock().unwrap() = Instant::now();
+        self.compose(reachable, agents)
+    }
+
+    /// What to tell the person about their agents now. Uses the window's own last look when it is
+    /// recent, and looks itself otherwise (the window may be closed while the agents work).
+    /// `watching` is whether the person has the terminals in front of them.
+    pub fn notices(&self, watching: bool) -> Vec<Notice> {
+        let fresh = self.seen_at.lock().unwrap().elapsed() < Duration::from_secs(2);
+        let view = if fresh {
+            self.view_cached()
+        } else {
+            self.view()
+        };
+        let front = watching.then(|| self.focused_pane()).flatten();
+        self.notices
+            .lock()
+            .unwrap()
+            .observe(&view, front.as_deref(), Instant::now())
+    }
+
+    /// The pane the keyboard is in: the focused pane of the space and tab on show.
+    pub fn focused_pane(&self) -> Option<String> {
+        let layout = self.layout.lock().unwrap();
+        let space = layout
+            .spaces
+            .iter()
+            .find(|s| layout.active.as_deref() == Some(s.id.as_str()))
+            .or(layout.spaces.first())?;
+        let tab = space
+            .tabs
+            .iter()
+            .find(|t| t.id == space.active_tab)
+            .or(space.tabs.first())?;
+        Some(tab.focus.clone())
+    }
+
+    /// The layout as it is now with what the last full look found about the panes. Instant.
+    fn view_cached(&self) -> View {
+        let (reachable, agents) = self.seen.lock().unwrap().clone();
+        self.compose(reachable, agents)
+    }
+
+    fn compose(&self, reachable: bool, agents: Vec<AgentView>) -> View {
         let layout = self.layout.lock().unwrap().clone();
         let git = layout
             .spaces
             .iter()
             .map(|s| (s.id.clone(), self.git_of(&s.folder)))
             .collect();
-        let (reachable, agents) = self.panes();
         View {
             layout,
             git,
@@ -221,7 +276,7 @@ impl App {
             // A shell that is already gone is the state asked for.
             let _ = self.sessions.remove(&pane);
         }
-        Ok(self.view())
+        Ok(self.view_cached())
     }
 
     /// Shows a pane: starts its shell if the host has none, then attaches. Blocking.

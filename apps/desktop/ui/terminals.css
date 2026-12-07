@@ -18,6 +18,8 @@ input { font: inherit; color: inherit; }
 
 #side { width: 232px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
 .side-block { padding: 8px 6px 8px; min-height: 0; }
+.side-hq { padding-bottom: 6px; }
+.side-spaces { border-top: 1px solid var(--line); }
 .side-agents { flex: 1 1 0; overflow-y: auto; border-top: 1px solid var(--line); padding-top: 8px; }
 .side-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; color: var(--muted); font-size: 12px; }
 .side-head em { font-style: normal; opacity: 0.7; margin-left: 6px; flex: 1; }
@@ -86,3 +88,5 @@ input { font: inherit; color: inherit; }
 .muted { color: var(--muted); }
 .xterm { height: 100%; }
 .xterm .xterm-viewport { background-color: transparent !important; }
+
+.rename { flex: 1 1 auto; min-width: 0; width: 100%; background: var(--bg); border: 1px solid var(--accent); border-radius: 4px; padding: 1px 5px; outline: none; -webkit-user-select: text; user-select: text; }
