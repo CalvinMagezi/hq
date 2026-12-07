@@ -1,7 +1,7 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
 import type { Backend } from './api'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow } from './format'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { PaneTerm } from './pane'
 import * as side from './sidebar'
@@ -37,6 +37,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const hqEl = $('hq-views')
   const spacesEl = $('spaces')
   const agentsEl = $('agents')
+  const helpersEl = $('helpers')
+  const helpersBlock = $('helpers-block')
   const tabsEl = $('tabs')
   const stage = $('stage')
   const empty = $('empty')
@@ -233,10 +235,34 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     return row
   }
 
+  function helperRow(r: HelperRow): HTMLElement {
+    const row = h(doc, 'div', 'row', '', { role: 'group' })
+    const state = r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : r.need === 'done' ? 'finished its turn' : 'idle'
+    row.title = [r.label, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
+    const mark = h(doc, 'span', 'mark')
+    if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
+    else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
+    else mark.append(h(doc, 'span', 'ring'))
+    row.append(h(doc, 'span', 'crab helper'), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
+    return row
+  }
+
+  function drawHelpers(v: View): void {
+    const found = helperGroups(v.helpers ?? [])
+    helpersBlock.hidden = found.length === 0
+    $('helper-count').textContent = found.length > 0 ? String(found.reduce((n, g) => n + g.rows.length, 0)) : ''
+    const parts: HTMLElement[] = []
+    for (const g of found) {
+      parts.push(h(doc, 'div', 'group', g.title))
+      for (const r of g.rows) parts.push(helperRow(r))
+    }
+    helpersEl.replaceChildren(...parts)
+  }
+
   function drawSide(v: View): void {
     const space = activeSpace(v.layout)
     const rows = agentRows(v)
-    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable, current])
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable, current, v.helpers ?? []])
     if (key === lastSide) return
     lastSide = key
     const onTerminals = current === 'terminals'
@@ -258,6 +284,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     section('Idle', 'idle', g.idle)
     if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
     agentsEl.replaceChildren(...parts)
+    drawHelpers(v)
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
     footEl.textContent = v.reachable || !hostSettled ? '' : 'The terminal host is not answering.'
   }

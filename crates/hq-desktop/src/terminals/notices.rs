@@ -151,12 +151,14 @@ mod tests {
             age_secs: 0,
             pid: Some(1),
             since_secs: 0,
+            meta: Default::default(),
         };
         View {
             layout,
             git: Default::default(),
             reachable: true,
             panes: [(pane, agent)].into(),
+            helpers: Vec::new(),
             home: PathBuf::from("/tmp/hq-test-home"),
         }
     }

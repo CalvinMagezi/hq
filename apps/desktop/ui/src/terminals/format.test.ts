@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agentRows, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { agentRows, helperGroups, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -114,5 +114,30 @@ describe('wholePath', () => {
     expect(wholePath('~/')).toBe('~/')
     expect(wholePath('~/Documents/hq')).toBe('~/Documents/hq')
     expect(wholePath('/tmp')).toBe('/tmp')
+  })
+})
+
+describe('helpers by who started them', () => {
+  const h = (name: string, meta: Record<string, string>, over: Partial<PaneInfo> = {}) => info({ name, meta, ...over })
+
+  test('they are grouped by starter, with a helper started by a helper under its starter', () => {
+    const groups = helperGroups([
+      h('a1', { spawned_by_kind: 'ask', label: 'Review the PR' }, { need: 'blocked' }),
+      h('a2', { spawned_by_kind: 'user', purpose: 'code' }),
+      h('a3', { spawned_by_kind: 'mcp', spawned_by: 'a1' }, { title: 'child work' }),
+      h('a4', { spawned_by_kind: 'mcp', spawned_by: 'gone-session-id' }),
+      h('a5', {}),
+      h('a6', { spawned_by_kind: 'ask' }),
+    ])
+    expect(groups.map((g) => g.title)).toEqual(['Started from HQ chat', 'Started by you', 'Started by Review the PR', 'Started by gone-ses', 'Started earlier'])
+    expect(groups[0].rows.map((r) => r.name)).toEqual(['a1', 'a6'])
+    expect(groups[0].rows[0].label).toBe('Review the PR')
+    expect(groups[2].rows[0].label).toBe('child work')
+    expect(groups[3].rows[0].label).toBe('a4')
+    expect(groups[1].rows[0].purpose).toBe('code')
+  })
+
+  test('no helpers, no groups', () => {
+    expect(helperGroups([])).toEqual([])
   })
 })
