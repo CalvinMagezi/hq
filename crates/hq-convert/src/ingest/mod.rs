@@ -29,6 +29,7 @@ pub mod sniff;
 #[cfg(test)]
 pub(crate) mod testutil;
 mod text;
+mod xlsx_charts;
 mod xlsx_features;
 mod xlsx_formats;
 mod xmlconv;
@@ -45,6 +46,7 @@ pub use sheet_formulas::{
     FormulaCaps, FormulaCell, FormulaReadError, FormulaSheet, ValueKind, read_formulas,
 };
 pub use sniff::{By, Kind, Sniffed, sniff};
+pub use xlsx_charts::{CellRange, SeriesRefs, WorkbookChart, read_charts};
 
 use crate::types::ConvertError;
 
