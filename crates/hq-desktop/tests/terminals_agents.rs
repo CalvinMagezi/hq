@@ -22,23 +22,19 @@ fn a_pane_with_claude_in_it_reads_as_working_and_a_plain_one_does_not() {
     let stop = server.stop_handle();
     let thread = std::thread::spawn(move || server.serve());
 
-    // A program named `claude`, so the process list shows one in the tree.
-    let bin = root.path().join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let fake = bin.join("claude");
-    // A link, not a copy: a freshly written program can fail to start (text file busy) when
-    // another process forks while it is open for writing.
-    std::os::unix::fs::symlink(which("sleep").canonicalize().unwrap(), &fake).unwrap();
+    // A program named `claude`, so the process list shows one in the tree: a shell started under
+    // that name. (Not a copy or a link of `sleep`, which may be a multi-call program that refuses
+    // an unknown name.)
     let screen =
         "printf '\\342\\217\\265\\342\\217\\265 bypass permissions \\302\\267 esc to interrupt\\n'";
-    let with_agent = format!("{screen}; {} 60", fake.display());
+    let with_agent = format!("{screen}; (exec -a claude /bin/sh -c 'sleep 60'); true");
 
     let mut layout = Layout::default();
     let agent_pane = layout
         .new_space(
             root.path().to_path_buf(),
             None,
-            Some(vec!["sh".into(), "-c".into(), with_agent]),
+            Some(vec!["bash".into(), "-c".into(), with_agent]),
         )
         .unwrap();
     let plain_pane = layout
@@ -64,7 +60,16 @@ fn a_pane_with_claude_in_it_reads_as_working_and_a_plain_one_does_not() {
         {
             break view;
         }
-        assert!(Instant::now() < end, "never found the agent: {info:?}");
+        if Instant::now() >= end {
+            // What the pane printed says why it never looked like an agent.
+            let said = hq_host::Client::connect(&own_host::host_dir(&desktop_dir))
+                .and_then(|mut c| {
+                    c.call("agent.read", serde_json::json!({ "name": agent_pane.id }))
+                })
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            panic!("never found the agent: {info:?}; the pane said {said}");
+        }
         std::thread::sleep(Duration::from_millis(200));
     };
     let plain = &found.panes[&plain_pane.id];
@@ -75,13 +80,4 @@ fn a_pane_with_claude_in_it_reads_as_working_and_a_plain_one_does_not() {
     app.detach_all();
     stop.stop();
     let _ = thread.join();
-}
-
-fn which(program: &str) -> std::path::PathBuf {
-    std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
-        .map(|d| d.join(program))
-        .find(|p| p.is_file())
-        .unwrap_or_else(|| panic!("no {program} on PATH"))
 }
