@@ -146,3 +146,27 @@ Actions: `start`, `status`, `list`, `steer`, `stop`, `retry`, `feedback`, `budge
 - CI for a scaffolded repository: the `.github/` block stays. HQ writes the workflow file and hands
   it to the person to add.
 - HQ's own card is marked with a thin left rule in `BrandIndigo`.
+
+## Budget while it works, and the provider (2026-12-07)
+
+Calvin asked that the coder run on whatever provider HQ itself uses (Copilot on the phone, for
+example), and that its budget be raised or lowered while it works so a job never ends up stuck.
+
+- **Provider.** A job with no `model` runs on the chat's own provider chain (`github_write.dispatch_model`
+  unset). `hq_coder start`, `retry`, `feedback` and `budget` take a `model` that names an enabled backend,
+  and `status` and `list` say what a job `runs_on`. A Copilot job is held by dollars (an estimate from
+  token prices) and, if wanted, by `credit_cap`.
+- **A limit is live.** The run reads its job's limits from the database at every step (`JobLedger::limits`),
+  so `hq_coder budget` (`budget_usd`, or `add_usd` for more, and `credit_cap`) applies at the next step,
+  down as well as up. Lowering under what it spent stops the job at the next step.
+- **HQ manages a default budget.** A job on the default budget (`budget_firm = 0`) that reaches it is
+  raised in place, one step (double, at least 50 cents more), up to `github_write.task_budget_max_usd`,
+  with a comment on the task and no stop (`JobLedger::extend`, `settle_money` after a restart).
+  `github_write.budget_autoraise: false` turns that off. A budget someone named (`start` with
+  `budget_usd`, any `budget` call) is firm: HQ keeps to it.
+- **Out of money is a wait, not a block.** At a firm limit, at the ceiling, or out of credits, the job's
+  task goes to `blocked` with a reason that starts `waiting for more budget`, with no parked tag, and the
+  chat and the inbox are told. `hq_coder budget` with room puts the same job back in the queue to go on
+  from its checkpoint; the attempt that ran dry is not held against it. No `retry` is needed.
+- **Still the owner's.** The ceiling is `task_budget_max_usd`; nothing from a chat passes it, and
+  `budget` still waits for the owner's approval card.

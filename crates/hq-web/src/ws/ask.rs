@@ -6,7 +6,7 @@ use super::{ChatTurn, ChatTurnSlot, SharedRecord, TurnRecord, spawn_supervised, 
 use crate::WsState;
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
-use hq_agent::session::job_budget::{JobBudget, JobLedger, JobStop};
+use hq_agent::session::job_budget::{JobBudget, JobLedger, JobLimits, JobStop};
 use hq_core::types::PermissionPreset;
 use hq_db::ask_requests as asks;
 use hq_tools::ask::{AskJob, AskMode, AskRunner, AskScope, AskStart};
@@ -76,6 +76,44 @@ impl JobLedger for JobBook {
         {
             tracing::warn!(task = %self.task_id, "could not record why a coding job stopped: {e}");
         }
+    }
+
+    fn limits(&self) -> Option<JobLimits> {
+        let job = self
+            .db
+            .with_conn(|c| hq_db::coder_jobs::get(c, &self.task_id))
+            .ok()
+            .flatten()?;
+        Some(JobLimits {
+            budget_usd: job.budget_usd,
+            credit_ceiling: job.credit_ceiling(),
+        })
+    }
+
+    fn extend(&self) -> Option<f64> {
+        let config = hq_core::config::HqConfig::load().ok()?;
+        if !config.github_write.budget_autoraise {
+            return None;
+        }
+        let ceiling = config.github_write.task_budget_max_usd;
+        self.db
+            .with_conn(|c| {
+                let job = hq_db::coder_jobs::get(c, &self.task_id)?;
+                let old = job.as_ref().map(|j| j.budget_usd);
+                let new = hq_db::coder_jobs::raise_managed(c, &self.task_id, ceiling)?;
+                if let (Some(old), Some(new)) = (old, new) {
+                    hq_db::tasks::add_comment(
+                        c,
+                        &self.task_id,
+                        "edge-worker",
+                        &format!("HQ raised this job's budget from ${old:.2} to ${new:.2} so it could carry on (the most it may reach is ${ceiling:.2})."),
+                        None,
+                    )?;
+                }
+                Ok(new)
+            })
+            .ok()
+            .flatten()
     }
 }
 

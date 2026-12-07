@@ -255,6 +255,7 @@ impl HqCoderTool {
                         .as_deref()
                         .or(config.github_write.dispatch_model.as_deref()),
                     origin_thread: self.origin_thread.as_deref(),
+                    budget_firm: wanted.budget_usd.is_some(),
                 },
             )?;
             coder_jobs::reset(conn, &task.id, wanted.budget_usd, wanted.credit_cap)?;
@@ -317,15 +318,63 @@ impl HqCoderTool {
         Ok(json!({ "stopped": task.display_id }))
     }
 
-    /// Changes what a job may spend. A job already stopped still needs `retry`.
+    /// Changes what a job may spend or which provider runs it, while it works or after it has
+    /// stopped for want of money. A job running now sees the new limit at its next step. A job
+    /// that stopped for budget goes back in the queue by itself and carries on from where it
+    /// stopped, so a raise never needs a separate `retry`.
     fn budget(&self, args: &Value) -> Result<Value> {
-        let config = HqConfig::load()?;
-        let wanted = settings(args, &config)?;
-        let (task, _) = self.job_of(args)?;
-        self.db.with_conn(|c| {
-            coder_jobs::set_limits(c, &task.id, wanted.budget_usd, wanted.credit_cap)
+        self.budget_with(&HqConfig::load()?, args)
+    }
+
+    fn budget_with(&self, config: &HqConfig, args: &Value) -> Result<Value> {
+        let wanted = settings(args, config)?;
+        let add = positive(args, "add_usd")?;
+        let (task, job) = self.job_of(args)?;
+        let ceiling = config.github_write.task_budget_max_usd;
+        let new_budget = match (wanted.budget_usd, add) {
+            (Some(b), _) => Some(b),
+            (None, Some(a)) => Some(job.budget_usd + a),
+            (None, None) => None,
+        };
+        if new_budget.is_some_and(|b| b > ceiling + 1e-9) {
+            bail!(
+                "that is above the owner's ceiling of ${ceiling:.2} for one job; only the owner can raise `github_write.task_budget_max_usd`"
+            );
+        }
+        if new_budget.is_none() && wanted.credit_cap.is_none() && wanted.model.is_none() {
+            bail!("give `budget_usd`, `add_usd`, `credit_cap` or `model`");
+        }
+        let waiting = task.status == t::STATUS_BLOCKED
+            && task
+                .blocked_reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with(dispatch::WAITING_FOR_BUDGET));
+        let now = self.db.with_conn(|c| {
+            coder_jobs::set_limits(c, &task.id, new_budget, wanted.credit_cap)?;
+            if let Some(model) = wanted.model.as_deref() {
+                coder_jobs::set_model(c, &task.id, Some(model))?;
+            }
+            let now = coder_jobs::get(c, &task.id)?.unwrap_or(job.clone());
+            let room = now.spent_usd < now.budget_usd;
+            if waiting && (room || wanted.credit_cap.is_some()) {
+                enqueue(c, task.clone(), &now.repo)?;
+                coder_jobs::resume(c, &task.id)?;
+                return Ok((now, true));
+            }
+            Ok((now, false))
         })?;
-        Ok(json!({ "updated": task.display_id }))
+        let (now, resumed) = now;
+        if resumed {
+            dispatch::kick();
+        }
+        Ok(json!({
+            "updated": task.display_id,
+            "budget_usd": now.budget_usd,
+            "spent_usd": now.spent_usd,
+            "remaining_usd": (now.budget_usd - now.spent_usd).max(0.0),
+            "runs_on": runs_on(&now),
+            "carrying_on_again": resumed,
+        }))
     }
 
     /// Back in the queue with its tries restored, optionally with more to spend.
@@ -339,6 +388,9 @@ impl HqCoderTool {
         self.db.with_conn(|c| {
             enqueue(c, task.clone(), &job.repo)?;
             coder_jobs::reset(c, &task.id, wanted.budget_usd, wanted.credit_cap)?;
+            if let Some(model) = wanted.model.as_deref() {
+                coder_jobs::set_model(c, &task.id, Some(model))?;
+            }
             match feedback {
                 Some(words) => t::add_comment(c, &task.id, ACTOR, words, None).map(|_| ()),
                 None => Ok(()),
@@ -347,6 +399,13 @@ impl HqCoderTool {
         dispatch::kick();
         Ok(json!({ "queued": task.display_id }))
     }
+}
+
+/// Which provider runs a job: the one it was given, or the one HQ's own chat is using.
+fn runs_on(job: &coder_jobs::Job) -> String {
+    job.model
+        .clone()
+        .unwrap_or_else(|| "the provider HQ's chat is using".to_string())
 }
 
 fn job_view(task: &t::Task, job: &coder_jobs::Job) -> Value {
@@ -360,8 +419,11 @@ fn job_view(task: &t::Task, job: &coder_jobs::Job) -> Value {
         "attempts": job.attempts,
         "budget_usd": job.budget_usd,
         "spent_usd": job.spent_usd,
+        "remaining_usd": (job.budget_usd - job.spent_usd).max(0.0),
+        "budget_set_by": if job.budget_firm { "owner" } else { "HQ, within the owner's ceiling" },
         "credit_cap": job.credit_cap,
         "model": job.model,
+        "runs_on": runs_on(job),
     })
 }
 
@@ -386,7 +448,7 @@ impl HqTool for HqCoderTool {
          tasks (existing task ids, worked in order); optional notes (vault paths the worker may read), \
          budget_usd, credit_cap (Copilot credits), model (an enabled backend). status and list read jobs. \
          steer leaves the worker a note. stop ends a job. retry queues a stopped job again. feedback \
-         sends a finished job back with what to change. budget changes what a job may spend. Jobs run \
+         sends a finished job back with what to change. budget changes what a job may spend (budget_usd, or add_usd for more) or which model runs it, while it works: a running job sees the new limit at its next step, and one that stopped for want of money carries on by itself, so a raise needs no retry. A job on the default budget is raised by HQ in steps up to the owner's ceiling, so it rarely stops; a budget the owner names is kept. Unless a model is named a job runs on the provider HQ's chat is using now (for example Copilot). Jobs run \
          one at a time: start says how many are ahead. status and list give the pull request link once \
          there is one. The worker opens a pull request; only the person merges. For a new repository: the person creates it with a \
          README and picks it for the App; scaffold it with github_clone and github_write, and write any \
@@ -405,7 +467,8 @@ impl HqTool for HqCoderTool {
                 "notes": {"type": "array", "items": {"type": "string"}, "description": "Vault paths the worker may read"},
                 "notes_may_go_public": {"type": "boolean", "description": "The owner agreed to notes reaching a worker on a public repository"},
                 "text": {"type": "string", "description": "The note for steer, or what to change for feedback"},
-                "budget_usd": {"type": "number"},
+                "budget_usd": {"type": "number", "description": "The most the job may spend in all, in dollars. Names a new limit for budget; lowering it under what the job has spent stops it"},
+                "add_usd": {"type": "number", "description": "For budget: give the job this much more"},
                 "credit_cap": {"type": "number", "description": "Copilot credits the job may use"},
                 "model": {"type": "string"}
             },
@@ -550,6 +613,7 @@ mod tests {
                     credit_cap: None,
                     model: None,
                     origin_thread: None,
+                    budget_firm: false,
                 },
             )?;
             Ok(())
@@ -598,6 +662,106 @@ mod tests {
         ] {
             assert!(check_note(bad).is_err(), "{bad}");
         }
+    }
+
+    fn waiting_job(db: &Database, firm: bool, spent: f64, budget: f64) {
+        db.with_conn(|c| {
+            t::create_task(
+                c,
+                "tk-w",
+                "in-1",
+                &t::NewTask {
+                    title: "waits",
+                    description: "Repository: o/r",
+                    tags: &[dispatch::DISPATCH_TAG.to_string()],
+                    created_by: "test",
+                    ..Default::default()
+                },
+            )?;
+            coder_jobs::ensure(
+                c,
+                &coder_jobs::NewJob {
+                    task_id: "tk-w",
+                    repo: "o/r",
+                    budget_usd: budget,
+                    credit_cap: None,
+                    model: None,
+                    origin_thread: None,
+                    budget_firm: firm,
+                },
+            )?;
+            coder_jobs::begin_attempt(c, "tk-w")?;
+            coder_jobs::add_spend(c, "tk-w", spent)?;
+            coder_jobs::set_stop_reason(c, "tk-w", coder_jobs::STOP_BUDGET)?;
+            let patch = t::TaskPatch {
+                status: Some(t::STATUS_BLOCKED.into()),
+                blocked_reason: Some(Some(format!(
+                    "{}: it used its budget",
+                    dispatch::WAITING_FOR_BUDGET
+                ))),
+                ..Default::default()
+            };
+            t::update_task(c, "tk-w", &patch, None)?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_raise_puts_a_job_waiting_for_budget_back_in_the_queue_to_go_on() {
+        let db = db();
+        waiting_job(&db, true, 0.50, 0.50);
+        let tool = HqCoderTool::new(db.clone(), None);
+        let out = tool
+            .budget_with(
+                &HqConfig::default(),
+                &json!({"task": "tk-w", "add_usd": 1.0}),
+            )
+            .unwrap();
+        assert_eq!(out["carrying_on_again"], true);
+        assert_eq!(out["budget_usd"], 1.5);
+        assert_eq!(out["remaining_usd"], 1.0);
+        let (task, job) = db
+            .with_conn(|c| {
+                Ok((
+                    t::get_task(c, "tk-w")?.unwrap(),
+                    coder_jobs::get(c, "tk-w")?.unwrap(),
+                ))
+            })
+            .unwrap();
+        assert_eq!(task.status, t::STATUS_TO_DO);
+        assert_eq!(job.stop_reason, None);
+        assert_eq!(
+            job.attempts, 0,
+            "the attempt that ran dry is not held against it"
+        );
+        assert!(
+            job.budget_firm,
+            "a raise from the owner is the owner's word"
+        );
+    }
+
+    #[test]
+    fn a_raise_cannot_pass_the_ceiling_and_lowering_does_not_resume() {
+        let db = db();
+        waiting_job(&db, true, 0.50, 0.50);
+        let tool = HqCoderTool::new(db.clone(), None);
+        let config = HqConfig::default();
+        let ceiling = config.github_write.task_budget_max_usd;
+        let over = tool.budget_with(&config, &json!({"task": "tk-w", "add_usd": ceiling}));
+        assert!(over.unwrap_err().to_string().contains("ceiling"));
+        // Still room is not made by lowering: the job stays where it is.
+        let low = tool
+            .budget_with(&config, &json!({"task": "tk-w", "budget_usd": 0.25}))
+            .unwrap();
+        assert_eq!(low["carrying_on_again"], false);
+        assert_eq!(low["remaining_usd"], 0.0);
+        assert!(
+            tool.budget_with(&config, &json!({"task": "tk-w"}))
+                .unwrap_err()
+                .to_string()
+                .contains("give")
+        );
     }
 
     #[tokio::test]
@@ -678,6 +842,7 @@ mod tests {
                     credit_cap: None,
                     model: None,
                     origin_thread: None,
+                    budget_firm: false,
                 },
             )?;
             t::add_task_link(c, "tk-2", t::LINK_VAULT_NOTE, "other.md", "", None, ACTOR)?;
