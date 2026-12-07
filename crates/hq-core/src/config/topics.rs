@@ -46,8 +46,9 @@ pub struct TopicsConfig {
     /// Work out which topic each of your messages is about, on this device with no model
     /// (`docs/plans/topic-context-switching.md`). `shadow` only writes down what it would have
     /// chosen, to be checked against what you do, and shows nothing to HQ. `card` also gives HQ a
-    /// short note of links for the topic you are on. Needs Topics on. `shadow` is the default: it
-    /// costs nothing a model sees and builds the record that says when `card` is safe.
+    /// short note of links for the topic you are on. Needs Topics on. `card` is the default: HQ gets the
+    /// short note when the router is sure, and the plain topic list when it is not. `shadow` and
+    /// `off` turn it down.
     #[serde(default)]
     pub route: TopicRoute,
 }
@@ -57,8 +58,8 @@ pub struct TopicsConfig {
 #[serde(rename_all = "lowercase")]
 pub enum TopicRoute {
     Off,
-    #[default]
     Shadow,
+    #[default]
     Card,
 }
 
@@ -187,7 +188,7 @@ mod tests {
         let off: TopicsConfig = serde_yaml::from_str("{enabled: false, classify: false}").unwrap();
         assert!(!off.enabled && !off.classify);
         assert_eq!(parsed.fold_after_minutes, 60);
-        assert_eq!(parsed.route, TopicRoute::Shadow);
+        assert_eq!(parsed.route, TopicRoute::Card);
         let routed: TopicsConfig = serde_yaml::from_str("route: shadow").unwrap();
         assert_eq!(routed.route, TopicRoute::Shadow);
         assert_eq!(routed.settle_after_days, 7);
@@ -235,7 +236,7 @@ mod tests {
         }
         let cfg = serde_yaml::from_str::<File>(&cleaned).unwrap().topics;
         assert!(cfg.enabled && cfg.classify);
-        assert_eq!(cfg.route, TopicRoute::Shadow);
+        assert_eq!(cfg.route, TopicRoute::Card);
         assert_eq!(cfg.fold_after_minutes, 45, "a value the owner set stays");
         assert!(cleaned.contains("vault_path"));
 

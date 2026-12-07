@@ -713,7 +713,7 @@ fn a_config_saved_while_topics_defaulted_off_comes_up_on_and_stays_clean() {
 
     let loaded = super::HqConfig::load_from_path(&path).unwrap();
     assert!(loaded.topics.enabled && loaded.topics.classify);
-    assert_eq!(loaded.topics.route, super::TopicRoute::Shadow);
+    assert_eq!(loaded.topics.route, super::TopicRoute::Card);
     assert_eq!(loaded.default_model, "mine");
 
     // The next save repairs the file, and it keeps no default of the day in it.
