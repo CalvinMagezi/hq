@@ -11,6 +11,10 @@ A doc is an ordinary note: headings, paragraphs, lists, tables, code and images 
 
 `GET /api/suite/blocks?path=`, `POST /api/suite/blocks/edit`, `/insert` and `/delete` are the routes; they use the hqmd patch (`Op::Replace`, `InsertAfter`, `Delete`) that the format's guarantees are written for.
 
+## How the Word file looks
+
+`office_export` and `hq suite docx` write a document that is ready to send, not just correct. The title is printed once (a first heading that repeats it is dropped), paragraphs have 6 pt after them at 1.15 line spacing, and headings carry space above. A table has a header row in the accent blue with white bold text, hairline rules between rows and no side borders, and each column is as wide as its longest word needs (`12,100,000` stays on one line), the rest shared by how much text a column holds. When the words alone do not fit the page the table text steps down from 10 pt to 8.5 pt before the columns are squeezed. A `chart` block (`docs/CHART_BLOCKS.md`: bar, line, pie and donut) is drawn as a picture; any other chart, or one the drawing cannot take, is written as its table, so nothing is dropped.
+
 ## Comments from a Word file
 
 When a Word file is shrunk (`hq-suite-shrink`, which sets `ConvertOptions::word_comments` to the codec from `hq_suite_ingest::word_comment_codec()`; the importer itself does not know hqmd), the

@@ -98,3 +98,29 @@ async fn comments_are_cut_from_the_word_file_and_a_contents_page_still_reads_bac
     let r = regenerate_check(&docx).await.unwrap();
     assert!(r.equal, "{:?}", r.differences);
 }
+
+#[test]
+fn a_first_heading_that_repeats_the_title_is_not_printed_twice() {
+    assert_eq!(
+        without_leading_title("Quarterly report", "# Quarterly  Report\n\nText\n"),
+        "Text\n"
+    );
+    // A different first heading, a lower level, or no title stays.
+    for kept in [
+        "# Other\n\nText\n",
+        "## Quarterly report\n\nText\n",
+        "Text\n",
+    ] {
+        assert_eq!(without_leading_title("Quarterly report", kept), kept);
+    }
+    assert_eq!(without_leading_title("", "# \n\nText\n"), "# \n\nText\n");
+}
+
+#[test]
+fn the_word_file_has_the_title_once() {
+    let docx = render_docx("Quarterly report", NOTE, None).unwrap();
+    let mut z = zip::ZipArchive::new(std::io::Cursor::new(docx)).unwrap();
+    let mut xml = String::new();
+    std::io::Read::read_to_string(&mut z.by_name("word/document.xml").unwrap(), &mut xml).unwrap();
+    assert_eq!(xml.matches("Quarterly report").count(), 1, "{xml}");
+}

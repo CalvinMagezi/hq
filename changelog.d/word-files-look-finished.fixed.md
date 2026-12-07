@@ -1,0 +1,1 @@
+**A Word file HQ makes looks finished.** The title is no longer printed twice, paragraphs and headings have room, tables get a coloured header row and columns sized to their content so numbers no longer break across lines, and a bar, line, pie or donut chart is drawn in the document instead of turning into a table of its values.

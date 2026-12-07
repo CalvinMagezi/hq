@@ -172,6 +172,23 @@ pub fn png(doc: &Document, opts: &RenderOptions) -> Result<Vec<u8>, ExportError>
     png_of(page, opts.png_pixels_per_pt)
 }
 
+/// A drawable chart as a PNG, for writers that carry pictures but no drawing (Word, PowerPoint).
+/// `None` for a chart this crate cannot draw, or when the engine fails: the caller then writes the
+/// chart's table, so nothing is dropped. The picture is 960 pixels wide (twice a 480 pt page).
+pub fn chart_png(chart: &crate::chart::Chart) -> Option<Vec<u8>> {
+    let svg = chart.svg()?;
+    let source = "#set page(width: auto, height: auto, margin: 0pt, fill: white)\n#image(\"chart.svg\", width: 480pt)\n";
+    let assets: Vec<(&str, &[u8])> = vec![("chart.svg", svg.as_bytes())];
+    let engine = TypstEngine::builder()
+        .main_file(source)
+        .search_fonts_with(font_options(PLATFORM_FONTS, font_dirs(&[])))
+        .with_static_file_resolver(assets)
+        .build();
+    let compiled = engine.compile::<PagedDocument>().output.ok()?;
+    let page = compiled.pages().first()?;
+    png_of(page, 2.0).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
