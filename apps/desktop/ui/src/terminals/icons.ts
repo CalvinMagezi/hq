@@ -1,6 +1,6 @@
 // The sidebar's small drawings: one stroke, drawn in the text colour, made with the DOM (never
 // from markup). Each is a few path strings on a 24 by 24 grid.
-export type IconName = 'chat' | 'bell' | 'notes' | 'computer' | 'plus' | 'sidebar' | 'folder' | 'branch' | 'close' | 'search'
+export type IconName = 'chat' | 'bell' | 'notes' | 'computer' | 'plus' | 'sidebar' | 'folder' | 'branch' | 'close' | 'search' | 'right' | 'down'
 
 export const ICONS: Record<IconName, string[]> = {
   chat: ['M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
@@ -12,6 +12,8 @@ export const ICONS: Record<IconName, string[]> = {
   folder: ['M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.7-.9l-.8-1.2A2 2 0 0 0 7.9 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2z'],
   branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 9a9 9 0 0 1-9 9'],
   close: ['M18 6 6 18', 'M6 6l12 12'],
+  right: ['M9 6l6 6-6 6'],
+  down: ['M6 9l6 6 6-6'],
   search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M21 21l-4.3-4.3'],
 }
 

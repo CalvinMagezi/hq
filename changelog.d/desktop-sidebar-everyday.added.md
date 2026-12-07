@@ -1,0 +1,1 @@
+**Everyday touches in the desktop sidebar.** The new-space picker lists folders you opened before (one click opens one), a tab shows a spinner or a "!" when an agent in it is working or needs you, and the Idle group of agents can be folded.
