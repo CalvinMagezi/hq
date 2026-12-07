@@ -157,7 +157,7 @@ mod tests {
             git: Default::default(),
             reachable: true,
             panes: [(pane, agent)].into(),
-            home: PathBuf::from("/home/x"),
+            home: PathBuf::from("/tmp/hq-test-home"),
         }
     }
 
