@@ -445,6 +445,8 @@ jobs:
         run: bash scripts/release/android-seq-test.sh
       - name: Stable auto-promote picks only soaked, newer main releases
         run: bash scripts/release/pick-promotable-test.sh
+      - name: Mac app update description pins both downloads
+        run: bash scripts/release/desktop-channel-test.sh
       - name: Changed-areas script fails open and skips only what it should
         run: bash scripts/ci/changed-areas-test.sh
       - name: File size ratchet catches a 1,501 line file and leaves tests alone

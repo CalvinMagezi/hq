@@ -353,6 +353,29 @@ The bundle identifier is `online.agenthq.desktop`. WebKit keeps the HQ window's 
 identifier, so a build with the earlier placeholder (`dev.hq-oss.desktop`) asks you to sign in
 once more.
 
+## Updates
+
+Every release on main carries the Mac app as well as `hq`. The Release workflow builds `AgentHQ.app`
+on a macOS runner (no secrets), signs it ad hoc and packs it as
+`hq-desktop-<version>-darwin-aarch64.tar.gz`. A job that runs no build code then writes
+`desktop-channel.json` (`scripts/release/desktop-channel.sh`), signs it with the release's minisign
+key and attaches it to the release and to `channel-main`:
+
+```json
+{
+  "schema": 1, "version": "0.9.1-main.N", "tag": "v0.9.1-main.N", "git_sha": "<40 hex>",
+  "seq": 1765170000, "issued_at": "2026-12-08T05:00:00Z",
+  "app": { "name": "hq-desktop-0.9.1-main.N-darwin-aarch64.tar.gz", "url": "...", "sha256": "...", "size": 0 },
+  "hq":  { "name": "hq-0.9.1-main.N-darwin-aarch64.tar.gz", "url": "...", "sha256": "...", "size": 0 }
+}
+```
+
+The `hq` entry is copied from the release's signed `manifest.json`, so one signature pins both
+downloads. `seq` is the signing time and only rises, so the app refuses a replayed older description.
+This is the same trust as the phone's `android-channel.json`; there is no second key and no Tauri
+updater. A release whose macOS runner never started carries no app and leaves the channel where it
+was.
+
 ## What a release still needs
 
 1. A real icon (`src-tauri/icons` holds a placeholder).
@@ -362,9 +385,8 @@ once more.
 3. The Apple secrets in the `desktop-release` environment. Until they exist, notarization has not
    been run end to end.
 4. Where the DMG is published. The workflow keeps it as a run artifact for now.
-5. A decision on updates. The host updates itself from signed releases (`UPDATE_SYSTEM.md`); the
-   app does not, and a Tauri updater would be a second update path to secure. Until then a new
-   version is a new download.
+5. The app side of updates: the release publishes the app and its signed description (see
+   "Updates"); the Update control that reads it is the next step.
 6. Universal binary (`--target universal-apple-darwin`) if Intel Macs matter. The workflow builds
    for Apple silicon only.
 7. The relay decision from the sprint plan: n0's public relays are for development and testing,
