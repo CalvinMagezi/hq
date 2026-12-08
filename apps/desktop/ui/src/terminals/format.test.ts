@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { agentsText, untilNextMinute, spaceNeed, agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
-import type { PaneInfo, View } from './types'
+import { branchTip, agentsText, untilNextMinute, spaceNeed, agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import type { GitInfo, PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
 
@@ -139,6 +139,23 @@ describe('the mark on a space', () => {
     expect(spaceNeed(rows, 's2')).toBe('working')
     expect(spaceNeed(rows, 's3')).toBeUndefined()
     expect(spaceNeed(rows, 'none')).toBeUndefined()
+  })
+})
+
+describe('the branch in a space', () => {
+  const git = (over: Partial<GitInfo>): GitInfo => ({ branch: 'main', ahead: 0, behind: 0, upstream: 'origin/main', ...over })
+  test('the row says how far apart, and `gone` when the upstream was deleted', () => {
+    expect(distance(git({ ahead: 1, behind: 29 }))).toBe('↓29 ↑1')
+    expect(distance(git({ gone: true, ahead: 2 }))).toBe('gone')
+    expect(distance(git({}))).toBe('')
+  })
+  test('the tooltip names the upstream and that the counts are from the last fetch', () => {
+    expect(branchTip(git({ behind: 29, ahead: 1 }))).toBe('Branch main: 29 behind origin/main, 1 ahead of origin/main (as of the last fetch)')
+    expect(branchTip(git({}))).toBe('Branch main, level with origin/main')
+    expect(branchTip(git({ upstream: null }))).toBe('Branch main (no upstream)')
+    expect(branchTip(git({ upstream: 'origin/topic', gone: true }))).toContain('origin/topic was deleted')
+    expect(branchTip(git({ branch: null }))).toBe('')
+    expect(branchTip(undefined)).toBe('')
   })
 })
 

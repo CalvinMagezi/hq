@@ -2,7 +2,7 @@
 // textContent, never as markup.
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentColor, agentName, agentsText, agentRows, clock, distance, untilNextMinute, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, spaceNeed, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentColor, agentName, agentsText, branchTip, agentRows, clock, distance, untilNextMinute, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, spaceNeed, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import { PaneTerm, setLook } from './pane'
@@ -303,7 +303,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const here = rows.filter((r) => r.space === space.id).length
     const git = v.git[space.id]
     const title = spaceTitle(space)
-    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, git?.branch ? `Branch ${git.branch}` : '', shared ? `${shared.length} agents work in this folder now: ${shared.join(', ')}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
+    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, branchTip(git), shared ? `${shared.length} agents work in this folder now: ${shared.join(', ')}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id, title: tip })
     const dot = h(doc, 'span', 'dot', initial(title))
     dot.style.background = dotColor(space.id)

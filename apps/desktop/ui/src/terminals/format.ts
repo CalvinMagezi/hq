@@ -37,10 +37,23 @@ export function initial(title: string): string {
   return match ? match[0].toUpperCase() : '·'
 }
 
-/** `↓29`, `↑1`, both, or nothing. */
+/** `↓29`, `↑1`, both, `gone` for a branch whose upstream was deleted, or nothing. */
 export function distance(git: GitInfo | undefined): string {
   if (!git) return ''
+  if (git.gone) return 'gone'
   return [git.behind > 0 ? `↓${git.behind}` : '', git.ahead > 0 ? `↑${git.ahead}` : ''].filter(Boolean).join(' ')
+}
+
+/** The branch line of a space's tooltip. The counts come from the last fetch: nothing here asks the remote. */
+export function branchTip(git: GitInfo | undefined): string {
+  if (!git?.branch) return ''
+  const up = git.upstream
+  if (git.gone) return `Branch ${git.branch}: ${up ?? 'its upstream'} was deleted (usually a merged pull request)`
+  if (!up) return `Branch ${git.branch} (no upstream)`
+  const behind = git.behind > 0 ? `${git.behind} behind ${up}` : ''
+  const ahead = git.ahead > 0 ? `${git.ahead} ahead of ${up}` : ''
+  if (!behind && !ahead) return `Branch ${git.branch}, level with ${up}`
+  return `Branch ${git.branch}: ${[behind, ahead].filter(Boolean).join(', ')} (as of the last fetch)`
 }
 
 const DOTS = ['#83b3ba', '#d0b880', '#8ea7cf', '#ad97c6', '#9bb588', '#d5848b']

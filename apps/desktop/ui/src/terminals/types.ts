@@ -35,6 +35,10 @@ export interface GitInfo {
   branch: string | null
   ahead: number
   behind: number
+  /** The branch this one follows, such as `origin/main`. */
+  upstream?: string | null
+  /** The upstream was deleted: the counts mean nothing. */
+  gone?: boolean
 }
 
 export type Need = 'blocked' | 'done' | 'working' | 'idle' | 'unknown' | 'exited'
