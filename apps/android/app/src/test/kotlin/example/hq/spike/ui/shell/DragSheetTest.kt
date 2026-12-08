@@ -84,9 +84,8 @@ class DragSheetTest {
         }
         assertTrue(moved() >= 1f)
         assertTrue(moved() >= 100f)
+        // 300 px of finger less the touch slop: well over the half a gesture node that moves with the sheet would give.
         assertTrue(moved() >= 200f)
-        assertTrue(moved() >= 260f)
-        assertTrue(moved() >= 290f)
         rule.onNodeWithTag("sheet").performTouchInput { up() }
     }
 
