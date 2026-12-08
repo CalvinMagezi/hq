@@ -320,7 +320,7 @@ mod tests {
         std::fs::create_dir_all(home.join("bin")).unwrap();
         std::fs::write(home.join("bin/hq"), b"x").unwrap();
         let now = chrono::Utc::now().timestamp();
-        let ps = "  10     1 05:00:00 /Applications/Claude.app/Contents/MacOS/claude --x\n  11    10 05:00:00 /Users/x/bin/hq mcp-serve\n  12    10 00:01 /Users/x/bin/hq mcp-serve\n";
+        let ps = "  10     1 05:00:00 /Applications/Claude.app/Contents/MacOS/claude --x\n  11    10 05:00:00 /home/example/bin/hq mcp-serve\n  12    10 00:01 /home/example/bin/hq mcp-serve\n";
         let run = Fake(Mutex::new(vec![
             ("bin/hq".into(), "hq 0.9.1-main.1024 (cc7386f)".into()),
             ("/bin/ps".into(), ps.into()),
