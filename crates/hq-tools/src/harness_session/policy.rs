@@ -86,7 +86,13 @@ pub(super) fn record(db: &Arc<Database>, session_id: &str, policy: &Policy) {
 pub fn judge(policy: &Policy, dialog: &PendingDialog, folder: &str) -> Option<Decision> {
     let subject = dialog.command.as_deref().unwrap_or_default();
     let decision = match dialog.kind.as_str() {
-        "command" => policy.decide(subject),
+        "command" => policy.decide_in(
+            subject,
+            Some(cp::in_folder::Place {
+                folder,
+                base: dialog.cwd.as_deref(),
+            }),
+        ),
         "edit" | "path" => policy.decide_path(subject, folder, dialog.cwd.as_deref()),
         _ => return None,
     };
