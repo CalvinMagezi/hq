@@ -331,6 +331,7 @@ async fn show_main_page(
         .map_err(|_| "the proxy address is not a URL".to_string())?;
     let download_origin = origin.clone();
     let pending = Arc::new(hq_desktop::downloads::PendingDownloads::default());
+    let saved_files = pending.clone();
     let size = logical_size(window).map_err(|e| e.to_string())?;
     let r = model::stage(sidebar(app), size.width, size.height);
     let loaded = app.clone();
@@ -344,6 +345,17 @@ async fn show_main_page(
                     }
                 })
                 .on_navigation(move |url| {
+                    // The page asks to open or show a file it downloaded by moving the window to
+                    // `hq-desktop://open?path=...`. The move is never followed, and only a file
+                    // this shell saved is touched.
+                    if let Some((action, path)) =
+                        hq_desktop::downloads::parse_file_action(url.as_str())
+                    {
+                        if saved_files.is_saved(&path) {
+                            open_saved_file(action, &path);
+                        }
+                        return false;
+                    }
                     hq_desktop::window::navigation_allowed(url.as_str(), &origin)
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -377,6 +389,9 @@ async fn show_main_page(
                     }
                     DownloadEvent::Finished { url, path, success } => {
                         let path = pending.resolve(url.as_str(), path);
+                        if let (true, Some(saved)) = (success, path.as_deref()) {
+                            pending.mark_saved(saved);
+                        }
                         let script =
                             hq_desktop::downloads::finished_script(path.as_deref(), success);
                         let _ = webview.eval(script);
@@ -390,4 +405,19 @@ async fn show_main_page(
         .map_err(|e| e.to_string())?;
     view.hide().map_err(|e| e.to_string())?;
     Ok(MainView::Loading)
+}
+
+/// Hands a file the shell saved to the system: Finder shows it, or the program for its kind opens
+/// it. Only macOS has `open`; elsewhere this does nothing.
+fn open_saved_file(action: hq_desktop::downloads::FileAction, path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .args(hq_desktop::downloads::open_args(action, path))
+            .spawn();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (action, path);
+    }
 }
