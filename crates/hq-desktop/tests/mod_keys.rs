@@ -24,6 +24,7 @@ fn every_window_key_with_shift_or_option_is_reserved_for_the_window() {
     for file in [
         "crates/hq-desktop/src/terminals/menu.rs",
         "crates/hq-desktop/src/menu.rs",
+        "crates/hq-desktop/src/view_menu.rs",
         "apps/desktop/src-tauri/src/menu.rs",
     ] {
         let text = std::fs::read_to_string(root().join(file)).unwrap_or_default();
@@ -43,6 +44,58 @@ fn every_window_key_with_shift_or_option_is_reserved_for_the_window() {
                 hq_mods::RESERVED.contains(&acc.as_str()),
                 "{acc} is a window key a mod could take: add it to hq_mods::RESERVED"
             );
+        }
+    }
+}
+
+/// Two menu items with one key would leave one of them dead: the menu gives the key to whichever
+/// it built last. Every key the app defines, across the HQ, Terminals and View menus.
+#[test]
+fn no_two_menu_items_share_a_key() {
+    use hq_desktop::terminals::menu as terminals;
+    let mut keys: Vec<(String, String)> = Vec::new();
+    for item in hq_desktop::menu::sections()
+        .into_iter()
+        .flat_map(|s| s.items)
+    {
+        keys.push((item.accelerator.to_string(), item.id.to_string()));
+    }
+    for item in terminals::items() {
+        keys.push((item.accelerator.to_string(), item.id.to_string()));
+    }
+    for item in hq_desktop::view_menu::items() {
+        keys.push((item.accelerator.to_string(), item.id.to_string()));
+    }
+    keys.push((
+        terminals::CLOSE_ACCELERATOR.into(),
+        terminals::CLOSE_ID.into(),
+    ));
+    keys.push((
+        terminals::SHOW_ACCELERATOR.into(),
+        terminals::SHOW_ID.into(),
+    ));
+    // The system items the shell adds (Quit, Hide, Minimize, Full Screen and the Edit menu).
+    for system in [
+        "CmdOrCtrl+Q",
+        "CmdOrCtrl+H",
+        "Alt+CmdOrCtrl+H",
+        "CmdOrCtrl+M",
+        "Ctrl+CmdOrCtrl+F",
+        "CmdOrCtrl+Z",
+        "Shift+CmdOrCtrl+Z",
+        "CmdOrCtrl+X",
+        "CmdOrCtrl+C",
+        "CmdOrCtrl+V",
+        "CmdOrCtrl+A",
+    ] {
+        keys.push((system.into(), "system".into()));
+    }
+    for (i, (key, id)) in keys.iter().enumerate() {
+        if id == "system" {
+            continue;
+        }
+        for (other_key, other) in &keys[i + 1..] {
+            assert!(key != other_key, "{id} and {other} both take {key}");
         }
     }
 }
