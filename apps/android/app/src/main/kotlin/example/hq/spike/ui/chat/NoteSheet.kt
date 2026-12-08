@@ -1,10 +1,8 @@
 package example.hq.spike.ui.chat
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,12 +44,15 @@ import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.chat.blocks.NoteText
 import example.hq.spike.ui.chat.blocks.parseBlocks
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetScrim
+import example.hq.spike.ui.shell.rememberSheetDrag
+import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 private val SheetTop = 96.dp
-private val Scrim = Color.Black.copy(alpha = 0.62f)
 private val FadeHeight = 40.dp
 
 /**
@@ -60,10 +61,11 @@ private val FadeHeight = 40.dp
  */
 @Composable
 fun NoteSheetView(sheet: NoteSheet, blocks: BlockActions, onClose: () -> Unit, onOpenInNotes: () -> Unit, onAsk: () -> Unit, onMenu: () -> Unit) {
-    BackHandler(onBack = onClose)
+    val drag = rememberSheetDrag(onClose)
+    SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(top = SheetTop).fillMaxHeight().clip(SheetShape).background(Mts.Surface100)) {
+        SheetScrim(drag)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(top = SheetTop).fillMaxHeight().sheetDrag(drag).clip(SheetShape).background(Mts.Surface100)) {
             Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(width = 32.dp, height = 4.dp).align(Alignment.CenterHorizontally).background(Mts.Line, RoundedCornerShape(2.dp)))
             Header(sheet, onMenu)
             sheet.savedAge?.let { SavedPill(it) }
