@@ -417,3 +417,11 @@ In order; each is short.
    revisit only if the Mac typing and memory numbers say otherwise?
 
 If the answers are yes, stage 0 can start at once and needs no new HQ code.
+
+## 14. Decisions taken (2026-12-08)
+
+Calvin said yes to the four decisions above, and to starting this lane now alongside the own-engine track in
+`docs/plans/agent-engine-pure-rust.md`. The exception to the retired list is written into the root
+`CLAUDE.md`; its limits are the ones in sections 6 and 11: his own apps only, test accounts only, profiles
+pinned to origins, never his real browser profile. Stage 0 and stage 1 are the next work in this
+repository.

@@ -67,6 +67,7 @@ Round one's runner is therefore not thrown away: it is the first backend and the
 | **Nova** | Pure Rust JavaScript engine, 1.0.0 on 2026-03-15. Regular expressions lack lookahead, lookbehind and backreferences, no sparse arrays, no WebAssembly, and its own README says it is not fast |
 | **Obscura** (studied in October) | About 170,000 lines of Rust, mostly one author in months, V8 for JavaScript, a CDP server and an MCP server. Agent-first in spirit; weighed and rejected as a dependency in `agent-browser.md` for weight and for shipping stealth by default |
 | **Cloudflare's Kitesurf** | Agent-first browser service: Blitz and Stylo for HTML and CSS, page JavaScript in V8 isolates (Boa only for `eval`), all network egress through one policy component, every session fresh, speaks CDP. About 215,000 web-platform tests passing. Against Chromium: 3 to 4 times less CPU, 5 to 7 times less memory, 1.7 to 1.8 times slower wall time. The important lesson: a serious team built the layout and style half in Rust and did **not** make the JavaScript half pure Rust |
+| **sol, Falco, `we`** (hobby projects, 2026) | From-scratch Rust engines of roughly 31,000 and 36,000 lines (sol, Falco) that render pages to PNG with their own tiny JavaScript interpreters. Both say plainly the JavaScript is limited (no real regular-expression engine, no real async functions in Falco; an ES subset in sol). `we` is a zero-dependency macOS engine built to test the limits of Claude. Read from their own pages; I ran none. The lesson: a basic engine is a weekend-to-months project, and the cliff is JavaScript and the DOM, which is exactly where this plan spends its effort and its gates |
 | **browser_oxide** | Rust workspace of 15 crates, V8 and BoringSSL underneath, pre-1.0, three stars. Research grade |
 
 Two patterns stand out. First, nobody has shipped pure-Rust style and layout **and** pure-Rust JavaScript
@@ -302,3 +303,19 @@ replaced by the measured pace at the end of E1.
 
 If the answers are yes, the first thing to do is E1 in the new repository and stage 0 of round one in
 this one, both at once.
+
+## 14. Decisions taken (2026-12-08, evening)
+
+Calvin said yes to all five decisions in section 13 and added: the engine's repository is open source, and
+it needs a unique name. Recorded:
+
+1. A separate repository, public, created by Calvin and attached to the project.
+2. "Pure" means pure Rust code adopting mature crates, with a feature-flagged QuickJS or V8 swap for speed.
+3. "The whole browser" means a viewer and a workbench.
+4. Round one's Chromium lane starts now and the engine's first stage runs in parallel.
+5. The written exception is in the root `CLAUDE.md` (one line, pointing at round one for the limits: his own
+   apps, test accounts only, origin-pinned, no real browser profile).
+
+Because it will be public, the repository seed keeps personal names, hosts and private app names out of
+every file. A ready seed (workspace, licence files, `CLAUDE.md`, ratchet, design and roadmap, CI, and a
+tested `Secret` and `EventLog` in the core crate) is in the project folder under `engine-repo-seed/`.
