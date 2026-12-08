@@ -242,7 +242,7 @@ fun AwayCard(ui: InboxUi, actions: InboxActions, onSeeAll: () -> Unit) {
                 Text(stringResource(R.string.away_card_title), style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1)
                 Text(ActivityWords.awayLine(w, unread), style = Small, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (!open) OutlineButton(stringResource(R.string.activity_away_read), Modifier.heightIn(min = 44.dp)) { open = true }
+            if (!open) OutlineButton(stringResource(R.string.activity_away_read), Modifier.heightIn(min = 48.dp)) { open = true }
         }
         if (open) {
             val shown = ActivityWords.awayRows(unread)

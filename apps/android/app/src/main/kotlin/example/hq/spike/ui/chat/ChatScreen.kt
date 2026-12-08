@@ -340,7 +340,7 @@ internal fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions,
 @Composable
 private fun LatestPill(modifier: Modifier, label: Int, onClick: () -> Unit) {
     Row(
-        modifier.heightIn(min = 44.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
+        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(label), style = HqType.ToolLine, color = Mts.Ink)

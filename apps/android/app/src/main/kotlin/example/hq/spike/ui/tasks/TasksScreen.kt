@@ -297,7 +297,7 @@ private fun SelectionBar(ui: TasksUi, actions: TasksActions) {
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(w.s(R.string.tasks_set_status) to "status", w.s(R.string.tasks_set_priority) to "priority").forEach { (label, prompt) ->
                 Box(
-                    Modifier.heightIn(min = 40.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = !ui.bulking, role = Role.Button) { actions.onBulkPrompt(prompt) }.padding(horizontal = 16.dp),
+                    Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = !ui.bulking, role = Role.Button) { actions.onBulkPrompt(prompt) }.padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text(if (ui.bulking) w.s(R.string.tasks_working_ellipsis) else label, style = HqType.BodySmBold, color = Mts.Ink) }
             }
@@ -428,7 +428,7 @@ internal fun TaskRow(t: TaskItem, today: LocalDate, actions: TasksActions, now: 
                 if (Aging.isOld(t.updatedAt, now)) Text(w.s(R.string.tasks_old), style = HqType.Caption.copy(fontWeight = FontWeight.Bold), color = Mts.Amber, modifier = Modifier.padding(top = 2.dp))
             }
             if (t.status == "ready_for_review") Box(
-                Modifier.padding(top = 14.dp, start = 8.dp).heightIn(min = 36.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onOpen(t) }.padding(horizontal = 14.dp),
+                Modifier.padding(top = 14.dp, start = 8.dp).heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onOpen(t) }.padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(stringResource(R.string.tasks_check_it), style = HqType.BodySmBold, color = Mts.Ink) }
         }
