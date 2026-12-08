@@ -17,11 +17,11 @@ const READY_POLL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, thiserror::Error)]
 pub enum OwnHostError {
-    #[error("could not prepare {0}: {1}")]
+    #[error("HQ cannot use the folder {path}: {reason}", path = .0.display(), reason = .1)]
     Folder(PathBuf, String),
-    #[error("could not start the terminal host: {0}")]
+    #[error("The terminals could not start. {0}")]
     Spawn(String),
-    #[error("the terminal host did not answer within {} seconds; see {}", READY_TIMEOUT.as_secs(), .0.display())]
+    #[error("The terminal host did not answer within {} seconds. Open the app again, or look at {} to see why.", READY_TIMEOUT.as_secs(), .0.display())]
     NotReady(PathBuf),
 }
 
@@ -64,10 +64,11 @@ pub fn ensure(hq_program: &Path, desktop_dir: &Path) -> Result<Ensured, OwnHostE
     }
     private_dir(&dir)?;
     let log = log_path(desktop_dir);
-    let log_file = open_log(&log).map_err(|e| OwnHostError::Folder(log.clone(), e.to_string()))?;
+    let log_file = open_log(&log)
+        .map_err(|e| OwnHostError::Folder(log.clone(), crate::plain::io_words(&e)))?;
     let err_file = log_file
         .try_clone()
-        .map_err(|e| OwnHostError::Folder(log.clone(), e.to_string()))?;
+        .map_err(|e| OwnHostError::Folder(log.clone(), crate::plain::io_words(&e)))?;
     let mut command = Command::new(hq_program);
     command
         .args(args(&dir))
@@ -79,7 +80,7 @@ pub fn ensure(hq_program: &Path, desktop_dir: &Path) -> Result<Ensured, OwnHostE
     detach(&mut command);
     let mut child = command
         .spawn()
-        .map_err(|e| OwnHostError::Spawn(e.to_string()))?;
+        .map_err(|e| OwnHostError::Spawn(crate::plain::spawn_words(hq_program, &e)))?;
     let started = Instant::now();
     loop {
         if Client::connect(&dir).is_ok() {
@@ -115,7 +116,8 @@ fn detach(_: &mut Command) {}
 #[cfg(unix)]
 fn private_dir(dir: &Path) -> Result<(), OwnHostError> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-    let fail = |e: std::io::Error| OwnHostError::Folder(dir.to_path_buf(), e.to_string());
+    let fail =
+        |e: std::io::Error| OwnHostError::Folder(dir.to_path_buf(), crate::plain::io_words(&e));
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -127,7 +129,8 @@ fn private_dir(dir: &Path) -> Result<(), OwnHostError> {
 
 #[cfg(not(unix))]
 fn private_dir(dir: &Path) -> Result<(), OwnHostError> {
-    std::fs::create_dir_all(dir).map_err(|e| OwnHostError::Folder(dir.to_path_buf(), e.to_string()))
+    std::fs::create_dir_all(dir)
+        .map_err(|e| OwnHostError::Folder(dir.to_path_buf(), crate::plain::io_words(&e)))
 }
 
 #[cfg(unix)]
@@ -166,6 +169,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let err = ensure(Path::new("/nonexistent/hq"), dir.path()).unwrap_err();
         assert!(matches!(err, OwnHostError::Spawn(_)), "{err}");
+        let said = err.to_string();
+        assert!(!said.contains("os error"), "{said}");
+        assert!(said.contains("/nonexistent/hq"), "{said}");
     }
 
     #[test]

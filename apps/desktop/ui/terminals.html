@@ -11,12 +11,15 @@
   <div id="app">
     <aside id="side">
       <div id="side-grip" role="separator" aria-orientation="vertical" title="Drag to resize, double-click to reset"></div>
-      <div id="side-top"><button type="button" id="toggle-side" class="icon" aria-label="Collapse sidebar"></button></div>
+      <div id="side-top">
+        <div id="offices" role="tablist" aria-label="Office"></div>
+        <button type="button" id="toggle-side" class="icon" aria-label="Collapse sidebar"></button>
+      </div>
       <section class="side-block side-hq">
         <div id="hq-views"></div>
       </section>
-      <section id="mods" class="side-block" hidden></section>
-      <section class="side-block side-spaces">
+      <section id="mods" class="side-block back-only" hidden></section>
+      <section class="side-block side-spaces back-only">
         <div class="side-head"><span>Spaces</span><button type="button" id="add-space" class="icon" title="New space (Cmd N)" aria-label="New space"></button></div>
         <div id="new-space" hidden>
           <input id="new-space-input" type="text" spellcheck="false" autocomplete="off" placeholder="Folder, such as ~/Documents" aria-label="Folder for the new space">
@@ -26,14 +29,15 @@
         </div>
         <div id="spaces"></div>
       </section>
-      <section class="side-block side-agents">
+      <section class="side-block side-agents back-only">
         <div class="side-head"><span>Agents</span><em id="agent-count"></em></div>
         <div id="agents"></div>
       </section>
-      <section class="side-block side-helpers" id="helpers-block" hidden>
+      <section class="side-block side-helpers back-only" id="helpers-block" hidden>
         <div class="side-head"><span>Helpers</span><em id="helper-count"></em></div>
         <div id="helpers"></div>
       </section>
+      <div id="side-state" hidden><span class="state-dot"></span><span id="side-state-text"></span><button id="side-state-act" type="button"></button></div>
       <footer id="side-foot"></footer>
     </aside>
     <main id="main">
@@ -52,6 +56,7 @@
         </div>
         <div id="hv-body"></div>
       </div>
+      <div id="tests-view" hidden></div>
       <div id="empty" hidden>
         <p>No terminals yet.</p>
         <p class="muted">Press Cmd N to open a folder.</p>

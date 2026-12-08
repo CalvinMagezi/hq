@@ -5,7 +5,8 @@
 use super::git::{self, GitInfo};
 use super::handover::{self, Gate, Moved};
 use super::layout::{Dir, Layout, LayoutError};
-use super::notices::{Notice, Notices};
+use super::notice_prefs::{self, Prefs};
+use super::notices::{Notices, Round};
 use super::own_host::{self, Ensured, OwnHostError};
 use super::presence_out::PresenceOut;
 use super::session::{SessionError, Sessions, ShellSpec, Sink};
@@ -139,6 +140,8 @@ pub struct App {
     moving: Arc<Gate>,
     /// The `hq` that started the host last, so a host that ended can be started again from here.
     program: Mutex<Option<PathBuf>>,
+    notice_prefs: Mutex<Prefs>,
+    notice_prefs_path: PathBuf,
 }
 
 impl App {
@@ -146,6 +149,7 @@ impl App {
         let layout_path = store::path_in(&desktop_dir);
         let layout = store::load(&layout_path);
         let presence_dir = desktop_dir.join("presence");
+        let notice_prefs_path = notice_prefs::path_in(&desktop_dir);
         let helper_dir = hq_core::config::native_host_dir();
         let helper_sink: Sink = {
             let sink = sink.clone();
@@ -175,6 +179,8 @@ impl App {
             notices: Mutex::default(),
             moving: Arc::default(),
             program: Mutex::new(None),
+            notice_prefs: Mutex::new(notice_prefs::load(&notice_prefs_path)),
+            notice_prefs_path,
         }
     }
 
@@ -281,7 +287,7 @@ impl App {
     /// What to tell the person about their agents now. Uses the window's own last look when it is
     /// recent, and looks itself otherwise (the window may be closed while the agents work).
     /// `watching` is whether the person has the terminals in front of them.
-    pub fn notices(&self, watching: bool) -> Vec<Notice> {
+    pub fn notices(&self, watching: bool) -> Round {
         let fresh = self.seen_at.lock().unwrap().elapsed() < Duration::from_secs(2);
         let view = if fresh {
             self.view_cached()
@@ -289,10 +295,28 @@ impl App {
             self.view()
         };
         let front = watching.then(|| self.focused_pane()).flatten();
+        let level = self.notice_prefs().level;
         self.notices
             .lock()
             .unwrap()
-            .observe(&view, front.as_deref(), Instant::now())
+            .observe(&view, front.as_deref(), level, Instant::now())
+    }
+
+    /// What the person chose about notices.
+    pub fn notice_prefs(&self) -> Prefs {
+        *self.notice_prefs.lock().unwrap()
+    }
+
+    /// What the This computer tab shows about notices: the choices, what the system says, and how
+    /// many terminals wait for the person (read from the last look, without making a new one).
+    pub fn notice_view(&self, permission: notice_prefs::Permission) -> notice_prefs::View {
+        let waiting = super::notices::blocked(&self.view_cached());
+        notice_prefs::view(self.notice_prefs(), permission, waiting)
+    }
+
+    pub fn set_notice_prefs(&self, prefs: Prefs) -> std::io::Result<()> {
+        *self.notice_prefs.lock().unwrap() = prefs;
+        notice_prefs::save(&self.notice_prefs_path, &prefs)
     }
 
     /// The pane the keyboard is in: the focused pane of the space and tab on show.
@@ -530,6 +554,11 @@ impl App {
         }
         .ok_or_else(|| format!("space {space} is not open"))?;
         super::reveal::show_folder(&folder)
+    }
+
+    /// Opens a web link that was clicked in a terminal (see `links`).
+    pub fn open_url(&self, url: &str) -> Result<(), String> {
+        super::links::open_url(url)
     }
 
     /// Folders that start with what has been typed, for the new-space field.
