@@ -44,7 +44,9 @@ fn open_terminals() -> Arc<Terminals> {
     // A flood of output (a build, a long diff) reaches the window in few large events, not
     // thousands of small ones; a typed key's echo is never held.
     let sink = hq_desktop::terminals::batch::batched(sink);
-    Arc::new(Terminals::new(home.join(".hq").join("desktop"), home, sink))
+    // The same folder `native_host_dir` refuses to follow, so the two cannot disagree.
+    let desktop_dir = hq_core::config::HqConfig::hq_dir().join("desktop");
+    Arc::new(Terminals::new(desktop_dir, home, sink))
 }
 
 /// The app's own updates (`hq_desktop::update`): checks the signed release channel in the
