@@ -75,6 +75,7 @@ pub const PREV_TOTAL_BYTES: i64 = 5 * 1024 * 1024;
 /// within its size bound. Returns how many rows went.
 pub fn prune_prev(conn: &Connection, retention_days: i64, max_total_bytes: i64) -> Result<usize> {
     let cutoff = (chrono::Utc::now() - chrono::Duration::days(retention_days)).to_rfc3339();
+    conn.execute("DELETE FROM note_born WHERE born_at < ?1", [&cutoff])?;
     let mut dropped = conn.execute("DELETE FROM note_prev WHERE saved_at < ?1", [cutoff])?;
     loop {
         let total: i64 = conn.query_row(
@@ -118,11 +119,42 @@ pub fn remove(conn: &Connection, path: &str) -> Result<()> {
     Ok(())
 }
 
+/// HQ's session `session_id` is making the note `path`, which did not exist until now.
+pub fn born(conn: &Connection, path: &str, session_id: &str) -> Result<()> {
+    if session_id.trim().is_empty() {
+        return Ok(());
+    }
+    conn.execute(
+        "INSERT OR REPLACE INTO note_born (path, session_id, born_at) VALUES (?1, ?2, ?3)",
+        params![path, session_id, now()],
+    )?;
+    Ok(())
+}
+
+/// The session that made `path`, when HQ made it and the owner has not since taken it over.
+pub fn born_in(conn: &Connection, path: &str) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT session_id FROM note_born WHERE path = ?1",
+            [path],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+/// The owner wrote, kept or removed the note, or a write failed: it is no longer "made by HQ".
+pub fn forget_born(conn: &Connection, path: &str) -> Result<()> {
+    conn.execute("DELETE FROM note_born WHERE path = ?1", [path])?;
+    Ok(())
+}
+
 /// The note moved: its earlier text goes with it.
 pub fn move_path(conn: &Connection, from: &str, to: &str) -> Result<()> {
     if from == to {
         return Ok(());
     }
+    conn.execute("DELETE FROM note_born WHERE path = ?1", [to])?;
+    conn.execute("UPDATE note_born SET path = ?2 WHERE path = ?1", [from, to])?;
     conn.execute("DELETE FROM note_prev WHERE path = ?1", [to])?;
     conn.execute("UPDATE note_prev SET path = ?2 WHERE path = ?1", [from, to])?;
     Ok(())
@@ -176,6 +208,7 @@ pub fn purge_records(conn: &Connection, path: &str, live_note_exists: bool) -> R
         )?;
         conn.execute("DELETE FROM note_seen WHERE path = ?1", [path])?;
         remove(conn, path)?;
+        forget_born(conn, path)?;
     }
     conn.execute(
         "INSERT INTO note_purge_log (path, purged_at) VALUES (?1, ?2)",
@@ -224,6 +257,23 @@ mod tests {
             assert!(!keep(c, "Notebooks/a.md", &big)?);
             assert!(get(c, "Notebooks/a.md")?.is_none());
             assert!(keep(c, "Notebooks/a.md", &"x".repeat(MAX_PREV_BYTES))?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_made_note_is_remembered_until_it_moves_or_is_taken_over() {
+        db().with_conn(|c| {
+            born(c, "Notebooks/a.md", "s-1")?;
+            born(c, "Notebooks/skip.md", "  ")?;
+            assert_eq!(born_in(c, "Notebooks/a.md")?.as_deref(), Some("s-1"));
+            assert_eq!(born_in(c, "Notebooks/skip.md")?, None, "no session, no row");
+            crate::provenance::move_path(c, "Notebooks/a.md", "Notebooks/b.md")?;
+            assert_eq!(born_in(c, "Notebooks/a.md")?, None);
+            assert_eq!(born_in(c, "Notebooks/b.md")?.as_deref(), Some("s-1"));
+            forget_born(c, "Notebooks/b.md")?;
+            assert_eq!(born_in(c, "Notebooks/b.md")?, None);
             Ok(())
         })
         .unwrap();

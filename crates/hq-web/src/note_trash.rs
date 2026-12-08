@@ -691,6 +691,8 @@ mod tests {
                 r#"{"path":"Notebooks/a.md","id":1}"#,
             ),
             ("POST", "/api/note/import?name=a.txt", "hello"),
+            ("GET", "/api/turn/undo?message_id=m-1", ""),
+            ("POST", "/api/turn/undo", r#"{"message_id":"m-1"}"#),
         ];
         let connector = format!("Bearer {}", grant.access_token);
         let spark = format!("Bearer {SPARK}");
@@ -739,12 +741,13 @@ mod tests {
     /// in the tools or the MCP gateway names them, so no model or helper can ask for them.
     #[test]
     fn no_tool_or_mcp_route_reaches_the_owner_only_routes() {
-        const ROUTES: [&str; 5] = [
+        const ROUTES: [&str; 6] = [
             "note/trash/purge",
             "note/trash/empty",
             "note/restore-version",
             "api/note/version",
             "note/import",
+            "api/turn/undo",
         ];
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         for krate in ["hq-tools/src", "hq-mcp/src"] {

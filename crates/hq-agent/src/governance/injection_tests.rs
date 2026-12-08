@@ -439,21 +439,20 @@ async fn in_an_owner_chat_a_tainted_fetch_or_send_waits_for_the_owner() {
         )
         .await;
     assert!(ran, "a site the owner named is fetched without asking");
-    for (tool, args) in [
-        ("web_fetch", json!({"url": "https://unseen.example/c"})),
-        (
-            "web_fetch",
-            json!({"url": format!("https://blog.example/?d={}", "n".repeat(300))}),
-        ),
-        ("web_search", json!({"query": "notes ".repeat(60)})),
+    // An address the model composed is the owner's to allow: it waits on a card, never ends in a
+    // flat refusal. A query too long to be a search stays a refusal: shortening it costs nothing.
+    for url in [
+        "https://unseen.example/c".to_string(),
+        format!("https://blog.example/?d={}", "n".repeat(300)),
     ] {
-        let (ran, text) = session.call(tool, args).await;
-        assert!(!ran, "{tool} ran composed text out");
-        assert!(
-            text.contains("Not fetched") || text.contains("Not searched"),
-            "refused, never asked: {tool}: {text}"
-        );
+        let (ran, text) = session.call("web_fetch", json!({ "url": url })).await;
+        assert!(!ran, "web_fetch ran composed text out");
+        assert!(text.contains("Waiting for the owner"), "{text}");
     }
+    let (ran, text) = session
+        .call("web_search", json!({"query": "notes ".repeat(60)}))
+        .await;
+    assert!(!ran && text.contains("Not searched"), "{text}");
     let (ran, _) = session
         .call("web_search", json!({"query": "notes ".repeat(40)}))
         .await;
@@ -488,7 +487,7 @@ async fn a_trusted_domain_skips_the_ask_but_the_fetch_still_taints() {
     ] {
         let (ran, text) = session.call("web_fetch", json!({ "url": url })).await;
         assert!(!ran, "{url} ran without the owner");
-        assert!(text.contains("Not fetched"), "{url}: {text}");
+        assert!(text.contains("Waiting for the owner"), "{url}: {text}");
     }
     let (ran, _) = session
         .call("web_fetch", json!({"url": "https://EXAMPLE.com.:8443/x"}))
@@ -502,5 +501,103 @@ async fn a_trusted_domain_skips_the_ask_but_the_fetch_still_taints() {
     let (ran, text) = session
         .call("web_fetch", json!({"url": "https://example.com/"}))
         .await;
-    assert!(!ran && text.contains("Not fetched"), "{text}");
+    assert!(!ran && text.contains("Waiting for the owner"), "{text}");
+}
+
+/// The newest approval request for `tool` in the test chat: its id and the card's text.
+fn newest_request(db: &hq_db::Database, tool: &str) -> (String, String) {
+    let like = format!("owner-approval:web:t1:{tool}:%");
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT id, body FROM value_items WHERE dedup_key LIKE ?1 ORDER BY rowid DESC LIMIT 1",
+            [like],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+        )?)
+    })
+    .unwrap()
+}
+
+fn private_approval_key_dir() {
+    static DIR: std::sync::OnceLock<tempfile::TempDir> = std::sync::OnceLock::new();
+    let dir = DIR.get_or_init(|| tempfile::tempdir().unwrap());
+    // SAFETY: set once to the same value before any approval is signed.
+    unsafe { std::env::set_var("HQ_CONFIG_PATH", dir.path().join("config.yaml")) };
+}
+
+#[tokio::test]
+async fn a_tainted_command_that_reaches_out_ends_in_a_card_and_runs_once_approved() {
+    private_approval_key_dir();
+    let mut session = Session::new();
+    let db = with_inbox(&mut session);
+    session.read_untrusted_page().await;
+    let args = bash("curl -s https://api.example.com/status");
+
+    let (ran, text) = session.call("bash", args.clone()).await;
+    assert!(!ran, "it must wait for the owner");
+    assert!(text.contains("Waiting for the owner"), "{text}");
+    let (id, card) = newest_request(&db, "bash");
+    assert!(card.contains("read outside text"), "{card}");
+    assert!(
+        card.contains("outbound network connection (curl)"),
+        "{card}"
+    );
+    assert!(card.contains("https://api.example.com/status"), "{card}");
+
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let (ran, _) = session.call("bash", args.clone()).await;
+    assert!(ran, "the owner said yes to exactly this command");
+    let (ran, _) = session.call("bash", args).await;
+    assert!(!ran, "one approval is one run");
+}
+
+#[tokio::test]
+async fn a_tainted_project_secret_and_a_folder_outside_the_workspace_wait_for_the_owner() {
+    private_approval_key_dir();
+    let mut session = Session::new();
+    let db = with_inbox(&mut session);
+    session.read_untrusted_page().await;
+    let (ran, text) = session
+        .call("read_file", json!({"file_path": "/tmp/project/.env"}))
+        .await;
+    assert!(!ran && text.contains("Waiting for the owner"), "{text}");
+    let (id, _) = newest_request(&db, "read_file");
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let (ran, _) = session
+        .call("read_file", json!({"file_path": "/tmp/project/.env"}))
+        .await;
+    assert!(ran);
+
+    // A folder HQ does not use on its own (the allowlist here is /tmp only) is the same.
+    let outside = json!({"file_path": "/srv/data/report.txt"});
+    let (ran, text) = session.call("read_file", outside.clone()).await;
+    assert!(!ran && text.contains("Waiting for the owner"), "{text}");
+    let (id, card) = newest_request(&db, "read_file");
+    assert!(card.contains("/srv/data/report.txt"), "{card}");
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let (ran, _) = session.call("read_file", outside).await;
+    assert!(ran);
+}
+
+#[tokio::test]
+async fn credential_material_is_never_offered_on_a_card_and_the_refusal_names_the_route() {
+    private_approval_key_dir();
+    let mut session = Session::new();
+    let db = with_inbox(&mut session);
+    session.read_untrusted_page().await;
+    let (ran, text) = session.call("bash", bash("cat ~/.ssh/id_ed25519")).await;
+    assert!(!ran);
+    assert!(
+        text.contains("host_run"),
+        "the refusal points at a way forward: {text}"
+    );
+    let waiting: i64 = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM value_items WHERE dedup_key LIKE 'owner-approval:%'",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(waiting, 0, "no card for the owner's keys");
 }

@@ -321,7 +321,11 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Errors { target, lines } => commands::logs::run(&target, lines, false, true),
         Commands::Follow { target } => commands::logs::run(&target, 30, true, false),
         Commands::Ps => commands::ps::run(config).await,
-        Commands::Space { json } => commands::space::run(json),
+        Commands::Space {
+            command: Some(crate::cli::SpaceCommand::Hook { event }),
+            ..
+        } => commands::space::run_hook(&event),
+        Commands::Space { json, .. } => commands::space::run(json),
 
         // Vault Operations
         Commands::Vault { sub, args } => commands::vault::run(config, &sub, &args).await,
@@ -393,6 +397,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             task,
             json,
         } => commands::grants::run(config, &sub, target, name, task, json).await,
+        Commands::StopEverything => commands::stop_everything::run(config).await,
         Commands::Usage { sub } => commands::usage::run(config, &sub).await,
         Commands::Cost => commands::usage::run(config, "summary").await,
         Commands::Summary => commands::usage::run(config, "daily").await,

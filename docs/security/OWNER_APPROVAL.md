@@ -44,7 +44,7 @@ off everywhere.
   and nobody to ask, so the model (or text it read) setting one up is asked about once, here
 - installing coding helpers and opening their sign-in on a computer (`helper_setup` with `setup`, `install` or `login`): one approval for the whole batch, asked in every mode but bypass; `docs/HELPER_SETUP.md`
 - other machines and agents: `host_add`, `host_send`, `agent_send_message`, and starting a coding agent (`harness_session_spawn`, `harness_session_handoff`, `agent_delegate`), which is as strong as `bash`. Steering an agent already started (`harness_session_send`, `harness_session_answer`) does not ask in a clean session; see below for a tainted one
-- a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head` inside a project folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it), and that ask like any command otherwise or when nobody is there to ask, never runs in a turn with nobody to ask, and is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); sensitive commands (push, delete, anything that runs another program) never get that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
+- a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head` inside a project folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise or when nobody is there to ask, never runs in a turn with nobody to ask, and is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); sensitive commands (push, delete, anything that runs another program) never get that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
 - moving an office file's original to the trash: `office_file` with `action: confirm` (the HQ Suite; the original stays recoverable for 30 days, and `status`, `shrink`, `abandon` and `undo` never ask)
 - exports to a path: `convert_from_markdown`, `vault_export` and `vault_export_pdf` when given `output`
 - the owner's other accounts: `google_workspace` and the tools of remote MCP servers (`remote_mcp:`), except the ones a server marks read-only (see below)
@@ -84,6 +84,17 @@ A tainted turn may type
 into or answer only a coding agent its own web chat watches. The reasoning is in
 `PROMPT_INJECTION.md`, rules 4 and 5. This list is narrower than the claude.ai connector's (`CONNECTOR_CONFIRM_TOOLS` in
 `crates/hq-mcp/src/gateway.rs`), which also guards reads because its caller is remote.
+
+## What a rule would refuse, put to the owner instead
+
+A call that a rule stops only because the chat read outside text (a command that opens a network
+connection, a project secret such as `.env`, a model change, a web address the model composed) or
+because it names a folder outside the ones HQ uses on its own, is not refused in a chat the owner
+drives: it waits on a card like any other call, opening with a line that says why it is there.
+The approval is the same one-call approval as above. Not offered: credential material HQ keeps
+for itself (SSH and cloud keys, HQ's config and approval key), calls on an unattended turn, and
+sessions with no approval store. Code: `injection_verdict` in `governance/injection.rs`,
+`ask_instead_note` in `governance/governed_tool.rs`, `check_asked_noted` in `owner_approval.rs`.
 
 ## Folder allow
 
@@ -138,7 +149,7 @@ card, and can list and stop each allowed folder in the chat's details.
   refused instead of approving them all.
 - The call waits up to 60 seconds in the turn. If the owner has not answered by then, the model is
   told the call is waiting and to make exactly the same call again once the owner approves it.
-- One chat may have at most 5 requests waiting. A web chat that has no thread yet shares the scope
+- One chat may have at most 5 requests waiting (those from the last 3 hours). At the cap, a new request retires the oldest waiting one when that one is over 10 minutes old (`STALE_CARD_MINUTES`): the model has moved on to other words and the owner finds the newest five. A tight loop, every card minutes old, still gets the refusal that names the cap. A web chat that has no thread yet shares the scope
   `web:new` with other new chats until its first turn creates one. Arguments too long to review in a message are refused.
 - A store that cannot be read stops the call.
 - The call itself (the tool and its arguments without the `_hq_*` keys) is kept beside the item
@@ -205,3 +216,26 @@ all obey it, so they cannot disagree.
 `GET /api/notifications?include_agent=1` lists the `agent` items too, for the Helpers and Tasks
 pages. Each item carries its `audience`. Push never sends an `agent` item, even with
 `web_push.push_all`.
+
+## Stop everything
+
+The owner's one control that takes everything back (`crates/hq-web/src/stop_everything.rs`,
+`POST /api/stop-everything`, `hq stop-everything`). One press, in this order: it revokes every
+command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
+there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
+call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every
+approval to run a helper without its sandbox, which stops that helper; and stops every other
+running helper. There is no list of things to keep. A helper keeps its work and can be resumed, and
+anything HQ needs again asks again.
+
+It is not reachable by a model: the route sits behind the web credential, Lite does not serve it,
+and `no_tool_or_mcp_route_reaches_stop_everything` fails if `hq-tools`, `hq-mcp` or `hq-agent`
+names it. HQ may tell the owner where the button is. One caveat: the chat `bash` tool can run the
+`hq` binary like any command, so `hq stop-everything` is reachable from a shell the model drives
+when that shell can open the HQ database. It can only reduce what HQ may do, never widen it.
+
+Each step is independent: one that fails (a computer that does not answer) is named in the result
+and the rest still run. The Inbox line it leaves has counts only, never a path or a command. Not
+covered on purpose: a computer's own lockdown (`host_lockdown`, which also refuses new starts until
+someone unlocks it at that machine; use Stop every helper for that), the claude.ai connector's
+grants, and the sites HQ may fetch.

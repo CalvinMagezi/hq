@@ -736,14 +736,30 @@ pub(super) fn plan_restart(db: &Arc<Database>, session: &str) -> Restart {
         Ok(true) => {}
         _ => return Restart::NotDue,
     }
+    restart_with_note(db, session, APPLIED_NOTE, true)
+}
+
+/// Restarts `session` once its turn ends and tells it `note` on the way back, for a change a live
+/// process cannot take (a command the owner approved, `command_request`). `grant_due` clears the
+/// sandbox-grant flag; other callers have none.
+pub(super) fn restart_with_note(
+    db: &Arc<Database>,
+    session: &str,
+    note: &str,
+    grant_due: bool,
+) -> Restart {
     match super::control::restart_blocker(db, session) {
         Ok(None) => {}
         Ok(Some(why)) => {
-            let _ = store::clear_restart_due(db, session);
+            if grant_due {
+                let _ = store::clear_restart_due(db, session);
+            }
             return Restart::Blocked(why);
         }
         Err(e) => {
-            let _ = store::clear_restart_due(db, session);
+            if grant_due {
+                let _ = store::clear_restart_due(db, session);
+            }
             return Restart::Blocked(e.to_string());
         }
     }
@@ -753,10 +769,12 @@ pub(super) fn plan_restart(db: &Arc<Database>, session: &str) -> Restart {
     {
         return Restart::Scheduled;
     }
-    let _ = store::clear_restart_due(db, session);
-    let (db, session) = (db.clone(), session.to_string());
+    if grant_due {
+        let _ = store::clear_restart_due(db, session);
+    }
+    let (db, session, note) = (db.clone(), session.to_string(), note.to_string());
     tokio::spawn(async move {
-        restart(&db, &session).await;
+        restart(&db, &session, &note).await;
         if let Ok(mut r) = RESTARTING.lock() {
             r.remove(&session);
         }
@@ -764,7 +782,7 @@ pub(super) fn plan_restart(db: &Arc<Database>, session: &str) -> Restart {
     Restart::Scheduled
 }
 
-async fn restart(db: &Arc<Database>, session: &str) {
+async fn restart(db: &Arc<Database>, session: &str, note: &str) {
     let (d, id) = (db.clone(), session.to_string());
     let settled =
         tokio::task::spawn_blocking(move || super::control::wait(&d, &id, &[], SETTLE_WAIT)).await;
@@ -780,7 +798,7 @@ async fn restart(db: &Arc<Database>, session: &str) {
         }
         return;
     }
-    if let Err(e) = super::control::resume(db, session, Some(APPLIED_NOTE)).await {
+    if let Err(e) = super::control::resume(db, session, Some(note)).await {
         tracing::warn!(session, error = %e, "sandbox grant restart: resume failed");
     }
 }

@@ -1,3 +1,4 @@
+import type { ChangedNotes } from '~/lib/turnUndo'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import { idbStateStorage } from '~/lib/offlineCache'
@@ -96,6 +97,8 @@ export interface ThreadMessage {
   notice?: NoticeMeta
   /** Topics this reply drew on: drawn as "From <topic>" chips. */
   fromTopics?: TopicRef[]
+  /** What HQ changed in the notes while answering: the line with the one Undo. */
+  changedNotes?: ChangedNotes
   /** HQ's offer to fold messages into a topic, on the message that makes it. */
   foldOffer?: { name: string; messageIds: string[] }
 }

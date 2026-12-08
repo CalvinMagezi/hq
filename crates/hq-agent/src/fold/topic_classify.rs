@@ -492,11 +492,12 @@ mod tests {
             (name.as_str(), source.as_str(), folded_by.as_str()),
             ("Shop site", "hq", "hq")
         );
-        // The name is HQ's own, so no later prompt may carry it.
+        // The name is HQ's own and the owner said models may see it (2026-12-07), so the index
+        // carries it and the switch card can name the topic.
         let index = db
             .with_conn(|c| index::model_index(c, &main, index::MAX_ENTRIES))
             .unwrap();
-        assert!(index.entries.iter().all(|e| e.name != "Shop site"));
+        assert!(index.entries.iter().any(|e| e.name == "Shop site"));
         // Undo brings every message back loose and removes the topic.
         db.with_conn(|c| {
             actions::undo(c, out.events[0], Ctx::owner(None)).map_err(|e| anyhow::anyhow!(e.code()))

@@ -51,23 +51,40 @@ pub fn message_for_session(conn: &Connection, session_id: &str) -> Result<Option
         .optional()?)
 }
 
+/// The sessions that ran the turn `message_id` started (one for a typed turn).
+pub fn sessions_for_message(conn: &Connection, message_id: &str) -> Result<Vec<String>> {
+    let mut sessions =
+        conn.prepare("SELECT session_id FROM turn_sessions WHERE message_id = ?1")?;
+    Ok(sessions
+        .query_map(params![message_id], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// HQ's latest recorded version of each note the turn that `message_id` started wrote, newest
+/// first, up to [`MAX_LISTED`]. A version the owner has since kept or undone is still listed.
+pub fn turn_versions(
+    conn: &Connection,
+    message_id: &str,
+) -> Result<Vec<crate::provenance::Provenance>> {
+    let mut out: Vec<crate::provenance::Provenance> = Vec::new();
+    for id in sessions_for_message(conn, message_id)? {
+        for p in crate::provenance::for_session(conn, &id, MAX_LISTED)? {
+            if !out.iter().any(|seen| seen.path == p.path) {
+                out.push(p);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The notes HQ wrote in the turn that `message_id` started: the latest version of each, counted
 /// whether or not the owner has since kept or undone it, newest first. Empty when the turn wrote
 /// none or its records are gone (a deleted note's record is dropped after a while).
 pub fn receipt(conn: &Connection, message_id: &str, listed: usize) -> Result<Receipt> {
-    let mut sessions =
-        conn.prepare("SELECT session_id FROM turn_sessions WHERE message_id = ?1")?;
-    let ids: Vec<String> = sessions
-        .query_map(params![message_id], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut paths: Vec<String> = Vec::new();
-    for id in ids {
-        for p in crate::provenance::for_session(conn, &id, MAX_LISTED)? {
-            if !paths.contains(&p.path) {
-                paths.push(p.path);
-            }
-        }
-    }
+    let mut paths: Vec<String> = turn_versions(conn, message_id)?
+        .into_iter()
+        .map(|p| p.path)
+        .collect();
     let count = paths.len();
     paths.truncate(listed);
     Ok(Receipt { count, paths })

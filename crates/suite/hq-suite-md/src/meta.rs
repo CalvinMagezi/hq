@@ -14,6 +14,7 @@ pub const KEY_SHRUNK_AT: &str = "suite_shrunk_at";
 pub const KEY_SAVED_BYTES: &str = "suite_saved_bytes";
 pub const KEY_TOC: &str = "suite_toc";
 pub const KEY_HEADER: &str = "suite_header";
+pub const KEY_COVER: &str = "suite_cover";
 pub const KEY_ACCENT: &str = "suite_accent";
 
 /// `#rgb`, `#rrggbb`, `rgb` or `rrggbb` as six uppercase hex digits.
@@ -111,6 +112,9 @@ pub struct SuiteMeta {
     pub toc: Option<bool>,
     /// Plain text for the page header of a Word export (`suite_header`).
     pub header: Option<String>,
+    /// A cover page for the Word and PDF files (`suite_cover: "Prepared for X | December 2026"`):
+    /// the text under the title, lines separated by `|`. `true` is a cover with the title alone.
+    pub cover: Option<String>,
     /// The brand colour of every file made from the note (`suite_accent: "#0B6E4F"`), as six
     /// uppercase hex digits with no `#`. Unset means the house blue.
     pub accent: Option<String>,
@@ -194,6 +198,10 @@ impl SuiteMeta {
             }
         }
         meta.header = frontmatter::get(raw, KEY_HEADER).filter(|s| !s.trim().is_empty());
+        meta.cover = frontmatter::get(raw, KEY_COVER)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty() && v != "false")
+            .map(|v| if v == "true" { String::new() } else { v });
         if let Some(v) = frontmatter::get(raw, KEY_ACCENT) {
             match hex6(&v) {
                 Some(hex) => meta.accent = Some(hex),
@@ -309,6 +317,20 @@ mod tests {
         assert_eq!(m.accent.as_deref(), Some("00BB66"));
         let (m, p) = SuiteMeta::read("---\nsuite_accent: green\n---\n");
         assert_eq!((m.accent, p.len()), (None, 1));
+    }
+
+    #[test]
+    fn a_cover_is_text_or_true_and_false_or_empty_is_none() {
+        let read = |v: &str| {
+            SuiteMeta::read(&format!("---\nsuite_cover: {v}\n---\n"))
+                .0
+                .cover
+        };
+        assert_eq!(read("\"For X | 2026\"").as_deref(), Some("For X | 2026"));
+        assert_eq!(read("true").as_deref(), Some(""));
+        assert_eq!(read("false"), None);
+        assert_eq!(read("\"\""), None);
+        assert_eq!(SuiteMeta::read("---\ntitle: a\n---\n").0.cover, None);
     }
 
     #[test]

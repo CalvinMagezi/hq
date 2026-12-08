@@ -1,0 +1,1 @@
+`office_open` keeps the running page header of a Word file (it becomes the note's `header`, so the new Word file prints it again) and names the page footer in `warnings` when it is not carried. The summary also says "1 table" and "1 heading" in the singular.

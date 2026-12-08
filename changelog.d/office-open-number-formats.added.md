@@ -1,0 +1,1 @@
+`office_open` and `hq suite import-workbook` now read a workbook's number formats: a column shown as percentages is typed `pct` and a column shown with a currency (`"UGX" #,##0`, `[$KES]`, `$`) is typed with that currency, so the workbook goes back out showing 12% and UGX 1,500 instead of 0.12 and 1500. Cell colours, fonts and pictures are still not carried.

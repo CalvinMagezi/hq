@@ -21,11 +21,22 @@ pub(crate) fn add_changed_notes(
     let receipt = db
         .with_conn(|c| hq_db::turn_sessions::receipt(c, message, LISTED))
         .unwrap_or_default();
-    if receipt.count == 0 {
+    // Topic moves and Needs-you clears the turn made count too, as `items`.
+    let items = db
+        .with_conn(|c| hq_db::turn_actions::counts(c, message))
+        .map(|c| c.total())
+        .unwrap_or(0);
+    if receipt.count == 0 && items == 0 {
         return;
     }
     let meta = meta.get_or_insert_with(|| Value::Object(Default::default()));
-    meta["changed_notes"] = json!({"count": receipt.count, "paths": receipt.paths});
+    // `turn` is the owner's message that began the turn: what the reply's Undo is asked about
+    // (`POST /api/turn/undo`), since the reply itself is a different message.
+    meta["changed_notes"] =
+        json!({"count": receipt.count, "paths": receipt.paths, "turn": message});
+    if items > 0 {
+        meta["changed_notes"]["items"] = json!(items);
+    }
 }
 
 #[cfg(test)]
@@ -72,12 +83,32 @@ mod tests {
         add_changed_notes(&db, &mut meta, Some(&asked));
         let changed = &meta.as_ref().unwrap()["changed_notes"];
         assert_eq!(changed["count"], 7);
+        assert_eq!(changed["turn"], asked.as_str());
         assert_eq!(changed["paths"].as_array().unwrap().len(), LISTED);
 
         let mut none = None;
         add_changed_notes(&db, &mut none, Some(&quiet));
         add_changed_notes(&db, &mut none, None);
         assert!(none.is_none(), "a reply that wrote no note carries no list");
+
+        // A turn that only tidied topics or cleared the inbox still says so, in `items`.
+        let tidy = db
+            .with_conn(|c| {
+                let t = hq_db::chat::main_thread(c)?;
+                let m = hq_db::chat::add_message(c, &t.thread_id, "user", "tidy")?;
+                hq_db::turn_sessions::record(c, "s-3", &m.message_id)?;
+                hq_db::turn_actions::record(c, "s-3", hq_db::turn_actions::KIND_TOPIC, "4")?;
+                hq_db::turn_actions::record(c, "s-3", hq_db::turn_actions::KIND_CLEAR, "i1")?;
+                Ok(m.message_id)
+            })
+            .unwrap();
+        let mut only = None;
+        add_changed_notes(&db, &mut only, Some(&tidy));
+        let c = &only.unwrap()["changed_notes"];
+        assert_eq!(
+            (c["count"].as_u64(), c["items"].as_u64()),
+            (Some(0), Some(2))
+        );
 
         // Other meta on the reply is kept.
         let mut other = Some(json!({"from_topics": []}));

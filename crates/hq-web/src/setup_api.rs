@@ -63,6 +63,14 @@ pub(crate) fn clean_key(raw: &str) -> Result<String, ApiError> {
         .ok_or_else(|| ApiError::bad_request("that does not look like an API key"))
 }
 
+/// Whether the app should send the owner to the key screen. A model reached through a `backends:`
+/// chain (Ollama on this machine, a model a paired computer lends, an OpenAI-compatible server)
+/// needs no key typed here, so `has_model` counts that chain like a key. Without it a machine whose
+/// only model was a chain entry opened on "Set up HQ" although it could already answer.
+fn needs_setup(config: &HqConfig, copilot: bool) -> bool {
+    !config.has_model() && !copilot
+}
+
 pub(crate) async fn status_handler(
     State(state): State<Arc<WsState>>,
 ) -> Result<impl IntoResponse, ApiError> {
@@ -70,7 +78,7 @@ pub(crate) async fn status_handler(
     // A connected Copilot seat is a model too: the setup page must not ask for a key it does not need.
     let copilot = crate::copilot_signin_api::connection(&config).0;
     Ok(Json(json!({
-        "needs_setup": !config.has_llm_key() && !copilot,
+        "needs_setup": needs_setup(&config, copilot),
         "available": state.web_auth_enabled(),
     })))
 }
@@ -245,5 +253,30 @@ mod tests {
         }
 
         unsafe { std::env::remove_var("HQ_CONFIG_PATH") };
+    }
+
+    #[test]
+    fn a_configured_backend_chain_is_a_model_so_the_key_screen_is_not_asked_for() {
+        let _env = TEST_ENV_LOCK.blocking_lock();
+        for name in PROVIDER_ENV {
+            // SAFETY: this test holds `TEST_ENV_LOCK`, which every test touching the env holds.
+            unsafe { std::env::remove_var(name) };
+        }
+        let mut config = HqConfig::default();
+        assert!(needs_setup(&config, false), "nothing configured");
+        assert!(!needs_setup(&config, true), "a Copilot seat is a model");
+
+        let chain: hq_core::config::BackendsConfig = serde_yaml::from_str(
+            "primary: local\nbackends:\n  - name: local\n    kind: openai-compatible\n    endpoint: http://127.0.0.1:11434/v1\n    model: gemma\n",
+        )
+        .unwrap();
+        config.backends = chain;
+        assert!(!needs_setup(&config, false), "an enabled chain answers");
+
+        config.backends.backends[0].enabled = false;
+        assert!(
+            needs_setup(&config, false),
+            "a chain that is switched off does not"
+        );
     }
 }

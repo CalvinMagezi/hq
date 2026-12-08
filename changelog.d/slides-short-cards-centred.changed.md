@@ -1,0 +1,1 @@
+A slide with only a few short lines of text now sits in the middle of the slide at a larger size in the PowerPoint file, instead of hanging from the title with a large empty area below. Fuller slides are unchanged.

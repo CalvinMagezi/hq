@@ -181,7 +181,7 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
                 <div key={m.messageId} className="hq-topic-mid" {...messageId(m.messageId)}>
                   <PickRow id={m.messageId} picking={picking} pickable={pickable(m)}>
                   <ChatBubble
-                    message={{ id: m.messageId, role: m.role, content: m.content, timestamp: m.createdAt, toolSteps: m.toolSteps, stepCredits: m.stepCredits, attachments: m.attachments, stopped: m.stopped, driver: m.driver, offRecord: m.offRecord, notice: m.notice, fromTopics: m.fromTopics, settingsCards: m.settingsCards, recordedVia: m.recordedVia, viaMcp: m.viaMcp, spoken: m.spoken, starred: m.starred }}
+                    message={{ id: m.messageId, role: m.role, content: m.content, timestamp: m.createdAt, toolSteps: m.toolSteps, stepCredits: m.stepCredits, attachments: m.attachments, stopped: m.stopped, driver: m.driver, offRecord: m.offRecord, notice: m.notice, fromTopics: m.fromTopics, changedNotes: m.changedNotes, settingsCards: m.settingsCards, recordedVia: m.recordedVia, viaMcp: m.viaMcp, spoken: m.spoken, starred: m.starred }}
                     quoted={quotedFor(lookup, m.replyTo)}
                   />
                   </PickRow>

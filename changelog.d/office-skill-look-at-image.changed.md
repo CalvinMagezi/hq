@@ -1,0 +1,1 @@
+The office authoring skill now tells HQ to look at the pictures `office_export png` returns with `look_at_image` and fix what is wrong before the file goes out, so the render, look and fix loop works inside chat.

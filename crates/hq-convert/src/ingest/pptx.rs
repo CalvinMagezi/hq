@@ -44,6 +44,11 @@ pub fn read_with(pkg: &mut Package<'_>, markers: bool) -> Result<Parsed, Convert
             .read_text(&rels_path)?
             .map(|x| read_rels(&x, max))
             .unwrap_or_default();
+        let charts = if markers {
+            super::chart::load(pkg, &dir, &rels, max)?
+        } else {
+            HashMap::new()
+        };
         let notes_xml = match rels
             .values()
             .find(|(t, ext)| !ext && t.contains("notesSlide"))
@@ -59,6 +64,7 @@ pub fn read_with(pkg: &mut Package<'_>, markers: bool) -> Result<Parsed, Convert
         let hidden = doc.root_element().attribute("show") == Some("0");
         let mut slide = Slide {
             rels: &rels,
+            charts: &charts,
             dir: &dir,
             markers,
             losses: &mut losses,
@@ -145,8 +151,10 @@ fn notes_blocks(xml: &str, max: u32, losses: &mut Losses) -> Vec<Block> {
         return Vec::new();
     };
     let rels = HashMap::new();
+    let charts = HashMap::new();
     let mut slide = Slide {
         rels: &rels,
+        charts: &charts,
         dir: "",
         markers: false,
         losses,
@@ -171,6 +179,8 @@ fn notes_blocks(xml: &str, max: u32, losses: &mut Losses) -> Vec<Block> {
 
 struct Slide<'a> {
     rels: &'a HashMap<String, (String, bool)>,
+    /// Chart relationship id to the chart's JSON (only with `markers`).
+    charts: &'a HashMap<String, String>,
     /// The folder the slide's own part sits in, which its relationship targets are relative to.
     dir: &'a str,
     markers: bool,
@@ -279,7 +289,20 @@ impl Slide<'_> {
             .descendants()
             .any(|d| d.is_element() && matches!(d.tag_name().name(), "chart" | "relIds"))
         {
-            self.losses.hit(LossKind::ChartsOmitted);
+            let json = f
+                .descendants()
+                .find(|d| d.is_element() && d.tag_name().name() == "chart")
+                .and_then(|d| attr(d, R, "id"))
+                .and_then(|id| self.charts.get(id));
+            if let Some(json) = json {
+                self.body.push(Block::Code {
+                    lang: Some("chart".into()),
+                    text: json.clone(),
+                });
+                self.losses.hit(LossKind::ChartsCarried);
+            } else {
+                self.losses.hit(LossKind::ChartsOmitted);
+            }
         } else {
             self.losses.hit(LossKind::EmbeddedObjectsOmitted);
         }
@@ -501,6 +524,40 @@ mod tests {
             plain.contains("*[image: Field photo]*") && !plain.contains("hqmedia"),
             "{plain}"
         );
+    }
+
+    #[test]
+    fn a_marked_read_carries_a_slide_chart_and_a_chart_it_cannot_say_stays_omitted() {
+        let frame = |id: &str| {
+            format!(
+                r#"<p:graphicFrame><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="{id}"/></a:graphicData></a:graphic></p:graphicFrame>"#
+            )
+        };
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId2" Target="../charts/chart1.xml"/><Relationship Id="rId3" Target="../charts/chart2.xml"/></Relationships>"#;
+        let good = crate::ingest::chart::tests::sample("lineChart", "");
+        let radar = crate::ingest::chart::tests::sample("radarChart", "");
+        let bytes = zip_of(&[
+            (
+                "ppt/slides/slide1.xml",
+                slide(&format!(
+                    "{}{}{}",
+                    title("Growth"),
+                    frame("rId2"),
+                    frame("rId3")
+                ))
+                .into_bytes(),
+            ),
+            ("ppt/slides/_rels/slide1.xml.rels", rels.as_bytes().to_vec()),
+            ("ppt/charts/chart1.xml", good.into_bytes()),
+            ("ppt/charts/chart2.xml", radar.into_bytes()),
+        ]);
+        let mut pkg = Package::open(&bytes, &Limits::default()).unwrap();
+        let parsed = read_with(&mut pkg, true).unwrap();
+        assert!(parsed.losses.count(LossKind::ChartsCarried) == 1);
+        assert!(parsed.losses.count(LossKind::ChartsOmitted) == 1);
+        let out = super::super::ir::render(parsed.blocks);
+        assert_eq!(out.matches("```chart").count(), 1, "{out}");
+        assert!(out.contains("\"type\":\"line\""), "{out}");
     }
 
     #[test]

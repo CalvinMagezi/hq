@@ -65,6 +65,11 @@ pub async fn run_vault_cleanup(vault_path: &Path, db: &Database) -> Result<()> {
             Ok(n) => actions.push(format!("Dropped {n} old turn link(s)")),
             Err(e) => tracing::warn!(%e, "vault-cleanup: turn link prune failed"),
         }
+        if let Err(e) = db.with_conn(|conn| {
+            hq_db::turn_actions::prune(conn, hq_db::turn_sessions::RETENTION_DAYS)
+        }) {
+            tracing::warn!(%e, "vault-cleanup: turn action prune failed");
+        }
 
         // Raw skill invocations past the retention window become monthly counts; the skills and
         // their audit trail are not touched.

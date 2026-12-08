@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useEffect, useReducer } from 'react'
+import { useEffect, useReducer, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
 import type { ConnectionState } from '~/lib/connection'
 import { useInHub } from '~/lib/hubWindow'
@@ -41,10 +41,17 @@ export function SavedStrip({ state, pathname }: { state: ConnectionState; pathna
   const client = useQueryClient()
   const [, redraw] = useReducer((n: number) => n + 1, 0)
   // The restored copy lands after first paint; without this the strip kept saying nothing was saved.
-  useEffect(() => client.getQueryCache().subscribe(redraw), [client])
+  // The cache also notifies while another component is rendering (a query is created in render), and
+  // redrawing then is a setState in render, so the redraw waits for the end of the task.
+  useEffect(() => client.getQueryCache().subscribe(() => queueMicrotask(redraw)), [client])
+  // The strip depends on this browser's stored copy and state, so it is not part of the first paint
+  // the page shell ships: drawing it there made hydration fail (React error 418) on the pages that
+  // keep a strip (Vault, Settings) whenever HQ was not yet Connected.
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
   const inHub = useInHub()
   const keys = savedKeysFor(pathname)
-  if (!keys || !stripShown(state)) return null
+  if (!mounted || !keys || !stripShown(state)) return null
   const savedAt = placeSavedTime(client.getQueryCache().getAll(), keys)
   return (
     <div className="a-stale" role="status">

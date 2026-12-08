@@ -1,0 +1,1 @@
+**An Undo on every reply that changed your notes (web).** When HQ changes or makes notes while answering you, the reply says "HQ changed 3 notes" with one Undo. It stays on the reply, so you can use it later, and afterwards it says in words what was taken back. Notes you changed since are left as they are.

@@ -251,7 +251,14 @@ impl TurnRecord {
 
     /// Records what tainted the turn writing this reply. The first source is kept.
     pub(super) fn set_taint(&mut self, source: &str) {
-        self.taint.get_or_insert_with(|| source.to_string());
+        // The first source stays, except that a soft one gives way to a hard one.
+        if self
+            .taint
+            .as_deref()
+            .is_none_or(hq_agent::governance::is_soft_source)
+        {
+            self.taint = Some(source.to_string());
+        }
     }
 
     /// Adds the files a finished tool call named, when the tool is one that may name files.

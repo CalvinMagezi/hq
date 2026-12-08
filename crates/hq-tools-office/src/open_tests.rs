@@ -358,3 +358,116 @@ async fn a_picture_of_a_kind_that_cannot_be_drawn_is_named_in_the_warnings() {
         std::fs::read_to_string(vault.path().join(opened["note"].as_str().unwrap())).unwrap();
     assert!(!text.contains("image"), "{text}");
 }
+
+#[tokio::test]
+async fn a_word_header_is_kept_and_a_footer_is_named_in_the_warnings() {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vault.path().join("_media")).unwrap();
+    let ns = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
+    let doc = format!(
+        r#"<w:document {ns}><w:body><w:p><w:r><w:t>Terms</w:t></w:r></w:p><w:sectPr><w:headerReference w:type="default" r:id="rId7"/><w:footerReference w:type="default" r:id="rId8"/></w:sectPr></w:body></w:document>"#
+    );
+    let header = format!(
+        r#"<w:hdr {ns}><w:p><w:r><w:t>Acme Holdings</w:t></w:r><w:r><w:t xml:space="preserve">  Confidential</w:t></w:r></w:p></w:hdr>"#
+    );
+    let footer =
+        format!(r#"<w:ftr {ns}><w:p><w:r><w:t>Draft for review</w:t></w:r></w:p></w:ftr>"#);
+    let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header1.xml"/><Relationship Id="rId8" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>"#;
+    zip_file(
+        &vault.path().join("_media/terms.docx"),
+        &[
+            ("word/document.xml", doc.as_bytes()),
+            ("word/_rels/document.xml.rels", rels.as_bytes()),
+            ("word/header1.xml", header.as_bytes()),
+            ("word/footer1.xml", footer.as_bytes()),
+        ],
+    );
+    let opened = open_tool(vault.path())
+        .execute(json!({"file": "_media/terms.docx"}))
+        .await
+        .unwrap();
+    let text =
+        std::fs::read_to_string(vault.path().join(opened["note"].as_str().unwrap())).unwrap();
+    assert!(
+        text.contains("suite_header: \"Acme Holdings Confidential\""),
+        "{text}"
+    );
+    let warnings = opened["warnings"].to_string();
+    assert!(warnings.contains("running header"), "{warnings}");
+    assert!(
+        warnings.contains("Draft for review") && warnings.contains("not carried"),
+        "{warnings}"
+    );
+}
+
+#[test]
+fn a_title_slide_becomes_the_decks_title_block_and_a_content_slide_does_not() {
+    let title = "## Annual strategy\n\nBoard session, December\n\n## Priorities\n\n- Grow\n";
+    let out = title_slide_first(title);
+    assert!(
+        out.starts_with("# Annual strategy\n\nBoard session, December\n\n## Priorities"),
+        "{out}"
+    );
+    // A first slide with bullets, a table or notes is a content slide: left as a card.
+    for card in [
+        "## Priorities\n\n- Grow\n- Pay\n",
+        "## Numbers\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+        "## Intro\n<!-- notes: say hi -->\n\nHello\n",
+        "## Long\n\nOne line.\n\nTwo lines.\n\nThree lines.\n",
+    ] {
+        assert_eq!(title_slide_first(card), card);
+    }
+}
+
+#[tokio::test]
+async fn a_csv_statement_becomes_a_typed_sheet_that_exports_with_real_numbers_and_dates() {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vault.path().join("_media")).unwrap();
+    // Semicolons, a byte order mark, a thousands comma in quotes, a phone number with its zero.
+    std::fs::write(
+        vault.path().join("_media/statement.csv"),
+        "\u{feff}date;phone;amount;note\n2026-11-03;0770000001;\"15,000\";airtime\n2026-11-04;0770000002;250000;float\n",
+    )
+    .unwrap();
+    let opened = open_tool(vault.path())
+        .execute(json!({"file": "_media/statement.csv"}))
+        .await
+        .unwrap();
+    assert_eq!(opened["kind"], "sheet", "{opened}");
+    let text =
+        std::fs::read_to_string(vault.path().join(opened["note"].as_str().unwrap())).unwrap();
+    assert!(text.contains(r#"types="date,text,int,text""#), "{text}");
+    assert!(
+        text.contains("0770000001") && text.contains("15000"),
+        "{text}"
+    );
+    assert!(!text.contains("15,000"), "{text}");
+    assert!(
+        opened["warnings"]
+            .to_string()
+            .contains("CSV holds text only"),
+        "{opened}"
+    );
+    // It goes back out as a workbook with numbers and dates, not text.
+    let tools = create_author_tools(vault.path().to_path_buf(), None);
+    let out = tool_named(&tools, "office_export")
+        .execute(json!({"path": opened["note"], "format": "xlsx"}))
+        .await
+        .unwrap();
+    assert!(
+        out["warnings"].as_array().is_none_or(Vec::is_empty),
+        "{out}"
+    );
+    let exported = vault.path().join(out["files"][0]["path"].as_str().unwrap());
+    let mut z = zip::ZipArchive::new(std::fs::File::open(exported).unwrap()).unwrap();
+    let mut sheet = String::new();
+    std::io::Read::read_to_string(
+        &mut z.by_name("xl/worksheets/sheet1.xml").unwrap(),
+        &mut sheet,
+    )
+    .unwrap();
+    assert!(
+        sheet.contains("<v>46329</v>") && sheet.contains("<v>15000</v>"),
+        "{sheet}"
+    );
+}

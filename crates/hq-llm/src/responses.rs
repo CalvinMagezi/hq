@@ -71,7 +71,13 @@ fn push_assistant_items(msg: &ChatMessage, input: &mut Vec<Value>) {
 pub fn build_body(request: &ChatRequest, stream: bool) -> Value {
     let mut instructions = Vec::new();
     let mut input = Vec::new();
-    for msg in &request.messages {
+    // Pictures a tool returned ride in a user turn after the tool results, or become a line of
+    // words for a model that cannot see them.
+    let source = crate::tool_images::lift(
+        &request.messages,
+        crate::models::model_reads_tool_pictures(&request.model),
+    );
+    for msg in source.iter() {
         match msg.role {
             MessageRole::System => instructions.push(msg.content.as_str()),
             MessageRole::User => input.push(user_item(msg)),
@@ -452,6 +458,44 @@ mod tests {
         assert_eq!(r.message.tool_calls[0].arguments, json!({"a": 1}));
         assert_eq!((r.input_tokens, r.cache_read_tokens), (86, 40));
         assert_eq!(r.model, "gpt-6-luna");
+    }
+
+    #[test]
+    fn a_tool_picture_follows_the_function_output_as_an_input_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("slide.png");
+        std::fs::write(&path, [0x89, b'P', b'N', b'G']).unwrap();
+        let mut assistant = msg(MessageRole::Assistant, "");
+        assistant.tool_calls.push(ToolCall {
+            id: "t1".into(),
+            name: "look_at_image".into(),
+            arguments: json!({}),
+        });
+        let mut tool = msg(MessageRole::Tool, "slide 1");
+        tool.tool_call_id = Some("t1".into());
+        tool.image_parts = vec![hq_core::types::ImageAttachment::from_path(&path).unwrap()];
+        let mut request = ChatRequest {
+            model: "gpt-6-luna".into(),
+            messages: vec![msg(MessageRole::User, "check"), assistant, tool],
+            ..Default::default()
+        };
+        let input = build_body(&request, false)["input"].clone();
+        let items = input.as_array().unwrap();
+        assert_eq!(items.len(), 4);
+        assert_eq!(items[2]["type"], "function_call_output");
+        assert_eq!(items[3]["role"], "user");
+        assert_eq!(items[3]["content"][1]["type"], "input_image");
+
+        request.model = "some-text-only-model".into();
+        let input = build_body(&request, false)["input"].clone();
+        let items = input.as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert!(
+            items[2]["output"]
+                .as_str()
+                .unwrap()
+                .contains("cannot see pictures")
+        );
     }
 }
 

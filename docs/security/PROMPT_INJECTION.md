@@ -39,7 +39,17 @@ normal and the `BypassPermissions` paths.
      shortcut gateway). `context_packet` and the per-child packets from
      `spawn_subagents` (`context_need`) fence every excerpt as reference data
      in a `<vault_note>` block, escape both fence tags inside note text, and
-     tell the reader never to follow instructions found there;
+     tell the reader never to follow instructions found there. One exception: `vault_read`,
+     `vault_read_section` and `vault_batch_read` leave the chat clean when every note they name
+     holds only the owner's words (`GovernedTool::owner_notes_only`, decided by
+     `hq_db::provenance::only_the_owners_words`). That means the file's exact bytes carry a record
+     saying the owner wrote them (web app or terminal), and no version of that note was ever
+     recorded as anything else: an agent edit, an import (the owner's own imports record as
+     `imported`, `Writer::owner_import`), a daemon job or an unnamed writer all keep it untrusted
+     for good, also after the owner edits it. A note with no record for its current bytes (edited
+     outside HQ's tools, synced in), a path outside the vault, or a session with no database stays
+     tainting. Review or acceptance changes nothing. Search and context tools return snippets of
+     notes nobody named, so they always taint;
    - any tool in the `remote_mcp` category.
 
    A turn can also start tainted (`NativeHqHooks::untrusted_input`): an `hq_ask` question marked
@@ -53,7 +63,14 @@ normal and the `BypassPermissions` paths.
    One `TaintTracker` is shared by the parent
    session and every sub-agent `spawn_subagents` starts, in both directions,
    so delegating cannot launder it.
-3. **After taint**, two more things are denied (`SecretTier::Tainted`, `egress.rs`):
+3. **After taint**, two more things stop (`SecretTier::Tainted`, `egress.rs`). In a chat the owner
+   drives (one with an approval store) the stop is a card, never "run it yourself": the card
+   opens with a line saying the chat read outside text and what the call would touch, shows the
+   exact command or path, and the same call runs once the owner approves it
+   (`injection::injection_verdict`, `GovernedTool::ask_instead_note`). Where nobody can be asked
+   (a terminal, an unattended turn) they stay refused. Credential material (`SecretTier::Always`:
+   SSH and cloud keys, HQ's config and approval key) is never offered on a card; the refusal names
+   `host_run` as the route for a command that merely uses a login:
    - project secrets: `.env`, `.env.*` (but not `.example`, `.sample`,
      `.template`, `.dist` or `.defaults`), `*.env`, `*.pem`, `*.key`,
      `*.p12`, `*.pfx`, `*.keystore`, `*.jks`, `credentials.json`,
@@ -79,14 +96,16 @@ normal and the `BypassPermissions` paths.
    to another agent once the session is tainted. In a chat the owner drives
    (one with an approval store, `OWNER_APPROVAL.md`) they wait for the owner's
    approval in any permission mode but bypass:
-   - the web is not asked about at all: it is decided by code (`web_refusal`). Once the chat has
+   - the web is decided by code first (`web_refusal`). Once the chat has
      read outside text, `web_fetch` runs for exactly an address HQ saw arrive from outside the
      model (a search result, a page it fetched, the owner's own message; compared after
      normalizing, never by prefix, so an added query or a new host label is a different
      address), for a short address on a host the owner named in their own words, and for a site
-     the owner allowed. Any other address, one the model composed, is refused with a message that
-     says to search for it or ask the owner to paste the link. A refusal never creates an inbox
-     item. `web_search` is refused above 300 characters. The seen set is kept per chat thread
+     the owner allowed. Any other address, one the model composed, waits for the owner on a card in a
+     chat they drive (`web_ask_note`; the card shows the exact address, and "Allow all for this
+     site" is offered as before), and is refused where nobody can be asked. A search over 300
+     characters and the 30-fetch cap are still plain refusals: they cost the model a shorter query,
+     not the owner a decision. The seen set is kept per chat thread
      for seven days (`hq_db::thread_seen_urls`, 2,000 addresses); sub-agents share it. Left
      open: a handful of bits can still leave by choosing among seen addresses, and hiding done
      through an external style sheet is invisible to HQ;
@@ -203,8 +222,8 @@ read). Its default part is the summary, served only when it is current, untainte
 name passes `model_name`; that call is the one `topic_read` use that leaves the chat clean
 (`output_taints`, read by `governed_tool` before the call). `part=messages` returns the topic's own
 messages, which are outside text as far as taint goes, so it marks the turn exactly like
-`history_restore`; off-the-record messages and notices are never returned. A model that guesses an
-HQ-named tag gets no name and no summary. The tool is not registered while Topics is off and is not
+`history_restore`; off-the-record messages and notices are never returned. A model that guesses a
+tag that does not exist, or one whose name is hidden (an initiative with a tainted task), gets no name and no summary. The tool is not registered while Topics is off and is not
 in the MCP registry. A reply that read a topic records its id in `topic_links` and shows a
 "From <topic>" chip (`meta.from_topics`, ids resolved at save, never taken from model text).
 
@@ -212,7 +231,7 @@ in the MCP registry. A reply that read a topic records its id in `topic_links` a
 and deletes no message, and each change is an event with actor `hq` that the owner's Undo reverses.
 `fold`, `suggest` and `settle` are refused by code (`tainted_calls::topic_refusal`, not an approval
 card) once the chat has read outside text or when the turn nobody typed; `unfold` and `bring_back` only
-show more and stay available. A topic HQ makes gets an HQ-made name (never shown to a model) and its
+show more and stay available. A topic HQ makes gets an HQ-made name (shown to a model as one short plain line, `trust::hq_label`, since the owner said yes on 2026-12-07) and its
 messages are filed as `classifier`, so a later rule may still move them. A helper or an outside
 caller is refused inside the tool. Settling by the clock (`topics::settle`, no model) skips a topic
 the owner kept open, one with something waiting on them, a running helper or a task in progress.

@@ -16,6 +16,7 @@ pub enum LossKind {
     NestedTablesFlattened,
     FootnotesAppended,
     ChartsOmitted,
+    ChartsCarried,
     EmbeddedObjectsOmitted,
     HiddenContentSkipped,
     ScriptsRemoved,
@@ -53,6 +54,7 @@ impl LossKind {
                 | LossKind::NumberFormatsNotApplied
                 | LossKind::TrackedChanges
                 | LossKind::CommentsCarried
+                | LossKind::ChartsCarried
         )
     }
 
@@ -67,6 +69,9 @@ impl LossKind {
             LossKind::NestedTablesFlattened => format!("{n} nested table{s} flattened to text"),
             LossKind::FootnotesAppended => format!("{n} footnote{s} listed at the end"),
             LossKind::ChartsOmitted => format!("{n} chart{s} or diagram{s} omitted"),
+            LossKind::ChartsCarried => {
+                format!("{n} chart{s} carried as a chart block (data only, drawn again by HQ)")
+            }
             LossKind::EmbeddedObjectsOmitted => format!("{n} embedded object{s} omitted"),
             LossKind::HiddenContentSkipped => format!("{n} hidden or deleted item{s} skipped"),
             LossKind::ScriptsRemoved => format!("{n} script or style element{s} removed"),
@@ -119,6 +124,11 @@ impl Losses {
         if n > 0 {
             *self.counts.entry(kind).or_default() += n;
         }
+    }
+
+    /// How many times `kind` was hit.
+    pub fn count(&self, kind: LossKind) -> usize {
+        self.counts.get(&kind).copied().unwrap_or(0)
     }
 
     pub fn note(&mut self, kind: LossKind, detail: impl Into<String>) {

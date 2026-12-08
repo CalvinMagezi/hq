@@ -412,6 +412,21 @@ pub fn restore_expired(db: &Database, since: DateTime<Utc>) -> Result<usize> {
     })
 }
 
+/// Whether [`restore_expired_item`] would bring `id` back now, without changing anything.
+pub fn can_restore_item(db: &Database, id: &str) -> Result<bool> {
+    let floor = Utc::now() - Duration::days(RESTORE_WINDOW_DAYS);
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT COUNT(*) FROM value_items
+              WHERE id = ?1 AND state = 'expired'
+                AND (expired_reason LIKE 'auto_tidy%' OR expired_reason LIKE 'hq_cleared%')
+                AND expired_at >= ?2",
+            params![id, floor.to_rfc3339()],
+            |r| r.get::<_, i64>(0),
+        )? > 0)
+    })
+}
+
 /// Brings back one item the tidy or HQ cleared, within [`RESTORE_WINDOW_DAYS`]. False when it is
 /// another kind of expiry, older, or not an item this module moved.
 pub fn restore_expired_item(db: &Database, id: &str) -> Result<bool> {

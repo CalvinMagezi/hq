@@ -31,6 +31,7 @@ pub mod reconcile;
 pub mod responses;
 pub mod router;
 mod tap;
+pub mod tool_images;
 
 pub use anthropic::AnthropicProvider;
 pub use cerebras::CerebrasProvider;

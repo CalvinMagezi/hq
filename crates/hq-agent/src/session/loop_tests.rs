@@ -696,6 +696,113 @@ async fn buffered_session_continues_after_tool_result() {
     );
 }
 
+/// A read-only tool whose result carries a picture file besides its words.
+struct PictureTool {
+    file: std::path::PathBuf,
+}
+
+#[async_trait]
+impl crate::tools::AgentTool for PictureTool {
+    fn name(&self) -> &str {
+        "picture_tool"
+    }
+
+    fn description(&self) -> &str {
+        "Test-only tool that returns a picture"
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        serde_json::json!({"type": "object"})
+    }
+
+    fn is_read_only(&self) -> bool {
+        true
+    }
+
+    async fn execute(&self, _id: &str, _args: serde_json::Value) -> anyhow::Result<ToolResult> {
+        Ok(ToolResult {
+            content: vec![
+                ToolResultContent {
+                    r#type: "text".to_string(),
+                    text: "slide 1 of 1".to_string(),
+                },
+                ToolResultContent::image(&self.file),
+            ],
+            details: None,
+            context_modifier: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_picture_a_tool_returns_reaches_the_next_request_on_its_tool_message_and_not_as_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("slide.png");
+    std::fs::write(&file, [0x89, b'P', b'N', b'G']).unwrap();
+    let provider = Arc::new(MockProvider::new(
+        vec![
+            BufferedReply::ToolCall {
+                id: "call-1".to_string(),
+                name: "picture_tool".to_string(),
+                arguments: serde_json::json!({}),
+            },
+            BufferedReply::Complete("The title is cut off.".to_string()),
+        ],
+        vec![],
+    ));
+    let mut agent = session(
+        provider.clone(),
+        vec![Box::new(PictureTool { file: file.clone() })],
+    );
+
+    agent.prompt("look at the slide").await.unwrap();
+
+    let requests = provider.requests.lock().unwrap();
+    let first = &requests[0];
+    assert!(first.messages.iter().all(|m| m.image_parts.is_empty()));
+    let tool_message = requests[1]
+        .messages
+        .iter()
+        .find(|m| m.role == MessageRole::Tool)
+        .expect("the tool result is in the second request");
+    assert_eq!(tool_message.content, "slide 1 of 1");
+    assert_eq!(tool_message.image_parts.len(), 1);
+    assert_eq!(tool_message.image_parts[0].path, file);
+    assert_eq!(tool_message.image_parts[0].mime_type, "image/png");
+}
+
+#[tokio::test]
+async fn a_picture_is_not_sent_again_once_the_model_has_answered_in_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("slide.png");
+    std::fs::write(&file, [0x89, b'P', b'N', b'G']).unwrap();
+    let provider = Arc::new(MockProvider::new(
+        vec![
+            BufferedReply::ToolCall {
+                id: "call-1".to_string(),
+                name: "picture_tool".to_string(),
+                arguments: serde_json::json!({}),
+            },
+            BufferedReply::Complete("The title is cut off.".to_string()),
+            BufferedReply::Complete("Anything else?".to_string()),
+        ],
+        vec![],
+    ));
+    let mut agent = session(provider.clone(), vec![Box::new(PictureTool { file })]);
+
+    agent.prompt("look at the slide").await.unwrap();
+    agent.prompt("thanks").await.unwrap();
+
+    let requests = provider.requests.lock().unwrap();
+    let tool_message = requests[2]
+        .messages
+        .iter()
+        .find(|m| m.role == MessageRole::Tool)
+        .unwrap();
+    assert!(tool_message.image_parts.is_empty());
+    assert!(tool_message.content.contains("no longer shown"));
+}
+
 #[tokio::test]
 async fn cancellation_after_a_tool_stops_before_the_next_provider_call() {
     let provider = Arc::new(MockProvider::new(

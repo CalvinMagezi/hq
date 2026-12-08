@@ -1170,6 +1170,29 @@ async function saveShare(flip: boolean) {
   await refreshShare()
 }
 
+interface Awareness {
+  on: boolean
+  file: string
+  problem: string | null
+}
+
+async function refreshAwareness() {
+  const a = await invoke<Awareness>('awareness_status')
+  $('aware-on').setAttribute('aria-checked', String(a.on))
+  $('aware-state').textContent = a.on ? `On, in ${a.file}.` : `Off. It would change ${a.file}.`
+  $('aware-warning').textContent = a.problem ?? ''
+}
+
+async function saveAwareness() {
+  const on = $('aware-on').getAttribute('aria-checked') !== 'true'
+  await invoke('awareness_set', { on })
+  toast(on ? 'Claude Code sessions will hear about the other agents in their space.' : 'Turned off.')
+  await refreshAwareness()
+}
+
+$('aware-on').addEventListener('click', () => guarded('aware-warning', saveAwareness))
+void guarded('aware-warning', refreshAwareness)
+
 $('share-on').addEventListener('click', () => guarded('share-warning', () => saveShare(true)))
 $('share-model').addEventListener('change', () => guarded('share-warning', () => saveShare(false)))
 $('share-check').addEventListener('click', () => guarded('share-warning', refreshShare))

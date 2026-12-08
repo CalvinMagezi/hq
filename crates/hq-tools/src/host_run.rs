@@ -81,6 +81,14 @@ pub fn output_taints(args: &Value) -> bool {
     probe::classify(args) != Some(ProbeKind::Static)
 }
 
+/// Whether this is a read-only look that stays on the computer and reads only its files and git
+/// history (not `gh`, which talks to GitHub). Its output taints the chat softly: the chat counts
+/// as having read outside text, but one more look of this kind may still run with no card.
+pub fn local_look(args: &Value) -> bool {
+    probe::classify(args) == Some(ProbeKind::Reads)
+        && words(args).is_some_and(|w| w.first().is_some_and(|p| p != "gh"))
+}
+
 /// The kind of command this is when the owner may allow it for a chat (a workspace command), or
 /// `None`: a read needs no allowing and a sensitive command always asks.
 pub fn workspace_kind(args: &Value) -> Option<WorkspaceKind> {

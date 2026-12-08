@@ -61,11 +61,10 @@ pub fn remove_except(dir: &Path, keep: &[String]) {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        let Some(space) = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.strip_suffix(".json"))
-        else {
+        let Some(space) = path.file_name().and_then(|n| n.to_str()).and_then(|n| {
+            n.strip_suffix(".json")
+                .or_else(|| n.strip_suffix(".touch.jsonl"))
+        }) else {
             continue;
         };
         if !keep.iter().any(|k| k == space) {
@@ -87,6 +86,61 @@ pub fn read_all(dir: &Path) -> Vec<Presence> {
     all
 }
 
+/// How long a file counts as taken by the agent that last wrote it, in seconds.
+pub const TOUCH_WITHIN_SECS: i64 = 600;
+/// Most lines the list of touched files keeps; past twice this it is cut back to this many.
+const TOUCH_KEEP: usize = 200;
+
+/// A file an agent in the space wrote, as its hook saw it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Touch {
+    pub pane: String,
+    pub path: String,
+    pub at: i64,
+}
+
+fn touch_file(dir: &Path, space: &str) -> PathBuf {
+    dir.join(format!("{space}.touch.jsonl"))
+}
+
+/// Notes that `pane` wrote `path`. The list is short-lived data: it is cut back when it grows.
+pub fn record_touch(dir: &Path, space: &str, touch: &Touch) -> std::io::Result<()> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir)?;
+    let file = touch_file(dir, space);
+    let mut line = serde_json::to_string(touch).map_err(std::io::Error::other)?;
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)?
+        .write_all(line.as_bytes())?;
+    let text = std::fs::read_to_string(&file)?;
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() > TOUCH_KEEP * 2 {
+        let keep = lines[lines.len() - TOUCH_KEEP..].join("\n") + "\n";
+        std::fs::write(&file, keep)?;
+    }
+    Ok(())
+}
+
+/// The other agent that wrote `path` most recently and is still within [`TOUCH_WITHIN_SECS`].
+pub fn touched_by_other(
+    dir: &Path,
+    space: &str,
+    me: Option<&str>,
+    path: &str,
+    now: i64,
+) -> Option<Touch> {
+    let text = std::fs::read_to_string(touch_file(dir, space)).ok()?;
+    text.lines()
+        .filter_map(|l| serde_json::from_str::<Touch>(l).ok())
+        .filter(|t| {
+            t.path == path && Some(t.pane.as_str()) != me && now - t.at <= TOUCH_WITHIN_SECS
+        })
+        .max_by_key(|t| t.at)
+}
+
 /// The space a caller belongs to: the one that lists its pane, else the one whose folder holds
 /// `cwd` (the deepest, when spaces nest).
 pub fn find(all: &[Presence], pane: Option<&str>, cwd: Option<&Path>) -> Option<Presence> {
@@ -102,12 +156,12 @@ pub fn find(all: &[Presence], pane: Option<&str>, cwd: Option<&Path>) -> Option<
         .cloned()
 }
 
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let clean: String = text.chars().filter(|c| !c.is_control()).collect();
     clean.chars().take(MAX_TITLE).collect()
 }
 
-fn age(secs: u64) -> String {
+pub fn age(secs: u64) -> String {
     match secs {
         0..=59 => "under a minute".to_string(),
         60..=3599 => format!("{} min", secs / 60),
@@ -115,14 +169,18 @@ fn age(secs: u64) -> String {
     }
 }
 
+/// The other agents of a space: panes with an agent in them, not the caller's own.
+pub fn others<'a>(p: &'a Presence, me: Option<&str>) -> Vec<&'a PanePresence> {
+    p.panes
+        .iter()
+        .filter(|x| x.agent.is_some() && Some(x.pane.as_str()) != me)
+        .collect()
+}
+
 /// What `hq space` prints: the other agents of the space, where each is and how long it has been
 /// in its state, and what to do about it.
 pub fn describe(p: &Presence, me: Option<&str>, now: i64) -> String {
-    let others: Vec<&PanePresence> = p
-        .panes
-        .iter()
-        .filter(|x| x.agent.is_some() && Some(x.pane.as_str()) != me)
-        .collect();
+    let others = others(p, me);
     let mut out = format!("Space {} ({})\n", plain(&p.name), plain(&p.folder));
     if now - p.updated > STALE_SECS {
         out.push_str(
@@ -251,6 +309,51 @@ mod tests {
             vec![pane("t1", Some("claude"), "working", "/w")],
         );
         assert!(describe(&solo, Some("t1"), 1010).contains("No other agents"));
+    }
+
+    #[test]
+    fn files_agents_wrote_are_remembered_for_a_while_and_not_against_their_own_pane() {
+        let dir = tempfile::tempdir().unwrap();
+        let t = |pane: &str, path: &str, at| Touch {
+            pane: pane.into(),
+            path: path.into(),
+            at,
+        };
+        record_touch(dir.path(), "s1", &t("t1", "/w/a.rs", 100)).unwrap();
+        record_touch(dir.path(), "s1", &t("t2", "/w/b.rs", 200)).unwrap();
+        let seen = touched_by_other(dir.path(), "s1", Some("t2"), "/w/a.rs", 300).unwrap();
+        assert_eq!(seen.pane, "t1");
+        assert!(touched_by_other(dir.path(), "s1", Some("t1"), "/w/a.rs", 300).is_none());
+        assert!(
+            touched_by_other(
+                dir.path(),
+                "s1",
+                Some("t2"),
+                "/w/a.rs",
+                100 + TOUCH_WITHIN_SECS + 1
+            )
+            .is_none()
+        );
+        assert!(touched_by_other(dir.path(), "s1", Some("t2"), "/w/zz.rs", 300).is_none());
+        assert!(touched_by_other(dir.path(), "s2", Some("t2"), "/w/a.rs", 300).is_none());
+        // The list is cut back when it grows, keeping the newest.
+        for i in 0..(TOUCH_KEEP * 2 + 5) {
+            record_touch(
+                dir.path(),
+                "s1",
+                &t("t1", &format!("/w/f{i}"), 400 + i as i64),
+            )
+            .unwrap();
+        }
+        let n = std::fs::read_to_string(dir.path().join("s1.touch.jsonl"))
+            .unwrap()
+            .lines()
+            .count();
+        assert!(n <= TOUCH_KEEP * 2);
+        // A closed space takes its list with it.
+        write(dir.path(), &space("s1", "/w", vec![])).unwrap();
+        remove_except(dir.path(), &[]);
+        assert!(!dir.path().join("s1.touch.jsonl").exists());
     }
 
     #[test]

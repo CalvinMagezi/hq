@@ -1,0 +1,1 @@
+A note can ask for a cover page (`suite_cover`, or `cover` on `office_create`): the Word file and the PDF start with the title large in the accent colour and a few lines under it, such as who it is for and the date, then the document begins on the next page. It is opt-in, for a proposal or report that is sent out.

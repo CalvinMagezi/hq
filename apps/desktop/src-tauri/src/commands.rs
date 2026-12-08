@@ -57,6 +57,8 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         helper_signin,
         share_status,
         share_set,
+        awareness_status,
+        awareness_set,
         crate::terminal_commands::terminals_start,
         crate::terminal_commands::terminals_view,
         crate::terminal_commands::terminals_act,
@@ -247,6 +249,19 @@ fn helper_signin(app: App<'_>, id: String, open: Option<bool>) -> Reply<()> {
 #[tauri::command]
 async fn share_status(app: App<'_>) -> Reply<ShareView> {
     Ok(app.share_status().await)
+}
+
+/// Whether Claude Code's settings carry the hooks that tell its sessions about the other agents
+/// in their space.
+#[tauri::command]
+fn awareness_status(app: App<'_>) -> Reply<hq_desktop::awareness::AwarenessView> {
+    Ok(app.awareness_status())
+}
+
+/// Turns those hooks on or off, in Claude Code's settings file, when the person presses the switch.
+#[tauri::command]
+fn awareness_set(app: App<'_>, on: bool) -> Reply<()> {
+    app.set_awareness(on).map_err(shown)
 }
 
 /// Lends this computer's model to its hubs, or stops at once.

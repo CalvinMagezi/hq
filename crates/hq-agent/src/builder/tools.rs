@@ -169,6 +169,13 @@ impl SessionBuilder {
             vault_path.to_path_buf(),
         ));
 
+        // Show the model a picture from the vault (a rendered slide, a screenshot). Chat only: a
+        // connector or helper over MCP has no way to be shown the picture, so it is not in the
+        // MCP registry.
+        tools.push(Box::new(hq_tools::look_at_image::LookAtImageTool::new(
+            vault_path.to_path_buf(),
+        )));
+
         // Office authoring (`office_create`, `office_export`, `office_file`): the same set the MCP
         // registry has under its `suite` feature. Without it a chat could not make a sheet.
         #[cfg(feature = "suite")]
@@ -539,6 +546,7 @@ impl SessionBuilder {
         allowed_paths: &[PathBuf],
         session_config: &SessionConfig,
         taint: crate::governance::TaintTracker,
+        note_provenance: Option<Arc<hq_db::Database>>,
     ) -> (GovernedRegistry, crate::tool_policy::Preset) {
         let mut guardian = ToolGuardian::new(
             allowed_paths.to_vec(),
@@ -548,6 +556,7 @@ impl SessionBuilder {
         guardian.set_denial_notifier(inbox_denial_notifier(vault_path.to_path_buf()));
         guardian.protect_vault(vault_path);
         guardian.set_owner_approval(self.owner_approval.clone());
+        guardian.set_note_provenance(note_provenance);
         guardian.set_taint(taint);
 
         // Apply session profile: drop tools whose policy exceeds the profile tier.
