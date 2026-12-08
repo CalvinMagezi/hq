@@ -355,11 +355,11 @@ mod tests {
             rendered(Harness::Claude),
         )
         .unwrap();
-        let issues = hq_tools::skills::validate_skills(&skills);
+        let issues = hq_tools::skill_model::validate::validate_skills(&skills);
         assert!(
             issues
                 .iter()
-                .all(|i| i.severity != hq_tools::skills::Severity::Error),
+                .all(|i| i.severity != hq_tools::skill_model::validate::Severity::Error),
             "{issues:?}"
         );
     }

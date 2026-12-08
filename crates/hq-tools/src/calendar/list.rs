@@ -11,7 +11,7 @@ use super::check::{DATE_FORMAT, TIMED_FORMAT};
 use super::create::{PHONE_TEXT_MAX_CHARS, clean, pass_through};
 use super::outcome::{self, LIST_PHONE_OUTCOMES, invalid};
 use crate::device_actions::{DeviceLink, DeviceToolSpec, RiskClass, RunFuture};
-use crate::skills::builtin::CALENDAR_READING_SKILL;
+use crate::skill_model::shipped::CALENDAR_READING_SKILL;
 
 pub const LIST_TOOL_NAME: &str = "calendar_list_events";
 /// Events one call returns. The phone is asked for the same number.

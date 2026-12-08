@@ -39,7 +39,7 @@ impl ContextPacketTool {
             return Ok(need);
         };
         let skills_dir = hq_core::skills_dir(self.vault.vault_path());
-        let Some(def) = crate::skills::parse_skill(&skills_dir, skill) else {
+        let Some(def) = crate::skill_model::parse::parse_skill(&skills_dir, skill) else {
             bail!("skill {skill:?} not found");
         };
         if let Some(declared) = def.context_need {

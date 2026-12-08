@@ -9,7 +9,7 @@ use super::outcome::{self, SEARCH_PHONE_OUTCOMES, invalid};
 use crate::calendar::create::{clean, pass_through};
 use crate::calendar::list::numeric_id;
 use crate::device_actions::{DeviceLink, DeviceToolSpec, RiskClass, RunFuture};
-use crate::skills::builtin::CONTACTS_LOOKUP_SKILL;
+use crate::skill_model::shipped::CONTACTS_LOOKUP_SKILL;
 
 pub const SEARCH_TOOL_NAME: &str = "contacts_search";
 pub const QUERY_MIN_CHARS: usize = 2;

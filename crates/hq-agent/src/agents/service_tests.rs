@@ -232,7 +232,8 @@ fn child_session_gets_the_skill_catalog_and_load_skill_when_the_vault_has_skills
 /// tells its confined `coder` child to `load_skill` the no-shell variant, so both must show.
 #[test]
 fn a_coder_child_in_a_vault_without_a_mirror_sees_the_active_built_ins() {
-    use hq_tools::skills::builtin::{active_for, set_active_for_this_thread};
+    use hq_tools::skill_model::shipped::active_for;
+    use hq_tools::skill_model::shipped::set_active_for_this_thread;
 
     let active = active_for(&hq_core::config::HqConfig::default());
     let _now = set_active_for_this_thread(Some(&active));

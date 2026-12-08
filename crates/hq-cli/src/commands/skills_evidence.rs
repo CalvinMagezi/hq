@@ -236,7 +236,7 @@ fn write_text(
 }
 
 fn auto_loading(skills_dir: &Path) -> BTreeSet<String> {
-    hq_tools::skills::list_skills(skills_dir)
+    hq_tools::skill_model::parse::list_skills(skills_dir)
         .into_iter()
         .filter(|s| s.auto_load && !s.hints.is_empty())
         .map(|s| s.name)
@@ -494,7 +494,7 @@ mod tests {
             ..Default::default()
         };
         hq_tools::skill_edit::edit_skill(&fx.skills(), "sheets", &keeps_them).unwrap();
-        assert!(hq_tools::skills::skill_failures(&fx.skills(), "sheets").is_empty());
+        assert!(hq_tools::skill_model::fixtures::skill_failures(&fx.skills(), "sheets").is_empty());
 
         // 4. Later loads record the new version, and the report compares the two honestly.
         fx.reopened_use(10, "s9");

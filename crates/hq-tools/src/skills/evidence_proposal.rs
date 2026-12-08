@@ -195,7 +195,7 @@ pub fn write_evidence_proposal(
 ) -> Result<Option<PathBuf>> {
     validate_skill_name(&evidence.skill)?;
     // A built-in changes only with HQ itself, so a proposal for one could never be applied.
-    if super::builtin::is_active(&evidence.skill) {
+    if crate::skill_model::shipped::is_active(&evidence.skill) {
         return Ok(None);
     }
     let Some(text) = render_proposal(skills_dir, evidence, current_hash) else {

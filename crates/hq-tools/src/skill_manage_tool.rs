@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 use crate::skill_audit::{
     Disposition, archive_current, audit_live, delete_live_skill, keep_if_valid,
 };
-use crate::skills::{SkillDefinition, SkillProvenance, render_skill};
+use crate::skill_model::parse::SkillDefinition;
+use crate::skill_model::parse::SkillProvenance;
+use crate::skills::render_skill;
 use hq_tool_api::registry::HqTool;
 
 const ALLOWED_FILES: &[&str] = &["SKILL.md", "SUMMARY.md", "README.md"];
@@ -297,7 +299,7 @@ impl HqTool for SkillManageTool {
             .and_then(|v| v.as_str())
             .unwrap_or("SKILL.md");
 
-        crate::skills::builtin::refuse_builtin(name, "changed by skill_manage")?;
+        crate::skill_model::shipped::refuse_builtin(name, "changed by skill_manage")?;
         match action {
             "create" => self.create(name, content).await,
             "write_file" => self.write_file(name, file, content).await,

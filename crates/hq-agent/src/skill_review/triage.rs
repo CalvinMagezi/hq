@@ -16,10 +16,9 @@ use anyhow::Result;
 use hq_db::Database;
 use hq_tools::skill_audit::{AuditEntry, Disposition, append_audit, audit_all};
 use hq_tools::skill_edit::{is_managed, write_live};
-use hq_tools::skills::{
-    added_text, blocks_adoption, candidate_failures, holds_for_review, parse_skill, security_flags,
-    widening,
-};
+use hq_tools::skill_model::fixtures::candidate_failures;
+use hq_tools::skill_model::parse::parse_skill;
+use hq_tools::skills::{added_text, blocks_adoption, holds_for_review, security_flags, widening};
 
 use super::hold::{self, Ask};
 use super::{

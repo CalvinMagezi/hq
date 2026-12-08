@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-pub(super) use crate::skill_model::hint_match::word_boundary_match;
+use crate::skill_model::hint_match::word_boundary_match;
 use crate::skill_model::parse::*;
 
 /// Lightweight in-memory index of skill metadata.
@@ -161,7 +161,7 @@ pub fn enrich_system_prompt(
                         // vanish silently — it looked configured and never
                         // fired. `hq skills validate` now rejects that shape;
                         // this keeps existing skills working meanwhile.
-                        super::builtin::read_skill_file(
+                        crate::skill_model::shipped::read_skill_file(
                             &index.skills_dir,
                             &entry.name,
                             "SUMMARY.md",
@@ -199,7 +199,11 @@ pub fn enrich_system_prompt(
 
         let final_content = if over_budget && entry.load_full {
             // Over budget: fall back to SUMMARY.md for this skill
-            super::builtin::read_skill_file(&index.skills_dir, &entry.name, "SUMMARY.md")
+            crate::skill_model::shipped::read_skill_file(
+                &index.skills_dir,
+                &entry.name,
+                "SUMMARY.md",
+            )
         } else if over_budget {
             // Non-loadFull skill over budget: skip entirely
             None

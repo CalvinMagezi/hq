@@ -198,9 +198,12 @@ fn set_managed(skills_dir: &Path, name: &str, managed: bool, output: &mut dyn Wr
 /// Every issue with the skills: what can never fire, and, for a skill that names the computer its
 /// programs live on (`requires.host`), whether that computer has them. Asking a computer is the
 /// only slow part and happens only for such skills.
-pub fn all_skill_issues(config: &HqConfig, skills_dir: &Path) -> Vec<hq_tools::skills::SkillIssue> {
-    let mut issues = hq_tools::skills::validate_skills(skills_dir);
-    issues.extend(hq_tools::skills::host_bin_issues(
+pub fn all_skill_issues(
+    config: &HqConfig,
+    skills_dir: &Path,
+) -> Vec<hq_tools::skill_model::validate::SkillIssue> {
+    let mut issues = hq_tools::skill_model::validate::validate_skills(skills_dir);
+    issues.extend(hq_tools::skill_model::validate::host_bin_issues(
         skills_dir,
         &config.agent_host.default_host,
         |host, bins| {
@@ -218,10 +221,10 @@ async fn validate_skills(
     skills_dir: &Path,
     output: &mut dyn Write,
 ) -> Result<()> {
-    use hq_tools::skills::Severity;
+    use hq_tools::skill_model::validate::Severity;
 
     let issues = all_skill_issues(config, skills_dir);
-    let live = hq_tools::skills::list_skills(skills_dir);
+    let live = hq_tools::skill_model::parse::list_skills(skills_dir);
     let errors = issues
         .iter()
         .filter(|i| i.severity == Severity::Error)
@@ -323,13 +326,13 @@ fn refuse_builtin_change(action: &SkillsAction) -> Result<()> {
         SkillsAction::Edit { name } => (name, "edited in place"),
         _ => return Ok(()),
     };
-    hq_tools::skills::builtin::refuse_builtin(name, verb)
+    hq_tools::skill_model::shipped::refuse_builtin(name, verb)
 }
 
 /// Brings the shipped skills into the vault, honouring the owner's `skills.builtin.off`.
 pub fn sync_builtin(config: &HqConfig) -> Result<hq_tools::skills::builtin::SyncReport> {
     let skills_dir = hq_core::skills_dir(&config.vault_path);
-    let active = hq_tools::skills::builtin::active_for(config);
+    let active = hq_tools::skill_model::shipped::active_for(config);
     hq_tools::skills::builtin::sync_builtin_skills(&skills_dir, &active)
 }
 
@@ -352,8 +355,8 @@ pub fn sync_builtin_at_start(config: &HqConfig) {
 async fn list_skills(skills_dir: &Path, output: &mut dyn Write) -> Result<()> {
     // The canonical catalog, so this matches exactly what agents see: bundles
     // appear as single entries and their `bundleOnly` members do not.
-    for skill in hq_tools::skills::list_skills(skills_dir) {
-        let tag = if hq_tools::skills::builtin::is_active(&skill.name) {
+    for skill in hq_tools::skill_model::parse::list_skills(skills_dir) {
+        let tag = if hq_tools::skill_model::shipped::is_active(&skill.name) {
             " [built-in]"
         } else {
             ""
@@ -377,7 +380,7 @@ async fn list_skills(skills_dir: &Path, output: &mut dyn Write) -> Result<()> {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            if let Some(skill) = hq_tools::skills::parse_skill(&proposed_dir, &name) {
+            if let Some(skill) = hq_tools::skill_model::parse::parse_skill(&proposed_dir, &name) {
                 proposed.push(format!("{}  {} [proposed]", skill.name, skill.description));
             }
         }
@@ -393,7 +396,7 @@ async fn list_skills(skills_dir: &Path, output: &mut dyn Write) -> Result<()> {
 async fn show_skill(skills_dir: &Path, name: &str) -> Result<()> {
     validate_name(name)?;
     // What a session loads, not the vault copy, which may have been edited since the last sync.
-    if let Some(text) = hq_tools::skills::builtin::shipped_file(name, "SKILL.md") {
+    if let Some(text) = hq_tools::skill_model::shipped::shipped_file(name, "SKILL.md") {
         print!("{text}");
         return Ok(());
     }

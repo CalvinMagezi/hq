@@ -7,7 +7,7 @@ use super::IMPORT_ACTION_NAME;
 use super::outcome::{self, IMPORT_PHONE_OUTCOMES, invalid};
 use crate::calendar::create::pass_through;
 use crate::device_actions::{DeviceLink, DeviceToolSpec, RiskClass, RunFuture};
-use crate::skills::builtin::FINANCE_IMPORT_SKILL;
+use crate::skill_model::shipped::FINANCE_IMPORT_SKILL;
 
 pub const IMPORT_TOOL_NAME: &str = "finance_import_messages";
 pub const SINCE_DAYS_MIN: u64 = 1;

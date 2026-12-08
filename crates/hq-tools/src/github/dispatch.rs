@@ -544,7 +544,7 @@ async fn ask_to_work(
 /// is checked against the set the chat loads from, so a reloaded config cannot start a turn that
 /// lacks it.
 pub fn enabled(config: &HqConfig) -> bool {
-    config.github_write.dispatch_tasks && crate::skills::builtin::is_active(WORKER_SKILL)
+    config.github_write.dispatch_tasks && crate::skill_model::shipped::is_active(WORKER_SKILL)
 }
 
 /// One run of the worker: the ask that worked a task, and that task as it is now.
