@@ -117,11 +117,60 @@ pub fn waiting_on_owner(conn: &Connection, limit: usize) -> Result<Vec<WaitingTa
     Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// How many tasks wait for review, and how many of those a sweep's plan already found would pass
+/// on the facts alone (task facts only: no model and no reading of a task's text).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReviewQueue {
+    /// Every task in review that is not archived or shelved, whoever it is assigned to.
+    pub waiting: i64,
+    /// Of those, the ones the newest plan that is not finished put in its `passed` bucket and that
+    /// are still in review. `None` when no sweep has been planned.
+    pub would_pass: Option<i64>,
+}
+
+/// Sweep statuses whose plan is still a live read of the queue. An applied, undone or cancelled
+/// sweep says nothing about what waits now.
+const LIVE_SWEEP: &str = "('planning', 'planned', 'running', 'paused', 'ready', 'applying')";
+
+pub fn review_queue(conn: &Connection) -> Result<ReviewQueue> {
+    let waiting: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tasks t WHERE t.status = ?1 \
+         AND t.archived_at IS NULL AND t.shelved_at IS NULL",
+        params![STATUS_READY_FOR_REVIEW],
+        |r| r.get(0),
+    )?;
+    let sweep: Option<String> = conn
+        .query_row(
+            &format!(
+                "SELECT id FROM task_sweeps WHERE status IN {LIVE_SWEEP} \
+                 ORDER BY created_at DESC, rowid DESC LIMIT 1"
+            ),
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+    let would_pass = match sweep {
+        None => None,
+        Some(id) => Some(conn.query_row(
+            "SELECT COUNT(*) FROM task_sweep_items i JOIN tasks t ON t.id = i.task_id \
+             WHERE i.sweep_id = ?1 AND i.bucket = 'passed' AND i.state IN ('planned', 'verdict') \
+             AND t.status = ?2 AND t.archived_at IS NULL AND t.shelved_at IS NULL",
+            params![id, STATUS_READY_FOR_REVIEW],
+            |r| r.get(0),
+        )?),
+    };
+    Ok(ReviewQueue {
+        waiting,
+        would_pass,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::setup;
     use super::super::*;
     use super::*;
+    use serde_json::json;
 
     fn day(s: &str) -> NaiveDate {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
@@ -213,5 +262,108 @@ mod tests {
         let got = db.with_conn(|c| waiting_on_owner(c, 5)).unwrap();
         let titles: Vec<&str> = got.iter().map(|t| t.title.as_str()).collect();
         assert_eq!(titles, ["Approve the budget"]);
+    }
+
+    fn in_review(db: &crate::pool::Database, id: &str) {
+        db.with_conn(|c| {
+            update_task(
+                c,
+                id,
+                &TaskPatch {
+                    status: Some(STATUS_READY_FOR_REVIEW.to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+        })
+        .unwrap();
+    }
+
+    fn plan_all(db: &crate::pool::Database) -> String {
+        let cfg = hq_core::config::VerificationConfig::default();
+        db.with_conn(|c| Ok(sweeps::plan_sweep_items(c, &sweeps::SweepScope::All, &cfg)?.id))
+            .unwrap()
+    }
+
+    #[test]
+    fn the_review_queue_counts_everyones_tasks_in_review_and_no_plan_means_no_pass_count() {
+        let (db, ini) = setup();
+        let agent = ["claude".to_string()];
+        make_task(&db, "a", &ini, "One", None, &agent);
+        make_task(&db, "b", &ini, "Two", None, &["owner".to_string()]);
+        make_task(&db, "c", &ini, "Still going", None, &agent);
+        in_review(&db, "a");
+        in_review(&db, "b");
+        let q = db.with_conn(review_queue).unwrap();
+        assert_eq!(
+            q,
+            ReviewQueue {
+                waiting: 2,
+                would_pass: None
+            }
+        );
+    }
+
+    #[test]
+    fn the_pass_count_is_what_the_live_plan_put_in_passed_and_still_waits() {
+        let (db, ini) = setup();
+        let agent = ["claude".to_string()];
+        for id in ["a", "b", "c"] {
+            make_task(&db, id, &ini, id, None, &agent);
+            in_review(&db, id);
+        }
+        let sweep = plan_all(&db);
+        db.with_conn(|c| {
+            sweeps::plan_item(
+                c,
+                &sweep,
+                "a",
+                sweeps::BUCKET_PASSED,
+                "merged, green",
+                &json!({}),
+            )?;
+            sweeps::plan_item(
+                c,
+                &sweep,
+                "b",
+                sweeps::BUCKET_PASSED,
+                "merged, green",
+                &json!({}),
+            )?;
+            sweeps::plan_item(
+                c,
+                &sweep,
+                "c",
+                sweeps::BUCKET_NO_ARTIFACT,
+                "nothing",
+                &json!({}),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let q = db.with_conn(review_queue).unwrap();
+        assert_eq!((q.waiting, q.would_pass), (3, Some(2)));
+        // One moved on since the plan: it no longer counts.
+        db.with_conn(|c| {
+            update_task(
+                c,
+                "a",
+                &TaskPatch {
+                    status: Some(STATUS_COMPLETE.to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+        })
+        .unwrap();
+        let q = db.with_conn(review_queue).unwrap();
+        assert_eq!((q.waiting, q.would_pass), (2, Some(1)));
+        // A sweep that was applied is history, not a read of the queue.
+        db.with_conn(|c| {
+            c.execute("UPDATE task_sweeps SET status = 'applied'", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(db.with_conn(review_queue).unwrap().would_pass, None);
     }
 }

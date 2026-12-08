@@ -25,6 +25,7 @@ pub mod folder_grants;
 pub mod harness_drive_gate;
 pub mod harness_sessions_registry;
 pub mod helper_status;
+pub mod host_behind;
 pub mod host_builds;
 pub mod host_jobs;
 
