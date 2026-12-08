@@ -252,7 +252,8 @@ class VoiceActivity : ComponentActivity() {
 internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}, onDropPicture: () -> Unit = {}) {
     val w = rememberWords()
     val needsModel = state.phase == VoicePhase.NeedsModel || state.phase == VoicePhase.Downloading
-    Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
+    // While the heard words wait to be checked, a tap outside must not throw them away; the x and Back still close.
+    Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = { if (state.phase != VoicePhase.Checking) onClose() }), contentAlignment = Alignment.BottomCenter) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = SHEET_RADIUS.dp, topEnd = SHEET_RADIUS.dp)).background(Mts.Surface100)
                 .clickable(enabled = false, onClick = {}).imePadding().navigationBarsPadding().padding(SHEET_PADDING.dp),
