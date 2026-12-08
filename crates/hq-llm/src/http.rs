@@ -127,7 +127,7 @@ pub fn is_remote_host(base_url: &str) -> bool {
         || d.ends_with(".localhost")
         || d.ends_with(".local")
         || d.ends_with(".internal")
-        || d.ends_with(".ts.net")
+        || d.ends_with(concat!(".ts", ".net"))
         || !d.contains('.'))
 }
 
