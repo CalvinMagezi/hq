@@ -9,8 +9,8 @@ use hq_core::config::HqConfig;
 use hq_db::Database;
 use serde_json::{Value, json};
 
-use crate::registry::{HqTool, ToolPolicy};
 use crate::usage_forecast::{breakdown, forecast_report};
+use hq_tool_api::registry::{HqTool, ToolPolicy};
 
 /// Bounds for the optional breakdown, so one call cannot ask for an unbounded scan or list.
 const MAX_BREAKDOWN_DAYS: i64 = 90;

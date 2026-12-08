@@ -4,13 +4,13 @@
 //! thing it needs. It touches no other task and no other status.
 
 use super::mission::{self, Event};
-use crate::registry::HqTool;
-use crate::util::arg_str;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 use serde_json::{Value, json};
 use std::sync::Arc;
 

@@ -18,7 +18,7 @@ use super::{
     RateLimiter, Retriever, SourceId, Unavailable,
 };
 use crate::harness_session::caller_session;
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 const CATEGORY: &str = "context";
 pub(super) const REFUSAL_NOTE: &str = "no context was read; these tools serve only a running HQ session that holds a task with readable folders";

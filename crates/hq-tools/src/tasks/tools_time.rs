@@ -8,7 +8,7 @@ use hq_db::tasks as t;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Window when the caller names none.
 const DEFAULT_REPORT_DAYS: i64 = 30;

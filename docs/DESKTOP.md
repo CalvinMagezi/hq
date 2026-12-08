@@ -1,18 +1,19 @@
 ---
 audience: owner
 order: 30
-summary: "HQ Hub, the Mac app that starts HQ, pairs your phone and lists your helpers."
-updated: 2026-11-19
+summary: "The Mac app: HQ's chat, Needs you and notes, your own terminals, pairing and helpers in one window."
+updated: 2026-12-08
 ---
 
 # The desktop app
 
-The first desktop in the Native Bridge sprint ([plan](plans/native-bridge-sprint.md), workstream
-W5). A small Tauri 2 app that is the laptop's one app for HQ: it starts and stops the local
-host, shows the QR code that pairs a phone or another computer, takes the six digits the other
-device shows, and lists and revokes paired devices. While it is on, its bridge also offers this
-laptop's coding-agent host to the phone and reaches the phone's web app. The web app
-(`apps/hq-web`) is its main window, and when a phone is the hub it shows the phone's copy.
+AgentHQ for the Mac is one window for everything HQ does on a laptop: HQ's chat, Needs you and your
+notes and topics, your own terminals (the first stage of leaving third-party terminal managers, with
+nothing sent anywhere), the coding helpers on this computer, and the pairing that links it to your
+phone. It is a small Tauri 2 app. It starts and stops the local host, shows the QR code that pairs a
+phone or another computer, takes the six digits the other device shows, and lists and revokes paired
+devices. While it is on, its bridge also offers this laptop's coding-agent host to the phone and
+reaches the phone's web app (`apps/hq-web`), so when a phone is the hub the chat you see is the phone's.
 
 Threat model, listeners and the web view's limits: [security/DESKTOP.md](security/DESKTOP.md).
 Pairing itself: [PAIRING.md](PAIRING.md).
@@ -21,7 +22,7 @@ Pairing itself: [PAIRING.md](PAIRING.md).
 
 | Screen | What you can do |
 |---|---|
-| This computer | What HQ is doing on this computer, in one card: working, ready, slow to start, stopped (with what the log says), locked after too many starts, or waiting on a held port. Start, Open HQ, Stop (a red confirmation when helpers are working, a green one otherwise) and Restart for a slow start. A switch that starts HQ when HQ Hub opens, the `hq` program in use with **Change…** (a file panel, or a pasted path), and the log of the last run with Copy details. A locked host is cleared with **Allow helpers again**, which runs `hq host unlock`. |
+| This computer | What HQ is doing on this computer, in one card: working, ready, slow to start, stopped (with what the log says), locked after too many starts, or waiting on a held port. Start, Open HQ, Stop (a red confirmation when helpers are working, a green one otherwise) and Restart for a slow start. A switch that starts HQ when the app opens, the `hq` program in use with **Change…** (a file panel, or a pasted path), and the log of the last run with Copy details. A locked host is cleared with **Allow helpers again**, which runs `hq host unlock`. |
 | Devices | Switch the app on for paired devices, show a pairing code (QR and the `hqpair://` link), type the six digits the other device shows, list paired devices, revoke one. While the app is on it also lists what it shares with paired devices and the forwards it opened, with "running elsewhere" for a forward whose port another process already holds. |
 | Helpers | The coding helpers on this computer, the ones waiting for you first, with a count on the tab. Each helper has its own page (see "Helpers"). The app posts no macOS notice for an HQ helper: the owner hears from HQ, not from helpers. (The agents in your own terminals are a different thing; see "Terminals".) |
 
@@ -67,6 +68,7 @@ twice within thirty seconds. It keeps working with the window closed.
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Notes and topics, Chat, Needs you |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
+| Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
 | Shift Cmd `[` and `]` | The previous and next terminal |

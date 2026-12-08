@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 const CHECK_TIMEOUT_SECS: u64 = 1200;
 const BUILD_TIMEOUT_SECS: u64 = 1800;

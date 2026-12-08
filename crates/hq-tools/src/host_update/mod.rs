@@ -24,9 +24,9 @@ use hq_db::Database;
 use serde_json::{Value, json};
 
 use crate::agent_host::{AgentHostError, Host, UpdateOp, blocking};
-use crate::registry::HqTool;
-use crate::util::arg_str;
 pub use follow::{Outcome, Timing};
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 pub const TOOL: &str = "host_update";
 /// Set by the governance layer after the owner approved exactly this call; never by a caller.

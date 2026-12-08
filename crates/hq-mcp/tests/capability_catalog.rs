@@ -75,7 +75,7 @@ fn the_context_tools_are_registered_read_only_and_need_no_approval() {
     }
 }
 
-fn default_registry() -> hq_tools::registry::ToolRegistry {
+fn default_registry() -> hq_tool_api::registry::ToolRegistry {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     let vault_client = Arc::new(hq_vault::VaultClient::new(dir.path().to_path_buf()).unwrap());

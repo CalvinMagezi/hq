@@ -12,11 +12,11 @@ use async_trait::async_trait;
 use hq_db::Database;
 use serde_json::{Value, json};
 
-use crate::registry::HqTool;
 use crate::skill_audit::{
     Disposition, archive_current, audit_live, delete_live_skill, keep_if_valid,
 };
 use crate::skills::{SkillDefinition, SkillProvenance, render_skill};
+use hq_tool_api::registry::HqTool;
 
 const ALLOWED_FILES: &[&str] = &["SKILL.md", "SUMMARY.md", "README.md"];
 

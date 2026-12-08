@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use hq_convert::brand::{branding_dir, discover_brands, load_brand_kit};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// JSON Schema fragment for the `brand` parameter: an enum of the vault's
 /// currently discovered brands when there are any, else a plain string (an

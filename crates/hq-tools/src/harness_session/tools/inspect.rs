@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use super::MAX_FAN_IN;
 use super::registry;
-use crate::registry::HqTool;
-use crate::util::{arg_str, arg_str_list};
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::{arg_str, arg_str_list};
 
 pub struct HarnessSessionListTool {
     pub(super) db: Arc<Database>,

@@ -17,7 +17,6 @@ added to one list and forgotten in another.
 | Automated: a driver turn, a follow-up, a watch | No. A call that reaches one anyway is refused with a reason |
 | An outside question (`hq_ask`, the connector) | No |
 | A helper HQ started | No |
-| A guest or a restricted audience | No |
 
 Taint only tightens this: a chat that read outside text can still ask, and the card says so.
 

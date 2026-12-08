@@ -217,8 +217,9 @@ const updateSteps = [
           <p class="eyebrow">03</p>
           <h2 id="vault-h" class="h2-sm">The vault and the memory layers</h2>
           <p>
-            The vault is a folder, <code>.vault/</code>, and it is the single source of truth. Notes, memory,
-            skills and conversation threads are markdown with YAML frontmatter. One SQLite file,
+            The vault is a folder, <code>.vault/</code>, and it is the single source of truth. Notes, memory
+            and skills are markdown with YAML frontmatter. The one long chat and its topics live in the
+            database, and a topic's notes stay ordinary notes. One SQLite file,
             <code>.vault/_data/vault.db</code> in WAL mode, holds the indexes: FTS5 full-text search, embedding
             vectors, link graphs and the registries the daemon and relays need. Delete the database and the
             notes are still there.
@@ -280,7 +281,7 @@ const updateSteps = [
             and SQLite vacuum. Beside the scheduler, an agent worker triages inbound events and email, and a
             machine profile records which CLIs the host has.
           </p>
-          <p>Recurring prompts are not daemon tasks. They are <code>/watch</code> rows, covered with the relays below.</p>
+          <p>Recurring prompts are not daemon tasks. A routine, asked for in words from any chat and approved on one card, runs at the times it names and answers in the main chat; Telegram and Discord also keep <code>/watch</code>, covered with the relays below.</p>
         </div>
         <div class="doc-viz">
           <div class="viz tick-viz" role="img" aria-label="A five second tick runs the fast, memory and maintenance tier tasks in turn.">
@@ -306,7 +307,8 @@ const updateSteps = [
             files touched. A heartbeat message shows the turn count and the tool currently running.
           </p>
           <p>
-            Chat bridges are gated to an owner. Run <code>hq pair</code>, then send
+            Chat bridges answer the owner and nobody else, and what they receive lands in the same one chat
+            as the phone and the web. Run <code>hq pair</code>, then send
             <code>/pair &lt;code&gt;</code> in a private Telegram chat or <code>!pair &lt;code&gt;</code> in a
             Discord DM. Earlier versions let the first sender become the owner. That was changed because it
             hands the agent to whoever messages first.
@@ -488,8 +490,8 @@ const updateSteps = [
           <p>
             <code>harness_session_handoff</code> lets an outside client, such as another agent over MCP, start
             tracked work in one call. It files or reuses a task by an idempotency key, starts one linked
-            session with the acceptance criteria as its definition of done, and opens a chat thread that owns
-            the session. It is idempotent: the same key returns the same task, and a task that already has a
+            session with the acceptance criteria as its definition of done, and makes the one main chat the
+            session's owner, so its notices land where you already look. It is idempotent: the same key returns the same task, and a task that already has a
             running session gets no second one.
           </p>
           <h3>Watching and driving from a web chat</h3>

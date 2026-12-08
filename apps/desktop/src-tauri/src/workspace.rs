@@ -31,6 +31,29 @@ pub fn current(app: &AppHandle) -> View {
     app.state::<Current>().0.lock().unwrap().clone()
 }
 
+/// How wide the sidebar is now, which is where the covering views start. The Terminals page owns
+/// the sidebar and tells the shell when the person drags or collapses it.
+pub struct Sidebar(pub Mutex<f64>);
+
+impl Default for Sidebar {
+    fn default() -> Self {
+        Self(Mutex::new(model::SIDEBAR))
+    }
+}
+
+fn sidebar(app: &AppHandle) -> f64 {
+    *app.state::<Sidebar>().0.lock().unwrap()
+}
+
+/// Takes the sidebar to `width` (made usable first) and moves the covering views to match. Returns
+/// the width that was used.
+pub fn set_sidebar(app: &AppHandle, width: f64) -> f64 {
+    let width = model::clamp_sidebar(width);
+    *app.state::<Sidebar>().0.lock().unwrap() = width;
+    lay_out(app);
+    width
+}
+
 fn window(app: &AppHandle) -> Option<Window> {
     app.get_window(WINDOW)
 }
@@ -76,7 +99,7 @@ pub fn lay_out(app: &AppHandle) {
     let Ok(size) = logical_size(&window) else {
         return;
     };
-    let r = model::stage(size.width, size.height);
+    let r = model::stage(sidebar(app), size.width, size.height);
     for label in [CONTROL, MAIN] {
         if let Some(view) = app.get_webview(label) {
             let _ = view.set_position(LogicalPosition::new(r.x, r.y));
@@ -110,7 +133,7 @@ pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result
         }
         View::Hub => {
             if overlay(app, CONTROL).is_none() {
-                build_control(&window).map_err(|e| e.to_string())?;
+                build_control(app, &window).map_err(|e| e.to_string())?;
             }
             reveal(app, CONTROL, MAIN);
         }
@@ -136,9 +159,9 @@ fn reveal(app: &AppHandle, label: &str, other: &str) {
     }
 }
 
-fn build_control(window: &Window) -> tauri::Result<()> {
+fn build_control(app: &AppHandle, window: &Window) -> tauri::Result<()> {
     let size = logical_size(window)?;
-    let r = model::stage(size.width, size.height);
+    let r = model::stage(sidebar(app), size.width, size.height);
     window.add_child(
         WebviewBuilder::new(CONTROL, WebviewUrl::App("index.html".into()))
             .on_navigation(|url| hq_desktop::window::app_page_allowed(url.as_str()))
@@ -196,7 +219,7 @@ async fn show_main_page(
     let download_origin = origin.clone();
     let pending = Arc::new(hq_desktop::downloads::PendingDownloads::default());
     let size = logical_size(window).map_err(|e| e.to_string())?;
-    let r = model::stage(size.width, size.height);
+    let r = model::stage(sidebar(app), size.width, size.height);
     window
         .add_child(
             WebviewBuilder::new(MAIN, WebviewUrl::External(parsed))

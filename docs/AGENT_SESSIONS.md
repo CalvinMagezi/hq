@@ -44,6 +44,11 @@ agent_host:
     spread_after: 3                        # 0 never spreads
 ```
 
+While an order is the built-in one (you listed none for that purpose), an agent HQ cannot hand its
+session tools to (a terminal Cursor, Antigravity or pi session cannot call `report_done` or message its
+parent) is tried after one that can, so a helper HQ drives is not one that can never say it is done. A list
+you wrote stands exactly as written.
+
 The built-in orders are a starting guess (code starts with Claude Code, reading work with the
 lighter lanes), not a ranking of what any vendor is good at: set your own. An agent session
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
@@ -529,8 +534,9 @@ in one call. `harness_session_handoff` takes `title`, `description`, `acceptance
 2. Starts one session linked to the task, with the task as its goal and `acceptance` as its
    definition of done. With no `prompt`, the agent is told the task title, description and
    acceptance.
-3. Creates a web chat thread that owns the session (`owner_thread`), so ready-for-review,
-   blocked and exited notices post there and Drive follows the usual gate and
+3. Makes the one main chat the session's owner (`owner_thread`), so ready-for-review,
+   blocked and exited notices post where the owner already looks (there is no chat list to find a
+   new chat in) and Drive follows the usual gate and
    `agent_host.drive_new_watches` (pass `drive: false` to opt out).
 
 The result carries the task id and display id, session id, thread id and
@@ -1024,8 +1030,7 @@ the goal and criteria in force at the time (`registry::list_events`).
 - `host_agents` lists what the host runs, including agents started by hand.
   `harness_session_attach(agent, host)` starts tracking one and makes the chat watch it,
   observation-only. An agent already tracked is reused, and another chat can take it over
-  (Drive off). An unreachable host or a missing agent is an error and records nothing. Family
-  guests cannot attach.
+  (Drive off). An unreachable host or a missing agent is an error and records nothing.
 - `harness_session_mode(session_id, mode)` switches HQ between `drive` and `observe` for a
   session the chat watches. `observe` always works and takes effect at once: the driver reads
   the row before every turn, so at most the step already in flight finishes. `drive` needs a
@@ -1266,7 +1271,7 @@ task's stored text. The approval is bound to the exact arguments, covers one sta
 lasts 24 hours unspent (`docs/security/OWNER_APPROVAL.md`).
 
 **Never without you.** Drive and follow-up turns, `/watch`, a helper's own `harness_session_spawn` or
-`agent_delegate`, a team, a claude.ai connector, the handoff key and a Telegram or Discord guest cannot
+`agent_delegate`, a team, a claude.ai connector and the handoff key cannot
 start one, and bypass mode cannot either: the tool starts nothing without a marker that only the
 governance layer sets after it spent an approval of exactly that call (`_hq_native_sandbox_off`, dropped
 from anything a model or an MCP caller sends). No standing rule, profile or starter covers it.

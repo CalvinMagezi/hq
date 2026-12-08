@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::process::Stdio;
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Executes Google Workspace operations via the `gws` CLI binary.
 pub struct GoogleWorkspaceTool;

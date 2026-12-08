@@ -20,10 +20,10 @@ use crate::agent_host::tools::{agent_rows, managed_names};
 use crate::agent_host::{AgentHostError, AgentInfo, Host, all_hosts, blocking};
 use crate::harness_session as harness;
 use crate::lane_quotas::{self, LaneView, Options};
-use crate::registry::HqTool;
-use crate::util::arg_str;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 use std::sync::Arc;
 
 /// Longest one host gets for all three checks. Native calls are bounded at 15s (quota 25s), so

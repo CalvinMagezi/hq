@@ -19,7 +19,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// The placeholder a command template substitutes with the user's arguments.
 const ARGS_PLACEHOLDER: &str = "{{args}}";

@@ -17,7 +17,7 @@ use hq_db::tasks as t;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// How long an ended helper stays listed.
 const ENDED_WINDOW_SECS: i64 = 120;

@@ -5,8 +5,8 @@
 
 use super::events::{Reader, Scope, sessions_in};
 use super::*;
-use crate::registry::HqTool;
 use async_trait::async_trait;
+use hq_tool_api::registry::HqTool;
 use std::collections::BTreeMap;
 
 /// Most events one report reads.

@@ -11,7 +11,7 @@ use hq_mcp::registry::create_default_registry;
 
 const REVIEWED_ZONE_A: &str = include_str!("zone_a_tools.txt");
 
-fn registry() -> hq_tools::registry::ToolRegistry {
+fn registry() -> hq_tool_api::registry::ToolRegistry {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(hq_db::Database::open_memory().unwrap());
     let vault = Arc::new(hq_vault::VaultClient::new(dir.path().to_path_buf()).unwrap());

@@ -15,9 +15,9 @@ use std::sync::Arc;
 
 use crate::agent_host::AgentStatus;
 use crate::harness_session::{HarnessCategory, Purpose, caller_session};
-use crate::registry::HqTool;
-use crate::util::arg_str;
 use hq_core::config::TeamsConfig;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 use crate::session_policy::{DELEGATION_LOCK, RATE_WINDOW_MINUTES, check_tree_limits};
 
@@ -1037,7 +1037,7 @@ fn file_subtask(
         let tainted = narrowed || hq_db::session_policies::is_held_strict(c, &caller)?;
         let sub = t::create_task(
             c,
-            &crate::util::generate_id("tk"),
+            &hq_tool_api::util::generate_id("tk"),
             &task.initiative_id,
             &t::NewTask {
                 title: &title,

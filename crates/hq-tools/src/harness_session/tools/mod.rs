@@ -8,7 +8,7 @@ use hq_db::Database;
 use std::sync::Arc;
 
 use crate::harness_session::WatchingChat;
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 mod control;
 mod handoff;

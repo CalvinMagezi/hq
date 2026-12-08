@@ -9,8 +9,8 @@ use std::sync::Arc;
 use super::registry;
 use crate::harness_session::WatchingChat;
 use crate::harness_session::unsandboxed;
-use crate::registry::HqTool;
-use crate::util::{arg_str, arg_str_list};
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::{arg_str, arg_str_list};
 
 /// Where a tool-started session runs. An explicit folder that exists is used as given. A blank one,
 /// or one the host does not have, falls back to a folder in that machine's HQ folder, which the

@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::placement::*;
-use crate::registry::HqTool;
-use crate::util::{arg_str, generate_id};
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::{arg_str, generate_id};
 
 pub(super) struct SpaceListTool {
     pub(super) db: Arc<Database>,

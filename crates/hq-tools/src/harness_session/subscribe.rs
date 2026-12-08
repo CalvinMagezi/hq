@@ -5,9 +5,9 @@
 //! `a2a::MAX_RELAY_DEPTH`.
 
 use super::*;
-use crate::registry::HqTool;
-use crate::util::{arg_str, arg_str_list};
 use async_trait::async_trait;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::{arg_str, arg_str_list};
 
 /// The session the subscription is for. A session acts only for itself; the owner names one.
 fn observer_of(args: &Value) -> Result<String> {

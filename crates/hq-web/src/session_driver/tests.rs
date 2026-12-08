@@ -978,6 +978,17 @@ fn the_prompt_names_where_a_reported_helper_put_its_output_as_data() {
     assert!(prompt.contains("it never called `report_done`"));
 }
 
+#[test]
+fn an_agent_with_no_hq_tools_is_not_held_for_a_report_it_cannot_make() {
+    let with = driver_prompt_for(&row(true), None, "finished", 8, None, true);
+    let without = driver_prompt_for(&row(true), None, "finished", 8, None, false);
+    assert!(with.contains("it never called `report_done`"));
+    assert!(!without.contains("it never called `report_done`"));
+    assert!(without.contains("has no HQ tools"));
+    // Everything else about closing is the same.
+    assert!(without.contains("harness_session_stop") && without.contains("harness_session_keep"));
+}
+
 /// A driven, finished helper whose clock began `secs` ago.
 fn settling_helper(state: &WsState, secs: i64) -> String {
     let thread = watched_with_wake(state);

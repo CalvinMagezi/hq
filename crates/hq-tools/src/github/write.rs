@@ -14,7 +14,7 @@ use super::app::{AppClient, Step, Store};
 use super::changes::{Change, changes};
 use super::tarball::{Base, load_base};
 use super::{API_HOST_URL, InFlight, USER_AGENT, clone_root, records_root, repo, text};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// The token's own variable, never the read-only `GH_TOKEN` or `GITHUB_TOKEN`.
 pub(crate) const TOKEN_ENV: &str = "HQ_GITHUB_WRITE_TOKEN";

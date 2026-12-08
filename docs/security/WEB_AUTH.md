@@ -193,8 +193,8 @@ prints how to get a sign-in link (`hq web link`).
   It is minted only after the owner and private-chat checks pass, and only on a server
   that already asks for a sign-in, so `/login` never turns sign-in on.
   That chat already drives the whole agent, so it gains no new reach. Only the
-  owner gets the link, only in a private chat or DM, never a guest or a Discord
-  family user, and the reply is never mirrored into HQ's thread store. Telegram
+  owner gets the link, only in a private chat or DM (the relays answer no one else),
+  and the reply is never mirrored into HQ's thread store. Telegram
   asks the owner to delete it. A Discord DM user can't delete the bot's
   messages, so `!login` points at the `/login` slash command, whose ephemeral
   reply Discord doesn't keep.

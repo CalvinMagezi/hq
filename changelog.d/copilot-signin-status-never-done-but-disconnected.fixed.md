@@ -1,0 +1,1 @@
+**The Copilot sign-in page no longer says "done" while showing you as not connected.** A status check that read the settings a moment before the sign-in saved them could pair the finished step with the old settings; it now reads the step first, so a finished sign-in always shows as connected.

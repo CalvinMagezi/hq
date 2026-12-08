@@ -25,9 +25,9 @@ use hq_db::topics::{loose, settle, store};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::registry::HqTool;
 use crate::session_search::find_message;
 use crate::topic_read::topics_on;
+use hq_tool_api::registry::HqTool;
 
 pub const TOOL: &str = "topic_manage";
 
