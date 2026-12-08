@@ -86,9 +86,9 @@ test('an app that can open its files gets Open and Show in Finder on the toast; 
   useToasts.setState({ toasts: [] })
   listenForDesktopDownloads(target)
   const fire = handlers.get(DESKTOP_DOWNLOAD_EVENT)!
-  fire(event({ name: 'Deck.pptx', path: '/Users/x/Downloads/Deck.pptx', success: true, actions: true }))
-  fire(event({ name: 'Old.pptx', path: '/Users/x/Downloads/Old.pptx', success: true }))
-  fire(event({ name: 'page.html', path: '/Users/x/Downloads/page.html', success: true, actions: true }))
+  fire(event({ name: 'Deck.pptx', path: '/srv/example/Downloads/Deck.pptx', success: true, actions: true }))
+  fire(event({ name: 'Old.pptx', path: '/srv/example/Downloads/Old.pptx', success: true }))
+  fire(event({ name: 'page.html', path: '/srv/example/Downloads/page.html', success: true, actions: true }))
   const [deck, old, html] = useToasts.getState().toasts
   expect([deck!.action?.label, deck!.action2?.label]).toEqual(['Open', 'Show in Finder'])
   expect(old!.action).toBeUndefined()
@@ -100,13 +100,13 @@ test('an app that can open its files gets Open and Show in Finder on the toast; 
 test('the buttons move the window to the address the app watches, with the path encoded', () => {
   const went: string[] = []
   useToasts.setState({ toasts: [] })
-  savedToast('x', { name: 'Q 1.xlsx', path: '/Users/x/Downloads/Q 1.xlsx', success: true, actions: true }, (u) => went.push(u))
+  savedToast('x', { name: 'Q 1.xlsx', path: '/srv/example/Downloads/Q 1.xlsx', success: true, actions: true }, (u) => went.push(u))
   const [toast] = useToasts.getState().toasts
   toast!.action!.run()
   toast!.action2!.run()
   expect(went).toEqual([
-    'hq-desktop://open?path=%2FUsers%2Fx%2FDownloads%2FQ%201.xlsx',
-    'hq-desktop://reveal?path=%2FUsers%2Fx%2FDownloads%2FQ%201.xlsx',
+    'hq-desktop://open?path=%2Fsrv%2Fexample%2FDownloads%2FQ%201.xlsx',
+    'hq-desktop://reveal?path=%2Fsrv%2Fexample%2FDownloads%2FQ%201.xlsx',
   ])
   expect(fileActionUrl('reveal', '/a')).toBe('hq-desktop://reveal?path=%2Fa')
   useToasts.setState({ toasts: [] })

@@ -295,12 +295,12 @@ mod tests {
     #[test]
     fn only_a_file_the_shell_saved_may_be_acted_on() {
         let pending = PendingDownloads::default();
-        let saved = PathBuf::from("/Users/x/Downloads/Deck.pptx");
+        let saved = PathBuf::from("/srv/example/Downloads/Deck.pptx");
         assert!(!pending.is_saved(&saved));
         pending.mark_saved(&saved);
         assert!(pending.is_saved(&saved));
-        assert!(!pending.is_saved(Path::new("/Users/x/Downloads/Other.pptx")));
-        assert!(!pending.is_saved(Path::new("/Users/x/Downloads/../Deck.pptx")));
+        assert!(!pending.is_saved(Path::new("/srv/example/Downloads/Other.pptx")));
+        assert!(!pending.is_saved(Path::new("/srv/example/Downloads/../Deck.pptx")));
         for n in 0..(MAX_PENDING + 5) {
             pending.mark_saved(Path::new(&format!("/d/{n}.pdf")));
         }
@@ -312,10 +312,10 @@ mod tests {
     fn a_file_action_names_one_word_and_one_absolute_path() {
         let ok = |u: &str| parse_file_action(u);
         assert_eq!(
-            ok("hq-desktop://open?path=%2FUsers%2Fx%2FDownloads%2FQ%201.xlsx"),
+            ok("hq-desktop://open?path=%2Fsrv%2Fexample%2FDownloads%2FQ%201.xlsx"),
             Some((
                 FileAction::Open,
-                PathBuf::from("/Users/x/Downloads/Q 1.xlsx")
+                PathBuf::from("/srv/example/Downloads/Q 1.xlsx")
             ))
         );
         assert_eq!(
