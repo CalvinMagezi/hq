@@ -49,7 +49,7 @@ export interface UpdateBackend {
   apply(force: boolean): Promise<Tapped>
   versions(): Promise<Versions>
   /** Ends the terminal host (the window has asked first); resolves to how many terminals it held. */
-  restartHost(): Promise<number>
+  restartHost(): Promise<Moved>
   /** Puts the words on the clipboard; false when the window would not let it. */
   copy(text: string): Promise<boolean>
   openChat(): Promise<void>
@@ -88,6 +88,22 @@ export interface Local {
 export const fresh = (): Local => ({ helpers: null, tapping: false, upToDate: false, tapError: null, versions: null })
 
 /** How many pieces need something done (not the ones that catch up by themselves). */
+/** What moving the terminal host did (`terminals::handover::Moved`). */
+export interface Moved {
+  ended: number
+  restored: number
+  resumed: string[]
+  failed: string[]
+}
+
+/** The line shown after the terminal host moved, in plain words. */
+export function movedText(m: Moved): string {
+  const parts = [m.restored === 1 ? '1 terminal is back' : `${m.restored} terminals are back`]
+  if (m.resumed.length) parts.push(m.resumed.length === 1 ? '1 agent resumed where it left off' : `${m.resumed.length} agents resumed where they left off`)
+  const text = `${parts.join(', ')}.`
+  return m.failed.length ? `${text} Not resumed: ${m.failed.join('; ')}` : text
+}
+
 export function behind(v: Versions | null): number {
   return v ? v.lines.filter((l) => l.mark === 'behind').length : 0
 }
@@ -124,10 +140,10 @@ export function pillFor(s: Status, local: Local): Pill | null {
   if (s.phase === 'ready') {
     const v = short(s.version)
     if (local.helpers) {
-      const who = local.helpers === 1 ? '1 helper is' : `${local.helpers} helpers are`
+      const who = local.helpers === 1 ? '1 session is' : `${local.helpers} sessions are`
       return {
         text: `${who} working · Update anyway`,
-        title: `Updating restarts the helper host; its helpers resume after. Your terminals keep running.`,
+        title: `Updating restarts the helper host and the terminal host; the helpers and every agent in a terminal resume where they left off.`,
         kind: 'warn',
         action: 'apply_anyway',
       }
@@ -135,7 +151,7 @@ export function pillFor(s: Status, local: Local): Pill | null {
     const err = local.tapError ?? s.error
     return {
       text: `Update to ${v}`,
-      title: err ? `The last try failed: ${err}` : `Installs ${v} and the matching hq, then reopens. Your terminals keep running.`,
+      title: err ? `The last try failed: ${err}` : `Installs ${v} and the matching hq, then reopens. Your terminals come back and each agent resumes where it left off.`,
       kind: 'ready',
       action: 'apply',
     }
@@ -253,8 +269,8 @@ export function startUpdateControl(doc: Document, backend: UpdateBackend): void 
     b.className = 'uv-act'
     const n = l.open ?? 0
     const ends = n === 1 ? 'the 1 open terminal' : `the ${n} open terminals`
-    b.textContent = armed ? `Really end ${ends}? Click again` : `Restart it now (ends ${ends})`
-    b.title = 'Your spaces and tabs come back with fresh shells. Anything running in them stops.'
+    b.textContent = armed ? `Move it now? Click again` : `Move it now (${ends} come back)`
+    b.title = 'Your spaces and tabs come back, and each agent that was running is resumed with its own resume command. A turn in the middle of an answer is cut short.'
     b.addEventListener('click', async () => {
       if (!armed) {
         armed = true
@@ -267,13 +283,12 @@ export function startUpdateControl(doc: Document, backend: UpdateBackend): void 
       }
       armed = false
       clearTimeout(armTimer)
-      message = 'Restarting the terminal host…'
+      message = 'Moving the terminal host to the new build…'
       paintVersions()
       try {
-        const ended = await backend.restartHost()
-        message = ended ? `Ended ${ended} terminal${ended === 1 ? '' : 's'}; the new host starts with your next terminal.` : 'The new host starts with your next terminal.'
+        message = movedText(await backend.restartHost())
       } catch (e) {
-        message = `Could not restart it: ${String(e)}`
+        message = `Could not move it: ${String(e)}. Nothing was lost; your terminals are still where they were.`
       }
       void loadVersions()
     })

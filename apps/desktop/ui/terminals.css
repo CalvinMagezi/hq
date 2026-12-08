@@ -31,7 +31,8 @@ input { font: inherit; color: inherit; }
 #app.resizing * { cursor: col-resize !important; }
 .side-block { padding: 8px 6px 8px; min-height: 0; }
 .side-hq { padding-bottom: 6px; }
-.side-spaces { }
+/* A long list scrolls inside its own block: its positioned rows used to paint over the panels below. */
+.side-spaces { flex: 0 1 auto; min-height: 72px; max-height: 45%; overflow-y: auto; }
 .side-agents { flex: 1 1 0; overflow-y: auto; padding-top: 8px; }
 .side-helpers { flex: 0 1 38%; overflow-y: auto; padding-top: 4px; border-top: 1px solid var(--line); }
 .side-helpers .group { padding-top: 8px; }
@@ -175,14 +176,14 @@ input { font: inherit; color: inherit; }
 #app.rail #mods { display: none; }
 
 /* The Update control above the sidebar's foot (update.ts). */
-#update { margin: 6px 8px 8px; padding: 6px 9px; border-radius: 6px; text-align: left; font-size: 12px; background: var(--row); color: var(--ink); }
+#update { flex: none; position: relative; z-index: 5; margin: 6px 8px 8px; padding: 6px 9px; border-radius: 6px; text-align: left; font-size: 12px; background: var(--row); color: var(--ink); }
 #update[hidden] { display: none; }
 #update.update-ready { background: var(--accent); color: #17181b; font-weight: 600; }
 #update.update-ready:hover { filter: brightness(1.08); }
 #update.update-warn { background: var(--row); color: var(--danger); }
 #update.update-busy, #update.update-note { color: var(--dim); background: transparent; }
 #update:disabled { cursor: default; }
-#update-versions { margin: 6px 8px 0; padding: 6px 8px; border-radius: 6px; background: var(--row); font-size: 11px; color: var(--dim); }
+#update-versions { flex: none; position: relative; z-index: 5; max-height: 42%; overflow-y: auto; margin: 6px 8px 0; padding: 6px 8px; border-radius: 6px; background: var(--row); font-size: 11px; color: var(--dim); }
 #update-versions[hidden] { display: none; }
 #update-versions .uv-head { display: block; width: 100%; text-align: left; color: var(--ink); font-size: 11px; font-weight: 600; margin-bottom: 4px; }
 #update-versions .uv-row { display: flex; justify-content: space-between; gap: 8px; padding: 1px 0; }
