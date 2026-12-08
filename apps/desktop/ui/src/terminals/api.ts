@@ -15,6 +15,8 @@ export interface Backend {
   chooseFolder(): Promise<string | null>
   /** Shows a space's folder in Finder. */
   reveal(space: string): Promise<void>
+  /** Opens a web link clicked in a terminal, in the browser. The app refuses anything but http and https. */
+  openUrl(url: string): Promise<void>
   /** Files or folders dropped on the window, with where (in CSS pixels from its top left). */
   onDrop(handler: (paths: string[], x: number, y: number) => void): Promise<() => void>
   /** Tells the shell how wide the sidebar is, so the pages over the stage start where it ends. */

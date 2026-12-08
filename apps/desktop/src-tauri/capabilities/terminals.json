@@ -12,6 +12,7 @@
     "allow-terminals-complete",
     "allow-terminals-choose-folder",
     "allow-terminals-reveal",
+    "allow-terminals-open-url",
     "allow-workspace-show",
     "allow-workspace-sidebar",
     "allow-mods-view",

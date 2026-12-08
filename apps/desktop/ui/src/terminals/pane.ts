@@ -2,9 +2,11 @@
 // this object can be thrown away and made again at any time and the pane looks the same.
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
+import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import type { Backend } from './api'
+import { FindBar } from './find'
 import { macKeyAction } from './keys'
 import type { PaneEvent } from './types'
 
@@ -59,6 +61,7 @@ export class PaneTerm {
   private readonly inner: HTMLDivElement
   private readonly term: Terminal
   private readonly fit = new FitAddon()
+  private readonly find: FindBar
   private disposed = false
   private ended = false
   private reopens = 0
@@ -109,10 +112,32 @@ export class PaneTerm {
     this.term.loadAddon(this.fit)
     this.term.loadAddon(new Unicode11Addon())
     this.term.unicode.activeVersion = '11'
+    // Cmd click opens a web link in the browser. The text is a program's output, so the app checks it
+    // again (http and https only) and a plain click does nothing, as in Terminal and Ghostty.
+    this.term.loadAddon(
+      new WebLinksAddon((event, uri) => {
+        if (event.metaKey) void this.backend.openUrl(uri).catch((e) => this.say(String(e)))
+      }),
+    )
+    this.find = new FindBar(doc, this.el, this.term)
+    this.term.loadAddon(this.find.addon)
     this.term.attachCustomKeyEventHandler((e) => {
       if (this.ended && e.type === 'keydown') {
         this.hooks.finished()
         return false
+      }
+      if (e.type === 'keydown' && e.metaKey && !e.altKey && !e.ctrlKey) {
+        const k = e.key.toLowerCase()
+        if (k === 'f' && !e.shiftKey) {
+          e.preventDefault()
+          this.find.open()
+          return false
+        }
+        if (k === 'g') {
+          e.preventDefault()
+          this.find.step(!e.shiftKey)
+          return false
+        }
       }
       const action = macKeyAction(e)
       if (action) {

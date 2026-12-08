@@ -97,6 +97,13 @@ pub async fn terminals_reveal(term: Term<'_>, space: String) -> Reply<()> {
     blocking(move || term.reveal(&space)).await
 }
 
+/// Opens a web link clicked in a terminal, in the default browser. Only http and https open.
+#[tauri::command]
+pub async fn terminals_open_url(term: Term<'_>, url: String) -> Reply<()> {
+    let term = term.inner().clone();
+    blocking(move || term.open_url(&url)).await
+}
+
 /// Shows one view of the stage: `terminals`, `hub` or `web:/chat`. Anything else is refused.
 #[tauri::command]
 pub async fn workspace_show(
