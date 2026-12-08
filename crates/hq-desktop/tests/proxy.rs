@@ -556,6 +556,19 @@ async fn a_shut_gate_forwards_nothing() {
     assert_eq!(res.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(res.text().await.unwrap(), proxy::HELD_PORT_LINE);
     assert_eq!(seen.0.load(Ordering::SeqCst), 0, "nothing went upstream");
+    // A window loading a page gets the same line as words, still with nothing sent upstream.
+    let page = client()
+        .get(format!("http://127.0.0.1:{}/", proxy.addr.port()))
+        .header("accept", "text/html,application/xhtml+xml")
+        .header("authorization", "Bearer t")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(page.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    let body = page.text().await.unwrap();
+    assert!(body.contains("<h1>"), "{body}");
+    assert!(body.contains("holds this port"), "{body}");
+    assert_eq!(seen.0.load(Ordering::SeqCst), 0, "nothing went upstream");
     open.store(true, Ordering::SeqCst);
     let res = client().get(&url).send().await.unwrap();
     assert!(res.status().is_success());

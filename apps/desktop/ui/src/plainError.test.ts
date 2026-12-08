@@ -11,6 +11,12 @@ test('an unknown system error only loses its number', () => {
   expect(plainWords('Exec format error (os error 8)')).toBe('Exec format error')
 })
 
+test('an unreachable host says what to press', () => {
+  const said = plainWords('host unreachable: No such file or directory (os error 2)')
+  expect(said).toContain('Start it')
+  expect(said).not.toContain('os error')
+})
+
 test('plain text is left alone', () => {
   expect(plainError('The terminals could not start.')).toBe('The terminals could not start.')
 })

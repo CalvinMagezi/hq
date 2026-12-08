@@ -23,7 +23,12 @@ pub fn choose_folder(start: &Path) -> Result<Option<PathBuf>, String> {
             .arg("Choose a folder for the new space")
             .arg(start)
             .output()
-            .map_err(|e| format!("could not open the folder panel: {e}"))?;
+            .map_err(|e| {
+                format!(
+                    "could not open the folder panel: {}",
+                    crate::plain::io_words(&e)
+                )
+            })?;
         parse(
             out.status.success(),
             &String::from_utf8_lossy(&out.stdout),

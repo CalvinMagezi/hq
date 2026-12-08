@@ -46,7 +46,7 @@ pub enum SessionError {
 
 impl From<ClientError> for SessionError {
     fn from(e: ClientError) -> Self {
-        SessionError::Host(e.to_string())
+        SessionError::Host(crate::plain::words(&e.to_string()))
     }
 }
 
