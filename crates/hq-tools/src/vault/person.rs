@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use super::sync_note_index_and_cache;
 use crate::harness_session::UNTRUSTED_TURN_ARG;
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 const FACTS_HEADING: &str = "Facts";
 const PROFILE_NOTE: &str = "profile";

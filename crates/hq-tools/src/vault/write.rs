@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::{sync_note_index_and_cache, validate_write_path};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Links in `text`, written into the note at `path`, that reach no note or fit several. The tools
 /// attach these to their result so the writer can fix a link while it still has the context.

@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use super::spawn::{FolderAsker, choose_start_dir};
 use crate::harness_session::WatchingChat;
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 pub struct HarnessSessionHandoffTool {
     pub(super) db: Arc<Database>,

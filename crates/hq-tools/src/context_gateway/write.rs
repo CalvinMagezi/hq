@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 use super::tools::{NO_SESSION, REFUSAL_NOTE, Shared, unavailable};
 use super::{Caps, DbGrantResolver, GrantResolver, SessionGrant, SourceId, Unavailable};
 use crate::harness_session::caller_session;
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Frontmatter keys that mark a note a helper made, and for which task.
 const FM_TASK: &str = "hq_helper_task";

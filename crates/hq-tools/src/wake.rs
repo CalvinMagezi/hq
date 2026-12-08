@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use hq_db::{Database, wake_waits};
 use serde_json::{Value, json};
 
-use crate::registry::{HqTool, ToolPolicy};
+use hq_tool_api::registry::{HqTool, ToolPolicy};
 
 pub fn create_wake_tools(db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
     vec![Box::new(WaitForHostTool { db })]

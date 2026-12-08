@@ -7,8 +7,8 @@
 
 use super::*;
 use crate::agent_host::{GitHead, WorktreeBase, WorktreeInfo};
-use crate::util::arg_str_list;
 use hq_db::session_checkouts::{self as checkouts, NewCheckout};
+use hq_tool_api::util::arg_str_list;
 
 /// Most paths one session may own.
 const MAX_OWNS: usize = 50;

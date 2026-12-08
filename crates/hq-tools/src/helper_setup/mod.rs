@@ -17,8 +17,8 @@ use hq_db::Database;
 use serde_json::{Value, json};
 
 use crate::agent_host::{Host, blocking};
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 pub use service::HelperReport;
 
 pub const TOOL: &str = "helper_setup";

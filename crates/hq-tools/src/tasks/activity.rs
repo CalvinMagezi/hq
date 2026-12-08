@@ -679,7 +679,7 @@ pub struct TaskActivityTool {
 }
 
 #[async_trait::async_trait]
-impl crate::registry::HqTool for TaskActivityTool {
+impl hq_tool_api::registry::HqTool for TaskActivityTool {
     fn name(&self) -> &str {
         "task_activity"
     }

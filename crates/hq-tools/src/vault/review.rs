@@ -15,7 +15,7 @@ use std::sync::Arc;
 use super::{names_private_folder, validate_path, validate_path_in_vault};
 use crate::harness_session::{CONNECTOR_ACTOR, spawned_session};
 use crate::provenance::{Writer, resolve};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Why a note's author is not known, for the two ways that happens.
 const NOT_RECORDED_NOTE: &str = "The file on disk was changed outside HQ's tools, or was never \

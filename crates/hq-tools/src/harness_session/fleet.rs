@@ -3,8 +3,8 @@
 //! and says how many rows the list leaves out.
 
 use super::*;
-use crate::registry::HqTool;
 use async_trait::async_trait;
+use hq_tool_api::registry::HqTool;
 
 /// Most of the newest sessions read for one report, used to find the teams the running ones
 /// belong to. It no longer bounds the counts, which the database makes.

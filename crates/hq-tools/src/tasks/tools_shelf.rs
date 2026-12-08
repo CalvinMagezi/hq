@@ -9,8 +9,8 @@ use hq_db::tasks as t;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 fn id_list(args: &Value) -> Result<Vec<String>> {
     let ids: Vec<String> = args

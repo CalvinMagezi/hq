@@ -16,7 +16,7 @@ use async_trait::async_trait;
 use hq_core::settings_cards::{Card, MAX_PER_REPLY};
 use serde_json::{Value, json};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub const TOOL: &str = "settings_show";
 

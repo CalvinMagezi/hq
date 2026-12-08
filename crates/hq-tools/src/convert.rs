@@ -30,7 +30,7 @@ use hq_convert::outbound::OutboundConverter;
 use hq_convert::types::{ConvertError, ExportFormat};
 
 use crate::deliver::{self, FileDeliverTool, file_entry};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 // ─── ConvertToMarkdownTool ─────────────────────────────────────────────────
 
@@ -138,11 +138,11 @@ fn refuse_protected_output(dest: &Path, vault: &Path) -> Result<()> {
     } else {
         std::env::current_dir()?.join(dest)
     };
-    let dest = crate::util::lexically_normalize(&absolute);
-    let hq_dir = crate::util::lexically_normalize(&hq_core::config::HqConfig::hq_dir());
+    let dest = hq_tool_api::util::lexically_normalize(&absolute);
+    let hq_dir = hq_tool_api::util::lexically_normalize(&hq_core::config::HqConfig::hq_dir());
     let in_vault_private = PROTECTED_VAULT_DIRS
         .iter()
-        .any(|d| dest.starts_with(crate::util::lexically_normalize(&vault.join(d))));
+        .any(|d| dest.starts_with(hq_tool_api::util::lexically_normalize(&vault.join(d))));
     if dest.starts_with(&hq_dir) || in_vault_private {
         anyhow::bail!(
             "output '{}' is inside HQ's config directory or the vault's private folders; pick another location",
@@ -175,8 +175,8 @@ fn confine_to_vault(dest: &Path, vault: &Path) -> Result<PathBuf> {
     } else {
         vault.join(dest)
     };
-    let dest = crate::util::lexically_normalize(&joined);
-    if !dest.starts_with(crate::util::lexically_normalize(vault)) {
+    let dest = hq_tool_api::util::lexically_normalize(&joined);
+    if !dest.starts_with(hq_tool_api::util::lexically_normalize(vault)) {
         anyhow::bail!(
             "output '{}' is outside the vault, where nobody can open it. Leave `output` out to save to Exports/, or make the file elsewhere and call file_deliver",
             dest.display()

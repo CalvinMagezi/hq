@@ -6,7 +6,7 @@
 //! session naming itself as the delegator.
 
 use super::*;
-use crate::util::arg_str;
+use hq_tool_api::util::arg_str;
 
 /// The root named in `team`, if any.
 pub fn parse(args: &Value) -> Option<String> {

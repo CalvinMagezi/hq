@@ -116,7 +116,7 @@ pub(super) fn normalize_fragment(s: &str) -> String {
 /// directory is not caught.
 pub fn check_cwd_allowed(cwd: &str, deny: &[String]) -> Result<()> {
     let normalized = normalize_fragment(
-        &crate::util::lexically_normalize(Path::new(cwd.trim())).to_string_lossy(),
+        &hq_tool_api::util::lexically_normalize(Path::new(cwd.trim())).to_string_lossy(),
     );
     let hit = deny
         .iter()
@@ -374,7 +374,7 @@ fn absolute_normalized(path: &Path) -> PathBuf {
     } else {
         std::env::current_dir().unwrap_or_default().join(path)
     };
-    crate::util::lexically_normalize(&absolute)
+    hq_tool_api::util::lexically_normalize(&absolute)
 }
 
 fn lowercase_parts(path: &Path) -> Vec<String> {

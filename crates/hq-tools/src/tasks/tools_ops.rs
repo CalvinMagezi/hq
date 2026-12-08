@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::tools_lease::ttl_secs;
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 /// Most stale tasks one reply lists.
 const MAX_STALE_LISTED: usize = 100;

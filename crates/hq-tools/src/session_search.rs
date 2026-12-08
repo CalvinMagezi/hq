@@ -15,8 +15,8 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::registry::HqTool;
 use crate::vault::QueryEmbedder;
+use hq_tool_api::registry::HqTool;
 
 /// Filters for one `session_search` query, already normalized (limit clamped to 1..=100).
 pub struct SearchFilters {

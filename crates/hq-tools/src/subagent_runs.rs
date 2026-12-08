@@ -1,13 +1,13 @@
 //! Agent tools over the durable sub-agent run registry, plus the bridge that
 //! records a run's evidence on the native task it belongs to.
 
-use crate::registry::{HqTool, truncate_note};
-use crate::util::{arg_str, arg_str_list};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
 use hq_db::Database;
 use hq_db::subagent_runs::{self as runs, ListFilter, Origin, RunRow};
 use hq_db::tasks::{self as t};
+use hq_tool_api::registry::{HqTool, truncate_note};
+use hq_tool_api::util::{arg_str, arg_str_list};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::sync::Arc;

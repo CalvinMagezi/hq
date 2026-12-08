@@ -6,9 +6,9 @@
 
 use super::events::{Reader, Scope, sessions_in};
 use super::*;
-use crate::registry::HqTool;
-use crate::util::arg_str;
 use async_trait::async_trait;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 /// The open decisions of `task`'s sessions and teams that `reader` may see.
 pub fn for_task(db: &Arc<Database>, task: &str, reader: &Reader) -> Result<Value> {

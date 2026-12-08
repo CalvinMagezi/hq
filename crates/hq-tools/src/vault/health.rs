@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::validate_path_in_vault;
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Reads every note and reports links that reach nothing, links that fit more than one note,
 /// links to a heading that is not there, notes with the same text and properties that do not
