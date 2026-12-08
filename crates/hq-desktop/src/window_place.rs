@@ -31,6 +31,9 @@ pub struct Place {
     /// The covering page by `workspace::View::name`; none or `terminals` is the Terminals page.
     #[serde(default)]
     pub view: Option<String>,
+    /// The page zoom of HQ's web view (1.0 is actual size), kept so a relaunch looks the same.
+    #[serde(default)]
+    pub zoom: Option<f64>,
 }
 
 pub fn path(desktop_dir: &Path) -> PathBuf {
@@ -140,6 +143,7 @@ mod tests {
             fullscreen: true,
             maximized: false,
             view: Some("web:/chat".into()),
+            zoom: Some(1.2),
         };
         save(&p, &place).unwrap();
         assert_eq!(load(&p), place);
@@ -147,5 +151,7 @@ mod tests {
         assert_eq!(load(&p), Place::default());
         std::fs::write(&p, r#"{"view":"hub"}"#).unwrap();
         assert_eq!(load(&p).view.as_deref(), Some("hub"));
+        // A file from before zoom existed has none.
+        assert_eq!(load(&p).zoom, None);
     }
 }

@@ -1,0 +1,627 @@
+//! `e2e.*`: browser lanes on this computer. A lane is one `hq e2e-worker` process (the Ekyuma
+//! engine, `docs/plans/agent-engine-pure-rust.md`) that reads web pages for a test run. HQ asks the
+//! host to open one, send it requests and close it; the host is the egress boundary and the keeper
+//! of secrets:
+//!
+//! - HQ names a **profile**, never a value. The host reads `~/.hq/browser/profiles/<name>.json`
+//!   (written by the owner, readable by the owner only) and hands it to the worker on `init`. The
+//!   values never travel back: the worker scrubs them from everything it says, and this file never
+//!   copies a reply anywhere except to the caller and the run's event log.
+//! - A lane may reach only the target's origin (plus origins the owner approved on the card), so
+//!   a page cannot send the worker anywhere else. The engine's policy door enforces it too.
+//! - The worker runs with an empty environment and its own CPU and memory caps, and is killed
+//!   when idle too long, when a reply does not come, or when the host stops.
+//! - One small file per lane, `~/.hq/desktop/lanes/<id>.json`, tells the desktop app what is
+//!   running. It holds titles and origins HQ chose, never page text and never a secret.
+//!
+//! The model never reaches this module by itself: `e2e` (hq-tools) asks the owner on one card per
+//! run before `e2e.open`, and the gate lists these four methods.
+
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+type Failure = (&'static str, String);
+
+/// Most lanes alive at once on one computer.
+pub const MAX_LANES: usize = 8;
+/// A lane nobody has talked to for this long is stopped.
+const IDLE_SECS: u64 = 15 * 60;
+/// One reply must arrive within this long, or the lane is killed.
+const REPLY_WAIT: Duration = Duration::from_secs(60);
+/// An ended lane's file stays this long so the owner sees how it ended.
+const ENDED_KEEP_SECS: u64 = 24 * 60 * 60;
+const MAX_TEXT: usize = 120;
+const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
+const PROTOCOL: u64 = 1;
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn plain(s: &str, extra: &[char]) -> bool {
+    !s.is_empty()
+        && s.chars().count() <= 64
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+}
+
+/// Short single-line text HQ chose, safe to show in a sidebar.
+fn short(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_TEXT)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// `scheme://host[:port]` of a URL, or `None` when it is not a plain http(s) origin.
+fn origin_of(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme != "http" && scheme != "https" {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next()?;
+    if host.is_empty() || host.contains('@') || host.contains(char::is_whitespace) {
+        return None;
+    }
+    Some(format!("{scheme}://{host}"))
+}
+
+fn is_private_host(origin: &str) -> bool {
+    let host = origin
+        .split_once("://")
+        .map_or("", |(_, h)| h)
+        .rsplit_once(':')
+        .map_or_else(
+            || origin.split_once("://").map_or("", |(_, h)| h),
+            |(h, _)| h,
+        );
+    let host = host.trim_matches(['[', ']']);
+    host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "::1"
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host
+            .strip_prefix("172.")
+            .and_then(|r| r.split('.').next())
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (16..32).contains(&n))
+}
+
+struct Lane {
+    id: String,
+    child: Child,
+    stdin: ChildStdin,
+    replies: Receiver<String>,
+    next_id: u64,
+    last_used: Instant,
+    meta: Map<String, Value>,
+}
+
+impl Lane {
+    fn set(&mut self, key: &str, value: Value) {
+        self.meta.insert(key.to_string(), value);
+    }
+
+    fn ask(&mut self, op: &Value) -> Result<Value, Failure> {
+        self.next_id += 1;
+        let id = self.next_id;
+        let mut request = op.clone();
+        request["id"] = json!(id);
+        let line = request.to_string();
+        if writeln!(self.stdin, "{line}")
+            .and_then(|()| self.stdin.flush())
+            .is_err()
+        {
+            return Err(("lane_gone", "the lane's process has stopped".into()));
+        }
+        self.last_used = Instant::now();
+        match self.replies.recv_timeout(REPLY_WAIT) {
+            Ok(reply) => {
+                let v: Value = serde_json::from_str(&reply).map_err(|_| {
+                    (
+                        "lane_protocol",
+                        "the lane sent a line that is not JSON".into(),
+                    )
+                })?;
+                if v["id"] != json!(id) {
+                    return Err((
+                        "lane_protocol",
+                        "the lane answered a different request".into(),
+                    ));
+                }
+                Ok(v)
+            }
+            Err(RecvTimeoutError::Timeout) => Err((
+                "lane_timeout",
+                format!("the lane did not answer within {} s", REPLY_WAIT.as_secs()),
+            )),
+            Err(RecvTimeoutError::Disconnected) => {
+                Err(("lane_gone", "the lane's process has stopped".into()))
+            }
+        }
+    }
+
+    fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// The lanes of one host: where their files go, where profiles live, and what to run.
+pub struct Lanes {
+    files: PathBuf,
+    browser: PathBuf,
+    command: Vec<String>,
+    map: Mutex<HashMap<String, Lane>>,
+    counter: Mutex<u64>,
+}
+
+impl Lanes {
+    pub fn new(files: PathBuf, browser: PathBuf, command: Vec<String>) -> Self {
+        Self {
+            files,
+            browser,
+            command,
+            map: Mutex::new(HashMap::new()),
+            counter: Mutex::new(0),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Lane>> {
+        self.map.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Writes the lane's file for the desktop app: temp file, then rename.
+    fn write_meta(&self, meta: &Map<String, Value>) {
+        let Some(id) = meta.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        if std::fs::create_dir_all(&self.files).is_err() {
+            return;
+        }
+        let tmp = self.files.join(format!(".{id}.tmp"));
+        let dest = self.files.join(format!("{id}.json"));
+        if std::fs::write(&tmp, Value::Object(meta.clone()).to_string()).is_ok() {
+            let _ = std::fs::rename(&tmp, &dest);
+        }
+    }
+
+    fn ended(&self, mut lane: Lane, state: &str) {
+        lane.kill();
+        lane.set("state", json!(state));
+        lane.set("ended_at", json!(now()));
+        self.write_meta(&lane.meta);
+    }
+
+    /// Stops lanes that sat idle too long and deletes files of lanes that ended long ago.
+    fn tidy(&self) {
+        let stale: Vec<Lane> = {
+            let mut map = self.lock();
+            let ids: Vec<String> = map
+                .iter()
+                .filter(|(_, l)| l.last_used.elapsed().as_secs() > IDLE_SECS)
+                .map(|(k, _)| k.clone())
+                .collect();
+            ids.iter().filter_map(|k| map.remove(k)).collect()
+        };
+        for lane in stale {
+            self.ended(lane, "stopped");
+        }
+        let Ok(dir) = std::fs::read_dir(&self.files) else {
+            return;
+        };
+        for e in dir.flatten() {
+            let path = e.path();
+            if path.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            let ended = v.get("ended_at").and_then(Value::as_u64);
+            let orphan = v.get("ended_at").is_some_and(Value::is_null)
+                && !self.lock().contains_key(v["id"].as_str().unwrap_or(""));
+            if ended.is_some_and(|t| now().saturating_sub(t) > ENDED_KEEP_SECS) || orphan {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+
+    fn profile(&self, name: &str) -> Result<Value, Failure> {
+        if !plain(name, &['-', '_']) {
+            return Err((
+                "bad_profile",
+                "a profile name is letters, digits, - and _".into(),
+            ));
+        }
+        let path = self.browser.join("profiles").join(format!("{name}.json"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path)
+                .map_err(|_| {
+                    (
+                        "no_profile",
+                        format!("there is no profile named {name} on this computer"),
+                    )
+                })?
+                .permissions()
+                .mode();
+            if mode & 0o077 != 0 {
+                return Err((
+                    "profile_too_open",
+                    format!("the profile {name} can be read by other users: run chmod 600 on it"),
+                ));
+            }
+        }
+        let text = std::fs::read_to_string(&path).map_err(|_| {
+            (
+                "no_profile",
+                format!("there is no profile named {name} on this computer"),
+            )
+        })?;
+        let v: Value = serde_json::from_str(&text).map_err(|_| {
+            (
+                "bad_profile",
+                format!("the profile {name} is not valid JSON"),
+            )
+        })?;
+        if v["name"] != json!(name) {
+            return Err((
+                "bad_profile",
+                format!("the profile file for {name} names another profile"),
+            ));
+        }
+        Ok(v)
+    }
+
+    /// `e2e.open`: starts a lane. Returns its id and its first reply.
+    pub fn open(&self, p: &Value) -> Result<Value, Failure> {
+        self.tidy();
+        let engine = p.get("engine").and_then(Value::as_str).unwrap_or("ekyuma");
+        if engine != "ekyuma" {
+            return Err((
+                "unsupported",
+                format!("the {engine} engine is not available here yet"),
+            ));
+        }
+        let target = p.get("target").and_then(Value::as_str).unwrap_or("");
+        let target = origin_of(target).ok_or((
+            "bad_target",
+            "target is an origin like http://localhost:3000".into(),
+        ))?;
+        let mut allow = vec![target.clone()];
+        for extra in p
+            .get("allow")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let o = extra.as_str().and_then(origin_of).ok_or((
+                "bad_target",
+                "allow lists origins like https://api.example.com".to_string(),
+            ))?;
+            if !allow.contains(&o) {
+                allow.push(o);
+            }
+        }
+        if allow.len() > 6 {
+            return Err(("bad_target", "at most 6 origins per lane".into()));
+        }
+        let mut profiles = Vec::new();
+        for name in p
+            .get("profiles")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            profiles.push(self.profile(name.as_str().unwrap_or(""))?);
+        }
+        if self.lock().len() >= MAX_LANES {
+            return Err((
+                "too_many_lanes",
+                format!("{MAX_LANES} lanes are already running on this computer"),
+            ));
+        }
+        let id = {
+            let mut n = self.counter.lock().unwrap_or_else(|p| p.into_inner());
+            *n += 1;
+            format!("l{}-{}", now(), *n)
+        };
+        let (program, args) = self
+            .command
+            .split_first()
+            .ok_or(("unsupported", "no worker command".into()))?;
+        let mut child = Command::new(program)
+            .args(args)
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| ("spawn_failed", format!("could not start the lane: {e}")))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or(("spawn_failed", "no stdin".into()))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or(("spawn_failed", "no stdout".into()))?;
+        let (tx, replies) = channel::<String>();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stdout);
+            loop {
+                let mut line = String::new();
+                match reader.read_line(&mut line) {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) if line.len() > MAX_REPLY_BYTES => return,
+                    Ok(_) => {
+                        if tx.send(line.trim_end().to_string()).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        let started = now();
+        let mut meta = Map::new();
+        meta.insert("id".into(), json!(id));
+        meta.insert("engine".into(), json!("ekyuma"));
+        meta.insert(
+            "title".into(),
+            json!(short(
+                p.get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("browser test")
+            )),
+        );
+        meta.insert("target".into(), json!(target));
+        meta.insert("state".into(), json!("starting"));
+        meta.insert("step".into(), json!("starting"));
+        meta.insert("steps_done".into(), json!(0));
+        meta.insert("steps_total".into(), Value::Null);
+        meta.insert("started_at".into(), json!(started));
+        meta.insert("ended_at".into(), Value::Null);
+        meta.insert(
+            "started_by".into(),
+            json!(match p.get("started_by").and_then(Value::as_str) {
+                Some("owner") => "owner",
+                _ => "hq",
+            }),
+        );
+        meta.insert("trace".into(), Value::Null);
+        meta.insert("frame".into(), Value::Null);
+        meta.insert("pane".into(), Value::Null);
+        let mut lane = Lane {
+            id: id.clone(),
+            child,
+            stdin,
+            replies,
+            next_id: 0,
+            last_used: Instant::now(),
+            meta,
+        };
+        // The worker's first line says who it is; a protocol HQ does not know is not started.
+        let hello = lane.replies.recv_timeout(Duration::from_secs(10)).ok();
+        let hello: Value = hello
+            .as_deref()
+            .and_then(|l| serde_json::from_str(l).ok())
+            .unwrap_or(Value::Null);
+        if hello["hello"] != json!("ekyuma") || hello["protocol"] != json!(PROTOCOL) {
+            lane.kill();
+            return Err((
+                "lane_protocol",
+                "the lane did not say hello in a protocol this host knows".into(),
+            ));
+        }
+        let (own, private): (Vec<_>, Vec<_>) =
+            allow.iter().cloned().partition(|o| !is_private_host(o));
+        let init = json!({
+            "op": "init",
+            "policy": { "scope": "listed", "allow": own, "allow_private": private },
+            "profiles": profiles,
+        });
+        let reply = match lane.ask(&init) {
+            Ok(r) if r["ok"] == json!(true) => r,
+            Ok(r) => {
+                lane.kill();
+                return Err((
+                    "lane_init",
+                    r["error"]["message"]
+                        .as_str()
+                        .unwrap_or("init refused")
+                        .to_string(),
+                ));
+            }
+            Err(e) => {
+                lane.kill();
+                return Err(e);
+            }
+        };
+        lane.set("state", json!("running"));
+        lane.set("step", json!("ready"));
+        self.write_meta(&lane.meta);
+        self.lock().insert(id.clone(), lane);
+        Ok(
+            json!({ "lane": id, "engine": "ekyuma", "target": target, "profiles": reply["result"]["profiles"] }),
+        )
+    }
+
+    /// `e2e.call`: one request to a lane (`open`, `snapshot`, `diff`, `act`, `log`). Returns the
+    /// worker's reply as it is: it already scrubs every secret.
+    pub fn call(&self, p: &Value) -> Result<Value, Failure> {
+        self.tidy();
+        let id = p
+            .get("lane")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let request = p.get("request").cloned().unwrap_or(Value::Null);
+        let op = request
+            .get("op")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if !matches!(op.as_str(), "open" | "snapshot" | "diff" | "act" | "log") {
+            return Err((
+                "bad_request",
+                "a lane takes open, snapshot, diff, act or log".into(),
+            ));
+        }
+        // The host chooses the request id; nothing but the op's own fields passes through.
+        let mut clean = request.clone();
+        if let Some(o) = clean.as_object_mut() {
+            o.remove("id");
+        }
+        let mut lane = self
+            .lock()
+            .remove(&id)
+            .ok_or(("no_lane", "there is no running lane with that id".into()))?;
+        let result = lane.ask(&clean);
+        match result {
+            Ok(reply) => {
+                let done = lane.meta["steps_done"].as_u64().unwrap_or(0) + 1;
+                lane.set("steps_done", json!(done));
+                let step = match op.as_str() {
+                    "open" => format!(
+                        "open {}",
+                        request["url"]
+                            .as_str()
+                            .and_then(origin_of)
+                            .unwrap_or_default()
+                    ),
+                    "act" => format!(
+                        "act {}",
+                        request["action"]["type"]
+                            .as_str()
+                            .unwrap_or("?")
+                            .chars()
+                            .take(20)
+                            .collect::<String>()
+                    ),
+                    other => other.to_string(),
+                };
+                lane.set("step", json!(short(&step)));
+                self.write_meta(&lane.meta);
+                self.lock().insert(id, lane);
+                Ok(reply)
+            }
+            Err(e) => {
+                self.ended(lane, "failed");
+                Err(e)
+            }
+        }
+    }
+
+    /// `e2e.close`: ends a lane. `outcome` is `passed`, `failed` or `stopped`. Saves the run's
+    /// event log (redacted URLs, no page text) beside it as the trace.
+    pub fn close(&self, p: &Value) -> Result<Value, Failure> {
+        let id = p
+            .get("lane")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let state = match p.get("outcome").and_then(Value::as_str) {
+            Some("passed") => "passed",
+            Some("failed") => "failed",
+            _ => "stopped",
+        };
+        let mut lane = self
+            .lock()
+            .remove(&id)
+            .ok_or(("no_lane", "there is no running lane with that id".into()))?;
+        let mut trace = Value::Null;
+        if let Ok(log) = lane.ask(&json!({ "op": "log", "since": 0 })) {
+            let dir = self.browser.join("runs").join(&lane.id);
+            if std::fs::create_dir_all(&dir).is_ok()
+                && std::fs::write(dir.join("events.json"), log["result"].to_string()).is_ok()
+            {
+                trace = json!(dir.to_string_lossy());
+            }
+        }
+        let _ = lane.ask(&json!({ "op": "close" }));
+        lane.set("trace", trace.clone());
+        let steps = lane.meta["steps_done"].clone();
+        self.ended(lane, state);
+        Ok(json!({ "closed": id, "state": state, "steps": steps, "trace": trace }))
+    }
+
+    /// `e2e.list`: the running lanes, as their files say.
+    pub fn list(&self) -> Value {
+        self.tidy();
+        let map = self.lock();
+        let mut lanes: Vec<Value> = map
+            .values()
+            .map(|l| Value::Object(l.meta.clone()))
+            .collect();
+        lanes.sort_by_key(|v| v["started_at"].as_u64());
+        json!({ "lanes": lanes, "max": MAX_LANES })
+    }
+
+    /// Stops every lane. A host that dies needs no call: each worker's stdin closes with it and
+    /// the worker exits.
+    #[cfg(test)]
+    pub fn stop_all(&self) {
+        let all: Vec<Lane> = self.lock().drain().map(|(_, l)| l).collect();
+        for lane in all {
+            self.ended(lane, "stopped");
+        }
+    }
+}
+
+/// The lanes of this host process. The worker is this program's own `e2e-worker` subcommand, with
+/// caps the engine enforces on itself.
+fn global() -> &'static Lanes {
+    static LANES: OnceLock<Lanes> = OnceLock::new();
+    LANES.get_or_init(|| {
+        let exe = std::env::current_exe()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let mut command = vec![
+            exe,
+            "e2e-worker".into(),
+            "--max-cpu-secs".into(),
+            "900".into(),
+        ];
+        if cfg!(target_os = "linux") {
+            command.extend(["--max-memory-mb".into(), "1536".into()]);
+        }
+        Lanes::new(
+            crate::desk::desktop_dir().join("lanes"),
+            hq_core::config::HqConfig::hq_dir().join("browser"),
+            command,
+        )
+    })
+}
+
+/// Answers an `e2e.*` method.
+pub(crate) fn call(method: &str, p: &Value) -> Result<Value, Failure> {
+    run(global(), method, p)
+}
+
+pub(crate) fn run(lanes: &Lanes, method: &str, p: &Value) -> Result<Value, Failure> {
+    match method {
+        "e2e.open" => lanes.open(p),
+        "e2e.call" => lanes.call(p),
+        "e2e.close" => lanes.close(p),
+        "e2e.list" => Ok(lanes.list()),
+        other => Err(("unknown_method", format!("no method {other:?}"))),
+    }
+}
+
+#[cfg(test)]
+mod tests;

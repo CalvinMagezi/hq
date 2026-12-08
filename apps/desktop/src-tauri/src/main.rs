@@ -75,6 +75,10 @@ pub struct Startup {
 
 /// Tells the person why the app cannot open. A double-clicked app has no terminal to print to.
 fn fatal(message: &str) -> ! {
+    let message = format!(
+        "{}. Quit HQ and open it again. If this keeps happening, restart your Mac.",
+        hq_desktop::plain::words(message).trim_end_matches('.')
+    );
     eprintln!("{message}");
     let escaped = message.replace('\\', "\\\\").replace('"', "\\\"");
     let _ = std::process::Command::new("osascript")
@@ -92,7 +96,8 @@ fn open_desktop() -> (Arc<Desktop>, Startup) {
         Err(e) => (
             HqConfig::default(),
             Some(format!(
-                "Could not read the HQ config, using defaults: {e:#}"
+                "Could not read the HQ config, using defaults: {}",
+                hq_desktop::plain::words(&format!("{e:#}"))
             )),
         ),
     };

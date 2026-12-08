@@ -11,7 +11,7 @@ type Term<'a> = State<'a, Arc<Terminals>>;
 type Reply<T> = Result<T, String>;
 
 fn shown(e: impl std::fmt::Display) -> String {
-    format!("{e:#}")
+    hq_desktop::plain::words(&format!("{e:#}"))
 }
 
 /// Runs a blocking call on a thread of its own and hands back what it returned.
@@ -95,6 +95,13 @@ pub async fn terminals_choose_folder(term: Term<'_>) -> Reply<Option<String>> {
 pub async fn terminals_reveal(term: Term<'_>, space: String) -> Reply<()> {
     let term = term.inner().clone();
     blocking(move || term.reveal(&space)).await
+}
+
+/// Opens a web link clicked in a terminal, in the default browser. Only http and https open.
+#[tauri::command]
+pub async fn terminals_open_url(term: Term<'_>, url: String) -> Reply<()> {
+    let term = term.inner().clone();
+    blocking(move || term.open_url(&url)).await
 }
 
 /// Shows one view of the stage: `terminals`, `hub` or `web:/chat`. Anything else is refused.

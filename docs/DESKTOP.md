@@ -74,9 +74,20 @@ terminals back in front of an HQ view.
 
 **Notices.** When an agent in one of your terminals stops to ask you something, or finishes after at
 least fifteen seconds of work, and you are not looking at that pane, macOS shows a notice ("Claude
-needs you", "in hq"). It names the agent and the space, never anything the agent printed, comes from
-`osascript` (so it is shown as Script Editor) and goes nowhere else. The same pane is not announced
+needs you", "in hq"). It names the agent and the space, never anything the agent printed, is posted as HQ
+itself (HQ's name and icon, listed under System Settings, Notifications; the first start asks once
+for permission, and "Don't allow" is respected) and goes nowhere else. Only a bare binary from
+`cargo run`, or a notice macOS refuses, falls back to `osascript`, which can only show as Script Editor. The same pane is not announced
 twice within thirty seconds. It keeps working with the window closed.
+
+Several at once are one notice: news waits four seconds for company, so four agents that stop together read
+"4 agents need you" ("Claude in hq, Codex in api and 2 more"), and needing you and finishing are said apart.
+A click shows the pane (the first one, for a group). A notice for a question you then answer, or open,
+is taken off the screen, and a group stays while anyone in it still waits. Everything is stacked together
+in Notification Center. The Dock icon shows how many of your terminals wait for you, plus what waits in HQ's Needs you (the web app leads its page title with it, "(3) Chat · HQ", and the app reads that while the HQ page is open), whatever the choice
+below. On This computer, Notices chooses how much to hear (needs me or finished, only when an agent needs
+me, or none) and whether it makes a sound; the choice is `~/.hq/desktop/notices.json`. When macOS has not
+been answered or says no, the same place says so and, for a refusal, opens System Settings.
 
 **HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
 
@@ -101,6 +112,13 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
 | Shift Cmd `[` and `]` | The previous and next terminal |
+| Cmd and left or right arrow, Cmd Backspace | Inside a terminal: start of the line, end of the line, delete to the start of the line (what Terminal and Ghostty do) |
+| Option and left or right arrow, Cmd K | Inside a terminal: back or forward one word (`ESC b`, `ESC f`, which zsh and Claude Code both take), and clear the terminal's scrollback (`terminals/keys.ts`) |
+| Cmd F, Cmd G, Shift Cmd G | Inside a terminal: find in its scrollback (a bar in the pane's top right), next match, previous match. Escape closes the bar |
+| Cmd click on a web address | Opens it in the browser. Only http and https; the app checks the text again (`terminals/links.rs`) because it came from a program's output |
+| Cmd End, Cmd Home | Inside a terminal: scroll to the newest output, or to the oldest. A terminal scrolled up also shows a small "Newest" button in its corner |
+| Cmd +, Cmd -, Cmd 0 | Text size of every terminal: larger, smaller, back to normal. It is remembered, and is added to the size a desktop mod sets |
+| Right-click in a terminal | A short menu: Copy (when text is selected), Select all, Find, Clear scrollback. Paste is Cmd V |
 | Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
 
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
@@ -117,7 +135,7 @@ shells are gone and each pane starts a fresh one in its folder.
 The layout is `~/.hq/desktop/terminals.json` (owner-only, written whole and swapped into place). A file
 that cannot be read is set aside as `terminals.json.bad` and the window starts empty. The window talks to
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
-telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant, and the window draws your layout before the host answers.
+telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant (one that is sent more than 4 MB while out of sight stops listening, and is painted from the host's copy when you come back: a build log in a background tab no longer costs a core), and the window draws your layout before the host answers.
 
 ### Helpers in the sidebar
 
