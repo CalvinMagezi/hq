@@ -1,0 +1,1 @@
+**HQ can see what is running on your desk.** Ask from the phone "what is my Mac doing?" and HQ answers from the desktop app's own terminals: each space and folder, which agent runs in each pane, whether it is working, waiting for you or idle, and for how long. It never reads a terminal's title, and it changes nothing. The Mac's host needs this build first.

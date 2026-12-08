@@ -1,0 +1,1 @@
+**You can watch a helper's terminal in the desktop app, and take it over.** Click a helper in the sidebar's Helpers section: its terminal opens at its own size, read only, so nothing you type reaches it. Take over lets you type into it. Close ends the view and the helper keeps working.

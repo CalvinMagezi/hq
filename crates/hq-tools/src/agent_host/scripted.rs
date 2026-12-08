@@ -612,6 +612,11 @@ impl ScriptedHost {
         serde_json::from_value(v.get("found")?.clone()).ok()
     }
 
+    /// The script gets `desk` and prints the `desktop.look` reply.
+    pub fn desk(&self) -> Result<Value, AgentHostError> {
+        self.json(&["desk"], self.command_timeout)
+    }
+
     pub fn pr_merge(&self, ask: &MergeAsk) -> Result<MergeOutcome, AgentHostError> {
         let params = serde_json::to_string(ask).map_err(|e| bad_reply("pr merge", e))?;
         let v = self.json(&["pr", "merge", &params], self.launch_bound)?;
@@ -833,6 +838,9 @@ impl HostBackend for ScriptedHost {
     }
     fn installed_programs(&self, names: &[String]) -> Option<Vec<String>> {
         ScriptedHost::installed_programs(self, names)
+    }
+    fn desk(&self) -> Result<Value, AgentHostError> {
+        ScriptedHost::desk(self)
     }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         ScriptedHost::head(self, target)

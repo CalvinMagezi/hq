@@ -90,6 +90,24 @@ that cannot be read is set aside as `terminals.json.bad` and the window starts e
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
 telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant, and the window draws your layout before the host answers.
 
+### Helpers in the sidebar
+
+Under Agents, a Helpers section lists the helpers HQ runs on this computer (the machine's own host,
+`~/.hq/run/host`, not the terminals' host), grouped by who started them: "Started from HQ chat", "Started by
+you", "Started by an agent", or under the name of the helper that started it. The note about who started a
+helper is kept by the host (`meta` on `agent.spawn`); one that has none shows under "Started earlier".
+
+When two or more agents (in your terminals or HQ's helpers) stand in the same folder and at least one is
+working, the space for that folder gets a small amber "2 agents" tag (an amber ring on the folded rail), and
+its tooltip names them. It is only a hint; two agents in one folder is often on purpose.
+
+Click a helper to watch its terminal. The view opens over the stage at the size the helper has (the app
+attaches without a size, so it never resizes someone else's terminal) and takes no typing: keys are dropped
+in the page and refused again in the app (`AppError::ReadOnly`). **Take over** attaches again at the size of
+the box, from then on typing goes to the helper (HQ may still send it input too), and Close ends the view while
+the helper keeps working. Helper panes are the ids `h:<name>` in the same terminal commands, so no new
+command or permission was added.
+
 To try the window in an ordinary browser, without the app: build the page with `bun run build:ui` in
 `apps/desktop`, bundle `ui/dev/terminals-http.ts` over `ui/dist/terminals.js`, and run
 `cargo run -p hq-desktop --example terminals_bridge -- <ui/dist copy> <port>`. It is a real host with real
@@ -106,6 +124,10 @@ An agent that runs `hq space` sees who else is working in its space and where, a
 one space share its folder and branch. `hq space --json` prints the same for a script. The note never leaves the
 computer, holds only what the sidebar already shows, and carries each terminal's own title as plain data. Without the
 app running the note goes stale and `hq space` says so.
+
+HQ reads the same notes through this computer's host (`desktop.look`, read-only, without the titles), so `host_overview`
+can answer "what is my Mac doing?" from the phone: each space, the agent in each pane, and whether it works, waits for
+you or sits idle.
 
 For Claude Code there is an opt-in switch, **This computer, Agents know about each other**. It adds three hooks to
 `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`): a session that starts beside other agents is told who

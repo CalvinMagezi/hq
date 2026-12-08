@@ -745,6 +745,10 @@ impl HostBackend for NativeBackend {
         self.call("host.workspace", json!({}))
     }
 
+    fn desk(&self) -> Result<Value, AgentHostError> {
+        self.call("desktop.look", json!({}))
+    }
+
     fn lockdown(&self, reason: &str) -> Result<Value, AgentHostError> {
         let v = self.call("host.lockdown", json!({ "reason": reason }))?;
         Ok(v.get("lockdown").cloned().unwrap_or(Value::Null))

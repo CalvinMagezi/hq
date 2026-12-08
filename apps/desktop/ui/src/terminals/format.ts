@@ -141,3 +141,55 @@ export function wholePath(typed: string): string {
   const rest = typed.slice(2)
   return rest.startsWith('/') || rest.startsWith('~') ? rest : typed
 }
+
+export interface HelperRow {
+  name: string
+  label: string
+  need: PaneInfo['need']
+  secs: number
+  purpose: string
+  cwd: string
+}
+
+export interface HelperGroup {
+  /** Who started these: `Started by you`, `Started by <a helper>` and so on. */
+  title: string
+  rows: HelperRow[]
+}
+
+const STARTERS: Record<string, string> = {
+  user: 'Started by you',
+  ask: 'Started from HQ chat',
+  mcp: 'Started by an agent',
+  connector: 'Started over a connector',
+  stack: 'Started for a task',
+}
+
+function helperLabel(h: PaneInfo): string {
+  return h.meta?.label?.trim() || h.title.trim() || h.name
+}
+
+/** The helpers grouped by who started them, in the order the groups first appear (the host lists
+ * those that need the person first). A helper started by another helper is under that helper's
+ * name when it is still running, and under a short id when it is not. */
+export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
+  const byName = new Map(helpers.map((h) => [h.name, h]))
+  const groups = new Map<string, HelperGroup>()
+  for (const h of helpers) {
+    const parent = h.meta?.spawned_by
+    const kind = h.meta?.spawned_by_kind
+    let title: string
+    if (parent) {
+      const p = byName.get(parent)
+      title = `Started by ${p ? helperLabel(p) : parent.slice(0, 8)}`
+    } else if (kind) {
+      title = STARTERS[kind] ?? 'Started elsewhere'
+    } else {
+      title = 'Started earlier'
+    }
+    const group = groups.get(title) ?? { title, rows: [] }
+    group.rows.push({ name: h.name, label: helperLabel(h), need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
+    groups.set(title, group)
+  }
+  return [...groups.values()]
+}

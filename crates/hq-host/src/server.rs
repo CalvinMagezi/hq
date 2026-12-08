@@ -729,6 +729,9 @@ impl Conn {
                 Ok(json!({}))
             }
             "events.poll" => self.poll_events(&params),
+            m if m.starts_with("desktop.") => {
+                crate::desk::call(m, &params).map_err(|(code, message)| body(code, message))
+            }
             m if m.starts_with("agent.") => self.agent_call(m, &params),
             other => Err(body("unknown_method", format!("no method {other:?}"))),
         }

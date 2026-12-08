@@ -49,6 +49,8 @@ export interface PaneInfo {
   age_secs: number
   pid: number | null
   since_secs: number
+  /** What whoever started it said (`spawned_by_kind`, `spawned_by`, `purpose`, `label`). */
+  meta?: Record<string, string>
 }
 
 export interface View {
@@ -56,6 +58,8 @@ export interface View {
   git: Record<string, GitInfo>
   reachable: boolean
   panes: Record<string, PaneInfo>
+  /** The helpers HQ started on this computer, apart from this window's own terminals. */
+  helpers?: PaneInfo[]
   home: string
 }
 
