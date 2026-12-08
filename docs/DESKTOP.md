@@ -35,7 +35,7 @@ header, with Search, the balance and the gear that leads to Settings, stays). At
 | Office | Places | Below them |
 |---|---|---|
 | Front office | Chat, Needs you, Notes and topics (the web app: `/chat`, `/inbox`, `/notes`; Option Cmd 2, 3 and 1) | nothing: this is where you talk to HQ and read what it knows |
-| Back office | Terminals, Tasks (`/tasks`), Browser tests, This computer (the control page described above) | your Spaces, Agents and Helpers |
+| Back office | Overview, Terminals, Tasks (`/tasks`), Browser tests, This computer (the control page described above) | your Spaces, Agents and Helpers |
 
 Each office remembers where you were, so switching lands you back there (kept in the window's own storage,
 not in `~/.hq`). Option Cmd 0 switches. In the front office the Back office segment carries a
@@ -45,12 +45,29 @@ key brings the terminals back. Behind the scenes they are three web views in the
 limits it had as a window of its own (`docs/security/DESKTOP.md`, section 11). The web app opens `/`,
 `/chat`, `/tasks`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` and nothing else.
 
-**Browser tests** is a panel of the Terminals page. The runner that will fill it with live lanes (one tile
-per browser lane, with Take over and the trace) is not built, so today it lists the terminals and helpers on
-this Mac whose title or starter names Playwright, Cypress, Selenium, Puppeteer, e2e or Ekyuma, says plainly
-that this is a guess from words and not a test result, and offers two ways forward: **Ask HQ to run them**
-(copies the request and opens Chat) and **Open a terminal**. When the runner lands, its lanes go in this
-panel and the list stays as the fallback. Closing the window leaves the app
+**Overview** is the back office's first place, a panel of the Terminals page: every agent in your terminals
+and every helper HQ started, in one list. Rows are grouped Needs you, Working, Finished its turn, Idle and
+Ended (empty groups are left out), those waiting or working the longest first. Each row says who started it
+(a helper: Started by HQ, by another coding session, from a Claude connector; a terminal: its space), what
+it was started for when that was said, its folder, and how long it has been in that state, in words and not
+colour alone. Clicking a row goes to the terminal, or opens the helper's live view where Take over lives.
+With nothing running it says so calmly. It reads only what the terminal host already reports, so HQ's task
+list (who works on which task) stays in Tasks.
+
+**Browser tests** is a panel of the Terminals page. A browser lane is one file,
+`~/.hq/desktop/lanes/<id>.json`, which whatever runs the lane writes atomically (write a temporary file, rename
+it over) and keeps for a day after it ends. Fields: `engine` (`ekyuma` or `chromium`), `title`, `target` (an
+origin), `state` (`starting`, `running`, `waiting`, `passed`, `failed`, `stopped`), `step`, `steps_done`,
+`steps_total`, `started_at` and `ended_at` (unix seconds), `started_by` (`hq`, `helper:<name>` or `owner`),
+`trace` and `frame` (absolute paths) and `pane` (the terminal or helper that drives it). The shell reads the
+folder on every look (`crates/hq-desktop/src/terminals/lanes.rs`), treating every field as untrusted: text is
+cut to length, `target` keeps only scheme, host and port, a file that is too large, a link or not JSON is
+skipped, and the file name is the lane's id. The panel lists the lanes (waiting for you first, then running,
+then a failure, then the rest) with their engine, target, step, progress, who started them and a Copy trace
+path button; a lane with a `pane` opens that terminal or helper. Frames are not drawn yet. With no lane the
+panel lists the terminals and helpers on this Mac whose title or starter names Playwright, Cypress, Selenium,
+Puppeteer, e2e or Ekyuma, says plainly that this is a guess from words and not a test result, and offers
+**Ask HQ to run them** (copies the request and opens Chat) and **Open a terminal**. Closing the window leaves the app
 running (your phone's link and your shells stay up); the Dock icon brings the window back.
 On the first start after the rename, Claude Desktop entries that point at the old `HQ.app` path are
 rewritten to the new one (a dated `.bak` copy is kept) and the Helpers tab says which.

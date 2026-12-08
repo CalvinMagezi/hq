@@ -7,6 +7,8 @@ import { count, type NoticedName } from './noticed'
 export const UNDO_WINDOW_MS = 600_000
 /** A plain notice goes away by itself; one with Undo, or a failure, stays until closed. */
 export const NOTICE_MS = 6_000
+/** A notice with a button to press stays twice as long, so there is time to reach it. */
+export const ACTION_MS = 12_000
 const HTTP_CONFLICT = 409
 const NOTICED_VERSION = 'web'
 
@@ -22,6 +24,8 @@ export interface Toast {
   restored?: string
   /** A plain button on the toast, such as Reload. */
   action?: { label: string; run: () => void }
+  /** A second plain button, next to the first. */
+  action2?: { label: string; run: () => void }
   /** The counter an Undo press adds to in "What HQ noticed". */
   counter?: NoticedName
   /** When the change was made; the window runs from here. */
