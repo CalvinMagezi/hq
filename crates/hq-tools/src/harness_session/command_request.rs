@@ -26,6 +26,12 @@ use hq_db::value_items::{self, ApprovalGate, RequestState};
 const SOURCE: &str = "session-command";
 const KEY_PREFIX: &str = "command-approval:";
 const EVENT_KIND: &str = "policy_exception";
+/// Written when a card is filed, and `SETTLED_KIND` when its answer has been carried out, so a
+/// sweep can finish the job without the helper calling again.
+const REQUESTED_KIND: &str = "command_requested";
+const SETTLED_KIND: &str = "command_settled";
+/// How far back a sweep looks for an unanswered request; a card lives a day.
+const SWEEP_DAYS: i64 = 2;
 const COMMENT_AUTHOR: &str = "HQ";
 /// How long the owner has to answer one request, and how long a no is remembered.
 const REQUEST_TTL_HOURS: i64 = 24;
@@ -222,12 +228,15 @@ pub(super) async fn request_for(db: &Arc<Database>, caller: &str, args: &Value) 
     })
     .await??;
     match gated {
-        Gate::Wait => Ok(json!({
+        Gate::Wait => {
+            note_requested(db, &target, &key, &line, &rule, caller);
+            Ok(json!({
             "status": "waiting_for_owner",
             "session": target,
             "command": line,
-            "message": "HQ asked the owner whether to allow exactly that command line for this session. Nothing ran. Tell the user you are waiting on it, do other work meanwhile, and call command_request again with the same command once they have answered."
-        })),
+            "message": "HQ asked the owner whether to allow exactly that command line for this session. Nothing ran. Tell the user you are waiting on it and do other work meanwhile. When the owner answers, HQ carries the answer out itself and tells you; you need not call again."
+            }))
+        }
         Gate::Declined => bail!(
             "the owner declined `{line}` for session {target}; do not ask again, find another way or say what you need"
         ),
@@ -311,7 +320,7 @@ impl HqTool for CommandRequestTool {
     }
 
     fn description(&self) -> &str {
-        "Ask the owner to let you run a command your command policy refuses (for example `git push`, `rm -r build`). Use it when HQ declined a command and you truly need it; never work around the refusal. Give the whole command line and one or two sentences of reason. HQ asks the owner once for exactly that line and returns waiting_for_owner: tell the user, do other work, and call again with the same command once they answered. If they approved, you are restarted once with that line allowed. A worker another session started asks that session first, which decides whether to ask the owner (for_session names the worker). A command the policy only leaves to the owner needs no request: just run it."
+        "Ask the owner to let you run a command your command policy refuses (for example `git push`, `rm -r build`). Use it when HQ declined a command and you truly need it; never work around the refusal. Give the whole command line and one or two sentences of reason. HQ asks the owner once for exactly that line and returns waiting_for_owner: tell the user and do other work. When the owner answers, HQ carries it out itself: a yes restarts the session once with that line allowed, and whoever asked is told either way. A worker another session started asks that session first, which decides whether to ask the owner (for_session names the worker). A command the policy only leaves to the owner needs no request: just run it."
     }
 
     fn parameters(&self) -> Value {
@@ -338,6 +347,114 @@ impl HqTool for CommandRequestTool {
         };
         request_for(&self.db, &session, &args).await
     }
+}
+
+/// Remembers that a card is waiting for this command, once per card, so the answer can be carried
+/// out by `apply_owner_answers` even when nobody calls `command_request` again.
+fn note_requested(db: &Database, target: &str, key: &str, line: &str, rule: &str, asker: &str) {
+    let seen = db
+        .with_conn(|c| registry::events_of_kind_since(c, REQUESTED_KIND, SWEEP_DAYS))
+        .unwrap_or_default()
+        .iter()
+        .any(|e| detail_key(e.detail.as_deref()).as_deref() == Some(key));
+    if seen {
+        return;
+    }
+    let detail = json!({ "key": key, "command": line, "rule": rule, "asker": asker }).to_string();
+    let _ = db
+        .with_conn(|c| registry::record_event(c, target, REQUESTED_KIND, "helper", Some(&detail)));
+}
+
+fn detail_key(detail: Option<&str>) -> Option<String> {
+    let v: Value = serde_json::from_str(detail?).ok()?;
+    v.get("key")?.as_str().map(str::to_string)
+}
+
+/// Carries out what the owner answered to a command request, so the answer takes effect on any
+/// surface without the helper calling again: a yes restarts the session with the line allowed and
+/// tells whoever asked; a no tells them. The session supervisor calls this on every sweep.
+pub fn apply_owner_answers(db: &Arc<Database>) -> Result<()> {
+    static APPLYING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_only_pass) = APPLYING.try_lock() else {
+        return Ok(());
+    };
+    let settled: std::collections::HashSet<String> = db
+        .with_conn(|c| registry::events_of_kind_since(c, SETTLED_KIND, SWEEP_DAYS))?
+        .iter()
+        .filter_map(|e| detail_key(e.detail.as_deref()))
+        .collect();
+    for ev in db.with_conn(|c| registry::events_of_kind_since(c, REQUESTED_KIND, SWEEP_DAYS))? {
+        let Some(detail) = ev
+            .detail
+            .as_deref()
+            .and_then(|d| serde_json::from_str::<Value>(d).ok())
+        else {
+            continue;
+        };
+        let text = |k: &str| detail.get(k).and_then(Value::as_str).unwrap_or_default();
+        let (key, line, rule, asker) = (text("key"), text("command"), text("rule"), text("asker"));
+        if key.is_empty() || line.is_empty() || settled.contains(key) {
+            continue;
+        }
+        if let Err(e) = settle(db, &ev.session_id, key, line, rule, asker) {
+            tracing::warn!(session = ev.session_id, error = %e, "carrying out a command answer failed");
+        }
+    }
+    Ok(())
+}
+
+fn settle(
+    db: &Arc<Database>,
+    target: &str,
+    key: &str,
+    line: &str,
+    rule: &str,
+    asker: &str,
+) -> Result<()> {
+    let gate = value_items::approval_gate(db, key)?;
+    let (outcome, message) = match gate {
+        ApprovalGate::Pending(RequestState::Wait) => return Ok(()),
+        ApprovalGate::Run => {
+            let live = control::get_row(db, target)
+                .ok()
+                .is_some_and(|r| r.status == registry::STATUS_RUNNING);
+            let Some(policy) = live.then(|| policy::of(db, target)).flatten() else {
+                // The session is gone or runs under no policy: its next launch carries what is stored.
+                return mark_settled(db, target, key, "session_gone");
+            };
+            apply(db, target, &policy, line, rule)?;
+            (
+                "approved",
+                format!(
+                    "The owner approved `{line}` for session {target}. HQ is restarting that session so its command policy carries it; it will run the command itself."
+                ),
+            )
+        }
+        ApprovalGate::Pending(RequestState::Declined) => (
+            "declined",
+            format!(
+                "The owner declined `{line}` for session {target}. Do not ask again; find another way or say what you need."
+            ),
+        ),
+        // Expired, or an approval spent already: nothing to carry out.
+        ApprovalGate::Pending(RequestState::Ask) => return mark_settled(db, target, key, "lapsed"),
+    };
+    // Whoever asked hears the answer: the worker's parent when it asked for a worker, else the
+    // session itself (a restarted session also gets its own note from the restart).
+    let tell = if asker.is_empty() { target } else { asker };
+    if (outcome == "declined" || tell != target)
+        && let Ok(row) = control::get_row(db, tell)
+        && row.status == registry::STATUS_RUNNING
+        && let Ok(host) = crate::agent_host::host(Some(&row.host))
+    {
+        let _ = host.submit(&row.agent_name, &message);
+    }
+    mark_settled(db, target, key, outcome)
+}
+
+fn mark_settled(db: &Database, target: &str, key: &str, outcome: &str) -> Result<()> {
+    let detail = json!({ "key": key, "outcome": outcome }).to_string();
+    db.with_conn(|c| registry::record_event(c, target, SETTLED_KIND, "hq", Some(&detail)))
 }
 
 #[cfg(test)]
@@ -495,6 +612,79 @@ mod tests {
         assert_eq!(out["session"], WORKER);
         let (_, body) = newest_item(&db);
         assert!(body.contains(WORKER) && body.contains(ROOT), "{body}");
+    }
+
+    fn settled_count(db: &Database, session: &str) -> usize {
+        db.with_conn(|c| registry::list_events(c, session, 100))
+            .unwrap()
+            .iter()
+            .filter(|e| e.kind == SETTLED_KIND)
+            .count()
+    }
+
+    /// The owner's yes on a worker's card must carry itself out: nobody is left to call
+    /// `command_request` again once the asker has ended its turn.
+    #[tokio::test]
+    async fn the_owners_yes_takes_effect_without_anyone_calling_again() {
+        let db = db_with_sessions();
+        let line = "git push origin work";
+        let out = request_for(
+            &db,
+            ROOT,
+            &json!({ "command": line, "reason": "the worker needs it", "for_session": WORKER }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(out["status"], "waiting_for_owner");
+        // Asking again files no second record of the same card.
+        request_for(
+            &db,
+            ROOT,
+            &json!({ "command": line, "reason": "the worker needs it", "for_session": WORKER }),
+        )
+        .await
+        .unwrap();
+        // Nothing answered yet: the sweep leaves it alone.
+        apply_owner_answers(&db).unwrap();
+        assert_eq!(settled_count(&db, WORKER), 0);
+        assert_eq!(
+            policy::of(&db, WORKER).unwrap().decide(line).as_str(),
+            "deny"
+        );
+
+        let (id, _) = newest_item(&db);
+        assert!(value_items::approve_by_id(&db, &id).unwrap());
+        apply_owner_answers(&db).unwrap();
+        assert_eq!(
+            policy::of(&db, WORKER).unwrap().decide(line).as_str(),
+            "allow"
+        );
+        assert_eq!(settled_count(&db, WORKER), 1);
+        // A second sweep, and the helper calling now, change nothing more.
+        apply_owner_answers(&db).unwrap();
+        assert_eq!(settled_count(&db, WORKER), 1);
+        let late = request_for(
+            &db,
+            ROOT,
+            &json!({ "command": line, "reason": "again", "for_session": WORKER }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(late["status"], "allowed");
+    }
+
+    #[tokio::test]
+    async fn the_owners_no_is_carried_out_once_and_changes_no_policy() {
+        let db = db_with_sessions();
+        let line = "rm -r build";
+        request_for(&db, ROOT, &args(line)).await.unwrap();
+        let (id, _) = newest_item(&db);
+        assert!(value_items::dismiss_by_id(&db, &id).unwrap());
+        apply_owner_answers(&db).unwrap();
+        assert_eq!(settled_count(&db, ROOT), 1);
+        assert_eq!(policy::of(&db, ROOT).unwrap().decide(line).as_str(), "deny");
+        apply_owner_answers(&db).unwrap();
+        assert_eq!(settled_count(&db, ROOT), 1);
     }
 
     #[tokio::test]

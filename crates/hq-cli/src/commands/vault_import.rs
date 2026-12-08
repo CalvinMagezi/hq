@@ -205,7 +205,12 @@ pub async fn import(
     // A person at a terminal can take a bigger batch than an agent in one turn.
     let limit = a.limit.unwrap_or(200);
     let result = importer(config)?
-        .run(source, &settings, limit, &Caller::Known(Writer::owner()))
+        .run(
+            source,
+            &settings,
+            limit,
+            &Caller::Known(Writer::owner_import()),
+        )
         .await?;
     if a.json {
         println!("{result}");

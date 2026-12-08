@@ -673,6 +673,7 @@ impl SessionBuilder {
             &allowed_paths,
             &session_config,
             taint.clone(),
+            shared_db.clone(),
         );
         let tool_count = governed_registry.len();
 

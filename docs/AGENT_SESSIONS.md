@@ -371,12 +371,17 @@ declined a command it truly needs calls `command_request` (`command`, `reason`).
 the policy really denies that exact line (an allowed one needs no request, one the policy only
 leaves to the owner just runs and asks in its dialog), files one inbox approval that names the
 helper, the policy, the rule and the line word for word (and says when the command can lose work),
-and returns `waiting_for_owner`. After the owner's yes the helper calls again: the approval is
-spent, the line is added to the session's stored policy (`Policy::approved`, whole lines only,
+and returns `waiting_for_owner`. The owner's answer carries itself out: the card's filing is
+recorded (`command_requested`), and the session supervisor's sweep (`command_request::
+apply_owner_answers`) finishes it, with no call from the helper (who may have ended its turn).
+On a yes the approval is spent, the line is added to the session's stored policy (`Policy::approved`, whole lines only,
 whitespace collapsed, at most 20, an event `policy_exception` and a task comment record it) and the
 session restarts once with a note, because Claude Code's hook and Copilot's launch denies cannot
 change on a live process. `git push origin main` approved does not approve `git push origin main
---force` or a longer line holding it. A decline is final for that line. The approval belongs to one
+--force` or a longer line holding it. Whoever asked (a worker's parent, or the session itself on a
+decline) is told the answer in a note; the restart note reaches the session. A helper that calls
+again first spends the approval itself and the sweep finds nothing left to do. A decline is final
+for that line. The approval belongs to one
 session: a worker it starts resolves its own policy afresh and never inherits it.
 
 **A worker asks its parent first.** A session another session delegated does not file the card

@@ -546,6 +546,7 @@ impl SessionBuilder {
         allowed_paths: &[PathBuf],
         session_config: &SessionConfig,
         taint: crate::governance::TaintTracker,
+        note_provenance: Option<Arc<hq_db::Database>>,
     ) -> (GovernedRegistry, crate::tool_policy::Preset) {
         let mut guardian = ToolGuardian::new(
             allowed_paths.to_vec(),
@@ -555,6 +556,7 @@ impl SessionBuilder {
         guardian.set_denial_notifier(inbox_denial_notifier(vault_path.to_path_buf()));
         guardian.protect_vault(vault_path);
         guardian.set_owner_approval(self.owner_approval.clone());
+        guardian.set_note_provenance(note_provenance);
         guardian.set_taint(taint);
 
         // Apply session profile: drop tools whose policy exceeds the profile tier.
