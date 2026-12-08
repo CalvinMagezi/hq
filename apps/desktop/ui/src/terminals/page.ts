@@ -1,6 +1,7 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
 import type { Backend } from './api'
+import { crowded } from './crowd'
 import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { PaneTerm } from './pane'
@@ -217,10 +218,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     drawStatus()
   }
 
-  function spaceRow(space: Space, on: boolean, v: View): HTMLElement {
+  function spaceRow(space: Space, on: boolean, v: View, shared?: string[]): HTMLElement {
     const git = v.git[space.id]
     const title = spaceTitle(space)
-    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, git?.branch ? `Branch ${git.branch}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
+    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, git?.branch ? `Branch ${git.branch}` : '', shared ? `${shared.length} agents work in this folder now: ${shared.join(', ')}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id, title: tip })
     const dot = h(doc, 'span', 'dot', initial(title))
     dot.style.background = dotColor(space.id)
@@ -233,6 +234,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     line.append(nameEl)
     const dist = distance(git)
     if (dist) line.append(h(doc, 'span', 'dist', dist))
+    // Only a hint: two agents in one folder is often on purpose. The tooltip says who.
+    if (shared) line.append(h(doc, 'span', 'crowd', `${shared.length} agents`))
+    if (shared) row.classList.add('crowded')
     const stack = h(doc, 'span', 'stack')
     stack.append(line)
     if (git?.branch) {
@@ -306,11 +310,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function drawSide(v: View): void {
     const space = activeSpace(v.layout)
     const rows = agentRows(v)
-    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable, current, v.helpers ?? []])
+    const crowd = crowded(v)
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id)]), space?.id, rows, v.reachable, current, v.helpers ?? []])
     if (key === lastSide) return
     lastSide = key
     const onTerminals = current === 'terminals'
-    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v))
+    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id)))
     hqEl.replaceChildren(...HQ_VIEWS.map(hqRow))
     spacesEl.replaceChildren(...list)
     const focusedPane = focused()

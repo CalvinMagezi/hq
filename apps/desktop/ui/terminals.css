@@ -48,6 +48,9 @@ input { font: inherit; color: inherit; }
 .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; font-size: 0; }
 .stack { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .line { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.crowd { flex: none; padding: 0 5px; border-radius: 4px; background: #2e2717; color: var(--warn); font-size: 10px; font-weight: 600; line-height: 15px; }
+#app.rail .crowd { display: none; }
+#app.rail .row.crowded .dot, #app.rail .row.on.crowded .dot { box-shadow: 0 0 0 2px var(--side), 0 0 0 3px var(--warn); }
 .sub { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--dim); font-size: 11px; font-weight: 400; }
 .sub .ico { opacity: 0.8; }
 .crab { position: relative; width: 12px; height: 8px; margin: 0 1px; background: var(--crab); border-radius: 1px; flex: none; }
