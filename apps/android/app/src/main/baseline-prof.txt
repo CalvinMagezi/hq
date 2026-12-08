@@ -13,9 +13,3 @@ HSPLokio/**;->**(**)**
 Lokio/**;
 HSPLkotlinx/coroutines/**;->**(**)**
 Lkotlinx/coroutines/**;
-# diag variants
-HSPLexample/hq/spike/data/**;->**(**)**
-HSPLexample/hq/spike/ui/shell/**->**(**)**
-HSPLexample/hq/spike/ui/chat/*;->*(**)**
-Lexample/hq/spike/ui/inbox/**;
-HSPLexample/hq/spike/ui/notes/**;->*(**)**
