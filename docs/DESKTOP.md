@@ -154,6 +154,13 @@ sidebar folded the boxes and buttons are hidden, and the keys still work.
 
 The Mac's host can write a mod for HQ (`desktop.mod_put`); the chat card that asks you first is not built yet.
 
+### Where the window was
+
+`~/.hq/desktop/window.json` keeps the window's last ordinary frame, whether it was full screen or
+zoomed, and which page covered the stage. The window opens there again; a frame whose title bar is on
+no attached screen opens in the middle of the main screen instead. A first start, with no terminal
+yet, still opens on This computer.
+
 ## The phone as the hub
 
 When HQ lives on a paired phone, the laptop's config (`~/.hq/config.yaml`) says so with the
