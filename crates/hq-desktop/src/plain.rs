@@ -165,10 +165,10 @@ mod tests {
 
     #[test]
     fn the_same_error_inside_a_longer_message() {
-        let said = words("/Users/x/bin/hq: No such file or directory (os error 2)");
+        let said = words("/opt/example/bin/hq: No such file or directory (os error 2)");
         assert_eq!(
             said,
-            "/Users/x/bin/hq: a file or folder HQ needs is not there"
+            "/opt/example/bin/hq: a file or folder HQ needs is not there"
         );
     }
 
@@ -189,8 +189,8 @@ mod tests {
     #[test]
     fn a_missing_program_says_where_and_what_to_do() {
         let e = io::Error::from_raw_os_error(2);
-        let said = spawn_words(Path::new("/Users/x/bin/hq"), &e);
-        assert!(said.contains("/Users/x/bin/hq"), "{said}");
+        let said = spawn_words(Path::new("/opt/example/bin/hq"), &e);
+        assert!(said.contains("/opt/example/bin/hq"), "{said}");
         assert!(said.contains("Reinstall"), "{said}");
         assert!(!said.contains("os error"), "{said}");
     }

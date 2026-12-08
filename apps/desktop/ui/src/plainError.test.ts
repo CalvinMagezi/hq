@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test'
 import { plainError, plainWords } from './plainError'
 
 test('a known system error becomes words', () => {
-  expect(plainWords('/Users/x/bin/hq: No such file or directory (os error 2)')).toBe(
-    '/Users/x/bin/hq: a file or folder HQ needs is not there',
+  expect(plainWords('/opt/example/bin/hq: No such file or directory (os error 2)')).toBe(
+    '/opt/example/bin/hq: a file or folder HQ needs is not there',
   )
 })
 
