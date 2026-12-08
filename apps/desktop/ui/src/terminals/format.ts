@@ -152,18 +152,22 @@ export interface HelperRow {
 }
 
 export interface HelperGroup {
-  /** Who started these: `Started by you`, `Started by <a helper>` and so on. */
+  /** Who started these: `Started by HQ`, `Started by <a helper>` and so on. */
   title: string
   rows: HelperRow[]
 }
 
+/** Who started a helper, by the host's `spawned_by_kind`. Nobody types helpers into existence any more, so
+ * there is no "you": what HQ starts for the owner (chat, a question, its own task work) is HQ's. */
 const STARTERS: Record<string, string> = {
-  user: 'Started by you',
-  ask: 'Started from HQ chat',
-  mcp: 'Started by an agent',
-  connector: 'Started over a connector',
-  stack: 'Started for a task',
+  user: 'Started by HQ',
+  ask: 'Started by HQ',
+  stack: 'Started by HQ',
+  mcp: 'Started by another coding session',
+  connector: 'Started from a Claude connector',
 }
+
+const UNKNOWN_STARTER = 'Unknown starter'
 
 function helperLabel(h: PaneInfo): string {
   return h.meta?.label?.trim() || h.title.trim() || h.name
@@ -183,9 +187,9 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
       const p = byName.get(parent)
       title = `Started by ${p ? helperLabel(p) : parent.slice(0, 8)}`
     } else if (kind) {
-      title = STARTERS[kind] ?? 'Started elsewhere'
+      title = STARTERS[kind] ?? UNKNOWN_STARTER
     } else {
-      title = 'Started earlier'
+      title = UNKNOWN_STARTER
     }
     const group = groups.get(title) ?? { title, rows: [] }
     group.rows.push({ name: h.name, label: helperLabel(h), need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })

@@ -429,6 +429,7 @@ impl HarnessSessionSpawnTool {
         macro_rules! launch {
             ($cwd:expr, $lane:expr) => {
                 crate::harness_session::SpawnRequest {
+                    origin: Some(origin),
                     host: Some(host.as_str()).filter(|h| !h.is_empty()),
                     harness: $lane,
                     prompt: Some(prompt.as_str()).filter(|p| !p.is_empty()),
