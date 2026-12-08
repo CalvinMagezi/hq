@@ -13,6 +13,8 @@ use tauri::{AppHandle, Emitter, Manager, Wry};
 
 /// Asks the updater to look now; the sidebar's Update control shows what it finds.
 const CHECK_UPDATES_ID: &str = "hq_check_updates";
+/// Opens the sidebar's list of which build each piece on this Mac runs.
+const VERSIONS_ID: &str = "hq_versions";
 
 /// The app's own menu, Edit (copy and paste need it), the model's menus, then Window.
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
@@ -28,6 +30,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 app,
                 CHECK_UPDATES_ID,
                 "Check for Updates…",
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(
+                app,
+                VERSIONS_ID,
+                "Versions on This Mac…",
                 true,
                 None::<&str>,
             )?,
@@ -151,6 +160,10 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     if id == CHECK_UPDATES_ID {
         app.state::<Arc<hq_desktop::update::Updater>>().check_now();
         let _ = app.emit_to(TERMINALS, "update-check", ());
+        return;
+    }
+    if id == VERSIONS_ID {
+        let _ = app.emit_to(TERMINALS, "update-versions", ());
         return;
     }
     if id == terminals::SHOW_ID {

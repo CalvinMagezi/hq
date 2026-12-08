@@ -1,0 +1,1 @@
+The desktop app now says which build each piece on the Mac runs (the app, each `hq` copy, the terminal and helper hosts, MCP connections held by other tools) under Versions on This Mac, lists what an Update replaced and restarted, and moves an idle host onto the new build within a minute instead of at the next hourly check.

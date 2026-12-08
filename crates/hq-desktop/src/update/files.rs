@@ -335,6 +335,12 @@ pub fn swap(bundle: &Path) -> Result<(), String> {
 pub struct Updated {
     pub from: String,
     pub to: String,
+    /// What the tap changed, one plain line each (`hq replaced at ~/bin/hq`, `restarted ...`).
+    #[serde(default)]
+    pub changed: Vec<String>,
+    /// What it could not change.
+    #[serde(default)]
+    pub failed: Vec<String>,
 }
 
 pub fn marker(desktop_dir: &Path) -> PathBuf {
@@ -506,6 +512,8 @@ mod tests {
         let note = Updated {
             from: "main.4".into(),
             to: "main.5".into(),
+            changed: vec!["hq replaced at ~/bin/hq".into()],
+            failed: vec![],
         };
         write_marker(&desktop, &note);
         assert_eq!(after_start(&desktop, Some(&bundle)), Some(note));
