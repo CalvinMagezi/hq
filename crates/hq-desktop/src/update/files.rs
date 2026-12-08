@@ -429,7 +429,7 @@ mod tests {
         );
         assert!(
             installed_bundle(Path::new(
-                "/Users/x/Applications/AgentHQ.app/Contents/MacOS/hq-desktop"
+                "/home/example/Applications/AgentHQ.app/Contents/MacOS/hq-desktop"
             ))
             .is_some()
         );
