@@ -96,6 +96,11 @@ for itself (SSH and cloud keys, HQ's config and approval key), calls on an unatt
 sessions with no approval store. Code: `injection_verdict` in `governance/injection.rs`,
 `ask_instead_note` in `governance/governed_tool.rs`, `check_asked_noted` in `owner_approval.rs`.
 
+A session in read-only mode (`PermissionMode::DontAsk`) does the same: a call that changes
+something is put to the owner on a card that says the session is read-only and runs exactly as
+shown, instead of the flat "not permitted in DontAsk mode". With nobody to ask (unattended, or no
+approval store) the refusal stands. Code: `read_only_mode_note` in `governance/governed_tool.rs`.
+
 ## Folder allow
 
 An approval card for a command or an edit offers "Allow <folder> for this chat". Answering it
@@ -151,6 +156,9 @@ card, and can list and stop each allowed folder in the chat's details.
   told the call is waiting and to make exactly the same call again once the owner approves it.
 - One chat may have at most 5 requests waiting (those from the last 3 hours). At the cap, a new request retires the oldest waiting one when that one is over 10 minutes old (`STALE_CARD_MINUTES`): the model has moved on to other words and the owner finds the newest five. A tight loop, every card minutes old, still gets the refusal that names the cap. A web chat that has no thread yet shares the scope
   `web:new` with other new chats until its first turn creates one. Arguments too long to review in a message are refused.
+- The claude.ai connector's own approval check (`crates/hq-web/src/oauth/guard.rs`) keeps the same
+  rule per connection: 5 waiting from the last 3 hours, and at the cap a card over 10 minutes old
+  makes way for the new one instead of the connection being refused.
 - A store that cannot be read stops the call.
 - The call itself (the tool and its arguments without the `_hq_*` keys) is kept beside the item
   (`owner_approvals`), so every app quotes it verbatim. Whether it loses something, and the verb
