@@ -30,6 +30,7 @@ const backend: Backend = {
   onDrop: async () => () => undefined,
   setSidebar: async (width) => width,
   show: async (view) => views.forEach((h) => h(view)),
+  current: async () => 'terminals',
   mods: () => call('mods_view'),
   setMod: (id, on) => call('mods_set', { id, on }),
   onPane: async (handler) => {
