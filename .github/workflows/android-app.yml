@@ -51,5 +51,12 @@ jobs:
         working-directory: apps/android
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:minifyReleaseWithR8 --no-daemon --console=plain -Phq.releasesRepo="${{ github.repository }}"
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:minifyReleaseWithR8 :app:compileReleaseArtProfile --no-daemon --console=plain -Phq.releasesRepo="${{ github.repository }}"
           find app/build/intermediates/dex/release -name '*.dex' -print0 | du -cb --files0-from=- | tail -1 | awk '{printf "release dex after R8: %.1f MB (35.1 MB before)\n", $1 / 1e6}'
+          # The baseline profile is written with wildcards (src/main/baseline-prof.txt); a rule the build cannot read or a wildcard that
+          # matches nothing would leave a near-empty profile and no error, so the size of what came out is checked here.
+          prof=$(find app/build/intermediates -path '*art_profile*' -name 'baseline.prof' | head -1)
+          test -n "$prof" || { echo "no compiled baseline profile found" >&2; exit 1; }
+          size=$(stat -c %s "$prof")
+          echo "baseline profile: $size bytes ($prof)"
+          test "$size" -ge 20000 || { echo "the baseline profile is almost empty: its wildcard rules matched little" >&2; exit 1; }

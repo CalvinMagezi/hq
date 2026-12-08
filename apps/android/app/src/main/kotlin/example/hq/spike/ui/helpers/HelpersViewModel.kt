@@ -9,6 +9,7 @@ import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqClient.HelperHost
 import example.hq.spike.data.HqClient.HelperRow
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.pollWhileShown
 import example.hq.spike.data.HqUnavailable
 import org.json.JSONObject
 import java.time.LocalDateTime
@@ -455,12 +456,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        viewModelScope.launch {
-            while (true) {
-                if (!frozen) refresh()
-                delay(POLL_MS)
-            }
-        }
+        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
     }
 
     fun freeze(fixed: HelpersUi) {
