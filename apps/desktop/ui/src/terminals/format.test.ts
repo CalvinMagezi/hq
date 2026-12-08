@@ -129,13 +129,32 @@ describe('helpers by who started them', () => {
       h('a5', {}),
       h('a6', { spawned_by_kind: 'ask' }),
     ])
-    expect(groups.map((g) => g.title)).toEqual(['Started from HQ chat', 'Started by you', 'Started by Review the PR', 'Started by gone-ses', 'Started earlier'])
-    expect(groups[0].rows.map((r) => r.name)).toEqual(['a1', 'a6'])
+    // Nobody types helpers into existence: what HQ starts for the owner is HQ's, so no group says "you".
+    expect(groups.map((g) => g.title)).toEqual(['Started by HQ', 'Started by Review the PR', 'Started by gone-ses', 'Unknown starter'])
+    expect(groups[0].rows.map((r) => r.name)).toEqual(['a1', 'a2', 'a6'])
     expect(helperGroups([h('p', { harness: 'work-profile' })])[0].rows[0].harness).toBe('work-profile')
     expect(groups[0].rows[0].label).toBe('Review the PR')
-    expect(groups[2].rows[0].label).toBe('child work')
-    expect(groups[3].rows[0].label).toBe('a4')
-    expect(groups[1].rows[0].purpose).toBe('code')
+    expect(groups[1].rows[0].label).toBe('child work')
+    expect(groups[2].rows[0].label).toBe('a4')
+    expect(groups[0].rows[1].purpose).toBe('code')
+  })
+
+  test('another coding session over MCP, and a claude.ai connector, are named as such', () => {
+    const groups = helperGroups([
+      h('b1', { spawned_by_kind: 'mcp' }),
+      h('b2', { spawned_by_kind: 'connector' }),
+      h('b3', { spawned_by_kind: 'stack' }),
+      h('b4', { spawned_by_kind: 'something-new' }),
+    ])
+    expect(groups.map((g) => g.title)).toEqual(['Started by another coding session', 'Started from a Claude connector', 'Started by HQ', 'Unknown starter'])
+  })
+
+  test('no group ever says you started a helper', () => {
+    const kinds = ['user', 'ask', 'mcp', 'connector', 'stack', '', 'other']
+    for (const kind of kinds) {
+      const titles = helperGroups([h('c1', kind ? { spawned_by_kind: kind } : {})]).map((g) => g.title)
+      expect(titles.join(' ')).not.toMatch(/\byou\b/i)
+    }
   })
 
   test('no helpers, no groups', () => {

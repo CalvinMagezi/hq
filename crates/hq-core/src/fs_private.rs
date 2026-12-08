@@ -46,6 +46,59 @@ pub fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> 
     file.write_all(contents.as_ref())
 }
 
+/// Replaces `path` with `contents` without ever leaving a half-written file there: the bytes go to
+/// a private temp file beside it, are flushed to disk, are read back and handed to `check`, and
+/// only then renamed over `path`. If `check` refuses, or anything fails, `path` is untouched and
+/// the temp file is removed. The file is mode 0600. A symlink at `path` is followed, so the
+/// file it points to is the one replaced.
+pub fn write_private_atomic(
+    path: &Path,
+    contents: impl AsRef<[u8]>,
+    check: impl FnOnce(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    use std::io::Write;
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let name = target
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
+    let mut tmp_name = std::ffi::OsString::from(".");
+    tmp_name.push(name);
+    tmp_name.push(format!(".tmp-{}", std::process::id()));
+    let tmp = target.with_file_name(tmp_name);
+    let result = (|| {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(PRIVATE_FILE_MODE);
+        }
+        let mut file = options.open(&tmp)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(PRIVATE_FILE_MODE))?;
+        }
+        file.write_all(contents.as_ref())?;
+        file.sync_all()?;
+        drop(file);
+        check(&std::fs::read(&tmp)?)?;
+        std::fs::rename(&tmp, &target)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    #[cfg(unix)]
+    if result.is_ok()
+        && let Some(dir) = target.parent()
+        && let Ok(dir) = std::fs::File::open(dir)
+    {
+        // Makes the rename itself survive a power cut; a platform that refuses it loses nothing else.
+        let _ = dir.sync_all();
+    }
+    result
+}
+
 /// Takes group and other permissions off `path` when this user owns it: `0700` for a folder,
 /// `0600` for a file, keeping the owner's own bits. A missing path, a link, or one another user
 /// owns is left alone (`Ok(false)`); `Ok(true)` when the mode changed. A no-op off unix.

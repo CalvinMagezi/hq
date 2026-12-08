@@ -1803,6 +1803,7 @@ fn spawn_req<'a>(
     observe: &'a [String],
 ) -> SpawnRequest<'a> {
     SpawnRequest {
+        origin: None,
         host: None,
         harness,
         prompt: None,
@@ -1819,6 +1820,47 @@ fn spawn_req<'a>(
         owns: &[],
         policy: None,
     }
+}
+
+fn meta_of(l: &Launch<'_>, key: &str) -> Option<String> {
+    launch::launch_meta(l, "claude-code")
+        .into_iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+}
+
+#[test]
+fn a_launch_never_tells_the_host_the_owner_started_it_when_nobody_said_so() {
+    let (_dir, host) = startable_host();
+    let none = launch(host, "hs-m1", None);
+    assert_eq!(
+        meta_of(&none, "spawned_by_kind"),
+        None,
+        "an unknown starter is left out, not filed under the owner"
+    );
+
+    for origin in [
+        registry::ORIGIN_MCP,
+        registry::ORIGIN_USER,
+        registry::ORIGIN_ASK,
+        registry::ORIGIN_CONNECTOR,
+    ] {
+        let (_dir, host) = startable_host();
+        let mut l = launch(host, "hs-m2", None);
+        l.origin = Some(origin);
+        assert_eq!(meta_of(&l, "spawned_by_kind").as_deref(), Some(origin));
+    }
+}
+
+#[tokio::test]
+async fn a_start_over_mcp_is_recorded_and_described_as_mcp_from_the_first_write() {
+    let (_dir, host) = startable_host();
+    let db = Arc::new(Database::open_memory().unwrap());
+    let mut req = spawn_req("claude-code", None, None, &[]);
+    req.origin = Some(registry::ORIGIN_MCP);
+    let report = spawn_on(&db, Arc::new(host), req).await.unwrap();
+    let id = report["session_id"].as_str().unwrap();
+    assert_eq!(get_row(&db, id).unwrap().origin, registry::ORIGIN_MCP);
 }
 
 #[tokio::test]
@@ -4190,6 +4232,7 @@ fn an_answer_the_dialog_did_not_take_says_so() {
 
 fn writer<'a>(owns: &'a [String]) -> SpawnRequest<'a> {
     SpawnRequest {
+        origin: None,
         owns,
         ..spawn_req("claude-code", None, None, &[])
     }
@@ -4250,6 +4293,7 @@ async fn a_writer_with_a_worktree_starts_there_and_leaves_the_folder_free() {
         ("agent prompt", OK.into(), None),
     ]);
     let req = SpawnRequest {
+        origin: None,
         worktree: Some(crate::agent_host::WorktreeBase::Branch {
             name: "feature".into(),
             from: None,
@@ -4299,6 +4343,7 @@ async fn a_launch_that_fails_takes_the_new_worktree_with_it() {
         ("workspace create", String::new(), Some("no room")),
     ]);
     let req = SpawnRequest {
+        origin: None,
         worktree: Some(crate::agent_host::WorktreeBase::Branch {
             name: "feature".into(),
             from: None,
@@ -4513,6 +4558,7 @@ async fn a_session_starts_under_its_purposes_policy_unless_it_names_another() {
         .unwrap();
     assert_eq!(reviewer["policy"], "reviewer");
     let none = start(SpawnRequest {
+        origin: None,
         policy: Some("none"),
         ..spawn_req("codex", Some(Purpose::Review), None, &[])
     })
@@ -4520,6 +4566,7 @@ async fn a_session_starts_under_its_purposes_policy_unless_it_names_another() {
     .unwrap();
     assert!(none.get("policy").is_none());
     let err = start(SpawnRequest {
+        origin: None,
         policy: Some("yolo"),
         ..spawn_req("codex", Some(Purpose::Review), None, &[])
     })

@@ -104,9 +104,11 @@ telemetry) draws the screen, with its WebGL renderer, which the strict CSP requi
 ### Helpers in the sidebar
 
 Under Agents, a Helpers section lists the helpers HQ runs on this computer (the machine's own host,
-`~/.hq/run/host`, not the terminals' host), grouped by who started them: "Started from HQ chat", "Started by
-you", "Started by an agent", or under the name of the helper that started it. The note about who started a
-helper is kept by the host (`meta` on `agent.spawn`); one that has none shows under "Started earlier".
+`~/.hq/run/host`, not the terminals' host), grouped by who started them: "Started by HQ" (its chat, a question put to it, its own task work), "Started by
+another coding session" (over MCP), "Started from a Claude connector", or under the name of the helper that
+started it. Nobody starts a helper by hand any more, so no group says "you". The note about who started a
+helper is kept by the host (`meta` on `agent.spawn`), written with the start; a helper nobody described shows
+under "Unknown starter".
 
 When two or more agents (in your terminals or HQ's helpers) stand in the same folder and at least one is
 working, the space for that folder gets a small amber "2 agents" tag (an amber ring on the folded rail), and

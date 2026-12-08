@@ -66,6 +66,8 @@ pub struct HandoffRequest {
     /// The team root the new session joins, and its depth there, already checked
     /// (`team::join`).
     pub team: Option<(String, i64)>,
+    /// Who started it (`registry::ORIGIN_*`); blank when nobody said.
+    pub origin: String,
 }
 
 fn non_blank(s: &str) -> Option<&str> {
@@ -304,6 +306,7 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
         db,
         host.clone(),
         SpawnRequest {
+            origin: non_blank(&req.origin),
             host: Some(host.name()),
             harness: &req.harness,
             prompt: Some(&prompt),
