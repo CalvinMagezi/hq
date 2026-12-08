@@ -1,3 +1,10 @@
+---
+audience: build
+order: 33
+summary: "Browser tests from chat: HQ drives one of your own web apps in a lane, with the Ekyuma engine or Chromium, and never holds a password."
+updated: 2026-12-08
+---
+
 # Browser tests (`e2e`)
 
 HQ can test one of your own web apps in a browser, from chat, without ever holding a password.
