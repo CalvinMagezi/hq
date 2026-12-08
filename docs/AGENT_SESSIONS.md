@@ -44,6 +44,11 @@ agent_host:
     spread_after: 3                        # 0 never spreads
 ```
 
+While an order is the built-in one (you listed none for that purpose), an agent HQ cannot hand its
+session tools to (a terminal Cursor, Antigravity or pi session cannot call `report_done` or message its
+parent) is tried after one that can, so a helper HQ drives is not one that can never say it is done. A list
+you wrote stands exactly as written.
+
 The built-in orders are a starting guess (code starts with Claude Code, reading work with the
 lighter lanes), not a ranking of what any vendor is good at: set your own. An agent session
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in

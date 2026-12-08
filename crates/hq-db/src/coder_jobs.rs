@@ -187,13 +187,25 @@ pub fn recent(conn: &Connection, limit: usize) -> Result<Vec<Job>> {
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Jobs still marked as working that a chat is waiting to hear about.
+/// Jobs a chat is waiting to hear about: still marked as working, or queued (a job parked before
+/// its first run, for no money or no tries left, never became working).
 pub fn working_with_origin(conn: &Connection) -> Result<Vec<Job>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COLUMNS} FROM coder_jobs WHERE phase = ?1 AND origin_thread IS NOT NULL"
+        "SELECT {COLUMNS} FROM coder_jobs WHERE phase IN (?1, ?2) AND origin_thread IS NOT NULL"
     ))?;
-    let rows = stmt.query_map(params![PHASE_WORKING], Job::from_row)?;
+    let rows = stmt.query_map(params![PHASE_WORKING, PHASE_QUEUED], Job::from_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Jobs whose task is still waiting or being worked, so a new one starts after them (the worker
+/// takes one at a time).
+pub fn waiting_or_working(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM coder_jobs j JOIN tasks t ON t.id = j.task_id
+          WHERE j.phase IN (?1, ?2) AND t.status IN ('to_do', 'in_progress')",
+        params![PHASE_QUEUED, PHASE_WORKING],
+        |r| r.get(0),
+    )?)
 }
 
 pub fn finish(conn: &Connection, task_id: &str) -> Result<()> {
