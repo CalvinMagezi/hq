@@ -293,7 +293,7 @@ fn host_row(name: &str, got: Gathered, max_age: chrono::Duration) -> Value {
         "agents": agents,
         "agents_error": agents_error,
         "harnesses": if up { json!(got.harnesses) } else { Value::Null },
-        "desk": desk_part(up, got.desk),
+        "desk": with_terminals_host(desk_part(up, got.desk), name),
         "quota": quota_part(got.quota, max_age),
     })
 }
@@ -327,6 +327,17 @@ fn desk_part(up: bool, desk: Option<Result<Value, AgentHostError>>) -> Value {
         Some(Err(e)) => json!({ "app": "unknown", "reason": short(&e) }),
         None => json!({ "app": "unknown", "reason": MISSING_STAGE }),
     }
+}
+
+/// Where to look at those terminals and type into them: the host named `<host>:desk`, which
+/// `host_agents`, `host_read` and `host_send` take like any other. Said only where the app is
+/// (or lately was) there.
+fn with_terminals_host(mut desk: Value, host: &str) -> Value {
+    let app = desk.get("app").and_then(Value::as_str).unwrap_or_default();
+    if matches!(app, "running" | "stale") {
+        desk["terminals_host"] = json!(format!("{host}{}", super::agent_host::DESK_SUFFIX));
+    }
+    desk
 }
 
 fn quota_part(quota: Option<QuotaOutcome>, max_age: chrono::Duration) -> Value {
@@ -437,7 +448,7 @@ impl HqTool for HostOverviewTool {
         "host_overview"
     }
     fn description(&self) -> &str {
-        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, what the desktop app on that computer shows in the owner's own terminals (`desk`: spaces, folders, the agent in each pane and its state, never terminal titles; `app` is running, stale or not_running), which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits."
+        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, what the desktop app on that computer shows in the owner's own terminals (`desk`: spaces, folders, the agent in each pane and its state, never terminal titles; `app` is running, stale or not_running; where the app is, `terminals_host` names the host to read and type into those terminals with: host_agents, host_read and host_send take it), which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits."
     }
     fn parameters(&self) -> Value {
         json!({

@@ -35,6 +35,8 @@ mod desk;
 #[cfg(unix)]
 mod desk_mods;
 #[cfg(unix)]
+mod desk_term;
+#[cfg(unix)]
 mod detect;
 #[cfg(unix)]
 mod egress;
