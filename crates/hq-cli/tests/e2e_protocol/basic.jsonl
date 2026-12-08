@@ -1,0 +1,26 @@
+< {"hello":"ekyuma","protocol":1,"version":"<any>"}
+# Open a page, read it, follow a link, read what changed, read the log, close.
+> {"id":1,"op":"snapshot"}
+< {"error":{"code":"not_initialized","message":"send init first"},"id":1,"ok":false}
+> {"id":2,"op":"init","policy":{"scope":"listed","allow_private":["{{BASE}}"]}}
+< {"id":2,"ok":true,"result":{"profiles":0}}
+> {"id":3,"op":"snapshot"}
+< {"error":{"code":"no_page","message":"no page is open"},"id":3,"ok":false}
+> {"id":4,"op":"open","url":"{{BASE}}/"}
+< {"id":4,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/"}}
+> {"id":5,"op":"snapshot"}
+< {"id":5,"ok":true,"result":{"text":"page \"Fixtures\" {{BASE}}/ [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Fixtures\" level=1\n- link \"Sign in\" -> {{BASE}}/login [eN-REF]\n- link \"Form\" -> {{BASE}}/form [eN-REF]\n- link \"Two\" -> {{BASE}}/two [eN-REF]\n"}}
+> {"id":6,"op":"act","action":{"type":"click","reference":"{{ref:link \"Two\"}}"}}
+< {"id":6,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/two"}}
+> {"id":7,"op":"snapshot"}
+< {"id":7,"ok":true,"result":{"text":"page \"Two\" {{BASE}}/two [epoch 2]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Two\" level=1\n- link \"Home\" -> {{BASE}}/ [eN-REF]\n"}}
+> {"id":8,"op":"act","action":{"type":"back"}}
+< {"id":8,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/"}}
+> {"id":9,"op":"diff"}
+< {"id":9,"ok":true,"result":{"text":"page \"Fixtures\" {{BASE}}/ [epoch 3]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Fixtures\" level=1\n- link \"Sign in\" -> {{BASE}}/login [eN-REF]\n- link \"Form\" -> {{BASE}}/form [eN-REF]\n- link \"Two\" -> {{BASE}}/two [eN-REF]\n"}}
+> {"id":10,"op":"log"}
+< {"id":10,"ok":true,"result":{"events":[{"kind":"navigate","url":"{{BASE}}/"},{"kind":"request","method":"GET","url":"{{BASE}}/"},{"kind":"response","status":200,"url":"{{BASE}}/"},{"kind":"action","target":"eN-REF","verb":"click"},{"kind":"navigate","url":"{{BASE}}/two"},{"kind":"request","method":"GET","url":"{{BASE}}/two"},{"kind":"response","status":200,"url":"{{BASE}}/two"},{"kind":"action","target":"","verb":"back"},{"kind":"navigate","url":"{{BASE}}/"},{"kind":"request","method":"GET","url":"{{BASE}}/"},{"kind":"response","status":200,"url":"{{BASE}}/"}],"next":11}}
+> {"id":11,"op":"log","since":3}
+< {"id":11,"ok":true,"result":{"events":[{"kind":"action","target":"eN-REF","verb":"click"},{"kind":"navigate","url":"{{BASE}}/two"},{"kind":"request","method":"GET","url":"{{BASE}}/two"},{"kind":"response","status":200,"url":"{{BASE}}/two"},{"kind":"action","target":"","verb":"back"},{"kind":"navigate","url":"{{BASE}}/"},{"kind":"request","method":"GET","url":"{{BASE}}/"},{"kind":"response","status":200,"url":"{{BASE}}/"}],"next":11}}
+> {"id":12,"op":"close"}
+< {"id":12,"ok":true,"result":{}}
