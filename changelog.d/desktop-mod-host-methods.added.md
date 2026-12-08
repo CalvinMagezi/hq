@@ -1,0 +1,1 @@
+**The Mac's host can write a desktop mod for HQ.** `desktop.mod_put`, `mod_set`, `mod_undo`, `mod_remove` and `mod_list` check a mod file with the same rules as the window, keep the version they replace so one Undo brings it back, and refuse a mod that is not whole with the reasons. The chat card that asks before it is sent comes next.

@@ -3662,6 +3662,7 @@ dependencies = [
  "chrono",
  "hq-acp",
  "hq-core",
+ "hq-mods",
  "hq-sandbox",
  "nix 0.28.0",
  "portable-pty",

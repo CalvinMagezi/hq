@@ -24,7 +24,7 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// `host.exec` runs one command with the machine's own logins; HQ asks for it only after the owner
 /// approved that exact command on a card (`host_run`), and the key is already as powerful as a
 /// shell (`agent.spawn`).
-const ALLOWED: [&str; 44] = [
+const ALLOWED: [&str; 49] = [
     "host.status",
     "host.update_check",
     "host.update_apply",
@@ -46,6 +46,11 @@ const ALLOWED: [&str; 44] = [
     "host.tool_run",
     "host.tool_clear",
     "desktop.look",
+    "desktop.mod_list",
+    "desktop.mod_put",
+    "desktop.mod_set",
+    "desktop.mod_undo",
+    "desktop.mod_remove",
     "events.poll",
     "agent.spawn",
     "agent.list",
@@ -166,6 +171,11 @@ mod tests {
             "host.tool_run",
             "host.tool_clear",
             "desktop.look",
+            "desktop.mod_list",
+            "desktop.mod_put",
+            "desktop.mod_set",
+            "desktop.mod_undo",
+            "desktop.mod_remove",
         ] {
             assert!(
                 parse_request(&request(method, r#"{"name":"a"}"#)).is_ok(),
@@ -181,7 +191,8 @@ mod tests {
             "agent.report",
             "hello",
             "agent.nope",
-            "desktop.mod_put",
+            "desktop.mod_exec",
+            "desktop.write",
             "",
         ] {
             assert!(parse_request(&request(method, "{}")).is_err(), "{method}");
