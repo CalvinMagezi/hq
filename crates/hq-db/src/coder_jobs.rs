@@ -11,7 +11,7 @@ pub const STOP_BUDGET: &str = "budget";
 pub const STOP_CREDITS: &str = "credits";
 
 const COLUMNS: &str = "task_id, repo, budget_usd, credit_cap, credit_start, model, phase, attempts, \
-     spent_usd, stop_reason, origin_thread, next_check_at";
+     spent_usd, stop_reason, origin_thread, next_check_at, budget_firm";
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Job {
@@ -29,6 +29,9 @@ pub struct Job {
     pub origin_thread: Option<String>,
     /// Not before this time (RFC 3339), after a run that failed for a passing reason.
     pub next_check_at: Option<String>,
+    /// The owner named this budget, so HQ keeps to it. Otherwise HQ may raise it up to the
+    /// owner's ceiling while the job works.
+    pub budget_firm: bool,
 }
 
 impl Job {
@@ -59,6 +62,7 @@ impl Job {
             stop_reason: r.get(9)?,
             origin_thread: r.get(10)?,
             next_check_at: r.get(11)?,
+            budget_firm: r.get::<_, i64>(12)? != 0,
         })
     }
 }
@@ -71,6 +75,8 @@ pub struct NewJob<'a> {
     pub credit_cap: Option<f64>,
     pub model: Option<&'a str>,
     pub origin_thread: Option<&'a str>,
+    /// The budget was named by the owner (see [`Job::budget_firm`]).
+    pub budget_firm: bool,
 }
 
 /// The task's job, made from `new` the first time. An existing job keeps its own settings.
@@ -78,8 +84,8 @@ pub fn ensure(conn: &Connection, new: &NewJob<'_>) -> Result<Job> {
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "INSERT OR IGNORE INTO coder_jobs
-           (task_id, repo, budget_usd, credit_cap, model, origin_thread, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)",
+           (task_id, repo, budget_usd, credit_cap, model, origin_thread, created_at, updated_at, budget_firm)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, ?8)",
         params![
             new.task_id,
             new.repo,
@@ -87,7 +93,8 @@ pub fn ensure(conn: &Connection, new: &NewJob<'_>) -> Result<Job> {
             new.credit_cap,
             new.model,
             new.origin_thread,
-            now
+            now,
+            i64::from(new.budget_firm)
         ],
     )?;
     get(conn, new.task_id)?.ok_or_else(|| anyhow::anyhow!("job {} was not saved", new.task_id))
@@ -151,6 +158,7 @@ pub fn reset(
     conn.execute(
         "UPDATE coder_jobs SET attempts = 0, stop_reason = NULL, next_check_at = NULL, phase = ?1,
            budget_usd = COALESCE(?2, budget_usd), credit_cap = COALESCE(?3, credit_cap),
+           budget_firm = CASE WHEN ?2 IS NULL THEN budget_firm ELSE 1 END,
            updated_at = ?4 WHERE task_id = ?5",
         params![
             PHASE_QUEUED,
@@ -172,10 +180,61 @@ pub fn set_limits(
 ) -> Result<()> {
     conn.execute(
         "UPDATE coder_jobs SET budget_usd = COALESCE(?1, budget_usd),
-           credit_cap = COALESCE(?2, credit_cap), updated_at = ?3 WHERE task_id = ?4",
+           credit_cap = COALESCE(?2, credit_cap),
+           budget_firm = CASE WHEN ?1 IS NULL THEN budget_firm ELSE 1 END,
+           updated_at = ?3 WHERE task_id = ?4",
         params![budget_usd, credit_cap, Utc::now().to_rfc3339(), task_id],
     )?;
     Ok(())
+}
+
+/// The next step up for a budget HQ manages: double it, at least 50 cents more, never past
+/// `ceiling`. `None` when the owner named the budget or it is already at the ceiling.
+pub fn next_step(job: &Job, ceiling: f64) -> Option<f64> {
+    if job.budget_firm || job.budget_usd >= ceiling {
+        return None;
+    }
+    let step = job.budget_usd.max(0.5);
+    Some((job.budget_usd + step).min(ceiling))
+}
+
+/// Raises a managed budget one step while the job runs. The new limit, or `None` when it may
+/// not be raised (see [`next_step`]). Raised without the `firm` mark: it stays HQ's to manage.
+pub fn raise_managed(conn: &Connection, task_id: &str, ceiling: f64) -> Result<Option<f64>> {
+    let Some(job) = get(conn, task_id)? else {
+        return Ok(None);
+    };
+    let Some(next) = next_step(&job, ceiling) else {
+        return Ok(None);
+    };
+    touch(conn, task_id, "budget_usd = ?1", &next)?;
+    Ok(Some(next))
+}
+
+/// Forgets a stop that more room has since answered.
+pub fn clear_stop(conn: &Connection, task_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE coder_jobs SET stop_reason = NULL, updated_at = ?1 WHERE task_id = ?2",
+        params![Utc::now().to_rfc3339(), task_id],
+    )?;
+    Ok(())
+}
+
+/// Back to the queue when a raise has made room: the job carries on from its checkpoint. The
+/// attempt that ran out of money does not count against its tries.
+pub fn resume(conn: &Connection, task_id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE coder_jobs SET phase = ?1, stop_reason = NULL, next_check_at = NULL,
+           attempts = MAX(attempts - 1, 0), updated_at = ?2
+         WHERE task_id = ?3",
+        params![PHASE_QUEUED, Utc::now().to_rfc3339(), task_id],
+    )?;
+    Ok(())
+}
+
+/// The job's model, or the chat's own provider again when `model` is `None`.
+pub fn set_model(conn: &Connection, task_id: &str, model: Option<&str>) -> Result<()> {
+    touch(conn, task_id, "model = ?1", &model)
 }
 
 /// Newest first.
@@ -257,6 +316,7 @@ mod tests {
             credit_cap: Some(50.0),
             model: None,
             origin_thread: None,
+            budget_firm: false,
         }
     }
 

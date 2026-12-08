@@ -412,7 +412,7 @@ fn report_bash_sandbox(config: &HqConfig) {
 /// Surface skills that can never fire. Non-fatal — `hq skills validate` is the
 /// command that exits non-zero.
 fn report_skill_issues(config: &HqConfig) -> usize {
-    use hq_tools::skills::Severity;
+    use hq_tools::skill_model::validate::Severity;
 
     let skills_dir = hq_core::skills_dir(&config.vault_path);
     let issues = super::skills::all_skill_issues(config, &skills_dir);
@@ -425,7 +425,7 @@ fn report_skill_issues(config: &HqConfig) -> usize {
     if issues.is_empty() {
         println!(
             "  ok  {} skills, no issues",
-            hq_tools::skills::list_skills(&skills_dir).len()
+            hq_tools::skill_model::parse::list_skills(&skills_dir).len()
         );
         return 0;
     }

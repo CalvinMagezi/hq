@@ -90,6 +90,24 @@ that cannot be read is set aside as `terminals.json.bad` and the window starts e
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
 telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant, and the window draws your layout before the host answers.
 
+### Helpers in the sidebar
+
+Under Agents, a Helpers section lists the helpers HQ runs on this computer (the machine's own host,
+`~/.hq/run/host`, not the terminals' host), grouped by who started them: "Started from HQ chat", "Started by
+you", "Started by an agent", or under the name of the helper that started it. The note about who started a
+helper is kept by the host (`meta` on `agent.spawn`); one that has none shows under "Started earlier".
+
+When two or more agents (in your terminals or HQ's helpers) stand in the same folder and at least one is
+working, the space for that folder gets a small amber "2 agents" tag (an amber ring on the folded rail), and
+its tooltip names them. It is only a hint; two agents in one folder is often on purpose.
+
+Click a helper to watch its terminal. The view opens over the stage at the size the helper has (the app
+attaches without a size, so it never resizes someone else's terminal) and takes no typing: keys are dropped
+in the page and refused again in the app (`AppError::ReadOnly`). **Take over** attaches again at the size of
+the box, from then on typing goes to the helper (HQ may still send it input too), and Close ends the view while
+the helper keeps working. Helper panes are the ids `h:<name>` in the same terminal commands, so no new
+command or permission was added.
+
 To try the window in an ordinary browser, without the app: build the page with `bun run build:ui` in
 `apps/desktop`, bundle `ui/dev/terminals-http.ts` over `ui/dist/terminals.js`, and run
 `cargo run -p hq-desktop --example terminals_bridge -- <ui/dist copy> <port>`. It is a real host with real
@@ -370,6 +388,29 @@ The bundle identifier is `online.agenthq.desktop`. WebKit keeps the HQ window's 
 identifier, so a build with the earlier placeholder (`dev.hq-oss.desktop`) asks you to sign in
 once more.
 
+## Updates
+
+Every release on main carries the Mac app as well as `hq`. The Release workflow builds `AgentHQ.app`
+on a macOS runner (no secrets), signs it ad hoc and packs it as
+`hq-desktop-<version>-darwin-aarch64.tar.gz`. A job that runs no build code then writes
+`desktop-channel.json` (`scripts/release/desktop-channel.sh`), signs it with the release's minisign
+key and attaches it to the release and to `channel-main`:
+
+```json
+{
+  "schema": 1, "version": "0.9.1-main.N", "tag": "v0.9.1-main.N", "git_sha": "<40 hex>",
+  "seq": 1765170000, "issued_at": "2026-12-08T05:00:00Z",
+  "app": { "name": "hq-desktop-0.9.1-main.N-darwin-aarch64.tar.gz", "url": "...", "sha256": "...", "size": 0 },
+  "hq":  { "name": "hq-0.9.1-main.N-darwin-aarch64.tar.gz", "url": "...", "sha256": "...", "size": 0 }
+}
+```
+
+The `hq` entry is copied from the release's signed `manifest.json`, so one signature pins both
+downloads. `seq` is the signing time and only rises, so the app refuses a replayed older description.
+This is the same trust as the phone's `android-channel.json`; there is no second key and no Tauri
+updater. A release whose macOS runner never started carries no app and leaves the channel where it
+was.
+
 ## What a release still needs
 
 1. A real icon (`src-tauri/icons` holds a placeholder).
@@ -379,9 +420,8 @@ once more.
 3. The Apple secrets in the `desktop-release` environment. Until they exist, notarization has not
    been run end to end.
 4. Where the DMG is published. The workflow keeps it as a run artifact for now.
-5. A decision on updates. The host updates itself from signed releases (`UPDATE_SYSTEM.md`); the
-   app does not, and a Tauri updater would be a second update path to secure. Until then a new
-   version is a new download.
+5. The app side of updates: the release publishes the app and its signed description (see
+   "Updates"); the Update control that reads it is the next step.
 6. Universal binary (`--target universal-apple-darwin`) if Intel Macs matter. The workflow builds
    for Apple silicon only.
 7. The relay decision from the sprint plan: n0's public relays are for development and testing,

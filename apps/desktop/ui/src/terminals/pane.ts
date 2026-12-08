@@ -76,15 +76,20 @@ export class PaneTerm {
   private queued = 0
   private catchingUp = false
   private glRetries = 0
+  /** Looking at a pane somebody else drives (a helper): it keeps its own size, takes no typing, and
+   * its end is shown rather than closing the view. `takeOver` ends the watching. */
+  private watching: boolean
 
   constructor(
     readonly id: string,
     private readonly backend: Backend,
     private readonly hooks: PaneHooks,
     doc: Document,
+    options: { watching?: boolean } = {},
   ) {
+    this.watching = options.watching ?? false
     this.el = doc.createElement('div')
-    this.el.className = 'pane'
+    this.el.className = this.watching ? 'pane watching' : 'pane'
     this.el.dataset.pane = id
     this.inner = doc.createElement('div')
     this.inner.className = 'pane-term'
@@ -98,6 +103,7 @@ export class PaneTerm {
       macOptionIsMeta: true,
       allowProposedApi: true,
       theme: look.theme,
+      disableStdin: this.watching,
     })
     this.term.loadAddon(this.fit)
     this.term.loadAddon(new Unicode11Addon())
@@ -192,7 +198,9 @@ export class PaneTerm {
     this.opened = false
     const size = `${this.term.rows}x${this.term.cols}`
     try {
-      await this.backend.open(this.id, this.term.rows, this.term.cols)
+      // 0 by 0 asks the app to attach without resizing the pane.
+      if (this.watching) await this.backend.open(this.id, 0, 0)
+      else await this.backend.open(this.id, this.term.rows, this.term.cols)
       this.opened = true
       this.lastSize = size
       if (this.typed) {
@@ -209,7 +217,7 @@ export class PaneTerm {
 
   /** Fits the terminal to its box. The host is told by `onResize` when the size changed. */
   refit(): void {
-    if (this.disposed || this.el.clientWidth === 0 || this.el.clientHeight === 0) return
+    if (this.watching || this.disposed || this.el.clientWidth === 0 || this.el.clientHeight === 0) return
     try {
       this.fit.fit()
     } catch {
@@ -228,6 +236,7 @@ export class PaneTerm {
   }
 
   private send(data: string): void {
+    if (this.watching) return
     if (!this.opened) {
       // A fresh pane takes keys before its shell is attached; keep them rather than drop them.
       if (this.typed.length < 65536) this.typed += data
@@ -284,13 +293,18 @@ export class PaneTerm {
         this.reopens = 0
         this.gaveUp = false
         this.note?.remove()
+        // A watched pane is drawn at the size it has, so what it shows lines up as it does there.
+        if (this.watching && event.kind === 'screen' && event.rows && event.cols) this.term.resize(event.cols, event.rows)
         this.term.write(bytes(event.data))
         break
       case 'out':
         this.feed(bytes(event.data))
         break
       case 'exit':
-        if ((event.code ?? 0) === 0) {
+        if (this.watching) {
+          this.ended = true
+          this.say(`Ended with code ${event.code ?? 0}.`)
+        } else if ((event.code ?? 0) === 0) {
           this.hooks.finished()
         } else {
           this.ended = true
@@ -329,6 +343,19 @@ export class PaneTerm {
       void this.connect()
     }
     settle()
+  }
+
+  /** Stops watching and drives the pane: fits it to the box and attaches again at that size. The
+   * host then paints it for the new size. */
+  takeOver(): void {
+    if (!this.watching || this.disposed) return
+    this.watching = false
+    this.term.options.disableStdin = false
+    this.el.classList.remove('watching')
+    this.term.reset()
+    this.refit()
+    this.lastSize = ''
+    void this.connect().then(() => this.term.focus())
   }
 
   /** The computer woke or the window came back: a pane that gave up on its view tries again. */

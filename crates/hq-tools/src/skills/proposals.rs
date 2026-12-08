@@ -66,7 +66,7 @@ pub fn write_proposal_text(skills_dir: &Path, name: &str, text: &str) -> Result<
 /// move a proposal the exact same way.
 pub fn approve_proposed_skill(skills_dir: &Path, name: &str) -> Result<PathBuf> {
     validate_skill_name(name)?;
-    super::builtin::refuse_builtin(name, "replaced by a proposal")?;
+    crate::skill_model::shipped::refuse_builtin(name, "replaced by a proposal")?;
 
     let proposed_dir = skills_dir.join("_proposed").join(name);
     let proposed_file = proposed_dir.join("SKILL.md");

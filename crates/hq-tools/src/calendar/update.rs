@@ -17,7 +17,7 @@ use super::target::{
     Target, base_payload, describe_target, finalize_modification, quoted, reject_unknown, target,
 };
 use crate::device_actions::{DeviceLink, DeviceToolSpec, RiskClass, RunFuture};
-use crate::skills::builtin::CALENDAR_EDITING_SKILL;
+use crate::skill_model::shipped::CALENDAR_EDITING_SKILL;
 
 pub const UPDATE_TOOL_NAME: &str = "calendar_update_event";
 

@@ -143,7 +143,7 @@ impl Sessions {
         let _one_at_a_time = self.opening.lock().unwrap_or_else(|e| e.into_inner());
         self.start_if_needed(pane, rows, cols)?;
         self.detach(&pane.id);
-        let attach = match self.attach_when_there(&pane.id, rows, cols) {
+        let attach = match self.attach_when_there(&pane.id, Some((rows, cols))) {
             Ok(attach) => attach,
             // It ended between the start and the attach. Show what it printed and how it ended,
             // so a shell that fails at once (a folder that is gone) says why.
@@ -153,6 +153,31 @@ impl Sessions {
             }
             Err(e) => return Err(e.into()),
         };
+        self.link_up(&pane.id, attach);
+        Ok(())
+    }
+
+    /// Views a pane that already runs, without starting anything: how the helpers HQ drives are
+    /// looked at. With no `size` the pane keeps the size it has (the view does not resize someone
+    /// else's terminal); with one, the pane takes it, as when a person takes over. Blocking.
+    pub fn watch(&self, pane: &str, size: Option<(u16, u16)>) -> Result<(), SessionError> {
+        let _one_at_a_time = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        self.detach(pane);
+        match self.attach_when_there(pane, size) {
+            Ok(attach) => {
+                self.link_up(pane, attach);
+                Ok(())
+            }
+            Err(e) if e.code() == Some("agent_exited") => {
+                self.show_ended(pane);
+                Ok(())
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Starts reading an attached view and passing it to the sink, in a thread of its own.
+    fn link_up(&self, pane: &str, attach: hq_host::Attach) {
         let (mut reader, writer) = attach.split();
         let id = {
             let mut next = self.next_link.lock().unwrap();
@@ -162,8 +187,8 @@ impl Sessions {
         self.links
             .lock()
             .unwrap()
-            .insert(pane.id.clone(), Link { id, writer });
-        let (name, sink, links) = (pane.id.clone(), self.sink.clone(), self.links.clone());
+            .insert(pane.to_string(), Link { id, writer });
+        let (name, sink, links) = (pane.to_string(), self.sink.clone(), self.links.clone());
         std::thread::spawn(move || {
             let reason = pump(&mut reader, &name, &sink);
             let mut links = links.lock().unwrap();
@@ -174,7 +199,6 @@ impl Sessions {
             drop(links);
             sink(&name, PaneEvent::Closed { reason });
         });
-        Ok(())
     }
 
     /// Attaches. A shell the host is bringing back after its own restart is named but not there
@@ -182,12 +206,11 @@ impl Sessions {
     fn attach_when_there(
         &self,
         pane: &str,
-        rows: u16,
-        cols: u16,
+        size: Option<(u16, u16)>,
     ) -> Result<hq_host::Attach, ClientError> {
         let mut tries = 0;
         loop {
-            match Client::connect(&self.dir)?.attach(pane, Some((rows, cols)), None) {
+            match Client::connect(&self.dir)?.attach(pane, size, None) {
                 Err(e) if e.code() == Some("agent_not_found") && tries < 30 => {
                     tries += 1;
                     std::thread::sleep(Duration::from_millis(100));
