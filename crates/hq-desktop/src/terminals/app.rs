@@ -436,6 +436,11 @@ impl App {
         super::reveal::show_folder(&folder)
     }
 
+    /// Opens a web link that was clicked in a terminal (see `links`).
+    pub fn open_url(&self, url: &str) -> Result<(), String> {
+        super::links::open_url(url)
+    }
+
     /// Folders that start with what has been typed, for the new-space field.
     pub fn complete(&self, typed: &str) -> Vec<String> {
         complete(typed, &self.home)

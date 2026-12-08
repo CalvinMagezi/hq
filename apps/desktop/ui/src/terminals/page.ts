@@ -101,6 +101,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       done = true
       if (save) commit(input.value.trim() === '' ? null : input.value.trim())
       else input.replaceWith(label)
+      // The field gives the keyboard back; while it holds it, `markFocus` leaves the terminal alone.
+      input.blur()
       markFocus()
     }
     input.addEventListener('keydown', (e) => {
@@ -487,6 +489,29 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 4))}px`
     menuEl = el
   }
+  // Right-click in a terminal: its own short menu, in place of the web view's (which offers Reload).
+  // Paste is the keyboard's job (Cmd V): a page cannot read the clipboard without asking each time.
+  stage.addEventListener('contextmenu', (e) => {
+    const box = e.target instanceof Element ? e.target.closest<HTMLElement>('.pane') : null
+    const t = box ? terms.get(box.dataset.pane ?? '') : undefined
+    e.preventDefault()
+    if (!t) return
+    const selected = t.selection()
+    openMenu(e.clientX, e.clientY, [
+      ...(selected ? [{ label: 'Copy', run: () => void copy(selected) }] : []),
+      { label: 'Select all', run: () => t.selectAll() },
+      { label: 'Find…', run: () => t.openFind() },
+      { label: 'Clear scrollback', run: () => t.clearScrollback() },
+    ])
+  })
+  // A click on the sidebar or the bars is not a reason to leave the terminal: the keyboard stays where it was
+  // (it used to drop to nothing, so typing after a click on a section header went nowhere). Fields, the
+  // terminals and the find bar take their own clicks; the click itself still happens.
+  const keepFocus = (e: MouseEvent) => {
+    const target = e.target
+    if (target instanceof Element && !target.closest('input, textarea, select, .xterm, .find')) e.preventDefault()
+  }
+  doc.addEventListener('mousedown', keepFocus)
   doc.addEventListener('pointerdown', (e) => {
     if (menuEl && !menuEl.contains(e.target as Node)) closeMenu()
   })
@@ -785,6 +810,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function closeNewSpace(): void {
     newSpace.hidden = true
     newSpaceList.replaceChildren()
+    // Hidden is not blurred: without this the folder field kept the keyboard and the new terminal never got it.
+    newSpaceInput.blur()
     markFocus()
   }
 
@@ -1036,6 +1063,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       for (const t of timers) clearInterval(t)
       doc.removeEventListener('visibilitychange', onVisible)
       doc.removeEventListener('keydown', onModKey, true)
+      doc.removeEventListener('mousedown', keepFocus)
       window.removeEventListener('focus', wake)
       for (const u of unlisteners) u()
       resizer.disconnect()

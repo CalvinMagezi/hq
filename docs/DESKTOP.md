@@ -101,6 +101,13 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
 | Shift Cmd `[` and `]` | The previous and next terminal |
+| Cmd and left or right arrow, Cmd Backspace | Inside a terminal: start of the line, end of the line, delete to the start of the line (what Terminal and Ghostty do) |
+| Option and left or right arrow, Cmd K | Inside a terminal: back or forward one word (`ESC b`, `ESC f`, which zsh and Claude Code both take), and clear the terminal's scrollback (`terminals/keys.ts`) |
+| Cmd F, Cmd G, Shift Cmd G | Inside a terminal: find in its scrollback (a bar in the pane's top right), next match, previous match. Escape closes the bar |
+| Cmd click on a web address | Opens it in the browser. Only http and https; the app checks the text again (`terminals/links.rs`) because it came from a program's output |
+| Cmd End, Cmd Home | Inside a terminal: scroll to the newest output, or to the oldest. A terminal scrolled up also shows a small "Newest" button in its corner |
+| Cmd +, Cmd -, Cmd 0 | Text size of every terminal: larger, smaller, back to normal. It is remembered, and is added to the size a desktop mod sets |
+| Right-click in a terminal | A short menu: Copy (when text is selected), Select all, Find, Clear scrollback. Paste is Cmd V |
 | Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
 
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
@@ -117,7 +124,7 @@ shells are gone and each pane starts a fresh one in its folder.
 The layout is `~/.hq/desktop/terminals.json` (owner-only, written whole and swapped into place). A file
 that cannot be read is set aside as `terminals.json.bad` and the window starts empty. The window talks to
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
-telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant, and the window draws your layout before the host answers.
+telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant (one that is sent more than 4 MB while out of sight stops listening, and is painted from the host's copy when you come back: a build log in a background tab no longer costs a core), and the window draws your layout before the host answers.
 
 ### Helpers in the sidebar
 

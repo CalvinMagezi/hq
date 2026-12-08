@@ -27,6 +27,7 @@ const backend: Backend = {
   complete: (typed) => call('terminals_complete', { typed }),
   chooseFolder: async () => null,
   reveal: async () => undefined,
+  openUrl: async (url) => void ((window as unknown as { __opened?: string[] }).__opened ??= []).push(url),
   onDrop: async () => () => undefined,
   setSidebar: async (width) => width,
   show: async (view) => views.forEach((h) => h(view)),
