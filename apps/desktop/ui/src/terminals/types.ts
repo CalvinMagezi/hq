@@ -60,7 +60,32 @@ export interface View {
   panes: Record<string, PaneInfo>
   /** The helpers HQ started on this computer, apart from this window's own terminals. */
   helpers?: PaneInfo[]
+  /** Browser lanes on this computer, newest first (`hq_desktop::terminals::lanes`). Absent from an older shell. */
+  lanes?: BrowserLane[]
   home: string
+}
+
+export type LaneState = 'starting' | 'running' | 'waiting' | 'passed' | 'failed' | 'stopped'
+
+/** One browser test lane, as the runner's file `~/.hq/desktop/lanes/<id>.json` says it. */
+export interface BrowserLane {
+  id: string
+  engine: 'ekyuma' | 'chromium'
+  title: string
+  /** An origin only. */
+  target: string
+  state: LaneState
+  step: string
+  steps_done: number
+  steps_total: number | null
+  started_at: number
+  ended_at: number | null
+  /** `hq`, `helper:<name>` or `owner`. */
+  started_by: string
+  trace: string | null
+  frame: string | null
+  /** The terminal or helper that drives the lane. */
+  pane: string | null
 }
 
 export type Action =

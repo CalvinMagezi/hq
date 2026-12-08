@@ -159,6 +159,7 @@ mod tests {
             reachable: true,
             panes: [(pane, agent)].into(),
             helpers: Vec::new(),
+            lanes: Vec::new(),
             home: PathBuf::from("/tmp/hq-test-home"),
         }
     }

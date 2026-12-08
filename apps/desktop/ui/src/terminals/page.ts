@@ -4,6 +4,7 @@ import type { Backend } from './api'
 import { crowded } from './crowd'
 import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { askText, drawTests, testRuns, type TestRun } from './browsertests'
+import { drawFleet, fleetOf, type FleetRow } from './fleet'
 import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as office from './office'
@@ -11,7 +12,7 @@ import { PaneTerm, setLook } from './pane'
 import * as recent from './recent'
 import * as side from './sidebar'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
-import type { Action, ModAction, ModsView, Space, Tab, View } from './types'
+import type { Action, BrowserLane, ModAction, ModsView, Space, Tab, View } from './types'
 
 const POLL_MS = 1500
 const CLOCK_MS = 10_000
@@ -51,6 +52,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const appEl = $('app')
   const officesEl = $('offices')
   const testsEl = $('tests-view')
+  const fleetEl = $('fleet-view')
 
   let view: View | undefined
   const terms = new Map<string, PaneTerm>()
@@ -62,8 +64,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let lastSide = ''
   /** What the shell's stage shows: `terminals`, `hub` or `web:/…`. */
   let current = 'terminals'
-  /** The Browser tests panel is over the terminals (a panel of this page, not a view of the shell). */
+  /** One of this page's panels (Overview, Browser tests) is over the terminals: not a view of the
+   * shell. `panel` says which; it keeps its last value while none is on. */
   let tests = false
+  let panel: office.Panel = 'fleet'
   /** Set while this page itself brings the terminals in front to show that panel, so the shell's
    * word that the terminals are showing is not taken for the person asking for a terminal. */
   let expectOwn = false
@@ -71,6 +75,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let offices = office.load(localStorage)
   let lastOffices = ''
   let lastTests = ''
+  let lastFleet = ''
   let lastTabs = ''
   let busy = false
   let stopped = false
@@ -116,7 +121,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   // ---- the two offices -----------------------------------------------------------------------
-  const where = (): string => office.whereIs(current, tests)
+  const where = (): string => office.whereIs(current, tests ? panel : null)
 
   /** How many agents and helpers wait at a question: the count the Back office switch carries while
    * the person is in the front office. */
@@ -158,12 +163,15 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (view) drawSide(view)
   }
 
-  /** Shows or hides the Browser tests panel. Callers follow with `placeChanged`. */
-  function setTests(on: boolean): void {
+  /** Shows or hides a panel (`which` defaults to the one last shown). Callers follow with `placeChanged`. */
+  function setTests(on: boolean, which: office.Panel = panel): void {
     tests = on
-    testsEl.hidden = !on
+    panel = which
+    testsEl.hidden = !(on && which === 'tests')
+    fleetEl.hidden = !(on && which === 'fleet')
     lastTests = ''
-    if (on && view) paintTests(view)
+    lastFleet = ''
+    if (on && view) paintPanel(view)
   }
 
   function closeTests(): void {
@@ -176,14 +184,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** Takes the window to a place of either office. */
   async function goTo(target: string): Promise<void> {
     try {
-      if (target === 'tests') {
+      if (target === 'tests' || target === 'fleet') {
         closeHelper()
         if (current !== 'terminals') {
           expectOwn = true
           await toTerminals()
           setTimeout(() => (expectOwn = false), 500)
         }
-        setTests(true)
+        setTests(true, target)
         placeChanged()
         return
       }
@@ -202,13 +210,49 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
   }
 
+  function paintPanel(v: View): void {
+    if (panel === 'fleet') paintFleet(v)
+    else paintTests(v)
+  }
+
+  /** Redraws a panel only when its words changed, and gives the keyboard back to the row that had it
+   * (a poll must not take it away). Times are compared as the person reads them, not in seconds. */
+  function repaint(root: HTMLElement, draw: () => void): void {
+    const had = root.contains(doc.activeElement) ? (doc.activeElement as HTMLElement).dataset.key : undefined
+    draw()
+    if (had) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(had)}"]`)?.focus()
+  }
+
+  function paintFleet(v: View): void {
+    const fleet = fleetOf(v)
+    const key = JSON.stringify([fleet.rows.map((r) => [r.key, r.label, r.phase, elapsed(r.secs), r.startedBy, r.purpose, r.where]), v.lanes?.map((l) => [l.id, l.state]) ?? []])
+    if (key === lastFleet) return
+    lastFleet = key
+    repaint(fleetEl, () =>
+      drawFleet(doc, fleetEl, fleet, v, {
+        open: (row) => void openRun(row, v),
+        newTerminal: () => {
+          closeTests()
+          if (view && view.layout.spaces.length > 0) run('new_tab')
+          else openNewSpace()
+        },
+        openTasks: () => void goTo('web:/tasks'),
+        openTests: () => void goTo('tests'),
+      }),
+    )
+  }
+
   function paintTests(v: View): void {
     const runs = testRuns(v)
-    const key = JSON.stringify(runs)
+    const lanes = v.lanes ?? []
+    const nowSecs = Math.floor(Date.now() / 1000)
+    const key = JSON.stringify([runs.map((r) => ({ ...r, secs: elapsed(r.secs) })), lanes, Math.floor(nowSecs / 60)])
     if (key === lastTests) return
     lastTests = key
-    drawTests(doc, testsEl, runs, {
-      open: (run) => void openTestRun(run, v),
+    drawTests(doc, testsEl, runs, lanes, nowSecs, {
+      open: (run) => void openRun(run, v),
+      openLane: (lane) => void openLane(lane, v),
+      copy: (text) => void copy(text),
       ask: () => void askAboutTests(runs),
       newTerminal: () => {
         closeTests()
@@ -218,7 +262,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     })
   }
 
-  async function openTestRun(r: TestRun, v: View): Promise<void> {
+  /** Takes the window to a terminal, or opens a helper's live view, whichever `r` names. */
+  async function openRun(r: { kind: 'terminal' | 'helper'; pane: string; space?: string; tab?: string }, v: View): Promise<void> {
     if (r.kind === 'terminal' && r.space && r.tab) {
       await act({ type: 'show_space', space: r.space })
       await act({ type: 'show_tab', tab: r.tab })
@@ -229,6 +274,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       const row = g.rows.find((x) => x.name === r.pane)
       if (row) return watchHelper(row, g.title)
     }
+  }
+
+  /** A lane's own terminal or helper, found among the agents on this computer. */
+  async function openLane(lane: BrowserLane, v: View): Promise<void> {
+    const name = (lane.pane ?? '').replace(/^h:/, '')
+    const row: FleetRow | undefined = fleetOf(v).rows.find((r) => r.pane === name)
+    if (row) return openRun(row, v)
+    footEl.textContent = 'That lane’s terminal or helper is not running on this computer now.'
   }
 
   /** Copies the request and opens Chat, where it is pasted: this window has no way to type into HQ's
@@ -411,7 +464,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     drawStage(next)
     drawStatus()
     drawOffices()
-    if (tests) paintTests(next)
+    if (tests) paintPanel(next)
   }
 
   function spaceRow(space: Space, on: boolean, v: View, shared?: string[]): HTMLElement {
@@ -660,6 +713,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (hvTake.hidden) watched.term.focus()
       return
     }
+    // A panel (Overview, Browser tests) is over the terminals: the keyboard stays in the panel, not in the
+    // terminal hidden beneath it, which every poll would otherwise pull it back into.
+    if (tests) return
     // Not while a field (the new space folder, a name being typed) has the keyboard.
     if (tab && !(doc.activeElement instanceof HTMLInputElement)) terms.get(tab.focus)?.focus()
   }

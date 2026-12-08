@@ -91,6 +91,8 @@ pub struct View {
     /// The helpers HQ started on this machine's own host (not the terminals of this window), with
     /// who started each. Empty when that host is not running.
     pub helpers: Vec<AgentView>,
+    /// The browser lanes running or lately ended on this computer (`lanes.rs`), newest first.
+    pub lanes: Vec<super::lanes::Lane>,
     pub home: PathBuf,
 }
 
@@ -244,6 +246,7 @@ impl App {
             reachable,
             panes: agents.into_iter().map(|a| (a.name.clone(), a)).collect(),
             helpers: self.seen_helpers.lock().unwrap().clone(),
+            lanes: super::lanes::read(&self.desktop_dir.join("lanes")),
             home: self.home.clone(),
         }
     }

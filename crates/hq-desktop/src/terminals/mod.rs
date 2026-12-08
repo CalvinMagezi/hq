@@ -6,6 +6,7 @@ pub mod app;
 pub mod batch;
 pub mod chooser;
 pub mod git;
+pub mod lanes;
 pub mod layout;
 pub mod menu;
 pub mod notices;
