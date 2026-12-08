@@ -115,13 +115,6 @@ function laneRow(doc: Document, lane: BrowserLane, nowSecs: number, handlers: Te
     main.title = 'Click to open the terminal or helper that runs this lane'
     const go = () => handlers.openLane(lane)
     main.addEventListener('click', go)
-    main.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault()
-        e.stopPropagation()
-        go()
-      }
-    })
   }
   row.append(main)
   if (lane.trace) {
@@ -167,13 +160,6 @@ export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], lan
       row.append(el(doc, 'span', run.kind === 'helper' ? 'crab helper' : 'crab'), el(doc, 'span', 'name', run.label), el(doc, 'span', 'age', elapsed(run.secs)), mark)
       row.title = run.kind === 'helper' ? 'A helper HQ started. Click to watch it.' : 'One of your terminals. Click to go to it.'
       row.addEventListener('click', () => handlers.open(run))
-      row.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          e.stopPropagation()
-          handlers.open(run)
-        }
-      })
       list.append(row)
     }
     parts.push(list)
