@@ -1,0 +1,1 @@
+**The phone shows what HQ saved about you too.** Under a reply HQ learned something from on its own, the phone draws the same quiet "HQ saved: ..." line with Forget that the web has. Replies older than three days are not asked about, so an old chat stays light.

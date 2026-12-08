@@ -151,6 +151,8 @@ fun ReplyBubble(
     blocks.onOpenTopic?.let { open -> if (message.work.fromTopics.isNotEmpty()) FromTopicChips(message.work.fromTopics, open) }
     // Only a saved reply knows its turn: the line asks HQ what Undo would do, so an old reply shows what is true now.
     message.work.changedNotes?.let { if (!message.id.startsWith("local-")) ChangedNotesLine(it) }
+    // What HQ saved on its own while answering: one quiet line each, with Forget. Only a saved reply knows its turn.
+    message.work.turn?.let { if (!message.id.startsWith("local-")) SavedMemoriesLine(it, message.createdAt) }
     if (quick != null) QuickReplyRow(quick, { text -> onQuickReply(message.id, text) }, { onQuickOther(message.id) })
     // A settings card is HQ's own drawing of a setting, never text from the reply: only a saved reply names one.
     if (!message.id.startsWith("local-")) message.settingsCards.forEach { id -> SettingsCardHost(id, blocks.onOpenLink, Modifier.padding(top = 12.dp)) }
