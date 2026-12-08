@@ -617,6 +617,21 @@ impl ScriptedHost {
         self.json(&["desk"], self.command_timeout)
     }
 
+    /// The script gets `run <json>` with `name`, `argv`, `cwd` and `meta`, and prints anything.
+    pub fn run_command(&self, run: &super::backend::CommandRun) -> Result<(), AgentHostError> {
+        let meta: serde_json::Map<String, Value> = run
+            .meta
+            .iter()
+            .map(|(k, v)| (k.clone(), Value::String(v.clone())))
+            .collect();
+        let params = serde_json::json!({
+            "name": run.name, "argv": run.argv, "cwd": run.cwd, "meta": meta,
+        })
+        .to_string();
+        self.text(&["run", &params], self.command_timeout)
+            .map(|_| ())
+    }
+
     pub fn pr_merge(&self, ask: &MergeAsk) -> Result<MergeOutcome, AgentHostError> {
         let params = serde_json::to_string(ask).map_err(|e| bad_reply("pr merge", e))?;
         let v = self.json(&["pr", "merge", &params], self.launch_bound)?;
@@ -841,6 +856,9 @@ impl HostBackend for ScriptedHost {
     }
     fn desk(&self) -> Result<Value, AgentHostError> {
         ScriptedHost::desk(self)
+    }
+    fn run_command(&self, run: &super::backend::CommandRun) -> Result<(), AgentHostError> {
+        ScriptedHost::run_command(self, run)
     }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         ScriptedHost::head(self, target)
