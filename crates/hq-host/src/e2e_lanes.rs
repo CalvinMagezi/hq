@@ -39,6 +39,33 @@ const ENDED_KEEP_SECS: u64 = 24 * 60 * 60;
 const MAX_TEXT: usize = 120;
 const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
 const PROTOCOL: u64 = 1;
+/// The Chromium worker, speaking the same protocol as the Ekyuma engine.
+const CHROMIUM_WORKER: &str = include_str!("e2e_lanes/chromium_worker.cjs");
+/// What the Chromium worker may inherit: where node and the browser are, and nothing else.
+const CHROMIUM_ENV: [&str; 5] = [
+    "PATH",
+    "HOME",
+    "NODE_PATH",
+    "PLAYWRIGHT_BROWSERS_PATH",
+    "HQ_E2E_NO_SANDBOX",
+];
+
+/// A node program: on PATH, or in the places Homebrew and the installers put it.
+fn find_node() -> Option<String> {
+    which::which("node")
+        .ok()
+        .or_else(|| {
+            [
+                "/opt/homebrew/bin/node",
+                "/usr/local/bin/node",
+                "/usr/bin/node",
+            ]
+            .iter()
+            .map(PathBuf::from)
+            .find(|p| p.is_file())
+        })
+        .map(|p| p.to_string_lossy().into_owned())
+}
 
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -164,6 +191,8 @@ pub struct Lanes {
     files: PathBuf,
     browser: PathBuf,
     command: Vec<String>,
+    /// The node program for the chromium engine; `None` looks for one.
+    node: Option<String>,
     map: Mutex<HashMap<String, Lane>>,
     counter: Mutex<u64>,
 }
@@ -174,9 +203,37 @@ impl Lanes {
             files,
             browser,
             command,
+            node: None,
             map: Mutex::new(HashMap::new()),
             counter: Mutex::new(0),
         }
+    }
+
+    /// Uses this node program for the chromium engine (tests; otherwise one is looked for).
+    #[cfg(test)]
+    pub fn with_node(mut self, node: &str) -> Self {
+        self.node = Some(node.to_string());
+        self
+    }
+
+    /// The command that runs the Chromium worker: node and the worker file, which is written fresh
+    /// beside the owner's Playwright install so a host update brings the new worker with it.
+    fn chromium_command(&self) -> Result<Vec<String>, Failure> {
+        let node = self.node.clone().or_else(find_node).ok_or((
+            "unsupported",
+            "the chromium engine needs node: install it, then ask again".to_string(),
+        ))?;
+        let dir = self.browser.join("chromium");
+        std::fs::create_dir_all(&dir).map_err(|e| {
+            (
+                "spawn_failed",
+                format!("could not make {}: {e}", dir.display()),
+            )
+        })?;
+        let worker = dir.join("worker.cjs");
+        std::fs::write(&worker, CHROMIUM_WORKER)
+            .map_err(|e| ("spawn_failed", format!("could not write the worker: {e}")))?;
+        Ok(vec![node, worker.to_string_lossy().into_owned()])
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Lane>> {
@@ -292,11 +349,8 @@ impl Lanes {
     pub fn open(&self, p: &Value) -> Result<Value, Failure> {
         self.tidy();
         let engine = p.get("engine").and_then(Value::as_str).unwrap_or("ekyuma");
-        if engine != "ekyuma" {
-            return Err((
-                "unsupported",
-                format!("the {engine} engine is not available here yet"),
-            ));
+        if engine != "ekyuma" && engine != "chromium" {
+            return Err(("unsupported", format!("there is no {engine} engine")));
         }
         let target = p.get("target").and_then(Value::as_str).unwrap_or("");
         let target = origin_of(target).ok_or((
@@ -341,13 +395,24 @@ impl Lanes {
             *n += 1;
             format!("l{}-{}", now(), *n)
         };
-        let (program, args) = self
-            .command
+        let command = if engine == "chromium" {
+            self.chromium_command()?
+        } else {
+            self.command.clone()
+        };
+        let (program, args) = command
             .split_first()
             .ok_or(("unsupported", "no worker command".into()))?;
-        let mut child = Command::new(program)
-            .args(args)
-            .env_clear()
+        let mut cmd = Command::new(program);
+        cmd.args(args).env_clear();
+        if engine == "chromium" {
+            for key in CHROMIUM_ENV {
+                if let Some(v) = std::env::var_os(key) {
+                    cmd.env(key, v);
+                }
+            }
+        }
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -380,7 +445,7 @@ impl Lanes {
         let started = now();
         let mut meta = Map::new();
         meta.insert("id".into(), json!(id));
-        meta.insert("engine".into(), json!("ekyuma"));
+        meta.insert("engine".into(), json!(engine));
         meta.insert(
             "title".into(),
             json!(short(
@@ -432,7 +497,12 @@ impl Lanes {
             allow.iter().cloned().partition(|o| !is_private_host(o));
         let init = json!({
             "op": "init",
-            "policy": { "scope": "listed", "allow": own, "allow_private": private },
+            "policy": {
+                "scope": "listed",
+                "allow": own,
+                "allow_private": private,
+                "scripts": engine == "ekyuma" && p.get("scripts").and_then(Value::as_bool) == Some(true),
+            },
             "profiles": profiles,
         });
         let reply = match lane.ask(&init) {
@@ -457,7 +527,7 @@ impl Lanes {
         self.write_meta(&lane.meta);
         self.lock().insert(id.clone(), lane);
         Ok(
-            json!({ "lane": id, "engine": "ekyuma", "target": target, "profiles": reply["result"]["profiles"] }),
+            json!({ "lane": id, "engine": engine, "target": target, "profiles": reply["result"]["profiles"] }),
         )
     }
 

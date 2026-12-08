@@ -1,0 +1,16 @@
+< {"hello":"ekyuma","protocol":1,"version":"<any>"}
+# A page that runs scripts: it settles after load, answers a click, and its console is in the log.
+> {"id":1,"op":"init","policy":{"scope":"listed","allow_private":["{{BASE}}"],"scripts":true}}
+< {"id":1,"ok":true,"result":{"profiles":0}}
+> {"id":2,"op":"open","url":"{{BASE}}/app"}
+< {"id":2,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/app"}}
+> {"id":3,"op":"snapshot"}
+< {"id":3,"ok":true,"result":{"text":"page \"App (script ran)\" {{BASE}}/app [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Counter\" level=1\n- text \"Count: 0\"\n- button \"Add one\" [eN-REF]\n- text \"Loaded later\"\n"}}
+> {"id":4,"op":"act","action":{"type":"click","reference":"{{ref:button \"Add one\"}}"}}
+< {"id":4,"ok":true,"result":{"navigated":false,"status":200,"url":"{{BASE}}/app"}}
+> {"id":5,"op":"snapshot"}
+< {"id":5,"ok":true,"result":{"text":"page \"App (script ran)\" {{BASE}}/app [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Counter\" level=1\n- text \"Count: 1\"\n- button \"Add one\" [eN-REF]\n- text \"Loaded later\"\n"}}
+> {"id":6,"op":"log"}
+< {"id":6,"ok":true,"result":{"events":[{"kind":"navigate","url":"{{BASE}}/app"},{"kind":"request","method":"GET","url":"{{BASE}}/app"},{"kind":"response","status":200,"url":"{{BASE}}/app"},{"kind":"request","method":"GET","url":"{{BASE}}/app.js"},{"kind":"response","status":200,"url":"{{BASE}}/app.js"},{"kind":"action","target":"eN-REF","verb":"click"},{"kind":"console","level":"log","text":"clicked 1"}],"next":7}}
+> {"id":7,"op":"close"}
+< {"id":7,"ok":true,"result":{}}
