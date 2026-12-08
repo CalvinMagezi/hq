@@ -9,14 +9,14 @@
 
 use super::*;
 use crate::agent_host::{AgentHostError, MergeAsk, MergeOutcome};
-use crate::registry::HqTool;
-use crate::util::arg_str;
 use async_trait::async_trait;
 use hq_core::approval_key::args_digest;
 use hq_core::config::PublishConfig;
 use hq_core::merge_check::{NEVER_MERGE_REASON, parse_pr_ref};
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::value_items::{self, ApprovalGate, RequestState};
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 const SOURCE: &str = "session-merge";
 const KEY_PREFIX: &str = "merge-approval:";

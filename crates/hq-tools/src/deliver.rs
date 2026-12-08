@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 pub use hq_tool_api::files::{EXPORTS_DIR, clean_stem, exports_month_dir, file_entry, unique_path};
 use hq_tool_api::files::{FILE_TYPES, FileType, extension_of, file_type};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// A delivered file may not be larger than this.
 const MAX_DELIVER_BYTES: u64 = 50 * 1024 * 1024;

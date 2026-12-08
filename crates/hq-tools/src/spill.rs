@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Spilled text older than this is deleted by [`prune`].
 pub const SPILL_RETENTION_DAYS: u64 = 7;
@@ -263,7 +263,7 @@ mod tests {
         let tool = ToolOutputReadTool::new(dir.path().to_path_buf());
 
         // `reference` is not an argument, and `ref` is the only one missing.
-        let err = crate::registry::validate_and_execute(&tool, json!({"reference": r}))
+        let err = hq_tool_api::registry::validate_and_execute(&tool, json!({"reference": r}))
             .await
             .unwrap_err()
             .to_string();
@@ -271,9 +271,10 @@ mod tests {
         assert!(err.contains("tool_output_read(ref*: string"), "{err}");
 
         // The right call, with the number sent as text, still works.
-        let out = crate::registry::validate_and_execute(&tool, json!({"ref": r, "limit": "20"}))
-            .await
-            .unwrap();
+        let out =
+            hq_tool_api::registry::validate_and_execute(&tool, json!({"ref": r, "limit": "20"}))
+                .await
+                .unwrap();
         assert_eq!(out["next_offset"], 20);
     }
 }

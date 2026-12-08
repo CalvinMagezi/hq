@@ -14,7 +14,7 @@ use std::process::Stdio;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub mod app;
 mod changes;

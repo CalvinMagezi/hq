@@ -45,8 +45,8 @@ pub fn log_skill_load(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::HqTool;
     use crate::skills::LoadSkillTool;
+    use hq_tool_api::registry::HqTool;
     use serde_json::json;
     use std::sync::Arc;
 

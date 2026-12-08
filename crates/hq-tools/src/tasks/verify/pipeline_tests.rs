@@ -1561,7 +1561,7 @@ fn tools_built_by_a_process_that_read_no_config_leave_the_owners_policy_alone() 
 
 // ---- the whole loop, through the tools an agent uses ----
 
-fn tools_for(w: &World) -> Vec<Box<dyn crate::registry::HqTool>> {
+fn tools_for(w: &World) -> Vec<Box<dyn hq_tool_api::registry::HqTool>> {
     let settings = hq_core::config::TasksConfig {
         verification: w.cfg.clone(),
         ..Default::default()
@@ -1578,7 +1578,7 @@ fn tools_for(w: &World) -> Vec<Box<dyn crate::registry::HqTool>> {
 }
 
 async fn tool(
-    tools: &[Box<dyn crate::registry::HqTool>],
+    tools: &[Box<dyn hq_tool_api::registry::HqTool>],
     name: &str,
     args: Value,
 ) -> anyhow::Result<Value> {

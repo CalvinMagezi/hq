@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use hq_core::prose_quality::SlopDetector;
 use serde_json::{Value, json};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub struct ProseLintTool;
 

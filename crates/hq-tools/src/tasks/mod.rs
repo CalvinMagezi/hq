@@ -10,7 +10,7 @@ use hq_vault::VaultClient;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub mod activity;
 mod from_note;

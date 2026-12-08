@@ -30,7 +30,7 @@ pub(crate) fn validate_path_in_vault(vault_path: &Path, path: &str) -> Result<()
     if top_folder_in(path, &[DATA_FOLDER]).is_some() {
         bail!("{DATA_FOLDER}/ holds HQ's keys and database, not notes; vault tools do not open it");
     }
-    crate::util::assert_within_vault(vault_path, path)?;
+    hq_tool_api::util::assert_within_vault(vault_path, path)?;
     Ok(())
 }
 

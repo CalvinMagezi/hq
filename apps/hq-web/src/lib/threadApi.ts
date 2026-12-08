@@ -84,6 +84,7 @@ interface ApiMessageMeta {
   notice?: unknown
   from_topics?: unknown
   changed_notes?: unknown
+  turn?: unknown
   fold_offer?: unknown
 }
 
@@ -223,6 +224,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     notice: toNotice(m.meta?.notice),
     fromTopics: toFromTopics(m.meta?.from_topics),
     changedNotes: toChangedNotes(m.meta?.changed_notes),
+    turn: typeof m.meta?.turn === 'string' && m.meta.turn.trim() !== '' ? m.meta.turn.trim() : undefined,
     foldOffer: toFoldOffer(m.meta?.fold_offer),
   }
 }

@@ -93,6 +93,18 @@ impl RoutingConfig {
         names
     }
 
+    /// Whether the owner listed no agents for `purpose`, so the built-in order (a guess, not a
+    /// choice) is the one in use.
+    pub fn is_built_in(&self, purpose: &str) -> bool {
+        let own = match purpose {
+            "code" => &self.code,
+            "research" => &self.research,
+            "review" => &self.review,
+            _ => &self.general,
+        };
+        own.iter().all(|n| n.trim().is_empty())
+    }
+
     pub fn spread(&self) -> usize {
         self.spread_after.min(50) as usize
     }
@@ -113,5 +125,8 @@ mod tests {
         assert_eq!(own.order_for("code"), ["codex", "pi"]);
         assert_eq!(own.spread(), 50);
         assert_eq!(own.order_for("review")[0], "pi");
+        assert!(!own.is_built_in("code"));
+        assert!(own.is_built_in("research"));
+        assert!(RoutingConfig::default().is_built_in("general"));
     }
 }

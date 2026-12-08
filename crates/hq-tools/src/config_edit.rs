@@ -29,8 +29,8 @@ use hq_core::config::HqConfig;
 use serde_json::{Value, json};
 
 use crate::owner_attestation::{self, REFUSED};
-use crate::registry::HqTool;
 use crate::task_lifecycle_settings::{edit_config_text, indent_of, is_blank_or_comment, locate};
+use hq_tool_api::registry::HqTool;
 
 pub const CONFIG_TOOL: &str = "config_edit";
 pub const MCP_ADD_TOOL: &str = "remote_mcp_add";

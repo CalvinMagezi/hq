@@ -5314,6 +5314,11 @@
     <string name="chat_changed_undone_some">Took back %1$s of %2$s notes. The rest changed since, so HQ left them.</string>
     <string name="chat_changed_nothing">Nothing to take back. These changed since, or are already back.</string>
     <string name="chat_changed_failed">Couldn\'t undo that. Try again in a moment.</string>
+    <string name="chat_saved">HQ saved: %1$s</string>
+    <string name="chat_saved_forget">Forget</string>
+    <string name="chat_saved_forget_label">Forget what HQ saved from this reply</string>
+    <string name="chat_saved_forgotten">Forgotten. HQ will not save this again.</string>
+    <string name="chat_saved_failed">Couldn\'t forget that. Try again in a moment.</string>
     <string name="chat_remembered_label">What HQ remembered for this reply</string>
     <string name="chat_remembered_gone">HQ no longer has this note.</string>
     <string name="chat_remembered_manage">Look at all your notes</string>

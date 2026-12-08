@@ -1,6 +1,6 @@
-use crate::registry::{HqTool, ToolPolicy};
 use crate::shortcuts::vault;
 use hq_db::Database;
+use hq_tool_api::registry::{HqTool, ToolPolicy};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;

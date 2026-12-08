@@ -1,6 +1,6 @@
 use super::*;
-use crate::registry::HqTool;
 use anyhow::Result;
+use hq_tool_api::registry::HqTool;
 use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -869,7 +869,7 @@ fn security_flags_report_one_line_per_category() {
 
 #[test]
 fn skill_lookup_tools_are_read_only_so_restricted_sessions_can_load_skills() {
-    use crate::registry::HqTool;
+    use hq_tool_api::registry::HqTool;
     let dir = std::path::PathBuf::from("/tmp");
     assert!(super::LoadSkillTool::new(dir.clone()).is_read_only());
     assert!(super::ListSkillsTool::new(dir).is_read_only());

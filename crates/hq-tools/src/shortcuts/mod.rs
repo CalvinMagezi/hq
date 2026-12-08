@@ -7,8 +7,8 @@
 pub mod gateway;
 pub mod vault;
 
-use crate::registry::HqTool;
 use hq_db::Database;
+use hq_tool_api::registry::HqTool;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -56,7 +56,7 @@ mod tests {
         for tool in &tools {
             assert_eq!(
                 tool.tool_policy(),
-                crate::registry::ToolPolicy::Weak,
+                hq_tool_api::registry::ToolPolicy::Weak,
                 "tool '{}' should have Weak policy",
                 tool.name()
             );

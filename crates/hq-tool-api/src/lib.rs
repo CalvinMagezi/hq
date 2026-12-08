@@ -3,8 +3,8 @@
 //!
 //! It depends only on `hq-core`. That is what lets other crates, and the tool crates split out of
 //! `hq-tools`, depend on the trait without pulling in the 100,000 lines of tools themselves.
-//! `hq-tools` re-exports every module, so `hq_tools::registry::HqTool` and `crate::registry::...`
-//! inside `hq-tools` keep working.
+//! Name these modules as `hq_tool_api::...` everywhere, `hq-tools` included; `hq-tools` keeps
+//! only the root `HqTool`, `ToolRegistry` and `ToolSummary` names.
 
 pub mod arg_check;
 pub mod files;

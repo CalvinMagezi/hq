@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::app::AppClient;
 use super::dispatch::{self, DISPATCH_TAG, PARKED_TAG};
 use super::{read_api, repo, text};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Actions that change nothing, so a chat can use them without asking the owner.
 pub const READ_ACTIONS: [&str; 2] = ["status", "list"];
@@ -129,7 +129,7 @@ fn new_task(conn: &rusqlite::Connection, repo: &str, job: &str) -> Result<t::Tas
     let tags = [DISPATCH_TAG.to_string()];
     t::create_task(
         conn,
-        &crate::util::generate_id("tk"),
+        &hq_tool_api::util::generate_id("tk"),
         &initiative.id,
         &t::NewTask {
             title: &title,
@@ -208,6 +208,7 @@ impl HqCoderTool {
         if existing.is_empty() && job.is_none() {
             bail!("give `job` or `tasks`");
         }
+        let ahead = self.db.with_conn(coder_jobs::waiting_or_working)?;
         let started = self.db.with_conn(|c| {
             let mut tasks = Vec::new();
             for reference in &existing {
@@ -222,7 +223,11 @@ impl HqCoderTool {
         dispatch::kick();
         let waiting = app.store().load().is_some_and(|r| !r.first_task_confirmed);
         let ids: Vec<&str> = started.iter().map(|t| t.display_id.as_str()).collect();
-        Ok(json!({ "started": ids, "waiting_for_first_task_yes_in_inbox": waiting }))
+        Ok(json!({
+            "started": ids,
+            "jobs_ahead_in_queue": ahead,
+            "waiting_for_first_task_yes_in_inbox": waiting,
+        }))
     }
 
     /// One job per task, each after the one before it, with the owner's notes linked.
@@ -272,7 +277,11 @@ impl HqCoderTool {
             .take(RECENT_COMMENTS)
             .map(|c| c.body.as_str())
             .collect();
-        Ok(json!({ "job": job_view(&task, &job), "recent_notes": recent }))
+        let pr_url = comments
+            .iter()
+            .rev()
+            .find_map(|c| dispatch::pr_url_in(&c.body));
+        Ok(json!({ "job": job_view(&task, &job), "pull_request": pr_url, "recent_notes": recent }))
     }
 
     fn list(&self) -> Result<Value> {
@@ -280,7 +289,9 @@ impl HqCoderTool {
             let mut rows = Vec::new();
             for job in coder_jobs::recent(c, LIST_LIMIT)? {
                 if let Some(task) = t::get_task(c, &job.task_id)? {
-                    rows.push(job_view(&task, &job));
+                    let mut view = job_view(&task, &job);
+                    view["pull_request"] = json!(dispatch::pr_link(c, &task.id));
+                    rows.push(view);
                 }
             }
             Ok(rows)
@@ -360,13 +371,24 @@ impl HqTool for HqCoderTool {
         CODER_TOOL
     }
 
+    /// Read by the phone's per-turn hint ranker, which loads this tool on request: the words a
+    /// person asks with when no computer is involved.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Coding worker: change code in a GitHub repository and open a pull request, no computer needed. Fix a typo or bug, edit a website repo, change a footer, add a feature, code change job, check on that coding job",
+        )
+    }
+
     fn description(&self) -> &str {
-        "Run HQ's own coding worker on GitHub. action start: repo, plus job (what should change) or \
+        "Run HQ's own coding worker on GitHub, for a change that ends as a pull request and needs no \
+         computer. Work that needs a laptop's tools or a local project folder goes to a helper \
+         (harness_session_spawn) instead. action start: repo, plus job (what should change) or \
          tasks (existing task ids, worked in order); optional notes (vault paths the worker may read), \
          budget_usd, credit_cap (Copilot credits), model (an enabled backend). status and list read jobs. \
          steer leaves the worker a note. stop ends a job. retry queues a stopped job again. feedback \
-         sends a finished job back with what to change. budget changes what a job may spend. The worker \
-         opens a pull request; only the person merges. For a new repository: the person creates it with a \
+         sends a finished job back with what to change. budget changes what a job may spend. Jobs run \
+         one at a time: start says how many are ahead. status and list give the pull request link once \
+         there is one. The worker opens a pull request; only the person merges. For a new repository: the person creates it with a \
          README and picks it for the App; scaffold it with github_clone and github_write, and write any \
          .github/ workflow out for the person to add, since HQ cannot push those."
     }

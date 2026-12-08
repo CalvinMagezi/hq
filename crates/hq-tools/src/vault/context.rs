@@ -8,7 +8,7 @@ use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub struct ContextPacketTool {
     vault: Arc<VaultClient>,

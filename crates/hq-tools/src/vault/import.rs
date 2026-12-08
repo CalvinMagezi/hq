@@ -32,7 +32,7 @@ use super::{
     names_private_folder, sync_note_index_and_cache, validate_path_in_vault, validate_write_path,
 };
 use crate::provenance::{Recorder, Writer};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Where chat uploads and downloaded attachments land. Their files are referenced by
 /// conversations and kept as the owner's originals, so this tool never moves them.

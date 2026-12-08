@@ -115,11 +115,19 @@ fn report_finished_in(conn: &rusqlite::Connection) -> Result<()> {
             continue;
         };
         let words = match task.status.as_str() {
-            t::STATUS_READY_FOR_REVIEW => format!("{} is ready for you to review.", task.title),
+            t::STATUS_READY_FOR_REVIEW => {
+                let link = pr_link(conn, &task.id).map_or(String::new(), |url| format!(" {url}"));
+                format!(
+                    "{} is ready for you to review.{link} {}",
+                    task.title,
+                    spend_words(&job)
+                )
+            }
             t::STATUS_BLOCKED => format!(
-                "{} stopped: {}.",
+                "{} stopped: {}. {}",
                 task.title,
-                task.blocked_reason.as_deref().unwrap_or("no reason given")
+                task.blocked_reason.as_deref().unwrap_or("no reason given"),
+                spend_words(&job)
             ),
             _ => continue,
         };
@@ -137,6 +145,17 @@ fn report_finished_in(conn: &rusqlite::Connection) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The pull request the worker named in its newest comment that has one.
+pub(super) fn pr_link(conn: &rusqlite::Connection, task_id: &str) -> Option<String> {
+    let comments = t::list_comments(conn, task_id).ok()?;
+    comments.iter().rev().find_map(|c| pr_url_in(&c.body))
+}
+
+/// What the job cost, in the words a chat line ends with.
+fn spend_words(job: &coder_jobs::Job) -> String {
+    format!("It used ${:.2} of ${:.2}.", job.spent_usd, job.budget_usd)
 }
 
 /// The repositories the worker may take tasks for. With an App: those the person picked and
@@ -573,7 +592,7 @@ const RUN_NOTES: usize = 5;
 const PR_URL_MARK: &str = "https://github.com/";
 
 /// The first pull request link in `text`.
-fn pr_url_in(text: &str) -> Option<String> {
+pub(super) fn pr_url_in(text: &str) -> Option<String> {
     text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | ','))
         .find(|word| word.starts_with(PR_URL_MARK) && word.contains("/pull/"))
         .map(|word| word.trim_end_matches('.').to_string())

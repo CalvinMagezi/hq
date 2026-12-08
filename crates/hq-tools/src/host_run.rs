@@ -36,8 +36,8 @@ use hq_core::redact::{looks_like_credential, redact_secrets};
 use serde_json::{Value, json};
 
 use crate::agent_host::{AgentHostError, ExecAsk, Host, blocking};
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 mod class;
 mod probe;

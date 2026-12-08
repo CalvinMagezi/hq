@@ -502,7 +502,7 @@ fn vault_of(fx: &Fixture) -> Arc<hq_vault::VaultClient> {
 
 #[tokio::test]
 async fn vault_write_note_records_the_agent_session_and_task_that_called_it() {
-    use crate::registry::HqTool;
+    use hq_tool_api::registry::HqTool;
     let fx = Fixture::new();
     fx.task("tk-1");
     let lease = fx.lease("tk-1", "relay");
@@ -540,7 +540,7 @@ async fn vault_write_note_records_the_agent_session_and_task_that_called_it() {
 
 #[tokio::test]
 async fn a_write_with_no_attested_caller_is_recorded_as_unknown() {
-    use crate::registry::HqTool;
+    use hq_tool_api::registry::HqTool;
     let fx = Fixture::new();
     let tool = crate::vault::VaultWriteNoteTool::new_with_cache(vault_of(&fx), fx.db.clone());
     tool.execute(json!({"path": "Notebooks/Inbox/x.md", "title": "X", "content": "c"}))
@@ -556,7 +556,7 @@ async fn a_write_with_no_attested_caller_is_recorded_as_unknown() {
 
 #[tokio::test]
 async fn the_hq_alias_tool_cannot_be_used_to_forge_who_wrote_a_note() {
-    use crate::registry::HqTool;
+    use hq_tool_api::registry::HqTool;
     let fx = Fixture::new();
     fx.task("tk-1");
     let lease = fx.lease("tk-1", "victim");

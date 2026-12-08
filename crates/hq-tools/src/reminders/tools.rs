@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use super::fire::when_words;
 use super::schedule::{Repeat, after_done, resolve_wall_clock, zone_of};
-use crate::registry::{HqTool, ToolPolicy};
+use hq_tool_api::registry::{HqTool, ToolPolicy};
 
 const MAX_MINUTES_AHEAD: i64 = 366 * 24 * 60;
 const LIST_LIMIT: usize = 100;

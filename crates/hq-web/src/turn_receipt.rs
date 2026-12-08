@@ -10,6 +10,14 @@ use serde_json::{Value, json};
 /// Paths a reply carries. The count covers every note.
 const LISTED: usize = 5;
 
+/// Names the owner's message a reply answers, as `meta.turn`, so a client can ask what HQ saved
+/// or changed for that turn after the reply is shown (memories are written once it is).
+pub(crate) fn add_turn(meta: &mut Option<Value>, user_message: Option<&str>) {
+    let Some(message) = user_message else { return };
+    let meta = meta.get_or_insert_with(|| Value::Object(Default::default()));
+    meta["turn"] = json!(message);
+}
+
 /// Adds `changed_notes` to a reply's meta when HQ wrote notes while answering `user_message`.
 /// A reply that wrote none gets nothing.
 pub(crate) fn add_changed_notes(
@@ -109,6 +117,13 @@ mod tests {
             (c["count"].as_u64(), c["items"].as_u64()),
             (Some(0), Some(2))
         );
+
+        // Every reply names its turn; other meta on the reply is kept.
+        let mut named = Some(json!({"from_topics": []}));
+        add_turn(&mut named, Some(&asked));
+        add_turn(&mut none, None);
+        assert_eq!(named.as_ref().unwrap()["turn"], asked.as_str());
+        assert!(named.unwrap().get("from_topics").is_some());
 
         // Other meta on the reply is kept.
         let mut other = Some(json!({"from_topics": []}));

@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use super::json::*;
 use super::placement::*;
-use crate::registry::HqTool;
-use crate::util::{arg_str, generate_id};
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::{arg_str, generate_id};
 
 const NOTE_EXCERPT_CHARS: usize = 600;
 const NOTE_DECISION_CHARS: usize = 800;

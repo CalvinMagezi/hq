@@ -20,7 +20,7 @@ use hq_core::config::FleetInboxConfig;
 use hq_db::{Database, inbox_clear as rules, inbox_tidy};
 use serde_json::{Value, json};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub const TOOL: &str = "inbox_clear";
 const MAX_NOTE_CHARS: usize = 160;

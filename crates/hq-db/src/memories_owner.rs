@@ -43,6 +43,51 @@ pub struct OwnerRow {
     pub source_topic: Option<String>,
 }
 
+/// One memory HQ saved on its own while answering a message, as the reply's "HQ saved" line shows it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SavedLine {
+    pub id: i64,
+    pub summary: String,
+}
+
+/// The longest summary the line carries, in characters. The whole memory is on the Memory page.
+const SAVED_LINE_CHARS: usize = 140;
+/// The most memories one reply lists.
+const SAVED_LINE_MAX: i64 = 3;
+
+/// What HQ saved on its own while answering the owner's message `message_id`: first-time memories
+/// a model or the local extractor wrote from the conversation. Not what the owner asked HQ to
+/// remember (that already shows as a step), not one the owner edited, and not a memory that only
+/// reinforced an older one (those keep their first source). A forgotten memory is gone, so it
+/// drops off the line by itself.
+pub fn saved_from_turn(conn: &Connection, message_id: &str) -> Result<Vec<SavedLine>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, COALESCE(NULLIF(summary, ''), content, '') FROM memories
+          WHERE source_message_id = ?1 AND provenance = 'model_inferred' AND origin = 'owner'
+            AND pinned = 0 AND status IN ('active', 'review')
+          ORDER BY id LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![message_id, SAVED_LINE_MAX], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (id, text) = row?;
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        let summary = if text.chars().count() > SAVED_LINE_CHARS {
+            let cut: String = text.chars().take(SAVED_LINE_CHARS).collect();
+            format!("{}…", cut.trim_end())
+        } else {
+            text
+        };
+        out.push(SavedLine { id, summary });
+    }
+    Ok(out)
+}
+
 /// A memory's standing, as the owner can set it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Standing {
@@ -293,6 +338,79 @@ mod tests {
             limit: 100,
             ..ListFilter::default()
         }
+    }
+
+    #[test]
+    fn the_saved_line_lists_only_what_hq_saved_on_its_own_from_that_message() {
+        let conn = db();
+        let said = |text: &str| {
+            let t = crate::chat::main_thread(&conn).unwrap().thread_id;
+            crate::chat::add_message(&conn, &t, "user", text)
+                .unwrap()
+                .message_id
+        };
+        let (turn, other) = (said("we ship on Thursdays"), said("hello"));
+        let from = |id: i64, message: &str| {
+            conn.execute(
+                "UPDATE memories SET source_message_id = ?2 WHERE id = ?1",
+                params![id, message],
+            )
+            .unwrap();
+        };
+        let auto = add(
+            &conn,
+            "Shipping runs on Thursdays",
+            "2026-12-01T00:00:00+00:00",
+        );
+        let asked = add(
+            &conn,
+            "The fees page needs the price list",
+            "2026-12-01T00:00:01+00:00",
+        );
+        let edited = add(&conn, "Edited by the owner", "2026-12-01T00:00:02+00:00");
+        let elsewhere = add(&conn, "From another message", "2026-12-01T00:00:03+00:00");
+        let old = add(&conn, "Out of date now", "2026-12-01T00:00:04+00:00");
+        for id in [auto, asked, edited, old] {
+            from(id, &turn);
+        }
+        from(elsewhere, &other);
+        conn.execute(
+            "UPDATE memories SET provenance = 'owner_said', pinned = 1 WHERE id = ?1",
+            [asked],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE memories SET provenance = 'owner_edited' WHERE id = ?1",
+            [edited],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE memories SET status = 'superseded' WHERE id = ?1",
+            [old],
+        )
+        .unwrap();
+
+        let saved = saved_from_turn(&conn, &turn).unwrap();
+        assert_eq!(
+            saved,
+            vec![SavedLine {
+                id: auto,
+                summary: "Shipping runs on Thursdays".into()
+            }]
+        );
+        assert!(
+            saved_from_turn(&conn, "no-such-message")
+                .unwrap()
+                .is_empty()
+        );
+        // A long memory is cut for the line; the whole text stays on the Memory page.
+        conn.execute(
+            "UPDATE memories SET summary = ?2 WHERE id = ?1",
+            params![auto, "word ".repeat(80)],
+        )
+        .unwrap();
+        let cut = &saved_from_turn(&conn, &turn).unwrap()[0].summary;
+        assert!(cut.ends_with('…') && cut.chars().count() <= SAVED_LINE_CHARS + 1);
     }
 
     #[test]

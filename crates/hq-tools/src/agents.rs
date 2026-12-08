@@ -6,7 +6,7 @@ use hq_core::types::{AgentDefinition, AgentVertical};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 // ─── Parsing ────────────────────────────────────────────────────
 

@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
 use serde_json::{Value, json};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub const TOOL: &str = "look_at_image";
 

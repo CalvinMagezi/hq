@@ -1,8 +1,6 @@
 //! Agent tools over the `background_turns` registry: detached relay turns and
 //! recurring watches.
 
-use crate::registry::{HqTool, ToolPolicy, truncate_note};
-use crate::util::arg_str;
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_core::identity::{RequestIdentity, RequestSource};
@@ -11,6 +9,8 @@ use hq_db::background_turns::{
     self, BackgroundTurnRow, DEFAULT_WATCH_EXPIRY_HOURS, MAX_WATCH_EXPIRY_HOURS,
     MAX_WATCH_INTERVAL_MINS, MIN_WATCH_INTERVAL_MINS,
 };
+use hq_tool_api::registry::{HqTool, ToolPolicy, truncate_note};
+use hq_tool_api::util::arg_str;
 use serde_json::{Value, json};
 use std::sync::Arc;
 

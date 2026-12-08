@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use super::{validate_path, validate_path_in_vault};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Turns a search query into a vector with the model the notes were embedded with.
 pub type QueryEmbedder =

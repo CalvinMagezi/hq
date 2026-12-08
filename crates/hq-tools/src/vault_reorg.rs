@@ -12,8 +12,8 @@ use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 fn arg_dry_run(args: &Value) -> bool {
     args.get("dry_run")

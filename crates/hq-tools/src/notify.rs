@@ -14,7 +14,7 @@ use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
 use serde_json::{Value, json};
 
-use crate::registry::{HqTool, ToolPolicy};
+use hq_tool_api::registry::{HqTool, ToolPolicy};
 
 /// Inbox source of the notifications this tool sends.
 pub const NOTIFY_SOURCE: &str = "agent_notify";
