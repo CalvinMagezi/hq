@@ -1,5 +1,6 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
+import { plainError } from '../plainError'
 import type { Backend } from './api'
 import { crowded } from './crowd'
 import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
@@ -78,7 +79,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const hostReady: Promise<void> = backend
     .start()
     .catch((e) => {
-      footEl.textContent = String(e)
+      footEl.textContent = plainError(e)
     })
     .then(() => {
       hostSettled = true
@@ -161,7 +162,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       await toTerminals()
       show(await backend.act(action))
     } catch (e) {
-      footEl.textContent = String(e)
+      footEl.textContent = plainError(e)
     }
   }
 
@@ -225,7 +226,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     lastMods = key
     mods = next
     drawMods(doc, modsEl, next, {
-      set: (id, on) => void backend.setMod(id, on).then(showMods).catch((e) => (footEl.textContent = String(e))),
+      set: (id, on) => void backend.setMod(id, on).then(showMods).catch((e) => (footEl.textContent = plainError(e))),
       run: (a) => void runMod(a),
     })
     const theme = JSON.stringify(next.theme)
@@ -252,7 +253,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.typeIn(line)
       t.focus()
     } catch (e) {
-      footEl.textContent = String(e)
+      footEl.textContent = plainError(e)
     }
   }
 
@@ -314,7 +315,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       openMenu(e.clientX, e.clientY, [
         { label: 'Rename', run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
         { label: 'Copy path', run: () => void copy(space.folder) },
-        { label: 'Show in Finder', run: () => void backend.reveal(space.id).catch((err) => (footEl.textContent = String(err))) },
+        { label: 'Show in Finder', run: () => void backend.reveal(space.id).catch((err) => (footEl.textContent = plainError(err))) },
         { label: 'Close space', run: () => void act({ type: 'close_space', space: space.id }) },
       ])
     })
@@ -364,14 +365,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         if (footEl.textContent === `Copied ${text}`) footEl.textContent = ''
       }, 2500)
     } catch (e) {
-      footEl.textContent = `Could not copy: ${String(e)}`
+      footEl.textContent = `Could not copy: ${plainError(e)}`
     }
   }
 
   function hqRow(entry: (typeof HQ_VIEWS)[number]): HTMLElement {
     const row = h(doc, 'div', current === entry.view ? 'row on' : 'row', '', { role: 'button', tabindex: '0', title: entry.title })
     row.append(icon(doc, entry.icon), h(doc, 'span', 'name', entry.label))
-    row.addEventListener('click', () => void backend.show(entry.view).catch((e) => (footEl.textContent = String(e))))
+    row.addEventListener('click', () => void backend.show(entry.view).catch((e) => (footEl.textContent = plainError(e))))
     return row
   }
 
@@ -664,7 +665,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const previous = again.map((path) => {
       const row = h(doc, 'button', 'row recent', folderName(path), { type: 'button', title: path })
       row.prepend(icon(doc, 'folder', 13))
-      row.addEventListener('click', () => void openFolder(path).catch((err) => (newSpaceError.textContent = String(err))))
+      row.addEventListener('click', () => void openFolder(path).catch((err) => (newSpaceError.textContent = plainError(err))))
       return row
     })
     const rows = found.map((path) => {
@@ -708,7 +709,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       try {
         await openFolder(wholePath(newSpaceInput.value))
       } catch (err) {
-        newSpaceError.textContent = String(err)
+        newSpaceError.textContent = plainError(err)
       }
     }
   })
@@ -722,7 +723,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       await openFolder(picked)
     } catch (err) {
-      newSpaceError.textContent = String(err)
+      newSpaceError.textContent = plainError(err)
     }
   }
   $('choose-folder').addEventListener('click', () => void chooseInFinder())
@@ -800,7 +801,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       show(await backend.view())
       showMods(await backend.mods())
     } catch (e) {
-      footEl.textContent = String(e)
+      footEl.textContent = plainError(e)
     } finally {
       busy = false
     }
@@ -845,7 +846,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
             try {
               await openFolder(path)
             } catch (e) {
-              footEl.textContent = String(e)
+              footEl.textContent = plainError(e)
             }
           }
         })()

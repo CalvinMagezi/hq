@@ -23,7 +23,7 @@ type App<'a> = State<'a, Arc<Desktop>>;
 type Reply<T> = Result<T, String>;
 
 fn shown(e: impl std::fmt::Display) -> String {
-    format!("{e:#}")
+    hq_desktop::plain::words(&format!("{e:#}"))
 }
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {

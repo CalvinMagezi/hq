@@ -18,6 +18,7 @@ pub mod host;
 pub mod menu;
 pub mod mods;
 pub mod pairing;
+pub mod plain;
 pub mod proxy;
 pub mod qr;
 pub mod rename;

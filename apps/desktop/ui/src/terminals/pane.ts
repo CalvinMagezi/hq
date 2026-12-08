@@ -1,5 +1,6 @@
 // One terminal on screen: an xterm bound to one pane of the host. The host keeps the screen, so
 // this object can be thrown away and made again at any time and the pane looks the same.
+import { plainError } from '../plainError'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
@@ -211,7 +212,7 @@ export class PaneTerm {
       // The box may have settled on another size while the host was answering.
       if (`${this.term.rows}x${this.term.cols}` !== size) this.sendSize()
     } catch (e) {
-      this.say(String(e))
+      this.say(plainError(e))
     }
   }
 

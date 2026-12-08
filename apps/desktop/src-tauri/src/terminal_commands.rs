@@ -11,7 +11,7 @@ type Term<'a> = State<'a, Arc<Terminals>>;
 type Reply<T> = Result<T, String>;
 
 fn shown(e: impl std::fmt::Display) -> String {
-    format!("{e:#}")
+    hq_desktop::plain::words(&format!("{e:#}"))
 }
 
 /// Runs a blocking call on a thread of its own and hands back what it returned.
