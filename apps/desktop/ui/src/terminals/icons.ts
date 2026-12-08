@@ -1,6 +1,6 @@
 // The sidebar's small drawings: one stroke, drawn in the text colour, made with the DOM (never
 // from markup). Each is a few path strings on a 24 by 24 grid.
-export type IconName = 'chat' | 'bell' | 'notes' | 'computer' | 'plus' | 'sidebar' | 'folder' | 'branch' | 'close' | 'search' | 'right' | 'down'
+export type IconName = 'chat' | 'bell' | 'notes' | 'computer' | 'plus' | 'sidebar' | 'folder' | 'branch' | 'close' | 'search' | 'right' | 'down' | 'spark'
 
 export const ICONS: Record<IconName, string[]> = {
   chat: ['M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
@@ -14,6 +14,8 @@ export const ICONS: Record<IconName, string[]> = {
   close: ['M18 6 6 18', 'M6 6l12 12'],
   right: ['M9 6l6 6-6 6'],
   down: ['M6 9l6 6 6-6'],
+  // A four point star: the mark of an agent that is not Claude Code.
+  spark: ['M12 3c.6 5 3 7.4 9 9-6 1.6-8.4 4-9 9-.6-5-3-7.4-9-9 6-1.6 8.4-4 9-9z'],
   search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M21 21l-4.3-4.3'],
 }
 

@@ -1,0 +1,1 @@
+**The desktop sidebar tells agents apart.** An Antigravity (or Codex, opencode, Copilot...) session no longer shows Claude Code's crab: only Claude Code keeps the crab, every other agent gets a star in its own colour, and the row's tooltip names the agent.

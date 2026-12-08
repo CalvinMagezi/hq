@@ -58,6 +58,8 @@ input { font: inherit; color: inherit; }
 .crab.helper::after { background: var(--accent); box-shadow: 7.5px 0 0 var(--accent); }
 .crab::before { content: ''; position: absolute; left: 3px; top: 2px; width: 1.5px; height: 2.5px; background: var(--side); box-shadow: 4.5px 0 0 var(--side); }
 .crab::after { content: ''; position: absolute; left: 1px; bottom: -2px; width: 1.5px; height: 2px; background: var(--crab); box-shadow: 7.5px 0 0 var(--crab); }
+.kind { display: inline-flex; align-items: center; justify-content: center; width: 14px; flex: none; }
+#hv-mark { display: inline-flex; flex: none; }
 .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 11px; font-weight: 400; }
 .dist { flex: none; color: var(--muted); font-size: 11px; font-weight: 400; }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -91,7 +91,7 @@ describe('the Agents list', () => {
   })
 
   test('blocked comes first, then working, then idle, longest first', () => {
-    const row = (pane: string, need: PaneInfo['need'], secs: number) => ({ pane, space: 's', tab: 'b', label: pane, need, secs })
+    const row = (pane: string, need: PaneInfo['need'], secs: number) => ({ pane, space: 's', tab: 'b', label: pane, need, secs, agent: 'claude' })
     const g = groups([row('a', 'idle', 5), row('b', 'working', 10), row('c', 'blocked', 1), row('d', 'working', 99), row('e', 'done', 50)])
     expect(g.blocked.map((r) => r.pane)).toEqual(['c'])
     expect(g.working.map((r) => r.pane)).toEqual(['d', 'b'])
@@ -102,6 +102,32 @@ describe('the Agents list', () => {
     const rows = agentRows(view)
     expect(workingText(rows)).toBe('1 working')
     expect(workingText([])).toBe('')
+  })
+})
+
+describe('which agent a row is', () => {
+  test('only Claude Code has the crab; every other agent says its own name and colour', () => {
+    expect(hasCrab('claude')).toBe(true)
+    for (const kind of ['antigravity', 'codex', 'opencode', 'copilot', 'hermes', 'pi', 'something-new']) expect(hasCrab(kind)).toBe(false)
+    expect(agentName('antigravity')).toBe('Antigravity')
+    expect(agentName('claude')).toBe('Claude Code')
+    expect(agentName('something-new')).toBe('something-new')
+    expect(agentName(null)).toBe('An agent')
+    expect(agentColor('antigravity')).not.toBe(agentColor('claude'))
+    expect(agentColor('something-new')).toBe(agentColor(null))
+  })
+
+  test('a row and a helper row carry the kind the host read', () => {
+    const agy: View = {
+      home: '/h',
+      reachable: true,
+      git: {},
+      layout: { version: 1, spaces: [{ id: 's1', folder: '/w/hq', active_tab: 'b1', tabs: [{ id: 'b1', root: { kind: 'pane', id: 't1', folder: '/w' }, focus: 't1' }] }] },
+      panes: { t1: info({ name: 't1', agent: 'antigravity', need: 'working' }) },
+    }
+    expect(agentRows(agy)[0].agent).toBe('antigravity')
+    const rows = helperGroups([info({ name: 'c1', agent: 'codex', meta: { spawned_by_kind: 'user' } })])[0].rows
+    expect(rows[0].agent).toBe('codex')
   })
 })
 

@@ -2,7 +2,7 @@
 // textContent, never as markup.
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentColor, agentName, agentRows, clock, distance, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import { PaneTerm, setLook } from './pane'
@@ -26,6 +26,16 @@ const HQ_VIEWS: Array<{ view: string; label: string; title: string; icon: IconNa
   { view: 'web:/notes', label: 'Notes and topics', title: 'Notes and topics (Option Cmd 1)', icon: 'notes' },
   { view: 'hub', label: 'This computer', title: 'Pairing, helpers and settings of this computer', icon: 'computer' },
 ]
+
+/** The small drawing before an agent's name. Claude Code is the crab (blue for a helper, orange for one in
+ * a space); any other agent is a star in its own colour, so one never passes for the other. */
+function agentMark(doc: Document, kind: string | null | undefined, helper: boolean): HTMLElement {
+  if (hasCrab(kind) || !kind) return h(doc, 'span', helper ? 'crab helper' : 'crab')
+  const el = h(doc, 'span', 'kind')
+  el.style.color = agentColor(kind)
+  el.append(icon(doc, 'spark', 12))
+  return el
+}
 
 function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = '', attrs: Attrs = {}): HTMLElementTagNameMap[K] {
   const el = doc.createElement(tag)
@@ -135,6 +145,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const term = new PaneTerm(`h:${name}`, backend, { finished: () => undefined, focused: () => undefined }, doc, { watching: true })
     watched = { name, term }
     $('hv-title').textContent = r.label
+    $('hv-mark').replaceChildren(agentMark(doc, r.agent, true))
     $('hv-state').textContent = `Watching. ${starter}`
     hvTake.hidden = false
     hvTake.disabled = false
@@ -381,8 +392,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
     else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
     else mark.append(h(doc, 'span', 'ring'))
-    row.title = `${r.label}: ${r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : 'idle'} for ${elapsed(r.secs)}`
-    row.append(h(doc, 'span', 'crab'), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
+    row.title = `${agentName(r.agent)} in ${r.label}: ${r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : 'idle'} for ${elapsed(r.secs)}`
+    row.append(agentMark(doc, r.agent, false), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
     row.addEventListener('click', async () => {
       await act({ type: 'show_space', space: r.space })
       await act({ type: 'show_tab', tab: r.tab })
@@ -395,12 +406,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
     row.addEventListener('click', () => void watchHelper(r, starter))
     const state = r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : r.need === 'done' ? 'finished its turn' : 'idle'
-    row.title = [r.label, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
+    row.title = [r.agent ? `${agentName(r.agent)}: ${r.label}` : r.label, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
     const mark = h(doc, 'span', 'mark')
     if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
     else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
     else mark.append(h(doc, 'span', 'ring'))
-    row.append(h(doc, 'span', 'crab helper'), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
+    row.append(agentMark(doc, r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
     return row
   }
 

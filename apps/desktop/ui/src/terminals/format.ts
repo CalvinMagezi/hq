@@ -61,7 +61,35 @@ export interface AgentRow {
   label: string
   need: PaneInfo['need']
   secs: number
+  /** What the host reads the pane as (`claude`, `antigravity`...); the mark and the tooltip say which. */
+  agent: string
 }
+
+const KINDS: Record<string, { name: string; color: string }> = {
+  claude: { name: 'Claude Code', color: '#cf7051' },
+  codex: { name: 'Codex', color: '#9bb588' },
+  antigravity: { name: 'Antigravity', color: '#8ea7cf' },
+  opencode: { name: 'opencode', color: '#d0b880' },
+  copilot: { name: 'GitHub Copilot', color: '#ad97c6' },
+  hermes: { name: 'Hermes', color: '#83b3ba' },
+  pi: { name: 'Pi', color: '#d5848b' },
+}
+
+const OTHER_KIND = '#8d8e90'
+
+/** What an agent is called to the person: `Claude Code`, `Antigravity`. A kind this build has never
+ * heard of keeps the host's own word for it. */
+export function agentName(kind: string | null | undefined): string {
+  if (!kind) return 'An agent'
+  return KINDS[kind]?.name ?? kind
+}
+
+/** The colour of an agent's mark. Only Claude Code has the crab; every other agent has its own colour. */
+export function agentColor(kind: string | null | undefined): string {
+  return (kind && KINDS[kind]?.color) || OTHER_KIND
+}
+
+export const hasCrab = (kind: string | null | undefined): boolean => kind === 'claude'
 
 /** The panes with an agent in them, with where each lives, ready for the Agents list. */
 export function agentRows(view: View): AgentRow[] {
@@ -84,6 +112,7 @@ export function agentRows(view: View): AgentRow[] {
           label: rowLabel(spaceTitle(space), info.title, (perSpace.get(space.id) ?? 0) > 1),
           need: info.need,
           secs: info.since_secs,
+          agent: info.agent,
         })
       }
     }
@@ -144,6 +173,7 @@ export function wholePath(typed: string): string {
 
 export interface HelperRow {
   name: string
+  agent: string | null
   label: string
   need: PaneInfo['need']
   secs: number
@@ -192,7 +222,7 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
       title = UNKNOWN_STARTER
     }
     const group = groups.get(title) ?? { title, rows: [] }
-    group.rows.push({ name: h.name, label: helperLabel(h), need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
+    group.rows.push({ name: h.name, agent: h.agent, label: helperLabel(h), need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
     groups.set(title, group)
   }
   return [...groups.values()]
