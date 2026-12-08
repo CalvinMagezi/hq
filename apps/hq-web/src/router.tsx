@@ -13,6 +13,9 @@ export function getRouter() {
     defaultPreload: 'intent',
     defaultPreloadStaleTime: 30_000,
     defaultStaleTime: 30_000,
+    // The default holds every first screen on its pending view for 500 ms after the shell hydrates, and no
+    // route here has a pending view to show: Chat came up half a second after its data could have.
+    defaultPendingMinMs: 0,
     defaultErrorComponent: RouteError,
   })
   return router
