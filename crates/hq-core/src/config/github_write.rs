@@ -19,13 +19,23 @@ pub struct GithubWriteConfig {
     /// cheaper model than the chat's own chain. Unset, the chat's chain drives it.
     #[serde(default)]
     pub dispatch_model: Option<String>,
-    /// The most one queued task may spend on models, in US dollars. A task that runs out is
-    /// parked. It can only lower `budget.session_cap_usd`.
+    /// What one queued task may spend on models to start with, in US dollars. HQ may raise it
+    /// (`budget_autoraise`); a task that still runs out waits for a raise. It can only lower
+    /// `budget.session_cap_usd`.
     #[serde(default = "default_task_budget_usd")]
     pub task_budget_usd: f64,
     /// The most a budget set from a chat may be. Only the owner can change this.
     #[serde(default = "default_task_budget_max_usd")]
     pub task_budget_max_usd: f64,
+    /// A job that runs on the default budget may have it raised by HQ, a step at a time, up to
+    /// `task_budget_max_usd`, so it does not stop a few cents short. A budget the owner named is
+    /// never raised this way. Off: every job waits at its budget until the owner raises it.
+    #[serde(default = "default_budget_autoraise")]
+    pub budget_autoraise: bool,
+}
+
+fn default_budget_autoraise() -> bool {
+    true
 }
 
 fn default_task_budget_max_usd() -> f64 {
@@ -48,6 +58,7 @@ impl Default for GithubWriteConfig {
             dispatch_model: None,
             task_budget_usd: default_task_budget_usd(),
             task_budget_max_usd: default_task_budget_max_usd(),
+            budget_autoraise: default_budget_autoraise(),
         }
     }
 }
