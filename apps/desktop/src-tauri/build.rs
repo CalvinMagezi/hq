@@ -45,6 +45,8 @@ const COMMANDS: &[&str] = &[
     "terminals_reveal",
     "workspace_show",
     "workspace_sidebar",
+    "mods_view",
+    "mods_set",
 ];
 
 fn main() {

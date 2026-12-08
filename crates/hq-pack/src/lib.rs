@@ -22,6 +22,7 @@ pub use manifest::{
 pub use policy::{
     DEFAULT_KEYS, DENIED_FRAGMENTS, DENIED_ROOT_PREFIXES, DENIED_ROOTS, is_denied_default,
 };
+pub use text::is_hidden;
 pub use validate::{
     Pack, PackView, Problem, ViewString, ViewText, load_dir, validate_bytes, validate_text,
 };

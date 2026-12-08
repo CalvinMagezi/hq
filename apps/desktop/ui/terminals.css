@@ -158,3 +158,18 @@ input { font: inherit; color: inherit; }
 .menu { position: fixed; z-index: 20; min-width: 170px; padding: 4px; background: #232326; border: 1px solid #333337; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; }
 .menu button { text-align: left; padding: 6px 10px; border-radius: 5px; color: var(--ink); }
 .menu button:hover { background: #34343a; }
+
+/* Desktop mods: asking lines and action buttons. Colors come from the window's own properties. */
+#mods { padding: 4px 10px 6px; display: flex; flex-direction: column; gap: 6px; }
+.mod-ask { border: 1px solid var(--line); border-radius: 6px; padding: 8px; background: var(--row); }
+.mod-head { margin: 0 0 4px; color: var(--ink); font-weight: 600; }
+.mod-ask ul { margin: 0 0 6px; padding-left: 16px; color: var(--muted); font-size: 12px; -webkit-user-select: text; user-select: text; }
+.mod-ask li { margin: 2px 0; overflow-wrap: anywhere; }
+.mod-buttons { display: flex; gap: 6px; }
+.mod-yes, .mod-no, .mod-action { padding: 3px 8px; border-radius: 5px; border: 1px solid var(--line); }
+.mod-yes { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.mod-no:hover, .mod-action:hover { background: var(--row); }
+.mod-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.mod-action { color: var(--ink); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mod-broken { margin: 0; color: var(--warn); font-size: 12px; overflow-wrap: anywhere; }
+#app.rail #mods { display: none; }

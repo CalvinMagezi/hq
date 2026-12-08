@@ -16,6 +16,7 @@ pub mod downloads;
 pub mod helpers;
 pub mod host;
 pub mod menu;
+pub mod mods;
 pub mod pairing;
 pub mod proxy;
 pub mod qr;

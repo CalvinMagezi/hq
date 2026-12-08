@@ -23,6 +23,8 @@ export const tauriBackend: Backend = {
     }),
   setSidebar: (width) => invoke('workspace_sidebar', { width }),
   show: (view) => invoke('workspace_show', { view }),
+  mods: () => invoke('mods_view'),
+  setMod: (id, on) => invoke('mods_set', { id, on }),
   onPane: (handler) => listen<PaneEvent>('terminal-event', (e) => handler(e.payload)),
   onCommand: (handler) => listen<string>('terminals-command', (e) => handler(e.payload)),
   onView: (handler) => listen<string>('view-changed', (e) => handler(e.payload)),

@@ -137,6 +137,23 @@ any problem is silence. The first change keeps the file as it was beside it (`se
 not parse is left alone; turning the switch off removes exactly these entries. The app never changes that file except
 when you press the switch.
 
+### Mods
+
+A desktop mod is one small JSON file in `~/.hq/desktop/mods/` that changes this window: its colors
+and terminal font size, and buttons (each with an optional key such as Shift Cmd U) that type one
+command into one of your terminals when you press them. The format is in
+[DESKTOP_MODS.md](DESKTOP_MODS.md).
+
+A new file shows a box at the top of the sidebar that says, in plain sentences, everything the mod
+does, with **Turn on** and **Not now**; nothing applies before you press Turn on. The window looks at
+the folder every second or two, so a saved change shows at once. A change to colors or names applies
+straight away; a new or changed command asks again ("Evening changed a command") and the mod is off
+until you answer. A file that is not a mod is named with its first problem. When two mods are on, the
+one turned on last paints the colors, and a key the first already took stays with the first. With the
+sidebar folded the boxes and buttons are hidden, and the keys still work.
+
+HQ cannot write a mod from the chat yet; that comes next, through the Mac's host and a card in chat.
+
 ## The phone as the hub
 
 When HQ lives on a paired phone, the laptop's config (`~/.hq/config.yaml`) says so with the

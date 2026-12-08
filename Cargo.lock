@@ -3560,6 +3560,7 @@ dependencies = [
  "hq-core",
  "hq-db",
  "hq-host",
+ "hq-mods",
  "libc",
  "qrcodegen",
  "reqwest 0.12.28",
@@ -3740,6 +3741,19 @@ dependencies = [
  "tokio",
  "tokio-stream",
  "tracing",
+]
+
+[[package]]
+name = "hq-mods"
+version = "0.9.1"
+dependencies = [
+ "hex",
+ "hq-pack",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

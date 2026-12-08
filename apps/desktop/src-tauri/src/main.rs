@@ -6,6 +6,7 @@
 
 mod commands;
 mod menu;
+mod mod_commands;
 #[cfg(target_os = "macos")]
 mod native;
 mod notify;
@@ -97,6 +98,13 @@ fn main() {
         .init();
     let (desktop, startup) = open_desktop();
     let terminals = open_terminals();
+    let mods = Arc::new(hq_desktop::mods::Mods::new(
+        &std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join(".hq")
+            .join("desktop"),
+    ));
     let for_setup = desktop.clone();
     let terminals_for_setup = terminals.clone();
     let phase = Arc::new(AtomicU8::new(RUNNING));
@@ -104,6 +112,7 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(desktop.clone())
         .manage(terminals.clone())
+        .manage(mods)
         .manage(startup)
         .manage(workspace::Current::default())
         .manage(workspace::Sidebar::default())
