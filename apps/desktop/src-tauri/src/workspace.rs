@@ -254,6 +254,18 @@ pub fn remember_place(app: &AppHandle) {
     });
 }
 
+/// Gives the keyboard to the view that is in front, for when the window becomes active again.
+pub fn refocus(app: &AppHandle) {
+    let label = match current(app) {
+        View::Terminals => TERMINALS,
+        View::Hub => CONTROL,
+        View::Web(_) => MAIN,
+    };
+    if let Some(view) = app.get_webview(label) {
+        let _ = view.set_focus();
+    }
+}
+
 /// Shows `label` over the stage, hides `other`, and gives the keyboard to what is shown.
 fn reveal(app: &AppHandle, label: &str, other: &str) {
     lay_out(app);
