@@ -131,6 +131,7 @@ describe('helpers by who started them', () => {
     ])
     expect(groups.map((g) => g.title)).toEqual(['Started from HQ chat', 'Started by you', 'Started by Review the PR', 'Started by gone-ses', 'Started earlier'])
     expect(groups[0].rows.map((r) => r.name)).toEqual(['a1', 'a6'])
+    expect(helperGroups([h('p', { harness: 'work-profile' })])[0].rows[0].harness).toBe('work-profile')
     expect(groups[0].rows[0].label).toBe('Review the PR')
     expect(groups[2].rows[0].label).toBe('child work')
     expect(groups[3].rows[0].label).toBe('a4')

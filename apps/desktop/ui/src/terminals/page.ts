@@ -395,12 +395,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
     row.addEventListener('click', () => void watchHelper(r, starter))
     const state = r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : r.need === 'done' ? 'finished its turn' : 'idle'
-    row.title = [r.label, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
+    row.title = [r.label, `${state}, started ${elapsed(r.secs)} ago`, r.harness ? `Runs on: ${r.harness}` : '', r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
     const mark = h(doc, 'span', 'mark')
     if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
     else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
     else mark.append(h(doc, 'span', 'ring'))
-    row.append(h(doc, 'span', 'crab helper'), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
+    row.append(h(doc, 'span', 'crab helper'), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', [r.harness, elapsed(r.secs)].filter(Boolean).join(' · ')), mark)
     return row
   }
 
