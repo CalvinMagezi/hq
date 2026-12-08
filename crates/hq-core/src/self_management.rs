@@ -154,6 +154,13 @@ pub const TOOLS: &[Entry] = &[
         instead: "ask in the main chat to update a computer's host",
     },
     Entry {
+        tool: "desktop_mod",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to change the desktop window",
+    },
+    Entry {
         tool: "helper_setup",
         class: Class::Change,
         withheld_on: NOT_TYPED,

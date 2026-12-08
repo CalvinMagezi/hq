@@ -344,6 +344,20 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// One `desktop.mod_*` method of the desktop app's mods folder on this computer
+    /// (`desktop_mod`). Only the built-in host can; a host too old to know them answers
+    /// `unknown_method`.
+    fn desk_mod(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot take desktop mods", self.name()),
+        })
+    }
+
     /// The folder agents started from the web run in by default on this host, created if
     /// missing: `{root, os, wsl, explorer_path}`. Only the built-in host has one.
     fn workspace(&self) -> Result<serde_json::Value, AgentHostError> {
@@ -627,6 +641,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn desk(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).desk()
+    }
+    fn desk_mod(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).desk_mod(method, params)
     }
     fn workspace(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).workspace()

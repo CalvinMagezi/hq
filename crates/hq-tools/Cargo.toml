@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 hq-host = { workspace = true }
+hq-mods = { workspace = true }
 hq-core = { workspace = true }
 hq-tool-api = { workspace = true }
 hq-finance = { workspace = true }
