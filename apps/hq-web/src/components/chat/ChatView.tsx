@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Lock, PanelRight, Paperclip, PencilLine, Search, X } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
-import { useThreadStore, useLiveTurn, type ThreadMessage } from '~/store/threadStore'
+import { useThreadStore, useLiveRunning, useLiveSteps, type ThreadMessage } from '~/store/threadStore'
 import { useWS } from '~/context/WebSocketContext'
 import { t, tn } from '~/strings'
 import { useSharedConnection } from '~/lib/connection'
@@ -74,7 +74,9 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const activeThreadId = useThreadStore((s) => s.activeThreadId)
   const setActiveThread = useThreadStore((s) => s.setActiveThread)
   const messages = useThreadStore((s) => (activeThreadId ? s.threadMessages[activeThreadId] : undefined)) ?? []
-  const liveTurn = useLiveTurn(activeThreadId)
+  // Whether a reply is streaming, not the reply: this page must not redraw on every token.
+  const liveTurn = useLiveRunning(activeThreadId)
+  const liveSteps = useLiveSteps(activeThreadId)
   const { send, connected } = useWS()
   const connState = useSharedConnection()
   const banner = bannerKey(connState, isSharedComputer())
@@ -172,10 +174,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     focusInput,
   })
 
-  const allAssistantSteps = [
-    ...messages.flatMap((m) => (m.role === 'assistant' ? (m.toolSteps ?? []) : [])),
-    ...(liveTurn?.toolSteps ?? []),
-  ]
+  const allAssistantSteps = useMemo(
+    () => [...messages.flatMap((m) => (m.role === 'assistant' ? (m.toolSteps ?? []) : [])), ...(liveSteps ?? [])],
+    [messages, liveSteps],
+  )
   const { runs: helperRuns } = useThreadHelperRuns(activeThreadId, connected)
   const chatHelpers = resolveChatHelpers(helperRuns, allAssistantSteps)
   const runningHelpersCount = countRunningHelpers(chatHelpers)

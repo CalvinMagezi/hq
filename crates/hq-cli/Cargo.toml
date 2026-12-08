@@ -90,6 +90,12 @@ features = ["native-tls"]
 [target.'cfg(all(unix, not(target_os = "android")))'.dependencies]
 hq-edge = { workspace = true }
 iroh = "=1.4.1"
+# The Ekyuma agent engine, pinned by tag (Cargo.lock pins the exact commit). It runs as `hq e2e-worker`,
+# a subcommand of this binary, so there is no second program to install. docs/plans/agent-engine-pure-rust.md
+ekyuma-tool = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.1" }
+
+[target.'cfg(all(unix, not(target_os = "android")))'.dev-dependencies]
+ekyuma-fixtures = { git = "https://github.com/CalvinMagezi/ekyuma", tag = "v0.1.1" }
 
 [target.'cfg(unix)'.dependencies]
 hq-gate = { workspace = true }

@@ -38,15 +38,19 @@ pub const KIND_MATTER: &str = "now_matter";
 pub const KIND_BACKUP: &str = "now_backup";
 pub const KIND_TOPIC: &str = "now_topic";
 pub const KIND_HELPER: &str = "now_helper";
+pub const KIND_REVIEW: &str = "now_review";
 /// Every kind a suggestion can have, for the routes that take one.
-pub const KINDS: [&str; 6] = [
+pub const KINDS: [&str; 7] = [
     KIND_DUE,
     KIND_WAITING,
     KIND_MATTER,
     KIND_BACKUP,
     KIND_TOPIC,
     KIND_HELPER,
+    KIND_REVIEW,
 ];
+/// Fewest tasks waiting for review before the queue is worth a card of its own.
+pub const REVIEW_MIN: i64 = 5;
 /// The key of a topic suggestion starts with this, then the topic's id.
 pub const TOPIC_KEY_PREFIX: &str = "topic:";
 
@@ -59,6 +63,7 @@ pub fn kind_says(kind: &str) -> Option<&'static str> {
         KIND_BACKUP => Some("Tell you when there is no recent backup"),
         KIND_TOPIC => Some("Bring back a topic that went quiet with work still open"),
         KIND_HELPER => Some("Tell you when a helper finished and nobody has decided on it"),
+        KIND_REVIEW => Some("Tell you when many tasks are waiting for review"),
         _ => None,
     }
 }
@@ -121,6 +126,16 @@ pub struct BackupGap {
     pub said: String,
 }
 
+/// Tasks waiting for review, from the task table alone (`hq_db::tasks::review_queue`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewQueue {
+    /// Every task in review, whoever it is assigned to.
+    pub waiting: i64,
+    /// Of those, how many the newest live sweep plan found would pass on the facts alone. `None`
+    /// when no sweep has been planned.
+    pub would_pass: Option<i64>,
+}
+
 /// What is going on right now, in the owner's own clock.
 #[derive(Debug, Clone)]
 pub struct Signals {
@@ -135,6 +150,8 @@ pub struct Signals {
     pub matters: Vec<Matter>,
     /// Set only while there is no recent backup.
     pub backup: Option<BackupGap>,
+    /// The review queue, when it has been read.
+    pub review: Option<ReviewQueue>,
 }
 
 /// One suggestion, as the apps draw it.
@@ -317,6 +334,41 @@ fn backup_suggestion(s: &Signals) -> Option<Suggestion> {
     })
 }
 
+/// The review queue as one card: how many wait and, when a plan exists, how many would pass on the
+/// facts alone. Task facts only: no model, nothing read from a task's text. One key a week
+/// (`review:<ISO week>`), so a dismissal or being ignored keeps it away until the next week. A tap
+/// asks HQ to go through the queue and moves nothing.
+fn review_suggestion(s: &Signals) -> Option<Suggestion> {
+    let q = s.review.as_ref().filter(|q| q.waiting >= REVIEW_MIN)?;
+    let week = s.today.iso_week();
+    let (label, why) = match q.would_pass {
+        Some(m) if m > 0 => (
+            format!("{} to review, {m} would pass", q.waiting),
+            format!(
+                "{} tasks wait for review; {m} of them would pass on the facts alone",
+                q.waiting
+            ),
+        ),
+        _ => (
+            format!("{} tasks wait for review", q.waiting),
+            format!(
+                "{} tasks are in review and nobody has looked at them",
+                q.waiting
+            ),
+        ),
+    };
+    Some(Suggestion {
+        key: format!("review:{}-W{:02}", week.year(), week.week()),
+        kind: KIND_REVIEW,
+        label: cap(&label, LABEL_MAX),
+        prompt: "Many tasks are waiting for review. Go through the queue with me: start with the \
+                 ones that would pass on the facts alone, then what is stuck and why. Do not \
+                 change anything until I say."
+            .to_string(),
+        why,
+    })
+}
+
 /// One topic, the most recently active that is not already said by a task suggestion. The key is
 /// the topic's id, so a dismissal keeps that topic away and the next quiet one can come up.
 fn topic_suggestion(
@@ -383,7 +435,7 @@ fn matter_suggestion(
 }
 
 /// The suggestions for right now, best first, at most [`MAX`]: due tasks, then what waits on the
-/// owner, then a finished helper nobody decided on, then one quiet topic, then one open matter. A person's past answers (`blocked`) and the types they hid
+/// owner, then a finished helper nobody decided on, then no recent backup, then a long review queue, then one quiet topic, then one open matter. A person's past answers (`blocked`) and the types they hid
 /// (`muted`) are honoured; nothing is returned at night or when nothing is pending.
 pub fn rank(s: &Signals, blocked: &Blocked, muted: &HashSet<String>) -> Vec<Suggestion> {
     if !AWAKE.contains(&s.hour) {
@@ -400,6 +452,7 @@ pub fn rank(s: &Signals, blocked: &Blocked, muted: &HashSet<String>) -> Vec<Sugg
         waiting_suggestion(s),
         helper_suggestion(s),
         backup_suggestion(s),
+        review_suggestion(s),
     ]
     .into_iter()
     .flatten()
@@ -437,6 +490,7 @@ mod tests {
             topics: vec![],
             matters: vec![],
             backup: None,
+            review: None,
         }
     }
 
@@ -855,6 +909,73 @@ mod tests {
             assert!(x.label.chars().count() <= LABEL_MAX, "{}", x.label);
             assert!(!format!("{}{}{}", x.label, x.prompt, x.why).contains('\u{2014}'));
         }
+    }
+
+    fn queue(waiting: i64, would_pass: Option<i64>) -> Option<ReviewQueue> {
+        Some(ReviewQueue {
+            waiting,
+            would_pass,
+        })
+    }
+
+    #[test]
+    fn a_long_review_queue_is_one_card_with_the_count_and_what_would_pass() {
+        let mut s = signals();
+        s.review = queue(811, Some(603));
+        let got = rank_plain(&s);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].kind, KIND_REVIEW);
+        assert_eq!(got[0].key, "review:2026-W49");
+        assert_eq!(got[0].label, "811 to review, 603 would pass");
+        assert_eq!(
+            got[0].why,
+            "811 tasks wait for review; 603 of them would pass on the facts alone"
+        );
+        assert!(got[0].prompt.contains("Do not change anything until I say"));
+        // The next week is a new card; the same week keeps one key.
+        s.today = day("2026-12-10");
+        assert_eq!(rank_plain(&s)[0].key, "review:2026-W50");
+    }
+
+    #[test]
+    fn without_a_plan_or_with_nothing_passing_the_card_only_counts() {
+        for would_pass in [None, Some(0)] {
+            let mut s = signals();
+            s.review = queue(811, would_pass);
+            let got = rank_plain(&s);
+            assert_eq!(got[0].label, "811 tasks wait for review");
+            assert!(!got[0].why.contains("would pass"));
+        }
+    }
+
+    #[test]
+    fn a_short_queue_says_nothing_and_a_dismissed_or_hidden_card_stays_away() {
+        let mut s = signals();
+        s.review = queue(REVIEW_MIN - 1, Some(4));
+        assert!(rank_plain(&s).is_empty());
+        s.review = queue(REVIEW_MIN, None);
+        assert_eq!(rank_plain(&s).len(), 1);
+        let mut blocked = Blocked::default();
+        blocked.keys.insert("review:2026-W49".into());
+        assert!(rank(&s, &blocked, &HashSet::new()).is_empty());
+        let muted = HashSet::from([KIND_REVIEW.to_string()]);
+        assert!(rank(&s, &Blocked::default(), &muted).is_empty());
+    }
+
+    #[test]
+    fn the_review_card_gives_way_to_due_tasks_and_what_waits_on_the_owner() {
+        let mut s = signals();
+        s.review = queue(811, Some(603));
+        s.due.push(due("t1", "Pay rent", "2026-12-03"));
+        s.waiting.push(Waiting {
+            id: "w1".into(),
+            title: "Approve the plan".into(),
+        });
+        let kinds: Vec<_> = rank_plain(&s).iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [KIND_DUE, KIND_WAITING], "two is the most");
+        s.waiting.clear();
+        let kinds: Vec<_> = rank_plain(&s).iter().map(|x| x.kind).collect();
+        assert_eq!(kinds, [KIND_DUE, KIND_REVIEW]);
     }
 
     #[test]

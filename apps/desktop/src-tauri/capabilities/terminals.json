@@ -20,6 +20,8 @@
     "allow-update-check",
     "allow-update-seen",
     "allow-update-apply",
+    "allow-update-versions",
+    "allow-update-restart-host",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ],

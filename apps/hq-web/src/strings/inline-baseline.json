@@ -46,7 +46,7 @@
   "components/notifications/NotificationCard.tsx": 1,
   "components/vault/HomeSections.tsx": 5,
   "components/vault/VaultSidebar.tsx": 7,
-  "routes/settings.tsx": 3,
+  "components/settings/SettingsPages.tsx": 3,
   "routes/__root.tsx": 3,
   "routes/notes.tsx": 5,
   "routes/connect.tsx": 2,

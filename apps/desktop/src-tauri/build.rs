@@ -51,6 +51,8 @@ const COMMANDS: &[&str] = &[
     "update_check",
     "update_seen",
     "update_apply",
+    "update_versions",
+    "update_restart_host",
 ];
 
 fn main() {

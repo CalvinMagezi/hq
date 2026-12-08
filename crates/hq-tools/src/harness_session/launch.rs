@@ -147,8 +147,8 @@ pub(super) struct Launch<'a> {
     pub(super) one_shot: Option<&'a str>,
     /// Who started the session (`registry::ORIGIN_*`), written with the row so
     /// no reader ever sees it under the default origin. `None` keeps the
-    /// column's default (`user`); callers that learn the origin late set it
-    /// with `tag_origin`.
+    /// column's default (`user`) and tells the host nothing about who started it;
+    /// callers that learn the origin late set it with `tag_origin`.
     pub(super) origin: Option<&'a str>,
     /// The command policy it starts under.
     pub(super) policy: Option<&'a hq_core::command_policy::Policy>,
@@ -156,14 +156,13 @@ pub(super) struct Launch<'a> {
 
 /// What a host is told about who started a session and why, so a window that lists the host's
 /// agents (the desktop app's Helpers) can group them without asking HQ. Display only.
-fn launch_meta(l: &Launch<'_>) -> Vec<(String, String)> {
-    let mut meta = vec![
-        (
-            "spawned_by_kind".to_string(),
-            l.origin.unwrap_or("user").to_string(),
-        ),
-        ("purpose".to_string(), l.purpose.as_str().to_string()),
-    ];
+pub(super) fn launch_meta(l: &Launch<'_>) -> Vec<(String, String)> {
+    // A starter nobody described stays unknown: filing it under the owner told the window that a
+    // person started what another coding session had.
+    let mut meta = vec![("purpose".to_string(), l.purpose.as_str().to_string())];
+    if let Some(origin) = l.origin {
+        meta.push(("spawned_by_kind".to_string(), origin.to_string()));
+    }
     if let Some((parent, _)) = l.parent {
         meta.push(("spawned_by".to_string(), parent.to_string()));
     }
@@ -1053,6 +1052,10 @@ pub struct SpawnRequest<'a> {
     /// The command policy to run under; `None` is its purpose's (`builder` for code,
     /// `reviewer` for review), and `none` asks for no policy.
     pub policy: Option<&'a str>,
+    /// Who started it (`registry::ORIGIN_*`), written with the row and told to the host with the
+    /// start, so a window listing the host's agents groups it right from the first moment. `None`
+    /// is a starter nobody described: the row keeps its default and the host is told nothing.
+    pub origin: Option<&'a str>,
 }
 
 /// What a caller is told when a session was given others to observe.
@@ -1070,6 +1073,7 @@ pub async fn spawn(
     spawn_with(
         db,
         SpawnRequest {
+            origin: None,
             host: None,
             harness,
             prompt,
@@ -1196,7 +1200,7 @@ pub(crate) async fn spawn_on(
             purpose,
             observe: req.observe,
             one_shot: None,
-            origin: None,
+            origin: req.origin,
             policy: policy.as_ref(),
         },
     )

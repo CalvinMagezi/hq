@@ -25,6 +25,7 @@ pub mod folder_grants;
 pub mod harness_drive_gate;
 pub mod harness_sessions_registry;
 pub mod helper_status;
+pub mod host_behind;
 pub mod host_builds;
 pub mod host_jobs;
 
@@ -65,6 +66,7 @@ pub mod self_update_runs;
 pub mod session_checkouts;
 pub mod session_events;
 pub mod session_policies;
+pub mod session_retention;
 pub mod session_tokens;
 pub mod skill_evidence;
 pub mod skill_invocations;

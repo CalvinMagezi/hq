@@ -14,6 +14,9 @@ pub struct HostBuild {
     pub reachable: bool,
     pub checked_at: i64,
     pub answered_at: Option<i64>,
+    /// Unix seconds of the last call this host refused for being too old, while it still runs the
+    /// build that refused it.
+    pub refused_at: Option<i64>,
 }
 
 /// The host answered at `now` and runs this build. A host too old to name its commit gives an
@@ -30,7 +33,10 @@ pub fn note_answered(
             "INSERT INTO host_builds (host, version, git_sha, reachable, checked_at, answered_at) \
              VALUES (?1, ?2, ?3, 1, ?4, ?4) \
              ON CONFLICT(host) DO UPDATE SET version = excluded.version, git_sha = excluded.git_sha, \
-             reachable = 1, checked_at = excluded.checked_at, answered_at = excluded.answered_at",
+             reachable = 1, checked_at = excluded.checked_at, answered_at = excluded.answered_at, \
+             refused_at = CASE WHEN host_builds.version = excluded.version \
+                                AND host_builds.git_sha = excluded.git_sha \
+                               THEN host_builds.refused_at ELSE NULL END",
             params![host, version, git_sha, now],
         )?;
         Ok(())
@@ -52,7 +58,7 @@ pub fn note_silent(db: &Database, host: &str, now: i64) -> Result<()> {
 pub fn list(db: &Database) -> Result<Vec<HostBuild>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
-            "SELECT host, version, git_sha, reachable, checked_at, answered_at \
+            "SELECT host, version, git_sha, reachable, checked_at, answered_at, refused_at \
              FROM host_builds ORDER BY host",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -63,9 +69,33 @@ pub fn list(db: &Database) -> Result<Vec<HostBuild>> {
                 reachable: r.get::<_, i64>(3)? != 0,
                 checked_at: r.get(4)?,
                 answered_at: r.get(5)?,
+                refused_at: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    })
+}
+
+/// The host refused a call at `now` because its build is too old for it. Only a host already
+/// known is marked: the next look at the builds creates the row, and the next refusal marks it.
+pub fn note_refused(db: &Database, host: &str, now: i64) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE host_builds SET refused_at = ?2 WHERE host = ?1",
+            params![host, now],
+        )?;
+        Ok(())
+    })
+}
+
+/// The host did what it was asked, so an earlier refusal no longer stands.
+pub fn clear_refused(db: &Database, host: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE host_builds SET refused_at = NULL WHERE host = ?1",
+            params![host],
+        )?;
+        Ok(())
     })
 }
 
@@ -105,6 +135,28 @@ mod tests {
         note_answered(&db, "mac", "0.9.1-main.824", "bbbbbbb2", 300).unwrap();
         let r = &list(&db).unwrap()[0];
         assert!(r.reachable && r.version == "0.9.1-main.824" && r.answered_at == Some(300));
+    }
+
+    #[test]
+    fn a_refusal_stands_until_the_host_runs_a_different_build_or_does_the_thing() {
+        let db = Database::open_memory().unwrap();
+        // Nothing to mark before the host has been looked at.
+        note_refused(&db, "mac", 50).unwrap();
+        assert!(list(&db).unwrap().is_empty());
+        note_answered(&db, "mac", "0.9.1-main.1000", "aaaaaaa1", 100).unwrap();
+        note_refused(&db, "mac", 150).unwrap();
+        assert_eq!(list(&db).unwrap()[0].refused_at, Some(150));
+        // The same build answering again does not clear it, nor does a silent look.
+        note_answered(&db, "mac", "0.9.1-main.1000", "aaaaaaa1", 200).unwrap();
+        note_silent(&db, "mac", 250).unwrap();
+        assert_eq!(list(&db).unwrap()[0].refused_at, Some(150));
+        // A look that works clears it.
+        clear_refused(&db, "mac").unwrap();
+        assert_eq!(list(&db).unwrap()[0].refused_at, None);
+        // A new build clears it too.
+        note_refused(&db, "mac", 300).unwrap();
+        note_answered(&db, "mac", "0.9.1-main.1090", "bbbbbbb2", 400).unwrap();
+        assert_eq!(list(&db).unwrap()[0].refused_at, None);
     }
 
     #[test]
