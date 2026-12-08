@@ -451,6 +451,26 @@ impl Updater {
         .await;
     }
 
+    /// Ends the terminal host now, for the tap that says so after telling the owner how many
+    /// terminals that ends. The next terminal starts the host on the installed build, and the
+    /// window brings back the spaces and tabs. Returns how many terminals were open.
+    pub fn restart_terminal_host(&self) -> Result<u64, String> {
+        let dir = self
+            .opts
+            .idle_host_dir
+            .as_deref()
+            .ok_or("this app has no terminal host")?;
+        let s = host_status(dir).ok_or("the terminal host is not running")?;
+        let pid = s["pid"]
+            .as_u64()
+            .and_then(|p| i32::try_from(p).ok())
+            .ok_or("the terminal host did not say which process it is")?;
+        if !stop_pid(pid) {
+            return Err("could not ask the terminal host to end".into());
+        }
+        Ok(s["agents"].as_u64().unwrap_or(0))
+    }
+
     /// Which build each piece on this Mac is on, for the window's "Versions" list.
     pub fn versions(&self, configured: Option<&Path>) -> versions::Versions {
         let hosts = [

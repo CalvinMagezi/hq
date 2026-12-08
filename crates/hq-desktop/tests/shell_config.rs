@@ -201,6 +201,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "update_seen",
                 "update_apply",
                 "update_versions",
+                "update_restart_host",
             ]
             .map(String::from)
         )

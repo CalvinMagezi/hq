@@ -480,8 +480,20 @@ host, the helper host and the MCP connections, with a build and, when one is beh
 | Terminal host and helper host | not by the tap | within a minute of having nothing open |
 | `hq mcp-serve` held by Claude Code, Cursor and the like | no | when you restart that tool (the app never ends one: that would cut a live session's tools) |
 
-After the tap the sidebar says **Updated to main.N · 2 still behind** when anything is, and its hover
-text lists what was replaced and restarted.
+After the tap the sidebar says what is left, in two kinds. A piece that **needs fixing** (an `hq` copy the
+tap could not replace, a host that does not answer) shows in red as "· N to fix". A piece that **waits on
+purpose** (a terminal host with terminals open, an MCP connection a tool is holding) shows in amber in the
+list and as a quiet "· terminal host catches up later" in the sidebar: it is not a fault, and the line
+says so in words. The hover text lists what was replaced and restarted.
+
+Two buttons sit under the list when something is behind:
+
+- **Restart it now (ends the 5 open terminals)** on the terminal host. The first tap only arms it ("Really
+  end the 5 open terminals? Click again", for 8 seconds); the second ends the host. Your spaces and tabs
+  come back with fresh shells, and the next terminal starts the host on the new build. Leaving it alone is
+  fine: it moves by itself when the last terminal closes.
+- **Ask HQ about this** copies the situation as a question (what is behind, what is open, "do not restart
+  anything without asking me") and opens Chat; paste it there. Nothing is sent by the app itself.
 
 Updates are off for a copy outside an Applications folder (a build run from `target/`) and when
 `HQ_DESKTOP_NO_UPDATE` is set. A build from source is offered the release, which is how it gets onto

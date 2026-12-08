@@ -1,1 +1,3 @@
 The desktop app now says which build each piece on the Mac runs (the app, each `hq` copy, the terminal and helper hosts, MCP connections held by other tools) under Versions on This Mac, lists what an Update replaced and restarted, and moves an idle host onto the new build within a minute instead of at the next hourly check.
+
+A piece of the Mac that waits on purpose (a terminal host with terminals open, an MCP connection a tool is holding) now shows as a calm amber line with plain words instead of a red "still behind", with a two-tap **Restart it now** for the terminal host and an **Ask HQ about this** that copies the situation and opens Chat.

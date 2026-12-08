@@ -9,6 +9,25 @@ export const tauriUpdates: UpdateBackend = {
   seen: () => invoke('update_seen'),
   apply: (force) => invoke('update_apply', { force }),
   versions: () => invoke('update_versions'),
+  restartHost: () => invoke('update_restart_host'),
+  openChat: () => invoke('workspace_show', { view: 'web:/chat' }),
+  copy: async (text) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // Some windows refuse the clipboard API; a hidden box and the old copy command still work.
+      const box = document.createElement('textarea')
+      box.value = text
+      box.style.position = 'fixed'
+      box.style.opacity = '0'
+      document.body.append(box)
+      box.select()
+      const ok = document.execCommand('copy')
+      box.remove()
+      return ok
+    }
+  },
   onVersions: (handler) => listen('update-versions', () => handler()),
   onCheck: (handler) => listen('update-check', () => handler()),
 }
