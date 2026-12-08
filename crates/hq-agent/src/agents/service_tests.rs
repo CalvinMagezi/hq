@@ -312,7 +312,7 @@ fn a_confined_child_has_file_tools_and_no_shell() {
     let root = [std::path::PathBuf::from("/tmp/hq-confined")];
     let names = |confined: bool| -> Vec<String> {
         service_with_fleet()
-            .build_inprocess_tools(&config, &provider, &root, confined, false)
+            .build_inprocess_tools(&config, &provider, &root, confined, false, false)
             .iter()
             .map(|t| t.name().to_string())
             .collect()
@@ -327,6 +327,51 @@ fn a_confined_child_has_file_tools_and_no_shell() {
         "{confined:?}"
     );
     assert!(!confined.iter().any(|n| n == "bash"));
+}
+
+/// The explorer role is told it cannot write or edit. It has no tool that could, in a confined
+/// folder or out of one, and keeps what it needs to look.
+#[test]
+fn an_explorer_has_only_tools_that_look() {
+    use hq_core::types::SubagentType;
+
+    let provider: Arc<dyn LlmProvider> = Arc::new(DummyProvider);
+    let config = SessionConfig::default();
+    let root = [std::path::PathBuf::from("/tmp/hq-confined")];
+    let names = |confined: bool, read_only: bool| -> Vec<String> {
+        service_with_fleet()
+            .build_inprocess_tools(&config, &provider, &root, confined, false, read_only)
+            .iter()
+            .map(|t| t.name().to_string())
+            .collect()
+    };
+    let mut explorer = ChildRequest::new("e", "look");
+    explorer.agent_type = SubagentType::Explorer;
+    assert!(child_is_read_only(&explorer));
+    assert!(!child_is_read_only(&ChildRequest::new("g", "look")));
+    for confined in [true, false] {
+        let looking = names(confined, true);
+        for denied in READ_ONLY_DENIED_TOOLS {
+            assert!(
+                !looking.iter().any(|n| n == denied),
+                "{denied} in {looking:?}"
+            );
+        }
+        for kept in ["read_file", "find_files", "grep", "list_dir"] {
+            assert!(
+                looking.iter().any(|n| n == kept),
+                "{kept} missing: {looking:?}"
+            );
+        }
+    }
+    // A coder still edits and a general child still decomposes.
+    let working = names(true, false);
+    assert!(
+        working
+            .iter()
+            .any(|n| n == "edit_file" || n == "write_file")
+    );
+    assert!(working.iter().any(|n| n == "spawn_subagents"));
 }
 
 #[test]
@@ -367,7 +412,14 @@ fn a_verifier_or_a_url_goal_gets_web_fetch() {
     let root = [std::path::PathBuf::from("/tmp")];
     let has_web = |req: &ChildRequest| -> bool {
         service_with_fleet()
-            .build_inprocess_tools(&config, &provider, &root, false, child_wants_web(req))
+            .build_inprocess_tools(
+                &config,
+                &provider,
+                &root,
+                false,
+                child_wants_web(req),
+                false,
+            )
             .iter()
             .any(|t| t.name() == "web_fetch")
     };
