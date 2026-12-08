@@ -3,6 +3,8 @@
 Status: research and design, 2026-12-08. Nothing here is built. One throwaway measurement was run
 (section 2), and its script is not committed. Written for one reader, Calvin: utility for him first.
 
+Round two (2026-12-08, later the same day): `docs/plans/agent-engine-pure-rust.md` answers "build the agent's browser in Rust from the ground up". It keeps this document's Chromium lane as the truth lane and the first backend, and adds an own-engine lane beside it behind the same `e2e` tool. Section 10's native-or-web-view decision is unchanged for now; round two's stage 7 reopens it only if the engine can render HQ's own UI well.
+
 Related, read first: `docs/plans/agent-browser.md` (the October study of an HQ-owned reading browser),
 `docs/DESKTOP.md`, `docs/security/DESKTOP.md`, `docs/AGENT_HOST.md`, `docs/TASK_VERIFICATION.md`.
 
