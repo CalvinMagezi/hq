@@ -12,6 +12,7 @@ pub mod daemon;
 pub mod decide;
 pub mod decisions;
 pub mod doctor;
+pub mod e2e_worker;
 pub mod edge;
 pub mod env;
 pub mod focus;
