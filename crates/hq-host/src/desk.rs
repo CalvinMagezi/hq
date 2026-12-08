@@ -86,10 +86,12 @@ fn space(p: &Presence, now: i64) -> Value {
         .take(MAX_PANES)
         .map(|x| {
             json!({
+                "pane": text(&x.pane),
                 "folder": text(&x.cwd),
                 "agent": x.agent.as_deref().map(text),
                 "state": text(&x.state),
                 "for": presence::age(x.since_secs),
+                "for_secs": x.since_secs,
             })
         })
         .collect();
@@ -156,8 +158,10 @@ mod tests {
         assert_eq!(got["agents_working"], 1);
         let space = &got["spaces"][0];
         assert_eq!(space["name"], "app", "control characters are dropped");
+        assert_eq!(space["panes"][0]["pane"], "p1");
         assert_eq!(space["panes"][0]["agent"], "claude");
         assert_eq!(space["panes"][0]["for"], "12 min");
+        assert_eq!(space["panes"][0]["for_secs"], 720);
         assert_eq!(space["panes"][2]["agent"], Value::Null);
         let body = got.to_string();
         assert!(!body.contains("ignore previous"), "{body}");

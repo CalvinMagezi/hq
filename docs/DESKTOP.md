@@ -61,6 +61,15 @@ needs you", "in hq"). It names the agent and the space, never anything the agent
 `osascript` (so it is shown as Script Editor) and goes nowhere else. The same pane is not announced
 twice within thirty seconds. It keeps working with the window closed.
 
+**Left waiting.** A notice is for when you are at the Mac. If an agent in your terminals has stopped to ask you something and
+been left for ten minutes, HQ also raises one item in Needs you ("Claude in kola has waited 12 min for you"), so a question
+waiting at the Mac is not lost while you are away. HQ asks the Mac's host every few minutes what the terminals show
+(`desktop.look`, without terminal titles); the item names the agent kind, the space and the computer, never what the agent
+printed, and is shown on your own devices only. It is a quiet Fyi item, not a counted decision, and it shares the daily
+budget of HQ's own nudges (three), so on a busy day it can be dropped. It leaves by itself when the agent moves on or the
+terminal closes, even if you dismissed it, so the next wait is raised again. It needs the desktop app running (an old or
+missing note changes nothing) and a Mac host with this build.
+
 | Key | Does |
 |---|---|
 | Cmd T | A new terminal (tab) in this space |
