@@ -2,7 +2,7 @@
 audience: start
 order: 80
 summary: "A guide for the person who owns an HQ: what it keeps, who can reach it and how to look after it."
-updated: 2026-11-19
+updated: 2026-12-08
 ---
 
 # Your HQ: a guide for owners
@@ -38,6 +38,20 @@ out" below).
    Telegram or Discord, and turn on notifications (when the server has push turned on). Each step
    links to the right place. On a computer, tap **Mark done** once your phone is set up. **Hide**
    puts the list away on that device, and it goes away by itself once every step is done.
+
+## Using HQ day to day
+
+- **There is one chat.** Write to HQ from the phone, the web, the Mac app, Telegram or Discord and it
+  all lands in the same conversation. HQ tidies it into topics while you are away; tap a card to
+  open a topic. See [Topics](TOPICS.md).
+- **Needs you** (the count at the top of the chat) holds every card waiting for your answer. Nothing
+  outside your notes and tasks happens until you say yes: see [What HQ asks you](WHAT_HQ_ASKS.md).
+- **Undo** sits on any reply that changed your notes or topics. **Stop everything**, on the Helpers
+  page, takes back every permission at once: see [Undo and Stop everything](UNDO_AND_STOP.md).
+- **Settings in the chat.** Ask "what can I change?" or "turn off the weekly digest" and HQ shows a card you can change right there:
+  the model, switches, memory, topics, notifications and spending limits ([Settings cards](SETTINGS_CARDS.md)).
+- **Things on a schedule.** Ask for a reminder, or for a routine such as "every weekday at seven,
+  tell me what broke overnight" ([Routines](ROUTINES.md)).
 
 ## Changing your model key
 

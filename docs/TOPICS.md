@@ -1,0 +1,82 @@
+---
+audience: owner
+order: 15
+summary: "One long chat, kept tidy: how HQ files your chat into topics, and how to fold, fix or undo them."
+updated: 2026-12-08
+---
+
+# Topics
+
+HQ has one chat. There is no list of chats, no New chat and no chat switcher, on the phone, the web,
+the desktop app, Telegram or Discord. Everything you say lands in the same place, and topics keep it
+readable: HQ files stretches of the chat under a name, folds them behind a card, and brings them back
+when you return to them.
+
+Topics are on unless you turn them off. Your own answer in the app wins over the config file.
+
+## What you see
+
+- **A card where work happened.** Once a stretch of work goes quiet, it folds into a card in the chat
+  with the topic's name, where it stands, when it happened and how many messages it holds. Tap it to
+  read the whole topic beside the chat (on the phone, as its own page) and write inside it.
+- **"5 topics".** Quiet neighbouring cards collapse into one row so a busy day stays short.
+- **A day label** above the first message of each day.
+- **A From chip** on a reply that drew on another topic, with Continue there.
+- **Topics in the Vault.** A note or folder shows the topics it belongs to as chips. A topic has a page
+  with its notes (and how each got there), the folders it follows, and a way back into the chat. Vault
+  home shows your open topics in one row.
+
+## Tidying while you are away
+
+After you have been away for the fold time (an hour by default), HQ files the messages you have read
+under your topics, makes a topic of its own for any new subject of six or more messages, and folds
+them. When it is done it leaves one line, such as "Tidied 14 messages into 3 topics while you were
+away", with Undo.
+
+It never touches a message you have not seen, and it never deletes one. A daily cap on model calls
+keeps a long backlog from running up a bill, so a big chat is read over a few nights. Switch it off
+with **Tidy while I'm away** on the Topics card (ask HQ "what can I change?") or
+`topics.classify: false`.
+
+A topic with no new message for seven days **settles**: it goes back into the chat at its original
+time, with a `#tag` header and no card. A topic you kept open, or one with something waiting on you, a
+running helper or a task in progress, stays open. A new message or **Bring back** reopens it.
+
+## Doing it by hand
+
+- **Fold into a topic** (a message's menu): pick messages, name a topic or choose one, Fold.
+- **Fix this topic** (long press a card, or the icon on a topic page): rename, merge, move messages
+  out, keep open, remove.
+- **HQ's offer** to fold a new subject shows above the message box with Fold and Not now.
+- Ask in words: "fold the invoice messages into the Kitende topic" works too. HQ can fold, suggest,
+  unfold, settle and bring back, but not after the chat has read outside text (a web page, an email).
+
+Every change says what it did and has Undo. A reply that moved messages between topics also gets the
+one Undo on that reply ([Undo and Stop everything](UNDO_AND_STOP.md)).
+
+## Search
+
+Type a topic's `#tag` in Search to see that topic first, then its notes. Words after the tag narrow
+the notes. In the chat part of Search, matching topics come first, and a message filed in a topic
+shows its tag.
+
+## What follows the topic you are in
+
+When HQ is sure which topic you are writing about, it reads that topic's short note for the turn: where
+it stands, its open tasks, reminders and notes, and where you left off if you have been away. That
+guess runs on the device with no model call. A task, helper, routine or reminder you start from a topic
+reports back into that topic, and a helper you start there is told what the topic is about (never your
+messages).
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| Topics switch (Topics card) | on | Topics at all. Off, the chat is exactly the chat it was |
+| `topics.fold_after_minutes` | 60 | How long a stretch is quiet, or you are away, before it folds |
+| `topics.classify` | on | Tidy while I'm away |
+| `topics.settle_after_days` | 7 | When a quiet topic settles back into the chat |
+| `topics.route` | `card` | `card` gives HQ the topic's note when it is sure; `shadow` only logs the guess; `off` |
+| `topics.classify_calls_per_day`, `topics.summary_calls_per_day` | 12, 24 | Caps on the model calls tidying and summaries may make |
+
+Builders: the wire contract the phone and web follow is [Topics: the client contract](TOPICS_CONTRACT.md).

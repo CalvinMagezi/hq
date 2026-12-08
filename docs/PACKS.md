@@ -139,7 +139,7 @@ Only these keys, with a plain `true`/`false`, number or short text (200 characte
 
 | Key | Meaning |
 |-----|---------|
-| `default_model` | the model new chats start on |
+| `default_model` | the model the chat starts on |
 | `chat_turn_timeout_secs` | seconds a chat turn may run |
 | `mobile.data_saver` | the phone's data saver |
 | `governance.background_review` | background review of notes |

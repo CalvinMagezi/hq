@@ -108,7 +108,7 @@ the first phone that reports one) and says the current time to itself at the sta
 turns, so "tomorrow at 4" means your clock.
 
 The tools are `remind_create`, `remind_list`, `remind_update` (change the time, mark it done) and
-`remind_cancel`. They are only for you: a guest in a shared chat does not get them, and a session
+`remind_cancel`. They are only for you (Telegram and Discord answer only you), and a session
 running unattended, such as a watch, cannot set reminders. A reminder set after HQ read a web page,
 an email or a document is marked "Set while HQ was reading outside content" and has no link, so text
 from outside cannot send you anywhere. At most 30 can be set in an hour and 200 can be active.
