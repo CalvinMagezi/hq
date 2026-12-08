@@ -237,6 +237,14 @@ export function tabNeed(rows: AgentRow[], tab: string): 'blocked' | 'working' | 
   return undefined
 }
 
+/** What a space's agents ask of the person, for the mark on its row: like `tabNeed`, for every tab at once. */
+export function spaceNeed(rows: AgentRow[], space: string): 'blocked' | 'working' | undefined {
+  const mine = rows.filter((r) => r.space === space)
+  if (mine.some((r) => r.need === 'blocked')) return 'blocked'
+  if (mine.some((r) => r.need === 'working')) return 'working'
+  return undefined
+}
+
 /** A path as one word for a shell: single quotes, with any single quote inside closed and reopened. */
 export function shellQuote(path: string): string {
   return /^[A-Za-z0-9_@%+=:,./-]+$/.test(path) ? path : `'${path.replace(/'/g, `'\\''`)}'`

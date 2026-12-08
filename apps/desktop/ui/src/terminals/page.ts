@@ -2,7 +2,7 @@
 // textContent, never as markup.
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentColor, agentName, agentRows, clock, distance, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentColor, agentName, agentRows, clock, distance, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, spaceNeed, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import { PaneTerm, setLook } from './pane'
@@ -10,6 +10,12 @@ import * as recent from './recent'
 import * as side from './sidebar'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, ModAction, ModsView, Space, Tab, View } from './types'
+
+/** Remembers how far each list is scrolled, and returns what puts it back after the list was redrawn. */
+function scrollOf(...els: HTMLElement[]): () => void {
+  const at = els.map((el) => el.scrollTop)
+  return () => els.forEach((el, i) => (el.scrollTop = at[i]))
+}
 
 const POLL_MS = 1500
 const CLOCK_MS = 10_000
@@ -48,7 +54,9 @@ function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, classNa
 export function startPage(backend: Backend, doc: Document = document): { stop(): void } {
   const $ = <T extends HTMLElement>(id: string) => doc.getElementById(id) as T
   const hqEl = $('hq-views')
+  const sideEl = $('side')
   const spacesEl = $('spaces')
+  const agentsBlock = $('agents-block')
   const agentsEl = $('agents')
   const helpersEl = $('helpers')
   const helpersBlock = $('helpers-block')
@@ -103,8 +111,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const finish = (save: boolean) => {
       if (done) return
       done = true
-      if (save) commit(input.value.trim() === '' ? null : input.value.trim())
-      else input.replaceWith(label)
+      const typed = input.value.trim()
+      // The field goes first, so the list may be drawn again at once with the new name.
+      if (save && typed) label.textContent = typed
+      input.replaceWith(label)
+      if (save) commit(typed === '' ? null : typed)
       markFocus()
     }
     input.addEventListener('keydown', (e) => {
@@ -112,7 +123,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (e.key === 'Enter') finish(true)
       else if (e.key === 'Escape') finish(false)
     })
-    input.addEventListener('blur', () => finish(false))
+    // Clicking away keeps what was typed, as in Finder; Escape is the way to give it up.
+    input.addEventListener('blur', () => finish(input.value.trim() !== current.trim()))
     input.addEventListener('click', (e) => e.stopPropagation())
     label.replaceWith(input)
     input.focus()
@@ -286,7 +298,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     drawStatus()
   }
 
-  function spaceRow(space: Space, on: boolean, v: View, shared?: string[]): HTMLElement {
+  function spaceRow(space: Space, on: boolean, v: View, shared: string[] | undefined, need: 'blocked' | 'working' | undefined): HTMLElement {
     const git = v.git[space.id]
     const title = spaceTitle(space)
     const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, git?.branch ? `Branch ${git.branch}` : '', shared ? `${shared.length} agents work in this folder now: ${shared.join(', ')}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
@@ -313,6 +325,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       stack.append(sub)
     }
     row.append(dot, stack)
+    if (need) {
+      const mark = h(doc, 'span', 'mark space', '', { title: need === 'working' ? 'An agent here is working' : 'An agent here needs you' })
+      mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
+      row.append(mark)
+    }
     const close = h(doc, 'button', 'close', '', { title: 'Close space', 'aria-label': 'Close space' })
     close.append(icon(doc, 'close', 11))
     close.addEventListener('click', (e) => {
@@ -335,6 +352,15 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     })
     return row
   }
+
+  // A row is a button for the keyboard too: Enter or Space does what a click does.
+  sideEl.addEventListener('keydown', (e) => {
+    const t = e.target
+    if (!(t instanceof HTMLElement) || !t.matches('.row[role="button"], .group[role="button"]')) return
+    if (e.key !== 'Enter' && e.key !== ' ') return
+    e.preventDefault()
+    t.click()
+  })
 
   // ---- the right-click menu ------------------------------------------------------------------
   let menuEl: HTMLElement | undefined
@@ -431,11 +457,24 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const space = activeSpace(v.layout)
     const rows = agentRows(v)
     const crowd = crowded(v)
-    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id)]), space?.id, rows, v.reachable, current, v.helpers ?? [], idleFolded])
+    // What the person can read in the sidebar, with times at the size they are shown (`3m`), so the list
+    // is not rebuilt every poll while an agent works. Rebuilding under the pointer drops a click.
+    const key = JSON.stringify([
+      v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id), spaceNeed(rows, s.id)]),
+      space?.id,
+      rows.map((r) => [r.pane, r.space, r.tab, r.label, r.need, r.agent, elapsed(r.secs)]),
+      v.reachable,
+      current,
+      (v.helpers ?? []).map((x) => [x.name, x.agent, x.need, x.title, x.cwd, x.meta, elapsed(x.age_secs)]),
+      idleFolded,
+    ])
     if (key === lastSide) return
+    // A name being typed stays: the list is drawn again once it is done.
+    if (sideEl.querySelector('input.rename')) return
     lastSide = key
+    const keep = scrollOf(spacesEl, agentsBlock, helpersBlock)
     const onTerminals = current === 'terminals'
-    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id)))
+    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id), spaceNeed(rows, s.id)))
     hqEl.replaceChildren(...HQ_VIEWS.map(hqRow))
     spacesEl.replaceChildren(...list)
     const focusedPane = focused()
@@ -466,6 +505,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
     agentsEl.replaceChildren(...parts)
     drawHelpers(v)
+    keep()
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
     footEl.textContent = v.reachable || !hostSettled ? '' : 'The terminal host is not answering.'
   }

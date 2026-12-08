@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { spaceNeed, agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -128,6 +128,17 @@ describe('which agent a row is', () => {
     expect(agentRows(agy)[0].agent).toBe('antigravity')
     const rows = helperGroups([info({ name: 'c1', agent: 'codex', meta: { spawned_by_kind: 'user' } })])[0].rows
     expect(rows[0].agent).toBe('codex')
+  })
+})
+
+describe('the mark on a space', () => {
+  const row = (space: string, need: PaneInfo['need']) => ({ pane: 'p', space, tab: 't', label: 'l', need, secs: 0, agent: 'claude' })
+  test('a space shows what its agents ask: needs you over working over nothing', () => {
+    const rows = [row('s1', 'working'), row('s1', 'blocked'), row('s2', 'working'), row('s3', 'idle'), row('s3', 'done')]
+    expect(spaceNeed(rows, 's1')).toBe('blocked')
+    expect(spaceNeed(rows, 's2')).toBe('working')
+    expect(spaceNeed(rows, 's3')).toBeUndefined()
+    expect(spaceNeed(rows, 'none')).toBeUndefined()
   })
 })
 
