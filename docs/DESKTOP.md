@@ -27,13 +27,30 @@ Pairing itself: [PAIRING.md](PAIRING.md).
 | Helpers | The coding helpers on this computer, the ones waiting for you first, with a count on the tab. Each helper has its own page (see "Helpers"). The app posts no macOS notice for an HQ helper: the owner hears from HQ, not from helpers. (The agents in your own terminals are a different thing; see "Terminals".) |
 
 The app is one window, named AgentHQ in the Dock, Finder and title bar. The left column is always
-there: HQ's own places (Chat, Needs you, Notes and topics, This computer), then your Spaces and
-Agents. Choosing an HQ place covers the right-hand part of the window with it; choosing a space, an
-agent or a terminal key brings the terminals back. "Chat", "Needs you" and "Notes and topics" are HQ's
-web app (`/chat`, `/inbox`, `/notes`; Option Cmd 2, 3 and 1), and "This computer" is the control page
-described above. Behind the scenes they are three web views in the one window, each with the
+there and is the only navigation: HQ's web app shows no rail or bottom bar of its own inside the window
+(the shell hides them, `ONE_NAVIGATION_SCRIPT` in `crates/hq-desktop/src/window.rs`; the page's own
+header, with Search, the balance and the gear that leads to Settings, stays). At its top sit two segments,
+**Front office** and **Back office**. Each office has its own places, and a place is in exactly one:
+
+| Office | Places | Below them |
+|---|---|---|
+| Front office | Chat, Needs you, Notes and topics (the web app: `/chat`, `/inbox`, `/notes`; Option Cmd 2, 3 and 1) | nothing: this is where you talk to HQ and read what it knows |
+| Back office | Terminals, Tasks (`/tasks`), Browser tests, This computer (the control page described above) | your Spaces, Agents and Helpers |
+
+Each office remembers where you were, so switching lands you back there (kept in the window's own storage,
+not in `~/.hq`). Option Cmd 0 switches. In the front office the Back office segment carries a
+small number when agents or helpers are waiting at a question, so the back office is never out of sight.
+Choosing a place covers the right-hand part of the window with it; choosing a space, an agent or a terminal
+key brings the terminals back. Behind the scenes they are three web views in the one window, each with the
 limits it had as a window of its own (`docs/security/DESKTOP.md`, section 11). The web app opens `/`,
-`/chat`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` and nothing else. Closing the window leaves the app
+`/chat`, `/tasks`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` and nothing else.
+
+**Browser tests** is a panel of the Terminals page. The runner that will fill it with live lanes (one tile
+per browser lane, with Take over and the trace) is not built, so today it lists the terminals and helpers on
+this Mac whose title or starter names Playwright, Cypress, Selenium, Puppeteer, e2e or Ekyuma, says plainly
+that this is a guess from words and not a test result, and offers two ways forward: **Ask HQ to run them**
+(copies the request and opens Chat) and **Open a terminal**. When the runner lands, its lanes go in this
+panel and the list stays as the fallback. Closing the window leaves the app
 running (your phone's link and your shells stay up); the Dock icon brings the window back.
 On the first start after the rename, Claude Desktop entries that point at the old `HQ.app` path are
 rewritten to the new one (a dated `.bak` copy is kept) and the Helpers tab says which.
@@ -78,6 +95,7 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last. Always, whatever the window is showing |
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Notes and topics, Chat, Needs you |
+| Option Cmd 0 | Switch between the front office and the back office |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
 | Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |

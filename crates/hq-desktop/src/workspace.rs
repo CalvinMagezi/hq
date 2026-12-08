@@ -170,4 +170,31 @@ mod tests {
         assert_eq!(clamp_sidebar(300.4), 300.0);
         assert_eq!(clamp_sidebar(9000.0), SIDEBAR_MAX);
     }
+
+    #[test]
+    fn every_place_of_the_two_offices_is_a_view_the_shell_shows() {
+        let ts = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/desktop/ui/src/terminals/office.ts"),
+        )
+        .unwrap();
+        let mut seen = 0;
+        for line in ts
+            .lines()
+            .filter(|l| l.trim_start().starts_with("{ view: '"))
+        {
+            let view = line.split('\'').nth(1).unwrap();
+            seen += 1;
+            // `tests` is a panel of the Terminals page itself, never asked of the shell.
+            if view == "tests" {
+                continue;
+            }
+            assert_eq!(
+                View::parse(view).map(|v| v.name()).as_deref(),
+                Some(view),
+                "office.ts lists {view}, which the shell does not show"
+            );
+        }
+        assert_eq!(seen, 7, "office.ts lists a different number of places");
+    }
 }
