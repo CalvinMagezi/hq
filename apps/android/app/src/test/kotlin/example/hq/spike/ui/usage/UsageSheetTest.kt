@@ -81,6 +81,8 @@ class UsageSheetTest {
         var closed = 0
         show(detail("openrouter"), onClose = { closed++ })
         rule.onRoot().performTouchInput { click(Offset(20f, 20f)) }
+        // The sheet slides away first and then says it is closed.
+        rule.waitForIdle()
         assertEquals(1, closed)
     }
 

@@ -70,10 +70,27 @@ class DragSheetTest {
         assertEquals(1, closed)
     }
 
+    @Test fun theSheetFollowsTheFingerWhileItIsDown() {
+        show()
+        rule.waitForIdle()
+        rule.onNodeWithTag("sheet").performTouchInput {
+            down(Offset(centerX, 20f))
+            repeat(20) { moveBy(Offset(0f, 15f), delayMillis = 100) }
+        }
+        // 300 px at 3 px per dp is 100 dp, less the touch slop before a drag starts.
+        assertTrue("the sheet moved with the finger, top=${top()}", top() > 460f)
+        rule.onNodeWithTag("sheet").performTouchInput { up() }
+    }
+
     @Test fun aSlowPullPastAThirdAlsoCloses() {
         show()
         rule.waitForIdle()
-        rule.onNodeWithTag("sheet").performTouchInput { swipeDown(startY = 0f, endY = height * 0.6f, durationMillis = 2000) }
+        rule.onNodeWithTag("sheet").performTouchInput {
+            down(Offset(centerX, 20f))
+            repeat(40) { moveBy(Offset(0f, 20f), delayMillis = 50) }
+        }
+        assertTrue("the sheet followed 800 px, top=${top()}", top() > 600f)
+        rule.onNodeWithTag("sheet").performTouchInput { up() }
         rule.waitForIdle()
         assertEquals(1, closed)
     }

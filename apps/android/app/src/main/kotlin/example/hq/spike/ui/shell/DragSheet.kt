@@ -196,6 +196,7 @@ fun rememberSheetDrag(onClosed: () -> Unit): SheetDragState {
  * Put on the sheet's own box, before its clip and background: it slides in from the foot, follows a vertical drag anywhere on it
  * that nothing inside takes (and a pull the lists inside pass on), and slides away. Taps and horizontal gestures are left alone.
  */
+@Composable
 fun Modifier.sheetDrag(state: SheetDragState, enabled: Boolean = true): Modifier {
     val connection = remember(state) { state.connection() }
     val draggable = rememberDraggableState { state.dragBy(it) }
