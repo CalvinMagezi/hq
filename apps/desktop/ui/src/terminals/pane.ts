@@ -58,6 +58,9 @@ export function changeZoom(by: 1 | -1 | 0): void {
  * feeding it, waits for it to catch up, and paints again from the host's own copy of the pane (its screen
  * and its last rows), which is what the person would have been left with. */
 const CATCH_UP_BYTES = 12 * 1024 * 1024
+/** A terminal out of sight that is sent more than this stops listening: parsing a build log nobody is watching
+ * costs a core. Its shell and the host's copy go on, and showing it again paints that copy. */
+const HIDDEN_LIMIT_BYTES = 4 * 1024 * 1024
 const NEWLINE = '\x1b\r'
 const REOPEN_AFTER_MS = 500
 const REOPEN_LIMIT = 3
@@ -99,6 +102,9 @@ export class PaneTerm {
   /** Bytes given to xterm that it has not parsed yet. */
   private queued = 0
   private catchingUp = false
+  /** Output received while out of sight, and whether the pane stopped listening because of it. */
+  private hiddenBytes = 0
+  private stale = false
   private glRetries = 0
   /** Looking at a pane somebody else drives (a helper): it keeps its own size, takes no typing, and
    * its end is shown rather than closing the view. `takeOver` ends the watching. */
@@ -241,6 +247,7 @@ export class PaneTerm {
   hide(): void {
     if (this.hidden || this.disposed) return
     this.hidden = true
+    this.hiddenBytes = 0
     this.el.style.display = 'none'
     this.gl?.dispose()
     this.gl = undefined
@@ -254,6 +261,13 @@ export class PaneTerm {
     this.el.style.display = ''
     this.drawFast()
     this.refit()
+    if (this.stale) {
+      // It stopped listening while hidden: paint the host's copy, as after a flood.
+      this.stale = false
+      this.term.reset()
+      void this.connect()
+      return
+    }
     this.term.refresh(0, this.term.rows - 1)
   }
 
@@ -383,7 +397,7 @@ export class PaneTerm {
         this.term.write(bytes(event.data))
         break
       case 'out':
-        this.feed(bytes(event.data))
+        if (!this.stale) this.feed(bytes(event.data))
         break
       case 'exit':
         if (this.watching) {
@@ -397,7 +411,7 @@ export class PaneTerm {
         }
         break
       case 'closed':
-        if (!this.ended && !this.catchingUp) this.reconnect(event.reason ?? '')
+        if (!this.ended && !this.catchingUp && !this.stale) this.reconnect(event.reason ?? '')
         break
     }
   }
@@ -406,6 +420,11 @@ export class PaneTerm {
    * (a `cat` of a huge file) ends in `catchUp`, not in lost or garbled text. */
   private feed(data: Uint8Array): void {
     if (this.catchingUp) return
+    if (this.hidden && (this.hiddenBytes += data.length) > HIDDEN_LIMIT_BYTES) {
+      this.stale = true
+      void this.backend.detach(this.id).catch(() => undefined)
+      return
+    }
     this.queued += data.length
     this.term.write(data, () => {
       this.queued -= data.length

@@ -106,7 +106,7 @@ shells are gone and each pane starts a fresh one in its folder.
 The layout is `~/.hq/desktop/terminals.json` (owner-only, written whole and swapped into place). A file
 that cannot be read is set aside as `terminals.json.bad` and the window starts empty. The window talks to
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
-telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant, and the window draws your layout before the host answers.
+telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant (one that is sent more than 4 MB while out of sight stops listening, and is painted from the host's copy when you come back: a build log in a background tab no longer costs a core), and the window draws your layout before the host answers.
 
 ### Helpers in the sidebar
 
