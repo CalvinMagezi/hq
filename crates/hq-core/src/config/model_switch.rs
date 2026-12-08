@@ -129,7 +129,8 @@ pub fn set_primary_backend(name: &str) -> anyhow::Result<(Option<String>, bool)>
     // New fallbacks: old primary + remaining fallbacks, minus the promoted one.
     let mut fallbacks: Vec<String> = std::iter::once(config.backends.primary.clone())
         .chain(config.backends.fallbacks.iter().cloned())
-        .filter(|n| n != name)
+        // A config that never named a primary (a fresh web setup) has nothing to demote.
+        .filter(|n| n != name && !n.trim().is_empty())
         .collect();
     fallbacks.dedup();
 
@@ -137,7 +138,7 @@ pub fn set_primary_backend(name: &str) -> anyhow::Result<(Option<String>, bool)>
         .map_err(|e| anyhow::anyhow!("{e} in {}", path.display()))?;
     // Keep the file a copy of what it was, so a pick that goes wrong can be undone by hand.
     crate::fs_private::write_private(&path.with_extension("yaml.bak-model-switch"), &content)?;
-    crate::fs_private::write_private(&path, updated)?;
+    super::safe_write::write_config_text(&path, &updated)?;
 
     // Realign default_model so non-chain paths (status, legacy provider
     // construction, tool presets) resolve to the same model the chain runs.
@@ -154,8 +155,19 @@ fn indent_of(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
+/// The indent of the list items under the key at `key`, when the list has any: the first
+/// meaningful line after the key must be an item at the key's indent or deeper.
+fn first_item_indent(lines: &[&str], key: usize) -> Option<usize> {
+    let line = lines[(key + 1)..]
+        .iter()
+        .find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))?;
+    (line.trim_start().starts_with("- ") && indent_of(line) >= indent_of(lines[key]))
+        .then(|| indent_of(line))
+}
+
 /// Add `entry` to the `backends.backends` list of a config file's text, matching the list's own
-/// indentation and leaving everything else, comments included, untouched.
+/// indentation and leaving everything else, comments included, untouched. An empty list, which
+/// is how a config written by web setup starts (`backends: []`), becomes a block list.
 pub fn insert_backend(content: &str, entry: &super::BackendEntry) -> anyhow::Result<String> {
     let lines: Vec<&str> = content.lines().collect();
     let top = lines
@@ -165,25 +177,38 @@ pub fn insert_backend(content: &str, entry: &super::BackendEntry) -> anyhow::Res
     let list_key = (top + 1..lines.len())
         .find(|&i| indent_of(lines[i]) == 2 && lines[i].trim_start().starts_with("backends:"))
         .ok_or_else(|| anyhow::anyhow!("no `backends:` list inside the backends section"))?;
-    let dash_indent = (list_key + 1..lines.len())
-        .find(|&i| lines[i].trim_start().starts_with("- "))
-        .map(|i| indent_of(lines[i]))
-        .ok_or_else(|| {
-            anyhow::anyhow!("the backends list has no entries to place a new one after")
-        })?;
+    let after_key = lines[list_key].trim_start()["backends:".len()..]
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim();
+    let empty = match after_key {
+        "[]" => true,
+        "" => first_item_indent(&lines, list_key).is_none(),
+        _ => anyhow::bail!(
+            "the backends list is written on one line; edit it by hand to add a model"
+        ),
+    };
+    let dash_indent = if empty {
+        indent_of(lines[list_key]) + 2
+    } else {
+        first_item_indent(&lines, list_key).expect("a non-empty list has an item")
+    };
     let mut last = list_key;
-    for (i, line) in lines.iter().enumerate().skip(list_key + 1) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
+    if !empty {
+        for (i, line) in lines.iter().enumerate().skip(list_key + 1) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            let indent = indent_of(line);
+            let belongs = indent > dash_indent
+                || (indent == dash_indent && line.trim_start().starts_with("- "));
+            if !belongs {
+                break;
+            }
+            last = i;
         }
-        let indent = indent_of(line);
-        let belongs =
-            indent > dash_indent || (indent == dash_indent && line.trim_start().starts_with("- "));
-        if !belongs {
-            break;
-        }
-        last = i;
     }
     let body = serde_yaml::to_string(entry)?;
     let pad = " ".repeat(dash_indent);
@@ -196,6 +221,9 @@ pub fn insert_backend(content: &str, entry: &super::BackendEntry) -> anyhow::Res
         });
     }
     let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    if empty {
+        out[list_key] = format!("{}backends:", " ".repeat(indent_of(lines[list_key])));
+    }
     out.splice(last + 1..last + 1, block);
     Ok(out.join("\n") + "\n")
 }
@@ -221,7 +249,7 @@ pub fn declare_backend(entry: &super::BackendEntry) -> anyhow::Result<()> {
     }
     let backup = path.with_extension("yaml.bak-model-switch");
     crate::fs_private::write_private(&backup, &content)?;
-    crate::fs_private::write_private(&path, updated)?;
+    super::safe_write::write_config_text(&path, &updated)?;
     Ok(())
 }
 
@@ -265,6 +293,48 @@ mod tests {
             Some("responses")
         );
         assert_eq!(parsed["relay"]["model"], serde_yaml::Value::Null);
+    }
+
+    fn names(text: &str) -> Vec<String> {
+        let parsed: serde_yaml::Value = serde_yaml::from_str(text).unwrap();
+        parsed["backends"]["backends"]
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .map(|i| i["name"].as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn an_empty_list_takes_a_first_entry_even_with_other_lists_after_it() {
+        // The shape web setup writes: `backends: []`, and lists in sections further down.
+        let text = "default_model: x\nbackends:\n  version: 1\n  primary: ''\n  fallbacks: []\n  backends: [] # none yet\nweb_allowed_origins:\n- https://example.com\n";
+        let out = insert_backend(text, &entry()).unwrap();
+        assert_eq!(names(&out), ["gpt-6-astra"]);
+        assert!(out.contains("web_allowed_origins:\n- https://example.com"));
+        // A second entry lands after the first.
+        let again = insert_backend(
+            &out,
+            &BackendEntry {
+                name: "two".into(),
+                ..entry()
+            },
+        )
+        .unwrap();
+        assert_eq!(names(&again), ["gpt-6-astra", "two"]);
+    }
+
+    #[test]
+    fn a_list_key_with_nothing_under_it_is_filled_not_confused_with_a_later_list() {
+        let text = "backends:\n  primary: ''\n  backends:\nother:\n  - a\n";
+        let out = insert_backend(text, &entry()).unwrap();
+        assert_eq!(names(&out), ["gpt-6-astra"]);
+    }
+
+    #[test]
+    fn a_list_written_on_one_line_is_refused_not_mangled() {
+        let text = "backends:\n  backends: [{name: a, kind: openrouter}]\n";
+        assert!(insert_backend(text, &entry()).is_err());
     }
 
     #[test]

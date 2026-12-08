@@ -1,0 +1,1 @@
+Every write to `config.yaml` now goes through one checked path: the new text must load, it is written beside the file and renamed into place, and the previous file is kept as `config.yaml.bak-prev`. A failed or interrupted write can no longer leave a file HQ cannot start from. The model picker also works again on a config from web setup that has no models declared yet.

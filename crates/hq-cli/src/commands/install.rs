@@ -238,6 +238,17 @@ fn write_config(vault_path: &Path, keys: &ApiKeys, non_interactive: bool) -> Res
         );
         return Ok(config_path);
     }
+    backup_before_overwrite(&config_path);
+    hq_core::config::safe_write::write_config_text(
+        &config_path,
+        &first_config_text(vault_path, keys),
+    )?;
+    println!("    Config: {}", config_path.display());
+    Ok(config_path)
+}
+
+/// The text of a first `config.yaml`.
+fn first_config_text(vault_path: &Path, keys: &ApiKeys) -> String {
     let mut config_content = format!(
         "vault_path: \"{}\"\ndefault_model: \"{}\"\nws_port: 5678\n",
         vault_path.display(),
@@ -253,10 +264,7 @@ fn write_config(vault_path: &Path, keys: &ApiKeys, non_interactive: bool) -> Res
             config_content.push_str(&format!("{field}: \"{key}\"\n"));
         }
     }
-    backup_before_overwrite(&config_path);
-    hq_core::fs_private::write_private(&config_path, config_content)?;
-    println!("    Config: {}", config_path.display());
-    Ok(config_path)
+    config_content
 }
 
 /// What step 6 found, for the summary.
@@ -447,6 +455,20 @@ mod tests {
             default_model_for(&keys("k", "k", "k")),
             CHEAP_OPENROUTER_MODEL
         );
+    }
+
+    #[test]
+    fn the_first_config_written_loads_with_the_keys_it_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        let vault = dir.path().join("vault");
+        let given = keys("sk-or-test", "", "");
+        hq_core::config::safe_write::write_config_text(&path, &first_config_text(&vault, &given))
+            .unwrap();
+        let loaded = HqConfig::load_from_path(&path).unwrap();
+        assert_eq!(loaded.vault_path, vault);
+        assert_eq!(loaded.openrouter_api_key.as_deref(), Some("sk-or-test"));
+        assert_eq!(loaded.default_model, CHEAP_OPENROUTER_MODEL);
     }
 
     #[cfg(unix)]
