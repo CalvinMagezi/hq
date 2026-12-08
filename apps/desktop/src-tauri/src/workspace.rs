@@ -359,6 +359,9 @@ async fn show_main_page(
                     hq_desktop::window::navigation_allowed(url.as_str(), &origin)
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
+                // A file dropped on the chat reaches the page as a normal browser drop, so it can
+                // attach to the message. With the shell's own handler on, the drop was swallowed.
+                .disable_drag_drop_handler()
                 // The page's own files (a blob it made, or something the proxy served) go to
                 // Downloads and the page is told how it ended. The page learns it through a DOM
                 // event the shell evaluates, not through a command: this view still cannot call the
