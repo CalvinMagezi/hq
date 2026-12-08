@@ -316,6 +316,7 @@ mod tests {
     }
 
     /// A scripted host whose `desk` answer is the file `desk.json` beside it.
+    #[cfg(unix)]
     fn desk_host(dir: &std::path::Path) -> hq_tools::agent_host::Host {
         use std::os::unix::fs::PermissionsExt;
         let path = dir.join("scripted-host");
@@ -332,6 +333,7 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_pass_raises_a_long_wait_once_and_clears_it_when_the_agent_moves_on() {
         let db = Database::open_memory().unwrap();
