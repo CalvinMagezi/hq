@@ -7,6 +7,7 @@ import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as office from './office'
+import { installRowKeys } from './keyboard'
 import { PaneTerm, setLook } from './pane'
 import * as recent from './recent'
 import * as side from './sidebar'
@@ -402,6 +403,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     void runMod(a)
   }
   doc.addEventListener('keydown', onModKey, true)
+  unlisteners.push(installRowKeys(doc))
 
   // ---- drawing -------------------------------------------------------------------------------
   function show(next: View): void {
@@ -576,6 +578,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       head.append(h(doc, 'span', '', String(items.length)))
       if (foldable) {
         head.setAttribute('role', 'button')
+        head.setAttribute('tabindex', '0')
         head.title = idleFolded ? 'Show these agents' : 'Hide these agents'
         head.prepend(icon(doc, idleFolded ? 'right' : 'down', 10))
         head.addEventListener('click', () => {

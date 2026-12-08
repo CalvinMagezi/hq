@@ -225,6 +225,13 @@ fn main() {
             event: tauri::WindowEvent::Moved(_),
             ..
         } if label == workspace::WINDOW => workspace::remember_place(app),
+        // Coming back to the app (Cmd Tab, a click on the Dock, a Space switch) leaves the keyboard
+        // with no web view in a window that holds several. Give it back to the one in front.
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Focused(true),
+            ..
+        } if label == workspace::WINDOW => workspace::refocus(app),
         // The Dock icon brings the window back after it was closed; the app (and the phone's link
         // to it) kept running meanwhile.
         #[cfg(target_os = "macos")]
