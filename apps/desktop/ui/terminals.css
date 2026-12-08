@@ -173,3 +173,15 @@ input { font: inherit; color: inherit; }
 .mod-action { color: var(--ink); font-size: 12px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mod-broken { margin: 0; color: var(--warn); font-size: 12px; overflow-wrap: anywhere; }
 #app.rail #mods { display: none; }
+
+/* The Update control above the sidebar's foot (update.ts). */
+#update { margin: 6px 8px 8px; padding: 6px 9px; border-radius: 6px; text-align: left; font-size: 12px; background: var(--row); color: var(--ink); }
+#update[hidden] { display: none; }
+#update.update-ready { background: var(--accent); color: #17181b; font-weight: 600; }
+#update.update-ready:hover { filter: brightness(1.08); }
+#update.update-warn { background: var(--row); color: var(--danger); }
+#update.update-busy, #update.update-note { color: var(--dim); background: transparent; }
+#update:disabled { cursor: default; }
+#app.rail #update { margin: 6px 4px; padding: 6px 0; text-align: center; font-size: 0; }
+#app.rail #update::before { content: "↑"; font-size: 13px; }
+#app.rail #update.update-busy::before, #app.rail #update.update-note::before { content: "·"; }

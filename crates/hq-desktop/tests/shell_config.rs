@@ -176,7 +176,8 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
     for folded in ["claude_status", "claude_change"] {
         assert!(!control.contains(folded), "{folded} was folded away");
     }
-    // The Terminals window can run shells, so it gets no command that is not about them.
+    // The Terminals window can run shells, so it gets no command that is not about them, except
+    // the Update control in its sidebar (which takes no input but a second tap).
     assert_eq!(
         terminals,
         BTreeSet::from(
@@ -195,6 +196,10 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "workspace_sidebar",
                 "mods_view",
                 "mods_set",
+                "update_status",
+                "update_check",
+                "update_seen",
+                "update_apply",
             ]
             .map(String::from)
         )
@@ -227,13 +232,15 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
         .collect();
     assert_eq!(in_handler, all, "the handler and the capabilities disagree");
     // Each command lives where its window's list says it does: the Terminals window's in
-    // terminal_commands.rs, or mod_commands.rs for its desktop mods.
+    // terminal_commands.rs, its desktop mods in mod_commands.rs and the Update control in
+    // update_commands.rs.
     let terminal_source = read(&shell().join("src-tauri/src/terminal_commands.rs"))
-        + &read(&shell().join("src-tauri/src/mod_commands.rs"));
+        + &read(&shell().join("src-tauri/src/mod_commands.rs"))
+        + &read(&shell().join("src-tauri/src/update_commands.rs"));
     for command in &terminals {
         assert!(
             terminal_source.contains(&format!("pub async fn {command}(")),
-            "{command} is not in terminal_commands.rs or mod_commands.rs"
+            "{command} is not in terminal_commands.rs, mod_commands.rs or update_commands.rs"
         );
     }
 }
@@ -253,6 +260,7 @@ fn the_shell_has_no_plugin_and_so_no_login_item_shell_access_or_updater() {
         read(&shell().join("src-tauri/src/main.rs")),
         read(&shell().join("src-tauri/src/commands.rs")),
         read(&shell().join("src-tauri/src/terminal_commands.rs")),
+        read(&shell().join("src-tauri/src/update_commands.rs")),
     ]
     .join("\n");
     for needle in ["LaunchAgents", "SMAppService", "launchctl", "Login Items"] {
@@ -337,6 +345,8 @@ fn the_terminals_window_loads_nothing_from_outside_and_builds_no_markup_from_tex
     let mut sources = vec![
         read(&ui.join("src/terminals.ts")),
         read(&ui.join("src/terminals-tauri.ts")),
+        read(&ui.join("src/update.ts")),
+        read(&ui.join("src/update-tauri.ts")),
     ];
     for entry in std::fs::read_dir(ui.join("src/terminals")).unwrap() {
         let path = entry.unwrap().path();

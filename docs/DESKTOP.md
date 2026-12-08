@@ -415,6 +415,38 @@ This is the same trust as the phone's `android-channel.json`; there is no second
 updater. A release whose macOS runner never started carries no app and leaves the channel where it
 was.
 
+### In the app
+
+`crates/hq-desktop/src/update/` reads that description 10 seconds after the app opens and then every
+hour (30 minutes after a failure; Check for Updates in the app menu looks at once). When it names a
+newer build, both tarballs are downloaded, checked against the signed hashes and unpacked in the
+background: `hq` into `~/.hq/desktop/update/` (run once with `--version` to make sure it is that
+release), the app beside the live one as `AgentHQ.app.new.noindex` with a receipt
+`AgentHQ.app.new.json`. Only then does the sidebar show **Update to main.N**.
+
+The tap:
+
+1. If helpers are working in this Mac's host it says how many and asks once more (they resume after,
+   but whatever they were in the middle of stops).
+2. Each `hq` copy `install-hq.sh` keeps (`~/bin/hq`, `~/bin/hq-bridge`, `~/.local/bin/hq`, plus the
+   program the app was pointed at) that is a plain file of yours is replaced with one rename, signed
+   with this Mac's HQ identity first (`hq host sign`), the old one kept as `<file>.previous`. Links and
+   root-owned files (`/usr/local/bin/hq`) are left alone.
+3. The launchd jobs those copies run (`com.agent-hq.hq-all`, `com.agent-hq.bridge`, `com.hq.host`)
+   are restarted with `launchctl kickstart -k` when they are loaded.
+4. The bundle is swapped (the live one moved to `AgentHQ.app.old.noindex`, put back if the second
+   rename fails), a small `sh` waits for the app to exit and `open`s it again, and the app quits the
+   usual way.
+5. The new app says **Updated to main.N** once and deletes the old bundle and the downloads.
+
+**The terminal host is never restarted by an update.** macOS keeps a running program alive after its
+file is replaced, so every shell and every Claude Code session keeps running on the old build. The
+host moves to the new build by itself the first time the app finds it stale with no terminal open.
+
+Updates are off for a copy outside an Applications folder (a build run from `target/`) and when
+`HQ_DESKTOP_NO_UPDATE` is set. A build from source is offered the release, which is how it gets onto
+this path. Nothing leaves the Mac but the GETs to the release host.
+
 ## What a release still needs
 
 1. A real icon (`src-tauri/icons` holds a placeholder).
@@ -424,8 +456,8 @@ was.
 3. The Apple secrets in the `desktop-release` environment. Until they exist, notarization has not
    been run end to end.
 4. Where the DMG is published. The workflow keeps it as a run artifact for now.
-5. The app side of updates: the release publishes the app and its signed description (see
-   "Updates"); the Update control that reads it is the next step.
+5. A stable signature for the app itself: it is signed ad hoc, so macOS may ask again for anything it
+   was allowed before after an update. The `hq` copies are signed with the HQ identity.
 6. Universal binary (`--target universal-apple-darwin`) if Intel Macs matter. The workflow builds
    for Apple silicon only.
 7. The relay decision from the sprint plan: n0's public relays are for development and testing,

@@ -47,9 +47,17 @@ const COMMANDS: &[&str] = &[
     "workspace_sidebar",
     "mods_view",
     "mods_set",
+    "update_status",
+    "update_check",
+    "update_seen",
+    "update_apply",
 ];
 
 fn main() {
+    // The Release workflow sets these so the app knows which release it is (its Update control);
+    // a build from source has neither.
+    println!("cargo:rerun-if-env-changed=HQ_BUILD_VERSION");
+    println!("cargo:rerun-if-env-changed=HQ_GIT_SHA");
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),

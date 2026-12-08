@@ -1,6 +1,6 @@
 {
   "identifier": "terminals",
-  "description": "The Terminals page: its own commands and event listening, nothing else.",
+  "description": "The Terminals page: its own commands, the Update control in its sidebar, and event listening, nothing else.",
   "permissions": [
     "allow-terminals-start",
     "allow-terminals-view",
@@ -16,6 +16,10 @@
     "allow-workspace-sidebar",
     "allow-mods-view",
     "allow-mods-set",
+    "allow-update-status",
+    "allow-update-check",
+    "allow-update-seen",
+    "allow-update-apply",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ],

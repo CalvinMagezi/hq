@@ -11,6 +11,7 @@ mod mod_commands;
 mod native;
 mod notify;
 mod terminal_commands;
+mod update_commands;
 mod workspace;
 
 use hq_core::config::HqConfig;
@@ -44,6 +45,27 @@ fn open_terminals() -> Arc<Terminals> {
     // thousands of small ones; a typed key's echo is never held.
     let sink = hq_desktop::terminals::batch::batched(sink);
     Arc::new(Terminals::new(home.join(".hq").join("desktop"), home, sink))
+}
+
+/// The app's own updates (`hq_desktop::update`): checks the signed release channel in the
+/// background and stages a newer build, so the Update control installs it with one tap.
+fn open_updater(desktop: &Desktop) -> Arc<hq_desktop::update::Updater> {
+    use hq_desktop::update::{Options, Updater, fetch::Http, files::System};
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_default();
+    let opts = Options::for_app(
+        home,
+        std::env::current_exe().ok(),
+        desktop.release_repo(),
+        option_env!("HQ_BUILD_VERSION"),
+        option_env!("HQ_GIT_SHA"),
+    );
+    let fetch: Arc<dyn hq_desktop::update::fetch::Fetch> = match Http::new() {
+        Ok(http) => Arc::new(http),
+        Err(e) => fatal(&format!("could not set up downloads: {e}")),
+    };
+    Arc::new(Updater::new(opts, fetch, Arc::new(System)))
 }
 
 /// What the control window reads when it loads: a problem found while opening the app or a link.
@@ -105,6 +127,8 @@ fn main() {
             .join(".hq")
             .join("desktop"),
     ));
+    let updater = open_updater(&desktop);
+    let updater_for_setup = updater.clone();
     let for_setup = desktop.clone();
     let terminals_for_setup = terminals.clone();
     let phase = Arc::new(AtomicU8::new(RUNNING));
@@ -113,6 +137,7 @@ fn main() {
         .manage(desktop.clone())
         .manage(terminals.clone())
         .manage(mods)
+        .manage(updater.clone())
         .manage(startup)
         .manage(workspace::Current::default())
         .manage(workspace::Sidebar::default())
@@ -125,6 +150,7 @@ fn main() {
             // terminal yet, opens on the control page, where this computer is set up.
             workspace::build(app.handle())?;
             notify::watch(app.handle().clone(), terminals_for_setup.clone());
+            tauri::async_runtime::spawn(updater_for_setup.clone().run_forever());
             if !terminals_for_setup.has_spaces() {
                 let (handle, desktop) = (app.handle().clone(), for_setup.clone());
                 tauri::async_runtime::spawn(async move {

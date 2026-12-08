@@ -11,6 +11,9 @@ use std::sync::Arc;
 use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
+/// Asks the updater to look now; the sidebar's Update control shows what it finds.
+const CHECK_UPDATES_ID: &str = "hq_check_updates";
+
 /// The app's own menu, Edit (copy and paste need it), the model's menus, then Window.
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
@@ -21,6 +24,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         true,
         &[
             &PredefinedMenuItem::about(app, None, None)?,
+            &MenuItem::with_id(
+                app,
+                CHECK_UPDATES_ID,
+                "Check for Updates…",
+                true,
+                None::<&str>,
+            )?,
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::services(app, None)?,
             &PredefinedMenuItem::separator(app)?,
@@ -138,6 +148,11 @@ fn show(app: &AppHandle, view: View) {
 /// Runs one of the model's items. Ids the model does not know (the system items) are not ours.
 pub fn handle(app: &AppHandle, event: MenuEvent) {
     let id = event.id().0.as_str();
+    if id == CHECK_UPDATES_ID {
+        app.state::<Arc<hq_desktop::update::Updater>>().check_now();
+        let _ = app.emit_to(TERMINALS, "update-check", ());
+        return;
+    }
     if id == terminals::SHOW_ID {
         show(app, View::Terminals);
         return;
