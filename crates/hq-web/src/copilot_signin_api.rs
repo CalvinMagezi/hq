@@ -151,12 +151,15 @@ pub(crate) fn connection(config: &HqConfig) -> (bool, &'static str) {
 }
 
 pub(crate) async fn status_handler() -> Result<impl IntoResponse, ApiError> {
+    // The phase first, then the config: the flow commits the config before it says "done", so a
+    // "done" read here is always matched by a config that has the seat. Read the other way round,
+    // a config read just before the commit pairs with "done" and says "not connected".
+    let mut out = view(&FLOW.lock().unwrap_or_else(|e| e.into_inner()).phase);
     let config = tokio::task::spawn_blocking(HqConfig::load)
         .await
         .map_err(ApiError::internal)?
         .map_err(|e| ApiError::internal(format!("could not read the HQ config: {e}")))?;
     let (connected, source) = connection(&config);
-    let mut out = view(&FLOW.lock().unwrap_or_else(|e| e.into_inner()).phase);
     out["connected"] = json!(connected);
     out["source"] = json!(source);
     out["host"] = json!(config.github_copilot.host);
