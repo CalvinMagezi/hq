@@ -7,6 +7,7 @@ import { icon, type IconName } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import { PaneTerm, setLook } from './pane'
 import * as recent from './recent'
+import { reorderable } from './reorder'
 import * as side from './sidebar'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, ModAction, ModsView, Space, Tab, View } from './types'
@@ -353,6 +354,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     return row
   }
 
+  // Spaces and tabs are dragged to a new place; the page is not redrawn under the pointer meanwhile.
+  const dragSpace = reorderable(spacesEl, '.row[data-space]', 'y', (el) => el.dataset.space, (space, to) => void act({ type: 'move_space', space, to }))
+  const dragTab = reorderable(tabsEl, '.tab[data-tab]', 'x', (el) => el.dataset.tab, (tab, to) => void act({ type: 'move_tab', tab, to }))
+
   // A row is a button for the keyboard too: Enter or Space does what a click does.
   sideEl.addEventListener('keydown', (e) => {
     const t = e.target
@@ -470,7 +475,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     ])
     if (key === lastSide) return
     // A name being typed stays: the list is drawn again once it is done.
-    if (sideEl.querySelector('input.rename')) return
+    if (sideEl.querySelector('input.rename') || dragSpace.active()) return
     lastSide = key
     const keep = scrollOf(spacesEl, agentsBlock, helpersBlock)
     const onTerminals = current === 'terminals'
@@ -517,10 +522,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const rows = agentRows(v)
     const needs = space?.tabs.map((t) => tabNeed(rows, t.id)) ?? []
     const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id), needs])
-    if (key !== lastTabs) {
+    if (key !== lastTabs && !dragTab.active()) {
       lastTabs = key
       const items: HTMLElement[] = (space?.tabs ?? []).map((t, i) => {
-        const el = h(doc, 'div', t.id === tab?.id ? 'tab on' : 'tab', '', { role: 'tab' })
+        const el = h(doc, 'div', t.id === tab?.id ? 'tab on' : 'tab', '', { role: 'tab', 'data-tab': t.id })
         const labelEl = h(doc, 'span', 'label', labels[i], { title: 'Double-click to rename' })
         labelEl.addEventListener('dblclick', (e) => {
           e.stopPropagation()
