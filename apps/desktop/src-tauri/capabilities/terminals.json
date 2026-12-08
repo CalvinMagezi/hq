@@ -15,6 +15,7 @@
     "allow-terminals-open-url",
     "allow-workspace-show",
     "allow-workspace-sidebar",
+    "allow-workspace-current",
     "allow-mods-view",
     "allow-mods-set",
     "allow-update-status",

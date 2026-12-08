@@ -121,3 +121,10 @@ pub async fn workspace_show(
 pub async fn workspace_sidebar(app: tauri::AppHandle, width: f64) -> Reply<f64> {
     Ok(crate::workspace::set_sidebar(&app, width))
 }
+
+/// Which view the stage shows now, in the words `workspace_show` takes. The page asks once it is
+/// listening, because the shell may have restored a view before the page could hear about it.
+#[tauri::command]
+pub async fn workspace_current(app: tauri::AppHandle) -> Reply<String> {
+    Ok(crate::workspace::current(&app).name())
+}
