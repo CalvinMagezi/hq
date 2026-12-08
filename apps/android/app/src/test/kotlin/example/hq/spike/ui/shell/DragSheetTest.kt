@@ -38,10 +38,12 @@ import org.robolectric.annotation.Config
 class DragSheetTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
     private var closed = 0
+    private var state: SheetDragState? = null
 
     private fun show(scrolling: Boolean = false) = rule.setContent {
         HqTheme {
             val drag = rememberSheetDrag { closed++ }
+            state = drag
             SheetBackHandler(drag)
             Box(Modifier.fillMaxSize()) {
                 SheetScrim(drag)
@@ -70,15 +72,22 @@ class DragSheetTest {
         assertEquals(1, closed)
     }
 
+    // The failing line of a range check below says how far the sheet followed the finger (pixels), since CI shows only the line.
+    private fun assertFollowed(atLeast: Float) = assertTrue("offset=${state!!.offset} height=${state!!.height}", state!!.offset >= atLeast)
+
     @Test fun theSheetFollowsTheFingerWhileItIsDown() {
         show()
         rule.waitForIdle()
+        assertEquals(0f, state!!.offset, 0.5f)
         rule.onNodeWithTag("sheet").performTouchInput {
             down(Offset(centerX, 20f))
             repeat(20) { moveBy(Offset(0f, 15f), delayMillis = 100) }
         }
-        // 300 px at 3 px per dp is 100 dp, less the touch slop before a drag starts.
-        assertTrue("the sheet moved with the finger, top=${top()}", top() > 460f)
+        assertFollowed(1f)
+        assertFollowed(100f)
+        assertFollowed(200f)
+        assertFollowed(260f)
+        assertFollowed(290f)
         rule.onNodeWithTag("sheet").performTouchInput { up() }
     }
 
@@ -89,7 +98,10 @@ class DragSheetTest {
             down(Offset(centerX, 20f))
             repeat(40) { moveBy(Offset(0f, 20f), delayMillis = 50) }
         }
-        assertTrue("the sheet followed 800 px, top=${top()}", top() > 600f)
+        assertFollowed(1f)
+        assertFollowed(300f)
+        assertFollowed(500f)
+        assertFollowed(700f)
         rule.onNodeWithTag("sheet").performTouchInput { up() }
         rule.waitForIdle()
         assertEquals(1, closed)
