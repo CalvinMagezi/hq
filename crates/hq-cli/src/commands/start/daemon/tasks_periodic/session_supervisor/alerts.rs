@@ -144,7 +144,7 @@ pub(super) fn alert_finished(
     row: &registry::HarnessSessionRow,
     agent: &AgentInfo,
     screen: &str,
-    head: Option<&GitHead>,
+    (head, files): (Option<&GitHead>, Option<&[hq_host::FileFact]>),
     fleet: &FleetQuiet,
 ) {
     let (id, seq) = (row.id.clone(), agent.state_change_seq);
@@ -176,6 +176,18 @@ pub(super) fn alert_finished(
     let commit = head
         .filter(|h| checkout::note_commit(&db_arc, &row.id, h))
         .map(checkout::commit_line);
+    // What the turn left behind, written into the task's checkpoint and links from facts HQ read
+    // itself (git, the host's look at the named files), never from the screen.
+    hq_tools::harness_session::finish_record::write(
+        db,
+        row,
+        hq_tools::harness_session::finish_record::When::TurnEnd,
+        &hq_tools::harness_session::finish_record::Observed {
+            changes: agent.acp.as_ref().and_then(|a| a.changes.as_ref()),
+            head,
+            files,
+        },
+    );
     let (finished, finished_turn) = match &commit {
         Some(line) => (
             format!("finished and {line}"),

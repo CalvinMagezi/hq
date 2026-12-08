@@ -522,6 +522,41 @@ Offline behavior:
 A session whose `mission_id` matches no task is treated as having none. Rows written by the
 retired mission engine are like that.
 
+## The finish record (what a session leaves on its task)
+
+When a session on a task finishes a turn, reports done, exits or is stopped, HQ writes a checkpoint
+and typed links on the task from facts it read itself (`crates/hq-tools/src/harness_session/finish_record.rs`).
+There is no new table: it is an ordinary checkpoint under the actor `hq-finish-record`, plus links.
+
+- **Git.** For an ACP helper, the host's turn record (`hq_host::TurnChanges`: files, line counts, commits,
+  what the helper claimed but git does not show). For any helper with a worktree or tracked folder, the
+  commit it made (never the commit it started at): a `commit` link with the branch as its label, and a
+  `pr` link when `harness_session_publish` opened one. The commit subject is the helper's text and is
+  quoted and labelled.
+- **Files the acceptance names.** A helper with no HQ session tools (Cursor, Antigravity and pi in a
+  terminal) cannot say what it left behind. HQ reads the paths the task's acceptance names and asks
+  the host (`agent.files`) whether each exists in the helper's folder, with its size and SHA-256. The
+  host never looks outside that folder. A host that is older or does not answer is reported as "could
+  not look", not guessed.
+- **`report_done`.** If the helper called it, its summary and output paths are included, quoted and
+  marked "The helper said ... not checked by HQ".
+- **Never the screen.** Pane text is untrusted and a checkpoint is read back as notes.
+- **Nothing buried.** The newest checkpoint someone else wrote (a lease holder, the verifier) is carried
+  into the record's summary, next step and open questions, so being the latest never hides what they asked for.
+
+A reviewer or monitor writes nothing, a complete or archived task is left alone, and a record identical
+to the latest one is not written twice.
+
+**First prompt of a handoff or resume on an existing task.** The newest checkpoint and the commit and pull
+request links are added after the prompt, headed as notes from earlier sessions (data, not instructions).
+
+**Why the old "from git" sentence was missing on a terminal helper.** `mission::turn_note_owning` is built
+from the ACP turn facts only. A helper in a terminal profile has no ACP facts, so its finished-turn
+comment never had the sentence. The finish record carries what HQ can read for it (commit, files).
+
+**Reports to a lead.** `report_to_parent` quotes the helper's stored `report_done` summary when there is
+one; otherwise it quotes the screen and says so ("It made no report_done, so this is its screen, not a report").
+
 ## Handing work over from outside (`harness_session_handoff`)
 
 A client that is not a web chat (an MCP client such as another agent) can start tracked work

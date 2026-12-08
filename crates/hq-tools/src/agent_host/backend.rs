@@ -277,6 +277,19 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// Whether each of `paths` is there in `target`'s folder, with its size and SHA-256. Never
+    /// looks outside that folder. An older host refuses the call: the caller says "not checked".
+    fn files(
+        &self,
+        _target: &str,
+        _paths: &[String],
+    ) -> Result<Vec<hq_host::FileFact>, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot look at files", self.name()),
+        })
+    }
+
     /// Agents the host restored but is holding until their env is supplied.
     /// Only the built-in host has any.
     fn awaiting(&self) -> Result<Vec<AwaitingAgent>, AgentHostError> {
@@ -615,6 +628,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn head(&self, target: &str) -> Result<Option<GitHead>, AgentHostError> {
         (**self).head(target)
+    }
+    fn files(
+        &self,
+        target: &str,
+        paths: &[String],
+    ) -> Result<Vec<hq_host::FileFact>, AgentHostError> {
+        (**self).files(target, paths)
     }
     fn quota(&self, ask: &QuotaAsk) -> Result<Vec<LaneQuota>, AgentHostError> {
         (**self).quota(ask)

@@ -1169,6 +1169,16 @@ pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
     if let Some(task) = record_on_task(db, session_id, mission::Event::Stopped) {
         report["task"] = task;
     }
+    // Messages still waiting for it are told to their senders (they stay deliverable on resume).
+    super::finish_record::note_undelivered(db, Some(session_id));
+    // What it left behind, from what HQ already holds (the last commit noted, its report_done):
+    // the agent is gone, so there is nothing more to ask the host.
+    super::finish_record::write(
+        db,
+        &row,
+        super::finish_record::When::Stopped,
+        &Default::default(),
+    );
     if let Some(note) =
         super::grant_guard::stop_note(db, session_id, chrono::Utc::now().timestamp())
     {

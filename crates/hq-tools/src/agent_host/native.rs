@@ -1239,6 +1239,16 @@ impl HostBackend for NativeBackend {
             .map_err(|e| bad_reply("agent.head", e))
     }
 
+    fn files(
+        &self,
+        target: &str,
+        paths: &[String],
+    ) -> Result<Vec<hq_host::FileFact>, AgentHostError> {
+        let v = self.call("agent.files", json!({ "name": target, "paths": paths }))?;
+        serde_json::from_value(v.get("files").cloned().unwrap_or(Value::Null))
+            .map_err(|e| bad_reply("agent.files", e))
+    }
+
     fn awaiting(&self) -> Result<Vec<AwaitingAgent>, AgentHostError> {
         let v = self.call("agent.awaiting", json!({}))?;
         let list = v.get("agents").and_then(Value::as_array);

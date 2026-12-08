@@ -2294,6 +2294,50 @@ async fn a_handoff_can_work_an_existing_task_and_refuses_ambiguous_or_empty_requ
     assert_eq!(count(&db, "SELECT COUNT(*) FROM tasks"), 1);
 }
 
+#[tokio::test]
+async fn a_handoff_on_a_task_earlier_sessions_worked_on_starts_with_their_notes() {
+    let (dir, host) = startable_host();
+    let db = Arc::new(Database::open_memory().unwrap());
+    let task = a_task(&db);
+    db.with_conn(|c| {
+        hq_db::tasks::add_checkpoint(
+            c,
+            &task,
+            None,
+            "someone",
+            &hq_db::tasks::Checkpoint {
+                summary: "Parser done, tests still to write".into(),
+                next_step: "Write the parser tests".into(),
+                ..Default::default()
+            },
+        )?;
+        hq_db::tasks::add_task_link(
+            c,
+            &task,
+            "commit",
+            "1234567abcdef",
+            "branch hq/parser",
+            None,
+            "test",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let req = handoff::HandoffRequest {
+        task_id: task,
+        title: String::new(),
+        ..handoff_req("")
+    };
+    handoff::handoff(&db, Arc::new(host), req).await.unwrap();
+    let log = calls(&dir);
+    assert!(
+        log.contains("Notes from earlier sessions on this task")
+            && log.contains("Write the parser tests")
+            && log.contains("commit 1234567abcdef (branch hq/parser)"),
+        "{log}"
+    );
+}
+
 const SHORT_BOUND: Duration = Duration::from_millis(1200);
 
 /// A fake whose agent never leaves `launch_pending`, as when the harness binary

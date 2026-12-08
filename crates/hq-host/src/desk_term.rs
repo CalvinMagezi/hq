@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
 /// Calls that only look.
-const LOOKS: [&str; 7] = [
+const LOOKS: [&str; 8] = [
     "agent.list",
     "agent.get",
     "agent.read",
@@ -31,6 +31,7 @@ const LOOKS: [&str; 7] = [
     "agent.pending",
     "agent.wait",
     "agent.head",
+    "agent.files",
 ];
 
 /// Calls that put something into a pane.

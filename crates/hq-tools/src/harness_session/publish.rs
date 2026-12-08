@@ -236,6 +236,9 @@ fn record(db: &Database, session_id: &str, wt: &Worktree, done: &PublishOutcome)
                 done.branch, done.repo
             );
             hq_db::tasks::add_comment(c, task, COMMENT_AUTHOR, &text, None)?;
+            // A typed link as well, so the verifier and the reviewer find the pull request
+            // without reading comments.
+            super::finish_record::link_pull_request(c, task, url, &done.branch);
         }
         Ok(())
     });

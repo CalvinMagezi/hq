@@ -919,6 +919,7 @@ impl Conn {
                 let info = host.info(&p.name).map_err(host_err)?;
                 Ok(json!({ "head": crate::worktree::head(&info.cwd) }))
             }
+            "agent.files" => crate::files::serve(params, |n| host.info(n).map(|i| i.cwd)),
             "agent.answer" => {
                 let p: AnswerParams = parse(params)?;
                 let choice = match (p.option, p.decline) {
