@@ -344,6 +344,11 @@ agent_host:
   does not list (`az group create`, `gh api`, a repository script such as `auto-import.sh`) goes to the
   owner as a dialog, as before; `terraform show` and `terraform output` print state values and are not
   listed. Ask for it with `policy: cloud-plan`. An entry of the same name in your config replaces a built-in.
+  HQ's own session tools are answered under every policy, `none` included: `hq_discover`, and `hq_call` of
+  `report_done`, `report_blocked`, `report_review`, the task, message, roster and scoped context tools
+  (`policy::OWN_TOOLS_WITHOUT_ASKING`, a subset of the session server's own list). `harness_session_publish`,
+  `harness_session_request_merge` and `agent_delegate` still ask, and so does a gateway call whose inner tool
+  the agent does not show, or one named for another server.
   A session started by another session may run only under a policy no wider than its
   starter's. The policy is resolved and stored with the session at launch (a `policy` event),
   so editing the config later changes new sessions, not running ones; a resume keeps it.

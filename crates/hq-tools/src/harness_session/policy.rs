@@ -216,6 +216,122 @@ pub fn act(
     Some(acted)
 }
 
+/// The gateway tools of the `hq-session` MCP server: how an agent reaches HQ's own session tools.
+const OWN_GATEWAY: [&str; 2] = ["hq_discover", "hq_call"];
+
+/// The session tools an agent may call through `hq_call` without a dialog. All of them are on the
+/// server's own allowlist (`hq_mcp::gateway::SESSION_ALLOWLIST`, which a test keeps this a subset
+/// of), which the agent's own token already limits to its team and task. Left out, so they still
+/// ask: `harness_session_publish`, `harness_session_request_merge` and `agent_delegate`, which push
+/// work out or start more of it. `command_request` and `sandbox_request` are in because each
+/// raises its own card for the owner; a dialog on top would ask twice.
+pub const OWN_TOOLS_WITHOUT_ASKING: &[&str] = &[
+    "task_get",
+    "task_list",
+    "task_comment_list",
+    "task_comment_add",
+    "harness_session_status",
+    "harness_session_logs",
+    "harness_session_events",
+    "harness_session_wait",
+    "harness_session_subscribe",
+    "harness_session_unsubscribe",
+    "agent_message_send",
+    "team_roster",
+    "harness_session_pr_checks",
+    "sandbox_request",
+    "sandbox_denials",
+    "report_blocked",
+    "command_request",
+    "report_done",
+    "report_review",
+    "context_orient",
+    "context_search",
+    "context_read",
+    "context_expand",
+    "context_related",
+    "context_ask_hq",
+    "context_note_write",
+];
+
+/// The gateway tool `title` names when it is HQ's own session server's, or `None`. A title that
+/// names another server (`agent-hq`, a third-party one) is not.
+fn own_gateway(title: &str) -> Option<&'static str> {
+    let mut rest = title.trim();
+    for prefix in ["MCP Tool ", "MCP tool ", "mcp tool "] {
+        if let Some(r) = rest.strip_prefix(prefix) {
+            rest = r.trim_start();
+            break;
+        }
+    }
+    if let Some(r) = rest.strip_prefix("mcp__hq-session__") {
+        rest = r;
+    } else if let Some(r) = rest.strip_prefix("hq-session") {
+        rest = r.trim_start_matches([':', '-', '.', '/', ' ']);
+    }
+    OWN_GATEWAY.iter().copied().find(|n| *n == rest.trim())
+}
+
+/// What a dialog asks to call, when it is a call to HQ's own session tools that needs no question:
+/// `hq_discover` (the catalog), or `hq_call` of a tool in [`OWN_TOOLS_WITHOUT_ASKING`]. A call
+/// whose inner tool the agent does not show is not matched, so it still goes to the owner.
+pub fn own_tool_call(dialog: &PendingDialog) -> Option<String> {
+    if dialog.kind != "other" || dialog.truncated {
+        return None;
+    }
+    let gateway = own_gateway(dialog.question.as_deref()?)?;
+    if gateway == "hq_discover" {
+        return Some(gateway.to_string());
+    }
+    let inner = dialog.command.as_deref()?.strip_prefix("tool ")?.trim();
+    OWN_TOOLS_WITHOUT_ASKING
+        .contains(&inner)
+        .then(|| format!("{gateway} {inner}"))
+}
+
+/// Answers a call to HQ's own session tools with its one-time yes, whatever command policy the
+/// session runs under (none included). `None` when the dialog is not one. Blocking. Recorded as
+/// an `own_tool_allowed` event.
+pub fn act_own_tool(
+    db: &Arc<Database>,
+    host: &Host,
+    row: &HarnessSessionRow,
+    dialog: &PendingDialog,
+    seq: u64,
+) -> Option<Acted> {
+    let call = own_tool_call(dialog)?;
+    let Some(option) = yes_option(dialog) else {
+        return Some(Acted::Escalated {
+            reason: "the call is HQ's own, but the dialog has no one-time yes".into(),
+        });
+    };
+    let acted = match answer::answer_with(
+        db,
+        host,
+        row,
+        seq,
+        Choice::Option(option),
+        POLICY_ANSWERER,
+        None,
+    ) {
+        Ok(report) if report["registered"] == true => Acted::Allowed { option },
+        Ok(_) => Acted::Escalated {
+            reason: "the answer was sent, but the dialog stayed open".into(),
+        },
+        Err(e) => Acted::Escalated {
+            reason: format!("the answer could not be sent: {e}"),
+        },
+    };
+    if matches!(acted, Acted::Allowed { .. }) {
+        let detail = json!({ "call": call, "seq": seq }).to_string();
+        let id = row.id.clone();
+        let _ = db.with_conn(move |c| {
+            registry::record_event(c, &id, "own_tool_allowed", "supervisor", Some(&detail))
+        });
+    }
+    Some(acted)
+}
+
 /// Whether a Drive turn may answer this dialog: not a command dialog of a session that has a
 /// policy, since the policy decided it and anything it escalated is the owner's.
 pub fn refuse_drive(
