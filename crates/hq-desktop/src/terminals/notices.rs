@@ -92,11 +92,14 @@ impl Notices {
 /// How an agent kind is written to the person.
 pub fn label(kind: &str) -> String {
     match kind {
-        "claude" => "Claude".into(),
+        "claude" | "claude-code" => "Claude".into(),
         "codex" => "Codex".into(),
         "opencode" => "OpenCode".into(),
         "copilot" => "Copilot".into(),
-        "antigravity" => "Antigravity".into(),
+        "antigravity" | "agy" => "Antigravity".into(),
+        "cursor" => "Cursor".into(),
+        "gemini" => "Gemini".into(),
+        "pi" => "Pi".into(),
         other => {
             let mut chars = other.chars();
             chars
@@ -249,5 +252,11 @@ mod tests {
     fn kinds_are_written_for_people() {
         assert_eq!(label("opencode"), "OpenCode");
         assert_eq!(label("hermes"), "Hermes");
+        // Every spelling of one agent reads the same, and none reads as another agent.
+        assert_eq!(label("agy"), "Antigravity");
+        assert_eq!(label("antigravity"), "Antigravity");
+        assert_eq!(label("claude-code"), "Claude");
+        assert_eq!(label("cursor"), "Cursor");
+        assert_eq!(label("gemini"), "Gemini");
     }
 }

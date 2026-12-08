@@ -355,11 +355,16 @@ impl Sessions {
     }
 
     /// Tells the host to read a pane's screen as an agent of this kind (`None` to stop), because
-    /// someone started one in its shell.
+    /// someone started one in its shell. A kind the host has no rule file for is not an error to
+    /// try again: the pane is an agent whose state the host cannot read, and says `unknown`.
     pub fn set_detect(&self, pane: &str, kind: Option<&str>) -> Result<(), SessionError> {
-        Client::connect(&self.dir)?
-            .call("agent.set_detect", json!({ "name": pane, "agent": kind }))?;
-        Ok(())
+        match Client::connect(&self.dir)?
+            .call("agent.set_detect", json!({ "name": pane, "agent": kind }))
+        {
+            Ok(_) => Ok(()),
+            Err(e) if e.code() == Some("unsupported") => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// What the host knows of every pane: the sidebar's Working and Idle groups come from it.
