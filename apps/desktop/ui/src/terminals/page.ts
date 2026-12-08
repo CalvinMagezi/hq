@@ -350,6 +350,21 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 4))}px`
     menuEl = el
   }
+  // Right-click in a terminal: its own short menu, in place of the web view's (which offers Reload).
+  // Paste is the keyboard's job (Cmd V): a page cannot read the clipboard without asking each time.
+  stage.addEventListener('contextmenu', (e) => {
+    const box = e.target instanceof Element ? e.target.closest<HTMLElement>('.pane') : null
+    const t = box ? terms.get(box.dataset.pane ?? '') : undefined
+    e.preventDefault()
+    if (!t) return
+    const selected = t.selection()
+    openMenu(e.clientX, e.clientY, [
+      ...(selected ? [{ label: 'Copy', run: () => void copy(selected) }] : []),
+      { label: 'Select all', run: () => t.selectAll() },
+      { label: 'Find…', run: () => t.openFind() },
+      { label: 'Clear scrollback', run: () => t.clearScrollback() },
+    ])
+  })
   // A click on the sidebar or the bars is not a reason to leave the terminal: the keyboard stays where it was
   // (it used to drop to nothing, so typing after a click on a section header went nowhere). Fields, the
   // terminals and the find bar take their own clicks; the click itself still happens.

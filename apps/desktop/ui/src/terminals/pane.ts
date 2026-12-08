@@ -332,6 +332,23 @@ export class PaneTerm {
     this.term.focus()
   }
 
+  /** What is selected in the terminal, for its right-click menu. */
+  selection(): string {
+    return this.term.getSelection()
+  }
+
+  selectAll(): void {
+    this.term.selectAll()
+  }
+
+  clearScrollback(): void {
+    this.term.clear()
+  }
+
+  openFind(): void {
+    this.find.open()
+  }
+
   /** Paints the current look (a mod turned on or off) and fits the box to the new cell size. */
   applyLook(): void {
     if (this.disposed) return
