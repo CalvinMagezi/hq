@@ -3,12 +3,14 @@
 import { plainError } from '../plainError'
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentColor, agentName, agentsText, branchTip, agentRows, clock, distance, untilNextMinute, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, spaceNeed, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentLook, needWords } from './agents'
+import { agentRows, agentsText, branchTip, listsKey, clock, distance, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { HOST_DOWN_ACTION, HOST_DOWN_WORDS, HOST_STARTING, nextHostState, type HostState } from './hoststate'
 import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as office from './office'
+import { installRowKeys } from './keyboard'
 import { PaneTerm, setLook } from './pane'
 import * as recent from './recent'
 import { reorderable } from './reorder'
@@ -28,16 +30,6 @@ const SUGGEST_MS = 120
 const KEEP_HIDDEN = 8
 
 type Attrs = Record<string, string>
-
-/** The small drawing before an agent's name. Claude Code is the crab (blue for a helper, orange for one in
- * a space); any other agent is a star in its own colour, so one never passes for the other. */
-function agentMark(doc: Document, kind: string | null | undefined, helper: boolean): HTMLElement {
-  if (hasCrab(kind) || !kind) return h(doc, 'span', helper ? 'crab helper' : 'crab')
-  const el = h(doc, 'span', 'kind')
-  el.style.color = agentColor(kind)
-  el.append(icon(doc, 'spark', 12))
-  return el
-}
 
 function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = '', attrs: Attrs = {}): HTMLElementTagNameMap[K] {
   const el = doc.createElement(tag)
@@ -296,7 +288,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const term = new PaneTerm(`h:${name}`, backend, { finished: () => undefined, focused: () => undefined }, doc, { watching: true })
     watched = { name, term }
     $('hv-title').textContent = r.label
-    $('hv-mark').replaceChildren(agentMark(doc, r.agent, true))
+    $('hv-mark').replaceChildren(agentMark(r.agent, true))
     $('hv-state').textContent = `Watching. ${starter}`
     hvTake.hidden = false
     hvTake.disabled = false
@@ -429,6 +421,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     void runMod(a)
   }
   doc.addEventListener('keydown', onModKey, true)
+  unlisteners.push(installRowKeys(doc))
 
   // ---- drawing -------------------------------------------------------------------------------
   function show(next: View): void {
@@ -509,15 +502,6 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     },
     { passive: false },
   )
-
-  // A row is a button for the keyboard too: Enter or Space does what a click does.
-  sideEl.addEventListener('keydown', (e) => {
-    const t = e.target
-    if (!(t instanceof HTMLElement) || !t.matches('.row[role="button"], .group[role="button"]')) return
-    if (e.key !== 'Enter' && e.key !== ' ') return
-    e.preventDefault()
-    t.click()
-  })
 
   /** A close button that ends `agents` agents asks once more: the first tap says so, the second closes.
    * With no agent in it, one tap closes. The ask lapses after a few seconds. */
@@ -615,14 +599,29 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     return row
   }
 
+  /** The mark of the agent in a row: Claude keeps its crab, every other agent a badge with its own
+   * letter and colour, an agent nobody recognises a neutral dot. Never another agent's face. */
+  function agentMark(kind: string | null, helper: boolean): HTMLElement {
+    const look = agentLook(kind)
+    if (look.id === 'claude') return h(doc, 'span', helper ? 'crab helper' : 'crab')
+    const badge = h(doc, 'span', helper ? 'abadge helper' : 'abadge', look.letter)
+    badge.style.setProperty('--abadge', look.color)
+    return badge
+  }
+
+  function stateMark(need: AgentRow['need']): HTMLElement {
+    const mark = h(doc, 'span', 'mark')
+    if (need === 'working') mark.append(h(doc, 'span', 'spin'))
+    else if (need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
+    else if (need === 'unknown') mark.append(h(doc, 'span', 'dash'))
+    else mark.append(h(doc, 'span', 'ring'))
+    return mark
+  }
+
   function agentRow(r: AgentRow, on: boolean): HTMLElement {
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
-    const mark = h(doc, 'span', 'mark')
-    if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
-    else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
-    else mark.append(h(doc, 'span', 'ring'))
-    row.title = `${agentName(r.agent)} in ${r.label}: ${r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : 'idle'} for ${elapsed(r.secs)}`
-    row.append(agentMark(doc, r.agent, false), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
+    row.title = `${agentLook(r.agent).name} in ${r.label}: ${needWords(r.need)} for ${elapsed(r.secs)}`
+    row.append(agentMark(r.agent, false), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), stateMark(r.need))
     row.addEventListener('click', async () => {
       await act({ type: 'show_space', space: r.space })
       await act({ type: 'show_tab', tab: r.tab })
@@ -634,13 +633,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function helperRow(r: HelperRow, starter: string): HTMLElement {
     const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
     row.addEventListener('click', () => void watchHelper(r, starter))
-    const state = r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : r.need === 'done' ? 'finished its turn' : 'idle'
-    row.title = [r.agent ? `${agentName(r.agent)}: ${r.label}` : r.label, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
-    const mark = h(doc, 'span', 'mark')
-    if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
-    else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
-    else mark.append(h(doc, 'span', 'ring'))
-    row.append(agentMark(doc, r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
+    const state = needWords(r.need)
+    row.title = [`${agentLook(r.agent).name}: ${r.label}`, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
+    row.append(agentMark(r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), stateMark(r.need))
     return row
   }
 
@@ -660,17 +655,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const space = activeSpace(v.layout)
     const rows = agentRows(v)
     const crowd = crowded(v)
-    // What the person can read in the sidebar, with times at the size they are shown (`3m`), so the list
-    // is not rebuilt every poll while an agent works. Rebuilding under the pointer drops a click.
-    const key = JSON.stringify([
-      v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id), spaceNeed(rows, s.id)]),
-      space?.id,
-      rows.map((r) => [r.pane, r.space, r.tab, r.label, r.need, r.agent, elapsed(r.secs)]),
-      v.reachable,
-      where(),
-      (v.helpers ?? []).map((x) => [x.name, x.agent, x.need, x.title, x.cwd, x.meta, elapsed(x.age_secs)]),
-      idleFolded,
-    ])
+    // What the person can read in the sidebar; times are shown as minutes (listsKey), so the list is not rebuilt every poll.
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id), spaceNeed(rows, s.id)]), space?.id, listsKey(rows, v.helpers ?? []), v.reachable, where(), idleFolded])
     // Counted on every look, drawn or not: two misses in a row is what shows the line.
     drawHostState(v.reachable)
     if (key === lastSide) return
@@ -691,6 +677,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       head.append(h(doc, 'span', '', String(items.length)))
       if (foldable) {
         head.setAttribute('role', 'button')
+        head.setAttribute('tabindex', '0')
         head.title = idleFolded ? 'Show these agents' : 'Hide these agents'
         head.prepend(icon(doc, idleFolded ? 'right' : 'down', 10))
         head.addEventListener('click', () => {
@@ -707,6 +694,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     section('Needs you', 'blocked', g.blocked)
     section('Working', 'working', g.working)
     section('Idle', 'idle', g.idle, true)
+    section('Running, state not read', 'idle', g.unread)
     if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
     agentsEl.replaceChildren(...parts)
     drawHelpers(v)

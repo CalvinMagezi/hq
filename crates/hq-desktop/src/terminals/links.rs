@@ -34,7 +34,7 @@ pub fn open_url(url: &str) -> Result<(), String> {
         .arg(url)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("could not open the link: {e}"))
+        .map_err(|e| format!("could not open the link: {}", crate::plain::io_words(&e)))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 // The sidebar's small drawings: one stroke, drawn in the text colour, made with the DOM (never
 // from markup). Each is a few path strings on a 24 by 24 grid.
-export type IconName = 'chat' | 'bell' | 'notes' | 'computer' | 'plus' | 'sidebar' | 'folder' | 'branch' | 'close' | 'search' | 'right' | 'down' | 'terminal' | 'tasks' | 'globe' | 'spark'
+export type IconName = 'chat' | 'bell' | 'notes' | 'computer' | 'plus' | 'sidebar' | 'folder' | 'branch' | 'close' | 'search' | 'right' | 'down' | 'terminal' | 'tasks' | 'globe'
 
 export const ICONS: Record<IconName, string[]> = {
   chat: ['M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
@@ -17,8 +17,6 @@ export const ICONS: Record<IconName, string[]> = {
   terminal: ['M4 17l6-6-6-6', 'M12 19h8'],
   tasks: ['M9 11l3 3L22 4', 'M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'],
   globe: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M2 12h20', 'M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z'],
-  // A four point star: the mark of an agent that is not Claude Code.
-  spark: ['M12 3c.6 5 3 7.4 9 9-6 1.6-8.4 4-9 9-.6-5-3-7.4-9-9 6-1.6 8.4-4 9-9z'],
   search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M21 21l-4.3-4.3'],
 }
 

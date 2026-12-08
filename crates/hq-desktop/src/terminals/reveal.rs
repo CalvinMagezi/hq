@@ -16,7 +16,7 @@ pub fn show_folder(folder: &Path) -> Result<(), String> {
         .arg(folder)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("could not open the folder: {e}"))
+        .map_err(|e| format!("could not open the folder: {}", crate::plain::io_words(&e)))
 }
 
 #[cfg(test)]

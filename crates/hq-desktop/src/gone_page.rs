@@ -12,6 +12,8 @@ pub enum Why {
     Gone,
     /// The person stopped HQ from HQ Hub on purpose.
     Stopped,
+    /// HQ Hub will not send the window's sign-in to what answers: the line says why.
+    Held(&'static str),
 }
 
 /// Whether a request is the window loading a page, not the page asking for data: a browser
@@ -29,12 +31,19 @@ struct Words {
     next: &'static str,
 }
 
+const HELD_NEXT: &str = "Fix that, and this page opens HQ by itself.";
+
 fn words(why: Why, phone: bool) -> Words {
     match (why, phone) {
         (Why::Stopped, _) => Words {
             title: "HQ is stopped",
             body: "You stopped HQ from HQ Hub.",
             next: "Open HQ Hub, choose This computer, and press Start.",
+        },
+        (Why::Held(line), _) => Words {
+            title: "HQ Hub is not opening HQ yet",
+            body: line,
+            next: HELD_NEXT,
         },
         (Why::Gone, true) => Words {
             title: "Your phone's HQ is not answering",
@@ -132,6 +141,12 @@ mod tests {
         }
         assert!(page(Why::Gone, true).contains("phone"));
         assert!(page(Why::Stopped, false).contains("Start"));
+    }
+
+    #[test]
+    fn a_held_port_page_carries_the_line() {
+        let p = page(Why::Held("Another program holds this port."), false);
+        assert!(p.contains("Another program holds this port."), "{p}");
     }
 
     #[test]

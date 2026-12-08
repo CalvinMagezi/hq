@@ -77,40 +77,14 @@ export interface AgentRow {
   space: string
   tab: string
   label: string
+  /** The agent kind the host read from the process list (`claude`, `antigravity`, ...). */
+  agent: string | null
   need: PaneInfo['need']
   secs: number
-  /** What the host reads the pane as (`claude`, `antigravity`...); the mark and the tooltip say which. */
-  agent: string
-}
-
-const KINDS: Record<string, { name: string; color: string }> = {
-  claude: { name: 'Claude Code', color: '#cf7051' },
-  codex: { name: 'Codex', color: '#9bb588' },
-  antigravity: { name: 'Antigravity', color: '#8ea7cf' },
-  opencode: { name: 'opencode', color: '#d0b880' },
-  copilot: { name: 'GitHub Copilot', color: '#ad97c6' },
-  hermes: { name: 'Hermes', color: '#83b3ba' },
-  pi: { name: 'Pi', color: '#d5848b' },
-}
-
-const OTHER_KIND = '#8d8e90'
-
-/** What an agent is called to the person: `Claude Code`, `Antigravity`. A kind this build has never
- * heard of keeps the host's own word for it. */
-export function agentName(kind: string | null | undefined): string {
-  if (!kind) return 'An agent'
-  return KINDS[kind]?.name ?? kind
-}
-
-/** The colour of an agent's mark. Only Claude Code has the crab; every other agent has its own colour. */
-export function agentColor(kind: string | null | undefined): string {
-  return (kind && KINDS[kind]?.color) || OTHER_KIND
 }
 
 /** `1 agent`, `3 agents`. */
 export const agentsText = (n: number): string => `${n} agent${n === 1 ? '' : 's'}`
-
-export const hasCrab = (kind: string | null | undefined): boolean => kind === 'claude'
 
 /** The panes with an agent in them, with where each lives, ready for the Agents list. */
 export function agentRows(view: View): AgentRow[] {
@@ -131,9 +105,9 @@ export function agentRows(view: View): AgentRow[] {
           space: space.id,
           tab: tab.id,
           label: rowLabel(spaceTitle(space), info.title, (perSpace.get(space.id) ?? 0) > 1),
+          agent: info.agent,
           need: info.need,
           secs: info.since_secs,
-          agent: info.agent,
         })
       }
     }
@@ -166,6 +140,9 @@ export interface Groups {
   working: AgentRow[]
   /** Idle, or finished a turn. */
   idle: AgentRow[]
+  /** Running, but the host has no rules for this agent, so it cannot say what it is doing. Kept
+   * apart from Idle: calling a busy agent idle is a false statement. */
+  unread: AgentRow[]
 }
 
 export function groups(rows: AgentRow[]): Groups {
@@ -174,8 +151,19 @@ export function groups(rows: AgentRow[]): Groups {
   return {
     blocked: pick((r) => r.need === 'blocked'),
     working: pick((r) => r.need === 'working'),
-    idle: pick((r) => r.need !== 'blocked' && r.need !== 'working'),
+    idle: pick((r) => r.need !== 'blocked' && r.need !== 'working' && r.need !== 'unknown'),
+    unread: pick((r) => r.need === 'unknown'),
   }
+}
+
+/** What the Agents and Helpers lists show, as one string: it changes only when something a person
+ * can see changes. Seconds are shown as minutes, so the lists are not rebuilt every poll (a rebuild
+ * between a press and its release swallows the click, and drops the hover and scroll). */
+export function listsKey(rows: AgentRow[], helpers: PaneInfo[]): string {
+  return JSON.stringify([
+    rows.map((r) => [r.pane, r.space, r.tab, r.label, r.agent, r.need, elapsed(r.secs)]),
+    helpers.map((h) => [h.name, h.agent, h.need, h.title, h.cwd, elapsed(h.age_secs), h.meta]),
+  ])
 }
 
 /** `6 working`, or nothing when none is. */
@@ -194,8 +182,8 @@ export function wholePath(typed: string): string {
 
 export interface HelperRow {
   name: string
-  agent: string | null
   label: string
+  agent: string | null
   need: PaneInfo['need']
   secs: number
   purpose: string
@@ -243,7 +231,7 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
       title = UNKNOWN_STARTER
     }
     const group = groups.get(title) ?? { title, rows: [] }
-    group.rows.push({ name: h.name, agent: h.agent, label: helperLabel(h), need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
+    group.rows.push({ name: h.name, label: helperLabel(h), agent: h.agent, need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
     groups.set(title, group)
   }
   return [...groups.values()]

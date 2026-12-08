@@ -3542,6 +3542,7 @@ dependencies = [
  "chrono",
  "dirs",
  "encoding_rs",
+ "image",
  "quick-xml 0.42.0",
  "regex",
  "roxmltree 0.21.1",
