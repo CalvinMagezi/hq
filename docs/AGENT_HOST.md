@@ -84,6 +84,7 @@ version gets `protocol_mismatch`.
 | `host.lockdown` | optional `reason` | `{"lockdown"}`; stops every agent and refuses every start until `hq host unlock` (see Lockdown). There is no unlock method. |
 | `host.workspace` | none | `root` (the HQ folder, `~/Documents/HQ`, created if missing), `os`, `wsl`, `explorer_path` (the `\\wsl$\...` path on WSL2, else null) |
 | `desktop.look` | none | what the desktop app on this computer shows in its own terminals, read from its presence notes (`~/.hq/desktop/presence`): `app` (`running`, `stale` when no note is recent, `not_running` when there are none), `updated_secs_ago`, `agents_working`, `agents_waiting_for_you`, and per space its `name`, `folder`, `stale` and `panes` (`pane`, `folder`, `agent`, `state`, `for`, `for_secs`). Terminal titles are never included: a program sets its own title, so it is outside text. Read-only; allowed through the gate |
+| `desktop.term` | `{method, params}` | one call against the desktop app's own terminals' host (`~/.hq/desktop/terminals`, a different host from this one, so the owner's shells keep running without the helper sandbox and HQ's helpers keep it). Looks: `agent.list`, `agent.get`, `agent.read`, `agent.read_since`, `agent.pending`, `agent.wait`, `agent.head`. Types: `agent.send_text`, `agent.paste`, `agent.prompt`, `agent.send_keys`, `agent.answer`. Anything else (start, stop, resume, remove, run) is `desk_refused`: a terminal is the owner's shell and HQ may talk into it, not make or close it. A lockdown on this host refuses the typing calls (`locked_down`). A typing call that reached the pane stamps `~/.hq/desktop/driven/<pane>.json` (a time only), which `desktop.look` reports as `hq_input_secs_ago` on that pane for an hour. Allowed through the gate; HQ's tools reach it as the host name `<host>:desk` |
 | `desktop.mod_list`, `desktop.mod_put`, `desktop.mod_set`, `desktop.mod_undo`, `desktop.mod_remove` | `{}`, `{text, on?}`, `{id, on}`, `{id, digest}`, `{id}` | desktop mods (`docs/DESKTOP_MODS.md`) in `~/.hq/desktop/mods/`. `mod_put` checks the mod file text with the same checker the window uses and refuses a mod that is not whole with its problems (`bad_mod`), keeps the file it replaces for Undo, and with `on: true` records the owner's yes for exactly those bytes (the chat card they tapped); it returns the file's `digest`, its `standing` and what it does in sentences. `mod_undo` takes back that one put and only while the file still has the `digest`. A mod is data, never a script: it can only change colors and add buttons that type a listed command into one of the owner's terminals when the owner presses them. Allowed through the gate |
 | `host.dirs` | optional `path` (the HQ folder when absent) | `path`, `parent`, `dirs` (`name`, `path`), `truncated`; only folders inside the HQ folder, symlinks out of it refused |
 | `host.mkdir` | `name`, optional `parent` | `{"path"}`; one folder name (no slashes, colons, `~`, `$` or backticks), idempotent |
@@ -1078,3 +1079,26 @@ The wire protocol is written out in `crates/hq-gate/src/lib.rs`.
 ## Not built yet
 
 Rule files for agents other than Claude Code and Codex, hooks, MCP config and sandbox-aware launching for agents other than Claude Code, Host-header fronting inside TLS, and reads outside your home directory. Provenance of anything adapted from the project this host replaced is recorded in `docs/provenance/herdr.md`.
+
+### The desktop app's terminals as a host (`<host>:desk`)
+
+HQ's own chat, and any agent that calls HQ's tools, look at and type into the owner's desktop terminals
+with the host tools they already have, by writing `:desk` after a computer's name (`mac:desk`): the same
+computer, the same link, the same gate key. `host_overview` says where it applies (`desk.terminals_host`,
+only where the app is running or lately was).
+
+- **Look.** `host_agents host=mac:desk` lists every pane with the agent in it, its state, folder and title;
+  `host_read host=mac:desk target=<pane>` reads one screen; `host_read host=mac:desk target=all` checks in on
+  every agent at once (state plus the last 15 lines each, up to 12 agents). Reading counts as outside text,
+  as for any host: it marks the chat tainted.
+- **Drive.** `host_send host=mac:desk target=<pane> text=...` submits a prompt, `keys=[...]` answers a dialog
+  or interrupts (`ctrl+c`). It is the same owner card as any `host_send`, in a live chat turn only, and a
+  helper HQ spawned still cannot type into another session (`SPAWNED_REFUSAL`). Text to a pane blocked at a
+  dialog is refused with its screen, as everywhere.
+- **Hand back.** The shell was always the owner's: nothing is locked, they may type too. HQ's last input shows
+  as `hq_input_secs_ago` in `desktop.look` (one hour), so either side can tell a terminal HQ has been in. HQ
+  says when it stops. There is no start, stop, resume or remove on a terminal from here.
+- **Lockdown** (`host_lockdown`, `hq host lockdown`) stops the typing; looking keeps working. The `:desk`
+  views are not part of "every host" for lockdown: they are the same computer, which the lockdown already
+  covers.
+- A host older than this change answers `host_too_old` for `:desk`; `host_update` fixes it.
