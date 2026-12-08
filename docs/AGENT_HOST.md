@@ -83,6 +83,7 @@ version gets `protocol_mismatch`.
 | `host.status` | none | `protocol_version`, `host_version`, `pid`, `agents`, `agents_working`, `agents_blocked`, `binary_stale`, `lockdown` (`reason`, `source`, `at`, or null) |
 | `host.lockdown` | optional `reason` | `{"lockdown"}`; stops every agent and refuses every start until `hq host unlock` (see Lockdown). There is no unlock method. |
 | `host.workspace` | none | `root` (the HQ folder, `~/Documents/HQ`, created if missing), `os`, `wsl`, `explorer_path` (the `\\wsl$\...` path on WSL2, else null) |
+| `desktop.look` | none | what the desktop app on this computer shows in its own terminals, read from its presence notes (`~/.hq/desktop/presence`): `app` (`running`, `stale` when no note is recent, `not_running` when there are none), `updated_secs_ago`, `agents_working`, `agents_waiting_for_you`, and per space its `name`, `folder`, `stale` and `panes` (`folder`, `agent`, `state`, `for`). Terminal titles are never included: a program sets its own title, so it is outside text. Read-only; allowed through the gate |
 | `host.dirs` | optional `path` (the HQ folder when absent) | `path`, `parent`, `dirs` (`name`, `path`), `truncated`; only folders inside the HQ folder, symlinks out of it refused |
 | `host.mkdir` | `name`, optional `parent` | `{"path"}`; one folder name (no slashes, colons, `~`, `$` or backticks), idempotent |
 | `host.stop` | none | `{}` |
@@ -805,6 +806,12 @@ lane quota rows.
   is never turned into zero. See `docs/LANE_QUOTAS.md`.
 - `mode`: `cached` (default; reuses readings taken within the sampling interval) or
   `refresh` (asks the hosts now). Both obey the time limits.
+- `desk`: on a computer with the desktop app, what its own terminals show (the owner's shells and
+  the agents in them, which are not HQ's helpers), from the host's `desktop.look`: whether the app is
+  running, each space and folder, the agent in each pane, its state and for how long. It never
+  carries a terminal's title. `null` for a host with no desktop app to ask; `app: unknown` with a
+  reason for a host too old to know the method (update it with `host_update`). This is how HQ
+  answers "what is my Mac doing" from the phone.
 - It does not scan any filesystem and reads no credentials.
 
 ### Updating a host from chat

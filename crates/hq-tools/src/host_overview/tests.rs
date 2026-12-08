@@ -23,6 +23,8 @@ case "$1" in
   quota)
     if [ -e "$d/quota_fail" ]; then echo '{"error":{"code":"boom","message":"quota broke"}}' >&2; exit 1; fi
     cat "$d/quota.json" ;;
+  desk)
+    if [ -e "$d/desk.json" ]; then cat "$d/desk.json"; else echo '{"error":{"code":"unknown_method","message":"no method"}}' >&2; exit 1; fi ;;
 esac
 "#;
         let path = dir.path().join("host");
@@ -245,4 +247,37 @@ fn an_old_reading_is_never_available() {
     let view = LaneView::from_reading("laptop", q, now, &cfg.quota);
     let max_age = chrono::Duration::minutes(cfg.quota.interval_minutes as i64);
     assert_eq!(quota_status(&view, false, max_age), QuotaStatus::Stale);
+}
+
+#[test]
+fn the_desk_of_a_computer_with_the_desktop_app_comes_along() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let fake = Fake::new();
+    fake.write(
+        "desk.json",
+        json!({ "result": {
+            "app": "running", "agents_waiting_for_you": 1, "agents_working": 0,
+            "spaces": [{ "name": "app", "folder": "/Users/alice/app", "stale": false,
+                "panes": [{ "folder": "/Users/alice/app", "agent": "claude", "state": "blocked", "for": "12 min" }] }]
+        } }),
+    );
+    let out = overview(vec![fake.host("laptop")], &inputs(&db, false, HOST_TIMEOUT));
+    let desk = &row(&out, "laptop")["desk"];
+    assert_eq!(desk["app"], "running");
+    assert_eq!(desk["spaces"][0]["panes"][0]["state"], "blocked");
+}
+
+#[test]
+fn a_host_too_old_for_the_desk_says_so_and_a_down_host_says_nothing() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let fake = Fake::new();
+    let out = overview(vec![fake.host("laptop")], &inputs(&db, false, HOST_TIMEOUT));
+    let desk = &row(&out, "laptop")["desk"];
+    assert_eq!(desk["app"], "unknown");
+    assert!(desk["reason"].as_str().unwrap().contains("host_update"));
+
+    let down = Fake::new();
+    down.flag("down");
+    let out = overview(vec![down.host("off")], &inputs(&db, false, HOST_TIMEOUT));
+    assert_eq!(row(&out, "off")["desk"], Value::Null);
 }

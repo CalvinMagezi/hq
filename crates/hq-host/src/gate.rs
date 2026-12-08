@@ -24,7 +24,7 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// `host.exec` runs one command with the machine's own logins; HQ asks for it only after the owner
 /// approved that exact command on a card (`host_run`), and the key is already as powerful as a
 /// shell (`agent.spawn`).
-const ALLOWED: [&str; 43] = [
+const ALLOWED: [&str; 44] = [
     "host.status",
     "host.update_check",
     "host.update_apply",
@@ -45,6 +45,7 @@ const ALLOWED: [&str; 43] = [
     "host.exec",
     "host.tool_run",
     "host.tool_clear",
+    "desktop.look",
     "events.poll",
     "agent.spawn",
     "agent.list",
@@ -164,6 +165,7 @@ mod tests {
             "host.exec",
             "host.tool_run",
             "host.tool_clear",
+            "desktop.look",
         ] {
             assert!(
                 parse_request(&request(method, r#"{"name":"a"}"#)).is_ok(),
@@ -174,7 +176,14 @@ mod tests {
 
     #[test]
     fn methods_a_remote_key_must_not_reach_are_refused() {
-        for method in ["host.stop", "agent.report", "hello", "agent.nope", ""] {
+        for method in [
+            "host.stop",
+            "agent.report",
+            "hello",
+            "agent.nope",
+            "desktop.mod_put",
+            "",
+        ] {
             assert!(parse_request(&request(method, "{}")).is_err(), "{method}");
         }
     }
