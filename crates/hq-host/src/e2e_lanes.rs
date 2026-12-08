@@ -497,7 +497,12 @@ impl Lanes {
             allow.iter().cloned().partition(|o| !is_private_host(o));
         let init = json!({
             "op": "init",
-            "policy": { "scope": "listed", "allow": own, "allow_private": private },
+            "policy": {
+                "scope": "listed",
+                "allow": own,
+                "allow_private": private,
+                "scripts": engine == "ekyuma" && p.get("scripts").and_then(Value::as_bool) == Some(true),
+            },
             "profiles": profiles,
         });
         let reply = match lane.ask(&init) {
