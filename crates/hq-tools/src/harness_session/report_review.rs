@@ -6,7 +6,6 @@
 //! the helper reads it back by that session's id and parses it as strictly as any reviewer's
 //! answer, so a helper that writes something else has not reviewed.
 
-use crate::registry::HqTool;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_db::Database;
@@ -14,6 +13,7 @@ use hq_db::harness_sessions_registry::{
     self as registry,
     settle::{MAX_REVIEW_VERDICT_BYTES, store_review_verdict},
 };
+use hq_tool_api::registry::HqTool;
 use serde_json::{Value, json};
 use std::sync::Arc;
 

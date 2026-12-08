@@ -12,9 +12,9 @@ use super::json::*;
 use super::placement::*;
 use super::tools_lease::{ActorHints, add_warning, lease_policy, with_onboarding};
 use super::tools_links::{advice_for_new_task, check_links, link_requests};
-use crate::registry::HqTool;
-use crate::util::{arg_str, generate_id};
 use hq_core::config::TasksConfig;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::{arg_str, generate_id};
 
 /// Longest title and longest free text (description, comment) the tasks scope may write.
 /// The scope has no rate limit, so these bound what one call can add to the owner's database.

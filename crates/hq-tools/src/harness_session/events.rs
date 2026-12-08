@@ -5,11 +5,11 @@
 //! a reader keeps `next` and asks again, optionally waiting for the next one.
 
 use super::*;
-use crate::registry::HqTool;
-use crate::util::{arg_str, arg_str_list};
 use async_trait::async_trait;
 use hq_db::session_events::{self, StreamEvent};
 use hq_db::tasks as t;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::{arg_str, arg_str_list};
 
 /// Events returned by one call unless the caller asks for fewer.
 const DEFAULT_LIMIT: usize = 50;

@@ -4,11 +4,11 @@
 //! `harness_session_*`), and `host_lockdown`, the kill switch.
 
 use super::{AgentStatus, HostBackend, all_hosts, blocking, host};
-use crate::registry::HqTool;
-use crate::util::{arg_str, arg_str_list};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_db::Database;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::{arg_str, arg_str_list};
 use serde_json::{Value, json};
 use std::sync::Arc;
 

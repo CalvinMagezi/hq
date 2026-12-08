@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::json::task_ref;
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 const DEFAULT_LIMIT: usize = 10;
 const INFERRED_NOTE: &str =

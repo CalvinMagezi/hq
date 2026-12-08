@@ -11,7 +11,7 @@ use hq_db::Database;
 use serde_json::{Value, json};
 
 use super::{LEARNED_MAX_CHARS, NOTE_PATH, can_do_lines, doing_lines, learn, load, refresh};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub const TOOL: &str = "identity_note";
 

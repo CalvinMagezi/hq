@@ -3,11 +3,11 @@ use super::from_note::{
 };
 use super::placement::prefix_slug;
 use super::*;
-use crate::util::generate_id;
 use hq_core::config::{DecisionMode, SITE_TASK_PLACEMENT};
 use hq_core::mailbox;
 use hq_db::tasks as t;
 use hq_llm::decision::Decisions;
+use hq_tool_api::util::generate_id;
 use serde_json::json;
 use std::collections::BTreeMap;
 

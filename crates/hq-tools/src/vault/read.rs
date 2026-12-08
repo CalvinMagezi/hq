@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::{note_to_json, validate_path_in_vault};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Read a single note by relative path with line slicing options.
 pub struct VaultReadTool {

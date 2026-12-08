@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::app::AppClient;
 use super::dispatch::{self, DISPATCH_TAG, PARKED_TAG};
 use super::{read_api, repo, text};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Actions that change nothing, so a chat can use them without asking the owner.
 pub const READ_ACTIONS: [&str; 2] = ["status", "list"];
@@ -129,7 +129,7 @@ fn new_task(conn: &rusqlite::Connection, repo: &str, job: &str) -> Result<t::Tas
     let tags = [DISPATCH_TAG.to_string()];
     t::create_task(
         conn,
-        &crate::util::generate_id("tk"),
+        &hq_tool_api::util::generate_id("tk"),
         &initiative.id,
         &t::NewTask {
             title: &title,

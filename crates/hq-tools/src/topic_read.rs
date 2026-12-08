@@ -17,8 +17,8 @@ use hq_db::topics::{read, store};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use crate::registry::HqTool;
 use crate::session_search::{MAX_RESTORE_MESSAGES, find_message};
+use hq_tool_api::registry::HqTool;
 
 pub const TOOL: &str = "topic_read";
 

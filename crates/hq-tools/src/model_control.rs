@@ -12,7 +12,7 @@ use hq_llm::copilot_catalog::{CopilotModelInfo, fetch_live_catalog};
 use serde_json::{Value, json};
 
 use crate::copilot_credits;
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 mod link;
 pub use link::{

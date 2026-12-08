@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::registry::{HqTool, ToolPolicy};
+use hq_tool_api::registry::{HqTool, ToolPolicy};
 
 /// How stale a cached profile may be before `check: "all"` re-probes instead
 /// of serving the cache. Matches the daemon's 30-minute refresh cadence.

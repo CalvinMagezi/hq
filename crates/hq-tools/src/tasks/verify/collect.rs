@@ -633,7 +633,7 @@ pub(super) fn note_path_problem(vault_root: &Path, rel_path: &str) -> Option<Str
     if PRIVATE_FOLDERS.contains(&first.as_str()) {
         return Some(format!("{rel} is in a private folder of the vault"));
     }
-    crate::util::assert_within_vault(vault_root, rel)
+    hq_tool_api::util::assert_within_vault(vault_root, rel)
         .err()
         .map(|_| format!("{rel} resolves outside the vault"))
 }

@@ -5,10 +5,10 @@
 
 use super::*;
 use crate::agent_host::{AgentHostError, PrChecks, PrChecksAsk};
-use crate::registry::HqTool;
-use crate::util::arg_str;
 use async_trait::async_trait;
 use hq_core::merge_check::parse_pr_ref;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 fn host_refusal(e: AgentHostError) -> anyhow::Error {
     match e {

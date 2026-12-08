@@ -21,7 +21,7 @@ use hq_core::types::{MailboxMessage, MailboxMessageType};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Recipient token that fans a message out to every existing mailbox.
 const BROADCAST_RECIPIENT: &str = "@all";

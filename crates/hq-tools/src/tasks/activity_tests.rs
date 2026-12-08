@@ -2,9 +2,9 @@ use super::*;
 use crate::provenance::{
     NATIVE_AGENT_ARG, NATIVE_LEASES_ARG, NATIVE_SESSION_ARG, Recorder, Writer,
 };
-use crate::registry::HqTool;
 use crate::vault::{Reviewer, review_note};
 use hq_db::harness_sessions_registry::{NewSession, Placement};
+use hq_tool_api::registry::HqTool;
 use std::sync::Arc;
 
 struct Fx {

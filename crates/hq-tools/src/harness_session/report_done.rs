@@ -10,13 +10,13 @@
 
 use super::mission::{self, Event};
 use super::report_blocked::{block_note, record_block};
-use crate::registry::HqTool;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::settle::{
     DoneReport, MAX_ARTIFACT_CHARS, MAX_ARTIFACTS, MAX_SUMMARY_CHARS, one_line, store_done_report,
 };
+use hq_tool_api::registry::HqTool;
 use serde_json::{Value, json};
 use std::sync::Arc;
 

@@ -1,8 +1,8 @@
 use super::*;
 use crate::agent_host::prompt_note;
 use crate::agent_host::scripted::ScriptedHost;
-use crate::registry::HqTool;
 use hq_core::config::AgentHostConfig;
+use hq_tool_api::registry::HqTool;
 use std::os::unix::fs::PermissionsExt;
 
 const CREATED: &str = r#"{"id":"x","result":{"type":"workspace_created","workspace":{"workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1"}}}"#;
@@ -2812,7 +2812,7 @@ fn tool(
     db: &Arc<Database>,
     chat: Option<WatchingChat>,
     name: &str,
-) -> Box<dyn crate::registry::HqTool> {
+) -> Box<dyn hq_tool_api::registry::HqTool> {
     tools::create_harness_session_tools(db.clone(), chat)
         .into_iter()
         .find(|t| t.name() == name)

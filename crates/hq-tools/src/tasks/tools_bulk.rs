@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::tools_lease::onboarding_hint;
 use super::tools_task::{TaskCreateTool, TaskUpdateTool};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Most items one bulk call takes.
 const MAX_BULK_ITEMS: usize = 100;

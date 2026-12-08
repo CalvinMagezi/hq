@@ -3,7 +3,7 @@
 use anyhow::{Result, bail};
 use hq_db::tasks as t;
 
-use crate::util::generate_id;
+use hq_tool_api::util::generate_id;
 
 pub fn slug(name: &str) -> String {
     let s: String = name
