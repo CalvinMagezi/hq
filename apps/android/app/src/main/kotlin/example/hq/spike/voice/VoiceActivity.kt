@@ -66,6 +66,7 @@ import example.hq.spike.data.HqServices
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 /**
  * The sheet holding Home opens. It hears one request, shows the reply as it arrives, and listens again
@@ -326,7 +327,7 @@ private fun TypeBox(state: VoiceState, hint: String, send: String, onSend: (Stri
             if (text.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
             androidx.compose.foundation.text.BasicTextField(
                 text, { text = it }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Send, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                keyboardOptions = HqKeyboard.Sentences.copy(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { onSend(text) }),
             )
         }

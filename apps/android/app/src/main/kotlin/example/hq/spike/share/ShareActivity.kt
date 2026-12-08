@@ -68,6 +68,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import example.hq.spike.ui.theme.HqKeyboard
 
 /**
  * Hand HQ something from another app: pictures, PDFs and other files shared to HQ, or a passage selected in any app and sent with
@@ -287,6 +288,6 @@ private fun QuestionField(value: String, onChange: (String) -> Unit, hint: Strin
     val shape = RoundedCornerShape(12.dp)
     Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).border(if (focused) 2.dp else 1.dp, if (focused) Mts.BrandBlue else Mts.Line, shape).padding(horizontal = 16.dp, vertical = 14.dp)) {
         if (value.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
-        BasicTextField(value, onChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+        BasicTextField(value, onChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
     }
 }

@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -19,12 +18,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.DocTools
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** Which of the block editor's two extra tools is open. */
 enum class DocTool { Table, FindReplace }
@@ -44,8 +43,8 @@ fun InsertTableDialog(onDismiss: () -> Unit, onInsert: (headers: List<String>, r
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.docblocks_table_hint, DocTools.MAX_COLUMNS, DocTools.MAX_ROWS), style = HqType.BodySm, color = Mts.InkMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(cols, { cols = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.docblocks_table_columns)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
-                    OutlinedTextField(rows, { rows = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.docblocks_table_rows)) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.weight(1f))
+                    OutlinedTextField(cols, { cols = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.docblocks_table_columns)) }, singleLine = true, keyboardOptions = HqKeyboard.Number, modifier = Modifier.weight(1f))
+                    OutlinedTextField(rows, { rows = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.docblocks_table_rows)) }, singleLine = true, keyboardOptions = HqKeyboard.Number, modifier = Modifier.weight(1f))
                 }
             }
         },
@@ -72,8 +71,8 @@ fun FindReplaceDialog(busy: Boolean, message: String?, onDismiss: () -> Unit, on
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.docblocks_replace_hint), style = HqType.BodySm, color = Mts.InkMuted)
-                OutlinedTextField(find, { find = it }, label = { Text(stringResource(R.string.docblocks_replace_find)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(with, { with = it }, label = { Text(stringResource(R.string.docblocks_replace_with)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(find, { find = it }, label = { Text(stringResource(R.string.docblocks_replace_find)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
+                OutlinedTextField(with, { with = it }, label = { Text(stringResource(R.string.docblocks_replace_with)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
                 if (message != null) Text(message, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(top = 4.dp))
             }
         },

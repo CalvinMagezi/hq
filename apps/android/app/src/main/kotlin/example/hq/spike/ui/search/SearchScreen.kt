@@ -71,6 +71,7 @@ import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** What a result does when chosen, and the two things the failure line and the Ask HQ pill can do. */
 class SearchGoes(
@@ -128,6 +129,8 @@ private fun FieldRow(ui: SearchUi, actions: SearchActions, focus: FocusRequester
                 value = ui.query, onValueChange = actions.onQuery, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
                 modifier = Modifier.weight(1f).focusRequester(focus),
                 decorationBox = { inner -> Box { if (ui.query.isEmpty()) Text(SearchWords.field(w, ui.scope, ui.topicsOn), style = HqType.Body, color = Mts.InkMuted); inner() } },
+                keyboardOptions = HqKeyboard.Search,
+                keyboardActions = HqKeyboard.searchActions(),
             )
             if (ui.query.isNotEmpty()) Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = w.s(R.string.search_clear)) { actions.onQuery("") }.semantics { contentDescription = w.s(R.string.search_clear) }, contentAlignment = Alignment.Center) {
                 Icon(HqIcons.Close, null, Modifier.size(20.dp), tint = Mts.InkMuted)

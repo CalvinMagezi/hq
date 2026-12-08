@@ -61,6 +61,7 @@ import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import example.hq.spike.data.folders
+import example.hq.spike.ui.theme.HqKeyboard
 
 /**
  * Save a thought, a link or a task from anywhere in Android in one step: a small sheet over the app the owner came from.
@@ -293,6 +294,7 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit, sing
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, singleLine = singleLine, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             decorationBox = { inner -> Box { if (value.isEmpty() && hint != null) Text(hint, style = HqType.BodySm, color = Mts.InkMuted); inner() } },
+            keyboardOptions = HqKeyboard.Sentences,
         )
     }
 }

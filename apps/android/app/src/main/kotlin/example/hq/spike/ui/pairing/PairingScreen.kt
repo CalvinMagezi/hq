@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -87,6 +86,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
+import example.hq.spike.ui.theme.HqKeyboard
 
 private const val PEERS_REFRESH_MS = 15_000L
 private const val TICK_MS = 1_000L
@@ -259,7 +259,7 @@ private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: 
                 Text(PairingWords.RELAY_HELP, style = HqType.BodySm, color = Mts.InkMuted)
                 androidx.compose.material3.OutlinedTextField(
                     value = text, onValueChange = { text = it.take(PairingWords.RELAY_MAX_CHARS); bad = false }, singleLine = true,
-                    placeholder = { Text(PairingWords.RELAY_HINT) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    placeholder = { Text(PairingWords.RELAY_HINT) }, keyboardOptions = HqKeyboard.Address,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("relay-field"),
                 )
                 if (bad) Text(PairingWords.RELAY_BAD, style = HqType.BodySm, color = Mts.DangerText, modifier = Modifier.padding(top = 8.dp))
@@ -367,7 +367,7 @@ private fun copy(context: Context, link: String) {
 private fun DigitsField(value: String, onChange: (String) -> Unit) {
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        keyboardOptions = HqKeyboard.Plain.copy(keyboardType = KeyboardType.NumberPassword),
         textStyle = HqType.H2.copy(color = Mts.Ink, letterSpacing = 0.4.em, textAlign = TextAlign.Center, fontFamily = FontFamily.Monospace, fontSize = 32.sp),
         cursorBrush = SolidColor(Mts.BrandGreen),
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("digits"),
@@ -415,6 +415,7 @@ private fun Paste(vm: PairingViewModel, ui: PairingUi) {
                     inner()
                 }
             },
+            keyboardOptions = HqKeyboard.Address,
         )
         Spacer(Modifier.height(16.dp))
         PillButton("Pair", enabled = ui.link.isNotBlank(), tag = "pair-link") { vm.joinText(ui.link) }
