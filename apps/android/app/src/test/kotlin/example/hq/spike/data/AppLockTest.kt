@@ -23,6 +23,18 @@ class AppLockTest {
         assertTrue(AppLock.awayTooLong(stopped, stopped + 5 * 60_000, 5))
     }
 
+    @Test fun aSheetOverOtherAppsOpensOnlyUnderALiveUnlock() {
+        val left = 1_000_000L
+        // No PIN set: nothing to ask.
+        assertTrue(AppLock.mayOpenSheet(false, false, null, left, 5))
+        // A PIN, unlocked, the app in front or just left.
+        assertTrue(AppLock.mayOpenSheet(true, true, null, left, 5))
+        assertTrue(AppLock.mayOpenSheet(true, true, left, left + 4 * 60_000, 5))
+        // A PIN and no unlock (killed app, or locked by hand), or away as long as the shell would ask again.
+        assertFalse(AppLock.mayOpenSheet(true, false, null, left, 5))
+        assertFalse(AppLock.mayOpenSheet(true, true, left, left + 5 * 60_000, 5))
+    }
+
     @Test fun hqsAnswerToAPinIsReadFromItsStatus() {
         assertEquals(AppLock.Outcome.Wrong(3, 0), AppLock.outcome(403, """{"tries_left":3,"wait_secs":0}"""))
         assertEquals(AppLock.Outcome.Wait(60), AppLock.outcome(429, """{"wait_secs":60}"""))

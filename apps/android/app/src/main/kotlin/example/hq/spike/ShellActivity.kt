@@ -197,6 +197,7 @@ class ShellActivity : ComponentActivity() {
             val status = runCatching { client.lockStatus() }.getOrNull() ?: return@launch
             AppLock.rememberSet(this@ShellActivity, status.set)
             awayMinutes = status.awayMinutes
+            AppLock.awayMinutes = status.awayMinutes
             // The recents screen keeps a picture of the last chat; with a lock it shows nothing.
             if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!status.set)
             if (status.set && !status.unlocked) {
@@ -282,12 +283,14 @@ class ShellActivity : ComponentActivity() {
         example.hq.spike.update.AppVisibility.visible = true
         if (AppLock.wasSet(this) && AppLock.awayTooLong(stoppedAt, System.currentTimeMillis(), awayMinutes)) lockNow()
         stoppedAt = null
+        AppLock.leftAt = null
         chat.returned()
     }
 
     override fun onStop() {
         example.hq.spike.update.AppVisibility.visible = false
         stoppedAt = System.currentTimeMillis()
+        AppLock.leftAt = stoppedAt
         chat.left()
         super.onStop()
     }
