@@ -289,6 +289,11 @@ fn the_one_window_and_its_three_web_views_are_made_in_code_each_with_a_navigatio
     // Only the web app is External, and it is the only one with downloads and no capability.
     assert_eq!(workspace.matches("WebviewUrl::External").count(), 1);
     assert_eq!(workspace.matches("WebviewUrl::App").count(), 2);
+    // Only the HQ web app lets the page see a file dropped on it (to attach it to a message). The
+    // Terminals page keeps the shell's handler, which hands it the dropped paths.
+    assert_eq!(workspace.matches(".disable_drag_drop_handler()").count(), 1);
+    let web_app = workspace.split("WebviewUrl::External").nth(1).unwrap();
+    assert!(web_app.contains(".disable_drag_drop_handler()"));
 }
 
 #[test]

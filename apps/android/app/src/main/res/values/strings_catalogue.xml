@@ -2244,6 +2244,12 @@
     <string name="office_preview_failed">This file cannot be previewed here. You can still download it.</string>
     <string name="office_preview_left_out">Left out of this preview</string>
     <string name="office_preview_download">Download</string>
+    <string name="pages_see">See the pages</string>
+    <string name="pages_hide">Hide the pages</string>
+    <string name="pages_loading">Drawing the pages</string>
+    <string name="pages_failed">The pages could not be drawn. The note is still here.</string>
+    <string name="pages_alt">Page %1$s of %2$s</string>
+    <string name="pages_caption">Drawn by HQ as a close look. Word, Excel and PowerPoint draw it a little differently.</string>
     <string name="chat_pane_toggle">Work pane</string>
     <string name="chat_pane_tabs">Work pane tabs</string>
     <string name="chat_pane_helpers">Helpers</string>
@@ -2715,6 +2721,8 @@
     <string name="note_export_busy">Exporting…</string>
     <string name="note_export_done">%1$s is in your downloads</string>
     <string name="note_export_saved">Saved to Downloads: %1$s</string>
+    <string name="file_show_in_finder">Show in Finder</string>
+    <string name="file_open_it">Open</string>
     <string name="note_export_save_failed">Couldn\'t save %1$s to Downloads. Check that you can write there and try again.</string>
     <string name="note_export_save_failed_unnamed">Couldn\'t save the file to Downloads. Check that you can write there and try again.</string>
     <string name="note_export_shared_done">%1$s is ready to share</string>

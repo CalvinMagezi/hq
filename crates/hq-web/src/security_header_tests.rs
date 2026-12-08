@@ -263,6 +263,42 @@ async fn the_preview_route_reads_a_note_and_refuses_private_folders_and_missing_
 
 #[cfg(feature = "suite")]
 #[tokio::test]
+async fn the_pages_routes_draw_a_deck_as_pictures_and_refuse_what_is_not_a_note_here() {
+    let deck = "---\ntitle: D\nsuite_kind: slides\n---\n\n## One\n\n- a\n\n## Two\n\n- b\n";
+    let (app, _v, _w) = app_with_vault(&[("deck.md", deck), ("n.txt", "plain")]);
+    let listed = get(&app, "/api/suite/pages?path=deck.md").await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(listed.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["kind"], "slides");
+    assert_eq!(json["pages"], 3);
+    assert_eq!(json["shown"], 3);
+
+    let page = get(&app, "/api/suite/page?path=deck.md&n=2").await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()["content-type"], "image/png");
+    let bytes = axum::body::to_bytes(page.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+
+    for bad in [
+        "page?path=deck.md&n=0",
+        "page?path=deck.md&n=4",
+        "pages?path=../deck.md",
+        "pages?path=n.txt",
+        "pages?path=missing.md",
+        "pages?path=/etc/passwd.md",
+    ] {
+        let res = get(&app, &format!("/api/suite/{bad}")).await;
+        assert!(res.status().is_client_error(), "{bad}: {}", res.status());
+    }
+}
+
+#[cfg(feature = "suite")]
+#[tokio::test]
 async fn the_export_routes_list_a_notes_formats_and_make_the_file_in_exports() {
     let sheet = "---\ntitle: \"Stock\"\nsuite_kind: sheet\nsuite_fidelity: native\n---\n\n# Stock\n\n```sheet name=Stock types=\"text,int\"\n| item | qty |\n|------|-----|\n| Sugar | 4 |\n```\n";
     let (app, vault, _w) = app_with_vault(&[("stock.md", sheet)]);

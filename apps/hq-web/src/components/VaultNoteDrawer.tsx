@@ -9,6 +9,8 @@ import { folderTrail } from '~/lib/search'
 import { useEdition } from '~/lib/edition'
 import { toastAlert } from '~/lib/toast'
 import { NoteBody } from './suite/NoteBody'
+import { NotePages } from './notes/NotePages'
+import { hasPages, suiteKindOf } from '~/lib/suiteApi'
 import { Sheet } from './ui/Sheet'
 import { t } from '~/strings'
 
@@ -148,6 +150,7 @@ export function VaultNoteDrawer() {
         </div>
       )}
 
+      {!loading && !error && isNote && hasPages(suiteKindOf(data.content)) && <NotePages path={data.path} />}
       {!loading && !error && isNote && <NoteBody content={data.content || t('note_drawer_empty')} activePath={data.path} hash={data.hash} />}
     </Sheet>
   )
