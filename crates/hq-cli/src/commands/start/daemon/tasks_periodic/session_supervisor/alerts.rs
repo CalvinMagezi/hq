@@ -450,6 +450,31 @@ fn by_policy(
     let (Some(dialog), Some(seq)) = (agent.pending.as_deref(), agent.pending_seq) else {
         return PolicyStep::NotJudged;
     };
+    // HQ's own session tools need no question under any policy, none included: without them an
+    // agent cannot report that it is done or blocked.
+    if policy::own_tool_call(dialog).is_some() {
+        let Ok(host) = (resolve.as_ref())(&row.host) else {
+            return PolicyStep::NotJudged;
+        };
+        let (db2, row2, agent2, screen2, dialog2) = (
+            db_arc.clone(),
+            row.clone(),
+            agent.clone(),
+            screen.to_string(),
+            dialog.clone(),
+        );
+        tokio::task::spawn_blocking(move || {
+            match policy::act_own_tool(&db2, &host, &row2, &dialog2, seq) {
+                Some(policy::Acted::Escalated { reason }) => {
+                    let note = format!("HQ could not answer its own session tool: {reason}.");
+                    raise_blocked(&db2, &row2, &agent2, &screen2, Some(&note), rule);
+                }
+                Some(_) => {}
+                None => raise_blocked(&db2, &row2, &agent2, &screen2, None, rule),
+            }
+        });
+        return PolicyStep::Answering;
+    }
     let Some(rules) = policy::of(&db_arc, &row.id) else {
         return PolicyStep::NotJudged;
     };
