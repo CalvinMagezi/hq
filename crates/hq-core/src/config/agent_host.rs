@@ -1190,11 +1190,11 @@ mod tests {
 
     #[test]
     fn the_desktop_terminals_host_is_never_taken_for_the_machines() {
-        let hq = std::path::Path::new("/home/someone/.hq");
+        let hq = std::path::Path::new("/home/user/.hq");
         let from = |set: &str| host_dir_from(Some(set.into()), hq);
         let machine = hq.join("run").join("host");
-        assert_eq!(from("/home/someone/.hq/desktop/terminals"), machine);
-        assert_eq!(from("/home/someone/.hq/desktop/terminals/"), machine);
+        assert_eq!(from("/home/user/.hq/desktop/terminals"), machine);
+        assert_eq!(from("/home/user/.hq/desktop/terminals/"), machine);
         assert_eq!(from(""), machine);
         assert_eq!(host_dir_from(None, hq), machine);
         assert_eq!(
