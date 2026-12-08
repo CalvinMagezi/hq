@@ -469,7 +469,8 @@ jobs:
           bash scripts/claude-md-check-test.sh
 
   # The private denylist is a repository secret, which fork pull requests never
-  # receive, so it only runs on pushes to main. Pull requests get the baseline above.
+  # receive, so it only runs on pushes to main. Pull requests get the baseline above, and the
+  # private list is checked on them by personal-data-pr.yml (run from main, as a commit status).
   personal-data-denylist:
     name: Personal-data scan (private denylist)
     if: github.event_name == 'push'
