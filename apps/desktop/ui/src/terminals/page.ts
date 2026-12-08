@@ -95,6 +95,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       done = true
       if (save) commit(input.value.trim() === '' ? null : input.value.trim())
       else input.replaceWith(label)
+      // The field gives the keyboard back; while it holds it, `markFocus` leaves the terminal alone.
+      input.blur()
       markFocus()
     }
     input.addEventListener('keydown', (e) => {
@@ -645,6 +647,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function closeNewSpace(): void {
     newSpace.hidden = true
     newSpaceList.replaceChildren()
+    // Hidden is not blurred: without this the folder field kept the keyboard and the new terminal never got it.
+    newSpaceInput.blur()
     markFocus()
   }
 

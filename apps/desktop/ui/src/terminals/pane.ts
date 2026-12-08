@@ -5,6 +5,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import type { Backend } from './api'
+import { macKeyAction } from './keys'
 import type { PaneEvent } from './types'
 
 const THEME: ITheme = {
@@ -111,6 +112,14 @@ export class PaneTerm {
     this.term.attachCustomKeyEventHandler((e) => {
       if (this.ended && e.type === 'keydown') {
         this.hooks.finished()
+        return false
+      }
+      const action = macKeyAction(e)
+      if (action) {
+        // Mac editing keys (Cmd and Option with the arrows, Cmd Backspace, Cmd K): see keys.ts.
+        e.preventDefault()
+        if ('clear' in action) this.term.clear()
+        else this.send(action.send)
         return false
       }
       if (e.key === 'Enter' && e.shiftKey && !e.metaKey && !e.ctrlKey) {
