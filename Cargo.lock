@@ -3743,6 +3743,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-mods"
+version = "0.9.1"
+dependencies = [
+ "hex",
+ "hq-pack",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "hq-net"
 version = "0.9.1"
 dependencies = [
