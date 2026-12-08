@@ -21,15 +21,20 @@ const MAX_TEXT: usize = 200;
 
 /// Where the desktop app keeps its notes on this computer.
 pub fn notes_dir() -> PathBuf {
-    hq_core::config::HqConfig::hq_dir()
-        .join("desktop")
-        .join("presence")
+    desktop_dir().join("presence")
+}
+
+/// Where the desktop app keeps its own files on this computer.
+pub fn desktop_dir() -> PathBuf {
+    hq_core::config::HqConfig::hq_dir().join("desktop")
 }
 
 /// Answers a `desktop.*` method. Later desktop methods add one line here.
-pub(crate) fn call(method: &str, _params: &Value) -> Result<Value, (&'static str, String)> {
+pub(crate) fn call(method: &str, params: &Value) -> Result<Value, (&'static str, String)> {
     match method {
         "desktop.look" => Ok(look(&notes_dir(), now())),
+        m if m.starts_with("desktop.mod_") => crate::desk_mods::call(m, params)
+            .unwrap_or_else(|| Err(("unknown_method", format!("no method {m:?}")))),
         other => Err(("unknown_method", format!("no method {other:?}"))),
     }
 }
@@ -199,8 +204,17 @@ mod tests {
     fn only_desktop_methods_it_knows_are_answered() {
         assert!(call("desktop.look", &json!({})).is_ok());
         assert_eq!(
-            call("desktop.mod_put", &json!({})).unwrap_err().0,
+            call("desktop.write", &json!({})).unwrap_err().0,
             "unknown_method"
+        );
+        assert_eq!(
+            call("desktop.mod_exec", &json!({})).unwrap_err().0,
+            "unknown_method"
+        );
+        // A mod method that is known but given nothing to work with, which writes nothing.
+        assert_eq!(
+            call("desktop.mod_put", &json!({})).unwrap_err().0,
+            "bad_params"
         );
     }
 }

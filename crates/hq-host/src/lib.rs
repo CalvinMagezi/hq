@@ -33,6 +33,8 @@ mod cloud_login;
 #[cfg(unix)]
 mod desk;
 #[cfg(unix)]
+mod desk_mods;
+#[cfg(unix)]
 mod detect;
 #[cfg(unix)]
 mod egress;

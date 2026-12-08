@@ -27,6 +27,7 @@ pub mod terminals;
 #[cfg(unix)]
 pub mod update;
 pub mod window;
+pub mod window_place;
 pub mod words;
 pub mod workspace;
 

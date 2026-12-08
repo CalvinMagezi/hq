@@ -1,0 +1,1 @@
+**HQ can change your desktop window from chat.** Ask for a color change or a button ("a Tests button in the HQ folder that runs cargo test") and HQ writes a small mod file on your Mac through its host. First a card says in plain sentences what the file does and shows all of it; nothing is written until you approve. HQ can undo it, turn it off or remove it without asking again.

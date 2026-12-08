@@ -151,6 +151,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::host_update::TOOL {
         return hq_tools::host_update::changes_computer(args);
     }
+    if tool == hq_tools::desktop_mod::TOOL {
+        return hq_tools::desktop_mod::changes_desktop(args);
+    }
     if tool == hq_tools::github::coder::CODER_TOOL {
         let action = args
             .get("action")
@@ -546,6 +549,10 @@ impl OwnerApproval {
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::host_run::TOOL)
                 .then(|| hq_tools::host_run::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::desktop_mod::TOOL)
+                .then(|| hq_tools::desktop_mod::TAINT_NOTE.to_string())
         });
         let note = why_here
             .map(str::to_string)

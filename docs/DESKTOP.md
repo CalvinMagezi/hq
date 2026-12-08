@@ -161,7 +161,14 @@ until you answer. A file that is not a mod is named with its first problem. When
 one turned on last paints the colors, and a key the first already took stays with the first. With the
 sidebar folded the boxes and buttons are hidden, and the keys still work.
 
-HQ cannot write a mod from the chat yet; that comes next, through the Mac's host and a card in chat.
+HQ can change your window from chat with the `desktop_mod` tool: it writes one mod through the Mac's host (`desktop.mod_put`) after you approve a card that says in plain sentences what the file does and shows the whole file. HQ can undo it, turn it off or remove it without asking. If the Mac is off, nothing is written and HQ says so; ask again when it is on.
+
+### Where the window was
+
+`~/.hq/desktop/window.json` keeps the window's last ordinary frame, whether it was full screen or
+zoomed, and which page covered the stage. The window opens there again; a frame whose title bar is on
+no attached screen opens in the middle of the main screen instead. A first start, with no terminal
+yet, still opens on This computer.
 
 ## The phone as the hub
 

@@ -151,14 +151,18 @@ fn main() {
             workspace::build(app.handle())?;
             notify::watch(app.handle().clone(), terminals_for_setup.clone());
             tauri::async_runtime::spawn(updater_for_setup.clone().run_forever());
-            if !terminals_for_setup.has_spaces() {
+            // Otherwise the page that was in front when the app last closed comes back (Chat,
+            // Needs you, Notes), so a relaunch after an update lands where you were.
+            let first = if terminals_for_setup.has_spaces() {
+                workspace::saved_view()
+            } else {
+                Some(hq_desktop::workspace::View::Hub)
+            };
+            if let Some(view) = first {
                 let (handle, desktop) = (app.handle().clone(), for_setup.clone());
                 tauri::async_runtime::spawn(async move {
-                    if let Err(e) =
-                        workspace::show_view(&handle, &desktop, hq_desktop::workspace::View::Hub)
-                            .await
-                    {
-                        eprintln!("could not open the control page: {e}");
+                    if let Err(e) = workspace::show_view(&handle, &desktop, view).await {
+                        eprintln!("could not open the page shown last: {e}");
                     }
                 });
             }
@@ -212,7 +216,15 @@ fn main() {
             label,
             event: tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. },
             ..
-        } if label == workspace::WINDOW => workspace::lay_out(app),
+        } if label == workspace::WINDOW => {
+            workspace::lay_out(app);
+            workspace::remember_place(app);
+        }
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Moved(_),
+            ..
+        } if label == workspace::WINDOW => workspace::remember_place(app),
         // The Dock icon brings the window back after it was closed; the app (and the phone's link
         // to it) kept running meanwhile.
         #[cfg(target_os = "macos")]
