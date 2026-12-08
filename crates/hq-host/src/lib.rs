@@ -32,6 +32,7 @@ mod client;
 mod cloud_login;
 #[cfg(unix)]
 mod desk;
+mod desk_mods;
 #[cfg(unix)]
 mod detect;
 #[cfg(unix)]

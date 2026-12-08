@@ -152,7 +152,7 @@ until you answer. A file that is not a mod is named with its first problem. When
 one turned on last paints the colors, and a key the first already took stays with the first. With the
 sidebar folded the boxes and buttons are hidden, and the keys still work.
 
-HQ cannot write a mod from the chat yet; that comes next, through the Mac's host and a card in chat.
+The Mac's host can write a mod for HQ (`desktop.mod_put`); the chat card that asks you first is not built yet.
 
 ## The phone as the hub
 
