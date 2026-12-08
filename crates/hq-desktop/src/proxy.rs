@@ -325,6 +325,18 @@ async fn handle(State(state): State<Arc<ProxyState>>, req: Request) -> Response 
         return refusal.status().into_response();
     }
     if let Some(shut) = state.gate.as_ref().and_then(|gate| gate()) {
+        if crate::gone_page::is_page_load(req.headers()) {
+            let html = crate::gone_page::page(crate::gone_page::Why::Held(shut), state.phone_hub);
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [
+                    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                html,
+            )
+                .into_response();
+        }
         return (StatusCode::SERVICE_UNAVAILABLE, shut).into_response();
     }
     let is_upgrade = req

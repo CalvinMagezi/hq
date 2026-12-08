@@ -327,7 +327,8 @@ impl App {
         let closed = {
             let mut layout = self.layout.lock().unwrap();
             let closed = apply(&mut layout, action, &self.home)?;
-            store::save(&self.layout_path, &layout).map_err(|e| AppError::Save(e.to_string()))?;
+            store::save(&self.layout_path, &layout)
+                .map_err(|e| AppError::Save(crate::plain::io_words(&e)))?;
             closed
         };
         for pane in closed {
