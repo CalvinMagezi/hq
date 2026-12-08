@@ -63,6 +63,15 @@ for permission, and "Don't allow" is respected) and goes nowhere else. Only a ba
 `cargo run`, or a notice macOS refuses, falls back to `osascript`, which can only show as Script Editor. The same pane is not announced
 twice within thirty seconds. It keeps working with the window closed.
 
+Several at once are one notice: news waits four seconds for company, so four agents that stop together read
+"4 agents need you" ("Claude in hq, Codex in api and 2 more"), and needing you and finishing are said apart.
+A click shows the pane (the first one, for a group). A notice for a question you then answer, or open,
+is taken off the screen, and a group stays while anyone in it still waits. Everything is stacked together
+in Notification Center. The Dock icon shows how many of your terminals wait for you, whatever the choice
+below. On This computer, Notices chooses how much to hear (needs me or finished, only when an agent needs
+me, or none) and whether it makes a sound; the choice is `~/.hq/desktop/notices.json`. When macOS has not
+been answered or says no, the same place says so and, for a refusal, opens System Settings.
+
 **HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
 
 **Left waiting.** A notice is for when you are at the Mac. If an agent in your terminals has stopped to ask you something and
