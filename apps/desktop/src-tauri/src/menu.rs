@@ -115,7 +115,9 @@ fn send_to_terminals(app: &AppHandle, command: terminals::Command) {
     let app = app.clone();
     let desktop = app.state::<Arc<Desktop>>().inner().clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = crate::workspace::show_view(&app, &desktop, View::Terminals).await {
+        if !command.stays_in_view()
+            && let Err(e) = crate::workspace::show_view(&app, &desktop, View::Terminals).await
+        {
             eprintln!("menu: could not show the terminals: {e}");
             return;
         }

@@ -67,6 +67,7 @@ twice within thirty seconds. It keeps working with the window closed.
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Notes and topics, Chat, Needs you |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
+| Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
 | Shift Cmd `[` and `]` | The previous and next terminal |

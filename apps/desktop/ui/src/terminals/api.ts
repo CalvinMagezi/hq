@@ -13,6 +13,8 @@ export interface Backend {
   complete(typed: string): Promise<string[]>
   /** The Mac's own folder panel; `null` when it is cancelled. */
   chooseFolder(): Promise<string | null>
+  /** Tells the shell how wide the sidebar is, so the pages over the stage start where it ends. */
+  setSidebar(width: number): Promise<number>
   /** Shows a view of the stage: `terminals`, `hub` or `web:/chat`. */
   show(view: string): Promise<void>
   /** Pane output, which menu command was chosen, and which view the stage shows now. Each returns what stops the listening. */
