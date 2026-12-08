@@ -31,6 +31,26 @@ const CLOSED: u8 = 2;
 /// Where pane output is sent. Set once the app exists; the terminals are made before it does.
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
+/// Finishes a terminal-host move an earlier run began, or moves a host that is still on the old
+/// build right after an update. The gate is taken here, before the window opens its panes, and
+/// released when the move is over.
+fn start_handover(
+    terminals: &Arc<Terminals>,
+    desktop: &Arc<hq_desktop::Desktop>,
+    updater: &Arc<hq_desktop::update::Updater>,
+) {
+    let guard = terminals.begin_move();
+    let (terminals, program, updater) = (terminals.clone(), desktop.program(), updater.clone());
+    std::thread::spawn(move || {
+        let after_update = updater.status().updated.is_some();
+        let moved = terminals.startup_handover(&program, after_update, updater.build());
+        drop(guard);
+        if let Some(m) = moved {
+            updater.add_notes(m.summary(), m.failed);
+        }
+    });
+}
+
 /// The terminal logic, which sends each pane's output to the Terminals window.
 fn open_terminals() -> Arc<Terminals> {
     let home = std::env::var_os("HOME")
@@ -153,6 +173,9 @@ fn main() {
             let _ = APP_HANDLE.set(app.handle().clone());
             // The person's terminals come back where they left them. A first start, with no
             // terminal yet, opens on the control page, where this computer is set up.
+            // Right after an update the terminal host may still be the old build: the panes wait
+            // (the gate) while it is moved and each agent that was running is resumed.
+            start_handover(&terminals_for_setup, &for_setup, &updater_for_setup);
             workspace::build(app.handle())?;
             notify::watch(app.handle().clone(), terminals_for_setup.clone());
             tauri::async_runtime::spawn(updater_for_setup.clone().run_forever());

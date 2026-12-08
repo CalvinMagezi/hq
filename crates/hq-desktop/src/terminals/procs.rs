@@ -80,9 +80,17 @@ pub fn kind_of(command: &str) -> Option<&'static str> {
     None
 }
 
-/// For each pane, the agent kind running under its root process, if any. A process is under a root
+/// An agent found under a pane's shell: its kind, its own process and the command line it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub kind: &'static str,
+    pub pid: u32,
+    pub command: String,
+}
+
+/// For each pane, the agent running under its root process, if any. A process is under a root
 /// when it is the root or one of its descendants.
-pub fn kinds(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, &'static str> {
+pub fn agents_in(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, Found> {
     let mut children: HashMap<u32, Vec<&Proc>> = HashMap::new();
     for p in procs {
         children.entry(p.ppid).or_default().push(p);
@@ -97,14 +105,50 @@ pub fn kinds(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, 
             if seen > 500 {
                 break;
             }
-            if let Some(kind) = by_pid.get(&pid).and_then(|p| kind_of(&p.command)) {
-                found.insert(pane.clone(), kind);
+            if let Some((kind, p)) = by_pid
+                .get(&pid)
+                .and_then(|p| kind_of(&p.command).map(|k| (k, *p)))
+            {
+                found.insert(
+                    pane.clone(),
+                    Found {
+                        kind,
+                        pid: p.pid,
+                        command: p.command.clone(),
+                    },
+                );
                 break;
             }
             queue.extend(children.get(&pid).into_iter().flatten().map(|p| p.pid));
         }
     }
     found
+}
+
+/// For each pane, the agent kind running under its root process, if any.
+pub fn kinds(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, &'static str> {
+    agents_in(procs, roots)
+        .into_iter()
+        .map(|(pane, f)| (pane, f.kind))
+        .collect()
+}
+
+/// The folder a process is in now, which is not where its pane started when the person has `cd`ed
+/// since. `/proc` where there is one, `lsof` on a Mac. None when neither can say.
+pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::fs::read_link(format!("/proc/{pid}/cwd")) {
+        return Some(p);
+    }
+    let out = Command::new("lsof")
+        .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix('n').map(std::path::PathBuf::from))
 }
 
 #[cfg(test)]
