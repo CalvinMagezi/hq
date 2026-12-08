@@ -5,8 +5,12 @@
 //! own commands, and the web app may only show the proxy's origin and can call nothing.
 
 use hq_desktop::Desktop;
+use hq_desktop::window_place::{self as place, Place, Rect};
 use hq_desktop::workspace::{self as model, View};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::webview::{DownloadEvent, NewWindowResponse, Webview, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, Window};
@@ -63,11 +67,22 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
     if let Some(window) = window(app) {
         return bring_forward(&window);
     }
-    let window = WindowBuilder::new(app, WINDOW)
+    // It opens where it was: size, place, full screen or zoomed (`window_place`).
+    let saved = place::load(&place_file());
+    let builder = WindowBuilder::new(app, WINDOW)
         .title(model::TITLE)
-        .inner_size(SIZE.0, SIZE.1)
-        .min_inner_size(MIN.0, MIN.1)
-        .build()?;
+        .min_inner_size(MIN.0, MIN.1);
+    let builder = match saved.frame.and_then(|f| place::fit(f, &screens(app), MIN)) {
+        Some(r) => builder.inner_size(r.w, r.h).position(r.x, r.y),
+        None => builder.inner_size(SIZE.0, SIZE.1).center(),
+    };
+    let window = builder.build()?;
+    if saved.maximized {
+        let _ = window.maximize();
+    }
+    if saved.fullscreen {
+        let _ = window.set_fullscreen(true);
+    }
     let size = logical_size(&window)?;
     window.add_child(
         WebviewBuilder::new(TERMINALS, WebviewUrl::App("terminals.html".into()))
@@ -144,7 +159,97 @@ pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result
     }
     *app.state::<Current>().0.lock().unwrap() = view.clone();
     let _ = app.emit_to(TERMINALS, "view-changed", view.name());
+    remember_view(&view);
     Ok(())
+}
+
+/// `~/.hq/desktop/window.json`.
+fn place_file() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    place::path(&home.join(".hq").join("desktop"))
+}
+
+/// The screens attached now, in logical pixels.
+fn screens(app: &AppHandle) -> Vec<Rect> {
+    app.available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|m| {
+            let scale = m.scale_factor();
+            let at = m.position().to_logical::<f64>(scale);
+            let size = m.size().to_logical::<f64>(scale);
+            Rect {
+                x: at.x,
+                y: at.y,
+                w: size.width,
+                h: size.height,
+            }
+        })
+        .collect()
+}
+
+fn update_place(change: impl FnOnce(&mut Place)) {
+    let file = place_file();
+    let mut saved = place::load(&file);
+    change(&mut saved);
+    if let Err(e) = place::save(&file, &saved) {
+        eprintln!("could not keep the window's place: {e}");
+    }
+}
+
+fn remember_view(view: &View) {
+    let name = view.name();
+    update_place(|p| p.view = Some(name));
+}
+
+/// The page that covered the stage when the app last closed, when it was not the Terminals page.
+pub fn saved_view() -> Option<View> {
+    let name = place::load(&place_file()).view?;
+    View::parse(&name).filter(|v| *v != View::Terminals)
+}
+
+/// Bumped by every move or resize, so only the last of a drag is written.
+static PLACE_CHANGES: AtomicU64 = AtomicU64::new(0);
+
+/// Keeps the window's place, half a second after it stops moving. Full screen and zoom are kept
+/// as flags; the frame stays the last ordinary one, so leaving full screen goes back there.
+pub fn remember_place(app: &AppHandle) {
+    let n = PLACE_CHANGES.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if PLACE_CHANGES.load(Ordering::SeqCst) != n {
+            return;
+        }
+        let Some(w) = window(&app) else { return };
+        if w.is_minimized().unwrap_or(false) {
+            return;
+        }
+        let fullscreen = w.is_fullscreen().unwrap_or(false);
+        let maximized = w.is_maximized().unwrap_or(false);
+        let frame = (!fullscreen && !maximized)
+            .then(|| {
+                let scale = w.scale_factor().ok()?;
+                let at = w.outer_position().ok()?.to_logical::<f64>(scale);
+                let size = w.inner_size().ok()?.to_logical::<f64>(scale);
+                Some(Rect {
+                    x: at.x,
+                    y: at.y,
+                    w: size.width,
+                    h: size.height,
+                })
+            })
+            .flatten();
+        update_place(|p| {
+            p.fullscreen = fullscreen;
+            p.maximized = maximized;
+            if frame.is_some() {
+                p.frame = frame;
+            }
+        });
+    });
 }
 
 /// Shows `label` over the stage, hides `other`, and gives the keyboard to what is shown.
