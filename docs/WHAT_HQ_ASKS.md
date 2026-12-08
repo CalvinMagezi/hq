@@ -2,7 +2,7 @@
 audience: start
 order: 85
 summary: "When HQ stops to ask you, what it is asking, and how to answer without worrying."
-updated: 2026-11-19
+updated: 2026-12-08
 ---
 
 # What HQ asks you, and why
@@ -11,16 +11,18 @@ HQ can read and write your Vault and your tasks without asking. Anything that re
 
 ## Where the question appears
 
-In your **Inbox**, as a card that says exactly what HQ wants to do. On the phone you also get a notification, and in the web app a push if you turned them on. Nothing happens until you answer.
+As a card in **Needs you** (the count beside "HQ" at the top of the chat), and in the chat where HQ asked. The card says exactly what HQ wants to do. On the phone you also get a notification with the same buttons, and in the web app a push if you turned them on. Nothing happens until you answer.
+
+A chat never ends in "run it yourself". When a rule stops a call, such as a command that opens a network connection after the chat read a web page, the call waits for you on a card that says why it is there and shows the exact call. One yes runs it once. Your SSH and cloud keys and HQ's own config stay closed either way.
 
 ## What waits for you
 
 In plain words, HQ asks before it:
 
-- runs a command or changes a file on a computer;
+- runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command; a plain look at files or git history in a project folder, such as `ls`, `git status` or `git log`, runs without a card);
 - starts a coding helper, or sends something to another machine or agent;
 - changes HQ's own settings, or installs an update;
-- commits to git or opens a pull request for you;
+- commits to git, opens a pull request or merges one (`pr_merge` shows what GitHub reports about each pull request first);
 - uses your other accounts, such as Google, or a tool from a connected server;
 - exports a note to a place on disk;
 - changes or deletes an event on your phone's calendar. This one always asks, even in a clean chat, and the card shows the event and the change.
@@ -31,11 +33,15 @@ The card shows the exact tool and the exact details, and your answer covers that
 
 - **Allow once** lets that one request run.
 - Declining stops it, and HQ says that nothing ran.
-- Leaving it alone is safe. An unanswered request is pushed a second time after 15 minutes. If it expires with no answer, the chat that asked is told that nothing ran.
+- Leaving it alone is safe. An unanswered request is pushed a second time after 15 minutes. If it expires with no answer, the chat is told that nothing ran. At most five cards wait at once: a new one retires the oldest that has waited over ten minutes.
+- A plain question ("should I restart the session?") has two or three tap answers and **Something else**. A question about access, a login, money, deleting something or production keeps its approval card instead.
+- A helper's request can be allowed for the task, for the repository, or as a starter set (Node, Rust, mobile dev), so the next request of that kind does not ask. A command a helper's policy refuses can be allowed once for that session from one card that names the helper, the rule and the command.
+
+Everything allowed right now is listed with a Revoke button on the Access page. To take all of it back at once, use [Stop everything](UNDO_AND_STOP.md#stop-everything).
 
 ## Why HQ asks
 
-Text from the web, an email or a document can try to talk HQ into doing something you did not ask for. Asking about each outside action keeps you the one who decides. After a chat has read outside text, HQ is stricter still: it narrows what a helper it starts may do.
+Text from the web, an email or a document can try to talk HQ into doing something you did not ask for. Asking about each outside action keeps you the one who decides. After a chat has read outside text, HQ is stricter still: it narrows what a helper it starts may do, and turns HQ starts by itself (a helper's driver turn, a routine, a follow-up) cannot change HQ's own settings at all.
 
 ## Quieting the questions you do not need
 

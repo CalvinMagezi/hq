@@ -847,8 +847,8 @@ and whether it answered, to the device's own `host_builds` table. The owner's ch
 per-turn note, from that table, and only when something differs: `Builds: HQ main.824 · mac main.821
 (behind) · office not answering (last ran main.790)`. A host on HQ's own build adds nothing, and when
 every host matches there is no line at all. It is for the chat to mention, never a push or an inbox
-item; a host that is really broken is still the session supervisor's alert. A guest or restricted
-chat gets no line. A build with a channel number is compared by its commit, then its number; a source
+item; a host that is really broken is still the session supervisor's alert. A turn nobody typed
+gets no line. A build with a channel number is compared by its commit, then its number; a source
 build has no order against a release, so it reads "different build". The update tool records the new
 build the moment an update is confirmed, so the line does not call a host behind for ten minutes after.
 
