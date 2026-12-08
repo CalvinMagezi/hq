@@ -72,8 +72,7 @@ class DragSheetTest {
         assertEquals(1, closed)
     }
 
-    // The failing line of a range check below says how far the sheet followed the finger (pixels), since CI shows only the line.
-    private fun assertFollowed(atLeast: Float) = assertTrue("offset=${state!!.offset} height=${state!!.height}", state!!.offset >= atLeast)
+    private fun moved() = state!!.offset
 
     @Test fun theSheetFollowsTheFingerWhileItIsDown() {
         show()
@@ -83,11 +82,11 @@ class DragSheetTest {
             down(Offset(centerX, 20f))
             repeat(20) { moveBy(Offset(0f, 15f), delayMillis = 100) }
         }
-        assertFollowed(1f)
-        assertFollowed(100f)
-        assertFollowed(200f)
-        assertFollowed(260f)
-        assertFollowed(290f)
+        assertTrue(moved() >= 1f)
+        assertTrue(moved() >= 100f)
+        assertTrue(moved() >= 200f)
+        assertTrue(moved() >= 260f)
+        assertTrue(moved() >= 290f)
         rule.onNodeWithTag("sheet").performTouchInput { up() }
     }
 
@@ -98,10 +97,10 @@ class DragSheetTest {
             down(Offset(centerX, 20f))
             repeat(40) { moveBy(Offset(0f, 20f), delayMillis = 50) }
         }
-        assertFollowed(1f)
-        assertFollowed(300f)
-        assertFollowed(500f)
-        assertFollowed(700f)
+        assertTrue(moved() >= 1f)
+        assertTrue(moved() >= 300f)
+        assertTrue(moved() >= 500f)
+        assertTrue(moved() >= 700f)
         rule.onNodeWithTag("sheet").performTouchInput { up() }
         rule.waitForIdle()
         assertEquals(1, closed)
