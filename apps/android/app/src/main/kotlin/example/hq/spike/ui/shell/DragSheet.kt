@@ -200,19 +200,22 @@ fun rememberSheetDrag(onClosed: () -> Unit): SheetDragState {
 fun Modifier.sheetDrag(state: SheetDragState, enabled: Boolean = true): Modifier {
     val connection = remember(state) { state.connection() }
     val draggable = rememberDraggableState { state.dragBy(it) }
+    // The gestures sit outside the layer on purpose: a gesture node that moves with the finger reads its own movement back as part
+    // of the finger's, and the sheet follows only half as far (the Robolectric test showed it). The sheet's rows are inside the layer
+    // and are hit-tested through its transform, and a moved sheet always stays within the place it rests in, so nothing is lost.
     return this
         .onSizeChanged { state.measured(it.height.toFloat()) }
-        .graphicsLayer {
-            translationY = state.offset
-            // Hidden for the one frame before the sheet is measured, so it never shows at rest and then jumps down to come up.
-            alpha = if (state.height > 0f) 1f else 0f
-        }
         .then(if (enabled) Modifier.nestedScroll(connection) else Modifier)
         .draggable(
             state = draggable, orientation = Orientation.Vertical, enabled = enabled,
             onDragStarted = { state.grab() },
             onDragStopped = { velocity -> state.release(velocity) },
         )
+        .graphicsLayer {
+            translationY = state.offset
+            // Hidden for the one frame before the sheet is measured, so it never shows at rest and then jumps down to come up.
+            alpha = if (state.height > 0f) 1f else 0f
+        }
 }
 
 /** The dim behind a sheet: it fades with the sheet's travel, and a tap on it slides the sheet away unless [enabled] is false (the sheet is busy). */
