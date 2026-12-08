@@ -76,7 +76,7 @@ pub fn main_title(hub_web: bool) -> String {
 }
 
 /// The page of HQ's web app a notice or a card may open, or none. Only these are allowed:
-/// `/`, `/chat`, `/notes`, `/inbox`, `/helpers`, `/settings/devices`, `/helpers/<id>` and
+/// `/`, `/chat`, `/notes`, `/inbox`, `/tasks`, `/helpers`, `/settings/devices`, `/helpers/<id>` and
 /// `/inbox/<id>`, with no query, no fragment and an id of letters, digits, `-` and `_`. Anything
 /// else (a full address, `..`, a backslash) is refused, so a card can never steer the window
 /// elsewhere.
@@ -88,7 +88,7 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     };
     let allowed = match path {
-        "/" | "/chat" | "/notes" | "/inbox" | "/helpers" | "/settings/devices" => true,
+        "/" | "/chat" | "/notes" | "/inbox" | "/tasks" | "/helpers" | "/settings/devices" => true,
         _ => path
             .strip_prefix("/helpers/")
             .or_else(|| path.strip_prefix("/inbox/"))
@@ -96,6 +96,24 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
     };
     allowed.then(|| path.to_string())
 }
+
+/// What the desktop shell adds to every page of HQ's web app it shows, before the page runs: the
+/// web app's own side rail and bottom bar are hidden. The window's sidebar is the one navigation
+/// (front office: Chat, Needs you, Notes and topics; back office: the workbench), so a second set of
+/// Vault and Chat links under it only contradicted it. The page's own header stays: its title, the
+/// connection line, Search, the balance and the gear that leads to Settings (which the gear shows at
+/// every width here, since the rail that held it is gone).
+///
+/// It is a constructed style sheet, which a page's content security policy does not block, and it
+/// works with whichever build of the web app the hub serves. The class names are the web app's own;
+/// `the_one_navigation_names_what_the_web_app_draws` fails when one of them is renamed.
+pub const ONE_NAVIGATION_SCRIPT: &str = "(() => { try { \
+const sheet = new CSSStyleSheet(); \
+sheet.replaceSync('.a-rail, .a-nav { display: none !important; } \
+.a-shell { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto minmax(0, 1fr) !important; grid-template-areas: \"top\" \"main\" !important; } \
+.a-top-gear { display: inline-flex !important; }'); \
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; \
+} catch (e) {} })();";
 
 /// The script that takes a window already showing HQ to `path` without loading it again, so a
 /// running reply stays on screen. It does nothing when the window is already there. HQ's router
@@ -280,6 +298,7 @@ mod tests {
             "/chat",
             "/notes",
             "/inbox",
+            "/tasks",
             "/helpers",
             "/settings/devices",
             "/helpers/abc_12-X",
@@ -298,6 +317,8 @@ mod tests {
             "/helpers/a#t",
             "/inbox/a\\b",
             "/settings",
+            "/tasks/",
+            "/tasks/abc",
             "/helpers/%2e%2e",
             "chat",
         ] {
@@ -307,5 +328,46 @@ mod tests {
             main_path_allowed(&format!("/helpers/{}", "a".repeat(65))),
             None
         );
+    }
+
+    #[test]
+    fn the_one_navigation_names_what_the_web_app_draws() {
+        let web = |p: &str| {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../apps/hq-web/")
+                    .join(p),
+            )
+            .unwrap_or_else(|e| panic!("{p}: {e}"))
+        };
+        assert!(web("src/components/AppRail.tsx").contains("className=\"a-rail\""));
+        assert!(web("src/components/BottomNav.tsx").contains("\"a-nav\""));
+        let root = web("src/routes/__root.tsx");
+        for class in ["\"a-shell\"", "\"a-top\"", "a-ib a-top-gear"] {
+            assert!(
+                root.contains(class),
+                "{class} is gone from the web app's shell"
+            );
+        }
+        let css = web("src/styles/aligned-ui.css");
+        for rule in [
+            ".a-shell{display:grid",
+            ".a-rail{",
+            ".a-nav{",
+            ".a-top-gear{",
+        ] {
+            assert!(
+                css.contains(rule),
+                "{rule} is gone from the web app's styles"
+            );
+        }
+        for hidden in [".a-rail", ".a-nav", ".a-top-gear"] {
+            assert!(ONE_NAVIGATION_SCRIPT.contains(hidden));
+        }
+        // The header is kept and nothing leaves the page.
+        assert!(!ONE_NAVIGATION_SCRIPT.contains(".a-top {"));
+        for out in ["fetch", "XMLHttpRequest", "http", "invoke", "__TAURI"] {
+            assert!(!ONE_NAVIGATION_SCRIPT.contains(out), "{out}");
+        }
     }
 }
