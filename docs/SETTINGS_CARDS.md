@@ -49,7 +49,7 @@ Left out on purpose: a time zone control (the phone seeds it and the row above n
 ## Rules
 
 - `settings_show` is in `hq_core::self_management::TOOLS` as a read, withheld on every turn nobody
-  typed (automated, helper, outside, guest). It is in the owner's chat only, never the MCP server.
+  typed (automated, helper, outside). It is in the owner's chat only, never the MCP server.
 - The routes are owner routes behind the same sign-in as the Settings pages. No tool a model can
   call reaches them.
 - Keys and tokens are entered in Settings, never in a card. A card holds no secret.

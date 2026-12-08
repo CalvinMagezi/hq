@@ -269,7 +269,7 @@ skips a test or weakens CI. With a reviewer budget set, the reviewer decides as 
 You can ask HQ in chat to switch these on. `task_lifecycle_set` sets only `tasks.stale_pass`,
 `tasks.verification.mode`, `enforce_tiers` and `local_pass`, in your config file, and a change waits for you to approve
 exactly that call in your inbox. It is not available to a helper, a Drive or follow-up turn, an `hq_ask` turn, the
-connector or a guest. Reading the current values asks nobody. The daemon picks the change up without a restart.
+connector. Reading the current values asks nobody. The daemon picks the change up without a restart.
 
 ## Can you trust it
 

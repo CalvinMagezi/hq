@@ -24,52 +24,62 @@
 
 ---
 
-Agent-HQ (HQ for short) puts one AI agent on every channel you use (Discord, Telegram, a web UI that installs as a PWA, the terminal) and keeps all your data in a markdown vault on your filesystem. Coding agents such as Claude Code, Codex CLI or OpenCode run as supervised harness sessions inside its built-in host (`hq host`), and so can personal agents such as Hermes and OpenClaw, sandboxed and kept away from code ([guide](docs/PERSONAL_AGENTS.md)).
+Agent-HQ (HQ for short) is a personal assistant that runs on your own hardware: usually an Android phone as the home base, with a Mac or Linux computer paired to it for coding work, or a small server. It keeps one long conversation with you across the phone, the web app, the Mac app, Telegram, Discord and the terminal, and it keeps everything it knows in a markdown vault on your own disk. It was built for one person and people who work like him, so it favours doing ordinary things well over doing many things.
 
-No cloud backend. No vendor lock-in. One binary (a download of about 50 to 60 MB, about 150 MB on disk).
+Coding agents such as Claude Code, Codex CLI or OpenCode run as helpers inside its built-in host (`hq host`), sandboxed, on this machine or a paired one. HQ starts them, drives them and tells you the outcome. Personal agents such as Hermes and OpenClaw can run the same way, kept away from code ([guide](docs/PERSONAL_AGENTS.md)).
+
+No cloud backend of its own. No vendor lock-in. One binary (a download of about 50 to 60 MB, about 150 MB on disk).
 
 ---
 
 ## Features
 
-- **One agent, every channel.** Discord, Telegram, the web UI and `hq chat` share one conversation history and one memory, so you can switch platforms mid-thread.
-- **Markdown vault.** Notes, memory, skills and threads are plain files plus a single SQLite database (FTS5 search and embeddings). Nothing is locked inside a service. Notes edited outside HQ (an editor, git, an agent's shell) are picked up within seconds, and every version records who wrote it. See [docs/architecture/vault-events.md](docs/architecture/vault-events.md).
-- **Coding-agent sessions.** Start, watch, steer and resume Claude Code, Codex, OpenCode and others in the built-in host, on this machine or a paired one (macOS, Linux, and Windows through WSL2).
-- **Sub-agents.** Single, parallel, race and graph execution modes over an in-process agent service.
-- **Native tasks.** Spaces, initiatives, tasks and comments, as MCP tools and a list, board and timeline UI.
-- **Long-running work.** Turns that outlive the chat ack window detach and report back; `/watch` schedules durable recurring turns.
+- **One long chat.** There is no list of chats. The phone, the web, the Mac app, Telegram, Discord and `hq chat` all write into the same conversation with the same memory. Search finds anything said before. See [docs/TOPICS.md](docs/TOPICS.md).
+- **Topics keep it readable.** While you are away HQ files the chat you have read under topics and folds each stretch behind a card, with Undo. A topic has its own page, its notes and its open work, and when you return to it HQ picks up where you left off. Nothing is deleted.
+- **Markdown vault.** Notes, memory, skills and topics are plain files plus a single SQLite database (FTS5 search and embeddings). Notes edited outside HQ (an editor, git, an agent's shell) are picked up within seconds, and every version records who wrote it. See [docs/architecture/vault-events.md](docs/architecture/vault-events.md).
+- **You stay the one who decides.** Anything that reaches outside the vault (a command on a computer, a merge, a message out, a change to HQ itself) waits on a card that shows the exact call; one yes covers that call only. A rule never leaves you at "run it yourself". Every reply that changed your notes or topics has one Undo, and **Stop everything** takes back every permission and stops every helper at once. See [docs/WHAT_HQ_ASKS.md](docs/WHAT_HQ_ASKS.md) and [docs/UNDO_AND_STOP.md](docs/UNDO_AND_STOP.md).
+- **Coding helpers HQ drives.** Start, watch, steer and resume Claude Code, Codex, OpenCode and others in the built-in host, on this machine or a paired one (macOS, Linux, and Windows through WSL2). HQ picks the helper, answers what it can, reports what changed from git, and asks you only what it cannot decide. `host_run` runs one approved command on your laptop with its own logins. HQ Coder does GitHub work from the phone on HQ's own model.
+- **Native tasks.** Spaces, initiatives, tasks and comments, as tools and a list, board and timeline. Work started from a topic reports back into it.
+- **Routines and reminders.** "Every weekday at 07:00, look at the open pull requests and tell me what needs me" becomes a routine after one card ([docs/ROUTINES.md](docs/ROUTINES.md)). Reminders ring on the phone even in standby ([docs/REMINDERS.md](docs/REMINDERS.md)).
+- **Office files that look finished.** Word, Excel and PowerPoint files and PDFs made in Rust with no LibreOffice or pandoc, opened and edited in place, in one brand colour, with HQ looking at the rendered pages before it hands them over. See [docs/NOTE_EXPORT.md](docs/NOTE_EXPORT.md).
+- **Standing rules from your own words.** When you say how you want something done, HQ offers it as a rule, and it goes live only when you press Keep ([docs/STANDING_RULES.md](docs/STANDING_RULES.md)).
+- **The Mac app.** One window with HQ's chat, Needs you, notes and topics, your own terminals in spaces and panes, and the pairing that links it to your phone ([docs/DESKTOP.md](docs/DESKTOP.md)).
+- **Light on a cheap phone.** The phone hub runs HQ itself; each turn's request is kept small and measured, and a local model through Ollama stays loaded while you use it.
 - **MCP server.** A 2-tool gateway (`hq_discover`, `hq_call`) exposes the full tool registry to Claude Code, Cursor, VS Code, Copilot and other MCP clients.
-- **Safety by default.** Bash runs in a sandbox with an environment allowlist, untrusted content is tainted, and `/mcp` refuses requests without a key.
+- **Safety by default.** Bash runs in a sandbox with an environment allowlist, untrusted content is tainted, turns HQ starts by itself cannot change HQ, and `/mcp` refuses requests without a key.
 - **Signed self-updates.** Servers pull minisign-verified releases and roll back on a failed health check.
-- **Web search out of the box.** `web_search` queries Google, DuckDuckGo, Brave, Mojeek and category engines (news, science, images, code) in-process, with no key and no Docker, then merges and ranks the results. Blocked engines are suspended and remembered across restarts, a server can borrow a better network from a peer HQ, and a SearxNG instance or a Brave API key are optional upgrades. See [docs/WEB_SEARCH.md](docs/WEB_SEARCH.md).
-- **Optional integrations.** Google Workspace through the `gws` CLI, remote MCP servers, local models through Ollama. None are required.
+- **Web search out of the box.** `web_search` queries several engines in-process, with no key and no Docker, then merges and ranks the results. A SearxNG instance or a Brave API key are optional upgrades. See [docs/WEB_SEARCH.md](docs/WEB_SEARCH.md).
+- **Optional integrations.** GitHub Copilot sign-in in one flow, Google Workspace through the `gws` CLI, remote MCP servers, local models through Ollama. None are required.
 
 ---
 
 ## How It Works
 
 ```
-You (PWA / Discord / Telegram / Terminal)
+You (phone app / web / Mac app / Telegram / Discord / terminal)
      |
-     +-- HQ web app (PWA)       --> Tailscale-secured, installable on any device
-     +-- Discord Relay          --> the HQ agent; !cancel to interrupt
-     +-- Telegram Relay         --> the HQ agent, photos, documents; !cancel to interrupt
-     +-- Terminal Chat          --> Streaming REPL
+     +-- HQ phone app (Android)  --> runs HQ itself; the usual home base
+     +-- HQ web app (PWA)        --> private network only, installable on any device
+     +-- Mac app                 --> chat, Needs you, notes, your terminals, pairing
+     +-- Telegram, Discord       --> answer the owner only; !cancel to interrupt
+     +-- Terminal chat           --> streaming REPL
               |
               v
-       hq-web (Axum WS + REST, port 5678)
+       one long chat, filed into topics
+              |
+              v
+       hq-web (Axum WS + REST, port 5678)  <-->  paired computers (helpers, host_run)
               |
               v
        .vault/  <-- single source of truth
          |
-         +-- _system/   SOUL - MEMORY - CRON-SCHEDULE
-         +-- _threads/  old chat logs (no longer written)
+         +-- _system/   identity, standing rules, pinned notes
          +-- _logs/     task logs
          +-- _data/     vault.db (SQLite, WAL mode)
          +-- Notebooks/ your notes, memories, projects
 ```
 
-The vault is the center. Every agent reads from it and writes back to it. Switching platforms mid-conversation does not lose context.
+The vault is the center. Every agent reads from it and writes back to it, so moving from the phone to the laptop mid-conversation loses nothing.
 
 ---
 
@@ -447,7 +457,7 @@ On daemon boot, and again every 6 hours, a reconciler sweeps `background_turns`:
 
 Detached turns stay visible in chat. Every `relay.background_progress_secs` (default 300) the relay posts a heartbeat (`Task <id> still running (elapsed Xm).`), and the agent can volunteer mid-turn notes with the `report_progress` tool (`Task <id>: <note>`).
 
-Recurring work uses watches: `/watch <minutes> [for <N>h] <prompt>` registers a durable watch row (`kind='watch'`) that fires the prompt every N minutes, with an optional expiry (`for 4h`); `/unwatch <id>` stops it. Watches are stored in the same registry, so the relay watch scheduler re-dispatches them after a restart. The reconciler leaves live watches alone; watches abandoned past `relay.background_turn_max_days` are interrupted silently.
+Recurring work from any chat (phone, web, Telegram, Discord) is a routine: ask in words, approve one card, and each run answers in the main chat ([docs/ROUTINES.md](docs/ROUTINES.md)). On Telegram and Discord there are also watches: `/watch <minutes> [for <N>h] <prompt>` registers a durable watch row (`kind='watch'`) that fires the prompt every N minutes, with an optional expiry (`for 4h`); `/unwatch <id>` stops it. Watches are stored in the same registry, so the relay watch scheduler re-dispatches them after a restart. The reconciler leaves live watches alone; watches abandoned past `relay.background_turn_max_days` are interrupted silently.
 
 A watch firing or a detached turn can make a file (an `office_export` spreadsheet or document) while you are away. By default it stays in `Exports/` in the vault. Set `relay.deliver_files: true` (or `HQ_RELAY__DELIVER_FILES=true`) to have the relay send it to your own chat as a Telegram or Discord attachment after the reply. This hands the file to the chat service, so it is off by default and narrow when on: only files an export tool just made under `Exports/` from a note that is not private, only in your own chat, nothing from a turn that read outside text (web, mail, documents), at most 5 a turn and under the service's size limit. Anything held back is named in the chat with the reason and stays in the vault.
 
@@ -527,12 +537,12 @@ against this machine's vault. Clients that speak HTTP (Claude Code) can use the 
 
 The HQ web app is a React PWA (TanStack Start + Vite) that connects to the Rust backend via WebSocket. It provides:
 
-- Real-time agent streaming
-- Vault search and browsing
-- Daemon status monitoring
-- Native task management (list, board, timeline)
-- Document viewers (DOCX, XLSX, PDF)
-- Push notifications
+- The one main chat, with topics, Undo on replies and live progress
+- Needs you: every card waiting for your answer, in one place
+- The Vault: notes, topics, pins and search (including `#tag` search)
+- Helpers and native tasks, with Stop everything on the Helpers page
+- Settings cards the chat can show (model, switches, memory, topics, notifications, spending)
+- Document viewers (DOCX, XLSX, PDF) and push notifications
 
 The PWA lives in `apps/hq-web/` and builds to a static single-page app that `hq start all` serves on `:5678` (from `web/dist` next to the vault, or `web_static_dir` in `config.yaml`). For phone access over Tailscale, put `deploy/Caddyfile.pwa` in front and expose it with `tailscale serve`.
 
@@ -677,6 +687,10 @@ Read [`SECURITY.md`](SECURITY.md) for the policy and how to report a vulnerabili
 
 | Topic | Doc |
 |-------|-----|
+| Day to day: owner guide, one chat and topics, what HQ asks, Undo and Stop everything | [`docs/OWNER_GUIDE.md`](docs/OWNER_GUIDE.md), [`docs/TOPICS.md`](docs/TOPICS.md), [`docs/WHAT_HQ_ASKS.md`](docs/WHAT_HQ_ASKS.md), [`docs/UNDO_AND_STOP.md`](docs/UNDO_AND_STOP.md) |
+| The phone, the Mac app, backups | [`docs/HQ_MOBILE.md`](docs/HQ_MOBILE.md), [`docs/DESKTOP.md`](docs/DESKTOP.md), [`docs/BACKUP.md`](docs/BACKUP.md) |
+| Routines, reminders, standing rules, memory | [`docs/ROUTINES.md`](docs/ROUTINES.md), [`docs/REMINDERS.md`](docs/REMINDERS.md), [`docs/STANDING_RULES.md`](docs/STANDING_RULES.md), [`docs/MEMORY.md`](docs/MEMORY.md) |
+| Settings in the chat, spending limits | [`docs/SETTINGS_CARDS.md`](docs/SETTINGS_CARDS.md), [`docs/SPENDING_LIMITS.md`](docs/SPENDING_LIMITS.md) |
 | Deploying to a server | [`deploy/README.md`](deploy/README.md) |
 | Signed updates | [`docs/UPDATE_SYSTEM.md`](docs/UPDATE_SYSTEM.md) |
 | Coding-agent sessions | [`docs/AGENT_HOST.md`](docs/AGENT_HOST.md), [`docs/AGENT_SESSIONS.md`](docs/AGENT_SESSIONS.md) |

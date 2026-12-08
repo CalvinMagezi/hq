@@ -112,7 +112,7 @@ export const vaultMemory: DiagramSpec = {
   caption:
     'The vault is the center. The context engine reads it into token-budgeted frames, and the daemon memory tier keeps it tidy.',
   alt: [
-    'Vault: _system/ (SOUL, MEMORY, CRON-SCHEDULE and other system markdown), _threads/ (conversation history), Notebooks/ (notes, projects, knowledge), skills/ and _data/vault.db (SQLite in WAL mode, with FTS5 and embeddings).',
+    'Vault: _system/ (SOUL, MEMORY, CRON-SCHEDULE and other system markdown), the one long chat and its topics (kept in the database), Notebooks/ (notes, projects, knowledge), skills/ and _data/vault.db (SQLite in WAL mode, with FTS5 and embeddings).',
     'Context engine: five layers per frame. 1 System (SOUL plus harness instructions), 2 UserMessage (the current turn), 3 Memory (long-term facts), 4 Thread (recent messages, older ones compacted), 5 Injections (pinned notes and search results).',
     'Surplus tokens cascade between layers: thread 50 percent, injections 35 percent, memory 15 percent.',
     'The daemon memory tier runs consolidation, embeddings and note tagging, and forgetting, and writes the results back to the vault.',
@@ -122,7 +122,7 @@ export const vaultMemory: DiagramSpec = {
   nodes: [
     g(10, 10, 330, 276, 'Vault (.vault/)'),
     { x: 30, y: 38, w: 290, h: 40, title: '_system/', sub: ['SOUL, MEMORY, CRON-SCHEDULE'] },
-    { x: 30, y: 86, w: 290, h: 40, title: '_threads/', sub: ['conversation history'] },
+    { x: 30, y: 86, w: 290, h: 40, title: 'Chat and topics', sub: ['one long chat, kept in vault.db'] },
     { x: 30, y: 134, w: 290, h: 40, title: 'Notebooks/', sub: ['notes, projects, knowledge'] },
     { x: 30, y: 182, w: 290, h: 40, title: 'skills/', sub: ['markdown skills'] },
     { x: 30, y: 230, w: 290, h: 40, kind: 'store', title: '_data/vault.db', sub: ['SQLite, FTS5 search, embeddings'] },
@@ -191,10 +191,10 @@ export const channels: DiagramSpec = {
     { x: 20, y: 94, w: 170, h: 52, title: 'Telegram' },
     { x: 20, y: 174, w: 170, h: 52, title: 'Web PWA' },
     { x: 20, y: 254, w: 170, h: 52, title: 'Terminal', sub: ['hq chat'] },
-    { x: 270, y: 34, w: 210, h: 100, title: 'Relay', sub: ['unified bot, !cancel,', 'background turns, /watch'] },
+    { x: 270, y: 34, w: 210, h: 100, title: 'Relay', sub: ['unified bot, !cancel,', 'background turns, routines'] },
     { x: 270, y: 168, w: 210, h: 64, title: 'Web server', sub: ['WebSocket and REST'] },
-    { x: 550, y: 100, w: 198, h: 110, kind: 'accent', title: 'Agent session', sub: ['one loop, one memory,', 'one thread history'] },
-    { x: 550, y: 260, w: 198, h: 56, kind: 'store', title: 'Vault', sub: ['threads and memory'] },
+    { x: 550, y: 100, w: 198, h: 110, kind: 'accent', title: 'Agent session', sub: ['one loop, one memory,', 'one long chat'] },
+    { x: 550, y: 260, w: 198, h: 56, kind: 'store', title: 'Vault', sub: ['chat, topics and memory'] },
   ],
   edges: [
     { pts: [[190, 50], [230, 50], [230, 70], [270, 70]] },
@@ -355,14 +355,14 @@ export const topologies: DiagramSpec = {
   summary: 'Left: the phone runs HQ and holds the vault, and a laptop and a VPS join it over a paired, encrypted link. Right: HQ on its own on a VPS, updating itself from signed releases.',
   caption: 'The paired link is dialled by key and punches through routers, with a relay only as a fallback. No VPN is needed between your own machines. Nothing here needs a public port for the web UI.',
   alt: [
-    'Phone as home base: the phone runs HQ and holds the vault, tasks and inbox. It connects over the paired link, which is encrypted peer to peer (iroh, with a relay only as fallback), to a laptop and to a VPS. The laptop and the VPS run coding agents. Claude Code, Claude Desktop and Claude Code Remote Control reach HQ through the laptop while it is on.',
+    'Phone as home base: the phone runs HQ and holds the vault, tasks, the one chat and Needs you. It connects over the paired link, which is encrypted peer to peer (iroh, with a relay only as fallback), to a laptop and to a VPS. The laptop and the VPS run coding agents. Claude Code, Claude Desktop and Claude Code Remote Control reach HQ through the laptop while it is on.',
     'HQ on its own: a browser reaches an optional HTTPS reverse proxy, which forwards to Caddy bound to 127.0.0.1:4749, which forwards to hq on 127.0.0.1:5678 on a VPS. The updater timer pulls signed releases. HQ can drive the host on a laptop over a restricted ssh key.',
   ],
   width: 768,
   height: 430,
   nodes: [
     g(10, 10, 350, 410, 'A. Phone as home base'),
-    { x: 30, y: 44, w: 310, h: 64, kind: 'accent', title: 'Phone: HQ', sub: ['vault, tasks, chat, inbox'] },
+    { x: 30, y: 44, w: 310, h: 64, kind: 'accent', title: 'Phone: HQ', sub: ['vault, tasks, chat, Needs you'] },
     { x: 30, y: 140, w: 310, h: 52, title: 'Paired link', sub: ['iroh, encrypted, relay fallback'] },
     { x: 30, y: 224, w: 146, h: 72, title: 'Laptop', sub: ['coding agents', 'host'] },
     { x: 194, y: 224, w: 146, h: 72, title: 'VPS', sub: ['coding agents', 'host'] },
