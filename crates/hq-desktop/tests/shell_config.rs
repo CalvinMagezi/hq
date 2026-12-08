@@ -194,6 +194,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "terminals_reveal",
                 "workspace_show",
                 "workspace_sidebar",
+                "workspace_current",
                 "mods_view",
                 "mods_set",
                 "update_status",

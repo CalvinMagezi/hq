@@ -345,6 +345,8 @@ async fn show_main_page(
                         hq_desktop::window::title_waiting(&title),
                     );
                 })
+                // The window's sidebar is the one navigation: hide the page's own rail and bottom bar.
+                .initialization_script(hq_desktop::window::ONE_NAVIGATION_SCRIPT)
                 .on_page_load(move |_, payload| {
                     let finished = payload.event() == PageLoadEvent::Finished;
                     if finished && matches!(current(&loaded), View::Web(_)) {

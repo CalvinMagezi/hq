@@ -48,6 +48,7 @@ const COMMANDS: &[&str] = &[
     "terminals_reveal",
     "workspace_show",
     "workspace_sidebar",
+    "workspace_current",
     "mods_view",
     "mods_set",
     "update_status",
