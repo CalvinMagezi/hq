@@ -59,6 +59,8 @@ export interface AgentRow {
   space: string
   tab: string
   label: string
+  /** The agent kind the host read from the process list (`claude`, `antigravity`, ...). */
+  agent: string | null
   need: PaneInfo['need']
   secs: number
 }
@@ -82,6 +84,7 @@ export function agentRows(view: View): AgentRow[] {
           space: space.id,
           tab: tab.id,
           label: rowLabel(spaceTitle(space), info.title, (perSpace.get(space.id) ?? 0) > 1),
+          agent: info.agent,
           need: info.need,
           secs: info.since_secs,
         })
@@ -116,6 +119,9 @@ export interface Groups {
   working: AgentRow[]
   /** Idle, or finished a turn. */
   idle: AgentRow[]
+  /** Running, but the host has no rules for this agent, so it cannot say what it is doing. Kept
+   * apart from Idle: calling a busy agent idle is a false statement. */
+  unread: AgentRow[]
 }
 
 export function groups(rows: AgentRow[]): Groups {
@@ -124,8 +130,19 @@ export function groups(rows: AgentRow[]): Groups {
   return {
     blocked: pick((r) => r.need === 'blocked'),
     working: pick((r) => r.need === 'working'),
-    idle: pick((r) => r.need !== 'blocked' && r.need !== 'working'),
+    idle: pick((r) => r.need !== 'blocked' && r.need !== 'working' && r.need !== 'unknown'),
+    unread: pick((r) => r.need === 'unknown'),
   }
+}
+
+/** What the Agents and Helpers lists show, as one string: it changes only when something a person
+ * can see changes. Seconds are shown as minutes, so the lists are not rebuilt every poll (a rebuild
+ * between a press and its release swallows the click, and drops the hover and scroll). */
+export function listsKey(rows: AgentRow[], helpers: PaneInfo[]): string {
+  return JSON.stringify([
+    rows.map((r) => [r.pane, r.space, r.tab, r.label, r.agent, r.need, elapsed(r.secs)]),
+    helpers.map((h) => [h.name, h.agent, h.need, h.title, h.cwd, elapsed(h.age_secs), h.meta]),
+  ])
 }
 
 /** `6 working`, or nothing when none is. */
@@ -145,6 +162,7 @@ export function wholePath(typed: string): string {
 export interface HelperRow {
   name: string
   label: string
+  agent: string | null
   need: PaneInfo['need']
   secs: number
   purpose: string
@@ -192,7 +210,7 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
       title = UNKNOWN_STARTER
     }
     const group = groups.get(title) ?? { title, rows: [] }
-    group.rows.push({ name: h.name, label: helperLabel(h), need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
+    group.rows.push({ name: h.name, label: helperLabel(h), agent: h.agent, need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
     groups.set(title, group)
   }
   return [...groups.values()]
