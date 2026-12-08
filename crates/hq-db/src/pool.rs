@@ -175,13 +175,9 @@ impl Database {
         let manager = SqliteConnectionManager::file(db_path);
         let pool = Pool::builder()
             .max_size(8) // 8 connections: ample for daemon + CLI + web
-            // Keep one idle connection and open the rest on demand. Leaving `min_idle` unset does
-            // not mean "none": r2d2 then keeps `max_size` connections, so every open of the
-            // database (and several code paths open it per call) built eight connections at once,
-            // each with its own page cache and a 64 MB map of the file, at cold start, exactly when
-            // the database is most contended. Extra connections are closed again after the pool's
-            // idle timeout.
-            .min_idle(Some(1))
+            // No min_idle: eagerly opening idle connections created a burst of
+            // simultaneous attempts at cold start — exactly when the DB is most
+            // contended. Connections are opened lazily on demand instead.
             .connection_timeout(std::time::Duration::from_secs(60))
             .build(manager)?;
 
