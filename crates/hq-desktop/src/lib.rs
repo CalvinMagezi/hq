@@ -26,6 +26,7 @@ pub mod share;
 pub mod terminals;
 #[cfg(unix)]
 pub mod update;
+pub mod view_menu;
 pub mod window;
 pub mod window_place;
 pub mod words;
