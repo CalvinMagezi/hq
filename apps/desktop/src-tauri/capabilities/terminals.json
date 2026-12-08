@@ -11,6 +11,7 @@
     "allow-terminal-detach",
     "allow-terminals-complete",
     "allow-terminals-choose-folder",
+    "allow-terminals-reveal",
     "allow-workspace-show",
     "allow-workspace-sidebar",
     "allow-mods-view",

@@ -125,6 +125,10 @@ one space share its folder and branch. `hq space --json` prints the same for a s
 computer, holds only what the sidebar already shows, and carries each terminal's own title as plain data. Without the
 app running the note goes stale and `hq space` says so.
 
+HQ reads the same notes through this computer's host (`desktop.look`, read-only, without the titles), so `host_overview`
+can answer "what is my Mac doing?" from the phone: each space, the agent in each pane, and whether it works, waits for
+you or sits idle.
+
 For Claude Code there is an opt-in switch, **This computer, Agents know about each other**. It adds three hooks to
 `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`): a session that starts beside other agents is told who
 they are (`hq space hook session-start`), and every write is noted (`post-edit`) so an agent about to edit a file another

@@ -42,6 +42,7 @@ const COMMANDS: &[&str] = &[
     "terminal_detach",
     "terminals_complete",
     "terminals_choose_folder",
+    "terminals_reveal",
     "workspace_show",
     "workspace_sidebar",
     "mods_view",

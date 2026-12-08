@@ -149,6 +149,15 @@ input { font: inherit; color: inherit; }
 #app.rail .mark { width: 12px; }
 #app.rail .side-helpers { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
 #app.rail .side-helpers .side-head { display: none; }
+.group.fold { cursor: pointer; align-items: center; }
+.group.fold:hover { color: var(--ink); }
+.group.fold .ico { margin-right: -2px; }
+.tab .mark { width: 12px; }
+#new-space-list .group { padding: 6px 7px 2px; }
+#new-space-list .row.recent .ico { flex: none; }
+.menu { position: fixed; z-index: 20; min-width: 170px; padding: 4px; background: #232326; border: 1px solid #333337; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); display: flex; flex-direction: column; }
+.menu button { text-align: left; padding: 6px 10px; border-radius: 5px; color: var(--ink); }
+.menu button:hover { background: #34343a; }
 
 /* Desktop mods: asking lines and action buttons. Colors come from the window's own properties. */
 #mods { padding: 4px 10px 6px; display: flex; flex-direction: column; gap: 6px; }
