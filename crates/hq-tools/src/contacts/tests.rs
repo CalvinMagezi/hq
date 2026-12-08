@@ -10,7 +10,8 @@ use crate::device_actions::{
     DeviceLink, PhoneClock, RiskClass, finalize_for, is_untrusted_source, result_is_acceptable_for,
     spec_for,
 };
-use crate::skills::builtin::{CONTACTS_LOOKUP_SKILL, set_active_for_this_thread};
+use crate::skill_model::shipped::CONTACTS_LOOKUP_SKILL;
+use crate::skill_model::shipped::set_active_for_this_thread;
 
 fn reason(r: &Value) -> (&str, &str) {
     (

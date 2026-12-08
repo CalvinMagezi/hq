@@ -9,7 +9,7 @@ use super::ACTION_NAME;
 use super::check::{Checked, check};
 use super::outcome::{self, PHONE_OUTCOMES, SAVED_TO};
 use crate::device_actions::{DeviceLink, DeviceToolSpec, RiskClass, RunFuture, outcome_is_known};
-use crate::skills::builtin::CALENDAR_CREATION_SKILL;
+use crate::skill_model::shipped::CALENDAR_CREATION_SKILL;
 
 pub const TOOL_NAME: &str = "calendar_create_event";
 

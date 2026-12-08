@@ -9,7 +9,11 @@
 use super::*;
 use crate::agent_host::scripted::ScriptedHost;
 use crate::skill_manage_tool::SkillManageTool;
-use crate::skills::{Severity, SkillHintIndex, host_bin_issues, validate_skill, validate_skills};
+use crate::skill_model::validate::Severity;
+use crate::skill_model::validate::host_bin_issues;
+use crate::skill_model::validate::validate_skill;
+use crate::skill_model::validate::validate_skills;
+use crate::skills::SkillHintIndex;
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Arc;
 
@@ -169,7 +173,8 @@ async fn learning_gh_on_a_laptop_from_a_phone_hub() {
 fn the_loop_itself_is_a_skill_that_costs_no_catalog_line() {
     let skills = tempfile::tempdir().unwrap();
     let _active = crate::skill_model::shipped::set_active_for_this_thread(Some(&["learn-a-tool"]));
-    let skill = crate::skills::parse_skill(skills.path(), "learn-a-tool").expect("shipped");
+    let skill =
+        crate::skill_model::parse::parse_skill(skills.path(), "learn-a-tool").expect("shipped");
     assert!(skill.bundle_only);
     for step in [
         "host_list",
@@ -186,7 +191,7 @@ fn the_loop_itself_is_a_skill_that_costs_no_catalog_line() {
     let index = SkillHintIndex::build(skills.path());
     assert!(!index.catalog_block().contains("learn-a-tool"));
     assert!(
-        crate::skills::list_skills(skills.path())
+        crate::skill_model::parse::list_skills(skills.path())
             .iter()
             .all(|s| s.name != "learn-a-tool")
     );

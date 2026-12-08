@@ -3,7 +3,7 @@
 //!
 //! These sit below `skills`, `skill_audit`, `skill_edit` and `skill_manage_tool` so the audit
 //! trail can parse and validate a skill without reaching up into the module that loads them.
-//! `skills` re-exports every public item here under its old name.
+//! Callers name these modules directly (`skill_model::parse::...`); `skills` does not re-export them.
 
 pub mod fixtures;
 pub mod helper_brief;

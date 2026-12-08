@@ -1,5 +1,9 @@
 use super::*;
-use crate::skills::{list_skills, parse_skill, security_flags, validate_skill, validate_skills};
+use crate::skill_model::parse::list_skills;
+use crate::skill_model::parse::parse_skill;
+use crate::skill_model::validate::validate_skill;
+use crate::skill_model::validate::validate_skills;
+use crate::skills::security_flags;
 use hq_core::config::HqConfig;
 
 const NAME: &str = "edge-coding-worker";

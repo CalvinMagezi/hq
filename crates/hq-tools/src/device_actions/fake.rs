@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::spec::{DeviceToolSpec, RiskClass, RunFuture, register};
 use super::{DeviceLink, code};
-use crate::skills::builtin::CALENDAR_READING_SKILL;
+use crate::skill_model::shipped::CALENDAR_READING_SKILL;
 
 pub const FAKE_READ: &str = "fake_read";
 pub const FAKE_ADD: &str = "fake_add";

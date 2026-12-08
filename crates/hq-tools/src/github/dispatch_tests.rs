@@ -251,8 +251,8 @@ fn on() -> HqConfig {
     config
 }
 
-fn worker_on() -> crate::skills::builtin::ActiveGuard {
-    crate::skills::builtin::set_active_for_this_thread(Some(&[WORKER_SKILL]))
+fn worker_on() -> crate::skill_model::shipped::ActiveGuard {
+    crate::skill_model::shipped::set_active_for_this_thread(Some(&[WORKER_SKILL]))
 }
 
 fn claim(db: &Database, id: &str) {
@@ -362,7 +362,7 @@ async fn dispatch_stays_off_without_the_switch_an_active_worker_skill_or_a_chat(
         "no chat to work in"
     );
     drop(active);
-    let _inactive = crate::skills::builtin::set_active_for_this_thread(Some(&[]));
+    let _inactive = crate::skill_model::shipped::set_active_for_this_thread(Some(&[]));
     assert_eq!(dispatch(db, &on(), cell).await.unwrap(), Outcome::Off);
 }
 
