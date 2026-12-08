@@ -498,6 +498,34 @@ pub fn count_waiting_since_with_prefix(
     })
 }
 
+/// Retires the oldest request still waiting under `prefix` (created at or after `since`) when it
+/// was created at or before `older_than`, so a newer one can take its place. Retiring is not the
+/// owner's dismissal and spends no approval. True if one was retired.
+pub fn retire_oldest_waiting_since_with_prefix(
+    db: &Database,
+    prefix: &str,
+    since: DateTime<Utc>,
+    older_than: DateTime<Utc>,
+) -> Result<bool> {
+    db.with_conn(|c| {
+        let n = c.execute(
+            "UPDATE value_items SET state='expired'
+             WHERE created_at <= ?4 AND id = (
+               SELECT id FROM value_items
+               WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
+                 AND (expires_at IS NULL OR expires_at > ?2) AND created_at >= ?3
+               ORDER BY created_at LIMIT 1)",
+            params![
+                format!("{}%", escape_like(prefix)),
+                ts(&Utc::now()),
+                ts(&since),
+                ts(&older_than)
+            ],
+        )?;
+        Ok(n > 0)
+    })
+}
+
 /// The creation time and id of the oldest request still waiting under `prefix`.
 pub fn oldest_waiting_with_prefix(db: &Database, prefix: &str) -> Result<Option<(String, String)>> {
     db.with_conn(|c| {
@@ -590,6 +618,28 @@ pub fn retire(db: &Database, id: &str) -> Result<bool> {
             params![id],
         )?;
         Ok(n > 0)
+    })
+}
+
+/// Ids of the requests waiting for an owner's yes or no: the call of every tool that asked first
+/// (`owner_approvals`), and the action-needed items `sources` raise (a helper asking for access, a
+/// folder, a merge, a publish). Not questions, reminders or an agent's open dialog.
+pub fn waiting_requests(db: &Database, sources: &[&str]) -> Result<Vec<String>> {
+    db.with_conn(|c| {
+        let marks = vec!["?"; sources.len()].join(",");
+        let sql = format!(
+            "SELECT id FROM value_items WHERE state IN ('pending','routed','delivered')
+               AND (id IN (SELECT item_id FROM owner_approvals)
+                    OR (kind = 'action_needed' AND source_task IN ({marks})))
+             ORDER BY created_at"
+        );
+        let mut stmt = c.prepare(&sql)?;
+        let ids = stmt
+            .query_map(rusqlite::params_from_iter(sources.iter()), |r| {
+                r.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
     })
 }
 

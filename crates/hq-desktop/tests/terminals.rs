@@ -96,6 +96,17 @@ fn shown_until(rx: &Receiver<(String, PaneEvent)>, needle: &str) -> String {
     text
 }
 
+/// Waits for the end of a view (its reader's last event), so nothing from it arrives later.
+fn wait_closed(rx: &Receiver<(String, PaneEvent)>) {
+    let end = Instant::now() + WAIT;
+    while Instant::now() < end {
+        if let Ok((_, PaneEvent::Closed { .. })) = rx.recv_timeout(Duration::from_millis(200)) {
+            return;
+        }
+    }
+    panic!("the old view did not end");
+}
+
 fn pane(script: &str) -> hq_desktop::terminals::layout::PaneSpec {
     let mut layout = Layout::default();
     layout
@@ -121,7 +132,10 @@ fn a_pane_prints_takes_typing_and_survives_a_closed_view() {
     // Closing the view leaves the shell alone; opening it again paints what it showed.
     sessions.detach(&pane.id);
     assert!(sessions.input(&pane.id, b"x").is_err());
-    while rx.try_recv().is_ok() {}
+    // The old view's reader may still be passing on output (the echo of what was typed). Its last
+    // event is `Closed`; once that is seen nothing stale can arrive, so what the new view paints is
+    // the first text after this point (and not a late echo that stops the wait before the screen).
+    wait_closed(&rx);
     sessions.open(&pane, 24, 80).unwrap();
     let painted = shown_until(&rx, "typed-words");
     assert!(painted.contains("ready-marker"), "{painted}");

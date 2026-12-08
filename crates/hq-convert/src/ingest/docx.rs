@@ -44,6 +44,11 @@ pub fn read_with(
         .read_text("word/_rels/document.xml.rels")?
         .map(|x| read_rels(&x, max))
         .unwrap_or_default();
+    let charts = if markers {
+        super::chart::load(pkg, "word", &rels, max)?
+    } else {
+        HashMap::new()
+    };
     let styles_xml = pkg.read_text("word/styles.xml")?;
     let numbering_xml = pkg.read_text("word/numbering.xml")?;
     let footnotes_xml = pkg.read_text("word/footnotes.xml")?;
@@ -60,6 +65,7 @@ pub fn read_with(
 
     let mut ctx = Ctx {
         rels,
+        charts,
         styles: styles_xml
             .map(|x| Styles::parse(&x, max))
             .unwrap_or_default(),
@@ -330,6 +336,9 @@ impl Numbering {
 
 struct Ctx {
     rels: HashMap<String, (String, bool)>,
+    /// Chart relationship id to the chart's JSON, for the charts HQ can say again (only with
+    /// `markers`).
+    charts: HashMap<String, String>,
     styles: Styles,
     numbering: Numbering,
     /// footnote/endnote id -> text
@@ -900,7 +909,20 @@ impl Ctx {
                 .any(|n| n.is_element() && n.tag_name().name() == name)
         };
         if has("chart") || has("relIds") {
-            self.losses.hit(LossKind::ChartsOmitted);
+            let json = d
+                .descendants()
+                .find(|n| n.is_element() && n.tag_name().name() == "chart")
+                .and_then(|n| n.attribute((R, "id")))
+                .and_then(|id| self.charts.get(id));
+            if let Some(json) = json {
+                extra.push(Block::Code {
+                    lang: Some("chart".into()),
+                    text: json.clone(),
+                });
+                self.losses.hit(LossKind::ChartsCarried);
+            } else {
+                self.losses.hit(LossKind::ChartsOmitted);
+            }
         } else if has("blip") || has("imagedata") {
             let alt = d
                 .descendants()
@@ -1071,6 +1093,32 @@ mod tests {
         let mut pkg = Package::open(bytes, &Limits::default()).unwrap();
         let parsed = read_marked(&mut pkg).unwrap();
         super::super::ir::render(parsed.blocks)
+    }
+
+    #[test]
+    fn a_marked_read_carries_a_chart_as_a_chart_block_and_a_plain_read_names_the_loss() {
+        let body = r#"<w:p><w:r><w:t>Before</w:t></w:r></w:p><w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId9"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p><w:p><w:r><w:t>After</w:t></w:r></w:p>"#;
+        let rels = r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="charts/chart1.xml"/></Relationships>"#;
+        let chart = crate::ingest::chart::tests::sample("barChart", "");
+        let bytes = docx(
+            body,
+            &[
+                ("word/_rels/document.xml.rels", rels),
+                ("word/charts/chart1.xml", &chart),
+            ],
+        );
+        let out = md_marked(&bytes);
+        let (b, c, a) = (
+            out.find("Before").unwrap(),
+            out.find("```chart").unwrap_or_else(|| panic!("{out}")),
+            out.find("After").unwrap(),
+        );
+        assert!(b < c && c < a, "{out}");
+        assert!(out.contains("\"title\":\"Revenue by quarter\""), "{out}");
+        let mut pkg = Package::open(&bytes, &Limits::default()).unwrap();
+        let plain = read(&mut pkg).unwrap();
+        assert!(!super::super::ir::render(plain.blocks).contains("```chart"));
+        assert!(plain.losses.count(LossKind::ChartsOmitted) == 1);
     }
 
     const W14: &str = "http://schemas.microsoft.com/office/word/2010/wordml";

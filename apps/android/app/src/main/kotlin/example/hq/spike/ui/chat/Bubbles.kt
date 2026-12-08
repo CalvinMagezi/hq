@@ -149,6 +149,8 @@ fun ReplyBubble(
     // A notice is an owner-facing line, not an answer: it carries no footer.
     if (message.tools.isNotEmpty() && message.work.notice == null) QuietFooter(message.tools, if (onUsed != null && !lifted) ({ onUsed(message.id) }) else null)
     blocks.onOpenTopic?.let { open -> if (message.work.fromTopics.isNotEmpty()) FromTopicChips(message.work.fromTopics, open) }
+    // Only a saved reply knows its turn: the line asks HQ what Undo would do, so an old reply shows what is true now.
+    message.work.changedNotes?.let { if (!message.id.startsWith("local-")) ChangedNotesLine(it) }
     if (quick != null) QuickReplyRow(quick, { text -> onQuickReply(message.id, text) }, { onQuickOther(message.id) })
     // A settings card is HQ's own drawing of a setting, never text from the reply: only a saved reply names one.
     if (!message.id.startsWith("local-")) message.settingsCards.forEach { id -> SettingsCardHost(id, blocks.onOpenLink, Modifier.padding(top = 12.dp)) }

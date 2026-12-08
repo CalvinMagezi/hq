@@ -68,6 +68,7 @@ mod settings_cards;
 mod setup_api;
 mod shelf_api;
 mod star_api;
+pub mod stop_everything;
 mod subagent_followup;
 #[cfg(feature = "suite")]
 mod suite_api;
@@ -81,6 +82,7 @@ mod topic_notes_api;
 mod topic_send;
 mod topics_api;
 mod turn_receipt;
+mod turn_undo;
 mod usage_forecast_api;
 mod usage_providers_api;
 mod vault_api;

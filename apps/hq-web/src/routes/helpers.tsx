@@ -5,6 +5,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { NewAgentDialog } from '~/components/sessions/NewAgentDialog'
 import { LockdownBanner, StopAllDialog } from '~/components/sessions/EmergencyStop'
+import { StopEverythingButton, StopEverythingDialog } from '~/components/sessions/StopEverything'
 import { SessionDetail } from '~/components/sessions/SessionDetail'
 import { SessionInspector } from '~/components/sessions/SessionInspector'
 import { SessionRow } from '~/components/sessions/SessionRow'
@@ -58,6 +59,7 @@ function WorkbenchPage() {
   const [showArchived, setShowArchived] = useState(false)
   const [creating, setCreating] = useState(false)
   const [stopping, setStopping] = useState(false)
+  const [stoppingAll, setStoppingAll] = useState(false)
   const [sideOpen, setSideOpen] = useState(false)
   const sidebar = useSidebarLayout()
   // Archived agents are always fetched and hidden here, so the toggle is instant and never blanks the list.
@@ -106,6 +108,7 @@ function WorkbenchPage() {
         onShowArchived={setShowArchived}
         onNew={() => setCreating(true)}
         onStopAll={() => setStopping(true)}
+        onStopEverything={() => setStoppingAll(true)}
         onCollapse={selectedId ? sidebar.toggle : undefined}
         task={task}
         onShowAll={() => void navigate({ search: (prev) => ({ ...prev, task: undefined }), replace: true })}
@@ -158,6 +161,7 @@ function WorkbenchPage() {
         />
       )}
       {stopping && <StopAllDialog onClose={() => setStopping(false)} onStopped={afterStop} />}
+      {stoppingAll && <StopEverythingDialog onClose={() => setStoppingAll(false)} onStopped={afterStop} />}
     </>
   )
 }
@@ -172,6 +176,7 @@ interface ListProps {
   onShowArchived: (show: boolean) => void
   onNew: () => void
   onStopAll: () => void
+  onStopEverything: () => void
   onCollapse?: () => void
   task: string | undefined
   onShowAll: () => void
@@ -186,7 +191,7 @@ function SectionTitle({ children, count }: { children: string; count: number }) 
   )
 }
 
-function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShowArchived, onNew, onStopAll, onCollapse, task, onShowAll }: ListProps) {
+function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShowArchived, onNew, onStopAll, onStopEverything, onCollapse, task, onShowAll }: ListProps) {
   const inHub = useInHub()
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -275,6 +280,7 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
           <Plus className="a-ic" aria-hidden="true" />
           {t('helpers_start_a_helper')}
         </button>
+        <StopEverythingButton onClick={onStopEverything} />
         {onCollapse && (
           <button type="button" onClick={onCollapse} className="a-ib sm max-[1023px]:hidden" aria-label={t('helpers_collapse')}>
             <PanelLeftClose className="a-ic" aria-hidden="true" />

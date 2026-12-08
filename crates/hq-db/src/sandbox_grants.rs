@@ -323,6 +323,51 @@ pub fn revoke_session(db: &Database, session_id: &str, now: i64) -> Result<usize
     })
 }
 
+/// What [`end_all`] took back.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EndedAll {
+    /// Grants and bindings that were in force, standing rules and profile bindings included.
+    pub revoked: usize,
+    /// Of `revoked`, how many were the owner's standing rules (a task or a repository).
+    pub rules: usize,
+    /// Requests that were waiting for the owner, now declined. Their ids, so the inbox items that
+    /// ask about them can be put away.
+    pub declined: Vec<String>,
+}
+
+/// The owner's "stop everything": every grant in force is revoked and every request still waiting
+/// is declined, whoever it belongs to. A declined request owes its helper a notice, as an answer of
+/// "no" does.
+pub fn end_all(db: &Database, now: i64) -> Result<EndedAll> {
+    db.with_conn(|c| {
+        let waiting: Vec<String> = {
+            let mut stmt = c.prepare("SELECT id FROM sandbox_grants WHERE state = ?1")?;
+            let rows = stmt.query_map(params![PENDING], |r| r.get(0))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        let rules: usize = c.query_row(
+            "SELECT COUNT(*) FROM sandbox_grants WHERE state = ?1 AND capability <> ?2
+               AND (session_id LIKE 'task:%' OR session_id LIKE 'repo:%')",
+            params![ACTIVE, PROFILE],
+            |r| r.get(0),
+        )?;
+        c.execute(
+            "UPDATE sandbox_grants SET state = ?2, decided_by = ?3, decided_at = ?4, restart_due = 1
+             WHERE state = ?1",
+            params![PENDING, DECLINED, BY_OWNER, now],
+        )?;
+        let revoked = c.execute(
+            "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3 WHERE state = ?1",
+            params![ACTIVE, REVOKED, now],
+        )?;
+        Ok(EndedAll {
+            revoked,
+            rules,
+            declined: waiting,
+        })
+    })
+}
+
 /// The `capability` of a row that binds a session to a named access profile.
 pub const PROFILE: &str = "profile";
 

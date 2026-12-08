@@ -2,6 +2,7 @@
 
 pub mod check;
 pub mod client;
+pub mod filing;
 pub mod fixes;
 pub mod frontmatter;
 pub mod health;

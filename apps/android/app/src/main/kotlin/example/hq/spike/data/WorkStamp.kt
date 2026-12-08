@@ -37,6 +37,22 @@ data class NoticeMeta(val kind: String, val subject: String?, val displayId: Str
 }
 
 /**
+ * What a reply changed (`meta.changed_notes`): how many notes, how many topic moves and Needs-you clears besides ([items]), and the
+ * owner's message the one Undo is asked about. With any [items] the line speaks of changes, not notes.
+ */
+data class ChangedNotes(val turn: String, val count: Int, val items: Int = 0) {
+    companion object {
+        /** Null unless it names a turn and at least one change, so a bad row shows no line. */
+        fun from(o: JSONObject?): ChangedNotes? {
+            val turn = o?.text("turn") ?: return null
+            val count = o.optInt("count", 0).coerceAtLeast(0)
+            val items = o.optInt("items", 0).coerceAtLeast(0)
+            return if (count + items >= 1) ChangedNotes(turn, count, items) else null
+        }
+    }
+}
+
+/**
  * What the grouping reads from a message's `meta` besides its words: the work stamp, the notice mark, and the session of
  * a driver post (`meta.driver.session_id`) for rows written before the stamp existed.
  */
@@ -46,11 +62,13 @@ data class WorkMeta(
     val foldOffer: FoldOffer? = null,
     /** The topics a reply drew on (`meta.from_topics`); anything that is not a topic reference is dropped. */
     val fromTopics: List<TopicRef> = emptyList(),
+    /** The notes HQ changed while answering (`meta.changed_notes`), with the one Undo. */
+    val changedNotes: ChangedNotes? = null,
 ) {
     companion object {
         fun from(meta: JSONObject?): WorkMeta {
             if (meta == null) return WorkMeta()
-            return WorkMeta(WorkStamp.from(meta.optJSONObject("work")), NoticeMeta.from(meta.optJSONObject("notice")), meta.optJSONObject("driver")?.text("session_id"), FoldOffer.from(meta.optJSONObject("fold_offer")), TopicRef.listFrom(meta.optJSONArray("from_topics")))
+            return WorkMeta(WorkStamp.from(meta.optJSONObject("work")), NoticeMeta.from(meta.optJSONObject("notice")), meta.optJSONObject("driver")?.text("session_id"), FoldOffer.from(meta.optJSONObject("fold_offer")), TopicRef.listFrom(meta.optJSONArray("from_topics")), ChangedNotes.from(meta.optJSONObject("changed_notes")))
         }
     }
 }

@@ -472,6 +472,39 @@ pub fn auto_fix_on(db: &Database, config_on: bool) -> bool {
     config_on || hq_db::owner_prefs::vault_auto_fix_on(db)
 }
 
+/// The weekly line about how notes are filed, when it is worth one: a subject kept in two
+/// folders, a folder with its slash left out, or a pile of notes named nothing. A single
+/// "Untitled" is not worth a line.
+fn filing_line(r: &Report) -> Option<String> {
+    let f = &r.filing;
+    let mut parts = Vec::new();
+    let n = f.twin_folders.len();
+    if n > 0 {
+        parts.push(if n == 1 {
+            "1 subject is kept in two folders".to_string()
+        } else {
+            format!("{n} subjects are kept in two folders")
+        });
+    }
+    let n = f.joined_folders.len();
+    if n > 0 {
+        parts.push(if n == 1 {
+            "1 folder looks like two with the slash left out".to_string()
+        } else {
+            format!("{n} folders look like two with the slash left out")
+        });
+    }
+    let n = f.placeholder_names.len();
+    if n >= 5 {
+        parts.push(format!("{n} notes are named nothing useful"));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(", "))
+    }
+}
+
 /// What the Inbox should hold after a scan. Nothing when there is nothing to do: a note about
 /// notes that are in order would only teach the owner to stop reading these.
 pub fn inbox_items(
@@ -482,7 +515,8 @@ pub fn inbox_items(
     let c = &stored.report.counts;
     let week = week_key(now);
     let mut out = Vec::new();
-    if c.problems() > 0 {
+    let filing = filing_line(&stored.report);
+    if c.problems() > 0 || filing.is_some() {
         let mut parts = Vec::new();
         for (n, one, many) in [
             (
@@ -515,15 +549,26 @@ pub fn inbox_items(
                 parts.push(format!("{n} {}", if n == 1 { one } else { many }));
             }
         }
+        let body = match (parts.is_empty(), &filing) {
+            (false, None) => format!(
+                "{}. Open Notes, then Review, to see where.",
+                parts.join(", ")
+            ),
+            (false, Some(f)) => format!(
+                "{}. Also, {f}. Open Notes, then Review, to see where; the filing ones are listed in the note Vault health.",
+                parts.join(", ")
+            ),
+            (true, f) => format!(
+                "{}. Nothing is broken. They are listed in the note Vault health, under Filing.",
+                f.as_deref().unwrap_or_default()
+            ),
+        };
         out.push(
             ValueItem::new(
                 VAULT_HEALTH_SOURCE,
                 ValueKind::Fyi,
                 "Your notes need a look".to_string(),
-                format!(
-                    "{}. Open Notes, then Review, to see where.",
-                    parts.join(", ")
-                ),
+                body,
             )
             .with_dedup_key(format!("{DIGEST_PREFIX}{week}"))
             .with_link("/notes/health".to_string()),
@@ -567,7 +612,7 @@ pub fn sync_inbox(db: &Database, stored: &Stored, auto_on: bool) -> Result<usize
             hq_db::value_items::dismiss_open_by_dedup_on(c, VAULT_HEALTH_SOURCE, &key)
         })?;
     }
-    if stored.report.counts.problems() == 0 {
+    if stored.report.counts.problems() == 0 && filing_line(&stored.report).is_none() {
         let key = format!("{DIGEST_PREFIX}{week}");
         db.with_conn(move |c| {
             hq_db::value_items::dismiss_open_by_dedup_on(c, VAULT_HEALTH_SOURCE, &key)
@@ -652,7 +697,7 @@ pub fn render_markdown(stored: &Stored) -> String {
         fm = c.frontmatter,
     );
     if c.problems() == 0 {
-        out.push_str("Every link reaches a note, and nothing needs fixing.\n");
+        out.push_str("Every link reaches a note, and nothing needs fixing.\n\n");
     }
     let mut section = |title: &str, lines: Vec<String>, total: usize| {
         if total == 0 {
@@ -726,6 +771,42 @@ pub fn render_markdown(stored: &Stored) -> String {
             .map(|f| format!("`{}`: {:?}", f.note, f.problem))
             .collect(),
         c.frontmatter,
+    );
+    let f = &r.filing;
+    section(
+        "Filing: one subject in two folders",
+        f.twin_folders
+            .iter()
+            .map(|t| {
+                t.folders
+                    .iter()
+                    .map(|(folder, n)| format!("`{folder}` ({n})"))
+                    .collect::<Vec<_>>()
+                    .join(" and ")
+            })
+            .collect(),
+        f.twin_folders.len(),
+    );
+    section(
+        "Filing: folders with the slash left out",
+        f.joined_folders
+            .iter()
+            .map(|j| {
+                format!(
+                    "`{}` ({} notes) looks like `{}`",
+                    j.folder, j.notes, j.belongs_in
+                )
+            })
+            .collect(),
+        f.joined_folders.len(),
+    );
+    section(
+        "Filing: notes named nothing useful",
+        f.placeholder_names
+            .iter()
+            .map(|p| format!("`{p}`"))
+            .collect(),
+        f.placeholder_names.len(),
     );
     section(
         "Notes nothing links to",
@@ -1044,5 +1125,58 @@ mod tests {
         // Fixed by hand: both close.
         sync_inbox(&db, &stored_with(0, 0), false).unwrap();
         assert!(open_items(&db).is_empty());
+    }
+
+    fn with_filing(twins: usize, placeholders: usize) -> Stored {
+        let mut s = stored_with(0, 0);
+        s.report.filing.twin_folders = (0..twins)
+            .map(|i| hq_vault::filing::TwinFolders {
+                folders: vec![
+                    (format!("Projects/A{i}"), 2),
+                    (format!("Projects/a {i}"), 1),
+                ],
+            })
+            .collect();
+        s.report.filing.placeholder_names = (0..placeholders)
+            .map(|i| format!("Notebooks/Inbox/Untitled {i}.md"))
+            .collect();
+        s
+    }
+
+    #[test]
+    fn a_subject_in_two_folders_is_one_gentle_line_and_a_lone_untitled_is_not() {
+        let now = chrono::Utc::now();
+        assert!(inbox_items(&with_filing(0, 1), now, false).is_empty());
+        let items = inbox_items(&with_filing(2, 0), now, false);
+        assert_eq!(items.len(), 1);
+        assert!(items[0].body.contains("2 subjects are kept in two folders"));
+        assert!(items[0].body.contains("Nothing is broken"));
+        assert!(items[0].is_device_only());
+        assert!(!items[0].body.contains('\u{2014}'));
+        // With problems as well, the filing line joins the same note.
+        let mut both = with_filing(1, 0);
+        both.report.counts.links.dead = 3;
+        let items = inbox_items(&both, now, false);
+        assert_eq!(items.len(), 1);
+        assert!(
+            items[0]
+                .body
+                .contains("3 links lead to notes that are not there")
+        );
+        assert!(items[0].body.contains("1 subject is kept in two folders"));
+        assert!(
+            inbox_items(&with_filing(0, 5), now, false)[0]
+                .body
+                .contains("5 notes are named nothing useful")
+        );
+    }
+
+    #[test]
+    fn the_readable_note_has_a_filing_section() {
+        let md = render_markdown(&with_filing(1, 0));
+        assert!(
+            md.contains("## Filing: one subject in two folders (1)"),
+            "{md}"
+        );
     }
 }

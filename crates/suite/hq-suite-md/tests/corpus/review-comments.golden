@@ -1,5 +1,5 @@
 frontmatter: 118 bytes
-meta: SuiteMeta { kind: Some(Doc), fidelity: Some(Native), original_state: None, original_sink: None, original_bytes: None, shrunk_at: None, saved_bytes: None, toc: Some(true), header: Some("Draft for review"), accent: None }
+meta: SuiteMeta { kind: Some(Doc), fidelity: Some(Native), original_state: None, original_sink: None, original_bytes: None, shrunk_at: None, saved_bytes: None, toc: Some(true), header: Some("Draft for review"), cover: None, accent: None }
  0 Heading { level: 1 } | # Quarterly note
  1 Paragraph | The revenue figure is final.
  2 Typed(Comment) | ```comment on=2c3f0ef6ba07 by="Sam" at=2026-11-20 state=open

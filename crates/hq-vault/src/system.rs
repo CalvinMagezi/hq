@@ -188,6 +188,10 @@ pub fn get_system_context_keeping(
 /// FEATURE-REQUESTS.md FR-002), so it must be scanned like any other.
 const PINNED_SCAN_DIRS: &[&str] = &["Notebooks", "_system", "_plans", "_moc"];
 
+/// Where HQ keeps every earlier version of its identity note (`hq_tools::identity_note`). A copy
+/// keeps `pinned: true`, so the scan walks past this folder.
+const HISTORY_DIR: &str = "_system/history";
+
 /// The most pinned notes HQ loads into a chat's context.
 pub const PINNED_CAP: usize = 10;
 
@@ -252,7 +256,12 @@ fn collect_pinned(
 
         if path.is_dir() {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if !name.starts_with('.') {
+            // The old versions of HQ's own notes are copies, frontmatter and all, so each one
+            // would pin itself and ride in every prompt beside the note it is a copy of.
+            let is_history = path
+                .strip_prefix(vault_root)
+                .is_ok_and(|rel| rel == HISTORY_DIR);
+            if !name.starts_with('.') && !is_history {
                 collect_pinned(&path, vault_root, out, limit, keep)?;
             }
         } else if path.extension().is_some_and(|ext| ext == "md") {
@@ -344,6 +353,23 @@ mod tests {
         let (pinned, report) = get_pinned_notes_report(dir.path(), &|_, _| true).unwrap();
         assert_eq!(pinned.len(), 1);
         assert!(report.scanned.contains(&"_system".to_string()));
+    }
+
+    #[test]
+    fn an_old_version_kept_in_history_is_not_pinned_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let sys = dir.path().join("_system");
+        let history = sys.join("history/identity");
+        std::fs::create_dir_all(&history).unwrap();
+        let raw = "---\ntitle: Who HQ is\npinned: true\n---\n\n# Who HQ is\n";
+        std::fs::write(sys.join("IDENTITY.md"), raw).unwrap();
+        for stamp in ["20261205T080000Z-auto", "20261206T080000Z-auto"] {
+            std::fs::write(history.join(format!("{stamp}.md")), raw).unwrap();
+        }
+
+        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true).unwrap();
+        let paths: Vec<&str> = pinned.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(paths, ["_system/IDENTITY.md"]);
     }
 
     #[test]

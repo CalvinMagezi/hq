@@ -43,7 +43,7 @@ class ConfirmTest {
     }
 
     private fun allRed() = listOf(
-        ConfirmCopy.stopHelper(context, "Writer"), ConfirmCopy.removeDevice(context, "Work laptop"), ConfirmCopy.signOutDevice(context, "Work laptop"),
+        ConfirmCopy.stopHelper(context, "Writer"), ConfirmCopy.stopEverything(context), ConfirmCopy.removeDevice(context, "Work laptop"), ConfirmCopy.signOutDevice(context, "Work laptop"),
         ConfirmCopy.signOutAll(context), ConfirmCopy.disconnectApp(context, "Telegram"), ConfirmCopy.unlinkAccount(context, "Claude"),
         ConfirmCopy.disconnectServer(context, "hq.example.com"), ConfirmCopy.removeKey(context, "Openrouter", only = false), ConfirmCopy.removeKey(context, "Openrouter", only = true),
         ConfirmCopy.leaveNote(context, "Ideas"),

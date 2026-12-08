@@ -1,0 +1,304 @@
+//! "Stop everything": the owner's one control that takes back what HQ was allowed to do.
+//!
+//! One press ends, in this order: every permission to act on a computer (the commands and folders
+//! the owner allowed a chat, the folders allowed for helpers, every sandbox grant and standing
+//! rule), every request still waiting for a yes or no (declined), every approval to run a helper
+//! with its sandbox off, and every helper still running. It takes back everything each time. There
+//! is no list of things to keep, so there is nothing to forget to update and nothing to argue
+//! about when it matters.
+//!
+//! It is the owner's alone. The route sits behind the web credential, the CLI is typed at a
+//! terminal, and nothing in the tools, the agent or the MCP gateway names this module (a test reads
+//! those crates and fails if one does), so no model, helper or connector can press it or be talked
+//! into pressing it. HQ can write the owner a chat line pointing at the button, not run it.
+//!
+//! The steps do not depend on each other: one that fails is reported and the rest still run. A
+//! helper that cannot be reached is named, not skipped silently.
+
+use std::sync::Arc;
+
+use axum::{
+    Json,
+    extract::State,
+    response::{IntoResponse, Response},
+};
+use hq_core::types::{ValueItem, ValueKind};
+use hq_db::Database;
+use hq_db::harness_sessions_registry as registry;
+use serde::Serialize;
+use serde_json::json;
+
+use crate::WsState;
+use crate::error::ApiError;
+
+/// The producers whose action-needed items are a helper asking the owner for access to something
+/// on a computer. `hq_db::value_items::waiting_requests` adds every tool call that waits for an
+/// approval, whoever asked.
+const REQUEST_SOURCES: &[&str] = &[
+    "sandbox-grants",
+    "session-command",
+    "session-folders",
+    "session-merge",
+    "session-publish",
+];
+
+/// Source of the Inbox line left behind.
+pub const SOURCE: &str = "stop_everything";
+
+/// How many helpers are stopped at once. Each stop asks its computer, and one that does not
+/// answer must not make the others wait.
+const STOP_THREADS: usize = 8;
+
+/// What one press took back, in counts. Nothing here names a path, a command or a helper's work.
+#[derive(Debug, Default, Clone, Serialize, PartialEq, Eq)]
+pub struct Report {
+    /// Commands the owner allowed on a computer, for any chat.
+    pub commands: usize,
+    /// Folders the owner allowed, for a chat or for helpers.
+    pub folders: usize,
+    /// Sandbox grants that were in force.
+    pub sandbox_grants: usize,
+    /// Of those, the owner's standing rules for a task or repository.
+    pub standing_rules: usize,
+    /// Approvals to run a helper with its sandbox off.
+    pub unsandboxed: usize,
+    /// Requests that were waiting for a yes or no, now declined.
+    pub declined: usize,
+    /// Helpers that were running and are now stopped. They keep their work and can be resumed.
+    pub helpers_stopped: usize,
+    /// What could not be done, in words. Empty when everything went through.
+    pub failed: Vec<String>,
+}
+
+impl Report {
+    /// Whether anything was open at all.
+    pub fn nothing_was_open(&self) -> bool {
+        self.permissions() == 0
+            && self.unsandboxed == 0
+            && self.declined == 0
+            && self.helpers_stopped == 0
+    }
+
+    /// Computer permissions of every kind that were taken back.
+    pub fn permissions(&self) -> usize {
+        self.commands + self.folders + self.sandbox_grants
+    }
+
+    /// Whether every step went through.
+    pub fn complete(&self) -> bool {
+        self.failed.is_empty()
+    }
+
+    /// What was done, as one plain sentence for the Inbox line and the terminal.
+    pub fn summary(&self) -> String {
+        if self.nothing_was_open() && self.complete() {
+            return "Nothing was open: no permissions, no waiting requests and no helpers running."
+                .to_string();
+        }
+        let mut done = Vec::new();
+        if self.permissions() > 0 {
+            done.push(format!(
+                "took back {}",
+                count(self.permissions(), "computer permission")
+            ));
+        }
+        if self.unsandboxed > 0 {
+            done.push(format!(
+                "ended {}",
+                count(
+                    self.unsandboxed,
+                    "approval to run a helper without its sandbox"
+                )
+            ));
+        }
+        if self.declined > 0 {
+            done.push(format!(
+                "declined {}",
+                count(self.declined, "waiting request")
+            ));
+        }
+        if self.helpers_stopped > 0 {
+            done.push(format!("stopped {}", count(self.helpers_stopped, "helper")));
+        }
+        let mut text = if done.is_empty() {
+            "Nothing was open.".to_string()
+        } else {
+            format!("HQ {}.", join_words(&done))
+        };
+        if self.helpers_stopped > 0 {
+            text.push_str(" Stopped helpers keep their work and can be resumed.");
+        }
+        if !self.failed.is_empty() {
+            text.push_str(" Not done: ");
+            text.push_str(&self.failed.join("; "));
+            text.push('.');
+        }
+        text
+    }
+}
+
+fn count(n: usize, what: &str) -> String {
+    if n == 1 {
+        format!("1 {what}")
+    } else {
+        format!("{n} {what}s")
+    }
+}
+
+fn join_words(parts: &[String]) -> String {
+    match parts {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+/// Does all of it. Blocking: it asks computers, so callers run it off the async runtime.
+pub fn run(db: &Database) -> Report {
+    let mut report = Report::default();
+    let now = chrono::Utc::now().timestamp();
+
+    // Permissions first: they are only database rows, so they cannot be held up by a computer
+    // that does not answer.
+    step(&mut report, "the command permissions", |r| {
+        r.commands = hq_db::owner_command_grants::revoke_every(db)?;
+        Ok(())
+    });
+    step(&mut report, "the folder permissions", |r| {
+        r.folders =
+            hq_db::owner_folder_grants::revoke_every(db)? + hq_db::folder_grants::revoke_every(db)?;
+        Ok(())
+    });
+    step(&mut report, "the sandbox grants", |r| {
+        let ended = hq_db::sandbox_grants::end_all(db, now)?;
+        r.sandbox_grants = ended.revoked;
+        r.standing_rules = ended.rules;
+        // A request that waited is declined with the rest of what waits, below.
+        Ok(())
+    });
+    step(&mut report, "the waiting requests", |r| {
+        for id in hq_db::value_items::waiting_requests(db, REQUEST_SOURCES)? {
+            if matches!(
+                hq_db::value_items::answer_by_id(db, &id, "dismissed")?,
+                hq_db::value_items::Answered::Recorded
+            ) {
+                r.declined += 1;
+            }
+        }
+        Ok(())
+    });
+
+    // Helpers last. An approval to run without a sandbox ends by stopping its helper, which is
+    // the only way to take it back from a process that is already running.
+    let shared = Arc::new(db.clone());
+    step(&mut report, "the approvals to run without a sandbox", |r| {
+        let done = hq_tools::harness_session::unsandboxed::revoke_all(&shared, "revoked")?;
+        r.unsandboxed = done.ended.len();
+        r.helpers_stopped += done.ended.iter().filter(|e| e.stopped).count();
+        for (session, why) in done.failed {
+            r.failed
+                .push(format!("the approval of helper {session} stays ({why})"));
+        }
+        Ok(())
+    });
+    step(&mut report, "the running helpers", |r| {
+        let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 1000))?;
+        let (stopped, failed) = stop_all(&shared, running);
+        r.helpers_stopped += stopped;
+        r.failed.extend(failed);
+        Ok(())
+    });
+    report
+}
+
+/// Runs one step; a failure becomes a line in the report instead of ending the press.
+fn step(report: &mut Report, what: &str, f: impl FnOnce(&mut Report) -> anyhow::Result<()>) {
+    if let Err(e) = f(report) {
+        tracing::warn!(step = what, error = %e, "stop everything: a step failed");
+        report.failed.push(format!("{what} ({e})"));
+    }
+}
+
+/// Stops every session in `rows`, a few at a time. Returns how many stopped and a line for each
+/// that did not.
+fn stop_all(db: &Arc<Database>, rows: Vec<registry::HarnessSessionRow>) -> (usize, Vec<String>) {
+    let mut stopped = 0;
+    let mut failed = Vec::new();
+    for chunk in rows.chunks(STOP_THREADS) {
+        let outcomes: Vec<(String, anyhow::Result<()>)> = std::thread::scope(|scope| {
+            let workers: Vec<_> = chunk
+                .iter()
+                .map(|row| {
+                    let db = db.clone();
+                    let (id, label) = (row.id.clone(), row.label.clone());
+                    scope.spawn(move || {
+                        let name = if label.trim().is_empty() {
+                            id.clone()
+                        } else {
+                            label
+                        };
+                        (name, hq_tools::harness_session::stop(&db, &id).map(|_| ()))
+                    })
+                })
+                .collect();
+            workers
+                .into_iter()
+                .zip(chunk)
+                .map(|(w, row)| {
+                    w.join().unwrap_or_else(|_| {
+                        (
+                            row.id.clone(),
+                            Err(anyhow::anyhow!("the stop did not finish")),
+                        )
+                    })
+                })
+                .collect()
+        });
+        for (name, outcome) in outcomes {
+            match outcome {
+                Ok(()) => stopped += 1,
+                Err(e) => failed.push(format!("helper {name} was not stopped ({e})")),
+            }
+        }
+    }
+    (stopped, failed)
+}
+
+/// The Inbox line: one, saying what the press did. Never pushed as an alert of its own, since the
+/// owner pressed the button and is looking at the answer.
+pub fn leave_inbox_line(db: &Database, report: &Report) {
+    let title = if report.complete() {
+        "You stopped everything"
+    } else {
+        "You stopped everything, with some left to do"
+    };
+    let item = ValueItem::new(SOURCE, ValueKind::Fyi, title, report.summary())
+        .owner_only(true)
+        .with_link("/helpers");
+    if let Err(e) = hq_db::value_items::emit(db, &item) {
+        tracing::warn!(error = %e, "stop everything: the Inbox line was not written");
+    }
+}
+
+/// `POST /api/stop-everything`. No body: there is nothing to choose.
+pub(crate) async fn stop_handler(State(state): State<Arc<WsState>>) -> Response {
+    let db = state.db.clone();
+    let work = tokio::task::spawn_blocking(move || {
+        let report = run(&db);
+        leave_inbox_line(&db, &report);
+        report
+    })
+    .await;
+    match work {
+        Ok(report) => {
+            tracing::warn!(?report, "stop everything: pressed from the web app");
+            state.announce_change("helpers");
+            crate::notifications_api::announce_inbox(&state);
+            Json(json!({ "report": report, "summary": report.summary() })).into_response()
+        }
+        Err(e) => ApiError::Internal(e.to_string()).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests;

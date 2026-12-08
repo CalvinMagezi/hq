@@ -70,6 +70,11 @@ pub struct ImportReport {
     pub hidden_skipped: Vec<String>,
     /// Kept formulas that use `TODAY` or `NOW`, which are not compared with the saved value.
     pub volatile: usize,
+    /// Kept formulas the file holds no saved answer for, so there was nothing to compare.
+    pub unsaved: usize,
+    /// Charts the workbook holds, and how many of them came across as `plot` blocks.
+    pub charts_found: usize,
+    pub charts_kept: usize,
     /// Why formulas were frozen: a function name, or a short phrase.
     pub frozen_by: BTreeMap<String, usize>,
     pub bytes: usize,
@@ -88,7 +93,7 @@ fn is_known_function(name: &str) -> bool {
 }
 
 /// A date cell's `YYYY-MM-DD[THH:MM:SS]` text as a spreadsheet serial (days since 1899-12-30).
-fn serial_of(iso: &str) -> Option<f64> {
+pub(crate) fn serial_of(iso: &str) -> Option<f64> {
     let epoch = chrono::NaiveDate::from_ymd_opt(1899, 12, 30)?.and_hms_opt(0, 0, 0)?;
     let when = chrono::NaiveDateTime::parse_from_str(iso, "%Y-%m-%dT%H:%M:%S")
         .ok()
@@ -174,6 +179,15 @@ fn looks_like_number(text: &str) -> bool {
 
 /// Imports the workbook at `file` as one note in `vault`. Never replaces a note.
 pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Result<ImportReport> {
+    if matches!(
+        file.extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("csv" | "tsv")
+    ) {
+        return crate::import_csv::import_csv(vault, file, opts);
+    }
     let bytes =
         std::fs::read(file).with_context(|| format!("{} cannot be read", file.display()))?;
     let book = read_formulas(&bytes, &Limits::default(), &FormulaCaps::default())
@@ -318,6 +332,12 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
                 report.volatile += 1;
                 continue;
             }
+            // A file written by a program that does not calculate (a script, a library) saves no
+            // answer to compare with: nothing to disagree with, and the report says so.
+            if cell.kind == ValueKind::Empty && cell.value.is_empty() {
+                report.unsaved += 1;
+                continue;
+            }
             if !same_as_saved(&wb.get(si, col, row), cell) {
                 let sr = &mut report.sheets[si];
                 sr.differs_total += 1;
@@ -331,11 +351,12 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
     // A column is a date column when most of its numbers are dates, and a number column when
     // every cell in it is a number or a formula: a file written as numbers must stay numbers
     // when it is written out again, or `SUM` over it would add up text and answer 0.
+    let codes = hq_convert::ingest::number_codes(&bytes, &Limits::default());
     let blocks: Vec<String> = tabs
         .iter()
         .enumerate()
         .map(|(si, t)| {
-            let types: Vec<&str> = (0..t.cols)
+            let types: Vec<String> = (0..t.cols)
                 .map(|c| {
                     let (mut dates, mut numbers, mut others) = (0usize, 0usize, 0usize);
                     let (mut formulas, mut fractions) = (0usize, 0usize);
@@ -358,15 +379,30 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
                         }
                     }
                     if dates > 0 && dates >= numbers {
-                        "date"
+                        "date".to_string()
                     } else if numbers + formulas > 0 && dates == 0 && others == 0 {
-                        if formulas > 0 || fractions > 0 {
-                            "num"
+                        // The workbook's number formats: a column shown as percentages or as an
+                        // amount in a currency is typed so, and the cells keep their raw numbers.
+                        let codes: Vec<Option<&String>> = (1..t.rows)
+                            .filter(|&r| !texts[si][r][c].trim().is_empty())
+                            .map(|r| {
+                                crate::import_formats::code_at(
+                                    &codes,
+                                    &t.sheet.name,
+                                    r as u32,
+                                    c as u32,
+                                )
+                            })
+                            .collect();
+                        if let Some(kind) = crate::import_formats::column_type(&codes) {
+                            kind
+                        } else if formulas > 0 || fractions > 0 {
+                            "num".to_string()
                         } else {
-                            "int"
+                            "int".to_string()
                         }
                     } else {
-                        "text"
+                        "text".to_string()
                     }
                 })
                 .collect();
@@ -390,15 +426,39 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
         .filter(|t| !t.trim().is_empty())
         .or_else(|| file.file_stem().map(|s| s.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "Imported workbook".into());
-    let body = format!("# {title}\n\n{}\n", blocks.join("\n\n"));
+    let names: Vec<String> = tabs.iter().map(|t| t.sheet.name.clone()).collect();
+    let charts = hq_convert::ingest::read_charts(&bytes, &Limits::default());
+    let planned = crate::import_charts::plan(&charts, &names, &texts);
+    report.charts_found = planned.found;
+    report.charts_kept = planned.kept;
+    let render = |stem: &str| {
+        let mut parts = blocks.clone();
+        parts.extend(planned.plots.iter().map(|p| p.render(stem, &names[p.tab])));
+        format!("# {title}\n\n{}\n", parts.join("\n\n"))
+    };
+    let predicted = crate::author::stem_of(&title);
+    let body = render(&predicted);
     report.bytes = body.len();
-    report.path = write_note(
-        vault,
-        "sheet",
-        &title,
-        Some(opts.folder.as_deref().unwrap_or(DEFAULT_FOLDER)),
-        &body,
-    )?;
+    let folder = opts.folder.as_deref().unwrap_or(DEFAULT_FOLDER);
+    report.path = write_note(vault, "sheet", &title, Some(folder), &body)?;
+    // A name already taken gets a number, and a plot that names the note must follow it.
+    let stem = report
+        .path
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(".md")
+        .to_string();
+    if stem != predicted && planned.plots.iter().any(|p| p.tab != 0) {
+        let again = render(&stem);
+        let note = format!(
+            "---\ntitle: {}\nsuite_kind: sheet\nsuite_fidelity: native\n---\n\n{again}",
+            crate::author::yaml_quoted(&title),
+        );
+        let target = hq_suite_store::SuitePaths::new(vault).resolve(&report.path)?;
+        hq_suite_store::fsx::atomic_write(&target, note.as_bytes())?;
+        report.bytes = again.len();
+    }
     Ok(report)
 }
 
@@ -424,11 +484,13 @@ pub fn report_text(r: &ImportReport) -> String {
         r.path,
         r.bytes.div_ceil(1024)
     );
-    let _ = writeln!(
-        out,
-        "{kept} formula{} kept and calculated here, {frozen} saved as the value the file held.",
-        if kept == 1 { "" } else { "s" }
-    );
+    if kept + frozen > 0 {
+        let _ = writeln!(
+            out,
+            "{kept} formula{} kept and calculated here, {frozen} saved as the value the file held.",
+            if kept == 1 { "" } else { "s" }
+        );
+    }
     if !r.frozen_by.is_empty() {
         let mut by: Vec<_> = r.frozen_by.iter().collect();
         by.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
@@ -441,6 +503,14 @@ pub fn report_text(r: &ImportReport) -> String {
             "{} formula{} use TODAY or NOW and were not compared with the file.",
             r.volatile,
             if r.volatile == 1 { "" } else { "s" }
+        );
+    }
+    if r.unsaved > 0 {
+        let _ = writeln!(
+            out,
+            "{} formula{} had no saved answer in the file (it was written by a program that does not calculate), so the answers are this note's own.",
+            r.unsaved,
+            if r.unsaved == 1 { "" } else { "s" }
         );
     }
     for s in &r.sheets {
@@ -468,6 +538,20 @@ pub fn report_text(r: &ImportReport) -> String {
             let _ = write!(line, "; {} header cells renamed", s.renamed_headers);
         }
         let _ = writeln!(out, "{line}");
+    }
+    if r.charts_found > 0 {
+        let _ = writeln!(
+            out,
+            "{} of {} chart{} came across as charts over the cells{}.",
+            r.charts_kept,
+            r.charts_found,
+            if r.charts_found == 1 { "" } else { "s" },
+            if r.charts_kept < r.charts_found {
+                "; the rest are left out"
+            } else {
+                ""
+            }
+        );
     }
     if !r.hidden_skipped.is_empty() {
         let _ = writeln!(

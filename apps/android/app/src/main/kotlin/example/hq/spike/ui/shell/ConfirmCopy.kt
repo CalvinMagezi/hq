@@ -10,6 +10,8 @@ object ConfirmCopy {
 
     fun stopHelper(c: Context, helper: String) = red(c, c.getString(R.string.stop_helper_title, helper), c.getString(R.string.stop_helper_body), c.getString(R.string.stop_helper_keep), c.getString(R.string.stop_helper_act, helper), R.string.confirm_busy_stopping)
 
+    fun stopEverything(c: Context) = red(c, c.getString(R.string.stop_everything_title), c.getString(R.string.stop_everything_body), c.getString(R.string.stop_everything_keep), c.getString(R.string.stop_everything_act), R.string.confirm_busy_stopping)
+
     fun removeDevice(c: Context, device: String) = red(c, c.getString(R.string.remove_device_title, device), c.getString(R.string.remove_device_body), c.getString(R.string.remove_device_keep), c.getString(R.string.remove_device_act), R.string.confirm_busy_removing)
 
     fun signOutDevice(c: Context, device: String) = red(c, c.getString(R.string.sign_out_device_title, device), c.getString(R.string.sign_out_device_body), c.getString(R.string.sign_out_device_keep), c.getString(R.string.sign_out_device_act), R.string.confirm_busy_signing_out)

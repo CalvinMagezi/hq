@@ -1,5 +1,5 @@
 frontmatter: 53 bytes
-meta: SuiteMeta { kind: None, fidelity: None, original_state: None, original_sink: None, original_bytes: None, shrunk_at: None, saved_bytes: None, toc: None, header: None, accent: None }
+meta: SuiteMeta { kind: None, fidelity: None, original_state: None, original_sink: None, original_bytes: None, shrunk_at: None, saved_bytes: None, toc: None, header: None, cover: None, accent: None }
 meta problem: suite_kind `spreadsheet` is not one of doc, sheet, slides, dashboard, drive-item
  0 Typed(Sheet) | ```sheet name="never closed
      header error: a quoted value is never closed

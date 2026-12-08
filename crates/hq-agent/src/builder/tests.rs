@@ -873,9 +873,12 @@ async fn prompt_breakdown() {
 
 /// What a phone request may weigh, in bytes, as the tool schemas and the system text it carries.
 ///
-/// Measured 2026-12-05 on the standard phone profile at 23,994 + 17,720 = 41,714 (weak: 4,926 +
-/// 5,234). Each limit is that plus a margin: 4 KB in all for the standard profile (2 KB per half)
-/// and 1.5 KB per half for the weak one. CI runs about 130 bytes above a laptop.
+/// Measured 2026-12-07 on the standard phone profile at 24,212 + 12,000 = 36,212 (weak: 4,926 +
+/// 5,354). Each limit is that plus a margin: 4 KB in all for the standard profile (2 KB per half)
+/// and 1.5 KB per half for the weak one. CI runs about 130 bytes above a laptop. The deferred
+/// tool list is grouped by family (`session/catalog.rs`), which took the system half from 17,648
+/// to 12,000. This counts the fixed prompt only: the chat's harness instructions, the skill list
+/// and the pinned notes come on top in a real turn.
 ///
 /// The margin is the mechanism. A tool that sits in the deferred catalogue costs about 90 bytes
 /// (its name and the first sentence of its description), so a pull request that adds one or two
@@ -886,10 +889,10 @@ async fn prompt_breakdown() {
 /// The history of earlier bumps is in git; do not append it here.
 mod phone_budget {
     /// Schemas plus system text, the standard profile.
-    pub const STANDARD_TOTAL: usize = 45_800;
+    pub const STANDARD_TOTAL: usize = 40_300;
     /// The standard profile's halves, so a schema cannot be paid for by trimming the prompt.
     pub const STANDARD_SCHEMAS: usize = 26_000;
-    pub const STANDARD_SYSTEM: usize = 19_800;
+    pub const STANDARD_SYSTEM: usize = 14_100;
     /// The weak profile's halves.
     pub const WEAK_SCHEMAS: usize = 6_450;
     pub const WEAK_SYSTEM: usize = 6_750;

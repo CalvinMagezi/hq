@@ -114,6 +114,7 @@ async fn every_machine_path_answers_and_the_rest_of_the_server_is_a_404() {
         "/api/note/import",
         "/api/note/version",
         "/api/note/restore-version",
+        "/api/turn/undo",
         "/mcp/",
         "//mcp",
         "/%6Dcp",

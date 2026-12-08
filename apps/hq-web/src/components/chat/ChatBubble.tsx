@@ -18,6 +18,8 @@ import { madeNotes, type MadeNote } from '~/lib/replySources'
 import { ThinkingPanel } from './ThinkingPanel'
 import { IdText } from './IdChip'
 import { FromChips } from './FromChips'
+import { ChangedNotes } from './ChangedNotes'
+import type { ChangedNotes as ChangedNotesMeta } from '~/lib/turnUndo'
 import type { TopicRef } from '~/lib/topicRef'
 import { shortId } from '~/lib/idChips'
 import type { NoticeMeta } from '~/lib/workStamp'
@@ -62,6 +64,8 @@ interface DisplayMessage {
   notice?: NoticeMeta
   /** Topics this reply drew on. */
   fromTopics?: TopicRef[]
+  /** The notes HQ changed while answering, with the one Undo. */
+  changedNotes?: ChangedNotesMeta
   /** Settings cards this reply shows, by id. */
   settingsCards?: string[]
 }
@@ -177,6 +181,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       ))}
       {!isUser && !live && message.fromTopics && <FromChips topics={message.fromTopics} />}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
+      {!isUser && !live && message.changedNotes && <ChangedNotes changed={message.changedNotes} />}
       {!isUser && !live && message.settingsCards?.map((id) => <SettingsCard key={id} id={id} />)}
       {!isUser && !live && quick && onQuickPick && onQuickOther && <QuickReplies state={quick} onPick={onQuickPick} onOther={onQuickOther} />}
 

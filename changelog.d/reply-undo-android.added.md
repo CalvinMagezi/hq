@@ -1,0 +1,1 @@
+**An Undo on every reply that changed your notes (phone).** The same line as on the web: "HQ changed 3 notes" with one Undo under the reply. It stays there instead of a message that vanishes after a few seconds, and says in words what was taken back.

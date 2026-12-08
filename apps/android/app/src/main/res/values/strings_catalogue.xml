@@ -3334,6 +3334,13 @@
     <string name="helpers_stop_all_why_hint">Helpers I did not start</string>
     <string name="helpers_stop_all_failed">Couldn\'t stop the helpers.</string>
     <string name="helpers_stop_all_done">Done</string>
+    <string name="stop_everything_act">Stop everything</string>
+    <string name="stop_everything_title">Stop everything\?</string>
+    <string name="stop_everything_body">HQ takes back every permission you gave it on a computer, declines every request waiting for you, and stops every running helper. Helpers keep their work and can be resumed. Anything HQ needs again asks you again.</string>
+    <string name="stop_everything_keep">Keep things as they are</string>
+    <string name="stop_everything_failed">Couldn\'t reach HQ, so nothing was stopped.</string>
+    <string name="stop_everything_try_again">Try again</string>
+    <string name="stop_everything_done">Done</string>
     <string name="helpers_new_first">What should it do first\? (optional)</string>
     <string name="helpers_new_which">Which helper</string>
     <string name="helpers_new_group_coding">Coding helpers</string>
@@ -5285,6 +5292,28 @@
         <item quantity="one">Remembered %1$s note</item>
         <item quantity="other">Remembered %1$s notes</item>
     </plurals>
+    <plurals name="chat_changed_notes">
+        <item quantity="one">HQ changed %1$s note.</item>
+        <item quantity="other">HQ changed %1$s notes.</item>
+    </plurals>
+    <string name="chat_changed_undo">Undo</string>
+    <string name="chat_changed_undo_label">Undo what HQ changed in this reply</string>
+    <plurals name="chat_changed_undone">
+        <item quantity="one">Took back %1$s note.</item>
+        <item quantity="other">Took back %1$s notes.</item>
+    </plurals>
+    <plurals name="chat_changed_things">
+        <item quantity="one">HQ made %1$s change.</item>
+        <item quantity="other">HQ made %1$s changes.</item>
+    </plurals>
+    <plurals name="chat_changed_undone_things">
+        <item quantity="one">Took back %1$s change.</item>
+        <item quantity="other">Took back %1$s changes.</item>
+    </plurals>
+    <string name="chat_changed_undone_some_things">Took back %1$s of %2$s changes. The rest changed since, so HQ left them.</string>
+    <string name="chat_changed_undone_some">Took back %1$s of %2$s notes. The rest changed since, so HQ left them.</string>
+    <string name="chat_changed_nothing">Nothing to take back. These changed since, or are already back.</string>
+    <string name="chat_changed_failed">Couldn\'t undo that. Try again in a moment.</string>
     <string name="chat_remembered_label">What HQ remembered for this reply</string>
     <string name="chat_remembered_gone">HQ no longer has this note.</string>
     <string name="chat_remembered_manage">Look at all your notes</string>

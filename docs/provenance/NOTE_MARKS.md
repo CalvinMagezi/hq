@@ -102,8 +102,44 @@ counts only matches.
 
 ## What a reply changed
 
-A reply to a typed message carries `meta.changed_notes` = `{count, paths}` when HQ wrote notes
-while answering it: the count of notes (their latest version each) and up to five paths, read from
+A reply to a typed message carries `meta.changed_notes` = `{count, paths, turn, items?}` when HQ wrote notes
+while answering it: the count of notes (their latest version each) and up to five paths and `turn` (the id
+of the owner's message that began the turn, which the reply's Undo is asked about), read from
 `note_provenance` through the same turn link. A reply that wrote none has no such key. It lists
 notes the turn wrote before the reply was saved; a note a detached or background part of the turn
-writes later is not counted. Keep and Undo stay on the notes themselves.
+writes later is not counted. Keep and Undo also stay on the notes themselves.
+
+## One Undo for a reply
+
+`GET /api/turn/undo?message_id=` and `POST /api/turn/undo {message_id}` take back what HQ changed
+in the turn that the owner's message started. Both are the owner's: no tool, helper or MCP call
+reaches them (the same reachability tests as the Trash controls cover them). The message must have
+a turn link (404 otherwise).
+
+The topic moves and Needs-you clears HQ made in the same turn are taken back by the same press.
+The `topic_manage` and `inbox_clear` tools write one `turn_actions` row per action (migration 196;
+the session is the runtime's own argument, never the model's, and only a typed chat turn has a turn
+link to read it back through), and the reply's `changed_notes.items` counts them. A move is undone by
+the topic Undo it already has (refused when a later move touched the same topics), a clear by the
+Restore it already has (inside its 30 days). They go newest first. A bulk `sweep` is not recorded.
+`GET` adds `others: [{kind, can_undo}]` and counts them in `total` and `undoable`; `POST` adds
+`topics` and `restored` and counts every action it could not take back in `left`.
+
+Each note the turn wrote is judged on its own, from its latest version in that turn:
+
+- **Put back.** HQ's version is exactly what is on disk, the text HQ kept before its first unsettled
+  change is tied to that version (`note_prev.for_hash`), and the record before this turn's first
+  change is the owner's, an import or something the owner kept. Then the kept text is written back as
+  the owner (as `restore-version` does), so the `changed` mark clears. When an earlier reply's
+  unsettled change sits in between, this Undo leaves the note alone instead of also undoing that
+  reply.
+- **Remove.** HQ made the note in this turn (`note_born`, noted by the runtime when a note tool is
+  about to write a path that does not exist, with that tool's session), it is under `Notebooks/`
+  and still exactly HQ's version. It goes to the Trash, so Restore brings it back. A note the owner
+  wrote to, kept or moved away since is not removed. A note HQ changed that has no kept text (over
+  64 KB, or past 30 days) is never taken for a made one.
+- **Left.** Anything else (edited since, kept, changed again by a later reply, no earlier text).
+
+`GET` answers `{total, undoable, notes: [{path, action}]}` with `action` of `put_back`, `remove` or
+`null`. `POST` answers `{success, put_back, removed, left}`; a second press finds nothing to do.
+Each note is checked again under its note lock before it is touched.

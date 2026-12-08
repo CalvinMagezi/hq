@@ -94,6 +94,7 @@ pub mod restart;
 pub mod search;
 #[cfg(unix)]
 pub mod self_apply;
+pub mod space;
 pub mod storage_doctor;
 pub mod web;
 #[cfg(not(unix))]
@@ -121,6 +122,7 @@ pub mod stack;
 pub mod start;
 pub mod status;
 pub mod stop;
+pub mod stop_everything;
 pub mod suite;
 pub mod task;
 pub mod tasks;

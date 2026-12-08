@@ -43,6 +43,16 @@ pub(crate) struct Cli {
     pub(crate) vault: Option<String>,
 }
 
+/// What `hq space` can do besides listing.
+#[derive(Subcommand, Debug)]
+pub enum SpaceCommand {
+    /// Answer one hook event of a coding agent (used by the agent's own settings, not typed by hand)
+    Hook {
+        /// session-start, pre-edit or post-edit
+        event: String,
+    },
+}
+
 /// `hq env` subcommands.
 #[derive(Subcommand)]
 pub(crate) enum EnvAction {
@@ -477,6 +487,15 @@ pub(crate) enum Commands {
     #[command(alias = "p")]
     Ps,
 
+    /// Who else is working in this desktop-app space: the other agents, where, and what they are doing
+    Space {
+        /// Print the note as JSON instead of text
+        #[arg(long)]
+        json: bool,
+        #[command(subcommand)]
+        command: Option<SpaceCommand>,
+    },
+
     // ─── Vault Operations ────────────────────────────────────────────
     /// Vault operations (list, read, write, export, export-pdf, inventory, import, stats, context)
     Vault {
@@ -662,6 +681,11 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+
+    /// Take back everything HQ was allowed to do, now: every computer permission and standing
+    /// rule, every waiting request (declined), every approval to run without a sandbox, and every
+    /// running helper. Nothing is kept. Only you can run it: no tool a model can call does
+    StopEverything,
 
     // ─── Usage ───────────────────────────────────────────────────────
     /// Show LLM cost and tokens from recorded calls

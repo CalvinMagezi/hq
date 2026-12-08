@@ -20,6 +20,7 @@ hq-vault = { workspace = true }
 hq-suite-store = { workspace = true }
 hq-suite-shrink = { workspace = true }
 calamine = { version = "0.39", features = ["chrono"] }
+csv = "1"
 hq-suite-calc = { workspace = true }
 hq-suite-docs = { workspace = true }
 hq-suite-exchange = { workspace = true }

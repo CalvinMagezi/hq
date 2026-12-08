@@ -80,6 +80,28 @@ struct Writer {
     nested: usize,
 }
 
+/// The cover: a third of a page of air, the title large in the accent colour, one grey line per
+/// cover line, then a page break so the document starts on its own page.
+fn cover_page(title: &str, lines: &[String]) -> Vec<Child> {
+    let mut out = vec![Child::p(
+        d::Paragraph::new()
+            .style("Title")
+            .line_spacing(d::LineSpacing::new().before(3400).after(300))
+            .add_run(d::Run::new().add_text(title).size(80)),
+    )];
+    for line in lines {
+        out.push(Child::p(
+            d::Paragraph::new()
+                .line_spacing(d::LineSpacing::new().before(0).after(120))
+                .add_run(d::Run::new().add_text(line).size(28).color("555555")),
+        ));
+    }
+    out.push(Child::p(
+        d::Paragraph::new().add_run(d::Run::new().add_break(d::BreakType::Page)),
+    ));
+    out
+}
+
 pub fn to_docx(
     doc: &Document,
     theme: &Theme,
@@ -108,11 +130,15 @@ pub fn to_docx(
         nested: 0,
     };
 
-    let mut children = vec![Child::p(
-        d::Paragraph::new()
-            .style("Title")
-            .add_run(d::Run::new().add_text(&doc.title)),
-    )];
+    let mut children = if theme.cover.is_some() {
+        cover_page(&doc.title, &theme.cover_lines())
+    } else {
+        vec![Child::p(
+            d::Paragraph::new()
+                .style("Title")
+                .add_run(d::Run::new().add_text(&doc.title)),
+        )]
+    };
     if theme.toc {
         children.push(Child::Toc(Box::new(contents(&doc.blocks))));
     }
@@ -1141,6 +1167,57 @@ mod tests {
         let plain = to_docx(&Document::from_markdown("T", md), &Theme::default(), None).unwrap();
         assert!(!part(&plain, "word/document.xml").contains("TOC \\o"));
         assert!(!has_part(&plain, "word/header1.xml"));
+    }
+
+    #[test]
+    fn a_cover_puts_the_title_and_its_lines_on_a_page_of_their_own() {
+        let theme = Theme {
+            cover: Some("Prepared for the schools programme | December 2026".into()),
+            toc: true,
+            ..Theme::default()
+        };
+        let b = to_docx(
+            &Document::from_markdown("Supplier brief", "## Scope\n\ntext\n"),
+            &theme,
+            None,
+        )
+        .unwrap();
+        let xml = part(&b, "word/document.xml");
+        let at = |s: &str| xml.find(s).unwrap_or_else(|| panic!("{s} missing: {xml}"));
+        assert_eq!(
+            xml.matches("Supplier brief").count(),
+            1,
+            "the title is printed once"
+        );
+        assert!(at("Supplier brief") < at("Prepared for the schools programme"));
+        assert!(at("Prepared for the schools programme") < at("December 2026"));
+        assert!(
+            at("December 2026") < at("w:type=\"page\""),
+            "a page break follows the cover"
+        );
+        assert!(
+            at("w:type=\"page\"") < at("TOC \\o"),
+            "the contents start the next page"
+        );
+        // Off by default, and a title-only cover has the title and the break.
+        let plain = to_docx(
+            &Document::from_markdown("Supplier brief", "text\n"),
+            &Theme::default(),
+            None,
+        )
+        .unwrap();
+        assert!(!part(&plain, "word/document.xml").contains("w:type=\"page\""));
+        let bare = Theme {
+            cover: Some(String::new()),
+            ..Theme::default()
+        };
+        let b = to_docx(
+            &Document::from_markdown("Supplier brief", "text\n"),
+            &bare,
+            None,
+        )
+        .unwrap();
+        assert!(part(&b, "word/document.xml").contains("w:type=\"page\""));
     }
 
     #[test]

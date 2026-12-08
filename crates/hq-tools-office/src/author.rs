@@ -282,6 +282,7 @@ impl HqTool for OfficeCreateTool {
                 "accent": { "type": "string", "description": "A brand colour like #0B6E4F for the headings, table headers and bars of every file made from this note (Word, Excel, PowerPoint, PDF). Leave out for the house blue. Pick a dark colour: white text sits on it." },
                 "toc": { "type": "boolean", "description": "Word only: a table of contents after the title." },
                 "header": { "type": "string", "description": "Word only: text for the page header, such as the company name." },
+                "cover": { "type": ["string", "boolean"], "description": "Word and PDF: a cover page before the document. A string is the lines under the title, separated by `|` (for example `Prepared for Kampala schools | December 2026`); true is the title alone. For a proposal or report that leaves the building, not for a one page note." },
                 "sheets": {
                     "type": "array",
                     "description": "For kind=sheet: one entry per sheet.",
@@ -369,7 +370,7 @@ impl HqTool for OfficeCreateTool {
 }
 
 impl OfficeCreateTool {
-    /// Writes `accent`, `toc` and `header` from the call into the note's frontmatter.
+    /// Writes `accent`, `toc`, `header` and `cover` from the call into the note's frontmatter.
     async fn apply_style(&self, rel: &str, args: &Value) -> Result<()> {
         let style = hq_suite_adapter::author::NoteStyle {
             accent: args
@@ -381,8 +382,13 @@ impl OfficeCreateTool {
                 .get("header")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            cover: match args.get("cover") {
+                Some(Value::String(s)) => Some(s.clone()),
+                Some(Value::Bool(true)) => Some(String::new()),
+                _ => None,
+            },
         };
-        if style.accent.is_none() && !style.toc && style.header.is_none() {
+        if style.accent.is_none() && !style.toc && style.header.is_none() && style.cover.is_none() {
             return Ok(());
         }
         let (vault, rel) = (self.vault.clone(), rel.to_string());
@@ -625,6 +631,67 @@ mod tests {
             .read_to_string(&mut text)
             .unwrap();
         text
+    }
+
+    #[tokio::test]
+    async fn a_cover_is_a_page_of_its_own_in_the_word_file_and_the_pdf() {
+        let vault = tempfile::tempdir().unwrap();
+        let (create, export) = author_tools(vault.path());
+        let with = create
+            .execute(json!({"kind": "doc", "title": "Supplier brief", "content": "## Scope\n\nOne page.", "cover": "Prepared for the schools programme | December 2026"}))
+            .await
+            .unwrap();
+        let text =
+            std::fs::read_to_string(vault.path().join(with["note"].as_str().unwrap())).unwrap();
+        assert!(
+            text.contains("suite_cover: \"Prepared for the schools programme | December 2026\""),
+            "{text}"
+        );
+        let docx = export
+            .execute(json!({"path": with["note"], "format": "docx"}))
+            .await
+            .unwrap();
+        let xml = zip_part(vault.path(), &docx["files"][0], "word/document.xml");
+        assert!(
+            xml.contains("Prepared for the schools programme") && xml.contains("December 2026")
+        );
+        assert!(
+            xml.contains("w:type=\"page\""),
+            "a page break follows the cover"
+        );
+
+        // The PDF has one more page than the same note without a cover.
+        let without = create
+            .execute(
+                json!({"kind": "doc", "title": "Plain brief", "content": "## Scope\n\nOne page."}),
+            )
+            .await
+            .unwrap();
+        let pages = |v: &Value| {
+            let pdf =
+                std::fs::read(vault.path().join(v["files"][0]["path"].as_str().unwrap())).unwrap();
+            String::from_utf8_lossy(&pdf)
+                .matches("/Type /Page\n")
+                .count()
+                + String::from_utf8_lossy(&pdf).matches("/Type/Page/").count()
+        };
+        let a = export
+            .execute(json!({"path": with["note"], "format": "pdf"}))
+            .await
+            .unwrap();
+        let b = export
+            .execute(json!({"path": without["note"], "format": "pdf"}))
+            .await
+            .unwrap();
+        assert!(pages(&a) > pages(&b), "{} vs {}", pages(&a), pages(&b));
+        // `true` is a cover with the title alone.
+        let bare = create
+            .execute(json!({"kind": "doc", "title": "Bare", "content": "Text.", "cover": true}))
+            .await
+            .unwrap();
+        let text =
+            std::fs::read_to_string(vault.path().join(bare["note"].as_str().unwrap())).unwrap();
+        assert!(text.contains("suite_cover: true"), "{text}");
     }
 
     #[tokio::test]

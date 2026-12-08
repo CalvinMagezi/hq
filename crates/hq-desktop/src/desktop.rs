@@ -1,6 +1,7 @@
 //! The app as a whole: settings, the host, pairing and the proxy, wired from the HQ config. The Tauri shell holds one of these and calls into it.
 
 use crate::agents;
+use crate::awareness;
 use crate::chooser;
 use crate::claude;
 use crate::helpers;
@@ -795,6 +796,17 @@ impl Desktop {
             .context("sharing changed now, but the choice could not be kept for the next launch")?;
         *current = next;
         Ok(())
+    }
+
+    /// Whether Claude Code's settings carry the hooks that tell its sessions about the other agents
+    /// in their space.
+    pub fn awareness_status(&self) -> awareness::AwarenessView {
+        awareness::status(&awareness::settings_path(&self.home()))
+    }
+
+    /// Turns those hooks on or off. Only ever the person's own press of the switch.
+    pub fn set_awareness(&self, on: bool) -> Result<()> {
+        awareness::set(&awareness::settings_path(&self.home()), on, &self.program())
     }
 
     /// Starts the loopback proxy if it is not running and returns its origin. With a paired hub,

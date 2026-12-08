@@ -51,7 +51,7 @@ pub use owner_approval::{
 pub use paths::system_temp_paths;
 use paths::{expand_with_canonical_forms, sensitive_denied_paths};
 pub use secrets::{SecretTier, always_denied_roots, classify_path};
-pub use taint::{TaintSink, TaintTracker, is_untrusted_source};
+pub use taint::{SOFT_SOURCE, TaintSink, TaintTracker, is_soft_source, is_untrusted_source};
 pub use tainted_calls::fetch_site;
 pub use trackers::{DenialTracker, RepeatCallTracker};
 
@@ -175,6 +175,9 @@ pub struct ToolGuardian {
     allow_defer: bool,
     /// Session taint, shared with sub-agents via `set_taint`.
     taint: TaintTracker,
+    /// Where note authorship is recorded, so a read of notes only the owner wrote leaves the chat
+    /// clean (`owner_notes`). None: every note read taints.
+    note_provenance: Option<Arc<hq_db::Database>>,
 }
 
 impl std::fmt::Debug for ToolGuardian {
@@ -250,6 +253,7 @@ impl ToolGuardian {
             files_read: Arc::new(Mutex::new(HashSet::new())),
             allow_defer: true,
             taint: TaintTracker::new(),
+            note_provenance: None,
         }
     }
 
@@ -280,6 +284,12 @@ impl ToolGuardian {
 
     /// Ask the owner, through their inbox, before a call that needs them while the session is
     /// in `PermissionMode::Default`.
+    /// Lets a read of notes only the owner wrote leave the chat clean: the database holding who
+    /// wrote each version (`hq_db::provenance::only_the_owners_words`). Needs `protect_vault` too.
+    pub fn set_note_provenance(&mut self, db: Option<Arc<hq_db::Database>>) {
+        self.note_provenance = db;
+    }
+
     pub fn set_owner_approval(&mut self, approval: Option<Arc<OwnerApproval>>) {
         self.owner_approval = approval;
     }
@@ -317,6 +327,7 @@ impl ToolGuardian {
             files_read: self.files_read.clone(),
             allow_defer: self.allow_defer,
             taint: self.taint.clone(),
+            note_provenance: self.note_provenance.clone(),
         })
     }
 

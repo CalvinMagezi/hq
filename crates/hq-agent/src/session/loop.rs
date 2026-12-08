@@ -17,6 +17,7 @@ use std::sync::atomic::Ordering;
 use tracing::{debug, warn};
 
 use super::AgentSession;
+use super::catalog::catalog_section;
 use super::context::estimate_token_count;
 use super::credits::StepUsage;
 use super::stream::{TurnOutput, wait_for_cancel};
@@ -115,7 +116,7 @@ impl AgentSession {
         };
         // The deferred-tool list rides in the note when the system message must stay byte-stable.
         let catalog = if self.catalog_in_note && self.backend.root_capabilities().tools {
-            catalog_section(&self.tools.lock().await.deferred_catalog())
+            catalog_section(&self.tools.lock().await.deferred_catalog_entries())
         } else {
             None
         };
@@ -561,7 +562,7 @@ impl AgentSession {
     pub(super) async fn build_turn_request(&self, include_tools: bool) -> ChatRequest {
         let (mut tool_defs, deferred_catalog) = if include_tools {
             let tools = self.tools.lock().await;
-            (tools.active_definitions(), tools.deferred_catalog())
+            (tools.active_definitions(), tools.deferred_catalog_entries())
         } else {
             (Vec::new(), Vec::new())
         };
@@ -609,6 +610,7 @@ impl AgentSession {
         }
         request_messages.extend(self.messages.clone());
         sanitize_tool_messages(&mut request_messages);
+        super::tool_pictures::limit_for_request(&mut request_messages);
 
         ChatRequest {
             model: self.config.model.clone(),
@@ -681,7 +683,7 @@ impl AgentSession {
             let compacted_text = self.microcompact_result(&tc.name, result_text);
 
             self.push_message(ChatMessage {
-                image_parts: Vec::new(),
+                image_parts: self.take_tool_pictures(&tc.id),
                 role: MessageRole::Tool,
                 content: compacted_text,
                 tool_calls: Vec::new(),
@@ -804,52 +806,3 @@ fn sanitize_tool_messages(messages: &mut Vec<ChatMessage>) {
 #[cfg(test)]
 #[path = "loop_tests.rs"]
 mod loop_tests;
-
-/// Longest hint a deferred tool gets in the catalog. Many tools fall back to their whole
-/// description, and the catalog rides in every request; `tool_search` still matches the full text.
-const CATALOG_HINT_CHARS: usize = 80;
-
-/// The deferred tools by name and first sentence, with how to load them. `None` when none are
-/// deferred.
-fn catalog_section(deferred: &[(String, String)]) -> Option<String> {
-    if deferred.is_empty() {
-        return None;
-    }
-    let lines: Vec<String> = deferred
-        .iter()
-        .map(|(name, hint)| format!("- {name}: {}", catalog_hint(hint)))
-        .collect();
-    Some(format!(
-        "## Deferred Tools\nUse tool_search to load full schemas:\n{}",
-        lines.join("\n")
-    ))
-}
-
-/// The first sentence of `hint`, cut to `CATALOG_HINT_CHARS`.
-fn catalog_hint(hint: &str) -> String {
-    let first = hint.split_inclusive(". ").next().unwrap_or(hint).trim_end();
-    match first.char_indices().nth(CATALOG_HINT_CHARS) {
-        Some((i, _)) => format!("{}...", first[..i].trim_end()),
-        None => first.to_string(),
-    }
-}
-
-#[cfg(test)]
-mod catalog_hint_tests {
-    use super::catalog_hint;
-
-    #[test]
-    fn a_hint_is_its_first_sentence_capped() {
-        assert_eq!(
-            catalog_hint("Spawn a session. It runs long."),
-            "Spawn a session."
-        );
-        let long = "a".repeat(200);
-        let hint = catalog_hint(&long);
-        assert!(
-            hint.ends_with("...") && hint.chars().count() == 83,
-            "{hint}"
-        );
-        assert_eq!(catalog_hint("short"), "short");
-    }
-}

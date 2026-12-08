@@ -121,6 +121,37 @@ impl AcpPane {
     /// Starts the agent, completes the handshake and opens a session. Fails with the agent's own
     /// words when it needs a login or cannot start.
     pub(crate) fn launch(l: AcpLaunch) -> Result<Self, HostError> {
+        // The agent is started on the thread that then drives it, which lives as long as the agent
+        // does. A sandbox wrapper that dies with its parent (bubblewrap's `--die-with-parent`) is
+        // tied by Linux to the parent *thread*: started from a request's thread, it was killed the
+        // moment that thread answered and ended, right after its handshake.
+        let (ready, answer) = channel();
+        let started = std::thread::Builder::new()
+            .name("hq-acp-driver".into())
+            .spawn(move || match Self::start(l) {
+                Ok((pane, driver)) => {
+                    let _ = ready.send(Ok(pane));
+                    driver.run();
+                }
+                Err(e) => {
+                    let _ = ready.send(Err(e));
+                }
+            });
+        if let Err(e) = started {
+            return Err(HostError::Io(format!(
+                "could not start the agent's thread: {e}"
+            )));
+        }
+        answer.recv().unwrap_or_else(|_| {
+            Err(HostError::Io(
+                "the agent's thread ended before it answered".into(),
+            ))
+        })
+    }
+
+    /// Starts the agent, completes the handshake and opens a session, and hands back the pane with
+    /// the driver that has still to run (on this same thread, see `launch`).
+    fn start(l: AcpLaunch) -> Result<(Self, Driver), HostError> {
         let program = l.exec.first().cloned().unwrap_or_default();
         let spawn_error = |detail: String| HostError::Spawn {
             command: program.clone(),
@@ -201,8 +232,7 @@ impl AcpPane {
             changes: None,
             measured: 0,
         };
-        std::thread::spawn(move || driver.run());
-        Ok(Self {
+        let pane = Self {
             agent: l.agent,
             env_keys: l.env_keys,
             stopping: AtomicBool::new(false),
@@ -217,7 +247,8 @@ impl AcpPane {
             model,
             view,
             cmds: tx,
-        })
+        };
+        Ok((pane, driver))
     }
 
     pub(crate) fn status(&self) -> PaneStatus {

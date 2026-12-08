@@ -158,6 +158,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
                 offRecord: m.offRecord,
                 notice: m.notice,
                 fromTopics: m.fromTopics,
+                changedNotes: m.changedNotes,
                 settingsCards: m.settingsCards,
               }}
               quoted={quotedFor(lookup, m.replyTo)}

@@ -126,6 +126,10 @@ pub struct Counts {
     /// ones they ignored and what "leave the rest alone" set aside.
     #[serde(default)]
     pub set_aside: usize,
+    /// Filing and naming things worth a look (see [`crate::filing`]). Not counted in
+    /// [`Counts::problems`]: nothing is broken, a subject is just filed two ways.
+    #[serde(default)]
+    pub filing: usize,
 }
 
 impl Counts {
@@ -156,6 +160,9 @@ pub struct Report {
     pub unread: Vec<String>,
     #[serde(default)]
     pub similar: Vec<SimilarPair>,
+    /// Folders written two ways and notes with names that say nothing. Only listed.
+    #[serde(default)]
+    pub filing: crate::filing::FilingReport,
 }
 
 /// The report with each list capped at [`MAX_LISTED`]. The counts are exact.
@@ -219,6 +226,9 @@ impl Report {
         self.frontmatter.truncate(MAX_LISTED);
         self.unread.truncate(MAX_LISTED);
         self.similar.truncate(MAX_LISTED);
+        self.filing.twin_folders.truncate(MAX_LISTED);
+        self.filing.joined_folders.truncate(MAX_LISTED);
+        self.filing.placeholder_names.truncate(MAX_LISTED);
     }
 
     /// Drop what the owner chose to ignore and count again. Call on a [`scan_full`] report,
@@ -305,6 +315,11 @@ impl Report {
             .retain(|g| g.notes.iter().any(|n| n == path));
         self.frontmatter.retain(|f| f.note == path);
         self.unread.retain(|p| p == path);
+        // Folder filing is about the vault, not about one note.
+        self.filing.twin_folders.clear();
+        self.filing.joined_folders.clear();
+        self.filing.placeholder_names.retain(|p| p == path);
+        self.counts.filing = self.filing.total();
         self.recount();
     }
 
@@ -344,8 +359,10 @@ pub fn scan_full_with(snap: &Snapshot, names: &crate::check::NameIndex) -> Repor
     );
     let mut r = Report {
         unread: snap.unread.clone(),
+        filing: crate::filing::audit(snap.notes.iter().map(|n| n.path.as_str())),
         ..Report::default()
     };
+    r.counts.filing = r.filing.total();
     let mut inbound: HashSet<&str> = HashSet::new();
     let mut has_outbound: HashSet<&str> = HashSet::new();
     let mut headings_of: HashMap<String, HashSet<String>> = HashMap::new();

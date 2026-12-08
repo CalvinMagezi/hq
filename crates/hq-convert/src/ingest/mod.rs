@@ -6,8 +6,10 @@
 //! native Rust over the file's own XML where the generic extractor loses
 //! structure; PDFs and images keep their text-layer and OCR paths.
 
+mod chart;
 mod docx;
 mod docx_comments;
+mod docx_header;
 mod html;
 pub mod ir;
 mod keep;
@@ -28,6 +30,7 @@ pub mod sniff;
 #[cfg(test)]
 pub(crate) mod testutil;
 mod text;
+mod xlsx_charts;
 mod xlsx_features;
 mod xlsx_formats;
 mod xmlconv;
@@ -37,6 +40,7 @@ use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 
+pub use docx_header::{HeaderFooter, read_header_footer};
 pub use ir::CommentCodec;
 pub use package::Limits;
 pub use report::{ConversionReport, LossKind, Losses, Outcome, Stats, Warning};
@@ -44,6 +48,8 @@ pub use sheet_formulas::{
     FormulaCaps, FormulaCell, FormulaReadError, FormulaSheet, ValueKind, read_formulas,
 };
 pub use sniff::{By, Kind, Sniffed, sniff};
+pub use xlsx_charts::{CellRange, SeriesRefs, WorkbookChart, read_charts};
+pub use xlsx_formats::number_codes;
 
 use crate::types::ConvertError;
 

@@ -7,12 +7,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tracing::{debug, info, warn};
 
-use super::injection::{injection_denial, without_default_drive};
+use super::injection::{injection_denial, injection_verdict, without_default_drive};
 use super::paths::{PATH_TOOLS, path_values};
 use super::taint::{TaintTracker, is_untrusted_source};
 use super::tainted_calls::drive_after_untrusted_reads;
 use super::tainted_calls::{
     always_ask_reason, host_probe_asks, host_probe_unasked, tainted_reason_for, unasked_denial_for,
+    web_ask_note,
 };
 use super::{DenialNotifier, DenialTracker, FolderCover, RepeatCallTracker};
 use crate::coding::text_result;
@@ -39,16 +40,95 @@ pub(super) struct GovernedTool {
     pub(super) allow_defer: bool,
     /// Session taint shared with every other tool and with sub-agents.
     pub(super) taint: TaintTracker,
+    /// Who wrote each version of a note, for `owner_notes_only`.
+    pub(super) note_provenance: Option<Arc<hq_db::Database>>,
+}
+
+/// Where a path stands against the session's folders.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PathStanding {
+    Allowed,
+    /// Credential material HQ keeps for itself: never offered to the owner.
+    Closed,
+    /// Merely outside the folders HQ may use on its own; the owner may say yes to it.
+    Outside,
 }
 
 impl GovernedTool {
+    /// The source this call taints the chat with when it runs, or `None` when what it returns is
+    /// not outside text. A program's own version or help text is not; what a repository or a pull
+    /// request says is, though a local look on the owner's computer taints only softly
+    /// (`SOFT_SOURCE`); and notes only the owner wrote are not (`owner_notes_only`).
+    fn taint_source_of_run(&self, args: &Value) -> Option<&str> {
+        let tool_name = self.inner.name();
+        let stays_clean = (tool_name == hq_tools::host_run::TOOL
+            && !hq_tools::host_run::output_taints(args))
+            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
+            || (tool_name == hq_tools::topic_read::TOOL
+                && !hq_tools::topic_read::output_taints(args))
+            || self.owner_notes_only(tool_name, args);
+        if !is_untrusted_source(tool_name, self.inner.category()) || stays_clean {
+            return None;
+        }
+        let soft = tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::local_look(args);
+        Some(if soft {
+            super::taint::SOFT_SOURCE
+        } else {
+            tool_name
+        })
+    }
+
+    /// Whether this call reads only notes whose every word is the owner's (`only_the_owners_words`):
+    /// a note they typed themselves is not outside text. Decided from the paths the call names and
+    /// the file as it is now, never from what the note says. Search and context tools, which
+    /// return snippets of notes nobody named, always taint. Without a database or a vault: no.
+    fn owner_notes_only(&self, tool_name: &str, args: &Value) -> bool {
+        let (Some(db), Some(root)) = (&self.note_provenance, &self.vault_root) else {
+            return false;
+        };
+        let paths: Vec<&str> = match tool_name {
+            "vault_read" | "vault_read_section" => args
+                .get("path")
+                .and_then(Value::as_str)
+                .into_iter()
+                .collect(),
+            "vault_batch_read" => match args.get("paths").and_then(Value::as_array) {
+                Some(list) => list.iter().filter_map(Value::as_str).collect(),
+                None => return false,
+            },
+            _ => return false,
+        };
+        if paths.is_empty() || paths.len() > 20 {
+            return false;
+        }
+        paths.into_iter().all(|rel| {
+            let clean = rel.trim_start_matches("./");
+            let plain = !clean.is_empty()
+                && std::path::Path::new(clean)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)));
+            if !plain {
+                return false;
+            }
+            let Ok(raw) = std::fs::read_to_string(root.join(clean)) else {
+                return false;
+            };
+            db.with_conn(|c| hq_db::provenance::only_the_owners_words(c, clean, &raw))
+                .unwrap_or(false)
+        })
+    }
+
     /// Check if a path is within the allowed paths.
     pub(super) fn is_path_allowed(&self, path: &str) -> bool {
+        self.path_standing(path) == PathStanding::Allowed
+    }
+
+    fn path_standing(&self, path: &str) -> PathStanding {
         // No silent bypass: if allowed_paths is empty, deny everything.
         // (ToolGuardian::new() already asserts this can't happen, but
         // defense-in-depth means we check here too.)
         if self.allowed_paths.is_empty() {
-            return false;
+            return PathStanding::Closed;
         }
 
         // Exact for files that do not exist yet too: `..` and linked parents are resolved, never
@@ -60,12 +140,80 @@ impl GovernedTool {
             .iter()
             .any(|denied| resolved.starts_with(denied))
         {
-            return false;
+            return PathStanding::Closed;
         }
 
-        self.allowed_paths
+        if self
+            .allowed_paths
             .iter()
             .any(|allowed| resolved.starts_with(allowed))
+        {
+            PathStanding::Allowed
+        } else {
+            PathStanding::Outside
+        }
+    }
+
+    /// Whether this session has an owner to put a refused call to: a chat the owner drives with
+    /// an approval inbox, and a person in it. An unattended turn has nobody, so what a rule
+    /// refuses there stays refused (and is left in the inbox as a note).
+    fn can_ask(&self) -> bool {
+        self.owner_approval.is_some() && !self.taint.is_unattended()
+    }
+
+    /// The line for the top of the owner's card when a rule would refuse this call but the owner
+    /// may still say yes to it: the chat read outside text and the call would reach out or touch a
+    /// project secret, an address the model composed, or a folder HQ does not use on its own.
+    /// `None` when the call is allowed, or refused for good (credential material).
+    fn ask_instead_note(&self, args: &Value, web: bool) -> Option<String> {
+        if !self.can_ask() {
+            return None;
+        }
+        let tool = self.inner.name();
+        if let Some(note) = injection_verdict(tool, args, &self.taint).and_then(|v| v.ask) {
+            return Some(note);
+        }
+        if web && let Some(note) = web_ask_note(tool, args, &self.taint) {
+            return Some(note);
+        }
+        self.path_ask_note(args)
+    }
+
+    fn path_ask_note(&self, args: &Value) -> Option<String> {
+        let tool = self.inner.name();
+        if !self.can_ask() || !PATH_TOOLS.contains(&tool) {
+            return None;
+        }
+        let mut outside = Vec::new();
+        for path in path_values(tool, args) {
+            match self.path_standing(&path) {
+                PathStanding::Allowed => {}
+                PathStanding::Closed => return None,
+                PathStanding::Outside => outside.push(path.into_owned()),
+            }
+        }
+        (!outside.is_empty()).then(|| {
+            format!(
+                "This call reaches outside the folders HQ uses on its own: {}. It runs exactly as shown, and only if you approve.",
+                outside.join(", ")
+            )
+        })
+    }
+
+    /// A call a rule would refuse that the owner may allow, put to them on a card. `Some` is what
+    /// the model gets instead (waiting, declined, too large); `None` means the owner approved
+    /// exactly this call, or no card applies. Used where `owner_decision` does not run (bypass).
+    async fn ask_instead(&self, args: &Value) -> Option<String> {
+        // Bypass mode never had the web policy, so a fetch is not put to the owner here.
+        let note = self.ask_instead_note(args, false)?;
+        let approval = self.owner_approval.as_ref()?;
+        let because = super::AskedBecause {
+            why: hq_db::owner_approvals::Why::Taint,
+            tainted: self.taint.is_tainted(),
+        };
+        approval
+            .check_asked_noted(self.inner.name(), args, because, Some(&note))
+            .await
     }
 
     /// The vault's own machinery, whatever the tool: `_data` (the database every credential is
@@ -224,12 +372,18 @@ impl GovernedTool {
     /// read-before-write warning when one applies.
     async fn run_tracked(&self, id: &str, args: Value) -> Result<ToolResult> {
         let warning = self.track_read_before_write(&args);
+        let taint_source = self.taint_source_of_run(&args);
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.
         let result = if self.narrows_helper_start() {
             hq_tools::harness_session::narrow::scoped(self.execute_with_timeout(id, args)).await
         } else {
             self.execute_with_timeout(id, args).await
         };
+        // Only a call that ran read anything: one that stopped at a rule or an owner card leaves the
+        // chat as it was.
+        if let Some(source) = taint_source {
+            self.taint.mark(source);
+        }
         if result.is_ok() {
             self.denial_tracker.record_success(self.inner.name());
         }
@@ -253,7 +407,13 @@ impl GovernedTool {
     /// path restrictions. A path denial here notifies without counting.
     async fn execute_bypassed(&self, id: &str, args: Value) -> Result<ToolResult> {
         let tool_name = self.inner.name();
+        // What a rule refuses but the owner may allow goes to them on a card; a tool that needs
+        // the owner's attestation is not one (it is not reached from here).
+        let askable = self.can_ask()
+            && !hq_tools::owner_attestation::ATTESTED_TOOLS.contains(&tool_name)
+            && self.ask_instead_note(&args, false).is_some();
         if PATH_TOOLS.contains(&tool_name)
+            && !askable
             && let Some(denial) = self.check_paths(&args)
         {
             debug!(tool = tool_name, denial = %denial, "BypassPermissions — path still denied");
@@ -265,13 +425,16 @@ impl GovernedTool {
             self.notify_denial(&denial);
             return Ok(text_result(denial));
         }
-        if let Some(denial) = injection_denial(tool_name, &args, &self.taint) {
+        if !askable && let Some(denial) = injection_denial(tool_name, &args, &self.taint) {
             warn!(tool = tool_name, denial = %denial, "BypassPermissions: injection policy still denies");
             self.notify_denial(&denial);
             return Ok(text_result(denial));
         }
         if let Some(denial) = self.unasked_denial(&args) {
             return Ok(text_result(denial));
+        }
+        if askable && let Some(waiting) = self.ask_instead(&args).await {
+            return Ok(text_result(waiting));
         }
         debug!(
             tool = tool_name,
@@ -370,12 +533,15 @@ impl GovernedTool {
         let tainted_ask = tainted_reason_for(tool_name, self.inner.category(), args, &self.taint)
             .is_some()
             && !self.sends_to_own_driven_session(approval, args);
+        // A call a rule would refuse outright, which the owner may allow on a card.
+        let instead = self.ask_instead_note(args, true);
         // A folder the owner allowed for this chat clears only the plain Default-mode ask: never
         // a call a tainted session or a calendar change asks about, and never once this session
         // has read outside text.
         if default_ask
             && !always_ask
             && !tainted_ask
+            && instead.is_none()
             && !self.taint.is_tainted()
             && !self.taint.is_unattended()
             && let Some(cover) = approval.folder_cover(tool_name, args)
@@ -404,7 +570,7 @@ impl GovernedTool {
             Self::mark_host_run(args);
             return None;
         }
-        let asks = default_ask || always_ask || tainted_ask;
+        let asks = default_ask || always_ask || tainted_ask || instead.is_some();
         let site_allowed = super::tainted_calls::fetch_site(tool_name, args)
             .is_some_and(|s| approval.site_allowed(&s));
         if !asks || site_allowed {
@@ -421,7 +587,9 @@ impl GovernedTool {
             why,
             tainted: self.taint.is_tainted(),
         };
-        let denial = approval.check_asked(tool_name, args, because).await;
+        let denial = approval
+            .check_asked_noted(tool_name, args, because, instead.as_deref())
+            .await;
         // The owner approved exactly this call: tell the tool so, bound to its arguments.
         if denial.is_none()
             && tool_name == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
@@ -508,6 +676,7 @@ impl GovernedTool {
         // Check path restrictions for filesystem tools.
         // AcceptEdits still enforces path restrictions.
         if PATH_TOOLS.contains(&tool_name)
+            && self.path_ask_note(&args).is_none()
             && let Some(denial) = self.check_paths(&args)
         {
             self.record_denial(
@@ -524,7 +693,11 @@ impl GovernedTool {
 
         // Secret files and tainted-session egress, independent of what the
         // model was told. See docs/security/PROMPT_INJECTION.md.
-        if let Some(denial) = injection_denial(tool_name, &args, &self.taint) {
+        // A stop that exists only because the chat read outside text goes to the owner on a card
+        // when there is one to ask (`owner_decision`), instead of ending in "run it yourself".
+        let owner_may_allow = self.can_ask()
+            && injection_verdict(tool_name, &args, &self.taint).is_some_and(|v| v.ask.is_some());
+        if !owner_may_allow && let Some(denial) = injection_denial(tool_name, &args, &self.taint) {
             self.record_denial("denial threshold exceeded under the injection policy");
             warn!(tool = tool_name, denial = %denial, "denied by injection policy");
             self.notify_denial(&denial);
@@ -596,7 +769,14 @@ impl GovernedTool {
             super::tainted_calls::fetch_site(self.inner.name(), args)
                 .is_some_and(|site| approval.site_allowed(&site))
         });
-        (!allowed_site).then_some(refusal)
+        if allowed_site {
+            return None;
+        }
+        // An address the model composed goes to the owner on a card, not to a flat refusal.
+        if self.can_ask() && web_ask_note(self.inner.name(), args, &self.taint).is_some() {
+            return None;
+        }
+        Some(refusal)
     }
 }
 
@@ -678,17 +858,7 @@ impl AgentTool for GovernedTool {
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
-        // A program's own version or help text is not outside content; what a repository or a pull
-        // request says is.
-        let stays_clean = (tool_name == hq_tools::host_run::TOOL
-            && !hq_tools::host_run::output_taints(&args))
-            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args))
-            || (tool_name == hq_tools::topic_read::TOOL
-                && !hq_tools::topic_read::output_taints(&args));
         let mut result = self.execute_governed(id, args).await;
-        if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {
-            self.taint.mark(tool_name);
-        }
         if SEEN_URL_SOURCES.contains(&tool_name)
             && let Ok(tr) = &result
         {

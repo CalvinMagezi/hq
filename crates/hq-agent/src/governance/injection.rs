@@ -60,27 +60,59 @@ pub(super) fn injection_denial(
     args: &Value,
     taint: &TaintTracker,
 ) -> Option<String> {
+    injection_verdict(tool_name, args, taint).map(|v| v.message)
+}
+
+/// A call the injection policy stops, and whether the owner may allow it anyway.
+pub(super) struct Verdict {
+    /// What the model is told when nobody can be asked.
+    pub message: String,
+    /// The line at the top of the owner's card when the call is put to them instead: `Some` only
+    /// for a stop that exists because the chat read outside text. Credential material HQ keeps
+    /// for itself (SSH and cloud keys, its own config and approval key) is never offered.
+    pub ask: Option<String>,
+}
+
+fn asked_because_tainted(what: &str) -> String {
+    format!(
+        "This chat has read outside text (a web page, a file or another agent), which someone else could have written, and this call would touch {what}. Check that it is what you asked for: it runs exactly as shown, and only if you approve."
+    )
+}
+
+/// [`injection_denial`], with whether the owner could say yes to the same call on a card.
+pub(super) fn injection_verdict(
+    tool_name: &str,
+    args: &Value,
+    taint: &TaintTracker,
+) -> Option<Verdict> {
     let tainted_by = taint.source();
     let paths = candidate_paths(tool_name, args);
     match strictest_tier(paths.iter().map(PathBuf::as_path)) {
-        Some(SecretTier::Always) => return Some(always_denied_message(tool_name)),
+        Some(SecretTier::Always) => {
+            return Some(Verdict {
+                message: always_denied_message(tool_name),
+                ask: None,
+            });
+        }
         Some(SecretTier::Tainted) if tainted_by.is_some() => {
-            return Some(tainted_message(
-                tool_name,
-                "a secret file",
-                tainted_by.as_deref(),
-            ));
+            return Some(Verdict {
+                message: tainted_message(tool_name, "a secret file", tainted_by.as_deref()),
+                ask: Some(asked_because_tainted("a secret file such as .env")),
+            });
         }
         _ => {}
     }
     if TAINT_DENIED_TOOLS.contains(&tool_name)
         && let Some(source) = tainted_by.as_deref()
     {
-        return Some(tainted_message(
-            tool_name,
-            "a change to the model configuration",
-            Some(source),
-        ));
+        return Some(Verdict {
+            message: tainted_message(
+                tool_name,
+                "a change to the model configuration",
+                Some(source),
+            ),
+            ask: Some(asked_because_tainted("the model configuration")),
+        });
     }
     if tool_name != BASH_TOOL {
         return None;
@@ -88,18 +120,20 @@ pub(super) fn injection_denial(
     let source = tainted_by.as_deref()?;
     let command = args.get("command").and_then(Value::as_str)?;
     let program = outbound_network_use(command)?;
-    Some(tainted_message(
-        tool_name,
-        &format!("an outbound network connection ({program})"),
-        Some(source),
-    ))
+    let what = format!("an outbound network connection ({program})");
+    Some(Verdict {
+        message: tainted_message(tool_name, &what, Some(source)),
+        ask: Some(asked_because_tainted(&what)),
+    })
 }
 
 fn always_denied_message(tool_name: &str) -> String {
     format!(
         "Access denied: '{tool_name}' would touch credential material (SSH/cloud keys, \
-         HQ config or env files, process environments). This is a fixed security policy; \
-         ask the user to run it themselves if it is really needed."
+         HQ config or env files, process environments). HQ never reads those itself. If the \
+         owner needs a command that merely uses a login (an ssh or cloud command), run it \
+         with host_run on their computer: they approve the exact command on a card and it \
+         uses that computer's own logins."
     )
 }
 
