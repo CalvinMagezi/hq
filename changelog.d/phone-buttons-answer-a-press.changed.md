@@ -1,0 +1,1 @@
+**Phone buttons answer a press.** Filled and outlined buttons shrink and dim while pressed, approve, allow and Undo make a firm tick (off when touch feedback or animations are off), an approval being sent keeps its colour and shows a spinner, a new snackbar and the More menu fade in, and Needs you shows quiet placeholder cards while HQ answers instead of a blank page.

@@ -30,12 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -54,11 +49,6 @@ import example.hq.spike.ui.chat.blocks.BlockActions
 import example.hq.spike.ui.chat.blocks.NoteRefs
 import example.hq.spike.ui.chat.blocks.rememberCopier
 import example.hq.spike.ui.shell.HqIcons
-import example.hq.spike.ui.shell.rememberSheetMotion
-import example.hq.spike.ui.shell.scrimLayer
-import example.hq.spike.ui.shell.sheetHandle
-import example.hq.spike.ui.shell.sheetLayer
-import example.hq.spike.ui.shell.sheetScroll
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
@@ -70,24 +60,14 @@ private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp
 
 @Composable
 internal fun SheetFrame(onClose: () -> Unit, top: androidx.compose.ui.unit.Dp?, content: @Composable ColumnScope.() -> Unit) {
-    // The sheet rises when it opens and goes down before [onClose] runs, whether the person taps the dim, presses Back or pulls the
-    // handle (or the list, at its top) down. A row that closes the sheet itself still removes it at once.
-    val motion = rememberSheetMotion()
-    val latestClose by rememberUpdatedState(onClose)
-    var leaving by remember { mutableStateOf(false) }
-    val dismiss: () -> Unit = { if (!leaving) { leaving = true; motion.animateTo(0f) { latestClose(); leaving = false } } }
-    LaunchedEffect(Unit) { motion.open() }
-    BackHandler(onBack = dismiss)
+    BackHandler(onBack = onClose)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().scrimLayer(motion).background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismiss))
+        Box(Modifier.fillMaxSize().background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().then(if (top != null) Modifier.padding(top = top).fillMaxHeight() else Modifier)
-                .sheetLayer(motion).sheetScroll(motion, dismiss)
                 .clip(SheetShape).background(Mts.Surface100).imePadding().navigationBarsPadding(),
         ) {
-            Box(Modifier.fillMaxWidth().sheetHandle(motion, dismiss).padding(top = 12.dp, bottom = 12.dp)) {
-                Box(Modifier.size(width = 32.dp, height = 4.dp).align(Alignment.Center).background(Mts.Line, RoundedCornerShape(2.dp)))
-            }
+            Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(width = 32.dp, height = 4.dp).align(Alignment.CenterHorizontally).background(Mts.Line, RoundedCornerShape(2.dp)))
             content()
         }
     }

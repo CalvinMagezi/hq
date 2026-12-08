@@ -148,10 +148,7 @@ fun HqShell(
 ) {
     var current by rememberSaveable { mutableStateOf(startAt) }
     LaunchedEffect(request) { if (request != null) { current = request; onRequestHandled() } }
-    // The Needs-you layer slides away before the shell stops composing it: [layerLeaving] holds it up while it moves down.
-    var layerLeaving by remember { mutableStateOf(false) }
-    fun goToChat() { if (current == Place.Inbox) layerLeaving = true; current = Place.Chat }
-    BackHandler(enabled = current != Place.Chat) { goToChat() }
+    BackHandler(enabled = current != Place.Chat) { current = Place.Chat }
     // The Needs-you layer sits over the Chat, so the head and the bar treat Chat as the place beneath it.
     val head = ChatHead.headPlace(current)
     val narrow = ChatHead.narrow(LocalConfiguration.current.screenWidthDp)
@@ -178,16 +175,14 @@ fun HqShell(
                     dotColor = shownUsage?.let { ChatHead.dot(it.tone) },
                     openWords = shownUsage?.let { ChatHead.usageWords(wordsOf, it) },
                     stackStatus = head == Place.Chat,
-                    pill = { if (head == Place.Chat) NeedsPill(needs, narrow, onClick = { if (current == Place.Inbox) goToChat() else current = Place.Inbox }, Modifier.padding(end = 4.dp)) },
+                    pill = { if (head == Place.Chat) NeedsPill(needs, narrow, onClick = { current = if (current == Place.Inbox) Place.Chat else Place.Inbox }, Modifier.padding(end = 4.dp)) },
                 )
                 strip(current)
                 BannerSlot(attention)
                 Box(Modifier.weight(1f).fillMaxWidth().imePadding()) { content(head); aboveBar(head) }
                 if (!WindowInsets.isImeVisible) BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
             }
-            if (current == Place.Inbox || layerLeaving) {
-                NeedsLayer(open = current == Place.Inbox, onDismiss = { goToChat() }, onClosed = { layerLeaving = false }) { content(Place.Inbox) }
-            }
+            if (current == Place.Inbox) NeedsLayer(onClose = { current = Place.Chat }) { content(Place.Inbox) }
             if (moreShown) {
                 MoreMenuLayer(
                     showSearch = head in SEARCH_PLACES, onSearch = onSearch, onSpending = onSpending?.takeIf { status is Connection.Connected }, spendingHint = spendingHint,
