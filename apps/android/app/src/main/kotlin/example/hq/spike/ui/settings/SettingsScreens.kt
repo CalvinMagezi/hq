@@ -107,6 +107,8 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.UndoSnackbar
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
+import example.hq.spike.ui.theme.codeSize
 import example.hq.spike.ui.webhost.LocalOpenWeb
 import example.hq.spike.AlertPoster
 import example.hq.spike.LocalNotif
@@ -211,7 +213,7 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions, onTopicsChanged: () -
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconAction(HqIcons.ArrowBack, stringResource(R.string.notify_back), iconSize = 24.dp, onClick = actions.onBack)
-                Text(pageTitle(ui), style = HqType.ScreenTitle, color = Mts.Ink, modifier = Modifier.padding(start = 4.dp))
+                Text(pageTitle(ui), style = HqType.ScreenTitle, color = Mts.Ink, modifier = Modifier.asHeading().padding(start = 4.dp))
             }
             CompositionLocalProvider(LocalSettingsRetry provides retry) { when (ui.page) {
                 SettingsPage.Home -> Home(ui, actions)
@@ -355,7 +357,7 @@ internal fun Label(text: String, modifier: Modifier = Modifier) = Text(
     text.uppercase(),
     style = HqType.Group.copy(letterSpacing = 0.06.em),
     color = Mts.InkMuted,
-    modifier = modifier.padding(start = 16.dp, top = 20.dp, end = 16.dp, bottom = 4.dp),
+    modifier = modifier.asHeading().padding(start = 16.dp, top = 20.dp, end = 16.dp, bottom = 4.dp),
 )
 
 @Composable
@@ -586,7 +588,7 @@ internal fun Home(ui: SettingsUi, actions: SettingsActions) {
             SettingsWords.HomeCard.None -> Unit
         }
         SettingsWords.home(w, ui.snap, ui.now, ui.phone, ui.loaded, ui.backup, strip, updates, lockSet).forEachIndexed { gi, g ->
-            if (g.title.isNotBlank()) Text(g.title.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = if (gi == 0) 8.dp else 20.dp, end = 16.dp, bottom = 4.dp))
+            if (g.title.isNotBlank()) Text(g.title.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading().padding(start = 16.dp, top = if (gi == 0) 8.dp else 20.dp, end = 16.dp, bottom = 4.dp))
             g.lead?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 4.dp)) }
             Box(Modifier.padding(top = if (gi == 0) 8.dp else 16.dp)) {
                 Group {
@@ -907,7 +909,7 @@ private fun PairApp(ui: SettingsUi, actions: SettingsActions) {
             Text(SettingsWords.pairBlurb(w, platform), style = HqType.Body, color = Mts.InkMuted, textAlign = TextAlign.Center)
             val shape = RoundedCornerShape(12.dp)
             Row(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(start = 20.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(pair.code, style = HqType.H2.copy(fontFamily = FontFamily.Monospace, fontSize = 34.sp, lineHeight = 44.sp, letterSpacing = 0.06.em), color = if (expired) Mts.InkMuted else Mts.Ink, modifier = Modifier.weight(1f))
+                Text(pair.code, style = HqType.H2.copy(fontFamily = FontFamily.Monospace, fontSize = codeSize(34), lineHeight = 44.sp, letterSpacing = 0.06.em), color = if (expired) Mts.InkMuted else Mts.Ink, modifier = Modifier.weight(1f))
                 IconAction(HqIcons.Copy, stringResource(R.string.settings_copy_code), iconSize = 22.dp) { actions.onCopy(pair.code) }
             }
             if (!expired) {
@@ -966,7 +968,7 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
         Column(Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp).fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(stringResource(R.string.settings_sign_in_another_device), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.fillMaxWidth())
             if (live && code != null) {
-                Text(SettingsWords.groupCode(code.code), style = HqType.H2.copy(fontFamily = FontFamily.Monospace, fontSize = 28.sp, lineHeight = 36.sp, letterSpacing = 0.06.em), color = Mts.Ink)
+                Text(SettingsWords.groupCode(code.code), style = HqType.H2.copy(fontFamily = FontFamily.Monospace, fontSize = codeSize(28), lineHeight = 36.sp, letterSpacing = 0.06.em), color = Mts.Ink)
                 Text(SettingsWords.codeHelp(example.hq.spike.ui.shell.rememberWords(), SettingsWords.clock(left)), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
                 TextLink(stringResource(R.string.settings_new_code), Mts.BrandBlue, enabled = ui.busy == null) { actions.onNewCode() }
             } else {

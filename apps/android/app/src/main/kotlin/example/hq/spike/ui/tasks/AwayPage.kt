@@ -35,6 +35,7 @@ import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
 import java.time.Instant
 
@@ -129,12 +130,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.part(a: Away, assigne
 }
 
 @Composable
-private fun Heading(text: String) = Text(text, style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp))
+private fun Heading(text: String) = Text(text, style = HqType.H2, color = Mts.Ink, modifier = Modifier.asHeading().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp))
 
 @Composable
 private fun Section(label: Int, count: Int) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(label), style = HqType.Group, color = Mts.InkMuted)
+        Text(stringResource(label), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.asHeading())
         Box(Modifier.clip(CircleShape).background(Mts.Surface100).padding(horizontal = 8.dp, vertical = 2.dp)) { Text("$count", style = HqType.Badge, color = Mts.InkMuted) }
     }
 }

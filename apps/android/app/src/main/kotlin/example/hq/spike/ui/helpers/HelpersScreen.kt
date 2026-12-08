@@ -56,6 +56,7 @@ import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 
@@ -118,7 +119,7 @@ private fun Feed(ui: HelpersUi, actions: HelpersActions) {
         val others = live.filter { !it.own }
         items(others, key = { it.id }) { HelperCardView(it, actions) }
         if (own.isNotEmpty()) {
-            item(key = "own-title") { Text(stringResource(R.string.helpers_own_work).uppercase(), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.padding(top = 8.dp)) }
+            item(key = "own-title") { Text(stringResource(R.string.helpers_own_work).uppercase(), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.asHeading().padding(top = 8.dp)) }
             items(own, key = { it.id }) { HelperCardView(it, actions) }
         }
         if (past.isNotEmpty()) {
