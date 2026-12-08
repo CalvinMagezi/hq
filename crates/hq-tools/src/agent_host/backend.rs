@@ -327,6 +327,16 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         None
     }
 
+    /// What the desktop app on this computer shows in its terminals: spaces, folders, the agent in
+    /// each pane and its state, never a terminal's title (`desktop.look`, read-only). Only the
+    /// built-in host can say; a host too old to know the method answers `unknown_method`.
+    fn desk(&self) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot see a desktop app", self.name()),
+        })
+    }
+
     /// The folder agents started from the web run in by default on this host, created if
     /// missing: `{root, os, wsl, explorer_path}`. Only the built-in host has one.
     fn workspace(&self) -> Result<serde_json::Value, AgentHostError> {
@@ -607,6 +617,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn installed_programs(&self, names: &[String]) -> Option<Vec<String>> {
         (**self).installed_programs(names)
+    }
+    fn desk(&self) -> Result<serde_json::Value, AgentHostError> {
+        (**self).desk()
     }
     fn workspace(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).workspace()

@@ -31,6 +31,8 @@ mod client;
 #[cfg(unix)]
 mod cloud_login;
 #[cfg(unix)]
+mod desk;
+#[cfg(unix)]
 mod detect;
 #[cfg(unix)]
 mod egress;
