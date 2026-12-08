@@ -57,7 +57,7 @@ pub fn unix_socket_client(path: &std::path::Path) -> reqwest::Result<reqwest::Cl
 // (OpenRouter sends them while a model thinks) keep a live stream alive.
 
 /// How long a streaming request may wait for the provider's response headers.
-pub const STREAM_START_TIMEOUT: Duration = Duration::from_secs(120);
+pub const STREAM_START_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long an open stream may go without a single byte. Long enough for a model that thinks
 /// silently before its first word, short enough that a dead link does not hold a chat for minutes.
