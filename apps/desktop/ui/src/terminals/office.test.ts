@@ -5,7 +5,7 @@ describe('the places of each office', () => {
   test('every place is in exactly one office, and each office has some', () => {
     expect(new Set(PLACES.map((p) => p.view)).size).toBe(PLACES.length)
     expect(placesFor('front').map((p) => p.label)).toEqual(['Chat', 'Needs you', 'Notes and topics'])
-    expect(placesFor('back').map((p) => p.label)).toEqual(['Terminals', 'Tasks', 'Browser tests', 'This computer'])
+    expect(placesFor('back').map((p) => p.label)).toEqual(['Overview', 'Terminals', 'Tasks', 'Browser tests', 'This computer'])
     expect(placesFor('front').length + placesFor('back').length).toBe(PLACES.length)
     expect(OFFICES.map((o) => o.office)).toEqual(['front', 'back'])
   })
@@ -28,11 +28,12 @@ describe('the places of each office', () => {
     expect(placeOf('hub')?.label).toBe('This computer')
   })
 
-  test('the Browser tests panel counts as on show only while it covers the terminals', () => {
-    expect(whereIs('terminals', true)).toBe('tests')
-    expect(whereIs('terminals', false)).toBe('terminals')
-    expect(whereIs('web:/chat', true)).toBe('web:/chat')
-    expect(officeOf(whereIs('terminals', true))).toBe('back')
+  test('a panel counts as on show only while it covers the terminals', () => {
+    expect(whereIs('terminals', 'tests')).toBe('tests')
+    expect(whereIs('terminals', 'fleet')).toBe('fleet')
+    expect(whereIs('terminals', null)).toBe('terminals')
+    expect(whereIs('web:/chat', 'tests')).toBe('web:/chat')
+    expect(officeOf(whereIs('terminals', 'fleet'))).toBe('back')
   })
 })
 
@@ -56,8 +57,9 @@ describe('switching office', () => {
     expect(remember(mem, 'web:/chat')).toBe(mem)
   })
 
-  test('first time round: Chat in front, the terminals behind', () => {
-    expect(FIRST).toEqual({ front: 'web:/chat', back: 'terminals' })
+  test('first time round: Chat in front, the Overview behind', () => {
+    expect(FIRST).toEqual({ front: 'web:/chat', back: 'fleet' })
+    expect(other(FIRST, 'fleet')).toBe('web:/chat')
     expect(other(FIRST, 'terminals')).toBe('web:/chat')
   })
 })
