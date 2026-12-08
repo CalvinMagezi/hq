@@ -52,7 +52,7 @@ describe('where a pane stands', () => {
     expect(shortPath('/home/me/code/hq', '/home/me')).toBe('~/code/hq')
     expect(shortPath('/home/me', '/home/me')).toBe('~')
     expect(shortPath('/srv/app', '/home/me')).toBe('/srv/app')
-    expect(shortPath('/home/meow', '/home/me')).toBe('/home/meow')
+    expect(shortPath('/h/meow', '/h/me')).toBe('/h/meow')
     expect(shortPath('', '/home/me')).toBe('')
   })
 })
