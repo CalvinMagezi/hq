@@ -504,7 +504,7 @@ mod check_in_tests {
         let thread = std::thread::spawn(move || server.serve());
         for i in 0..(MAX_CHECK_IN_AGENTS + 2) {
             host.spawn(SpawnSpec::new(
-                &format!("t{i}"),
+                format!("t{i}"),
                 vec!["sh".into(), "-c".into(), format!("echo pane-{i}; sleep 30")],
                 std::env::temp_dir(),
             ))
