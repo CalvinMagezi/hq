@@ -26,7 +26,7 @@ describe('the sidebar words', () => {
   })
 
   test('a collapsed space shows one letter', () => {
-    expect(initial('kolaborate-monorepo')).toBe('K')
+    expect(initial('example-monorepo')).toBe('E')
     expect(initial('~/docs')).toBe('D')
     expect(initial('7up')).toBe('7')
     expect(initial('///')).toBe('·')
