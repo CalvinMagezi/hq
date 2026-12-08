@@ -4,6 +4,7 @@ import { plainError } from '../plainError'
 import type { Backend } from './api'
 import { crowded } from './crowd'
 import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { HOST_DOWN_ACTION, HOST_DOWN_WORDS, HOST_STARTING, nextHostState, type HostState } from './hoststate'
 import { icon, type IconName } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import { PaneTerm, setLook } from './pane'
@@ -422,6 +423,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const rows = agentRows(v)
     const crowd = crowded(v)
     const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id)]), space?.id, rows, v.reachable, current, v.helpers ?? [], idleFolded])
+    // Counted on every look, drawn or not: two misses in a row is what shows the line.
+    drawHostState(v.reachable)
     if (key === lastSide) return
     lastSide = key
     const onTerminals = current === 'terminals'
@@ -457,8 +460,34 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     agentsEl.replaceChildren(...parts)
     drawHelpers(v)
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
-    footEl.textContent = v.reachable || !hostSettled ? '' : 'The terminal host is not answering.'
   }
+
+  let hostState: HostState = { misses: 0, shown: false }
+  let hostStarting = false
+  function drawHostState(reachable: boolean): void {
+    hostState = nextHostState(hostState, reachable, hostSettled)
+    const box = $('side-state')
+    const act = $<HTMLButtonElement>('side-state-act')
+    box.hidden = !hostState.shown
+    $('side-state-text').textContent = hostStarting ? HOST_STARTING : HOST_DOWN_WORDS
+    act.textContent = HOST_DOWN_ACTION
+    act.disabled = hostStarting
+  }
+
+  $('side-state-act').addEventListener('click', () => {
+    hostStarting = true
+    drawHostState(false)
+    void backend
+      .start()
+      .catch((e) => {
+        footEl.textContent = plainError(e)
+      })
+      .then(() => {
+        hostStarting = false
+        hostState = { misses: 0, shown: false }
+        $('side-state').hidden = true
+      })
+  })
 
   function drawTabs(v: View): void {
     const space = activeSpace(v.layout)
