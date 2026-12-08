@@ -17,6 +17,11 @@ export function clock(now: Date): string {
   return `${two(now.getHours())}:${two(now.getMinutes())}`
 }
 
+/** Milliseconds until the clock's minute changes, plus a moment so it is past the change when it looks. */
+export function untilNextMinute(nowMs: number): number {
+  return 60_000 - (nowMs % 60_000) + 50
+}
+
 export function folderName(folder: string): string {
   const parts = folder.split('/').filter(Boolean)
   return parts[parts.length - 1] ?? folder
@@ -32,10 +37,23 @@ export function initial(title: string): string {
   return match ? match[0].toUpperCase() : '·'
 }
 
-/** `↓29`, `↑1`, both, or nothing. */
+/** `↓29`, `↑1`, both, `gone` for a branch whose upstream was deleted, or nothing. */
 export function distance(git: GitInfo | undefined): string {
   if (!git) return ''
+  if (git.gone) return 'gone'
   return [git.behind > 0 ? `↓${git.behind}` : '', git.ahead > 0 ? `↑${git.ahead}` : ''].filter(Boolean).join(' ')
+}
+
+/** The branch line of a space's tooltip. The counts come from the last fetch: nothing here asks the remote. */
+export function branchTip(git: GitInfo | undefined): string {
+  if (!git?.branch) return ''
+  const up = git.upstream
+  if (git.gone) return `Branch ${git.branch}: ${up ?? 'its upstream'} was deleted (usually a merged pull request)`
+  if (!up) return `Branch ${git.branch} (no upstream)`
+  const behind = git.behind > 0 ? `${git.behind} behind ${up}` : ''
+  const ahead = git.ahead > 0 ? `${git.ahead} ahead of ${up}` : ''
+  if (!behind && !ahead) return `Branch ${git.branch}, level with ${up}`
+  return `Branch ${git.branch}: ${[behind, ahead].filter(Boolean).join(', ')} (as of the last fetch)`
 }
 
 const DOTS = ['#83b3ba', '#d0b880', '#8ea7cf', '#ad97c6', '#9bb588', '#d5848b']
@@ -64,6 +82,9 @@ export interface AgentRow {
   need: PaneInfo['need']
   secs: number
 }
+
+/** `1 agent`, `3 agents`. */
+export const agentsText = (n: number): string => `${n} agent${n === 1 ? '' : 's'}`
 
 /** The panes with an agent in them, with where each lives, ready for the Agents list. */
 export function agentRows(view: View): AgentRow[] {
@@ -220,6 +241,14 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
  * it, else nothing. For the mark on the tab. */
 export function tabNeed(rows: AgentRow[], tab: string): 'blocked' | 'working' | undefined {
   const mine = rows.filter((r) => r.tab === tab)
+  if (mine.some((r) => r.need === 'blocked')) return 'blocked'
+  if (mine.some((r) => r.need === 'working')) return 'working'
+  return undefined
+}
+
+/** What a space's agents ask of the person, for the mark on its row: like `tabNeed`, for every tab at once. */
+export function spaceNeed(rows: AgentRow[], space: string): 'blocked' | 'working' | undefined {
+  const mine = rows.filter((r) => r.space === space)
   if (mine.some((r) => r.need === 'blocked')) return 'blocked'
   if (mine.some((r) => r.need === 'working')) return 'working'
   return undefined
