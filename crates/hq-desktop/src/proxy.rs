@@ -199,12 +199,30 @@ struct ProxyState {
 }
 
 impl ProxyState {
-    fn gone(&self) -> Response {
+    /// The proxy's own 502. A window loading a page gets a page that says what is wrong and asks
+    /// again by itself; the web app's own requests get the bare 502 its connection state reads.
+    fn gone(&self, headers: &HeaderMap) -> Response {
         let stopped = self
             .you_stopped
             .as_ref()
             .is_some_and(|f| f.load(Ordering::SeqCst));
-        upstream_gone(stopped)
+        let mut res = upstream_gone(stopped);
+        if crate::gone_page::is_page_load(headers) {
+            let why = if stopped {
+                crate::gone_page::Why::Stopped
+            } else {
+                crate::gone_page::Why::Gone
+            };
+            let html = crate::gone_page::page(why, self.phone_hub);
+            *res.body_mut() = Body::from(html);
+            res.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            );
+            res.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        }
+        res
     }
 }
 
@@ -329,6 +347,7 @@ fn is_hop_by_hop(name: &HeaderName) -> bool {
 
 async fn forward(state: &ProxyState, req: Request) -> Response {
     let (parts, body) = req.into_parts();
+    let page_headers = parts.headers.clone();
     let path = parts
         .uri
         .path_and_query()
@@ -353,7 +372,7 @@ async fn forward(state: &ProxyState, req: Request) -> Response {
         Ok(r) => r,
         Err(e) => {
             tracing::debug!("proxy: upstream unreachable: {e}");
-            return state.gone();
+            return state.gone(&page_headers);
         }
     };
     let mut response = Response::builder().status(upstream.status());
@@ -455,7 +474,7 @@ async fn websocket(state: &ProxyState, req: Request) -> Response {
     let connected =
         tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request)).await;
     let Ok(Ok((upstream, _))) = connected else {
-        return state.gone();
+        return state.gone(&HeaderMap::new());
     };
     upgrade.on_upgrade(move |client| pump(client, upstream))
 }

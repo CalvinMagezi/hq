@@ -13,6 +13,7 @@ pub mod chooser;
 pub mod claude;
 pub mod desktop;
 pub mod downloads;
+pub mod gone_page;
 pub mod helpers;
 pub mod host;
 pub mod menu;
