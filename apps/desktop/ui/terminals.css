@@ -188,6 +188,9 @@ input { font: inherit; color: inherit; }
 #update-versions .uv-row { display: flex; justify-content: space-between; gap: 8px; padding: 1px 0; }
 #update-versions .uv-build { color: var(--ink); }
 #update-versions .uv-behind .uv-build { color: var(--danger); }
+#update-versions .uv-waiting .uv-build { color: #d9a441; }
+#update-versions .uv-act { display: block; width: 100%; margin: 3px 0 5px; padding: 4px 6px; border-radius: 5px; background: var(--bg, #1c1d21); color: var(--ink); font-size: 11px; text-align: left; border: 1px solid var(--row-line, #3a3b40); }
+#update-versions .uv-act:hover { filter: brightness(1.15); }
 #update-versions .uv-unknown .uv-build { color: var(--dim); }
 #update-versions .uv-note { padding: 0 0 3px; font-size: 10.5px; }
 #app.rail #update-versions { display: none; }

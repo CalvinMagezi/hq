@@ -382,3 +382,36 @@ fn only_a_stale_empty_host_is_moved_to_the_new_build() {
     assert!(!j(serde_json::json!({"binary_stale": false, "agents": 0})));
     assert!(!j(serde_json::json!({"agents": 0})));
 }
+
+#[test]
+fn restarting_the_terminal_host_says_why_when_there_is_none_to_end() {
+    let w = world();
+    let s = Signer::new(1);
+    let u = updater(
+        &w,
+        &s,
+        Build::new(Some("0.9.1-main.1003"), None),
+        net(HashMap::new()),
+        String::new(),
+    );
+    assert!(
+        u.restart_terminal_host()
+            .unwrap_err()
+            .contains("no terminal host")
+    );
+    let mut o = u.opts.clone();
+    o.idle_host_dir = Some(w.desktop.join("no-such-host"));
+    let u = Updater::new(
+        o,
+        Arc::new(net(HashMap::new())),
+        Arc::new(FakeRun {
+            version: String::new(),
+            calls: Mutex::new(Vec::new()),
+        }),
+    );
+    assert!(
+        u.restart_terminal_host()
+            .unwrap_err()
+            .contains("not running")
+    );
+}
