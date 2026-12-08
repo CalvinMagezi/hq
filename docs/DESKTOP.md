@@ -74,9 +74,20 @@ terminals back in front of an HQ view.
 
 **Notices.** When an agent in one of your terminals stops to ask you something, or finishes after at
 least fifteen seconds of work, and you are not looking at that pane, macOS shows a notice ("Claude
-needs you", "in hq"). It names the agent and the space, never anything the agent printed, comes from
-`osascript` (so it is shown as Script Editor) and goes nowhere else. The same pane is not announced
+needs you", "in hq"). It names the agent and the space, never anything the agent printed, is posted as HQ
+itself (HQ's name and icon, listed under System Settings, Notifications; the first start asks once
+for permission, and "Don't allow" is respected) and goes nowhere else. Only a bare binary from
+`cargo run`, or a notice macOS refuses, falls back to `osascript`, which can only show as Script Editor. The same pane is not announced
 twice within thirty seconds. It keeps working with the window closed.
+
+Several at once are one notice: news waits four seconds for company, so four agents that stop together read
+"4 agents need you" ("Claude in hq, Codex in api and 2 more"), and needing you and finishing are said apart.
+A click shows the pane (the first one, for a group). A notice for a question you then answer, or open,
+is taken off the screen, and a group stays while anyone in it still waits. Everything is stacked together
+in Notification Center. The Dock icon shows how many of your terminals wait for you, plus what waits in HQ's Needs you (the web app leads its page title with it, "(3) Chat · HQ", and the app reads that while the HQ page is open), whatever the choice
+below. On This computer, Notices chooses how much to hear (needs me or finished, only when an agent needs
+me, or none) and whether it makes a sound; the choice is `~/.hq/desktop/notices.json`. When macOS has not
+been answered or says no, the same place says so and, for a refusal, opens System Settings.
 
 **HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
 

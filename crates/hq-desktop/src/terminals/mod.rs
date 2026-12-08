@@ -9,6 +9,7 @@ pub mod git;
 pub mod layout;
 pub mod links;
 pub mod menu;
+pub mod notice_prefs;
 pub mod notices;
 pub mod own_host;
 pub mod presence_out;

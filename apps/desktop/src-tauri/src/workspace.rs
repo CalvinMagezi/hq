@@ -359,6 +359,14 @@ async fn show_main_page(
     let view = window
         .add_child(
             WebviewBuilder::new(MAIN, WebviewUrl::External(parsed))
+                // The web app leads its title with how many things wait for the person, "(3) Chat
+                // · HQ"; the Dock icon adds that to the terminals waiting.
+                .on_document_title_changed(|webview, title| {
+                    crate::notify::web_waiting(
+                        webview.app_handle(),
+                        hq_desktop::window::title_waiting(&title),
+                    );
+                })
                 // The window's sidebar is the one navigation: hide the page's own rail and bottom bar.
                 .initialization_script(hq_desktop::window::ONE_NAVIGATION_SCRIPT)
                 .on_page_load(move |_, payload| {
