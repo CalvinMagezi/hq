@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tauri::webview::{DownloadEvent, NewWindowResponse, Webview, WebviewBuilder};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, Webview, WebviewBuilder};
 use tauri::window::WindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, Window};
 
@@ -153,8 +153,10 @@ pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result
             reveal(app, CONTROL, MAIN);
         }
         View::Web(path) => {
-            show_main_page(app, &window, desktop, path).await?;
-            reveal(app, MAIN, CONTROL);
+            // A view just made is still blank; it reveals itself once its page has loaded.
+            if show_main_page(app, &window, desktop, path).await? == MainView::Ready {
+                reveal(app, MAIN, CONTROL);
+            }
         }
     }
     *app.state::<Current>().0.lock().unwrap() = view.clone();
@@ -294,12 +296,18 @@ fn move_within(view: &Webview, origin: &str, path: &str) -> bool {
         && hq_desktop::window::move_script(path).is_some_and(|script| view.eval(script).is_ok())
 }
 
+#[derive(PartialEq)]
+enum MainView {
+    Ready,
+    Loading,
+}
+
 async fn show_main_page(
     app: &AppHandle,
     window: &Window,
     desktop: &Desktop,
     path: &str,
-) -> Result<(), String> {
+) -> Result<MainView, String> {
     let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
     if let Some(view) = overlay(app, MAIN) {
         if path != "/" && !move_within(&view, &origin, path) {
@@ -312,7 +320,7 @@ async fn show_main_page(
                 .map_err(|_| "the proxy address is not a URL".to_string())?;
             view.navigate(parsed).map_err(|e| e.to_string())?;
         }
-        return Ok(());
+        return Ok(MainView::Ready);
     }
     let url = desktop
         .main_window_url_at(path)
@@ -325,9 +333,16 @@ async fn show_main_page(
     let pending = Arc::new(hq_desktop::downloads::PendingDownloads::default());
     let size = logical_size(window).map_err(|e| e.to_string())?;
     let r = model::stage(sidebar(app), size.width, size.height);
-    window
+    let loaded = app.clone();
+    let view = window
         .add_child(
             WebviewBuilder::new(MAIN, WebviewUrl::External(parsed))
+                .on_page_load(move |_, payload| {
+                    let finished = payload.event() == PageLoadEvent::Finished;
+                    if finished && matches!(current(&loaded), View::Web(_)) {
+                        reveal(&loaded, MAIN, CONTROL);
+                    }
+                })
                 .on_navigation(move |url| {
                     hq_desktop::window::navigation_allowed(url.as_str(), &origin)
                 })
@@ -373,5 +388,6 @@ async fn show_main_page(
             LogicalSize::new(r.w, r.h),
         )
         .map_err(|e| e.to_string())?;
-    Ok(())
+    view.hide().map_err(|e| e.to_string())?;
+    Ok(MainView::Loading)
 }

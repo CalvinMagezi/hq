@@ -120,6 +120,18 @@ pub fn link_path(link: &str) -> Option<String> {
     linkable.then(|| main_path_allowed(&path)).flatten()
 }
 
+/// The terminal pane an `hq://terminals/<pane>` link names, or none. Showing a pane is all the link
+/// can do: nothing is typed into it.
+pub fn link_pane(link: &str) -> Option<&str> {
+    let pane = link.strip_prefix("hq://terminals/")?;
+    let number = pane.strip_prefix('t')?;
+    let plain = (1..=MAX_PANE_DIGITS).contains(&number.len())
+        && number.bytes().all(|b| b.is_ascii_alphanumeric());
+    plain.then_some(pane)
+}
+
+const MAX_PANE_DIGITS: usize = 12;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +219,23 @@ mod tests {
         assert!(script.contains("else if (location.pathname !== '/chat')"));
         assert!(script.contains("history.pushState("));
         assert_eq!(move_script("/chat';alert(1);'"), None);
+    }
+
+    #[test]
+    fn a_pane_link_names_one_pane_and_nothing_else() {
+        assert_eq!(link_pane("hq://terminals/t43"), Some("t43"));
+        for bad in [
+            "hq://terminals",
+            "hq://terminals/",
+            "hq://terminals/t",
+            "hq://terminals/43",
+            "hq://terminals/t1/x",
+            "hq://terminals/t1?run=x",
+            "hq://terminals/t1234567890123",
+            "hq://chat",
+        ] {
+            assert_eq!(link_pane(bad), None, "{bad}");
+        }
     }
 
     #[test]
