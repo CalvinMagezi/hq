@@ -13,6 +13,10 @@ export interface Backend {
   complete(typed: string): Promise<string[]>
   /** The Mac's own folder panel; `null` when it is cancelled. */
   chooseFolder(): Promise<string | null>
+  /** Shows a space's folder in Finder. */
+  reveal(space: string): Promise<void>
+  /** Files or folders dropped on the window, with where (in CSS pixels from its top left). */
+  onDrop(handler: (paths: string[], x: number, y: number) => void): Promise<() => void>
   /** Tells the shell how wide the sidebar is, so the pages over the stage start where it ends. */
   setSidebar(width: number): Promise<number>
   /** Shows a view of the stage: `terminals`, `hub` or `web:/chat`. */

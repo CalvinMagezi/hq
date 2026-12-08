@@ -2,9 +2,10 @@
 // textContent, never as markup.
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { PaneTerm } from './pane'
+import * as recent from './recent'
 import * as side from './sidebar'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
 import type { Action, Space, Tab, View } from './types'
@@ -67,6 +68,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let stopped = false
   let sidebar = side.load(localStorage)
   let dragging = false
+  let recents = recent.load(localStorage)
+  let idleFolded = localStorage.getItem('hq.idle-folded') === '1'
   const unlisteners: Array<() => void> = []
   /** Settles when the terminal host runs (or could not be started, which the foot says). */
   let hostSettled = false
@@ -252,11 +255,63 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       void act({ type: 'close_space', space: space.id })
     })
     row.append(close)
+    row.addEventListener('contextmenu', (e) => {
+      e.preventDefault()
+      openMenu(e.clientX, e.clientY, [
+        { label: 'Rename', run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
+        { label: 'Copy path', run: () => void copy(space.folder) },
+        { label: 'Show in Finder', run: () => void backend.reveal(space.id).catch((err) => (footEl.textContent = String(err))) },
+        { label: 'Close space', run: () => void act({ type: 'close_space', space: space.id }) },
+      ])
+    })
     row.addEventListener('click', () => {
       // Already the one on show: nothing to do, and the row stays put so a double-click can rename it.
       if (!on || current !== 'terminals') void act({ type: 'show_space', space: space.id })
     })
     return row
+  }
+
+  // ---- the right-click menu ------------------------------------------------------------------
+  let menuEl: HTMLElement | undefined
+  function closeMenu(): void {
+    menuEl?.remove()
+    menuEl = undefined
+  }
+  function openMenu(x: number, y: number, items: Array<{ label: string; run: () => void }>): void {
+    closeMenu()
+    const el = h(doc, 'div', 'menu', '', { role: 'menu' })
+    for (const item of items) {
+      const b = h(doc, 'button', '', item.label, { type: 'button', role: 'menuitem' })
+      b.addEventListener('click', () => {
+        closeMenu()
+        item.run()
+      })
+      el.append(b)
+    }
+    doc.body.append(el)
+    // Kept inside the window.
+    el.style.left = `${Math.max(4, Math.min(x, window.innerWidth - el.offsetWidth - 4))}px`
+    el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 4))}px`
+    menuEl = el
+  }
+  doc.addEventListener('pointerdown', (e) => {
+    if (menuEl && !menuEl.contains(e.target as Node)) closeMenu()
+  })
+  doc.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeMenu()
+  })
+  window.addEventListener('blur', closeMenu)
+
+  async function copy(text: string): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(text)
+      footEl.textContent = `Copied ${text}`
+      setTimeout(() => {
+        if (footEl.textContent === `Copied ${text}`) footEl.textContent = ''
+      }, 2500)
+    } catch (e) {
+      footEl.textContent = `Could not copy: ${String(e)}`
+    }
   }
 
   function hqRow(entry: (typeof HQ_VIEWS)[number]): HTMLElement {
@@ -311,7 +366,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const space = activeSpace(v.layout)
     const rows = agentRows(v)
     const crowd = crowded(v)
-    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id)]), space?.id, rows, v.reachable, current, v.helpers ?? []])
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id)]), space?.id, rows, v.reachable, current, v.helpers ?? [], idleFolded])
     if (key === lastSide) return
     lastSide = key
     const onTerminals = current === 'terminals'
@@ -321,16 +376,28 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const focusedPane = focused()
     const g = groups(rows)
     const parts: HTMLElement[] = []
-    const section = (title: string, cls: string, items: AgentRow[]) => {
+    const section = (title: string, cls: string, items: AgentRow[], foldable = false) => {
       if (items.length === 0) return
-      parts.push(h(doc, 'div', `group ${cls}`, title, {}))
-      const count = h(doc, 'span', '', String(items.length))
-      parts[parts.length - 1].append(count)
+      const head = h(doc, 'div', `group ${cls}${foldable ? ' fold' : ''}`, title, {})
+      head.append(h(doc, 'span', '', String(items.length)))
+      if (foldable) {
+        head.setAttribute('role', 'button')
+        head.title = idleFolded ? 'Show these agents' : 'Hide these agents'
+        head.prepend(icon(doc, idleFolded ? 'right' : 'down', 10))
+        head.addEventListener('click', () => {
+          idleFolded = !idleFolded
+          localStorage.setItem('hq.idle-folded', idleFolded ? '1' : '0')
+          lastSide = ''
+          if (view) drawSide(view)
+        })
+      }
+      parts.push(head)
+      if (foldable && idleFolded) return
       for (const r of items) parts.push(agentRow(r, onTerminals && r.pane === focusedPane))
     }
     section('Needs you', 'blocked', g.blocked)
     section('Working', 'working', g.working)
-    section('Idle', 'idle', g.idle)
+    section('Idle', 'idle', g.idle, true)
     if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
     agentsEl.replaceChildren(...parts)
     drawHelpers(v)
@@ -342,7 +409,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const space = activeSpace(v.layout)
     const tab = activeTab(space)
     const labels = space?.tabs.map((t) => tabLabel(t, v.panes[t.focus])) ?? []
-    const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id)])
+    const rows = agentRows(v)
+    const needs = space?.tabs.map((t) => tabNeed(rows, t.id)) ?? []
+    const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id), needs])
     if (key !== lastTabs) {
       lastTabs = key
       const items: HTMLElement[] = (space?.tabs ?? []).map((t, i) => {
@@ -352,6 +421,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
           e.stopPropagation()
           renameIn(labelEl, t.name ?? labels[i], (name) => void act({ type: 'rename_tab', tab: t.id, name }))
         })
+        const need = needs[i]
+        if (need) {
+          const mark = h(doc, 'span', 'mark')
+          mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
+          mark.title = need === 'working' ? 'An agent here is working' : 'An agent here needs you'
+          el.append(mark)
+        }
         el.append(labelEl)
         const close = h(doc, 'button', 'close', '×', { title: 'Close terminal', 'aria-label': 'Close terminal' })
         close.addEventListener('click', (e) => {
@@ -518,8 +594,25 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     markFocus()
   }
 
+  /** Makes a space of `folder`, remembering it for the picker. */
+  async function openFolder(folder: string): Promise<void> {
+    show(await backend.act({ type: 'new_space', folder }))
+    recents = recent.remember(recents, folder)
+    recent.save(localStorage, recents)
+    closeNewSpace()
+  }
+
   async function suggest(): Promise<void> {
     const found = await backend.complete(wholePath(newSpaceInput.value)).catch(() => [])
+    const typed = wholePath(newSpaceInput.value)
+    const open = view?.layout.spaces.map((sp) => sp.folder) ?? []
+    const again = typed === '~/' || typed === '' ? recent.offer(recents, open) : []
+    const previous = again.map((path) => {
+      const row = h(doc, 'button', 'row recent', folderName(path), { type: 'button', title: path })
+      row.prepend(icon(doc, 'folder', 13))
+      row.addEventListener('click', () => void openFolder(path).catch((err) => (newSpaceError.textContent = String(err))))
+      return row
+    })
     const rows = found.map((path) => {
       const row = h(doc, 'button', 'row', folderName(path), { type: 'button', title: path })
       row.addEventListener('click', () => {
@@ -529,7 +622,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       })
       return row
     })
-    newSpaceList.replaceChildren(...rows)
+    const lead = previous.length > 0 ? [h(doc, 'div', 'group', 'Recent'), ...previous, ...(rows.length > 0 ? [h(doc, 'div', 'group', 'Folders')] : [])] : []
+    newSpaceList.replaceChildren(...lead, ...rows)
   }
 
   newSpaceInput.addEventListener('input', () => {
@@ -558,8 +652,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     } else if (e.key === 'Enter') {
       e.preventDefault()
       try {
-        show(await backend.act({ type: 'new_space', folder: wholePath(newSpaceInput.value) }))
-        closeNewSpace()
+        await openFolder(wholePath(newSpaceInput.value))
       } catch (err) {
         newSpaceError.textContent = String(err)
       }
@@ -573,8 +666,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         newSpaceInput.focus()
         return
       }
-      show(await backend.act({ type: 'new_space', folder: picked }))
-      closeNewSpace()
+      await openFolder(picked)
     } catch (err) {
       newSpaceError.textContent = String(err)
     }
@@ -687,6 +779,28 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const timers = [beat, setInterval(() => void refresh(), POLL_MS), setInterval(drawStatus, CLOCK_MS)]
   void backend.onPane((event) => (watched?.term.id === event.pane ? watched.term : terms.get(event.pane))?.handle(event)).then((u) => unlisteners.push(u))
   void backend.onCommand(run).then((u) => unlisteners.push(u))
+  // Files dropped from Finder: on the sidebar a folder becomes a space; on a terminal the paths are
+  // typed there, quoted, as Terminal does.
+  void backend
+    .onDrop((paths, x) => {
+      if (current !== 'terminals' || paths.length === 0) return
+      if (x < side.shown(sidebar)) {
+        void (async () => {
+          for (const path of paths) {
+            try {
+              await openFolder(path)
+            } catch (e) {
+              footEl.textContent = String(e)
+            }
+          }
+        })()
+      } else {
+        // Over a helper's view, the paths go to the helper (a watched one takes no typing).
+        const target = watched ? watched.term : terms.get(focused() ?? '')
+        target?.paste(`${paths.map(shellQuote).join(' ')} `)
+      }
+    })
+    .then((u) => unlisteners.push(u))
   void backend
     .onView((name) => {
       current = name
