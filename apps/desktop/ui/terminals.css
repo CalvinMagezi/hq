@@ -66,6 +66,7 @@ input { font: inherit; color: inherit; }
 .close { display: none; width: 16px; height: 16px; color: var(--muted); border-radius: 3px; line-height: 14px; }
 .row .close { position: absolute; right: 6px; top: 50%; margin-top: -8px; background: var(--row); }
 .row:hover .close { display: flex; align-items: center; justify-content: center; }
+.close.armed { display: flex !important; opacity: 1 !important; width: auto; padding: 0 6px; font-size: 11px; white-space: nowrap; background: #3a2326; color: var(--danger); align-items: center; }
 .close:hover { background: #333336; color: var(--ink); }
 .group { padding: 10px 8px 4px; color: var(--muted); font-size: 11px; font-weight: 600; display: flex; gap: 6px; }
 .group span { color: var(--dim); font-weight: 400; }

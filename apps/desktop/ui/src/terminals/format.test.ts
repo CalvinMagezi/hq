@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { untilNextMinute, spaceNeed, agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { agentsText, untilNextMinute, spaceNeed, agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -223,5 +223,12 @@ describe('a dropped path for the shell', () => {
     expect(shellQuote('/Users/me/My Files/a b.txt')).toBe("'/Users/me/My Files/a b.txt'")
     expect(shellQuote("/tmp/it's")).toBe("'/tmp/it'\\''s'")
     expect(shellQuote('/tmp/$(rm -rf x)')).toBe("'/tmp/$(rm -rf x)'")
+  })
+})
+
+describe('agent counts in words', () => {
+  test('one agent, many agents', () => {
+    expect(agentsText(1)).toBe('1 agent')
+    expect(agentsText(3)).toBe('3 agents')
   })
 })

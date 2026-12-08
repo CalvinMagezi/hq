@@ -2,7 +2,7 @@
 // textContent, never as markup.
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentColor, agentName, agentRows, clock, distance, untilNextMinute, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, spaceNeed, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentColor, agentName, agentsText, agentRows, clock, distance, untilNextMinute, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, spaceNeed, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import { PaneTerm, setLook } from './pane'
@@ -298,7 +298,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     drawStatus()
   }
 
-  function spaceRow(space: Space, on: boolean, v: View, shared: string[] | undefined, need: 'blocked' | 'working' | undefined): HTMLElement {
+  function spaceRow(space: Space, on: boolean, v: View, shared: string[] | undefined, rows: AgentRow[]): HTMLElement {
+    const need = spaceNeed(rows, space.id)
+    const here = rows.filter((r) => r.space === space.id).length
     const git = v.git[space.id]
     const title = spaceTitle(space)
     const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, git?.branch ? `Branch ${git.branch}` : '', shared ? `${shared.length} agents work in this folder now: ${shared.join(', ')}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
@@ -332,10 +334,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
     const close = h(doc, 'button', 'close', '', { title: 'Close space', 'aria-label': 'Close space' })
     close.append(icon(doc, 'close', 11))
-    close.addEventListener('click', (e) => {
-      e.stopPropagation()
-      void act({ type: 'close_space', space: space.id })
-    })
+    guardedClose(close, here, () => void act({ type: 'close_space', space: space.id }))
     row.append(close)
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault()
@@ -343,7 +342,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         { label: 'Rename', run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
         { label: 'Copy path', run: () => void copy(space.folder) },
         { label: 'Show in Finder', run: () => void backend.reveal(space.id).catch((err) => (footEl.textContent = String(err))) },
-        { label: 'Close space', run: () => void act({ type: 'close_space', space: space.id }) },
+        { label: here > 0 ? `Close space (ends ${agentsText(here)})` : 'Close space', run: () => void act({ type: 'close_space', space: space.id }) },
       ])
     })
     row.addEventListener('click', () => {
@@ -376,6 +375,28 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     e.preventDefault()
     t.click()
   })
+
+  /** A close button that ends `agents` agents asks once more: the first tap says so, the second closes.
+   * With no agent in it, one tap closes. The ask lapses after a few seconds. */
+  function guardedClose(btn: HTMLElement, agents: number, close: () => void): void {
+    let lapse: ReturnType<typeof setTimeout> | undefined
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      if (agents === 0 || btn.classList.contains('armed')) {
+        clearTimeout(lapse)
+        return close()
+      }
+      const was = [...btn.childNodes]
+      btn.classList.add('armed')
+      btn.replaceChildren(`End ${agentsText(agents)}?`)
+      btn.title = 'Click again to close'
+      lapse = setTimeout(() => {
+        btn.classList.remove('armed')
+        btn.replaceChildren(...was)
+        btn.title = btn.getAttribute('aria-label') ?? ''
+      }, 3500)
+    })
+  }
 
   // ---- the right-click menu ------------------------------------------------------------------
   let menuEl: HTMLElement | undefined
@@ -489,7 +510,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     lastSide = key
     const keep = scrollOf(spacesEl, agentsBlock, helpersBlock)
     const onTerminals = current === 'terminals'
-    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id), spaceNeed(rows, s.id)))
+    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id), rows))
     hqEl.replaceChildren(...HQ_VIEWS.map(hqRow))
     spacesEl.replaceChildren(...list)
     const focusedPane = focused()
@@ -550,10 +571,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         }
         el.append(labelEl)
         const close = h(doc, 'button', 'close', '×', { title: 'Close terminal', 'aria-label': 'Close terminal' })
-        close.addEventListener('click', (e) => {
-          e.stopPropagation()
-          void act({ type: 'close_tab', tab: t.id })
-        })
+        guardedClose(close, rows.filter((r) => r.tab === t.id).length, () => void act({ type: 'close_tab', tab: t.id }))
         el.append(close)
         el.addEventListener('click', () => {
           if (t.id !== tab?.id || current !== 'terminals') void act({ type: 'show_tab', tab: t.id })

@@ -94,6 +94,9 @@ export function agentColor(kind: string | null | undefined): string {
   return (kind && KINDS[kind]?.color) || OTHER_KIND
 }
 
+/** `1 agent`, `3 agents`. */
+export const agentsText = (n: number): string => `${n} agent${n === 1 ? '' : 's'}`
+
 export const hasCrab = (kind: string | null | undefined): boolean => kind === 'claude'
 
 /** The panes with an agent in them, with where each lives, ready for the Agents list. */
