@@ -1,7 +1,8 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
 import type { Backend } from './api'
-import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow } from './format'
+import { crowded } from './crowd'
+import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, helperGroups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { PaneTerm } from './pane'
 import * as side from './sidebar'
@@ -37,8 +38,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const hqEl = $('hq-views')
   const spacesEl = $('spaces')
   const agentsEl = $('agents')
+  const helpersEl = $('helpers')
+  const helpersBlock = $('helpers-block')
   const tabsEl = $('tabs')
   const stage = $('stage')
+  const helperView = $('helper-view')
+  const hvBody = $('hv-body')
+  const hvTake = $<HTMLButtonElement>('hv-take')
   const empty = $('empty')
   const footEl = $('side-foot')
   const newSpace = $('new-space')
@@ -51,6 +57,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** When each pane was last on screen. */
   const used = new Map<string, number>()
   const dividers: HTMLElement[] = []
+  /** The helper being looked at, over the stage. */
+  let watched: { name: string; term: PaneTerm } | undefined
   let lastSide = ''
   /** What the stage shows: `terminals`, `hub` or `web:/…`. */
   let current = 'terminals'
@@ -105,7 +113,45 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     await backend.show('terminals').catch(() => undefined)
   }
 
+  function closeHelper(): void {
+    if (!watched) return
+    watched.term.dispose()
+    watched = undefined
+    helperView.hidden = true
+    hvBody.replaceChildren()
+    markFocus()
+  }
+
+  /** Looks at a helper's terminal as it is now. It is read only until the person takes it over. */
+  async function watchHelper(r: HelperRow, starter: string): Promise<void> {
+    await toTerminals()
+    closeHelper()
+    const name = r.name
+    const term = new PaneTerm(`h:${name}`, backend, { finished: () => undefined, focused: () => undefined }, doc, { watching: true })
+    watched = { name, term }
+    $('hv-title').textContent = r.label
+    $('hv-state').textContent = `Watching. ${starter}`
+    hvTake.hidden = false
+    hvTake.disabled = false
+    hvBody.append(term.el)
+    place(term.el, { x: 0, y: 0, w: 1, h: 1 })
+    helperView.hidden = false
+    term.start(hostReady)
+  }
+
+  hvTake.addEventListener('click', () => {
+    if (!watched) return
+    hvTake.hidden = true
+    $('hv-state').textContent = 'You are driving this helper. HQ may still send it input.'
+    watched.term.takeOver()
+  })
+  $('hv-close').addEventListener('click', closeHelper)
+  doc.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && watched && !helperView.hidden && hvTake.hidden === false) closeHelper()
+  })
+
   async function act(action: Action): Promise<void> {
+    closeHelper()
     try {
       await toTerminals()
       show(await backend.act(action))
@@ -172,10 +218,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     drawStatus()
   }
 
-  function spaceRow(space: Space, on: boolean, v: View): HTMLElement {
+  function spaceRow(space: Space, on: boolean, v: View, shared?: string[]): HTMLElement {
     const git = v.git[space.id]
     const title = spaceTitle(space)
-    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, git?.branch ? `Branch ${git.branch}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
+    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, git?.branch ? `Branch ${git.branch}` : '', shared ? `${shared.length} agents work in this folder now: ${shared.join(', ')}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id, title: tip })
     const dot = h(doc, 'span', 'dot', initial(title))
     dot.style.background = dotColor(space.id)
@@ -188,6 +234,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     line.append(nameEl)
     const dist = distance(git)
     if (dist) line.append(h(doc, 'span', 'dist', dist))
+    // Only a hint: two agents in one folder is often on purpose. The tooltip says who.
+    if (shared) line.append(h(doc, 'span', 'crowd', `${shared.length} agents`))
+    if (shared) row.classList.add('crowded')
     const stack = h(doc, 'span', 'stack')
     stack.append(line)
     if (git?.branch) {
@@ -233,14 +282,40 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     return row
   }
 
+  function helperRow(r: HelperRow, starter: string): HTMLElement {
+    const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
+    row.addEventListener('click', () => void watchHelper(r, starter))
+    const state = r.need === 'working' ? 'working' : r.need === 'blocked' ? 'needs you' : r.need === 'done' ? 'finished its turn' : 'idle'
+    row.title = [r.label, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
+    const mark = h(doc, 'span', 'mark')
+    if (r.need === 'working') mark.append(h(doc, 'span', 'spin'))
+    else if (r.need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
+    else mark.append(h(doc, 'span', 'ring'))
+    row.append(h(doc, 'span', 'crab helper'), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), mark)
+    return row
+  }
+
+  function drawHelpers(v: View): void {
+    const found = helperGroups(v.helpers ?? [])
+    helpersBlock.hidden = found.length === 0
+    $('helper-count').textContent = found.length > 0 ? String(found.reduce((n, g) => n + g.rows.length, 0)) : ''
+    const parts: HTMLElement[] = []
+    for (const g of found) {
+      parts.push(h(doc, 'div', 'group', g.title))
+      for (const r of g.rows) parts.push(helperRow(r, g.title))
+    }
+    helpersEl.replaceChildren(...parts)
+  }
+
   function drawSide(v: View): void {
     const space = activeSpace(v.layout)
     const rows = agentRows(v)
-    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id]]), space?.id, rows, v.reachable, current])
+    const crowd = crowded(v)
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id)]), space?.id, rows, v.reachable, current, v.helpers ?? []])
     if (key === lastSide) return
     lastSide = key
     const onTerminals = current === 'terminals'
-    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v))
+    const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id)))
     hqEl.replaceChildren(...HQ_VIEWS.map(hqRow))
     spacesEl.replaceChildren(...list)
     const focusedPane = focused()
@@ -258,6 +333,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     section('Idle', 'idle', g.idle)
     if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
     agentsEl.replaceChildren(...parts)
+    drawHelpers(v)
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
     footEl.textContent = v.reachable || !hostSettled ? '' : 'The terminal host is not answering.'
   }
@@ -308,6 +384,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     for (const [id, t] of terms) {
       t.el.classList.toggle('focus', id === tab?.focus)
       t.el.classList.toggle('solo', solo)
+    }
+    // A helper's view is in front: the keyboard stays with it once it is taken over, else nowhere.
+    if (watched) {
+      if (hvTake.hidden) watched.term.focus()
+      return
     }
     // Not while a field (the new space folder, a name being typed) has the keyboard.
     if (tab && !(doc.activeElement instanceof HTMLInputElement)) terms.get(tab.focus)?.focus()
@@ -604,7 +685,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   window.addEventListener('focus', wake)
 
   const timers = [beat, setInterval(() => void refresh(), POLL_MS), setInterval(drawStatus, CLOCK_MS)]
-  void backend.onPane((event) => terms.get(event.pane)?.handle(event)).then((u) => unlisteners.push(u))
+  void backend.onPane((event) => (watched?.term.id === event.pane ? watched.term : terms.get(event.pane))?.handle(event)).then((u) => unlisteners.push(u))
   void backend.onCommand(run).then((u) => unlisteners.push(u))
   void backend
     .onView((name) => {
@@ -626,6 +707,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       window.removeEventListener('focus', wake)
       for (const u of unlisteners) u()
       resizer.disconnect()
+      closeHelper()
       for (const t of terms.values()) t.dispose()
       terms.clear()
     },

@@ -1,0 +1,1 @@
+**The desktop sidebar marks a space when more than one agent works in its folder.** A small amber "2 agents" tag shows on the space, and its tooltip names them, including HQ helpers working there. It only informs; nothing is blocked.
