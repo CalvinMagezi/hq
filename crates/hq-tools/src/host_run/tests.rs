@@ -351,3 +351,159 @@ fn merging_a_pull_request_is_steered_to_pr_merge() {
         assert_eq!(refusal(&probe_call(argv.clone())), None, "{argv}");
     }
 }
+
+/// A scripted host for background runs: logs every call, starts nothing, and answers
+/// `agent get <name>` from `agent.json` beside it (absent: no such agent).
+fn job_host() -> (tempfile::TempDir, Host) {
+    let dir = tempfile::tempdir().unwrap();
+    let script = r#"#!/bin/sh
+d="$(dirname "$0")"
+echo "$@" >> "$d/calls.log"
+case "$1 $2" in
+  "agent get")
+    if [ -e "$d/agent.json" ]; then cat "$d/agent.json"; else echo '{"error":{"code":"agent_not_found","message":"no"}}' >&2; exit 1; fi ;;
+  "workspace close") echo '{"result":{}}' ;;
+  *) echo '{"result":{}}' ;;
+esac
+"#;
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host: Host = Arc::new(
+        ScriptedHost::new(path)
+            .named("laptop")
+            .without_binary_preflight(),
+    );
+    (dir, host)
+}
+
+fn background_call() -> Value {
+    json!({
+        "host": "laptop",
+        "cwd": "/Users/alice/project",
+        "argv": ["cargo", "nextest", "run", "--workspace"],
+        "background": true,
+    })
+}
+
+fn main_chat(db: &hq_db::Database) -> Vec<String> {
+    db.with_conn(|c| {
+        let main = hq_db::chat::main_thread(c)?;
+        Ok(hq_db::chat::get_messages(c, &main.thread_id, 50)?
+            .into_iter()
+            .map(|m| m.content)
+            .collect())
+    })
+    .unwrap()
+}
+
+#[test]
+fn a_background_run_is_always_the_owners_call_and_its_card_says_where_it_runs() {
+    let probe = json!({
+        "host": "laptop", "cwd": "/Users/alice/project", "argv": ["git", "status"], "background": true,
+    });
+    assert!(
+        changes_computer(&probe),
+        "a probe in the background still asks"
+    );
+    assert_eq!(read_only_probe(&probe), None);
+    assert!(!local_look(&probe));
+    assert!(!output_taints(&background_call()));
+    let card = describe(&background_call()).unwrap();
+    assert!(card.contains("in the background"), "{card}");
+    assert!(card.contains("$ cargo nextest run --workspace"), "{card}");
+    assert!(card.contains("helper sandbox"), "{card}");
+    assert!(!card.contains("with your logins"), "{card}");
+    assert_eq!(refusal(&background_call()), None);
+    assert!(refusal(&with_bg_timeout()).is_some());
+}
+
+fn with_bg_timeout() -> Value {
+    let mut v = background_call();
+    v["timeout_secs"] = json!(60);
+    v
+}
+
+#[test]
+fn a_background_run_starts_a_pane_says_its_end_once_and_is_cleared_a_day_later() {
+    let db = hq_db::Database::open_memory().unwrap();
+    let (dir, host) = job_host();
+    let started = jobs::start(&db, &host, &background_call()).unwrap();
+    assert_eq!(started["background"], true);
+    let pane = started["pane"].as_str().unwrap().to_string();
+    let log = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(log.contains("\"purpose\":\"job\""), "{log}");
+    assert!(log.contains("\"spawned_by_kind\":\"ask\""), "{log}");
+    assert!(log.contains("\"cwd\":\"/Users/alice/project\""), "{log}");
+
+    let job = hq_db::host_jobs::get(&db, "laptop", &pane)
+        .unwrap()
+        .unwrap();
+    let resolve = |_: &str| -> Result<Host> { Ok(host.clone()) };
+    let t0 = job.started_at;
+
+    std::fs::write(
+        dir.path().join("agent.json"),
+        json!({ "result": { "agent": { "name": pane, "agent": "", "agent_status": "working", "pane_id": pane, "workspace_id": pane, "cwd": "/Users/alice/project" } } }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        jobs::sweep(&db, &resolve, t0 + 60).unwrap(),
+        jobs::Swept::default()
+    );
+    assert!(main_chat(&db).is_empty());
+
+    std::fs::write(
+        dir.path().join("agent.json"),
+        json!({ "result": { "agent": { "name": pane, "agent": "", "agent_status": "idle", "status": "exited", "exit_code": 0, "pane_id": pane, "workspace_id": pane, "cwd": "/Users/alice/project" } } }).to_string(),
+    )
+    .unwrap();
+    let swept = jobs::sweep(&db, &resolve, t0 + 14 * 60).unwrap();
+    assert_eq!(swept.ended, 1);
+    jobs::sweep(&db, &resolve, t0 + 15 * 60).unwrap();
+    let lines = main_chat(&db);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_eq!(
+        lines[0],
+        "Finished on laptop: `cargo nextest run --workspace` in project, exit 0 after 14 min."
+    );
+
+    let later = t0 + 14 * 60 + jobs::KEEP_ENDED_SECS + 1;
+    assert_eq!(jobs::sweep(&db, &resolve, later).unwrap().removed, 1);
+    let log = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(log.contains(&format!("workspace close {pane}")), "{log}");
+}
+
+#[test]
+fn a_pane_that_vanished_is_said_once_and_a_silent_host_is_given_up_after_a_week() {
+    let db = hq_db::Database::open_memory().unwrap();
+    let (_dir, host) = job_host();
+    let pane = jobs::start(&db, &host, &background_call()).unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let t0 = hq_db::host_jobs::get(&db, "laptop", &pane)
+        .unwrap()
+        .unwrap()
+        .started_at;
+    let resolve = |_: &str| -> Result<Host> { Ok(host.clone()) };
+    assert_eq!(jobs::sweep(&db, &resolve, t0 + 5).unwrap().ended, 1);
+    assert!(main_chat(&db)[0].contains("is gone"));
+
+    let other = jobs::start(&db, &host, &background_call()).unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let none = |_: &str| -> Result<Host> { anyhow::bail!("not configured") };
+    assert_eq!(jobs::sweep(&db, &none, t0 + 60).unwrap().ended, 0);
+    assert_eq!(
+        jobs::sweep(&db, &none, t0 + jobs::LOSE_AFTER_SECS + 10)
+            .unwrap()
+            .ended,
+        1
+    );
+    let job = hq_db::host_jobs::get(&db, "laptop", &other)
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.end_reason.as_deref(), Some("lost"));
+}

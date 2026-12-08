@@ -922,6 +922,15 @@ build; both read the same checks.
 - **What an allow is.** One row in `owner_command_grants` per chat, computer, folder and kind (for example `git commit`), valid for 8 hours. The next call of the same kind on the same computer in the same folder runs with no card; the same marker is set, so the host sees no difference. It never covers another folder, another computer, another kind, or a command that was not a workspace shape on its own. Build and test kinds run the project's own code, so their card says to allow them only for a project the owner trusts. An allow still holds after the chat read outside text (the shapes cannot carry a URL or a path outside the folder), but never on a turn with nobody to ask. Archiving the chat revokes its allows. Each use is logged with its class.
 - Answer `approve_pattern` on the approval route records the allow and approves this one run. Web and phone cards show the button when the server's `approval.pattern` is set.
 
+### Long commands in the background
+
+A full test run or a release build does not fit `host_run`: the call holds the chat turn and the host stops it at ten minutes. `host_run` with `background: true` starts the command in a pane of the host instead and returns at once with the pane's name (`host_run/jobs.rs`).
+
+- **Same approval, different card.** `background` is one of the approved arguments, so a yes to a foreground run never starts a pane, and a background run is never one of the no-card looks. The card says it runs in the background in the helper sandbox with no time limit. It takes no `timeout_secs`. An "allow this kind here" the owner made for a build or test kind also covers its background run: a background run has strictly fewer rights than the foreground one.
+- **Where it runs.** `agent.spawn` with no agent kind, in the folder asked for, under the host's usual helper sandbox: the owner's logins and HQ's own files are hidden from it, so a command that needs `gh` or a keychain login stays a plain `host_run`. A host that cannot start a pane (or is too old for `cwd` and `meta` on that call) says so and nothing starts.
+- **What the owner sees.** The pane carries `meta` (`spawned_by_kind: ask`, `purpose: job`, the command as `label`), so the desktop app lists it under "Started from HQ chat" with its live view and Take over. HQ reads its screen with `host_read` when asked, which counts as outside text; `host_send` with `ctrl+c` stops it.
+- **The end.** One row per job (`host_jobs`, `sql/198_host_jobs.sql`). On the session supervisor's minute tick (`tasks_periodic/host_jobs.rs`, free when no job is open) the daemon sees the pane exit, marks the row, and posts one line in the main chat: `Finished on <computer>: <command> in <folder>, exit 0 after 14 min.` or `Failed ... exit 101`. The line is built from the approved command and the exit code, never from anything the job printed. A pane that vanished says so once; a host silent for a week is given up on. The ended pane is removed a day later.
+
 ## A host on another machine
 
 HQ on a server reaches a host on your laptop (or any machine) over ssh. Pair it with

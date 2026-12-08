@@ -109,6 +109,7 @@ pub fn detect(host: &dyn HostBackend, names: &[&str]) -> Result<HashSet<String>>
         name: pane_name("hqdetect"),
         argv,
         env: Vec::new(),
+        ..Default::default()
     };
     let out = run_to_end(host, &run, DETECT_TIMEOUT, |_, _| {})
         .map_err(|e| anyhow::anyhow!("could not look at that computer: {e}"))?;
@@ -178,6 +179,7 @@ fn step(
         name: pane_name("hqsetup"),
         argv,
         env: Vec::new(),
+        ..Default::default()
     };
     let result = run_to_end(host, &run, timeout, |tail, urls| {
         if let Err(e) = hq_db::helper_status::note_run(db, run_id, tail, urls) {

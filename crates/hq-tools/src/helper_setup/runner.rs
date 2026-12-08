@@ -208,6 +208,7 @@ mod tests {
             name: "hqsetup-1".into(),
             argv: vec!["true".into()],
             env: vec![],
+            ..Default::default()
         }
     }
 

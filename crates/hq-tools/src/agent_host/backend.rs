@@ -44,13 +44,20 @@ pub struct EgressDecision {
     pub reason: String,
 }
 
-/// HQ installs a helper or starts its sign-in on that computer (`crate::helper_setup`).
-#[derive(Debug, Clone)]
+/// A command in a pane of its own that belongs to no agent kind: HQ installs a helper or starts
+/// its sign-in on that computer (`crate::helper_setup`), or runs a long command the owner approved
+/// in the background (`host_run` with `background`).
+#[derive(Debug, Clone, Default)]
 pub struct CommandRun {
     /// Pane name: `[a-z][a-z0-9_-]{0,31}`, unique among live panes.
     pub name: String,
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// The folder it runs in; the host's scratch folder when `None`.
+    pub cwd: Option<String>,
+    /// What the host is told about who started it and why (`spawned_by_kind`, `purpose`,
+    /// `label`), shown by a window that lists the host's agents. Display only.
+    pub meta: Vec<(String, String)>,
 }
 
 /// One step of updating a host's own build (`host_update`). The host does the work and answers;
