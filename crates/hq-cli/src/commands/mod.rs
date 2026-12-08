@@ -131,6 +131,7 @@ pub mod trust;
 pub mod update;
 pub mod usage;
 pub mod vault;
+pub mod vault_freshness;
 pub mod vault_health;
 pub mod vault_import;
 pub mod verify;
