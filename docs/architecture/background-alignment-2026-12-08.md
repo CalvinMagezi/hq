@@ -119,8 +119,9 @@ Compute tiers, with what leaves the device:
 
 ## 9. What was built with this study
 
-* `crates/hq-memory/src/note_freshness.rs` and the read hooks in `hq-tools` (item 1), `hq vault freshness`, docs and a changelog line.
-* Items 2 onward are not built here.
+* Item 1 (PR 1103, merged): `crates/hq-memory/src/note_freshness.rs`, the read hooks in `hq-tools`, `hq vault freshness`.
+* Item 2, first slice (follow-up PR): `crates/hq-db/src/tasks/related.rs`. `task_get` adds `related_work` for an open task: same-initiative tasks with nearly the same title, and PRs or commits other tasks linked after this task was created that cover most of its words. Strict thresholds (two shared words and 60%), one line per other task, omitted for tasks-scope callers. Not yet wired into the sweep's no-artifact group, no git facts, no labelled sample yet.
+* Items 3 onward are not built.
 
 ## 10. Decisions for the owner
 

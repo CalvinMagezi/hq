@@ -610,6 +610,7 @@ impl HqTool for TaskGetTool {
             stale,
             verdict,
             waiting,
+            related,
         ) = self.db.with_conn(move |c| {
             let task =
                 t::get_task(c, &id)?.ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
@@ -627,9 +628,16 @@ impl HqTool for TaskGetTool {
             let stale = t::is_stale_now(c, &task.id, stale_hours)?;
             let verdict = t::latest_verdict(c, &task.id)?;
             let waiting = t::waiting_state(c, &task)?;
+            // Work already done around the task. A tasks-scope caller is not shown other tasks'
+            // titles and links.
+            let related = if scoped {
+                Vec::new()
+            } else {
+                t::related_work(c, &task.id, t::MAX_RELATED)?
+            };
             Ok::<_, anyhow::Error>((
                 task, subtasks, dependents, events, sessions, time, links, checkpoint, stale,
-                verdict, waiting,
+                verdict, waiting, related,
             ))
         })?;
         let mut value = task_json(&task);
@@ -658,6 +666,11 @@ impl HqTool for TaskGetTool {
         }
         if let Some(cp) = &checkpoint {
             value["checkpoint"] = super::tools_lease::resume_json(cp);
+        }
+        // Possible duplicates and work that may already have done this task, as pointers to look
+        // at. Nothing here changes the task, and a wrong one costs only a look.
+        if !related.is_empty() {
+            value["related_work"] = json!(related);
         }
         value["held_by"] = json!(sessions.iter().find(|s| s.ended_at.is_none()));
         value["work_sessions"] = json!(sessions);
