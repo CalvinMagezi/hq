@@ -18,5 +18,4 @@ HSPLexample/hq/spike/data/**;->**(**)**
 HSPLexample/hq/spike/ui/shell/**->**(**)**
 HSPLexample/hq/spike/ui/chat/*;->*(**)**
 Lexample/hq/spike/ui/inbox/**;
-HSPLexample/hq/spike/ui/tasks/**;->**
 HSPLexample/hq/spike/ui/notes/**;->*(**)**
