@@ -47,6 +47,7 @@ fn sh(name: &str, script: &str) -> CommandRun {
         name: name.into(),
         argv: vec!["sh".into(), "-c".into(), script.into()],
         env: vec![],
+        ..Default::default()
     }
 }
 

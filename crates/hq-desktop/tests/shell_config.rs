@@ -191,8 +191,11 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "terminal_detach",
                 "terminals_complete",
                 "terminals_choose_folder",
+                "terminals_reveal",
                 "workspace_show",
                 "workspace_sidebar",
+                "mods_view",
+                "mods_set",
                 "update_status",
                 "update_check",
                 "update_seen",
@@ -228,13 +231,16 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
         .map(|s| s.rsplit("::").next().unwrap().to_owned())
         .collect();
     assert_eq!(in_handler, all, "the handler and the capabilities disagree");
-    // Each command lives where its window's list says it does.
+    // Each command lives where its window's list says it does: the Terminals window's in
+    // terminal_commands.rs, its desktop mods in mod_commands.rs and the Update control in
+    // update_commands.rs.
     let terminal_source = read(&shell().join("src-tauri/src/terminal_commands.rs"))
+        + &read(&shell().join("src-tauri/src/mod_commands.rs"))
         + &read(&shell().join("src-tauri/src/update_commands.rs"));
     for command in &terminals {
         assert!(
             terminal_source.contains(&format!("pub async fn {command}(")),
-            "{command} is not in terminal_commands.rs or update_commands.rs"
+            "{command} is not in terminal_commands.rs, mod_commands.rs or update_commands.rs"
         );
     }
 }

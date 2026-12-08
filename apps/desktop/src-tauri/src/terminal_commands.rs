@@ -90,6 +90,13 @@ pub async fn terminals_choose_folder(term: Term<'_>) -> Reply<Option<String>> {
     blocking(move || term.choose_folder()).await
 }
 
+/// Shows a space's folder in Finder.
+#[tauri::command]
+pub async fn terminals_reveal(term: Term<'_>, space: String) -> Reply<()> {
+    let term = term.inner().clone();
+    blocking(move || term.reveal(&space)).await
+}
+
 /// Shows one view of the stage: `terminals`, `hub` or `web:/chat`. Anything else is refused.
 #[tauri::command]
 pub async fn workspace_show(

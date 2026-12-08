@@ -688,6 +688,10 @@ async fn dispatch_task(
         "heartbeat" => tasks_periodic::run_heartbeat(vault_path).await,
         "subagent-supervisor" => tasks_periodic::run_subagent_supervisor(db),
         "session-supervisor" => {
+            // The same tick notices background runs that ended (`host_run` with `background`).
+            if let Err(e) = tasks_periodic::run_host_jobs(db).await {
+                tracing::warn!(error = %e, "host-jobs failed");
+            }
             tasks_periodic::session_supervisor::run_session_supervisor(db, config).await
         }
         "stack-dispatch" => tasks_periodic::run_stack_dispatch(db, config).await,

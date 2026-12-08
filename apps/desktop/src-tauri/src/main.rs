@@ -6,6 +6,7 @@
 
 mod commands;
 mod menu;
+mod mod_commands;
 #[cfg(target_os = "macos")]
 mod native;
 mod notify;
@@ -119,6 +120,13 @@ fn main() {
         .init();
     let (desktop, startup) = open_desktop();
     let terminals = open_terminals();
+    let mods = Arc::new(hq_desktop::mods::Mods::new(
+        &std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_default()
+            .join(".hq")
+            .join("desktop"),
+    ));
     let updater = open_updater(&desktop);
     let updater_for_setup = updater.clone();
     let for_setup = desktop.clone();
@@ -128,6 +136,7 @@ fn main() {
     let app = tauri::Builder::default()
         .manage(desktop.clone())
         .manage(terminals.clone())
+        .manage(mods)
         .manage(updater.clone())
         .manage(startup)
         .manage(workspace::Current::default())

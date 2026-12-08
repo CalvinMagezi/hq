@@ -3,11 +3,11 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebglAddon } from '@xterm/addon-webgl'
-import { Terminal } from '@xterm/xterm'
+import { type ITheme, Terminal } from '@xterm/xterm'
 import type { Backend } from './api'
 import type { PaneEvent } from './types'
 
-const THEME = {
+const THEME: ITheme = {
   background: '#17181b',
   foreground: '#e6e6e7',
   cursor: '#e6e6e7',
@@ -18,6 +18,19 @@ const THEME = {
 
 /** Option+Enter, which Claude Code and most shells take as a new line; Shift+Enter is sent as it. */
 const FONT_SIZE = 13
+
+/** How terminals look: the built-in look, or the one a desktop mod turned on. New terminals start with it. */
+export interface Look {
+  theme: ITheme
+  fontSize?: number
+}
+let look: Required<Look> = { theme: THEME, fontSize: FONT_SIZE }
+
+/** Sets the look for every terminal made from now on; `null` goes back to the built-in one. Call
+ * `applyLook` on the terminals already open. */
+export function setLook(next: Look | null): void {
+  look = { theme: next?.theme ?? THEME, fontSize: next?.fontSize ?? FONT_SIZE }
+}
 /** xterm.js queues what it is given and throws away everything past 50 MB. Well before that, the pane stops
  * feeding it, waits for it to catch up, and paints again from the host's own copy of the pane (its screen
  * and its last rows), which is what the person would have been left with. */
@@ -83,13 +96,13 @@ export class PaneTerm {
     this.el.append(this.inner)
     this.term = new Terminal({
       fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Monaco, monospace",
-      fontSize: FONT_SIZE,
+      fontSize: look.fontSize,
       lineHeight: 1.15,
       scrollback: 5000,
       cursorBlink: false,
       macOptionIsMeta: true,
       allowProposedApi: true,
-      theme: THEME,
+      theme: look.theme,
       disableStdin: this.watching,
     })
     this.term.loadAddon(this.fit)
@@ -254,6 +267,26 @@ export class PaneTerm {
 
   focus(): void {
     this.term.focus()
+  }
+
+  /** Paints the current look (a mod turned on or off) and fits the box to the new cell size. */
+  applyLook(): void {
+    if (this.disposed) return
+    this.term.options.theme = look.theme
+    if (this.term.options.fontSize !== look.fontSize) {
+      this.term.options.fontSize = look.fontSize
+      this.refit()
+    }
+  }
+
+  /** Types text as if the owner typed it, for a mod's button. Kept until the shell is attached. */
+  typeIn(text: string): void {
+    if (!this.disposed) this.send(text)
+  }
+
+  /** Pastes as if it were pasted by hand (bracketed when the program asked for it). */
+  paste(text: string): void {
+    this.term.paste(text)
   }
 
   /** What the host sent for this pane. */

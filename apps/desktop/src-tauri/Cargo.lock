@@ -2112,6 +2112,7 @@ dependencies = [
  "hq-core",
  "hq-db",
  "hq-host",
+ "hq-mods",
  "hq-update",
  "libc",
  "qrcodegen",
@@ -2175,6 +2176,30 @@ dependencies = [
  "toml 0.8.2",
  "vt100",
  "which",
+]
+
+[[package]]
+name = "hq-mods"
+version = "0.9.1"
+dependencies = [
+ "hex",
+ "hq-pack",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hq-pack"
+version = "0.9.1"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "thiserror 2.0.21",
+ "unsafe-libyaml",
 ]
 
 [[package]]

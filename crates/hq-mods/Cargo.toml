@@ -1,0 +1,21 @@
+[package]
+name = "hq-mods"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Desktop mod format, checker and plain-words summary (data only, a leaf crate)"
+
+[lib]
+name = "hq_mods"
+path = "src/lib.rs"
+
+[dependencies]
+hq-pack = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+hex = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

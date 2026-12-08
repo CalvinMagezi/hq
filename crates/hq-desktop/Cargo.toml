@@ -10,6 +10,7 @@ hq-core = { workspace = true }
 hq-db = { workspace = true }
 hq-bridge = { workspace = true }
 hq-host = { workspace = true }
+hq-mods = { workspace = true }
 tokio = { workspace = true }
 axum = { workspace = true }
 reqwest = { workspace = true }
