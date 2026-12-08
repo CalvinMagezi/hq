@@ -115,6 +115,7 @@ mod tests {
             age_secs: 0,
             pid: None,
             since_secs: 30,
+            meta: Default::default(),
         }
     }
 
