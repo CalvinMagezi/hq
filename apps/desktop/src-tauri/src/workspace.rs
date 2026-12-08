@@ -279,6 +279,25 @@ fn build_control(app: &AppHandle, window: &Window) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The page zoom the HQ web view is kept at, from the saved place.
+pub fn main_zoom() -> f64 {
+    place::load(&place_file())
+        .zoom
+        .map_or(1.0, hq_desktop::view_menu::clean_zoom)
+}
+
+/// Zooms the HQ web view one step (or back to actual size) and keeps it for the next start.
+pub fn zoom_main(app: &AppHandle, command: hq_desktop::view_menu::Command) {
+    let Some(next) = hq_desktop::view_menu::zoom_for(command, main_zoom()) else {
+        return;
+    };
+    if let Some(view) = app.get_webview(MAIN)
+        && view.set_zoom(next).is_ok()
+    {
+        update_place(|p| p.zoom = (next != 1.0).then_some(next));
+    }
+}
+
 /// Shows HQ's web app at one page, or brings its view forward and takes it there.
 pub async fn show_main(app: &AppHandle, desktop: &Desktop, path: &str) -> Result<(), String> {
     let path =
@@ -341,6 +360,10 @@ async fn show_main_page(
                 .initialization_script(hq_desktop::window::ONE_NAVIGATION_SCRIPT)
                 .on_page_load(move |_, payload| {
                     let finished = payload.event() == PageLoadEvent::Finished;
+                    // A new page in this view starts at actual size on some systems.
+                    if finished && let Some(v) = loaded.get_webview(MAIN) {
+                        let _ = v.set_zoom(main_zoom());
+                    }
                     if finished && matches!(current(&loaded), View::Web(_)) {
                         reveal(&loaded, MAIN, CONTROL);
                     }
