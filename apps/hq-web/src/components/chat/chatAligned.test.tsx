@@ -57,8 +57,8 @@ describe('Chat on the panes', () => {
   })
   test('only HQ\'s own saved replies are offered the two actions', () => {
     const list = read('MessageList.tsx')
-    expect(list).toMatch(/onSave=\{onSave && m\.role === 'assistant' && !liveTurn && isSaved\(m\) && !m\.driver/)
-    expect(list).toMatch(/onMakeTask=\{onMakeTask && m\.role === 'assistant' && !liveTurn && isSaved\(m\) && !m\.driver/)
+    expect(list).toMatch(/save: !!onSave && m\.role === 'assistant' && !liveTurn && saved && !m\.driver/)
+    expect(list).toMatch(/makeTask: !!onMakeTask && m\.role === 'assistant' && !liveTurn && saved && !m\.driver/)
   })
   test('the details pane is the design card list, not the old strip', () => {
     const panel = read('SessionsPanel.tsx')

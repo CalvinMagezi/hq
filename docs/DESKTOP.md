@@ -61,6 +61,8 @@ needs you", "in hq"). It names the agent and the space, never anything the agent
 `osascript` (so it is shown as Script Editor) and goes nowhere else. The same pane is not announced
 twice within thirty seconds. It keeps working with the window closed.
 
+**HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
+
 **Left waiting.** A notice is for when you are at the Mac. If an agent in your terminals has stopped to ask you something and
 been left for ten minutes, HQ also raises one item in Needs you ("Claude in kola has waited 12 min for you"), so a question
 waiting at the Mac is not lost while you are away. HQ asks the Mac's host every few minutes what the terminals show
@@ -102,9 +104,11 @@ telemetry) draws the screen, with its WebGL renderer, which the strict CSP requi
 ### Helpers in the sidebar
 
 Under Agents, a Helpers section lists the helpers HQ runs on this computer (the machine's own host,
-`~/.hq/run/host`, not the terminals' host), grouped by who started them: "Started from HQ chat", "Started by
-you", "Started by an agent", or under the name of the helper that started it. The note about who started a
-helper is kept by the host (`meta` on `agent.spawn`); one that has none shows under "Started earlier".
+`~/.hq/run/host`, not the terminals' host), grouped by who started them: "Started by HQ" (its chat, a question put to it, its own task work), "Started by
+another coding session" (over MCP), "Started from a Claude connector", or under the name of the helper that
+started it. Nobody starts a helper by hand any more, so no group says "you". The note about who started a
+helper is kept by the host (`meta` on `agent.spawn`), written with the start; a helper nobody described shows
+under "Unknown starter".
 
 When two or more agents (in your terminals or HQ's helpers) stand in the same folder and at least one is
 working, the space for that folder gets a small amber "2 agents" tag (an amber ring on the folded rail), and
@@ -457,8 +461,39 @@ The tap:
 5. The new app says **Updated to main.N** once and deletes the old bundle and the downloads.
 
 **The terminal host is never restarted by an update.** macOS keeps a running program alive after its
-file is replaced, so every shell and every Claude Code session keeps running on the old build. The
-host moves to the new build by itself the first time the app finds it stale with no terminal open.
+file is replaced, so every shell and every Claude Code session keeps running on the old build. Each
+minute the app asks the terminal host and the helper host whether they are on an older build with no
+terminal or helper open, and if so asks them to end; the next terminal starts the new one. A host with
+terminals open keeps them (a shell cannot move to another process), so it stays on the old build until
+the last one closes.
+
+#### Everything in step
+
+Several things on one Mac can each be on a different build, and the sidebar says which. The app's
+menu has **Versions on This Mac…**; the **Up to date** answer of Check for Updates opens it too, and
+it opens by itself after an update. Each line is the app, each `hq` copy the update owns, the terminal
+host, the helper host and the MCP connections, with a build and, when one is behind, what moves it:
+
+| Piece | Moved by the Update tap | If it is behind |
+|-------|-------------------------|-----------------|
+| App, `hq`, bridge, `com.hq.host` service | yes (replaced, signed, restarted) | the next Update |
+| Terminal host and helper host | not by the tap | within a minute of having nothing open |
+| `hq mcp-serve` held by Claude Code, Cursor and the like | no | when you restart that tool (the app never ends one: that would cut a live session's tools) |
+
+After the tap the sidebar says what is left, in two kinds. A piece that **needs fixing** (an `hq` copy the
+tap could not replace, a host that does not answer) shows in red as "· N to fix". A piece that **waits on
+purpose** (a terminal host with terminals open, an MCP connection a tool is holding) shows in amber in the
+list and as a quiet "· terminal host catches up later" in the sidebar: it is not a fault, and the line
+says so in words. The hover text lists what was replaced and restarted.
+
+Two buttons sit under the list when something is behind:
+
+- **Restart it now (ends the 5 open terminals)** on the terminal host. The first tap only arms it ("Really
+  end the 5 open terminals? Click again", for 8 seconds); the second ends the host. Your spaces and tabs
+  come back with fresh shells, and the next terminal starts the host on the new build. Leaving it alone is
+  fine: it moves by itself when the last terminal closes.
+- **Ask HQ about this** copies the situation as a question (what is behind, what is open, "do not restart
+  anything without asking me") and opens Chat; paste it there. Nothing is sent by the app itself.
 
 Updates are off for a copy outside an Applications folder (a build run from `target/`) and when
 `HQ_DESKTOP_NO_UPDATE` is set. A build from source is offered the release, which is how it gets onto

@@ -59,6 +59,7 @@ import { listenForWipe } from '~/lib/wipe'
 import { syncPushSubscription } from '~/lib/webPush'
 import { fetchSetupStatus, shouldRedirectToSetup, showsNoSignIn } from '~/lib/setupApi'
 import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
+import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
 
 
 export function NotFoundPage() {
@@ -88,7 +89,7 @@ export const Route = createRootRoute({
     if (target) throw redirect({ to: target.to as '/', search: target.search as never, hash: target.hash, replace: true })
   },
   head: () => ({
-    scripts: [{ children: EMBED_HEAD_SCRIPT }],
+    scripts: [{ children: EMBED_HEAD_SCRIPT }, { children: EARLY_HELLO_SCRIPT }],
     meta: [
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },

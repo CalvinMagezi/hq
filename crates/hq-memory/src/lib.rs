@@ -28,6 +28,7 @@ pub mod local_embed;
 pub mod local_extract;
 pub mod memory_vectors;
 pub mod neighbour_tags;
+pub mod note_freshness;
 pub mod ollama;
 pub mod openrouter_embed;
 pub mod querier;

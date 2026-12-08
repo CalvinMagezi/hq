@@ -32,10 +32,33 @@ pub fn desktop_dir() -> PathBuf {
 /// Answers a `desktop.*` method. Later desktop methods add one line here.
 pub(crate) fn call(method: &str, params: &Value) -> Result<Value, (&'static str, String)> {
     match method {
-        "desktop.look" => Ok(look(&notes_dir(), now())),
+        "desktop.look" => {
+            let mut seen = look(&notes_dir(), now());
+            overlay_driven(&mut seen, &crate::desk_term::driven_dir(), now());
+            Ok(seen)
+        }
+        "desktop.term" => crate::desk_term::call(params, now()),
         m if m.starts_with("desktop.mod_") => crate::desk_mods::call(m, params)
             .unwrap_or_else(|| Err(("unknown_method", format!("no method {m:?}")))),
         other => Err(("unknown_method", format!("no method {other:?}"))),
+    }
+}
+
+/// Adds `hq_input_secs_ago` to each pane HQ has typed into lately (`desk_term` leaves the stamps).
+fn overlay_driven(seen: &mut Value, driven: &Path, now: i64) {
+    let Some(spaces) = seen.get_mut("spaces").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for space in spaces {
+        let Some(panes) = space.get_mut("panes").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for pane in panes {
+            let id = pane.get("pane").and_then(Value::as_str).unwrap_or_default();
+            if let Some(ago) = crate::desk_term::driven_secs_ago(driven, id, now) {
+                pane["hq_input_secs_ago"] = json!(ago);
+            }
+        }
     }
 }
 

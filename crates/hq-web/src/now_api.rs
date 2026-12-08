@@ -16,7 +16,8 @@ use hq_db::harness_sessions_registry::settle;
 use hq_db::now_suggestions::{self, NowAnswer};
 use hq_db::topics::{quiet, store as topic_store, summary, trust};
 use hq_tools::capabilities::now::{
-    self, BackupGap, Due, FinishedHelper, KINDS, Matter, QuietTopic, Signals, Suggestion, Waiting,
+    self, BackupGap, Due, FinishedHelper, KINDS, Matter, QuietTopic, ReviewQueue, Signals,
+    Suggestion, Waiting,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -80,6 +81,18 @@ fn helpers_of(db: &Database) -> Vec<FinishedHelper> {
         .collect()
 }
 
+/// The review queue and what its newest plan found would pass. A failure to read means no card.
+fn review_of(db: &Database) -> Option<ReviewQueue> {
+    let q = db
+        .with_conn(hq_db::tasks::review_queue)
+        .inspect_err(|e| tracing::warn!("now suggestions: could not read the review queue: {e}"))
+        .ok()?;
+    Some(ReviewQueue {
+        waiting: q.waiting,
+        would_pass: q.would_pass,
+    })
+}
+
 fn matters_of(db: &Database) -> Vec<Matter> {
     db.with_conn(hq_db::thread_folds::owner_active)
         .map(|blocks| open_matters::collect(&blocks))
@@ -133,6 +146,7 @@ fn signals(
         topics: quiet_topics_of(db, at, topics_on),
         matters: matters_of(db),
         backup,
+        review: review_of(db),
     })
 }
 
@@ -256,6 +270,7 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use hq_db::tasks::{NewTask, create_task};
+    use serde_json::json;
 
     fn state() -> (tempfile::TempDir, Arc<WsState>) {
         let dir = tempfile::tempdir().unwrap();
@@ -347,6 +362,96 @@ mod tests {
         let backups = tempfile::tempdir().unwrap();
         let gap = backup_gap(Some(&backup_config(true, Some(backups.path())))).unwrap();
         assert_eq!(gap.label, "No backup written yet");
+    }
+
+    fn in_review(db: &Database, id: &str) {
+        db.with_conn(|c| {
+            hq_db::tasks::update_task(
+                c,
+                id,
+                &hq_db::tasks::TaskPatch {
+                    status: Some(hq_db::tasks::STATUS_READY_FOR_REVIEW.to_string()),
+                    ..Default::default()
+                },
+                None,
+            )
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_long_review_queue_shows_as_one_card_with_the_plan_count_and_dismisses_for_the_week() {
+        let (_dir, state) = state();
+        let agent = ["claude".to_string()];
+        db_tasks(&state.db, &agent, 6);
+        let picked = suggestions_now(&state.db, morning(), None, false);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].kind, now::KIND_REVIEW);
+        assert_eq!(picked[0].label, "6 tasks wait for review");
+        // A plan that found two would pass makes the card say so.
+        let cfg = hq_core::config::VerificationConfig::default();
+        let sweep = state
+            .db
+            .with_conn(|c| hq_db::tasks::plan_sweep_items(c, &hq_db::tasks::SweepScope::All, &cfg))
+            .unwrap();
+        state
+            .db
+            .with_conn(|c| {
+                for id in ["r0", "r1"] {
+                    hq_db::tasks::plan_item(
+                        c,
+                        &sweep.id,
+                        id,
+                        hq_db::tasks::BUCKET_PASSED,
+                        "merged",
+                        &json!({}),
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        let picked = suggestions_now(&state.db, morning(), None, false);
+        assert_eq!(picked[0].label, "6 to review, 2 would pass");
+        state
+            .db
+            .with_conn(|c| {
+                now_suggestions::answer(
+                    c,
+                    &picked[0].key,
+                    picked[0].kind,
+                    "2026-12-03",
+                    NowAnswer::Dismissed,
+                    morning().timestamp(),
+                )
+            })
+            .unwrap();
+        assert!(suggestions_now(&state.db, morning(), None, false).is_empty());
+    }
+
+    fn db_tasks(db: &Database, assignees: &[String], n: usize) {
+        db.with_conn(|c| {
+            create_initiative_once(c);
+            Ok(())
+        })
+        .unwrap();
+        for i in 0..n {
+            let id = format!("r{i}");
+            db.with_conn(|c| {
+                create_task(
+                    c,
+                    &id,
+                    "in-1",
+                    &NewTask {
+                        title: &id,
+                        assignees,
+                        created_by: "test",
+                        ..Default::default()
+                    },
+                )
+            })
+            .unwrap();
+            in_review(db, &id);
+        }
     }
 
     #[test]

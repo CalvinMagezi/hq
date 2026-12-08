@@ -154,7 +154,12 @@ pub const RULE_SUGGESTION_SOURCE: &str = "rule_suggestion";
 /// for a while. It names the agent kind, the space and the computer, never what the agent printed,
 /// and it is shown on the owner's devices only. It counts against the nudge budget.
 pub const DESK_WAIT_SOURCE: &str = "desk_agent_waiting";
+/// Source of the item that says one of the owner's computers runs a host older than HQ, or refused
+/// a call for being too old. It names the computer and the two builds, and it is shown on the
+/// owner's devices only. It counts against the nudge budget.
+pub const HOST_BEHIND_SOURCE: &str = "host_behind";
 pub const DEVICE_ONLY_SOURCES: &[&str] = &[
+    HOST_BEHIND_SOURCE,
     DESK_WAIT_SOURCE,
     SUITE_REFRESH_SOURCE,
     VAULT_HEALTH_SOURCE,

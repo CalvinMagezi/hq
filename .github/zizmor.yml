@@ -12,6 +12,9 @@ rules:
   dangerous-triggers:
     ignore:
       - windows-lite.yml:11
+      # personal-data-pr.yml runs main's scan script on a pull request's files read as text
+      # (head_repository is checked, nothing from the pull request is executed, no cache).
+      - personal-data-pr.yml:11
 
   # `env.SRC_SHA` is a commit id taken from our own workflow_run on main, never free text.
   template-injection:

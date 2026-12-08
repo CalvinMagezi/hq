@@ -3,6 +3,7 @@
 //! `capabilities/terminals.json`.
 
 use hq_desktop::Desktop;
+use hq_desktop::update::versions::Versions;
 use hq_desktop::update::{Status, Tapped, Updater};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -27,6 +28,29 @@ pub async fn update_check(updater: State<'_, Arc<Updater>>) -> Reply<()> {
 pub async fn update_seen(updater: State<'_, Arc<Updater>>) -> Reply<()> {
     updater.seen_updated();
     Ok(())
+}
+
+/// Which build each piece on this Mac is on (app, `hq` copies, the two hosts, MCP connections).
+#[tauri::command]
+pub async fn update_versions(
+    desktop: State<'_, Arc<Desktop>>,
+    updater: State<'_, Arc<Updater>>,
+) -> Reply<Versions> {
+    let program = desktop.program();
+    let updater = updater.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || updater.versions(Some(&program)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Ends the terminal host so the next one starts on the installed build. The window asks the
+/// owner first, saying how many terminals that ends. Returns how many were open.
+#[tauri::command]
+pub async fn update_restart_host(updater: State<'_, Arc<Updater>>) -> Reply<u64> {
+    let updater = updater.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || updater.restart_terminal_host())
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The tap: installs the staged update and reopens the app. When helpers are working it asks

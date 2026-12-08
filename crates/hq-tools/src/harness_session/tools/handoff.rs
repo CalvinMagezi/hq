@@ -103,6 +103,7 @@ impl HqTool for HarnessSessionHandoffTool {
             &self.db,
             host,
             crate::harness_session::handoff::HandoffRequest {
+                origin: origin.to_string(),
                 title: owned("title"),
                 description: owned("description"),
                 acceptance,

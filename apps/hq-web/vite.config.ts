@@ -34,6 +34,13 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      // The app's first screen is about forty small files (an icon is one) that load over six connections,
+      // each one a round trip when HQ is reached through a phone. Chunks under this size are folded into a neighbour.
+      output: { experimentalMinChunkSize: 40_000 },
+    },
+  },
   resolve: {
     alias: {
       '~': path.resolve(__dirname, 'src'),

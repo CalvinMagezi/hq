@@ -445,6 +445,7 @@ async fn spawn(state: &Arc<WsState>, body: SpawnBody) -> Result<Value, ApiError>
     let report = harness::spawn_with(
         &db,
         SpawnRequest {
+            origin: None,
             host: host_name.as_deref(),
             harness: &harness_name,
             prompt: prompt.as_deref(),

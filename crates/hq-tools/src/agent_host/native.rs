@@ -58,6 +58,9 @@ pub struct NativeBackend {
     lift: Option<(Value, Value)>,
     /// Sent with every `agent.spawn`: the host stops an agent idle this long.
     idle_ttl_secs: Option<u64>,
+    /// Set for the desktop app's own terminals on this host: its name (`<host>:desk`), and every
+    /// call goes to the host as one `desktop.term`, which forwards it to the terminals' host.
+    desk_name: Option<String>,
 }
 
 /// How HQ reaches the host.
@@ -170,7 +173,16 @@ impl NativeBackend {
             strict: None,
             lift: None,
             idle_ttl_secs: None,
+            desk_name: None,
         }
+    }
+
+    /// This host's view of the desktop app's own terminals, named `name`. Looking and typing work
+    /// as on any host (`host_agents`, `host_read`, `host_send`); the host refuses what would start,
+    /// stop or remove a terminal (`desk_term` in `hq-host`).
+    pub fn into_desk(mut self, name: &str) -> Self {
+        self.desk_name = Some(name.to_string());
+        self
     }
 
     pub fn with_idle_ttl(mut self, secs: Option<u64>) -> Self {
@@ -247,6 +259,9 @@ impl NativeBackend {
     }
 
     fn host_name(&self) -> &str {
+        if let Some(name) = &self.desk_name {
+            return name;
+        }
         match &self.link {
             Link::Local(_) => HOST_NAME,
             Link::Remote { name, .. } => name,
@@ -269,7 +284,15 @@ impl NativeBackend {
                 message: "this is a test and that host is a real machine's: give the test a host directory of its own or a scripted host".into(),
             });
         }
-        match &self.link {
+        let (method, params) = if self.desk_name.is_some() {
+            (
+                "desktop.term",
+                json!({ "method": method, "params": params }),
+            )
+        } else {
+            (method, params)
+        };
+        let reply = match &self.link {
             Link::Local(dir) => {
                 let mut client = Client::connect(dir).map_err(|e| self.error(e))?;
                 client.set_timeout(Some(timeout));
@@ -280,6 +303,21 @@ impl NativeBackend {
                 transport,
                 ssh_program,
             } => self.call_remote(transport, ssh_program, name, method, params, timeout),
+        };
+        match (&self.desk_name, reply) {
+            (Some(name), Err(AgentHostError::Api { code, .. }))
+                if code == "unknown_method" || code == "gate_denied" =>
+            {
+                Err(AgentHostError::Api {
+                    code: "host_too_old".into(),
+                    message: format!(
+                        "the host on {} is older than looking into the desktop app's terminals; \
+                         update it (host_update) and try again",
+                        name.trim_end_matches(super::DESK_SUFFIX)
+                    ),
+                })
+            }
+            (_, reply) => reply,
         }
     }
 
