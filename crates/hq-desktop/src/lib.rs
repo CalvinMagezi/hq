@@ -23,6 +23,8 @@ pub mod rename;
 pub mod settings;
 pub mod share;
 pub mod terminals;
+#[cfg(unix)]
+pub mod update;
 pub mod window;
 pub mod words;
 pub mod workspace;
