@@ -284,6 +284,14 @@ pub(crate) enum Commands {
         run_id: i64,
     },
 
+    /// Internal: the Ekyuma browser-engine worker (JSON lines on stdin and stdout), started by a host
+    #[command(name = "e2e-worker", hide = true)]
+    E2eWorker {
+        /// `--max-cpu-secs N`, `--max-memory-mb N` (Linux only) or `--version`
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+
     /// Internal: pre/post-restart broadcast, called by the deploy tooling
     #[command(name = "notify-restart", hide = true)]
     NotifyRestart {

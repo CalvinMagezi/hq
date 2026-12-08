@@ -1,0 +1,25 @@
+< {"hello":"ekyuma","protocol":1,"version":"<any>"}
+# Sign in with two labelled secrets. The fixture secrets are public test values; the point is that they
+# appear in the init line and nowhere after it, and that the failure page which echoes them is scrubbed.
+> {"id":1,"op":"init","policy":{"scope":"listed","allow_private":["{{BASE}}"]},"profiles":[{"name":"fixture","origins":["{{BASE}}"],"secrets":{"user":"fixture-user@example.com","pass":"fixture-pass-CANARY-1"}}]}
+< {"id":1,"ok":true,"result":{"profiles":1}}
+> {"id":2,"op":"open","url":"{{BASE}}/login"}
+< {"id":2,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/login"}}
+> {"id":3,"op":"snapshot"}
+< {"id":3,"ok":true,"result":{"text":"page \"Sign in\" {{BASE}}/login [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Sign in\" level=1\n- form -> {{BASE}}/session [eN-REF]\n  - textbox \"Email\" [eN-REF]\n  - textbox \"Password\" [eN-REF]\n  - button \"Sign in\" [eN-REF]\n"}}
+> {"id":4,"op":"act","action":{"type":"fill_secret","reference":"{{ref:textbox \"Email\"}}","profile":"fixture","secret":"user"}}
+< {"id":4,"ok":true,"result":{"navigated":false,"status":200,"url":"{{BASE}}/login"}}
+> {"id":5,"op":"act","action":{"type":"fill_secret","reference":"{{ref:textbox \"Password\"}}","profile":"fixture","secret":"nope"}}
+< {"error":{"code":"unknown_secret","message":"the profile has no such secret"},"id":5,"ok":false}
+> {"id":6,"op":"act","action":{"type":"fill_secret","reference":"{{ref:textbox \"Password\"}}","profile":"fixture","secret":"pass"}}
+< {"id":6,"ok":true,"result":{"navigated":false,"status":200,"url":"{{BASE}}/login"}}
+> {"id":7,"op":"snapshot"}
+< {"id":7,"ok":true,"result":{"text":"page \"Sign in\" {{BASE}}/login [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Sign in\" level=1\n- form -> {{BASE}}/session [eN-REF]\n  - textbox \"Email\" value=\"[secret:user]\" [eN-REF]\n  - textbox \"Password\" value=\"[secret:pass]\" [eN-REF]\n  - button \"Sign in\" [eN-REF]\n"}}
+> {"id":8,"op":"act","action":{"type":"click","reference":"{{ref:button \"Sign in\"}}"}}
+< {"id":8,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/home"}}
+> {"id":9,"op":"snapshot"}
+< {"id":9,"ok":true,"result":{"text":"page \"Home\" {{BASE}}/home [epoch 2]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Welcome\" level=1\n- text \"Signed in as [secret:user]\"\n- textbox \"who\" value=\"[secret:user]\" [eN-REF]\n"}}
+> {"id":10,"op":"log"}
+< {"id":10,"ok":true,"result":{"events":[{"kind":"navigate","url":"{{BASE}}/login"},{"kind":"request","method":"GET","url":"{{BASE}}/login"},{"kind":"response","status":200,"url":"{{BASE}}/login"},{"kind":"action","target":"eN-REF fixture/user","verb":"fill_secret"},{"kind":"action","target":"the profile has no such secret","verb":"failed"},{"kind":"action","target":"eN-REF fixture/pass","verb":"fill_secret"},{"kind":"action","target":"eN-REF","verb":"click"},{"kind":"navigate","url":"{{BASE}}/session"},{"kind":"request","method":"POST","url":"{{BASE}}/session"},{"kind":"response","status":303,"url":"{{BASE}}/session"},{"kind":"request","method":"GET","url":"{{BASE}}/home"},{"kind":"response","status":200,"url":"{{BASE}}/home"}],"next":12}}
+> {"id":11,"op":"close"}
+< {"id":11,"ok":true,"result":{}}

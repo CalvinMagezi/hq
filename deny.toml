@@ -145,4 +145,6 @@ unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # docx-rs: upstream main on zip 9, pinned by commit in the root Cargo.toml [patch.crates-io].
 # Drop this entry with that patch when docx-rs ships a release on zip 9.
-allow-git = ["https://github.com/bokuweb/docx-rs"]
+# ekyuma: the open-source agent browser engine, pinned by release tag in crates/hq-cli/Cargo.toml
+# (Cargo.lock pins the commit). docs/plans/agent-engine-pure-rust.md
+allow-git = ["https://github.com/bokuweb/docx-rs", "https://github.com/CalvinMagezi/ekyuma"]
