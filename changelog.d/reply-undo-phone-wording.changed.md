@@ -1,0 +1,1 @@
+**The phone's reply Undo speaks of topic moves and cleared items too.** When HQ tidied topics or cleared Needs-you items while answering, the line under the reply says "HQ made 3 changes." and its Undo takes them all back, the same as on the web.

@@ -13,6 +13,7 @@ Notes for working under `crates/hq-vault/`, moved out of the root `CLAUDE.md` so
 | Keeping links pointing where they pointed when notes move (`plan_moves`, `apply`; `reorg::move_note` and `move_folder` use it), who links here (`backlink_index`) | `crates/hq-vault/src/relink.rs` |
 | Links in one note against the rest of the vault, for the write tools' warnings and `vault_links` | `crates/hq-vault/src/check.rs` |
 | What could be repaired and which notes may be touched (`plan`, `may_touch`, tier A certain and B likely), and writing it under the note lock with a saved original, a manifest and undo (`repair::apply`, `repair::undo`) | `crates/hq-vault/src/fixes.rs`, `crates/hq-vault/src/repair.rs`. A repair never touches a sheet, deck, pinned note, unreviewed assistant note, `_graph/` or `Notebooks/Memories/`, or a note changed in the last ten minutes. |
+| Advice about where a new note is filed and what it is called, at write time (`filing::hints_for_new_note`): a folder spelt like an existing one, two folders run together, a placeholder name, a name another note has. Advice only; the write tools attach it as `filing` | `crates/hq-vault/src/filing.rs` |
 | The notes check: dead and ambiguous links, missing headings, repeated notes, unreadable properties (`scan`, `scan_full`, `Report::apply_ignores`, `only_note`) | `crates/hq-vault/src/health.rs`, `docs/VAULT_HEALTH.md` |
 
 ## Rules

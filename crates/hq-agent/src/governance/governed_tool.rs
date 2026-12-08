@@ -40,6 +40,8 @@ pub(super) struct GovernedTool {
     pub(super) allow_defer: bool,
     /// Session taint shared with every other tool and with sub-agents.
     pub(super) taint: TaintTracker,
+    /// Who wrote each version of a note, for `owner_notes_only`.
+    pub(super) note_provenance: Option<Arc<hq_db::Database>>,
 }
 
 /// Where a path stands against the session's folders.
@@ -53,6 +55,69 @@ enum PathStanding {
 }
 
 impl GovernedTool {
+    /// The source this call taints the chat with when it runs, or `None` when what it returns is
+    /// not outside text. A program's own version or help text is not; what a repository or a pull
+    /// request says is, though a local look on the owner's computer taints only softly
+    /// (`SOFT_SOURCE`); and notes only the owner wrote are not (`owner_notes_only`).
+    fn taint_source_of_run(&self, args: &Value) -> Option<&str> {
+        let tool_name = self.inner.name();
+        let stays_clean = (tool_name == hq_tools::host_run::TOOL
+            && !hq_tools::host_run::output_taints(args))
+            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
+            || (tool_name == hq_tools::topic_read::TOOL
+                && !hq_tools::topic_read::output_taints(args))
+            || self.owner_notes_only(tool_name, args);
+        if !is_untrusted_source(tool_name, self.inner.category()) || stays_clean {
+            return None;
+        }
+        let soft = tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::local_look(args);
+        Some(if soft {
+            super::taint::SOFT_SOURCE
+        } else {
+            tool_name
+        })
+    }
+
+    /// Whether this call reads only notes whose every word is the owner's (`only_the_owners_words`):
+    /// a note they typed themselves is not outside text. Decided from the paths the call names and
+    /// the file as it is now, never from what the note says. Search and context tools, which
+    /// return snippets of notes nobody named, always taint. Without a database or a vault: no.
+    fn owner_notes_only(&self, tool_name: &str, args: &Value) -> bool {
+        let (Some(db), Some(root)) = (&self.note_provenance, &self.vault_root) else {
+            return false;
+        };
+        let paths: Vec<&str> = match tool_name {
+            "vault_read" | "vault_read_section" => args
+                .get("path")
+                .and_then(Value::as_str)
+                .into_iter()
+                .collect(),
+            "vault_batch_read" => match args.get("paths").and_then(Value::as_array) {
+                Some(list) => list.iter().filter_map(Value::as_str).collect(),
+                None => return false,
+            },
+            _ => return false,
+        };
+        if paths.is_empty() || paths.len() > 20 {
+            return false;
+        }
+        paths.into_iter().all(|rel| {
+            let clean = rel.trim_start_matches("./");
+            let plain = !clean.is_empty()
+                && std::path::Path::new(clean)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)));
+            if !plain {
+                return false;
+            }
+            let Ok(raw) = std::fs::read_to_string(root.join(clean)) else {
+                return false;
+            };
+            db.with_conn(|c| hq_db::provenance::only_the_owners_words(c, clean, &raw))
+                .unwrap_or(false)
+        })
+    }
+
     /// Check if a path is within the allowed paths.
     pub(super) fn is_path_allowed(&self, path: &str) -> bool {
         self.path_standing(path) == PathStanding::Allowed
@@ -307,12 +372,18 @@ impl GovernedTool {
     /// read-before-write warning when one applies.
     async fn run_tracked(&self, id: &str, args: Value) -> Result<ToolResult> {
         let warning = self.track_read_before_write(&args);
+        let taint_source = self.taint_source_of_run(&args);
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.
         let result = if self.narrows_helper_start() {
             hq_tools::harness_session::narrow::scoped(self.execute_with_timeout(id, args)).await
         } else {
             self.execute_with_timeout(id, args).await
         };
+        // Only a call that ran read anything: one that stopped at a rule or an owner card leaves the
+        // chat as it was.
+        if let Some(source) = taint_source {
+            self.taint.mark(source);
+        }
         if result.is_ok() {
             self.denial_tracker.record_success(self.inner.name());
         }
@@ -787,25 +858,7 @@ impl AgentTool for GovernedTool {
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
-        // A program's own version or help text is not outside content; what a repository or a pull
-        // request says is.
-        let stays_clean = (tool_name == hq_tools::host_run::TOOL
-            && !hq_tools::host_run::output_taints(&args))
-            || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(&args))
-            || (tool_name == hq_tools::topic_read::TOOL
-                && !hq_tools::topic_read::output_taints(&args));
-        let args_for_mark = args.clone();
         let mut result = self.execute_governed(id, args).await;
-        if is_untrusted_source(tool_name, self.inner.category()) && !stays_clean {
-            // A local look on the owner's computer taints softly (see `SOFT_SOURCE`).
-            let soft = tool_name == hq_tools::host_run::TOOL
-                && hq_tools::host_run::local_look(&args_for_mark);
-            self.taint.mark(if soft {
-                super::taint::SOFT_SOURCE
-            } else {
-                tool_name
-            });
-        }
         if SEEN_URL_SOURCES.contains(&tool_name)
             && let Ok(tr) = &result
         {

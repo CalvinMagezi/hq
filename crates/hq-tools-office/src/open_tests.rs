@@ -418,3 +418,56 @@ fn a_title_slide_becomes_the_decks_title_block_and_a_content_slide_does_not() {
         assert_eq!(title_slide_first(card), card);
     }
 }
+
+#[tokio::test]
+async fn a_csv_statement_becomes_a_typed_sheet_that_exports_with_real_numbers_and_dates() {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vault.path().join("_media")).unwrap();
+    // Semicolons, a byte order mark, a thousands comma in quotes, a phone number with its zero.
+    std::fs::write(
+        vault.path().join("_media/statement.csv"),
+        "\u{feff}date;phone;amount;note\n2026-11-03;0770000001;\"15,000\";airtime\n2026-11-04;0770000002;250000;float\n",
+    )
+    .unwrap();
+    let opened = open_tool(vault.path())
+        .execute(json!({"file": "_media/statement.csv"}))
+        .await
+        .unwrap();
+    assert_eq!(opened["kind"], "sheet", "{opened}");
+    let text =
+        std::fs::read_to_string(vault.path().join(opened["note"].as_str().unwrap())).unwrap();
+    assert!(text.contains(r#"types="date,text,int,text""#), "{text}");
+    assert!(
+        text.contains("0770000001") && text.contains("15000"),
+        "{text}"
+    );
+    assert!(!text.contains("15,000"), "{text}");
+    assert!(
+        opened["warnings"]
+            .to_string()
+            .contains("CSV holds text only"),
+        "{opened}"
+    );
+    // It goes back out as a workbook with numbers and dates, not text.
+    let tools = create_author_tools(vault.path().to_path_buf(), None);
+    let out = tool_named(&tools, "office_export")
+        .execute(json!({"path": opened["note"], "format": "xlsx"}))
+        .await
+        .unwrap();
+    assert!(
+        out["warnings"].as_array().is_none_or(Vec::is_empty),
+        "{out}"
+    );
+    let exported = vault.path().join(out["files"][0]["path"].as_str().unwrap());
+    let mut z = zip::ZipArchive::new(std::fs::File::open(exported).unwrap()).unwrap();
+    let mut sheet = String::new();
+    std::io::Read::read_to_string(
+        &mut z.by_name("xl/worksheets/sheet1.xml").unwrap(),
+        &mut sheet,
+    )
+    .unwrap();
+    assert!(
+        sheet.contains("<v>46329</v>") && sheet.contains("<v>15000</v>"),
+        "{sheet}"
+    );
+}

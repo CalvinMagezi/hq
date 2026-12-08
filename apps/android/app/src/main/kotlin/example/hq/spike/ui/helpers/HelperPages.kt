@@ -83,6 +83,7 @@ fun HelperOverlays(shownUi: HelpersUi, actions: HelpersActions) {
         if (open.grantsOpen) GrantsSheet(open, actions)
     }
     ui.start?.let { StartSheet(it, ui, actions) }
+    ui.stopEverything?.let { ConfirmDialog(ConfirmCopy.stopEverything(LocalContext.current), onKeep = { actions.onStopEverythingAsk(false) }, onAct = actions.onStopEverything, busy = it.busy, error = it.error) }
     if (ui.githubOpen) GithubSheet(ui, actions)
     ui.edgeRuns.firstOrNull { it.askId == ui.openJob }?.let { CoderJobSheet(it, ui, actions) }
 }

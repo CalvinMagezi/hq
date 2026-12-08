@@ -353,6 +353,45 @@ pub fn render_text(r: &Report) -> String {
             .map(|f| format!("{}  ({:?})", f.note, f.problem))
             .collect(),
     );
+    let f = &r.filing;
+    section(
+        "Filing: one subject in two folders",
+        f.twin_folders.len(),
+        f.twin_folders
+            .iter()
+            .take(shown(f.twin_folders.len()))
+            .map(|t| {
+                t.folders
+                    .iter()
+                    .map(|(folder, n)| format!("{folder} ({n})"))
+                    .collect::<Vec<_>>()
+                    .join("  and  ")
+            })
+            .collect(),
+    );
+    section(
+        "Filing: folders with the slash left out",
+        f.joined_folders.len(),
+        f.joined_folders
+            .iter()
+            .take(shown(f.joined_folders.len()))
+            .map(|j| {
+                format!(
+                    "{} ({} notes)  looks like  {}",
+                    j.folder, j.notes, j.belongs_in
+                )
+            })
+            .collect(),
+    );
+    section(
+        "Filing: notes named nothing useful",
+        f.placeholder_names.len(),
+        f.placeholder_names
+            .iter()
+            .take(shown(f.placeholder_names.len()))
+            .cloned()
+            .collect(),
+    );
     if c.loose > 0 {
         out.push_str(&format!("\nNotes nothing links to: {}\n", c.loose));
     }
@@ -451,6 +490,23 @@ mod tests {
                 .collect(),
             ..Report::default()
         }
+    }
+
+    #[test]
+    fn filing_shows_in_the_terminal_list_without_counting_as_a_problem() {
+        let mut r = report(0);
+        r.filing.joined_folders = vec![hq_vault::filing::JoinedFolder {
+            folder: "ProjectsChamuka".into(),
+            notes: 4,
+            belongs_in: "Projects/Chamuka".into(),
+        }];
+        r.counts.filing = 1;
+        let text = render_text(&r);
+        assert!(text.contains("Nothing needs fixing."), "{text}");
+        assert!(
+            text.contains("ProjectsChamuka (4 notes)  looks like  Projects/Chamuka"),
+            "{text}"
+        );
     }
 
     #[test]

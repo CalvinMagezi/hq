@@ -107,6 +107,16 @@ pub fn revoke_all(db: &Database, scope: &str) -> Result<usize> {
     })
 }
 
+/// Revokes every live grant of every chat: the owner's "stop everything". Returns how many.
+pub fn revoke_every(db: &Database) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE owner_folder_grants SET revoked_at = ?1 WHERE revoked_at IS NULL AND expires_at > ?1",
+            params![Utc::now().timestamp()],
+        )?)
+    })
+}
+
 /// Counts one call a grant of `scope` covering `root` let through.
 pub fn record_use(db: &Database, scope: &str, root: &str) -> Result<()> {
     db.with_conn(|c| {

@@ -216,3 +216,26 @@ all obey it, so they cannot disagree.
 `GET /api/notifications?include_agent=1` lists the `agent` items too, for the Helpers and Tasks
 pages. Each item carries its `audience`. Push never sends an `agent` item, even with
 `web_push.push_all`.
+
+## Stop everything
+
+The owner's one control that takes everything back (`crates/hq-web/src/stop_everything.rs`,
+`POST /api/stop-everything`, `hq stop-everything`). One press, in this order: it revokes every
+command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
+there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
+call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every
+approval to run a helper without its sandbox, which stops that helper; and stops every other
+running helper. There is no list of things to keep. A helper keeps its work and can be resumed, and
+anything HQ needs again asks again.
+
+It is not reachable by a model: the route sits behind the web credential, Lite does not serve it,
+and `no_tool_or_mcp_route_reaches_stop_everything` fails if `hq-tools`, `hq-mcp` or `hq-agent`
+names it. HQ may tell the owner where the button is. One caveat: the chat `bash` tool can run the
+`hq` binary like any command, so `hq stop-everything` is reachable from a shell the model drives
+when that shell can open the HQ database. It can only reduce what HQ may do, never widen it.
+
+Each step is independent: one that fails (a computer that does not answer) is named in the result
+and the rest still run. The Inbox line it leaves has counts only, never a path or a command. Not
+covered on purpose: a computer's own lockdown (`host_lockdown`, which also refuses new starts until
+someone unlocks it at that machine; use Stop every helper for that), the claude.ai connector's
+grants, and the sites HQ may fetch.

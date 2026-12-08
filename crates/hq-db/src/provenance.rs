@@ -306,6 +306,31 @@ pub fn pin_is_trusted(db: Option<&crate::Database>, path: &str, raw: &str) -> bo
     }
 }
 
+/// Whether every word of this version of the note is the owner's: its exact bytes carry a live
+/// record that says the owner wrote them (`Human`), and no version of the note was ever recorded as
+/// anything else (an agent, an import, a daemon job, or a writer nobody could name). A note the owner
+/// edited after an agent wrote it stays untrusted, since the owner may only have fixed a typo in
+/// the agent's text; a note with no record for its exact bytes (edited outside HQ's tools, synced
+/// in, dropped by a tool that records nothing) is not the owner's either. Trust here is a
+/// property of the words, so a later review state changes nothing.
+pub fn only_the_owners_words(conn: &Connection, path: &str, raw: &str) -> Result<bool> {
+    let path = path.trim_start_matches("./");
+    let hash = crate::search::content_hash(raw);
+    let Some(current) = current(conn, path, &hash)? else {
+        return Ok(false);
+    };
+    if current.source_kind != SourceKind::Human {
+        return Ok(false);
+    }
+    // Every row counts, redacted or marked deleted too: a removed record is no proof of the owner.
+    let others: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM note_provenance WHERE path = ?1 AND source_kind != 'human'",
+        params![path],
+        |r| r.get(0),
+    )?;
+    Ok(others == 0)
+}
+
 /// Records for a note, newest first. Redacted records are left out.
 pub fn history(conn: &Connection, path: &str, limit: usize) -> Result<Vec<Provenance>> {
     let mut stmt = conn.prepare(&format!(
@@ -930,5 +955,73 @@ mod tests {
         let conn = db();
         assert!(record(&conn, "", "h1", &Attribution::default()).is_err());
         assert!(record(&conn, "Notebooks/a.md", " ", &Attribution::default()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod owners_words_tests {
+    use super::*;
+    use crate::Database;
+
+    fn rec(c: &Connection, path: &str, raw: &str, kind: SourceKind) {
+        record(
+            c,
+            path,
+            &crate::search::content_hash(raw),
+            &Attribution {
+                actor_id: Some("x"),
+                source_kind: Some(kind),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn only_a_note_the_owner_wrote_and_only_the_owner_changed_counts() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            rec(c, "a.md", "mine", SourceKind::Human);
+            assert!(only_the_owners_words(c, "a.md", "mine")?);
+            assert!(only_the_owners_words(c, "./a.md", "mine")?);
+            // The owner changed it again: still theirs.
+            rec(c, "a.md", "mine v2", SourceKind::Human);
+            assert!(only_the_owners_words(c, "a.md", "mine v2")?);
+            // Bytes nobody recorded (edited outside HQ's tools) are not provably theirs.
+            assert!(!only_the_owners_words(c, "a.md", "mine v3")?);
+            // An agent's note, an import, a daemon job, an unnamed writer: never.
+            for (i, kind) in [
+                SourceKind::Agent,
+                SourceKind::Imported,
+                SourceKind::Generated,
+                SourceKind::System,
+                SourceKind::Unknown,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let path = format!("n{i}.md");
+                rec(c, &path, "text", kind);
+                assert!(!only_the_owners_words(c, &path, "text")?, "{kind:?}");
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn the_owner_editing_an_agents_note_does_not_make_it_theirs() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            rec(c, "b.md", "agent text", SourceKind::Agent);
+            rec(c, "b.md", "agent text, fixed typo", SourceKind::Human);
+            assert!(!only_the_owners_words(c, "b.md", "agent text, fixed typo")?);
+            // A review does not make the words the owner's either.
+            let p = current(c, "b.md", &crate::search::content_hash("agent text"))?.unwrap();
+            set_review_state(c, p.id, ReviewState::Accepted, "owner", None)?;
+            assert!(!only_the_owners_words(c, "b.md", "agent text")?);
+            Ok(())
+        })
+        .unwrap();
     }
 }

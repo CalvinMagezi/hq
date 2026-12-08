@@ -29,6 +29,7 @@ import example.hq.spike.data.helpers
 import example.hq.spike.data.helperScreen
 import example.hq.spike.data.sendHelperText
 import example.hq.spike.data.revokeUnsandboxed
+import example.hq.spike.data.stopEverything
 import example.hq.spike.data.stopHelper
 import example.hq.spike.data.followHelper
 import example.hq.spike.data.renameHelper
@@ -109,6 +110,9 @@ data class HelperOpen(
 
 data class HelperLine(val text: String)
 
+/** The Stop everything question: working while it runs, and the reason when it did not all go through. */
+data class StopEverythingUi(val busy: Boolean = false, val error: String? = null)
+
 data class HelpersUi(
     /** The chat HQ opened to follow a helper; the shell takes it, shows that chat and clears it. */
     val followed: String? = null,
@@ -140,6 +144,8 @@ data class HelpersUi(
     /** This phone's HQ runs in standby, which takes no queued work. */
     val hqPaused: Boolean = false,
     val line: HelperLine? = null,
+    /** Set while the Stop everything question is on screen. */
+    val stopEverything: StopEverythingUi? = null,
     val now: LocalDateTime = LocalDateTime.now(ZoneOffset.UTC),
     /** The catalogue reader the cards' words come from; the view model sets it and the screen sets it for fixtures. */
     val words: Words? = null,
@@ -215,6 +221,8 @@ class HelpersActions(
     val onGrantsClose: () -> Unit = {},
     val onGrantsRefresh: () -> Unit = {},
     val onGrantRevoke: (String) -> Unit = {},
+    val onStopEverythingAsk: (Boolean) -> Unit = {},
+    val onStopEverything: () -> Unit = {},
 )
 
 class HelpersViewModel(app: Application) : AndroidViewModel(app) {
@@ -288,6 +296,8 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onGrantsClose = { editOpen { it.copy(grantsOpen = false, grantsError = null) } },
         onGrantsRefresh = ::refreshGrants,
         onGrantRevoke = ::revokeGrant,
+        onStopEverythingAsk = ::askStopEverything,
+        onStopEverything = ::stopEverything,
     )
 
     private fun openRun() = _state.value.let { s -> s.edgeRuns.firstOrNull { it.askId == s.openJob } }
@@ -662,6 +672,31 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
                 refresh()
             } catch (e: HqUnavailable) {
                 editFor(id) { it.copy(stopping = false, error = res.getString(R.string.helpers_revoke_unsandboxed_failed, agent)) }
+            }
+        }
+    }
+
+    private fun askStopEverything(ask: Boolean) {
+        if (_state.value.stopEverything?.busy == true) return
+        _state.update { it.copy(stopEverything = if (ask) StopEverythingUi() else null) }
+    }
+
+    /** One press takes back everything on the server. A run that did not all go through stays on screen with what was left, and the same button runs it again. */
+    private fun stopEverything() {
+        if (_state.value.stopEverything?.busy == true) return
+        _state.update { it.copy(stopEverything = StopEverythingUi(busy = true)) }
+        viewModelScope.launch {
+            try {
+                val done = client.stopEverything()
+                if (done.complete) {
+                    _state.update { it.copy(stopEverything = null) }
+                    say(done.summary)
+                } else {
+                    _state.update { it.copy(stopEverything = StopEverythingUi(error = done.summary)) }
+                }
+                refresh()
+            } catch (e: HqUnavailable) {
+                _state.update { it.copy(stopEverything = StopEverythingUi(error = w().s(R.string.stop_everything_failed))) }
             }
         }
     }
