@@ -23,7 +23,18 @@ input { font: inherit; color: inherit; }
 #app { display: flex; height: 100vh; }
 
 #side { width: var(--side-w, 232px); flex: none; position: relative; z-index: 4; background: var(--side); display: flex; flex-direction: column; min-height: 0; }
-#side-top { display: flex; justify-content: flex-end; padding: 6px 8px 0; }
+#side-top { display: flex; align-items: center; gap: 6px; padding: 8px 8px 0; }
+/* The office switch: two segments, the one in front lit. Both name where the person is. */
+#offices { display: flex; flex: 1 1 auto; min-width: 0; padding: 2px; gap: 2px; background: var(--row); border-radius: 8px; }
+.office { position: relative; flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 4px 6px; border-radius: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.office:hover { color: var(--ink); }
+.office.on { background: var(--bg); color: var(--ink); font-weight: 600; }
+.office .office-label { overflow: hidden; text-overflow: ellipsis; }
+.office .ico { display: none; flex: none; }
+.office .badge { position: absolute; top: -5px; right: -3px; min-width: 15px; padding: 0 4px; border-radius: 8px; background: #3a3019; color: var(--warn); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; box-shadow: 0 0 0 2px var(--side); }
+.office .badge:empty { display: none; }
+/* The front office has only its own places; the workbench sections belong to the back office. */
+#app[data-office="front"] .back-only { display: none !important; }
 #side-grip { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; z-index: 6; }
 #side-grip::after { content: ''; position: absolute; left: 3px; top: 0; bottom: 0; width: 1px; background: transparent; }
 #side-grip:hover::after, #app.resizing #side-grip::after { background: var(--accent); }
@@ -136,7 +147,12 @@ input { font: inherit; color: inherit; }
 .rename { flex: 1 1 auto; min-width: 0; width: 100%; background: var(--bg); border: 1px solid var(--accent); border-radius: 4px; padding: 1px 5px; outline: none; -webkit-user-select: text; user-select: text; }
 
 /* The folded sidebar: icons only, one column. Names, branches and ages are in each row's tooltip. */
-#app.rail #side-top { justify-content: center; padding-left: 0; padding-right: 0; }
+#app.rail #side-top { flex-direction: column-reverse; align-items: center; padding-left: 0; padding-right: 0; gap: 6px; }
+#app.rail #offices { flex: none; flex-direction: column; width: 34px; }
+#app.rail .office { padding: 6px 0; }
+#app.rail .office .office-label { display: none; }
+#app.rail .office .ico { display: block; }
+#app.rail .office .badge { top: -3px; right: -4px; min-width: 13px; padding: 0 3px; line-height: 13px; font-size: 9px; }
 #app.rail .side-head span, #app.rail .side-head em, #app.rail .group, #app.rail .none, #app.rail #side-foot, #app.rail #new-space { display: none; }
 #app.rail .side-head { justify-content: center; padding: 4px 0; }
 #app.rail .side-agents { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
@@ -197,3 +213,21 @@ input { font: inherit; color: inherit; }
 #app.rail #update { margin: 6px 4px; padding: 6px 0; text-align: center; font-size: 0; }
 #app.rail #update::before { content: "↑"; font-size: 13px; }
 #app.rail #update.update-busy::before, #app.rail #update.update-note::before { content: "·"; }
+
+/* Browser tests: a panel of this page over the stage, in the back office. */
+#tests-view { position: absolute; inset: 0; z-index: 5; padding: 30px 36px; overflow: auto; background: var(--bg); -webkit-user-select: text; user-select: text; }
+#tests-view h2 { margin: 0 0 6px; font-size: 18px; font-weight: 600; }
+#tests-view h3 { margin: 18px 0 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+#tests-view p { margin: 0; max-width: 62ch; color: var(--muted); }
+#tests-view .tests-head { color: var(--ink); }
+#tests-view .tests-list { margin: 14px 0 0; max-width: 560px; display: flex; flex-direction: column; }
+#tests-view .tests-list .row { cursor: pointer; }
+#tests-view .tests-actions { margin-top: 22px; display: flex; gap: 8px; }
+#tests-view .tests-actions button { padding: 6px 12px; border-radius: 6px; background: var(--row); color: var(--ink); }
+#tests-view .tests-actions button:hover { background: #2a2a2e; }
+#tests-view .tests-actions .primary { background: var(--accent); color: #17181b; font-weight: 600; }
+#tests-view .tests-actions .primary:hover { filter: brightness(1.08); }
+/* The folded sidebar's icon-only rows must not reach into this panel. */
+#app.rail #tests-view .row { justify-content: flex-start; gap: 9px; padding: 6px 8px; }
+#app.rail #tests-view .name, #app.rail #tests-view .age { display: block; }
+#app.rail #tests-view .mark { width: 14px; }
