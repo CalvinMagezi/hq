@@ -48,3 +48,24 @@ describe('the Update control', () => {
     expect(short('something else')).toBe('something else')
   })
 })
+
+describe('what each piece runs', () => {
+  const v = {
+    app: 'main.1024',
+    in_step: false,
+    lines: [
+      { what: 'App', build: 'main.1024', mark: 'same' as const, note: '' },
+      { what: 'Terminal host', build: 'main.1020', mark: 'behind' as const, note: '3 open' },
+    ],
+  }
+  test('after an update the pill says how many pieces are still behind and what changed', () => {
+    const s = st({ phase: 'idle', updated: { from: 'main.1020', to: 'main.1024', changed: ['App replaced', 'hq replaced at ~/bin/hq'], failed: [] } })
+    const p = pillFor(s, { ...fresh(), versions: v })
+    expect(p).toMatchObject({ text: 'Updated to main.1024 · 1 still behind', kind: 'warn' })
+    expect(p?.title).toContain('hq replaced at ~/bin/hq')
+    expect(pillFor(s, fresh())?.text).toBe('Updated to main.1024')
+  })
+  test('an up to date answer opens the list', () => {
+    expect(pillFor(st({ phase: 'idle' }), { ...fresh(), upToDate: true })?.action).toBe('versions')
+  })
+})

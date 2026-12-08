@@ -459,8 +459,27 @@ The tap:
 5. The new app says **Updated to main.N** once and deletes the old bundle and the downloads.
 
 **The terminal host is never restarted by an update.** macOS keeps a running program alive after its
-file is replaced, so every shell and every Claude Code session keeps running on the old build. The
-host moves to the new build by itself the first time the app finds it stale with no terminal open.
+file is replaced, so every shell and every Claude Code session keeps running on the old build. Each
+minute the app asks the terminal host and the helper host whether they are on an older build with no
+terminal or helper open, and if so asks them to end; the next terminal starts the new one. A host with
+terminals open keeps them (a shell cannot move to another process), so it stays on the old build until
+the last one closes.
+
+#### Everything in step
+
+Several things on one Mac can each be on a different build, and the sidebar says which. The app's
+menu has **Versions on This Mac…**; the **Up to date** answer of Check for Updates opens it too, and
+it opens by itself after an update. Each line is the app, each `hq` copy the update owns, the terminal
+host, the helper host and the MCP connections, with a build and, when one is behind, what moves it:
+
+| Piece | Moved by the Update tap | If it is behind |
+|-------|-------------------------|-----------------|
+| App, `hq`, bridge, `com.hq.host` service | yes (replaced, signed, restarted) | the next Update |
+| Terminal host and helper host | not by the tap | within a minute of having nothing open |
+| `hq mcp-serve` held by Claude Code, Cursor and the like | no | when you restart that tool (the app never ends one: that would cut a live session's tools) |
+
+After the tap the sidebar says **Updated to main.N · 2 still behind** when anything is, and its hover
+text lists what was replaced and restarted.
 
 Updates are off for a copy outside an Applications folder (a build run from `target/`) and when
 `HQ_DESKTOP_NO_UPDATE` is set. A build from source is offered the release, which is how it gets onto
