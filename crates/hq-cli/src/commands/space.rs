@@ -148,6 +148,7 @@ mod tests {
 
     fn pane(id: &str, agent: Option<&str>) -> PanePresence {
         PanePresence {
+            asks: None,
             pane: id.into(),
             tab: "b".into(),
             cwd: "/w".into(),

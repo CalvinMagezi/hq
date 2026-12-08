@@ -49,6 +49,7 @@ export interface PaneInfo {
   age_secs: number
   pid: number | null
   since_secs: number
+  asks?: string | null
   /** What whoever started it said (`spawned_by_kind`, `spawned_by`, `purpose`, `label`). */
   meta?: Record<string, string>
 }

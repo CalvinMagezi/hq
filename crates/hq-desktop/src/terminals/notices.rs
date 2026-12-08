@@ -142,6 +142,7 @@ mod tests {
             .unwrap()
             .id;
         let agent = AgentView {
+            asks: None,
             name: pane.clone(),
             agent: kind.map(str::to_string),
             need,
