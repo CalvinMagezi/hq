@@ -39,6 +39,10 @@ mod desk_term;
 #[cfg(unix)]
 mod detect;
 #[cfg(unix)]
+mod e2e_lanes;
+#[cfg(unix)]
+pub use e2e_lanes::Lanes;
+#[cfg(unix)]
 mod egress;
 #[cfg(unix)]
 mod emu;

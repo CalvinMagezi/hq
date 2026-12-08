@@ -23,7 +23,7 @@ type App<'a> = State<'a, Arc<Desktop>>;
 type Reply<T> = Result<T, String>;
 
 fn shown(e: impl std::fmt::Display) -> String {
-    format!("{e:#}")
+    hq_desktop::plain::words(&format!("{e:#}"))
 }
 
 pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
@@ -59,6 +59,9 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         share_set,
         awareness_status,
         awareness_set,
+        notices_status,
+        notices_set,
+        notices_open_settings,
         crate::terminal_commands::terminals_start,
         crate::terminal_commands::terminals_view,
         crate::terminal_commands::terminals_act,
@@ -69,6 +72,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::terminal_commands::terminals_complete,
         crate::terminal_commands::terminals_choose_folder,
         crate::terminal_commands::terminals_reveal,
+        crate::terminal_commands::terminals_open_url,
         crate::terminal_commands::workspace_show,
         crate::terminal_commands::workspace_sidebar,
         crate::terminal_commands::workspace_current,
@@ -278,4 +282,31 @@ fn awareness_set(app: App<'_>, on: bool) -> Reply<()> {
 #[tauri::command]
 fn share_set(app: App<'_>, on: bool, model: Option<String>) -> Reply<()> {
     app.set_share(on, model).map_err(shown)
+}
+
+/// How notices are set, what macOS says about showing them, and how many terminals wait.
+#[tauri::command]
+async fn notices_status(
+    terminals: State<'_, Arc<hq_desktop::terminals::app::App>>,
+) -> Reply<hq_desktop::terminals::notice_prefs::View> {
+    let permission = crate::notify::permission().await;
+    Ok(terminals.notice_view(permission))
+}
+
+/// The person's choice of how much to hear and whether a notice makes a sound.
+#[tauri::command]
+fn notices_set(
+    terminals: State<'_, Arc<hq_desktop::terminals::app::App>>,
+    level: hq_desktop::terminals::notices::Level,
+    sound: bool,
+) -> Reply<()> {
+    terminals
+        .set_notice_prefs(hq_desktop::terminals::notice_prefs::Prefs { level, sound })
+        .map_err(shown)
+}
+
+/// Opens System Settings where notices are allowed.
+#[tauri::command]
+fn notices_open_settings() {
+    crate::notify::open_settings();
 }

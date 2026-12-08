@@ -150,6 +150,23 @@ pub fn link_pane(link: &str) -> Option<&str> {
 
 const MAX_PANE_DIGITS: usize = 12;
 
+/// How many things wait for the person, as the web app's page title says it: a leading "(3) " (or
+/// "(99+) "). The title is page text and so untrusted: only a short run of digits counts, anything
+/// else is none.
+pub fn title_waiting(title: &str) -> usize {
+    let Some(rest) = title.strip_prefix('(') else {
+        return 0;
+    };
+    let Some((count, _)) = rest.split_once(") ") else {
+        return 0;
+    };
+    let digits = count.strip_suffix('+').unwrap_or(count);
+    if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    digits.parse().unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -237,6 +254,25 @@ mod tests {
         assert!(script.contains("else if (location.pathname !== '/chat')"));
         assert!(script.contains("history.pushState("));
         assert_eq!(move_script("/chat';alert(1);'"), None);
+    }
+
+    #[test]
+    fn the_page_title_counts_what_waits_and_nothing_else_does() {
+        assert_eq!(title_waiting("(3) Chat · HQ"), 3);
+        assert_eq!(title_waiting("(99+) Needs you · HQ"), 99);
+        for none in [
+            "Chat · HQ",
+            "(0) Chat · HQ",
+            "(x) Chat",
+            "() Chat",
+            "(1234) Chat",
+            "(-3) Chat",
+            "(3)Chat",
+            "3 (3) Chat",
+            "",
+        ] {
+            assert_eq!(title_waiting(none), 0, "{none:?}");
+        }
     }
 
     #[test]

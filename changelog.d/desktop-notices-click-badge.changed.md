@@ -1,0 +1,1 @@
+The desktop app's notices are quieter and more useful: a burst of agents is one notice ("4 agents need you"), clicking one shows that terminal, a question you answer takes its notice away, the Dock icon counts the terminals waiting for you, and This computer has a Notices setting (how much to hear, sound) that says when macOS has refused notices and opens System Settings.

@@ -192,6 +192,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "terminals_complete",
                 "terminals_choose_folder",
                 "terminals_reveal",
+                "terminals_open_url",
                 "workspace_show",
                 "workspace_sidebar",
                 "workspace_current",

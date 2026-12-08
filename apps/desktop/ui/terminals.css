@@ -13,6 +13,7 @@
   --warn: #debb75;
   --danger: #d5848b;
   --crab: #cf7051;
+  --brand: #22ff37;
   --ui: -apple-system, 'SF Pro Text', 'Inter', system-ui, sans-serif;
   --mono: 'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, monospace;
 }
@@ -95,6 +96,14 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 .tab:focus-visible .close, .tab .close:focus-visible { opacity: 1; }
 .age { flex: none; color: var(--dim); font-size: 11px; font-weight: 400; }
 .none { padding: 6px 8px; color: var(--muted); font-size: 12px; }
+#side-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 8px 0; padding: 8px 10px; border-radius: 8px; background: var(--row); color: var(--ink); font-size: 11px; line-height: 1.4; }
+#side-state[hidden] { display: none; }
+#side-state .state-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
+#side-state-text { flex: 1 1 120px; }
+#side-state-act { flex: none; padding: 3px 9px; border-radius: 6px; background: transparent; border: 1px solid var(--line); color: var(--ink); font-size: 11px; }
+#side-state-act:hover { background: #2a2a2d; }
+#side-state-act:disabled { opacity: 0.5; }
+#app.rail #side-state { display: none; }
 #side-foot { padding: 8px 10px; color: var(--dim); font-size: 11px; min-height: 30px; }
 #side-foot:empty { display: none; }
 
@@ -122,7 +131,8 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #add-tab { width: 34px; color: var(--dim); font-size: 16px; }
 #add-tab:hover { color: var(--ink); }
 #status { margin-left: auto; display: flex; align-items: center; gap: 14px; padding: 0 14px; color: var(--dim); font-size: 12px; }
-#working { color: var(--muted); }
+#working { color: var(--muted); font-size: 13px; }
+#clock { color: var(--brand); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
 
 #stage { position: relative; flex: 1 1 0; min-height: 0; background: var(--bg); }
 .pane { position: absolute; padding: 0; }
@@ -222,6 +232,20 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #app.rail #update { margin: 6px 4px; padding: 6px 0; text-align: center; font-size: 0; }
 #app.rail #update::before { content: "↑"; font-size: 13px; }
 #app.rail #update.update-busy::before, #app.rail #update.update-note::before { content: "·"; }
+
+/* Find in a terminal (Cmd F). */
+.find { position: absolute; top: 8px; right: 18px; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px 6px; background: #22242a; border: 1px solid #343741; border-radius: 6px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); font: 12px/1 -apple-system, 'Inter', sans-serif; color: #e6e6e7; }
+.find[hidden] { display: none; }
+.find input { width: 170px; background: #17181b; color: #e6e6e7; border: 1px solid #343741; border-radius: 4px; padding: 4px 6px; font: inherit; outline: none; }
+.find input:focus { border-color: #4a5a85; }
+.find-count { min-width: 56px; color: #8c8d92; text-align: center; white-space: nowrap; }
+.find button { background: none; border: 0; color: #c9cacd; width: 22px; height: 22px; border-radius: 4px; cursor: pointer; font: inherit; font-size: 14px; }
+.find button:hover { background: #33364a; }
+
+/* Jump to the newest output, shown while a terminal is scrolled up. */
+.jump { position: absolute; right: 22px; bottom: 12px; z-index: 5; background: #22242a; color: #e6e6e7; border: 1px solid #343741; border-radius: 12px; padding: 4px 10px; font: 12px/1 -apple-system, 'Inter', sans-serif; cursor: pointer; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4); }
+.jump[hidden] { display: none; }
+.jump:hover { background: #2c2f3a; }
 
 /* The Overview and Browser tests: panels of this page over the stage, in the back office. */
 #fleet-view, #tests-view { position: absolute; inset: 0; z-index: 5; padding: 30px 36px; overflow: auto; background: var(--bg); -webkit-user-select: text; user-select: text; }
