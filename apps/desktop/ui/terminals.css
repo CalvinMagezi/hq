@@ -44,7 +44,8 @@ input { font: inherit; color: inherit; }
 #app.resizing * { cursor: col-resize !important; }
 .side-block { padding: 8px 6px 8px; min-height: 0; }
 .side-hq { padding-bottom: 6px; }
-.side-spaces { }
+/* A long list scrolls inside its own block: its positioned rows used to paint over the panels below. */
+.side-spaces { flex: 0 1 auto; min-height: 72px; max-height: 45%; overflow-y: auto; }
 .side-agents { flex: 1 1 0; overflow-y: auto; padding-top: 8px; }
 .side-helpers { flex: 0 1 38%; overflow-y: auto; padding-top: 4px; border-top: 1px solid var(--line); }
 .side-helpers .group { padding-top: 8px; }
@@ -71,6 +72,8 @@ input { font: inherit; color: inherit; }
 .crab.helper::after { background: var(--accent); box-shadow: 7.5px 0 0 var(--accent); }
 .crab::before { content: ''; position: absolute; left: 3px; top: 2px; width: 1.5px; height: 2.5px; background: var(--side); box-shadow: 4.5px 0 0 var(--side); }
 .crab::after { content: ''; position: absolute; left: 1px; bottom: -2px; width: 1.5px; height: 2px; background: var(--crab); box-shadow: 7.5px 0 0 var(--crab); }
+.abadge { width: 14px; height: 14px; margin: 0; flex: none; border-radius: 4px; background: var(--abadge, #6b6c70); color: #0f0f10; font-size: 9px; font-weight: 700; line-height: 14px; text-align: center; letter-spacing: -0.3px; overflow: hidden; }
+.abadge.helper { box-shadow: 0 0 0 1.5px var(--accent); }
 .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .branch { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-size: 11px; font-weight: 400; }
 .dist { flex: none; color: var(--muted); font-size: 11px; font-weight: 400; }
@@ -85,6 +88,7 @@ input { font: inherit; color: inherit; }
 .spin { display: inline-block; width: 10px; height: 10px; border: 2px solid #3a3429; border-top-color: var(--warn); border-radius: 50%; animation: spin 0.9s linear infinite; }
 .ring { display: inline-block; width: 10px; height: 10px; border: 1.5px solid #707175; border-radius: 50%; }
 .alert { color: var(--warn); }
+.dash { display: inline-block; width: 8px; height: 0; border-top: 1.5px solid #4a4b4e; vertical-align: middle; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* A person who asked the system for less motion sees the working mark still: an open arc, not a closed ring. */
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
@@ -210,14 +214,14 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #app.rail #mods { display: none; }
 
 /* The Update control above the sidebar's foot (update.ts). */
-#update { margin: 6px 8px 8px; padding: 6px 9px; border-radius: 6px; text-align: left; font-size: 12px; background: var(--row); color: var(--ink); }
+#update { flex: none; position: relative; z-index: 5; margin: 6px 8px 8px; padding: 6px 9px; border-radius: 6px; text-align: left; font-size: 12px; background: var(--row); color: var(--ink); }
 #update[hidden] { display: none; }
 #update.update-ready { background: var(--accent); color: #17181b; font-weight: 600; }
 #update.update-ready:hover { filter: brightness(1.08); }
 #update.update-warn { background: var(--row); color: var(--danger); }
 #update.update-busy, #update.update-note { color: var(--dim); background: transparent; }
 #update:disabled { cursor: default; }
-#update-versions { margin: 6px 8px 0; padding: 6px 8px; border-radius: 6px; background: var(--row); font-size: 11px; color: var(--dim); }
+#update-versions { flex: none; position: relative; z-index: 5; max-height: 42%; overflow-y: auto; margin: 6px 8px 0; padding: 6px 8px; border-radius: 6px; background: var(--row); font-size: 11px; color: var(--dim); }
 #update-versions[hidden] { display: none; }
 #update-versions .uv-head { display: block; width: 100%; text-align: left; color: var(--ink); font-size: 11px; font-weight: 600; margin-bottom: 4px; }
 #update-versions .uv-row { display: flex; justify-content: space-between; gap: 8px; padding: 1px 0; }

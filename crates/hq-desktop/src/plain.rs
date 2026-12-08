@@ -101,9 +101,19 @@ const KNOWN: &[Known] = &[
     },
 ];
 
+/// What `hq_host::ClientError::Unreachable` starts with.
+const HOST_UNREACHABLE: &str = "host unreachable";
+const HOST_DOWN: &str =
+    "The terminal host is not answering. Use Start it in the sidebar, or open the app again.";
+
 /// Rewrites every raw operating-system error inside `raw`: the known ones become plain words, any
 /// other loses its "(os error N)" tail. Text with no such error comes back unchanged.
 pub fn words(raw: &str) -> String {
+    // The terminal host's socket is gone or refuses: the cause underneath is a file or a port, which
+    // helps no one. Say what it means and what to press.
+    if raw.contains(HOST_UNREACHABLE) {
+        return HOST_DOWN.to_string();
+    }
     let mut out = raw.to_string();
     for known in KNOWN {
         for code in known.codes {
@@ -184,6 +194,16 @@ mod tests {
     fn text_without_an_os_error_is_left_alone() {
         let s = "the terminal host did not answer (os error is not here)";
         assert_eq!(words(s), s);
+    }
+
+    #[test]
+    fn an_unreachable_host_says_what_to_press() {
+        let said = words("host unreachable: No such file or directory (os error 2)");
+        assert!(said.contains("Start it"), "{said}");
+        assert!(
+            !said.contains("os error") && !said.contains("directory"),
+            "{said}"
+        );
     }
 
     #[test]

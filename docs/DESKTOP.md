@@ -513,12 +513,29 @@ The tap:
    usual way.
 5. The new app says **Updated to main.N** once and deletes the old bundle and the downloads.
 
-**The terminal host is never restarted by an update.** macOS keeps a running program alive after its
-file is replaced, so every shell and every Claude Code session keeps running on the old build. Each
-minute the app asks the terminal host and the helper host whether they are on an older build with no
-terminal or helper open, and if so asks them to end; the next terminal starts the new one. A host with
-terminals open keeps them (a shell cannot move to another process), so it stays on the old build until
-the last one closes.
+**The terminal host moves with the app, and everything in it is resumed.** macOS keeps a running
+program alive after its file is replaced, so left alone the terminals would stay on the old build. A
+shell cannot move from one process to another, so the update moves the *conversation*, not the process
+(`crates/hq-desktop/src/terminals/handover.rs`). The reopened app, at start and before any pane opens
+(the panes wait behind a gate):
+
+1. looks at each pane of the old host: which agent runs in it (Claude Code, Codex, OpenCode), its
+   command line and the folder it is really in (not the one the pane started in), and saves that as
+   `~/.hq/desktop/resume.json` (mode 0600, kept 15 minutes) before anything is ended;
+2. sends SIGTERM to the old host, which saves its list of shells and ends them, and waits until it is gone
+   (20 seconds; if it will not end, nothing was lost and the plan is dropped);
+3. starts the host from the new `hq`, starts every remembered shell again (spaces, tabs and folders
+   come back by name), and types each agent's resume line into its shell: `claude --continue`
+   (`claude --resume` when several Claude panes share a folder, so each picks its own), `codex resume
+   --last`, `opencode --continue`, with `cd '<folder>' &&` first when the agent was not in the folder
+   its pane started in. Only the flags that decide how much Claude may do (`--dangerously-skip-permissions`,
+   `--model`, `--permission-mode`) are kept; session ids and anything else are never retyped.
+
+If the app is quit or crashes between 2 and 3, the next start finds the plan and finishes. A pane that
+opens while the host is down (the old "host unreachable: No such file" error) starts the host again
+itself and attaches. A turn in the middle of an answer is cut short, which is why the Update tap asks
+once more when terminal agents or helpers are working. The line the sidebar shows after the update says
+how many terminals are back and how many agents resumed, and lists any that could not be.
 
 #### Everything in step
 
@@ -530,7 +547,8 @@ host, the helper host and the MCP connections, with a build and, when one is beh
 | Piece | Moved by the Update tap | If it is behind |
 |-------|-------------------------|-----------------|
 | App, `hq`, bridge, `com.hq.host` service | yes (replaced, signed, restarted) | the next Update |
-| Terminal host and helper host | not by the tap | within a minute of having nothing open |
+| Terminal host | yes, by the reopened app: shells come back, agents resume | the **Move it now** button |
+| Helper host | yes (restarted, its helpers resume) | within a minute of having nothing open |
 | `hq mcp-serve` held by Claude Code, Cursor and the like | no | when you restart that tool (the app never ends one: that would cut a live session's tools) |
 
 After the tap the sidebar says what is left, in two kinds. A piece that **needs fixing** (an `hq` copy the
@@ -541,10 +559,9 @@ says so in words. The hover text lists what was replaced and restarted.
 
 Two buttons sit under the list when something is behind:
 
-- **Restart it now (ends the 5 open terminals)** on the terminal host. The first tap only arms it ("Really
-  end the 5 open terminals? Click again", for 8 seconds); the second ends the host. Your spaces and tabs
-  come back with fresh shells, and the next terminal starts the host on the new build. Leaving it alone is
-  fine: it moves by itself when the last terminal closes.
+- **Move it now (the 5 open terminals come back)** on the terminal host: the same move the update makes,
+  for a host that stayed on the old build. The first tap only arms it ("Move it now? Click again", for 8
+  seconds); the second does it and says how many terminals are back and which agents resumed.
 - **Ask HQ about this** copies the situation as a question (what is behind, what is open, "do not restart
   anything without asking me") and opens Chat; paste it there. Nothing is sent by the app itself.
 

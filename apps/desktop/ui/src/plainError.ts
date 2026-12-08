@@ -16,10 +16,12 @@ const KNOWN: ReadonlyArray<readonly [string, string]> = [
   ['Broken pipe', 'the other side closed the connection'],
 ]
 
+const HOST_DOWN = 'The terminal host is not answering. Use Start it in the sidebar, or open the app again.'
 const FALLBACK = 'That did not work. Try again in a moment.'
 
 /** Replaces raw operating-system errors inside `raw` with plain words. */
 export function plainWords(raw: string): string {
+  if (raw.includes('host unreachable')) return HOST_DOWN
   let out = raw
   for (const [text, plain] of KNOWN) out = out.replace(new RegExp(`${text} \\(os error \\d+\\)`, 'g'), plain)
   return out.replace(/ \(os error \d+\)/g, '')
