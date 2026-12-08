@@ -82,6 +82,9 @@ pub(super) struct TurnRecord {
     /// The turn's question carried text read off the owner's screen, so the turn starts tainted by
     /// it (see `ScreenShare`). Not saved: the reply's own `taint` stamp is what later turns see.
     screen_taint: Option<String>,
+    /// The question came from the phone's share sheet or Open with: the label the text of its
+    /// attached files carries inside the untrusted block (see `SharedShare`).
+    shared_files: Option<String>,
     /// The owner message this reply answers, so the turn can ask the router about it.
     user_message: Option<String>,
     /// The topic the router was sure this turn was about (`topics.route: card`), so the notes it
@@ -164,6 +167,16 @@ impl TurnRecord {
     /// Marks the turn as one that read the owner's screen text.
     pub(super) fn set_screen_taint(&mut self, source: Option<String>) {
         self.screen_taint = source;
+    }
+
+    pub(super) fn set_shared_files(&mut self, label: Option<String>) {
+        self.shared_files = label;
+    }
+
+    /// The untrusted-block label for the text of this turn's attached files, when they were shared
+    /// from another app.
+    pub(super) fn shared_files(&self) -> Option<String> {
+        self.shared_files.clone()
     }
 
     /// Why the turn starts tainted, when its question carried screen text.

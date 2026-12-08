@@ -79,6 +79,8 @@ class ShareActivity : ComponentActivity() {
     private val files = mutableStateOf<List<SharedFile>>(emptyList())
     private val sending = mutableStateOf(false)
     private val slots = Semaphore(UPLOADS_AT_ONCE)
+    /** The app that sent this: its name, else its package, else empty. Told to HQ so what came with the message reads as that app's content. */
+    private var fromApp = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,6 +88,7 @@ class ShareActivity : ComponentActivity() {
         // Another app can send any extra to this exported screen; one that cannot be read is treated as not sent.
         val selected = if (intent.action == Intent.ACTION_PROCESS_TEXT) runCatching { intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() }.getOrNull() else null
         val prefill = if (selected == null) runCatching { intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() }.getOrNull().orEmpty() else ""
+        fromApp = sendingApp()
         val uris = if (selected == null) sharedUris() else emptyList()
         if (selected.isNullOrBlank() && uris.isEmpty()) {
             Toast.makeText(applicationContext, getString(R.string.share_nothing_toast), Toast.LENGTH_LONG).show()
@@ -100,6 +103,13 @@ class ShareActivity : ComponentActivity() {
         }
     }
 
+    /** Who handed this over, from the system's referrer. A guess at most: it only helps HQ say where the words came from, and it grants nothing. */
+    private fun sendingApp(): String = runCatching {
+        val pkg = referrer?.takeIf { it.scheme == "android-app" }?.host.orEmpty()
+        if (pkg.isEmpty() || pkg == packageName) return@runCatching ""
+        runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+    }.getOrDefault("")
+
     /** The addresses another app shared, one or several, with the ones HQ must not read taken out. */
     @Suppress("DEPRECATION")
     private fun sharedUris(): List<Uri> {
@@ -107,6 +117,8 @@ class ShareActivity : ComponentActivity() {
             when (intent.action) {
                 Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
                 Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                // Open with HQ: the one file the owner tapped, as a content address.
+                Intent.ACTION_VIEW -> listOfNotNull(intent.data)
                 else -> emptyList()
             }
         }.getOrDefault(emptyList())
@@ -177,7 +189,7 @@ class ShareActivity : ComponentActivity() {
         lifecycleScope.launch {
             val services = HqServices.get(app)
             val where = withTimeoutOrNull(MAIN_LOOKUP_MS) { MainChat.lookup(app, services.client) } ?: MainChat.cached(app)
-            val entry = ChatOutbox.Entry("local-" + UUID.randomUUID(), where, text, text, ready, System.currentTimeMillis())
+            val entry = ChatOutbox.Entry("local-" + UUID.randomUUID(), where, text, text, ready, System.currentTimeMillis(), shared = fromApp)
             if (services.chatOutbox.add(entry) != ChatOutbox.Added.Ok) {
                 sending.value = false
                 Toast.makeText(app, app.getString(R.string.share_full_toast), Toast.LENGTH_LONG).show()
@@ -216,6 +228,8 @@ private fun ShareSheet(
     onClose: () -> Unit, onRetry: (String) -> Unit, onDrop: (String) -> Unit, onSend: (String, String?) -> Unit,
 ) {
     var question by rememberSaveable { mutableStateOf(prefill) }
+    val summarize = stringResource(R.string.share_ask_summarize)
+    val keep = stringResource(R.string.share_ask_keep)
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val uploading = files.any { it.status == SharedStatus.Uploading }
     val usable = files.any { it.status == SharedStatus.Ready }
@@ -239,6 +253,10 @@ private fun ShareSheet(
                     Text(shown, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 8, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Mts.Hairline, RoundedCornerShape(12.dp)).padding(12.dp))
                 }
                 files.forEach { f -> FileRow(f, onRetry = { onRetry(f.id) }, onDrop = { onDrop(f.id) }) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AskChip(stringResource(R.string.share_chip_summarize)) { question = summarize }
+                AskChip(stringResource(R.string.share_chip_keep)) { question = keep }
             }
             QuestionField(question, { question = it }, stringResource(if (selected != null) R.string.share_question_hint_selection else R.string.share_question_hint_files))
             Box(
@@ -278,6 +296,14 @@ private fun FileRow(f: SharedFile, onRetry: () -> Unit, onDrop: () -> Unit) {
         Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.share_remove), onClick = onDrop), contentAlignment = Alignment.Center) {
             Icon(HqIcons.Close, null, Modifier.size(20.dp), tint = Mts.InkMuted)
         }
+    }
+}
+
+/** A tap fills the question box with a request the owner can still change before sending. */
+@Composable
+private fun AskChip(label: String, onClick: () -> Unit) {
+    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+        Text(label, style = HqType.BodySmBold, color = Mts.Ink)
     }
 }
 

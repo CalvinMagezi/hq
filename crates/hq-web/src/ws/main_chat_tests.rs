@@ -24,6 +24,7 @@ async fn a_message_with_no_chat_named_goes_to_the_main_chat_and_opens_no_other()
         off_record: false,
         topic: Default::default(),
         screen: None,
+        shared: None,
     };
     handle_chat(&state, req).await;
     let ev: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();

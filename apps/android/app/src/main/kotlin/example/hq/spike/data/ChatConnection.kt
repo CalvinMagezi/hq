@@ -46,8 +46,8 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
     }
 
     /** False when there is no open socket, so the caller can keep the message as a draft. */
-    fun sendChat(content: String, threadId: String?, clientId: String, replaceFrom: String? = null, files: List<Attachment> = emptyList(), source: String? = null, marks: SendMarks = SendMarks(), screen: ScreenShare? = null): Boolean =
-        write(chatFrame(content, threadId, clientId, replaceFrom, files, source, marks = marks, screen = screen))
+    fun sendChat(content: String, threadId: String?, clientId: String, replaceFrom: String? = null, files: List<Attachment> = emptyList(), source: String? = null, marks: SendMarks = SendMarks(), screen: ScreenShare? = null, shared: String? = null): Boolean =
+        write(chatFrame(content, threadId, clientId, replaceFrom, files, source, marks = marks, screen = screen, shared = shared))
 
     fun stop(threadId: String): Boolean = write(JSONObject().put("type", "stop").put("thread_id", threadId))
 
@@ -130,7 +130,7 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
          */
         fun chatFrame(
             content: String, threadId: String?, clientId: String, replaceFrom: String?, files: List<Attachment>, source: String?,
-            marks: SendMarks = SendMarks(), screen: ScreenShare? = null,
+            marks: SendMarks = SendMarks(), screen: ScreenShare? = null, shared: String? = null,
             zone: String = java.time.ZoneId.systemDefault().id, nowUtc: java.time.Instant = java.time.Instant.now(),
         ): JSONObject = JSONObject().put("type", "chat").put("content", content).put("thread_id", threadId ?: JSONObject.NULL).put("client_id", clientId)
             .put("via", "android")
@@ -139,6 +139,7 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
             .apply { replaceFrom?.let { put("replace_from", it) }; source?.let { put("source", it) } }
             .apply { marks.replyTo?.let { put("reply_to", it) }; if (marks.offRecord) put("off_record", true) }
             .apply { marks.topic?.let { put("topic", it) }; if (marks.confirmDrop) put("confirm_drop", true) }
+            .apply { shared?.let { put("shared", JSONObject().apply { if (it.isNotBlank()) put("app", it) }) } }
             .apply { screen?.let { put("screen", JSONObject().put("app", it.app).apply { if (it.text.isNotBlank()) put("text", it.text) }.apply { if (it.picture != null) put("picture", true) }) } }
 
         /** One id for this run of the app; never shown, never stored. */
