@@ -96,6 +96,10 @@ Under Agents, a Helpers section lists the helpers HQ runs on this computer (the 
 you", "Started by an agent", or under the name of the helper that started it. The note about who started a
 helper is kept by the host (`meta` on `agent.spawn`); one that has none shows under "Started earlier".
 
+When two or more agents (in your terminals or HQ's helpers) stand in the same folder and at least one is
+working, the space for that folder gets a small amber "2 agents" tag (an amber ring on the folded rail), and
+its tooltip names them. It is only a hint; two agents in one folder is often on purpose.
+
 Click a helper to watch its terminal. The view opens over the stage at the size the helper has (the app
 attaches without a size, so it never resizes someone else's terminal) and takes no typing: keys are dropped
 in the page and refused again in the app (`AppError::ReadOnly`). **Take over** attaches again at the size of
