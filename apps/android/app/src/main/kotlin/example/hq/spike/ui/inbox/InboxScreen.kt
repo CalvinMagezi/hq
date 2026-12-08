@@ -50,6 +50,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -74,6 +75,8 @@ import example.hq.spike.data.SandboxGrantProfile
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
+import example.hq.spike.ui.shell.pressClick
+import example.hq.spike.ui.shell.pressFrame
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
@@ -134,6 +137,7 @@ private fun NeedsFeed(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard
     example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Inbox, list)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         ui.banner?.let { b -> item(key = "notif-banner") { NotifBanner(b, actions) } }
+        if (!ui.loaded && cards.isEmpty() && !ui.offline) item(key = "skeleton") { example.hq.spike.ui.shell.SkeletonCards() }
         if (ui.offline) item { Text(if (cards.isEmpty()) "HQ hasn't answered yet, so what is waiting on you cannot be shown." else "HQ has stopped. These are the last things it asked.", style = HqType.BodySm, color = Mts.Amber) }
         if (!NeedsLayout.grouped(cards)) {
             items(cards, key = { it.id }) { card -> NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook, ui.sandboxStarters) }
@@ -370,6 +374,7 @@ private fun SandboxGrantActionsColumn(
         modifier = Modifier.fillMaxWidth(),
         enabled = enabled,
         maxLines = Int.MAX_VALUE,
+        busy = sending,
     ) { actions.onSandboxGrantAnswer(card, SandboxGrantAnswer.AllowOnce) }
 
     if (!loginFolder && !grant?.taskId.isNullOrBlank()) {
@@ -449,8 +454,8 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
         // Large text: one button per line, the safe answer first, labels wrapping rather than clipping.
         val label = if (card.allowLabel == "Allow") "Allow once" else card.allowLabel
         example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.inbox_decline), Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onNotNow(card) }
-        if (NoticeWords.losing(card)) DangerButton(if (sending) stringResource(R.string.approval_answering) else card.verb?.let { stringResource(R.string.approval_allow_verb, it) } ?: stringResource(R.string.inbox_allow), Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onAllow(card) }
-        else PrimaryButton(if (sending) "Answering…" else label, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onAllow(card) }
+        if (NoticeWords.losing(card)) DangerButton(if (sending) stringResource(R.string.approval_answering) else card.verb?.let { stringResource(R.string.approval_allow_verb, it) } ?: stringResource(R.string.inbox_allow), Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
+        else PrimaryButton(if (sending) "Answering…" else label, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
     } else
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (card.kind == CardKind.SignIn) {
@@ -461,8 +466,8 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
             // Same width as the yes beside it, and the safe answer first.
             example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.inbox_decline), Modifier.weight(1f), enabled = !sending && !offline) { actions.onNotNow(card) }
             val label = if (card.allowLabel == "Allow") "Allow once" else card.allowLabel
-            if (NoticeWords.losing(card)) DangerButton(if (sending) stringResource(R.string.approval_answering) else card.verb?.let { stringResource(R.string.approval_allow_verb, it) } ?: stringResource(R.string.inbox_allow), Modifier.weight(1f), enabled = !sending && !offline) { actions.onAllow(card) }
-            else PrimaryButton(if (sending) "Answering…" else label, Modifier.weight(1f), enabled = !sending && !offline) { actions.onAllow(card) }
+            if (NoticeWords.losing(card)) DangerButton(if (sending) stringResource(R.string.approval_answering) else card.verb?.let { stringResource(R.string.approval_allow_verb, it) } ?: stringResource(R.string.inbox_allow), Modifier.weight(1f), enabled = !sending && !offline, busy = sending) { actions.onAllow(card) }
+            else PrimaryButton(if (sending) "Answering…" else label, Modifier.weight(1f), enabled = !sending && !offline, busy = sending) { actions.onAllow(card) }
         } else if (card.kind == CardKind.TaskReview) {
             PrimaryButton(card.allowLabel, Modifier.weight(1f)) { onTakeLook(card) }
             TextButton("Not now", enabled = !sending && !offline) { actions.onNotNow(card) }
@@ -502,20 +507,34 @@ private fun FileButton(name: String, card: InboxCard, actions: InboxActions) {
 }
 
 @Composable
-internal fun PrimaryButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, maxLines: Int = 1, onClick: () -> Unit) {
-    Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.BrandGreen).alpha(if (enabled) 1f else 0.5f).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 24.dp),
-        contentAlignment = Alignment.Center,
-    ) { Text(label, style = HqType.BodySmBold, color = Mts.OnGreen, maxLines = maxLines) }
+internal fun PrimaryButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, maxLines: Int = 1, busy: Boolean = false, onClick: () -> Unit) {
+    FilledPill(label, Mts.BrandGreen, Mts.OnGreen, modifier, enabled, maxLines, busy, onClick)
 }
 
 /** The one red button: it answers yes to a request that deletes or loses something. */
 @Composable
-internal fun DangerButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, maxLines: Int = 1, onClick: () -> Unit) {
+internal fun DangerButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, maxLines: Int = 1, busy: Boolean = false, onClick: () -> Unit) {
+    FilledPill(label, Mts.Danger, Mts.OnDanger, modifier, enabled, maxLines, busy, onClick)
+}
+
+/**
+ * The filled answer button. It shrinks and dims while the finger is on it, makes a firm tick when tapped, and while its answer is
+ * on the way ([busy]) it keeps its colour, shows a small spinner and ignores taps, so a tap always shows that it was heard.
+ */
+@Composable
+private fun FilledPill(label: String, fill: Color, onFill: Color, modifier: Modifier, enabled: Boolean, maxLines: Int, busy: Boolean, onClick: () -> Unit) {
+    val press = example.hq.spike.ui.shell.rememberPress()
+    val live = enabled && !busy
     Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Danger).alpha(if (enabled) 1f else 0.5f).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 24.dp),
+        modifier.heightIn(min = 48.dp).pressFrame(press, live).clip(CircleShape).background(fill).alpha(if (enabled || busy) 1f else 0.5f)
+            .pressClick(press, live, example.hq.spike.ui.shell.Haptic.Confirm, onClick = onClick).padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, style = HqType.BodySmBold, color = Mts.OnDanger, maxLines = maxLines) }
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (busy) example.hq.spike.ui.chat.Spinner(16, onFill)
+            Text(label, style = HqType.BodySmBold, color = onFill, maxLines = maxLines)
+        }
+    }
 }
 
 /** Shown on the Needs tab while notifications cannot reach the owner, with Turn on and a seven-day Not now. */
@@ -552,7 +571,8 @@ private fun NotifBannerCard(banner: InboxBanner, actions: InboxActions) {
 
 @Composable
 internal fun TextButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).alpha(if (enabled) 1f else 0.5f).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+    val press = example.hq.spike.ui.shell.rememberPress()
+    Box(Modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).alpha(if (enabled) 1f else 0.5f).pressClick(press, enabled, onClick = onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
         Text(label, style = HqType.BodySmBold, color = Mts.InkMuted, maxLines = 1)
     }
 }

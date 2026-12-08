@@ -106,6 +106,8 @@ import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.UndoSnackbar
 import example.hq.spike.ui.shell.consumeTouches
+import example.hq.spike.ui.shell.pressClick
+import example.hq.spike.ui.shell.pressFrame
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.webhost.LocalOpenWeb
 import example.hq.spike.AlertPoster
@@ -813,8 +815,9 @@ private fun AppCardView(c: SettingsWords.AppCard, platform: String, busy: Boolea
 
 @Composable
 internal fun GreenButton(label: String, enabled: Boolean = true, busy: Boolean = false, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
+    val press = example.hq.spike.ui.shell.rememberPress()
     Row(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        modifier.heightIn(min = 48.dp).pressFrame(press, enabled && !busy).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).pressClick(press, enabled, example.hq.spike.ui.shell.Haptic.Confirm, onClick = onClick),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) Spinner(18, Mts.OnGreen)
