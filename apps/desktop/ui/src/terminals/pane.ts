@@ -9,6 +9,7 @@ import type { Backend } from './api'
 import { FindBar } from './find'
 import { addJumpButton } from './jump'
 import { macKeyAction } from './keys'
+import { clampStep, loadStep, saveStep, zoomKey } from './zoom'
 import type { PaneEvent } from './types'
 
 const THEME: ITheme = {
@@ -35,6 +36,24 @@ let look: Required<Look> = { theme: THEME, fontSize: FONT_SIZE }
 export function setLook(next: Look | null): void {
   look = { theme: next?.theme ?? THEME, fontSize: next?.fontSize ?? FONT_SIZE }
 }
+/** Steps added to the font size by Cmd + and Cmd -, for every terminal. */
+let zoom = typeof localStorage === 'undefined' ? 0 : loadStep(localStorage)
+const live = new Set<PaneTerm>()
+
+/** The size a terminal draws at now. */
+function size(): number {
+  return look.fontSize + zoom
+}
+
+/** Changes the text size of every terminal: `1` larger, `-1` smaller, `0` back to normal. */
+export function changeZoom(by: 1 | -1 | 0): void {
+  const next = by === 0 ? 0 : clampStep(zoom + by)
+  if (next === zoom) return
+  zoom = next
+  if (typeof localStorage !== 'undefined') saveStep(localStorage, zoom)
+  for (const t of live) t.applyLook()
+}
+
 /** xterm.js queues what it is given and throws away everything past 50 MB. Well before that, the pane stops
  * feeding it, waits for it to catch up, and paints again from the host's own copy of the pane (its screen
  * and its last rows), which is what the person would have been left with. */
@@ -101,7 +120,7 @@ export class PaneTerm {
     this.el.append(this.inner)
     this.term = new Terminal({
       fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Monaco, monospace",
-      fontSize: look.fontSize,
+      fontSize: size(),
       lineHeight: 1.15,
       scrollback: 5000,
       cursorBlink: false,
@@ -141,6 +160,12 @@ export class PaneTerm {
           return false
         }
       }
+      const by = zoomKey(e)
+      if (by !== null) {
+        e.preventDefault()
+        changeZoom(by)
+        return false
+      }
       const action = macKeyAction(e)
       if (action) {
         // Mac editing keys (Cmd and Option with the arrows, Cmd Backspace, Cmd K): see keys.ts.
@@ -166,6 +191,7 @@ export class PaneTerm {
     this.term.onData((data) => this.send(data))
     this.term.onResize(() => this.sendSize())
     this.el.addEventListener('mousedown', () => this.hooks.focused())
+    live.add(this)
   }
 
   /** Puts the terminal on the page and connects it to its pane, once `ready` (the host is up).
@@ -310,8 +336,8 @@ export class PaneTerm {
   applyLook(): void {
     if (this.disposed) return
     this.term.options.theme = look.theme
-    if (this.term.options.fontSize !== look.fontSize) {
-      this.term.options.fontSize = look.fontSize
+    if (this.term.options.fontSize !== size()) {
+      this.term.options.fontSize = size()
       this.refit()
     }
   }
@@ -436,6 +462,7 @@ export class PaneTerm {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    live.delete(this)
     clearTimeout(this.sizeTimer)
     void this.backend.detach(this.id).catch(() => undefined)
     this.term.dispose()
