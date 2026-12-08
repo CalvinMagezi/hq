@@ -350,6 +350,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 4))}px`
     menuEl = el
   }
+  // A click on the sidebar or the bars is not a reason to leave the terminal: the keyboard stays where it was
+  // (it used to drop to nothing, so typing after a click on a section header went nowhere). Fields, the
+  // terminals and the find bar take their own clicks; the click itself still happens.
+  const keepFocus = (e: MouseEvent) => {
+    const target = e.target
+    if (target instanceof Element && !target.closest('input, textarea, select, .xterm, .find')) e.preventDefault()
+  }
+  doc.addEventListener('mousedown', keepFocus)
   doc.addEventListener('pointerdown', (e) => {
     if (menuEl && !menuEl.contains(e.target as Node)) closeMenu()
   })
@@ -881,6 +889,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       for (const t of timers) clearInterval(t)
       doc.removeEventListener('visibilitychange', onVisible)
       doc.removeEventListener('keydown', onModKey, true)
+      doc.removeEventListener('mousedown', keepFocus)
       window.removeEventListener('focus', wake)
       for (const u of unlisteners) u()
       resizer.disconnect()
