@@ -199,6 +199,33 @@ pub(crate) async fn standing_handler(
     }
 }
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct SavedParams {
+    /// The owner's message the reply answered (`meta.turn` on the reply).
+    #[serde(default)]
+    turn: String,
+}
+
+/// `GET /api/memory/saved?turn=`: what HQ saved on its own while answering that message, for the
+/// one line under the reply ("HQ saved: ... Forget"). Memories are written after the reply is
+/// shown, so the app asks again for a short while. Forgetting is `POST /api/memory/{id}/forget`.
+pub(crate) async fn saved_handler(
+    State(state): State<Arc<WsState>>,
+    Query(params): Query<SavedParams>,
+) -> Response {
+    let turn = params.turn.trim().to_string();
+    if turn.is_empty() || turn.len() > 128 {
+        return ApiError::bad_request("name the message the reply answered").into_response();
+    }
+    match state
+        .db_blocking(move |conn| memories_owner::saved_from_turn(conn, &turn))
+        .await
+    {
+        Ok(saved) => Json(json!({ "saved": saved })).into_response(),
+        Err(e) => ApiError::from(e).into_response(),
+    }
+}
+
 /// `POST /api/memory/{id}/forget`: delete a memory and everything HQ made from it. Answers what
 /// was removed, and `not_reached`, what could not be: the app shows it as it is.
 pub(crate) async fn forget_handler(
@@ -509,6 +536,52 @@ mod tests {
             .unwrap();
         assert_eq!(kept, 1);
         let _ = &t.vault;
+    }
+
+    #[tokio::test]
+    async fn the_saved_line_lists_what_hq_saved_for_a_message_and_forgetting_clears_it() {
+        let t = App::new();
+        let turn = t
+            .state
+            .db
+            .with_conn(|c| {
+                let th = hq_db::chat::main_thread(c)?;
+                Ok(
+                    hq_db::chat::add_message(c, &th.thread_id, "user", "we ship Thursdays")?
+                        .message_id,
+                )
+            })
+            .unwrap();
+        let id = t.memory("Shipping runs on Thursdays");
+        t.state
+            .db
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE memories SET source_message_id = ?2, provenance = 'model_inferred' WHERE id = ?1",
+                    rusqlite::params![id, turn],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+
+        let (status, found) = t
+            .call("GET", &format!("/api/memory/saved?turn={turn}"), "")
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(found["saved"][0]["id"], id);
+        assert_eq!(found["saved"][0]["summary"], "Shipping runs on Thursdays");
+
+        let uri = format!("/api/memory/{id}/forget");
+        assert_eq!(t.call("POST", &uri, "").await.0, StatusCode::OK);
+        let (_, after) = t
+            .call("GET", &format!("/api/memory/saved?turn={turn}"), "")
+            .await;
+        assert_eq!(after["saved"].as_array().unwrap().len(), 0);
+
+        assert_eq!(
+            t.call("GET", "/api/memory/saved", "").await.0,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[tokio::test]

@@ -376,6 +376,7 @@ fn save_reply_message(
     );
     crate::topic_send::add_from_topics(db, &mut reply.meta, &from_topics);
     crate::turn_receipt::add_changed_notes(db, &mut reply.meta, user_message.as_deref());
+    crate::turn_receipt::add_turn(&mut reply.meta, user_message.as_deref());
     let saved = db
         .with_conn(|conn| {
             hq_db::chat::add_message_marked(
