@@ -282,8 +282,8 @@ pub async fn start_marked(
         .await
         .with_context(|| {
             format!(
-                "binding the proxy to {} (is another app using it?)",
-                config.listen
+                "HQ Hub's window cannot use port {} (if another program has it, quit that program and try again)",
+                config.listen.port()
             )
         })?;
     let addr = listener.local_addr()?;
