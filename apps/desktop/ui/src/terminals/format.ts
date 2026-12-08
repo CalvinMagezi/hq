@@ -17,6 +17,11 @@ export function clock(now: Date): string {
   return `${two(now.getHours())}:${two(now.getMinutes())}`
 }
 
+/** Milliseconds until the clock's minute changes, plus a moment so it is past the change when it looks. */
+export function untilNextMinute(nowMs: number): number {
+  return 60_000 - (nowMs % 60_000) + 50
+}
+
 export function folderName(folder: string): string {
   const parts = folder.split('/').filter(Boolean)
   return parts[parts.length - 1] ?? folder

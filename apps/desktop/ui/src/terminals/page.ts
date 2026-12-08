@@ -2,7 +2,7 @@
 // textContent, never as markup.
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentColor, agentName, agentRows, clock, distance, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, spaceNeed, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentColor, agentName, agentRows, clock, distance, untilNextMinute, dotColor, elapsed, folderName, groups, hasCrab, helperGroups, initial, shellQuote, spaceTitle, tabLabel, spaceNeed, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { icon, type IconName } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import { PaneTerm, setLook } from './pane'
@@ -19,7 +19,6 @@ function scrollOf(...els: HTMLElement[]): () => void {
 }
 
 const POLL_MS = 1500
-const CLOCK_MS = 10_000
 const SUGGEST_MS = 120
 /** Terminals of other tabs kept attached and out of sight. Each holds its scrollback in memory. */
 const KEEP_HIDDEN = 8
@@ -358,6 +357,17 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const dragSpace = reorderable(spacesEl, '.row[data-space]', 'y', (el) => el.dataset.space, (space, to) => void act({ type: 'move_space', space, to }))
   const dragTab = reorderable(tabsEl, '.tab[data-tab]', 'x', (el) => el.dataset.tab, (tab, to) => void act({ type: 'move_tab', tab, to }))
 
+  // The wheel scrolls a long strip of tabs sideways.
+  tabsEl.addEventListener(
+    'wheel',
+    (e) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return
+      tabsEl.scrollLeft += e.deltaY
+      e.preventDefault()
+    },
+    { passive: false },
+  )
+
   // A row is a button for the keyboard too: Enter or Space does what a click does.
   sideEl.addEventListener('keydown', (e) => {
     const t = e.target
@@ -526,7 +536,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       lastTabs = key
       const items: HTMLElement[] = (space?.tabs ?? []).map((t, i) => {
         const el = h(doc, 'div', t.id === tab?.id ? 'tab on' : 'tab', '', { role: 'tab', 'data-tab': t.id })
-        const labelEl = h(doc, 'span', 'label', labels[i], { title: 'Double-click to rename' })
+        const labelEl = h(doc, 'span', 'label', labels[i], { title: `${labels[i]}\nDouble-click to rename` })
         labelEl.addEventListener('dblclick', (e) => {
           e.stopPropagation()
           renameIn(labelEl, t.name ?? labels[i], (name) => void act({ type: 'rename_tab', tab: t.id, name }))
@@ -555,7 +565,16 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         add.addEventListener('click', () => run('new_tab'))
         items.push(add)
       }
+      const was = tabsEl.scrollLeft
       tabsEl.replaceChildren(...items)
+      tabsEl.scrollLeft = was
+    }
+    // The tab on show is always in sight, however many there are.
+    const on = tabsEl.querySelector<HTMLElement>('.tab.on')
+    if (on) {
+      const room = tabsEl.querySelector<HTMLElement>('#add-tab')?.offsetWidth ?? 0
+      if (on.offsetLeft < tabsEl.scrollLeft) tabsEl.scrollLeft = on.offsetLeft
+      else if (on.offsetLeft + on.offsetWidth > tabsEl.scrollLeft + tabsEl.clientWidth - room) tabsEl.scrollLeft = on.offsetLeft + on.offsetWidth - tabsEl.clientWidth + room
     }
   }
 
@@ -873,6 +892,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let lastBeat = Date.now()
   const wake = () => {
     lastBeat = Date.now()
+    drawStatus()
     for (const t of terms.values()) t.wake()
     void refresh()
   }
@@ -887,7 +907,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   doc.addEventListener('visibilitychange', onVisible)
   window.addEventListener('focus', wake)
 
-  const timers = [beat, setInterval(() => void refresh(), POLL_MS), setInterval(drawStatus, CLOCK_MS)]
+  // The clock changes on the minute, not up to ten seconds after it.
+  let clockTimer: ReturnType<typeof setTimeout>
+  const tickClock = () => {
+    drawStatus()
+    clockTimer = setTimeout(tickClock, untilNextMinute(Date.now()))
+  }
+  tickClock()
+  const timers = [beat, setInterval(() => void refresh(), POLL_MS)]
   void backend.onPane((event) => (watched?.term.id === event.pane ? watched.term : terms.get(event.pane))?.handle(event)).then((u) => unlisteners.push(u))
   void backend.onCommand(run).then((u) => unlisteners.push(u))
   // Files dropped from Finder: on the sidebar a folder becomes a space; on a terminal the paths are
@@ -930,6 +957,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   return {
     stop() {
       stopped = true
+      clearTimeout(clockTimer)
       for (const t of timers) clearInterval(t)
       doc.removeEventListener('visibilitychange', onVisible)
       doc.removeEventListener('keydown', onModKey, true)

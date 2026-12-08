@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { spaceNeed, agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import { untilNextMinute, spaceNeed, agentColor, agentName, hasCrab, shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
 import type { PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
@@ -139,6 +139,14 @@ describe('the mark on a space', () => {
     expect(spaceNeed(rows, 's2')).toBe('working')
     expect(spaceNeed(rows, 's3')).toBeUndefined()
     expect(spaceNeed(rows, 'none')).toBeUndefined()
+  })
+})
+
+describe('the clock', () => {
+  test('it looks again just after the minute changes', () => {
+    expect(untilNextMinute(0)).toBe(60_050)
+    expect(untilNextMinute(59_000)).toBe(1_050)
+    expect(untilNextMinute(119_999)).toBe(51)
   })
 })
 
