@@ -67,7 +67,7 @@ Several at once are one notice: news waits four seconds for company, so four age
 "4 agents need you" ("Claude in hq, Codex in api and 2 more"), and needing you and finishing are said apart.
 A click shows the pane (the first one, for a group). A notice for a question you then answer, or open,
 is taken off the screen, and a group stays while anyone in it still waits. Everything is stacked together
-in Notification Center. The Dock icon shows how many of your terminals wait for you, whatever the choice
+in Notification Center. The Dock icon shows how many of your terminals wait for you, plus what waits in HQ's Needs you (the web app leads its page title with it, "(3) Chat · HQ", and the app reads that while the HQ page is open), whatever the choice
 below. On This computer, Notices chooses how much to hear (needs me or finished, only when an agent needs
 me, or none) and whether it makes a sound; the choice is `~/.hq/desktop/notices.json`. When macOS has not
 been answered or says no, the same place says so and, for a refusal, opens System Settings.

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { inboxBadge } from './inboxBadge'
+import { inboxBadge, titleWithWaiting } from './inboxBadge'
 import { useHQStore } from '~/store/hqStore'
 
 test('zero, negative and non-finite counts hide the badge', () => {
@@ -36,4 +36,11 @@ test('Activity counts the unread updates the server names, or what is left after
   setNotificationCounts(5, 2)
   expect(useHQStore.getState().unreadUpdatesCount).toBe(3)
   setNotificationCounts(0, 0)
+})
+
+test('the page title carries the count of things waiting, and is plain when none wait', () => {
+  expect(titleWithWaiting('Chat · HQ', 0)).toBe('Chat · HQ')
+  expect(titleWithWaiting('Chat · HQ', NaN)).toBe('Chat · HQ')
+  expect(titleWithWaiting('Chat · HQ', 3)).toBe('(3) Chat · HQ')
+  expect(titleWithWaiting('Chat · HQ', 250)).toBe('(99+) Chat · HQ')
 })

@@ -14,6 +14,7 @@ use hq_desktop::terminals::notice_prefs::Permission;
 use hq_desktop::terminals::notices::Notice;
 use hq_desktop::workspace::View;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
@@ -39,7 +40,8 @@ pub fn watch(app: AppHandle, terminals: Arc<Terminals>) {
             for notice in &found.notices {
                 show(notice, sound);
             }
-            badge(&app, found.blocked);
+            TERMINALS_WAITING.store(found.blocked, Ordering::Relaxed);
+            badge(&app);
         }
     });
 }
@@ -61,10 +63,22 @@ fn clicked(app: &AppHandle, pane: Option<String>) {
     });
 }
 
-/// The Dock icon's number: the terminals waiting for the person, none when none do.
+/// Terminals of the person's own that wait for them, and what the web app's page title says waits
+/// in HQ (its Needs you). The Dock icon shows the two together.
+static TERMINALS_WAITING: AtomicUsize = AtomicUsize::new(0);
+static WEB_WAITING: AtomicUsize = AtomicUsize::new(0);
+
+/// The web app's title changed: remember what it says waits, and show it.
+pub fn web_waiting(app: &AppHandle, waiting: usize) {
+    if WEB_WAITING.swap(waiting, Ordering::Relaxed) != waiting {
+        badge(app);
+    }
+}
+
+/// The Dock icon's number, none when nothing waits.
 #[cfg(target_os = "macos")]
-fn badge(app: &AppHandle, waiting: usize) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+fn badge(app: &AppHandle) {
+    let waiting = TERMINALS_WAITING.load(Ordering::Relaxed) + WEB_WAITING.load(Ordering::Relaxed);
     static SHOWN: AtomicUsize = AtomicUsize::new(usize::MAX);
     if SHOWN.swap(waiting, Ordering::Relaxed) == waiting {
         return;
@@ -77,7 +91,7 @@ fn badge(app: &AppHandle, waiting: usize) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn badge(_app: &AppHandle, _waiting: usize) {}
+fn badge(_app: &AppHandle) {}
 
 /// Takes notices that no longer need saying off the screen.
 fn withdraw(ids: &[String]) {
