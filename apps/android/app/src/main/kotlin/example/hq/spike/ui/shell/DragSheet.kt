@@ -196,8 +196,7 @@ fun rememberSheetDrag(onClosed: () -> Unit): SheetDragState {
  * Put on the sheet's own box, before its clip and background: it slides in from the foot, follows a vertical drag anywhere on it
  * that nothing inside takes (and a pull the lists inside pass on), and slides away. Taps and horizontal gestures are left alone.
  */
-@Composable
-fun Modifier.sheetDrag(state: SheetDragState): Modifier {
+fun Modifier.sheetDrag(state: SheetDragState, enabled: Boolean = true): Modifier {
     val connection = remember(state) { state.connection() }
     val draggable = rememberDraggableState { state.dragBy(it) }
     return this
@@ -207,29 +206,29 @@ fun Modifier.sheetDrag(state: SheetDragState): Modifier {
             // Hidden for the one frame before the sheet is measured, so it never shows at rest and then jumps down to come up.
             alpha = if (state.height > 0f) 1f else 0f
         }
-        .nestedScroll(connection)
+        .then(if (enabled) Modifier.nestedScroll(connection) else Modifier)
         .draggable(
-            state = draggable, orientation = Orientation.Vertical,
+            state = draggable, orientation = Orientation.Vertical, enabled = enabled,
             onDragStarted = { state.grab() },
             onDragStopped = { velocity -> state.release(velocity) },
         )
 }
 
-/** The dim behind a sheet: it fades with the sheet's travel, and a tap on it slides the sheet away. */
+/** The dim behind a sheet: it fades with the sheet's travel, and a tap on it slides the sheet away unless [enabled] is false (the sheet is busy). */
 @Composable
-fun SheetScrim(state: SheetDragState, strength: Float = 0.62f, label: String? = null) {
+fun SheetScrim(state: SheetDragState, strength: Float = 0.62f, label: String? = null, enabled: Boolean = true) {
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = SheetMotion.scrimShare(state.offset, state.height) }
             .background(Color.Black.copy(alpha = strength))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label, onClick = { state.dismiss() }),
+            .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label, onClick = { state.dismiss() }),
     )
 }
 
 /** The system back gesture (button or swipe) moves the sheet with the finger on Android 13 and up, and slides it away on release. */
 @Composable
-fun SheetBackHandler(state: SheetDragState) {
-    PredictiveBackHandler { progress ->
+fun SheetBackHandler(state: SheetDragState, enabled: Boolean = true) {
+    PredictiveBackHandler(enabled = enabled) { progress ->
         try {
             progress.collect { state.followBack(it.progress) }
             state.dismiss()

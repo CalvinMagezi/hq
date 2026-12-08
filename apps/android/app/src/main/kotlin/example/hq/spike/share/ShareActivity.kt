@@ -56,6 +56,10 @@ import example.hq.spike.data.HqServices
 import example.hq.spike.ui.chat.ComposerController
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetScrim
+import example.hq.spike.ui.shell.rememberSheetDrag
+import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.shell.Links
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.theme.HqType
@@ -221,10 +225,12 @@ private fun ShareSheet(
     val usable = files.any { it.status == SharedStatus.Ready }
     // A passage needs no upload; files need at least one that went up, and none still going.
     val canSend = !sending && (if (selected != null) true else usable && !uploading)
+    val drag = rememberSheetDrag(onClose)
+    SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
+        SheetScrim(drag, strength = SCRIM_ALPHA)
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
