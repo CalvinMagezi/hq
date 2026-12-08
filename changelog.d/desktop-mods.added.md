@@ -1,0 +1,1 @@
+**Desktop mods.** A small JSON file in `~/.hq/desktop/mods/` can change the Mac window's colors and terminal font size, and add buttons and keys that type a command you use often into one of your terminals. The window lists everything a new mod does in plain sentences and applies nothing until you press Turn on; a changed command asks again. Format: `docs/DESKTOP_MODS.md`.

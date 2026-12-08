@@ -85,3 +85,43 @@ export interface PaneEvent {
   code?: number
   reason?: string
 }
+
+/** Desktop mods, as `hq_desktop::mods::View` sends them. */
+export interface ModTheme {
+  background: string
+  foreground: string
+  accent: string
+  sidebar?: string
+  cursor?: string
+  selection?: string
+  ansi?: string[]
+  font_size?: number
+}
+
+export type ModStanding = 'on' | 'off' | 'new' | 'changed' | 'broken'
+
+export interface ModRow {
+  id: string
+  name: string
+  standing: ModStanding
+  summary: string[]
+  problems: string[]
+}
+
+export interface ModAction {
+  mod: string
+  id: string
+  label: string
+  folder: string
+  run: string
+  in: 'new_tab' | 'new_space' | 'this_pane'
+  key_label?: string | null
+  key?: { shift: boolean; option: boolean; key: string } | null
+}
+
+export interface ModsView {
+  rows: ModRow[]
+  theme: ModTheme | null
+  actions: ModAction[]
+  too_many: boolean
+}

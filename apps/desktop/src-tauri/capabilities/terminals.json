@@ -13,6 +13,8 @@
     "allow-terminals-choose-folder",
     "allow-workspace-show",
     "allow-workspace-sidebar",
+    "allow-mods-view",
+    "allow-mods-set",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ],

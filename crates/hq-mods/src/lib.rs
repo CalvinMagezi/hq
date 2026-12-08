@@ -7,9 +7,11 @@
 //!
 //! A mod is untrusted input: HQ may have written it from a chat, or any process on the computer may
 //! have dropped it in the folder. Every function here returns problems instead of panicking,
-//! whatever bytes it is given. This crate only reads and checks; see `docs/DESKTOP_MODS.md`.
+//! whatever bytes it is given. [`folder`] keeps the mods folder and the owner's answers; see
+//! `docs/DESKTOP_MODS.md`.
 
 mod check;
+pub mod folder;
 mod key;
 mod model;
 mod summary;

@@ -28,6 +28,8 @@ const backend: Backend = {
   chooseFolder: async () => null,
   setSidebar: async (width) => width,
   show: async (view) => views.forEach((h) => h(view)),
+  mods: () => call('mods_view'),
+  setMod: (id, on) => call('mods_set', { id, on }),
   onPane: async (handler) => {
     const source = new EventSource('/events')
     source.onmessage = (m) => handler(JSON.parse(m.data) as PaneEvent)

@@ -7,10 +7,10 @@ updated: 2026-12-08
 
 # Desktop mods
 
-> **Status: nothing loads a mod yet.** This page describes the format and the checker in the
-> `hq-mods` crate. The desktop app does not read the mods folder, the Mac's host has no method to
-> write one, and the chat has no tool for them. Those parts come in later changes, in this order:
-> the app reads and applies mods, the host writes them for HQ, the chat tool shows a card.
+> **Status.** The desktop app reads `~/.hq/desktop/mods/`, asks before a mod turns on, paints its
+> theme and offers its actions ([DESKTOP.md](DESKTOP.md), "Mods"). Not built yet: a way for HQ to
+> write a mod from the chat (a method on the Mac's host and a card in chat), and panels, which are
+> accepted by the checker and not drawn.
 
 A desktop mod changes HQ's desktop window: its colors and terminal font size, buttons and keys that
 type one command into one of your own terminals, and panels whose content HQ fills in. It is one

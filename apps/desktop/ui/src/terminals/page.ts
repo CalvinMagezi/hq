@@ -3,10 +3,11 @@
 import type { Backend } from './api'
 import { agentRows, clock, distance, dotColor, elapsed, folderName, groups, initial, spaceTitle, tabLabel, wholePath, workingText, type AgentRow } from './format'
 import { icon, type IconName } from './icons'
-import { PaneTerm } from './pane'
+import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
+import { PaneTerm, setLook } from './pane'
 import * as side from './sidebar'
 import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
-import type { Action, Space, Tab, View } from './types'
+import type { Action, ModAction, ModsView, Space, Tab, View } from './types'
 
 const POLL_MS = 1500
 const CLOCK_MS = 10_000
@@ -45,6 +46,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const newSpaceInput = $<HTMLInputElement>('new-space-input')
   const newSpaceError = $('new-space-error')
   const newSpaceList = $('new-space-list')
+  const modsEl = $('mods')
 
   let view: View | undefined
   const terms = new Map<string, PaneTerm>()
@@ -162,6 +164,58 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       return target ? focusPane(target.id) : undefined
     }
   }
+
+  // ---- desktop mods --------------------------------------------------------------------------
+  let mods: ModsView = { rows: [], theme: null, actions: [], too_many: false }
+  let lastMods = ''
+  let lastTheme = 'null'
+
+  function showMods(next: ModsView): void {
+    const key = JSON.stringify(next)
+    if (key === lastMods) return
+    lastMods = key
+    mods = next
+    drawMods(doc, modsEl, next, {
+      set: (id, on) => void backend.setMod(id, on).then(showMods).catch((e) => (footEl.textContent = String(e))),
+      run: (a) => void runMod(a),
+    })
+    const theme = JSON.stringify(next.theme)
+    if (theme === lastTheme) return
+    lastTheme = theme
+    paintTheme(doc, next.theme)
+    setLook(next.theme ? { theme: xtermTheme(next.theme), fontSize: next.theme.font_size } : null)
+    for (const t of terms.values()) t.applyLook()
+  }
+
+  /** A mod's button or key: types its command, as if the owner typed it, in the terminal it names. */
+  async function runMod(a: ModAction): Promise<void> {
+    const line = a.run + '\r'
+    try {
+      await toTerminals()
+      if (a.in !== 'this_pane') {
+        const now = view ?? (await backend.view())
+        const space = a.in === 'new_tab' ? spaceFor(now, a.folder) : undefined
+        show(await backend.act(space ? { type: 'new_tab', space: space.id } : { type: 'new_space', folder: a.folder }))
+      }
+      const pane = focused()
+      const t = pane ? terms.get(pane) : undefined
+      if (!t) throw new Error(`${a.label}: there is no terminal to type in`)
+      t.typeIn(line)
+      t.focus()
+    } catch (e) {
+      footEl.textContent = String(e)
+    }
+  }
+
+  // Captured before the terminal sees it, so a mod's key works whatever has focus.
+  const onModKey = (e: KeyboardEvent) => {
+    const a = actionForKey(e, mods.actions)
+    if (!a) return
+    e.preventDefault()
+    e.stopPropagation()
+    void runMod(a)
+  }
+  doc.addEventListener('keydown', onModKey, true)
 
   // ---- drawing -------------------------------------------------------------------------------
   function show(next: View): void {
@@ -571,6 +625,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     busy = true
     try {
       show(await backend.view())
+      showMods(await backend.mods())
     } catch (e) {
       footEl.textContent = String(e)
     } finally {
@@ -623,6 +678,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       stopped = true
       for (const t of timers) clearInterval(t)
       doc.removeEventListener('visibilitychange', onVisible)
+      doc.removeEventListener('keydown', onModKey, true)
       window.removeEventListener('focus', wake)
       for (const u of unlisteners) u()
       resizer.disconnect()

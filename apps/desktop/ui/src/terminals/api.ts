@@ -1,5 +1,5 @@
 // The calls the Terminals page makes, behind one interface so the page can be run against a mock.
-import type { Action, PaneEvent, View } from './types'
+import type { Action, ModsView, PaneEvent, View } from './types'
 
 export interface Backend {
   /** Starts the terminal host if it is not running. */
@@ -17,6 +17,9 @@ export interface Backend {
   setSidebar(width: number): Promise<number>
   /** Shows a view of the stage: `terminals`, `hub` or `web:/chat`. */
   show(view: string): Promise<void>
+  /** The desktop mods in `~/.hq/desktop/mods/`, and the owner's Turn on, Turn off or Not now. */
+  mods(): Promise<ModsView>
+  setMod(id: string, on: boolean): Promise<ModsView>
   /** Pane output, which menu command was chosen, and which view the stage shows now. Each returns what stops the listening. */
   onPane(handler: (event: PaneEvent) => void): Promise<() => void>
   onCommand(handler: (command: string) => void): Promise<() => void>
