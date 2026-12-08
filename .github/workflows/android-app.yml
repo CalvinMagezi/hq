@@ -55,6 +55,8 @@ jobs:
           find app/build/intermediates/dex/release -name '*.dex' -print0 | du -cb --files0-from=- | tail -1 | awk '{printf "release dex after R8: %.1f MB (35.1 MB before)\n", $1 / 1e6}'
           # The baseline profile is written with wildcards (src/main/baseline-prof.txt); a rule the build cannot read or a wildcard that
           # matches nothing would leave a near-empty profile and no error, so the size of what came out is checked here.
+          find app/build/intermediates -ipath '*art_profile*' -type f -exec ls -l {} \;
+          for f in $(find app/build/intermediates -ipath '*art_profile*' -type f -name '*.txt'); do echo "== $f"; wc -l "$f"; for pkg in 'spike/data/' 'spike/ui/shell/' 'spike/ui/chat/' 'spike/ui/inbox/' 'spike/ui/tasks/' 'spike/ui/notes/' 'okhttp3/' 'androidx/compose/'; do echo "$pkg: $(grep -c "$pkg" "$f")"; done; head -c 600 "$f"; done
           prof=$(find app/build/intermediates -path '*art_profile*' -name 'baseline.prof' | head -1)
           test -n "$prof" || { echo "no compiled baseline profile found" >&2; exit 1; }
           size=$(stat -c %s "$prof")
