@@ -5162,11 +5162,14 @@ fn the_escalations_are_broken_down_by_kind_and_reason_without_quoting_the_agent(
             "command",
             "the policy does not name cargo nextest run -p hq-core",
         ),
-        ("command", "the policy does not name /Users/x/bin/tool arg"),
+        (
+            "command",
+            "the policy does not name /opt/example/bin/tool arg",
+        ),
         ("command", "the policy does not name cd"),
         (
             "command",
-            "the policy does not name mkdir /Users/x/secret-project",
+            "the policy does not name mkdir /opt/example/secret-project",
         ),
         (
             "command",
