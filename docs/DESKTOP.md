@@ -87,6 +87,7 @@ missing note changes nothing) and a Mac host with this build.
 | Option and left or right arrow, Cmd K | Inside a terminal: back or forward one word (`ESC b`, `ESC f`, which zsh and Claude Code both take), and clear the terminal's scrollback (`terminals/keys.ts`) |
 | Cmd F, Cmd G, Shift Cmd G | Inside a terminal: find in its scrollback (a bar in the pane's top right), next match, previous match. Escape closes the bar |
 | Cmd click on a web address | Opens it in the browser. Only http and https; the app checks the text again (`terminals/links.rs`) because it came from a program's output |
+| Cmd End, Cmd Home | Inside a terminal: scroll to the newest output, or to the oldest. A terminal scrolled up also shows a small "Newest" button in its corner |
 | Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
 
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),

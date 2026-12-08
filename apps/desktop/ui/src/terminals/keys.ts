@@ -3,8 +3,8 @@
 // arrow (`ESC [ 1 ; 3 D`) that zsh and many programs do not bind, where Terminal, iTerm and Ghostty
 // send `ESC b` and `ESC f`. Every program Calvin runs here (zsh, Claude Code) takes the readline forms.
 
-/** What a key does in the pane: send these bytes, clear the scrollback, or nothing special. */
-export type KeyAction = { send: string } | { clear: true } | null
+/** What a key does in the pane: send these bytes, clear the scrollback, scroll to an end, or nothing special. */
+export type KeyAction = { send: string } | { clear: true } | { scroll: 'top' | 'bottom' } | null
 
 export interface KeyLike {
   type: string
@@ -29,6 +29,10 @@ export function macKeyAction(e: KeyLike): KeyAction {
         return { send: '\x15' } // delete to the start of the line
       case 'k':
         return { clear: true }
+      case 'End':
+        return { scroll: 'bottom' }
+      case 'Home':
+        return { scroll: 'top' }
     }
     return null
   }

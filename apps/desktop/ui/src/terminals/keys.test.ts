@@ -14,6 +14,10 @@ describe('macKeyAction', () => {
     expect(macKeyAction(key('Backspace', { metaKey: true }))).toEqual({ send: '\x15' })
     expect(macKeyAction(key('k', { metaKey: true }))).toEqual({ clear: true })
   })
+  test('Cmd End and Cmd Home scroll to the ends of the scrollback', () => {
+    expect(macKeyAction(key('End', { metaKey: true }))).toEqual({ scroll: 'bottom' })
+    expect(macKeyAction(key('Home', { metaKey: true }))).toEqual({ scroll: 'top' })
+  })
   test('Option and the arrows move by word, as in Terminal and Ghostty', () => {
     expect(macKeyAction(key('ArrowLeft', { altKey: true }))).toEqual({ send: '\x1bb' })
     expect(macKeyAction(key('ArrowRight', { altKey: true }))).toEqual({ send: '\x1bf' })

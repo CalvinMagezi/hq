@@ -7,6 +7,7 @@ import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import type { Backend } from './api'
 import { FindBar } from './find'
+import { addJumpButton } from './jump'
 import { macKeyAction } from './keys'
 import type { PaneEvent } from './types'
 
@@ -121,6 +122,7 @@ export class PaneTerm {
     )
     this.find = new FindBar(doc, this.el, this.term)
     this.term.loadAddon(this.find.addon)
+    addJumpButton(doc, this.el, this.term)
     this.term.attachCustomKeyEventHandler((e) => {
       if (this.ended && e.type === 'keydown') {
         this.hooks.finished()
@@ -144,6 +146,7 @@ export class PaneTerm {
         // Mac editing keys (Cmd and Option with the arrows, Cmd Backspace, Cmd K): see keys.ts.
         e.preventDefault()
         if ('clear' in action) this.term.clear()
+        else if ('scroll' in action) action.scroll === 'bottom' ? this.term.scrollToBottom() : this.term.scrollToTop()
         else this.send(action.send)
         return false
       }
