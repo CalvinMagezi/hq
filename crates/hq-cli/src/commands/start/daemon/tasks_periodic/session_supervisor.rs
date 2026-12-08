@@ -290,6 +290,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     .await;
     // After the sweep, so a slow host here never delays an alert.
     apply_sandbox_answers(db).await;
+    apply_command_answers(db).await;
     end_unsandboxed(db, config).await;
     swept
 }
@@ -303,6 +304,19 @@ async fn apply_sandbox_answers(db: &Database) {
     .await;
     if let Err(e) = applied.map_err(anyhow::Error::from).and_then(|r| r) {
         tracing::warn!(error = %e, "session-supervisor: sandbox access answers not applied");
+    }
+}
+
+/// Carries out what the owner answered to a helper's `command_request`, so the helper and whoever
+/// asked for it hear the answer without calling again. A failure is logged and costs nothing else.
+async fn apply_command_answers(db: &Database) {
+    let db = Arc::new(db.clone());
+    let applied = tokio::task::spawn_blocking(move || {
+        hq_tools::harness_session::command_request::apply_owner_answers(&db)
+    })
+    .await;
+    if let Err(e) = applied.map_err(anyhow::Error::from).and_then(|r| r) {
+        tracing::warn!(error = %e, "session-supervisor: command request answers not applied");
     }
 }
 

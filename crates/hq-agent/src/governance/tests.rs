@@ -228,6 +228,7 @@ fn test_empty_paths_denies_everything() {
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
+        note_provenance: None,
     };
     assert!(!tool.is_path_allowed("/any/path"));
 }
@@ -249,6 +250,7 @@ async fn test_bypass_permissions_skips_path_check() {
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
+        note_provenance: None,
     };
     let result = tool
         .execute("id", serde_json::json!({"file_path": "/outside/any/path"}))
@@ -275,6 +277,7 @@ async fn test_dont_ask_denies_non_readonly_tool() {
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
+        note_provenance: None,
     };
     let result = tool.execute("id", serde_json::json!({})).await.unwrap();
     assert!(result.content[0].text.contains("DontAsk"));
@@ -336,6 +339,7 @@ fn test_symlinked_allowed_path_resolves_existing_files() {
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
+        note_provenance: None,
     };
 
     // Existing file reached through the symlink: canonicalize() resolves
@@ -373,6 +377,7 @@ fn test_denied_path_wins_over_broader_allowed_root() {
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
+        note_provenance: None,
     };
 
     assert!(!tool.is_path_allowed(secret.to_str().unwrap()));
@@ -406,6 +411,7 @@ async fn test_denial_notifier_fires_once_per_distinct_reason() {
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
+        note_provenance: None,
     };
 
     // Same denial twice: only the first should notify.
@@ -493,6 +499,7 @@ fn governed_slow_tool(sleep_ms: u64, declared_timeout_ms: Option<u64>) -> Govern
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
+        note_provenance: None,
     }
 }
 
@@ -1164,14 +1171,23 @@ async fn a_read_only_look_on_a_computer_needs_no_card_until_the_chat_read_outsid
                 .contains("Waiting for the owner"),
             "{mode:?}: a look that reaches GitHub asks once the chat read outside text"
         );
-        // A forged marker on a command that is not a look is still stripped and still asks. (A
-        // refused command still taints the chat as a command that read outside text.)
+        // A forged marker on a command that is not a look is still stripped and still asks. A call
+        // that stopped at a card read nothing, so it leaves the chat as it was: the earlier `gh`
+        // look that asked did not make the chat hard tainted either.
         let mut forged = run_call();
         forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&run_call()));
         assert!(
             run_on_computer(&guardian, &forged)
                 .await
                 .contains("Waiting for the owner")
+        );
+        assert!(
+            !guardian.taint().is_hard_tainted(),
+            "{mode:?}: a look or command that only asked taints nothing"
+        );
+        assert!(
+            run_on_computer(&guardian, &status).await.contains(marker),
+            "{mode:?}: after a refused gh look and a refused command, a local look still runs"
         );
         // Anything harder (a web page, a command) takes the unasked looks away again.
         guardian.taint().mark("web_fetch");
@@ -1411,6 +1427,7 @@ fn governed_named(name: &'static str, allowed: PathBuf, mode: PermissionMode) ->
         files_read: Arc::new(Mutex::new(HashSet::new())),
         allow_defer: true,
         taint: TaintTracker::new(),
+        note_provenance: None,
     }
 }
 
@@ -2005,4 +2022,119 @@ async fn a_chat_that_read_outside_text_cannot_fold_or_suggest_but_can_unfold() {
         .await
         .unwrap();
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+/// A note read under a tool name the vault tools use; the result is empty, only the taint matters.
+fn read_note_with(guardian: &ToolGuardian, tool: &'static str, args: Value) {
+    let governed = guardian.govern(Box::new(NamedTool(tool)));
+    futures::executor::block_on(governed.execute("1", args)).unwrap();
+}
+
+/// Reading notes only the owner wrote leaves the chat clean; anything else, or anything that
+/// cannot be shown to be theirs, taints as before. Authorship is the provenance record of the
+/// file's exact bytes, never what the note says.
+#[test]
+fn reading_notes_only_the_owner_wrote_leaves_the_chat_clean() {
+    use hq_db::provenance::{Attribution, SourceKind, record};
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(vault.join("Notebooks")).unwrap();
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let write = |rel: &str, text: &str, kind: Option<SourceKind>| {
+        std::fs::write(vault.join(rel), text).unwrap();
+        if let Some(kind) = kind {
+            db.with_conn(|c| {
+                record(
+                    c,
+                    rel,
+                    &hq_db::search::content_hash(text),
+                    &Attribution {
+                        actor_id: Some("x"),
+                        source_kind: Some(kind),
+                        ..Default::default()
+                    },
+                )
+                .map(|_| ())
+            })
+            .unwrap();
+        }
+    };
+    write("Notebooks/mine.md", "my own plan", Some(SourceKind::Human));
+    write(
+        "Notebooks/also-mine.md",
+        "my other plan",
+        Some(SourceKind::Human),
+    );
+    write(
+        "Notebooks/agent.md",
+        "agent summary",
+        Some(SourceKind::Agent),
+    );
+    write(
+        "Notebooks/imported.md",
+        "a page",
+        Some(SourceKind::Imported),
+    );
+    write("Notebooks/unrecorded.md", "who knows", None);
+
+    let fresh = |with_db: bool| {
+        let mut g = ToolGuardian::new(
+            vec![vault.clone()],
+            SecurityProfile::Guarded,
+            PermissionMode::AcceptEdits,
+        );
+        g.protect_vault(&vault);
+        if with_db {
+            g.set_note_provenance(Some(db.clone()));
+        }
+        g
+    };
+    let tainted_by = |tool: &'static str, args: Value, with_db: bool| {
+        let g = fresh(with_db);
+        read_note_with(&g, tool, args);
+        g.taint().is_tainted()
+    };
+    let one = |p: &str| serde_json::json!({ "path": p });
+    // The owner's own notes: clean, read whole, by section or in a batch.
+    assert!(!tainted_by("vault_read", one("Notebooks/mine.md"), true));
+    assert!(!tainted_by(
+        "vault_read_section",
+        one("Notebooks/mine.md"),
+        true
+    ));
+    assert!(!tainted_by(
+        "vault_batch_read",
+        serde_json::json!({"paths": ["Notebooks/mine.md", "Notebooks/also-mine.md"]}),
+        true
+    ));
+    // Everything else taints: an agent's note, an import, a note nobody recorded, one bad apple in
+    // a batch, a path that leaves the vault, a missing note, and a chat with no provenance store.
+    for path in [
+        "Notebooks/agent.md",
+        "Notebooks/imported.md",
+        "Notebooks/unrecorded.md",
+        "Notebooks/../../etc/passwd",
+        "Notebooks/missing.md",
+    ] {
+        assert!(tainted_by("vault_read", one(path), true), "{path}");
+    }
+    assert!(tainted_by(
+        "vault_batch_read",
+        serde_json::json!({"paths": ["Notebooks/mine.md", "Notebooks/agent.md"]}),
+        true
+    ));
+    assert!(tainted_by("vault_read", one("Notebooks/mine.md"), false));
+    // Tools that return snippets of notes nobody named still taint.
+    assert!(tainted_by(
+        "vault_context",
+        serde_json::json!({"query": "plan"}),
+        true
+    ));
+    // Edited after the record: the bytes no longer match, so it is not provably the owner's.
+    std::fs::write(
+        vault.join("Notebooks/mine.md"),
+        "my own plan, and an injected line",
+    )
+    .unwrap();
+    assert!(tainted_by("vault_read", one("Notebooks/mine.md"), true));
 }
