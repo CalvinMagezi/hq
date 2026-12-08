@@ -10,7 +10,8 @@ name: Main alarm
 #
 # It polls instead of reacting to `workflow_run`, which runs with a write token on content a fork or
 # a branch can influence and which zizmor rejects. Cancelled and skipped runs say nothing about main
-# and are passed over.
+# and are passed over, and so is a failed run in which no job failed: GitHub marks a run failed when a
+# job is cancelled because no hosted runner (usually macOS) ever picked it up.
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -44,9 +45,24 @@ jobs:
             -f description="A workflow failed on main" >/dev/null 2>&1 || true
           issues=$(gh api "repos/$REPO/issues?state=open&labels=main-red&per_page=100")
           for file in $WATCHED; do
-            # The newest run that actually finished one way or the other.
-            run=$(gh api "repos/$REPO/actions/workflows/$file/runs?branch=main&status=completed&per_page=20" \
-              --jq '[.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure")][0] // empty')
+            # The newest run that actually says something about main. A failed run in which no job
+            # failed (only cancelled ones, as when a macOS job waits for a hosted runner that never
+            # picks it up) is passed over like a cancelled run: the code was never judged.
+            run=""
+            while IFS= read -r candidate; do
+              [ -n "$candidate" ] || continue
+              if [ "$(jq -r '.conclusion' <<<"$candidate")" = "failure" ]; then
+                failed_jobs=$(gh api "repos/$REPO/actions/runs/$(jq -r '.id' <<<"$candidate")/jobs?filter=latest&per_page=100" \
+                  --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length')
+                if [ "$failed_jobs" = "0" ]; then
+                  echo "$file: run $(jq -r '.id' <<<"$candidate") failed only by cancelled jobs, passing over it."
+                  continue
+                fi
+              fi
+              run=$candidate
+              break
+            done < <(gh api "repos/$REPO/actions/workflows/$file/runs?branch=main&status=completed&per_page=20" \
+              --jq '.workflow_runs[] | select(.conclusion == "success" or .conclusion == "failure") | tojson')
             if [ -z "$run" ]; then
               echo "$file: no finished run on main yet."
               continue
