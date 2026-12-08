@@ -1,5 +1,6 @@
 // The control window: three screens over the Rust side. Everything the other device or HQ tells us
 // (names, ids, notes) goes into the page with textContent, never as markup.
+import { plainError } from './plainError'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { t, tn, type StringKey } from '../../../hq-web/src/strings'
@@ -140,7 +141,7 @@ function button(label: string, onClick: () => void): HTMLButtonElement {
 }
 
 function message(e: unknown): string {
-  return typeof e === 'string' ? e : e instanceof Error ? e.message : 'That did not work.'
+  return plainError(e)
 }
 
 // A notice stays until the person closes it: it never times out.

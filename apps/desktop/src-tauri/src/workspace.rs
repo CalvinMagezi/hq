@@ -327,13 +327,16 @@ async fn show_main_page(
     desktop: &Desktop,
     path: &str,
 ) -> Result<MainView, String> {
-    let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
+    let origin = desktop
+        .proxy_origin()
+        .await
+        .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
     if let Some(view) = overlay(app, MAIN) {
         if path != "/" && !move_within(&view, &origin, path) {
             let url = desktop
                 .main_window_url_at(path)
                 .await
-                .map_err(|e| format!("{e:#}"))?;
+                .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
             let parsed: tauri::Url = url
                 .parse()
                 .map_err(|_| "the proxy address is not a URL".to_string())?;
@@ -344,7 +347,7 @@ async fn show_main_page(
     let url = desktop
         .main_window_url_at(path)
         .await
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
     let parsed: tauri::Url = url
         .parse()
         .map_err(|_| "the proxy address is not a URL".to_string())?;
