@@ -33,6 +33,9 @@
     "allow-share-set",
     "allow-awareness-status",
     "allow-awareness-set",
+    "allow-notices-status",
+    "allow-notices-set",
+    "allow-notices-open-settings",
     "core:event:allow-listen",
     "core:event:allow-unlisten"
   ],

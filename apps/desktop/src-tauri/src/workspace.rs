@@ -279,6 +279,25 @@ fn build_control(app: &AppHandle, window: &Window) -> tauri::Result<()> {
     Ok(())
 }
 
+/// The page zoom the HQ web view is kept at, from the saved place.
+pub fn main_zoom() -> f64 {
+    place::load(&place_file())
+        .zoom
+        .map_or(1.0, hq_desktop::view_menu::clean_zoom)
+}
+
+/// Zooms the HQ web view one step (or back to actual size) and keeps it for the next start.
+pub fn zoom_main(app: &AppHandle, command: hq_desktop::view_menu::Command) {
+    let Some(next) = hq_desktop::view_menu::zoom_for(command, main_zoom()) else {
+        return;
+    };
+    if let Some(view) = app.get_webview(MAIN)
+        && view.set_zoom(next).is_ok()
+    {
+        update_place(|p| p.zoom = (next != 1.0).then_some(next));
+    }
+}
+
 /// Shows HQ's web app at one page, or brings its view forward and takes it there.
 pub async fn show_main(app: &AppHandle, desktop: &Desktop, path: &str) -> Result<(), String> {
     let path =
@@ -308,13 +327,16 @@ async fn show_main_page(
     desktop: &Desktop,
     path: &str,
 ) -> Result<MainView, String> {
-    let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
+    let origin = desktop
+        .proxy_origin()
+        .await
+        .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
     if let Some(view) = overlay(app, MAIN) {
         if path != "/" && !move_within(&view, &origin, path) {
             let url = desktop
                 .main_window_url_at(path)
                 .await
-                .map_err(|e| format!("{e:#}"))?;
+                .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
             let parsed: tauri::Url = url
                 .parse()
                 .map_err(|_| "the proxy address is not a URL".to_string())?;
@@ -325,7 +347,7 @@ async fn show_main_page(
     let url = desktop
         .main_window_url_at(path)
         .await
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
     let parsed: tauri::Url = url
         .parse()
         .map_err(|_| "the proxy address is not a URL".to_string())?;
@@ -337,10 +359,22 @@ async fn show_main_page(
     let view = window
         .add_child(
             WebviewBuilder::new(MAIN, WebviewUrl::External(parsed))
+                // The web app leads its title with how many things wait for the person, "(3) Chat
+                // · HQ"; the Dock icon adds that to the terminals waiting.
+                .on_document_title_changed(|webview, title| {
+                    crate::notify::web_waiting(
+                        webview.app_handle(),
+                        hq_desktop::window::title_waiting(&title),
+                    );
+                })
                 // The window's sidebar is the one navigation: hide the page's own rail and bottom bar.
                 .initialization_script(hq_desktop::window::ONE_NAVIGATION_SCRIPT)
                 .on_page_load(move |_, payload| {
                     let finished = payload.event() == PageLoadEvent::Finished;
+                    // A new page in this view starts at actual size on some systems.
+                    if finished && let Some(v) = loaded.get_webview(MAIN) {
+                        let _ = v.set_zoom(main_zoom());
+                    }
                     if finished && matches!(current(&loaded), View::Web(_)) {
                         reveal(&loaded, MAIN, CONTROL);
                     }

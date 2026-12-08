@@ -63,6 +63,25 @@
             <button type="button" id="open-log" class="a-btn compact quiet"></button></div>
         </div>
         <p id="host-error" class="hub-error" role="alert"></p>
+        <div id="notice-block" class="a-set hub-set">
+          <div class="a-li">
+            <div class="a-li-main"><b id="notice-title">Notices</b><span id="notice-state">When one of your own terminals needs you or finishes a long piece of work and you are not looking at it, AgentHQ says so, and counts the ones waiting on its Dock icon. Several at once become one notice. Nothing leaves this computer.</span></div>
+            <select id="notice-level" class="a-input hub-select" aria-labelledby="notice-title">
+              <option value="all">Needs me, or finished</option>
+              <option value="needs_only">Only when an agent needs me</option>
+              <option value="off">No notices (Dock count only)</option>
+            </select>
+          </div>
+          <div class="a-li">
+            <div class="a-li-main"><b id="notice-sound-title">Sound</b><span>A short sound with each notice.</span></div>
+            <button type="button" id="notice-sound" class="a-sw" role="switch" aria-checked="true" aria-labelledby="notice-sound-title"></button>
+          </div>
+          <div class="a-li" id="notice-hint-row" hidden>
+            <div class="a-li-main"><b id="notice-hint-title"></b><span id="notice-hint"></span></div>
+            <button type="button" id="notice-settings" class="a-btn compact">Open System Settings</button>
+          </div>
+        </div>
+        <p id="notice-warning" class="hub-error" role="alert"></p>
       </section>
 
       <section id="tab-devices" hidden>
