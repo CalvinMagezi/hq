@@ -38,7 +38,8 @@ describe('where a pane stands', () => {
     expect(phaseOf('done')).toBe('finished')
     expect(phaseOf('exited')).toBe('ended')
     expect(phaseOf('idle')).toBe('idle')
-    expect(phaseOf('unknown')).toBe('idle')
+    // An agent the host has no rules for is running, and nothing more is claimed: not Idle.
+    expect(phaseOf('unknown')).toBe('unread')
   })
 
   test('the state is written in words with how long', () => {
@@ -46,6 +47,7 @@ describe('where a pane stands', () => {
     expect(stateText('working', 5)).toBe('Working, <1m')
     expect(stateText('finished', 7200)).toBe('Finished 2h ago')
     expect(stateText('idle', 60)).toBe('Idle, 1m')
+    expect(stateText('unread', 120)).toBe('Running, state not read, 2m')
   })
 
   test('the home folder is written as ~', () => {
@@ -78,7 +80,7 @@ describe('the fleet', () => {
 
   test('sections run from what needs the person to what ended, empty ones left out', () => {
     expect(f.sections.map((s) => s.phase)).toEqual(['needs', 'working', 'finished', 'ended'])
-    expect(f.counts).toEqual({ needs: 1, working: 2, finished: 1, idle: 0, ended: 1 })
+    expect(f.counts).toEqual({ needs: 1, working: 2, unread: 0, finished: 1, idle: 0, ended: 1 })
   })
 
   test('those working the longest come first', () => {
@@ -105,6 +107,14 @@ describe('the fleet', () => {
 
   test('nothing running is said calmly', () => {
     expect(headline(fleetOf(view({ p1: info('p1') })))).toBe('All quiet. Nothing is running on this computer.')
+  })
+
+  test('an agent is named as itself, never as another one', () => {
+    const own = fleetOf(view({ p1: info('p1', { agent: 'antigravity', need: 'unknown', title: 'x' }) }))
+    expect(own.sections.map((x) => x.phase)).toEqual(['unread'])
+    expect(headline(own)).toBe('1 running, not read.')
+    expect(rowTip(own.rows[0])).toContain('Antigravity: hq')
+    expect(rowTip(own.rows[0])).toContain('Running, state not read')
   })
 
   test('a host that does not answer is not called calm', () => {

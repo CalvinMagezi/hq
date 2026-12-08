@@ -11,6 +11,7 @@ import { HOST_DOWN_ACTION, HOST_DOWN_WORDS, HOST_STARTING, nextHostState, type H
 import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as office from './office'
+import { agentMark as agentMarkOf } from './agentmark'
 import { installRowKeys } from './keyboard'
 import { PaneTerm, setLook } from './pane'
 import * as recent from './recent'
@@ -601,11 +602,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** The mark of the agent in a row: Claude keeps its crab, every other agent a badge with its own
    * letter and colour, an agent nobody recognises a neutral dot. Never another agent's face. */
   function agentMark(kind: string | null, helper: boolean): HTMLElement {
-    const look = agentLook(kind)
-    if (look.id === 'claude') return h(doc, 'span', helper ? 'crab helper' : 'crab')
-    const badge = h(doc, 'span', helper ? 'abadge helper' : 'abadge', look.letter)
-    badge.style.setProperty('--abadge', look.color)
-    return badge
+    return agentMarkOf(doc, kind, helper)
   }
 
   function stateMark(need: AgentRow['need']): HTMLElement {
@@ -620,6 +617,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   function agentRow(r: AgentRow, on: boolean): HTMLElement {
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
     row.title = `${agentLook(r.agent).name} in ${r.label}: ${needWords(r.need)} for ${elapsed(r.secs)}`
+    // The state is a drawing (spinner, ring, !): a screen reader gets it in words.
+    row.setAttribute('aria-label', row.title)
     row.append(agentMark(r.agent, false), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), stateMark(r.need))
     row.addEventListener('click', async () => {
       await act({ type: 'show_space', space: r.space })
@@ -634,6 +633,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     row.addEventListener('click', () => void watchHelper(r, starter))
     const state = needWords(r.need)
     row.title = [`${agentLook(r.agent).name}: ${r.label}`, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
+    row.setAttribute('aria-label', `${agentLook(r.agent).name}: ${r.label}. ${state}, started ${elapsed(r.secs)} ago`)
     row.append(agentMark(r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), stateMark(r.need))
     return row
   }

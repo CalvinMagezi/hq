@@ -2,13 +2,15 @@
 // started, in one list, sorted by what it needs from the person. The model is pure (no page, no
 // Tauri) so `bun test` runs it; `drawFleet` only paints what the model says. Whatever a pane or a
 // starter said about itself is somebody else's text: it goes in with `textContent` and nothing else.
+import { agentLook } from './agents'
+import { agentMark } from './agentmark'
 import { agentRows, elapsed, helperGroups, spaceTitle } from './format'
 import { lanesLine } from './lanes'
 import { panesOf } from './tree'
 import type { PaneInfo, View } from './types'
 
 /** Where a row stands, in the person's terms. Needs you comes first because it is the only one that waits on them. */
-export type Phase = 'needs' | 'working' | 'finished' | 'idle' | 'ended'
+export type Phase = 'needs' | 'working' | 'unread' | 'finished' | 'idle' | 'ended'
 
 export interface FleetRow {
   key: string
@@ -46,11 +48,12 @@ export interface Fleet {
   reachable: boolean
 }
 
-const ORDER: Phase[] = ['needs', 'working', 'finished', 'idle', 'ended']
+const ORDER: Phase[] = ['needs', 'working', 'unread', 'finished', 'idle', 'ended']
 
 const TITLE: Record<Phase, string> = {
   needs: 'Needs you',
   working: 'Working',
+  unread: 'Running, state not read',
   finished: 'Finished its turn',
   idle: 'Idle',
   ended: 'Ended',
@@ -66,6 +69,9 @@ export function phaseOf(need: PaneInfo['need']): Phase {
       return 'finished'
     case 'exited':
       return 'ended'
+    case 'unknown':
+      // An agent the host has no rules for: running, and nothing more is claimed.
+      return 'unread'
     default:
       return 'idle'
   }
@@ -90,6 +96,8 @@ export function stateText(phase: Phase, secs: number): string {
       return `Finished ${t} ago`
     case 'ended':
       return `Ended ${t} ago`
+    case 'unread':
+      return `Running, state not read, ${t}`
     default:
       return `Idle, ${t}`
   }
@@ -144,7 +152,7 @@ export function fleetOf(view: View): Fleet {
   }
   const waitingFirst = (a: FleetRow, b: FleetRow) => b.secs - a.secs
   const recentFirst = (a: FleetRow, b: FleetRow) => a.secs - b.secs
-  const counts: Record<Phase, number> = { needs: 0, working: 0, finished: 0, idle: 0, ended: 0 }
+  const counts: Record<Phase, number> = { needs: 0, working: 0, unread: 0, finished: 0, idle: 0, ended: 0 }
   for (const r of rows) counts[r.phase]++
   const sections = ORDER.map((phase) => ({
     phase,
@@ -162,6 +170,7 @@ export function headline(f: Fleet): string {
   const bits: string[] = []
   if (f.counts.needs > 0) bits.push(f.counts.needs === 1 ? '1 needs you' : `${f.counts.needs} need you`)
   if (f.counts.working > 0) bits.push(`${f.counts.working} working`)
+  if (f.counts.unread > 0) bits.push(`${f.counts.unread} running, not read`)
   if (f.counts.finished > 0) bits.push(`${f.counts.finished} finished`)
   const rest = f.counts.idle + f.counts.ended
   if (rest > 0) bits.push(`${rest} idle`)
@@ -171,7 +180,7 @@ export function headline(f: Fleet): string {
 /** What the tooltip of a row says, whole: its long fields are cut off by the row. */
 export function rowTip(r: FleetRow): string {
   const open = r.kind === 'helper' ? 'Click to watch it. Take over when you want to type.' : 'Click to go to this terminal.'
-  return [r.label, stateText(r.phase, r.secs), r.startedBy, r.purpose ? `For: ${r.purpose}` : '', r.where, open].filter(Boolean).join('\n')
+  return [`${agentLook(r.agent).name}: ${r.label}`, stateText(r.phase, r.secs), r.startedBy, r.purpose ? `For: ${r.purpose}` : '', r.where, open].filter(Boolean).join('\n')
 }
 
 export interface FleetHandlers {
@@ -192,6 +201,7 @@ function markFor(doc: Document, phase: Phase): HTMLElement {
   const mark = el(doc, 'span', 'mark')
   if (phase === 'working') mark.append(el(doc, 'span', 'spin'))
   else if (phase === 'needs') mark.append(el(doc, 'span', 'alert', '!'))
+  else if (phase === 'unread') mark.append(el(doc, 'span', 'dash'))
   else mark.append(el(doc, 'span', 'ring'))
   mark.setAttribute('aria-hidden', 'true')
   return mark
@@ -220,21 +230,14 @@ export function drawFleet(doc: Document, root: HTMLElement, fleet: Fleet, view: 
       button.tabIndex = 0
       button.dataset.key = r.key
       button.title = rowTip(r)
-      button.setAttribute('aria-label', `${r.label}. ${stateText(r.phase, r.secs)}. ${r.startedBy}. ${r.kind === 'helper' ? 'Watch it' : 'Go to it'}`)
+      button.setAttribute('aria-label', `${agentLook(r.agent).name}: ${r.label}. ${stateText(r.phase, r.secs)}. ${r.startedBy}. ${r.kind === 'helper' ? 'Watch it' : 'Go to it'}`)
       const stack = el(doc, 'span', 'stack')
       stack.append(el(doc, 'span', 'name', r.label))
       const sub = [r.startedBy, r.purpose ? `for ${r.purpose}` : '', r.where].filter(Boolean).join(' · ')
       stack.append(el(doc, 'span', 'sub', sub))
-      button.append(el(doc, 'span', r.kind === 'helper' ? 'crab helper' : 'crab'), stack, el(doc, 'span', 'state', stateText(r.phase, r.secs)), markFor(doc, r.phase))
+      button.append(agentMark(doc, r.agent, r.kind === 'helper'), stack, el(doc, 'span', 'state', stateText(r.phase, r.secs)), markFor(doc, r.phase))
       const go = () => handlers.open(r)
       button.addEventListener('click', go)
-      button.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault()
-          e.stopPropagation()
-          go()
-        }
-      })
       row.append(button)
       list.append(row)
     }
