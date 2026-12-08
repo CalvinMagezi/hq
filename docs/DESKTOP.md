@@ -152,7 +152,7 @@ until you answer. A file that is not a mod is named with its first problem. When
 one turned on last paints the colors, and a key the first already took stays with the first. With the
 sidebar folded the boxes and buttons are hidden, and the keys still work.
 
-The Mac's host can write a mod for HQ (`desktop.mod_put`); the chat card that asks you first is not built yet.
+HQ can change your window from chat with the `desktop_mod` tool: it writes one mod through the Mac's host (`desktop.mod_put`) after you approve a card that says in plain sentences what the file does and shows the whole file. HQ can undo it, turn it off or remove it without asking. If the Mac is off, nothing is written and HQ says so; ask again when it is on.
 
 ### Where the window was
 

@@ -755,6 +755,24 @@ impl HostBackend for NativeBackend {
         self.call("desktop.look", json!({}))
     }
 
+    fn desk_mod(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the mod methods: this is not a way to call any other host method by name.
+        if !matches!(
+            method,
+            "desktop.mod_list"
+                | "desktop.mod_put"
+                | "desktop.mod_set"
+                | "desktop.mod_undo"
+                | "desktop.mod_remove"
+        ) {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a desktop mod method"),
+            });
+        }
+        self.call(method, params.clone())
+    }
+
     fn lockdown(&self, reason: &str) -> Result<Value, AgentHostError> {
         let v = self.call("host.lockdown", json!({ "reason": reason }))?;
         Ok(v.get("lockdown").cloned().unwrap_or(Value::Null))

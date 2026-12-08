@@ -20,6 +20,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::my_tool::TOOL => crate::my_tool::describe(args),
         crate::routines::TOOL => crate::routines::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
+        crate::desktop_mod::TOOL => crate::desktop_mod::describe(args),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
             crate::harness_session::unsandboxed::describe(args)
         }
@@ -87,6 +88,8 @@ pub fn stored_note_for(tool: &str, stored: &str) -> String {
 pub fn card_limit(tool: &str) -> usize {
     if tool == crate::my_tool::TOOL {
         crate::my_tool::CARD_CHARS
+    } else if tool == crate::desktop_mod::TOOL {
+        crate::desktop_mod::CARD_CHARS
     } else {
         3000
     }
