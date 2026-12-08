@@ -861,7 +861,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       current = name
       lastSide = ''
       if (view) drawSide(view)
-      if (name === 'terminals') setTimeout(markFocus, 30)
+      if (name !== 'terminals') return
+      setTimeout(markFocus, 30)
+      // A link may have moved the focus to another pane.
+      void refresh()
     })
     .then((u) => unlisteners.push(u))
   // The layout is drawn at once; the shells attach as soon as the host answers.

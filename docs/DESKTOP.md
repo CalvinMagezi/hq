@@ -305,6 +305,7 @@ example `open hq://chat`.
 | `hq://chat` | The chat |
 | `hq://inbox` | The inbox |
 | `hq://inbox/<id>` | One inbox item |
+| `hq://terminals/<pane>` | That terminal's space and tab |
 
 Any web page or program can send a link, so nothing else is accepted: no query, no other page and
 no action. An unknown link only brings the app forward. A link never starts the host or switches

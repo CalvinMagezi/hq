@@ -15,7 +15,7 @@ mod update_commands;
 mod workspace;
 
 use hq_core::config::HqConfig;
-use hq_desktop::terminals::app::App as Terminals;
+use hq_desktop::terminals::app::{Action, App as Terminals};
 use hq_desktop::terminals::wire::wire;
 use hq_desktop::{Desktop, DesktopInit};
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -262,9 +262,26 @@ fn main() {
     });
 }
 
-/// Opens the page a link names. Anything else only brings the app forward, and no link starts the
-/// host or switches pairing on. When the page cannot open, the Hub window says why.
+/// Shows the terminal pane a link names. A pane that has gone leaves the terminals as they were.
+async fn show_pane(app: &tauri::AppHandle, desktop: &Desktop, pane: &str) {
+    let action = Action::Focus {
+        pane: pane.to_string(),
+    };
+    if let Err(e) = app.state::<Arc<Terminals>>().act(action) {
+        eprintln!("link: could not show that pane: {e}");
+    }
+    if let Err(e) = workspace::show_view(app, desktop, hq_desktop::workspace::View::Terminals).await
+    {
+        eprintln!("link: could not show the terminals: {e}");
+    }
+}
+
+/// Opens the page or pane a link names. Anything else only brings the app forward, and no link
+/// starts the host or switches pairing on. When the page cannot open, the Hub window says why.
 async fn open_link(app: tauri::AppHandle, desktop: Arc<Desktop>, url: tauri::Url) {
+    if let Some(pane) = hq_desktop::window::link_pane(url.as_str()) {
+        return show_pane(&app, &desktop, pane).await;
+    }
     let Some(path) = hq_desktop::window::link_path(url.as_str()) else {
         if let Err(e) = workspace::build(&app) {
             eprintln!("link: could not bring the app forward: {e}");
