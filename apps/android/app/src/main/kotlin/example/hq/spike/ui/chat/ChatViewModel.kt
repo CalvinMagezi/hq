@@ -154,7 +154,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = fixed
     }
 
+    /** Streamed words wait here for [TextBatch.HOLD_MS] and go on together; every other event first takes what is waiting, so nothing is reordered. */
+    private val textBatch = TextBatch()
+    private var textFlush: Job? = null
+
     private fun handle(event: ChatEvent) {
+        if (event is ChatEvent.Text) {
+            if (!textBatch.accepts(event)) flushText()
+            textBatch.add(event)
+            if (textFlush == null) textFlush = viewModelScope.launch { delay(TextBatch.HOLD_MS); textFlush = null; flushText() }
+            return
+        }
+        flushText()
+        handleNow(event)
+    }
+
+    private fun flushText() {
+        textBatch.take()?.let { handleNow(it) }
+    }
+
+    private fun handleNow(event: ChatEvent) {
         // Opened part way back from a search result: live frames would land in the middle of old messages, so they wait for the latest.
         if (!heldWhileAway(event)) _state.update { ChatReducer.apply(it, event, pending) }
         if (CalendarAsk.isCalendarEvent(event)) localOffers.maybeCalendar()

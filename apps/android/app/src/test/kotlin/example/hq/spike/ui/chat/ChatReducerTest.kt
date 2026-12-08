@@ -168,4 +168,17 @@ class ChatReducerTest {
         assertEquals(listOf("x", "y"), ChatReducer.mergeLatest(current, listOf(said("x"), said("y")), pageWasFull = true).map { it.id })
         assertEquals(listOf("b"), ChatReducer.mergeLatest(current, listOf(said("b")), pageWasFull = false).map { it.id })
     }
+    @Test fun `a reload keeps the messages that did not change as the very same objects`() {
+        val a = said("a"); val b = said("b")
+        val out = ChatReducer.mergeLatest(listOf(a, b), listOf(said("a"), said("b").copy(starred = true), said("c")), pageWasFull = false)
+        assertTrue(out[0] === a)
+        assertFalse(out[1] === b)
+        assertTrue(out[1].starred)
+        assertEquals(listOf("a", "b", "c"), out.map { it.id })
+    }
+
+    @Test fun `a reload that changes nothing gives back the list it already had`() {
+        val current = listOf(said("a"), said("b"))
+        assertTrue(ChatReducer.mergeLatest(current, listOf(said("a"), said("b")), pageWasFull = false) === current)
+    }
 }
