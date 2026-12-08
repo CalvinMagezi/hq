@@ -185,8 +185,8 @@ mod tests {
         {
             let view = line.split('\'').nth(1).unwrap();
             seen += 1;
-            // `tests` is a panel of the Terminals page itself, never asked of the shell.
-            if view == "tests" {
+            // `fleet` and `tests` are panels of the Terminals page itself, never asked of the shell.
+            if view == "tests" || view == "fleet" {
                 continue;
             }
             assert_eq!(
@@ -195,6 +195,6 @@ mod tests {
                 "office.ts lists {view}, which the shell does not show"
             );
         }
-        assert_eq!(seen, 7, "office.ts lists a different number of places");
+        assert_eq!(seen, 8, "office.ts lists a different number of places");
     }
 }

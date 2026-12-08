@@ -4,7 +4,8 @@
 // browser test tool. That is a guess from words, not a test result, and the panel says so.
 import { agentRows, elapsed, helperGroups, spaceTitle } from './format'
 import { panesOf } from './tree'
-import type { PaneInfo, View } from './types'
+import { engineWord, laneTime, ordered, progress, starter, stateWord, summary } from './lanes'
+import type { BrowserLane, PaneInfo, View } from './types'
 
 /** Words that mark a run as a browser test. Matched on whole words, whatever the case. */
 const WORDS = /\b(playwright|cypress|webdriver|selenium|puppeteer|e2e|end-to-end|ekyuma)\b/i
@@ -78,6 +79,9 @@ export function askText(runs: TestRun[]): string {
 
 export interface TestsHandlers {
   open(run: TestRun): void
+  /** A lane's own terminal or helper, when it has one. */
+  openLane(lane: BrowserLane): void
+  copy(text: string): void
   ask(): void
   newTerminal(): void
 }
@@ -89,11 +93,66 @@ function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, classN
   return e
 }
 
-/** Draws the panel. Everything a pane said goes in with `textContent`. */
-export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], handlers: TestsHandlers): void {
+function laneRow(doc: Document, lane: BrowserLane, nowSecs: number, handlers: TestsHandlers): HTMLElement {
+  const row = el(doc, 'div', `lane-row ${lane.state}`)
+  row.setAttribute('role', 'listitem')
+  const main = el(doc, 'div', 'lane-main')
+  const mark = el(doc, 'span', 'mark')
+  mark.setAttribute('aria-hidden', 'true')
+  if (lane.state === 'starting' || lane.state === 'running') mark.append(el(doc, 'span', 'spin'))
+  else if (lane.state === 'waiting' || lane.state === 'failed') mark.append(el(doc, 'span', 'alert', '!'))
+  else mark.append(el(doc, 'span', 'ring'))
+  const stack = el(doc, 'span', 'stack')
+  stack.append(el(doc, 'span', 'name', lane.title || lane.target || lane.id))
+  const sub = [engineWord(lane), lane.target, starter(lane), progress(lane)].filter(Boolean).join(' · ')
+  stack.append(el(doc, 'span', 'sub', sub))
+  if (lane.step) stack.append(el(doc, 'span', 'sub step', lane.step))
+  const time = laneTime(lane, nowSecs)
+  main.append(mark, stack, el(doc, 'span', 'state', time ? `${stateWord(lane.state)}, ${time}` : stateWord(lane.state)))
+  if (lane.pane) {
+    main.setAttribute('role', 'button')
+    main.tabIndex = 0
+    main.title = 'Click to open the terminal or helper that runs this lane'
+    const go = () => handlers.openLane(lane)
+    main.addEventListener('click', go)
+    main.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault()
+        e.stopPropagation()
+        go()
+      }
+    })
+  }
+  row.append(main)
+  if (lane.trace) {
+    const copy = el(doc, 'button', 'lane-copy', 'Copy trace path')
+    copy.type = 'button'
+    copy.title = lane.trace
+    copy.addEventListener('click', () => handlers.copy(lane.trace as string))
+    row.append(copy)
+  }
+  return row
+}
+
+/** Draws the panel. Everything a pane or a lane said goes in with `textContent`. */
+export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], lanes: BrowserLane[], nowSecs: number, handlers: TestsHandlers): void {
   const parts: HTMLElement[] = []
   parts.push(el(doc, 'h2', '', 'Browser tests'))
-  parts.push(el(doc, 'p', 'tests-head', headline(runs)))
+  const live = lanes.length > 0
+  const lead = el(doc, 'p', 'tests-head', live ? `${summary(lanes)}.` : headline(runs))
+  lead.setAttribute('role', 'status')
+  parts.push(lead)
+
+  if (live) {
+    parts.push(el(doc, 'h3', '', 'Lanes'))
+    const list = el(doc, 'div', 'tests-list lanes')
+    list.setAttribute('role', 'list')
+    for (const lane of ordered(lanes)) list.append(laneRow(doc, lane, nowSecs, handlers))
+    parts.push(list)
+    if (runs.length > 0) {
+      parts.push(el(doc, 'h3', '', 'Terminals and helpers that look like browser tests (a guess from words)'))
+    }
+  }
 
   if (runs.length > 0) {
     const list = el(doc, 'div', 'tests-list')
@@ -108,18 +167,29 @@ export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], han
       row.append(el(doc, 'span', run.kind === 'helper' ? 'crab helper' : 'crab'), el(doc, 'span', 'name', run.label), el(doc, 'span', 'age', elapsed(run.secs)), mark)
       row.title = run.kind === 'helper' ? 'A helper HQ started. Click to watch it.' : 'One of your terminals. Click to go to it.'
       row.addEventListener('click', () => handlers.open(run))
+      row.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          e.stopPropagation()
+          handlers.open(run)
+        }
+      })
       list.append(row)
     }
     parts.push(list)
   }
 
   const what = el(doc, 'div', 'tests-what')
-  what.append(
-    el(doc, 'h3', '', 'What this place shows today'),
-    el(doc, 'p', '', 'The list above comes from this computer’s terminals and helpers: a run is listed when its title or what started it names Playwright, Cypress, Selenium, Puppeteer, e2e or Ekyuma. It is a guess from words, not a test result.'),
-    el(doc, 'h3', '', 'What it will show'),
-    el(doc, 'p', '', 'One live tile per browser lane, with its steps, a Take over button and the trace when it ends. That needs the browser test runner, which is not built yet, so no tile appears and nothing is hidden.'),
-  )
+  if (live) {
+    what.append(el(doc, 'p', '', 'Each lane is a browser run on this computer. It appears when its runner starts and stays a day after it ends. A trace is a folder on this computer.'))
+  } else {
+    what.append(
+      el(doc, 'h3', '', 'What this place shows today'),
+      el(doc, 'p', '', 'No browser lane is running, so the list above (if any) comes from this computer’s terminals and helpers: a run is listed when its title or what started it names Playwright, Cypress, Selenium, Puppeteer, e2e or Ekyuma. It is a guess from words, not a test result.'),
+      el(doc, 'h3', '', 'What it will show'),
+      el(doc, 'p', '', 'One row per browser lane, with its engine, target, step and how it ended, and the terminal or helper that drives it. A lane shows here as soon as its runner starts one.'),
+    )
+  }
   parts.push(what)
 
   const actions = el(doc, 'div', 'tests-actions')

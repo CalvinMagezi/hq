@@ -7,6 +7,7 @@ pub mod batch;
 pub mod chooser;
 pub mod git;
 pub mod handover;
+pub mod lanes;
 pub mod layout;
 pub mod links;
 pub mod menu;
