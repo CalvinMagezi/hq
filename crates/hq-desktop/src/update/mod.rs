@@ -15,6 +15,7 @@
 pub mod channel;
 pub mod fetch;
 pub mod files;
+pub mod versions;
 
 use channel::{Build, Description};
 use fetch::Fetch;
@@ -26,6 +27,8 @@ use std::time::Duration;
 
 /// The first check, a little after the window opens.
 pub const FIRST_CHECK: Duration = Duration::from_secs(10);
+/// How often a host that is on an older build and holds no terminal is looked for.
+pub const HOSTS_EVERY: Duration = Duration::from_secs(60);
 /// Between checks.
 pub const EVERY: Duration = Duration::from_secs(60 * 60);
 /// After a failed check or download (offline, a damaged file).
@@ -54,6 +57,8 @@ pub struct Options {
     pub turned_off: bool,
     /// The terminal host, moved onto a newly installed `hq` once it holds no terminal.
     pub idle_host_dir: Option<PathBuf>,
+    /// The helper host (`hq host serve` as the launchd job), moved the same way.
+    pub helper_host_dir: Option<PathBuf>,
 }
 
 impl Options {
@@ -74,6 +79,7 @@ impl Options {
                 .and_then(|e| std::fs::canonicalize(e).ok())
                 .and_then(|e| files::installed_bundle(&e)),
             idle_host_dir: Some(crate::terminals::own_host::host_dir(&desktop_dir)),
+            helper_host_dir: Some(hq_core::config::native_host_dir()),
             desktop_dir,
             home,
             build: Build::new(version, git_sha),
@@ -81,6 +87,23 @@ impl Options {
             turned_off: std::env::var_os(OFF_ENV).is_some_and(|v| !v.is_empty() && v != "0"),
         }
     }
+}
+
+/// What a tap changed, in the words the window shows after the reopen.
+fn changed_lines(home: &Path, installed: &[Installed], restarted: &[String]) -> Vec<String> {
+    let mut out = vec!["App replaced".to_string()];
+    for i in installed {
+        let name = i
+            .path
+            .strip_prefix(home)
+            .map(|r| format!("~/{}", r.display()))
+            .unwrap_or_else(|_| i.path.display().to_string());
+        out.push(format!("hq replaced at {name}"));
+    }
+    for r in restarted {
+        out.push(format!("{r} restarted"));
+    }
+    out
 }
 
 /// What the window shows.
@@ -375,6 +398,8 @@ impl Updater {
             &Updated {
                 from: self.opts.build.label(),
                 to,
+                changed: changed_lines(&self.opts.home, &installed, &restarted),
+                failed: failed.clone(),
             },
         );
         Ok(Applied {
@@ -408,20 +433,65 @@ impl Updater {
         })
     }
 
+    /// Moves each idle host that runs an older `hq` onto the installed one.
+    async fn refresh_hosts(&self) {
+        let dirs: Vec<PathBuf> = [&self.opts.idle_host_dir, &self.opts.helper_host_dir]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        if dirs.is_empty() {
+            return;
+        }
+        let _ = tokio::task::spawn_blocking(move || {
+            for d in dirs {
+                refresh_idle_host(&d);
+            }
+        })
+        .await;
+    }
+
+    /// Which build each piece on this Mac is on, for the window's "Versions" list.
+    pub fn versions(&self, configured: Option<&Path>) -> versions::Versions {
+        let hosts = [
+            ("Terminal host", &self.opts.idle_host_dir),
+            ("Helper host", &self.opts.helper_host_dir),
+        ]
+        .into_iter()
+        .filter_map(|(n, d)| Some((n, d.as_ref()?)))
+        .map(|(n, d)| (n, host_status(d)))
+        .collect();
+        versions::collect(&versions::Probe {
+            run: self.run.as_ref(),
+            home: &self.opts.home,
+            configured,
+            build: &self.opts.build,
+            hosts,
+            now: chrono::Utc::now().timestamp(),
+        })
+    }
+
     /// Checks a little after start, then every hour (sooner after a failure, or when asked).
     pub async fn run_forever(self: Arc<Self>) {
         if matches!(self.phase(), Phase::Off { .. }) {
             return;
         }
+        // A host that was busy at the update moves onto the new build soon after its last terminal
+        // closes, not at the next hourly check.
+        let this = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(HOSTS_EVERY).await;
+                this.refresh_hosts().await;
+            }
+        });
         let mut wait = FIRST_CHECK;
         loop {
             tokio::select! {
                 _ = tokio::time::sleep(wait) => {}
                 _ = self.kick.notified() => {}
             }
-            if let Some(dir) = self.opts.idle_host_dir.clone() {
-                let _ = tokio::task::spawn_blocking(move || refresh_idle_host(&dir)).await;
-            }
+            self.refresh_hosts().await;
             wait = match self.check().await {
                 Ok(_) => EVERY,
                 Err(e) => {
@@ -431,6 +501,14 @@ impl Updater {
             };
         }
     }
+}
+
+/// What the host at `dir` says about itself, when it answers.
+pub fn host_status(dir: &Path) -> Option<serde_json::Value> {
+    hq_host::Client::connect(dir)
+        .ok()?
+        .call("host.status", serde_json::json!({}))
+        .ok()
 }
 
 /// Helpers working in the host at `dir` right now, which a tap restarts. None when the host does

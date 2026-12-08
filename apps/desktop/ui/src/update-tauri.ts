@@ -8,5 +8,7 @@ export const tauriUpdates: UpdateBackend = {
   check: () => invoke('update_check'),
   seen: () => invoke('update_seen'),
   apply: (force) => invoke('update_apply', { force }),
+  versions: () => invoke('update_versions'),
+  onVersions: (handler) => listen('update-versions', () => handler()),
   onCheck: (handler) => listen('update-check', () => handler()),
 }

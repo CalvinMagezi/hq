@@ -77,6 +77,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::update_commands::update_check,
         crate::update_commands::update_seen,
         crate::update_commands::update_apply,
+        crate::update_commands::update_versions,
     ]
 }
 
