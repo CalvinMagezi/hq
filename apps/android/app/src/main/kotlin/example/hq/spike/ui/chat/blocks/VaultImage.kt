@@ -40,6 +40,14 @@ fun vaultPictureOf(folder: String, src: String): String? {
     return path.takeIf { it.startsWith(STORE_PREFIX) }
 }
 
+/**
+ * Pictures already read, by their place in the store, so a note scrolled away from and back to does not fetch and decode its pictures
+ * again. Sized by memory (a sixteenth of the app's heap, at most 24 MB), and a picture that does not fit is simply read again.
+ */
+private val pictureCache = object : android.util.LruCache<String, Bitmap>((Runtime.getRuntime().maxMemory() / 16).coerceAtMost(24L * 1024 * 1024).toInt()) {
+    override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+}
+
 /** Decodes at most [MAX_DECODED_WIDTH] pixels across; a very wide picture is read at a fraction of its size. */
 internal fun decodeSampled(bytes: ByteArray): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -60,7 +68,8 @@ fun VaultImageView(src: String) {
     }
     val client = HqServices.get(LocalContext.current).client
     val picture by produceState<Result<Bitmap?>?>(null, path) {
-        value = runCatching { withContext(Dispatchers.IO) { decodeSampled(client.suiteMedia(path)) } }
+        value = pictureCache.get(path)?.let { Result.success(it) }
+            ?: runCatching { withContext(Dispatchers.IO) { decodeSampled(client.suiteMedia(path)) } }.also { r -> r.getOrNull()?.let { pictureCache.put(path, it) } }
     }
     when (val result = picture) {
         null -> Unit
