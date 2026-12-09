@@ -943,6 +943,15 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     el.style.height = `${box.h * 100}%`
   }
 
+  /** A divider is a thin strip along the edge between two panes. Only its position and length are set here: its
+   * thickness (a few pixels, to be easy to grab) comes from the stylesheet, which a width of 0 would override. */
+  function placeDivider(el: HTMLElement, d: Divider): void {
+    el.style.left = `${d.x * 100}%`
+    el.style.top = `${d.y * 100}%`
+    el.style.width = d.dir === 'right' ? '' : `${d.w * 100}%`
+    el.style.height = d.dir === 'down' ? '' : `${d.h * 100}%`
+  }
+
   function drawStage(v: View): void {
     const space = activeSpace(v.layout)
     const tab: Tab | undefined = activeTab(space)
@@ -991,17 +1000,33 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.reveal()
       if (fresh) t.start(hostReady)
     }
-    for (const d of dividers.splice(0)) d.remove()
-    for (const d of want.dividers) addDivider(d)
+    // A divider that is still wanted keeps its element: the one being dragged holds the pointer, and a new element
+    // would end the drag after its first step.
+    const old = new Map(dividers.splice(0).map((el) => [el.dataset.split, el]))
+    for (const d of want.dividers) {
+      const el = old.get(d.split)
+      old.delete(d.split)
+      if (el) {
+        dividerOf.set(el, d)
+        el.className = `divider ${d.dir}`
+        placeDivider(el, d)
+        dividers.push(el)
+      } else addDivider(d)
+    }
+    for (const el of old.values()) el.remove()
     // Fit after the boxes have their sizes.
     for (const t of terms.values()) t.refit()
     markFocus()
   }
 
-  function addDivider(d: Divider): void {
-    const el = h(doc, 'div', `divider ${d.dir}`, '', { 'data-split': d.split })
-    place(el, { x: d.x, y: d.y, w: d.dir === 'right' ? 0 : d.w, h: d.dir === 'down' ? 0 : d.h })
+  /** What each divider element stands for now (its split and the box it divides), kept current as the layout changes. */
+  const dividerOf = new WeakMap<HTMLElement, Divider>()
+  function addDivider(first: Divider): void {
+    const el = h(doc, 'div', `divider ${first.dir}`, '', { 'data-split': first.split })
+    dividerOf.set(el, first)
+    placeDivider(el, first)
     el.addEventListener('pointerdown', (down) => {
+      const d = dividerOf.get(el) ?? first
       el.setPointerCapture(down.pointerId)
       const rect = stage.getBoundingClientRect()
       let pending: number | undefined
