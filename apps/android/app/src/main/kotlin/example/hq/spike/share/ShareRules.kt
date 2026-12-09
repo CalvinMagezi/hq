@@ -37,6 +37,17 @@ object ShareRules {
         }
     }
 
+    /**
+     * Whether shared files may be sent now. A file that failed, is too big or is empty is not sent, so Send waits until the owner has
+     * retried or removed it: sending the rest in silence would leave them thinking all of it went.
+     */
+    internal fun gate(statuses: List<SharedStatus>): SendGate = when {
+        SharedStatus.Uploading in statuses -> SendGate.Uploading
+        statuses.any { it == SharedStatus.Failed || it == SharedStatus.TooBig || it == SharedStatus.Empty } -> SendGate.Fix
+        SharedStatus.Ready in statuses -> SendGate.Go
+        else -> SendGate.Nothing
+    }
+
     /** The message that goes with shared files: what the owner typed, or the fallback line when they typed nothing. */
     fun fileMessage(question: String, fallback: String): String = question.trim().ifEmpty { fallback }
 }

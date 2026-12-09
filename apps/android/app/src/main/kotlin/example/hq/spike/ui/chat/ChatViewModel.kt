@@ -378,7 +378,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         if (s.findMessage(cardId)?.takeIf { !it.id.startsWith("local-") } == null) return
         if (s.connected && !s.running && !s.offline) submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
-        else _state.update { it.copy(replyingTo = cardId, draft = text, editing = null, focusDraft = it.focusDraft + 1) }
+        // The words go after what is already typed; an edit in the box is ended first, so its old files do not travel with the answer.
+        else _state.update { (if (it.editing != null) leaveEdit(it) else it).let { left -> left.copy(replyingTo = cardId, draft = draftWith(left.draft, text), focusDraft = left.focusDraft + 1) } }
     }
 
     private fun followUp(text: String) {
@@ -473,6 +474,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(pressed = null, notice = Notice("Only the last reply can be run again.")) }
             return
         }
+        // Run again replaces what is saved, so it needs HQ now: said, not left as a tap that did nothing.
+        if (!s.connected) {
+            _state.update { it.copy(pressed = null, notice = Notice(getApplication<Application>().getString(R.string.chat_regenerate_waits))) }
+            return
+        }
         _state.update { it.copy(pressed = null) }
         submit(question.text, replaceFrom = question.id, files = question.files, contexts = emptyList())
     }
@@ -559,7 +565,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         val title = ReplyText.title(m.text).ifBlank { app.getString(R.string.chat_save_default_title) }
         _state.update { it.copy(pressed = null) }
-        setDraft(app.getString(R.string.chat_make_task_draft, title))
+        // After what is already typed, never over it; the cursor goes to the box so the words can be read and changed.
+        addToDraft(app.getString(R.string.chat_make_task_draft, title))
+        focusComposer()
     }
 
     /** Opens a web page a reply read in the browser. */
@@ -693,13 +701,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun stop() {
         val id = _state.value.threadId ?: return
-        if (services.connection.stop(id)) _state.update { it.copy(notice = Notice("Stopped. What I had so far is kept.")) }
+        val app = getApplication<Application>()
+        // A dropped connection cannot carry the stop: say so, the button is still there to press again.
+        val line = if (services.connection.stop(id)) "Stopped. What I had so far is kept." else app.getString(R.string.chat_stop_failed)
+        _state.update { it.copy(notice = Notice(line)) }
     }
 
     private fun retry() {
-        val q = lastQuestion?.takeIf { it.threadId == _state.value.threadId } ?: return
-        val last = _state.value.messages.lastOrNull { it.speaker == Speaker.User && !it.sending } ?: return
-        submit(q.text, replaceFrom = last.id, files = q.files, contexts = q.contexts)
+        val last = _state.value.messages.lastOrNull { it.speaker == Speaker.User && !it.sending && !it.id.startsWith("local-") } ?: return
+        // A question sent from another device, or before this phone restarted, is not remembered here: its saved words and files are run again.
+        val q = lastQuestion?.takeIf { it.threadId == _state.value.threadId }
+        submit(q?.text ?: last.text, replaceFrom = last.id, files = q?.files ?: last.files, contexts = q?.contexts ?: emptyList())
     }
 
     /** Opens the one long chat at a message, from a note that says which turn wrote it. Nothing happens on an HQ that has no main chat yet. */
@@ -842,7 +854,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (answer == OfferAnswer.Yes && OfferFlow.yesProceeds(status)) {
                 val s = _state.value
-                if (offer.send && s.connected && !s.running) submit(offer.reply, replaceFrom = null, files = emptyList(), contexts = emptyList()) else setDraft(offer.reply)
+                if (offer.send && s.connected && !s.running) submit(offer.reply, replaceFrom = null, files = emptyList(), contexts = emptyList()) else addToDraft(offer.reply)
             }
         }
     }
