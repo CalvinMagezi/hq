@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +39,7 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import java.util.Random
 import kotlinx.coroutines.launch
+import example.hq.spike.ui.theme.HqKeyboard
 
 private sealed interface SetupPhase {
     data object Making : SetupPhase
@@ -150,7 +150,7 @@ private fun WordField(label: String, value: String, bad: Boolean, onChange: (Str
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth(), singleLine = true,
             textStyle = HqType.Body.copy(color = Mts.Ink, fontFamily = FontFamily.Monospace), cursorBrush = SolidColor(Mts.Ink),
-            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Next),
+            keyboardOptions = HqKeyboard.Plain.copy(imeAction = ImeAction.Next),
         )
     }
 }

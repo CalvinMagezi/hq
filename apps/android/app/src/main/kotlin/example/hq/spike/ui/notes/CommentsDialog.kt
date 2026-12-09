@@ -44,6 +44,7 @@ import example.hq.spike.data.suiteResolveComment
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.launch
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** What the comments page lists: the open comments first, each group in the order the note holds them. */
 internal fun openFirst(comments: List<CommentRow>): List<CommentRow> = comments.sortedBy { !it.open }
@@ -174,7 +175,7 @@ private fun WriteComment(onDismiss: () -> Unit, onSend: (String) -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.comments_write_title), style = HqType.BodyBold, color = Mts.Ink) },
-        text = { OutlinedTextField(text, { text = it }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth()) },
+        text = { OutlinedTextField(text, { text = it }, minLines = 3, maxLines = 8, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Sentences) },
         confirmButton = {
             TextButton({ onSend(text.trim()) }, Modifier.heightIn(min = 48.dp), enabled = text.isNotBlank()) { Text(stringResource(R.string.comments_send), style = HqType.BodyBold, color = Mts.BrandBlue) }
         },

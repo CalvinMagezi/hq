@@ -53,6 +53,7 @@ import example.hq.spike.ui.shell.rememberSheetDrag
 import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 private val PickerTop = 152.dp
@@ -136,6 +137,8 @@ fun PickerSheet(picker: Picker, actions: ChatActions) {
             value = picker.query, onValueChange = actions.onPickerQuery, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner -> Box { if (picker.query.isEmpty()) Text(if (isNote) "Search your notes" else "Search your tasks", style = HqType.Body, color = Mts.InkMuted); inner() } },
+            keyboardOptions = HqKeyboard.Search,
+            keyboardActions = HqKeyboard.searchActions(),
         )
         val hint = when {
             picker.results.isNotEmpty() -> null
