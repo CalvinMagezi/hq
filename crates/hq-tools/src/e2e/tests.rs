@@ -16,7 +16,7 @@ fn only_start_waits_for_the_owner_and_only_page_reads_taint() {
     ] {
         assert!(!changes_computer(&json!({ "action": a })), "{a}");
     }
-    for a in ["open", "look", "changes", "act", "log"] {
+    for a in ["open", "look", "changes", "act", "log", "compare"] {
         assert!(output_taints(&json!({ "action": a })), "{a}");
     }
     for a in ["start", "finish", "list"] {
@@ -226,6 +226,43 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
     .unwrap();
     assert_eq!(out["ok"], false);
     assert_eq!(out["error"]["code"], "ref_stale");
+}
+
+#[test]
+fn compare_lists_only_what_the_two_engines_disagree_on() {
+    let a = "page \"T\" http://x/ [epoch 1]\nvisibility: attributes-only\n- main\n  - button \"Go\" [e1-aaaaaa]\n  - text \"hello\"\n  - text \"hello\"";
+    let b = "page \"T\" http://x/ [epoch 7]\nvisibility: computed\n- main\n  - button \"Go\" [e3-bbbbbb]\n  - text \"hello\"\n  - link \"More\" [e3-cccccc]";
+    let calls = Mutex::new(Vec::new());
+    let ask = |_: &str, p: Value| -> Result<Value> {
+        let mut c = calls.lock().unwrap();
+        c.push(p["lane"].as_str().unwrap().to_string());
+        let text = if p["lane"] == "l1-1" { a } else { b };
+        Ok(json!({"ok":true,"result":{"text":text}}))
+    };
+    let args = json!({"action":"compare","lane":"l1-1","other":"l1-2"});
+    assert!(refusal(&args).is_none());
+    let out = act(&ask, "macbook", "compare", &args).unwrap();
+    assert_eq!(out["same"], false);
+    assert_eq!(out["only_in_lane"], json!(["  - text \"hello\""]));
+    assert_eq!(out["only_in_other"], json!(["  - link \"More\""]));
+    assert_eq!(*calls.lock().unwrap(), vec!["l1-1", "l1-2"]);
+    // The same page on both is the same, whatever the reference codes.
+    let same = |_: &str, p: Value| -> Result<Value> {
+        let r = if p["lane"] == "l1-1" {
+            "e1-aaaaaa"
+        } else {
+            "e9-zzzzzz"
+        };
+        Ok(json!({"ok":true,"result":{"text": format!("- button \"Go\" [{r}]")}}))
+    };
+    assert_eq!(act(&same, "m", "compare", &args).unwrap()["same"], true);
+    for bad in [
+        json!({"action":"compare","lane":"l1-1"}),
+        json!({"action":"compare","lane":"l1-1","other":"l1-1"}),
+        json!({"action":"compare","lane":"l1-1","other":"../x"}),
+    ] {
+        assert!(refusal(&bad).is_some(), "{bad}");
+    }
 }
 
 #[test]
