@@ -1,0 +1,1 @@
+**A new desktop terminal takes your typing at once.** After choosing a folder for a new space, or renaming a terminal, the keyboard stayed with the closed field until you clicked the terminal. It now goes to the terminal.

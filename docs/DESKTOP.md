@@ -35,7 +35,7 @@ header, with Search, the balance and the gear that leads to Settings, stays). At
 | Office | Places | Below them |
 |---|---|---|
 | Front office | Chat, Needs you, Notes and topics (the web app: `/chat`, `/inbox`, `/notes`; Option Cmd 2, 3 and 1) | nothing: this is where you talk to HQ and read what it knows |
-| Back office | Terminals, Tasks (`/tasks`), Browser tests, This computer (the control page described above) | your Spaces, Agents and Helpers |
+| Back office | Overview, Terminals, Tasks (`/tasks`), Browser tests, This computer (the control page described above) | your Spaces, Agents and Helpers |
 
 Each office remembers where you were, so switching lands you back there (kept in the window's own storage,
 not in `~/.hq`). Option Cmd 0 switches. In the front office the Back office segment carries a
@@ -45,12 +45,29 @@ key brings the terminals back. Behind the scenes they are three web views in the
 limits it had as a window of its own (`docs/security/DESKTOP.md`, section 11). The web app opens `/`,
 `/chat`, `/tasks`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` and nothing else.
 
-**Browser tests** is a panel of the Terminals page. The runner that will fill it with live lanes (one tile
-per browser lane, with Take over and the trace) is not built, so today it lists the terminals and helpers on
-this Mac whose title or starter names Playwright, Cypress, Selenium, Puppeteer, e2e or Ekyuma, says plainly
-that this is a guess from words and not a test result, and offers two ways forward: **Ask HQ to run them**
-(copies the request and opens Chat) and **Open a terminal**. When the runner lands, its lanes go in this
-panel and the list stays as the fallback. Closing the window leaves the app
+**Overview** is the back office's first place, a panel of the Terminals page: every agent in your terminals
+and every helper HQ started, in one list. Rows are grouped Needs you, Working, Finished its turn, Idle and
+Ended (empty groups are left out), those waiting or working the longest first. Each row says who started it
+(a helper: Started by HQ, by another coding session, from a Claude connector; a terminal: its space), what
+it was started for when that was said, its folder, and how long it has been in that state, in words and not
+colour alone. Clicking a row goes to the terminal, or opens the helper's live view where Take over lives.
+With nothing running it says so calmly. It reads only what the terminal host already reports, so HQ's task
+list (who works on which task) stays in Tasks.
+
+**Browser tests** is a panel of the Terminals page. A browser lane is one file,
+`~/.hq/desktop/lanes/<id>.json`, which whatever runs the lane writes atomically (write a temporary file, rename
+it over) and keeps for a day after it ends. Fields: `engine` (`ekyuma` or `chromium`), `title`, `target` (an
+origin), `state` (`starting`, `running`, `waiting`, `passed`, `failed`, `stopped`), `step`, `steps_done`,
+`steps_total`, `started_at` and `ended_at` (unix seconds), `started_by` (`hq`, `helper:<name>` or `owner`),
+`trace` and `frame` (absolute paths) and `pane` (the terminal or helper that drives it). The shell reads the
+folder on every look (`crates/hq-desktop/src/terminals/lanes.rs`), treating every field as untrusted: text is
+cut to length, `target` keeps only scheme, host and port, a file that is too large, a link or not JSON is
+skipped, and the file name is the lane's id. The panel lists the lanes (waiting for you first, then running,
+then a failure, then the rest) with their engine, target, step, progress, who started them and a Copy trace
+path button; a lane with a `pane` opens that terminal or helper. Frames are not drawn yet. With no lane the
+panel lists the terminals and helpers on this Mac whose title or starter names Playwright, Cypress, Selenium,
+Puppeteer, e2e or Ekyuma, says plainly that this is a guess from words and not a test result, and offers
+**Ask HQ to run them** (copies the request and opens Chat) and **Open a terminal**. Closing the window leaves the app
 running (your phone's link and your shells stay up); the Dock icon brings the window back.
 On the first start after the rename, Claude Desktop entries that point at the old `HQ.app` path are
 rewritten to the new one (a dated `.bak` copy is kept) and the Helpers tab says which.
@@ -74,9 +91,20 @@ terminals back in front of an HQ view.
 
 **Notices.** When an agent in one of your terminals stops to ask you something, or finishes after at
 least fifteen seconds of work, and you are not looking at that pane, macOS shows a notice ("Claude
-needs you", "in hq"). It names the agent and the space, never anything the agent printed, comes from
-`osascript` (so it is shown as Script Editor) and goes nowhere else. The same pane is not announced
+needs you", "in hq"). It names the agent and the space, never anything the agent printed, is posted as HQ
+itself (HQ's name and icon, listed under System Settings, Notifications; the first start asks once
+for permission, and "Don't allow" is respected) and goes nowhere else. Only a bare binary from
+`cargo run`, or a notice macOS refuses, falls back to `osascript`, which can only show as Script Editor. The same pane is not announced
 twice within thirty seconds. It keeps working with the window closed.
+
+Several at once are one notice: news waits four seconds for company, so four agents that stop together read
+"4 agents need you" ("Claude in hq, Codex in api and 2 more"), and needing you and finishing are said apart.
+A click shows the pane (the first one, for a group). A notice for a question you then answer, or open,
+is taken off the screen, and a group stays while anyone in it still waits. Everything is stacked together
+in Notification Center. The Dock icon shows how many of your terminals wait for you, plus what waits in HQ's Needs you (the web app leads its page title with it, "(3) Chat · HQ", and the app reads that while the HQ page is open), whatever the choice
+below. On This computer, Notices chooses how much to hear (needs me or finished, only when an agent needs
+me, or none) and whether it makes a sound; the choice is `~/.hq/desktop/notices.json`. When macOS has not
+been answered or says no, the same place says so and, for a refusal, opens System Settings.
 
 **HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
 
@@ -101,6 +129,13 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
 | Shift Cmd `[` and `]` | The previous and next terminal |
+| Cmd and left or right arrow, Cmd Backspace | Inside a terminal: start of the line, end of the line, delete to the start of the line (what Terminal and Ghostty do) |
+| Option and left or right arrow, Cmd K | Inside a terminal: back or forward one word (`ESC b`, `ESC f`, which zsh and Claude Code both take), and clear the terminal's scrollback (`terminals/keys.ts`) |
+| Cmd F, Cmd G, Shift Cmd G | Inside a terminal: find in its scrollback (a bar in the pane's top right), next match, previous match. Escape closes the bar |
+| Cmd click on a web address | Opens it in the browser. Only http and https; the app checks the text again (`terminals/links.rs`) because it came from a program's output |
+| Cmd End, Cmd Home | Inside a terminal: scroll to the newest output, or to the oldest. A terminal scrolled up also shows a small "Newest" button in its corner |
+| Cmd +, Cmd -, Cmd 0 | Text size of every terminal: larger, smaller, back to normal. It is remembered, and is added to the size a desktop mod sets |
+| Right-click in a terminal | A short menu: Copy (when text is selected), Select all, Find, Clear scrollback. Paste is Cmd V |
 | Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
 
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
@@ -117,7 +152,7 @@ shells are gone and each pane starts a fresh one in its folder.
 The layout is `~/.hq/desktop/terminals.json` (owner-only, written whole and swapped into place). A file
 that cannot be read is set aside as `terminals.json.bad` and the window starts empty. The window talks to
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
-telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant, and the window draws your layout before the host answers.
+telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant (one that is sent more than 4 MB while out of sight stops listening, and is painted from the host's copy when you come back: a build log in a background tab no longer costs a core), and the window draws your layout before the host answers.
 
 ### Helpers in the sidebar
 
@@ -478,12 +513,29 @@ The tap:
    usual way.
 5. The new app says **Updated to main.N** once and deletes the old bundle and the downloads.
 
-**The terminal host is never restarted by an update.** macOS keeps a running program alive after its
-file is replaced, so every shell and every Claude Code session keeps running on the old build. Each
-minute the app asks the terminal host and the helper host whether they are on an older build with no
-terminal or helper open, and if so asks them to end; the next terminal starts the new one. A host with
-terminals open keeps them (a shell cannot move to another process), so it stays on the old build until
-the last one closes.
+**The terminal host moves with the app, and everything in it is resumed.** macOS keeps a running
+program alive after its file is replaced, so left alone the terminals would stay on the old build. A
+shell cannot move from one process to another, so the update moves the *conversation*, not the process
+(`crates/hq-desktop/src/terminals/handover.rs`). The reopened app, at start and before any pane opens
+(the panes wait behind a gate):
+
+1. looks at each pane of the old host: which agent runs in it (Claude Code, Codex, OpenCode), its
+   command line and the folder it is really in (not the one the pane started in), and saves that as
+   `~/.hq/desktop/resume.json` (mode 0600, kept 15 minutes) before anything is ended;
+2. sends SIGTERM to the old host, which saves its list of shells and ends them, and waits until it is gone
+   (20 seconds; if it will not end, nothing was lost and the plan is dropped);
+3. starts the host from the new `hq`, starts every remembered shell again (spaces, tabs and folders
+   come back by name), and types each agent's resume line into its shell: `claude --continue`
+   (`claude --resume` when several Claude panes share a folder, so each picks its own), `codex resume
+   --last`, `opencode --continue`, with `cd '<folder>' &&` first when the agent was not in the folder
+   its pane started in. Only the flags that decide how much Claude may do (`--dangerously-skip-permissions`,
+   `--model`, `--permission-mode`) are kept; session ids and anything else are never retyped.
+
+If the app is quit or crashes between 2 and 3, the next start finds the plan and finishes. A pane that
+opens while the host is down (the old "host unreachable: No such file" error) starts the host again
+itself and attaches. A turn in the middle of an answer is cut short, which is why the Update tap asks
+once more when terminal agents or helpers are working. The line the sidebar shows after the update says
+how many terminals are back and how many agents resumed, and lists any that could not be.
 
 #### Everything in step
 
@@ -495,7 +547,8 @@ host, the helper host and the MCP connections, with a build and, when one is beh
 | Piece | Moved by the Update tap | If it is behind |
 |-------|-------------------------|-----------------|
 | App, `hq`, bridge, `com.hq.host` service | yes (replaced, signed, restarted) | the next Update |
-| Terminal host and helper host | not by the tap | within a minute of having nothing open |
+| Terminal host | yes, by the reopened app: shells come back, agents resume | the **Move it now** button |
+| Helper host | yes (restarted, its helpers resume) | within a minute of having nothing open |
 | `hq mcp-serve` held by Claude Code, Cursor and the like | no | when you restart that tool (the app never ends one: that would cut a live session's tools) |
 
 After the tap the sidebar says what is left, in two kinds. A piece that **needs fixing** (an `hq` copy the
@@ -506,10 +559,9 @@ says so in words. The hover text lists what was replaced and restarted.
 
 Two buttons sit under the list when something is behind:
 
-- **Restart it now (ends the 5 open terminals)** on the terminal host. The first tap only arms it ("Really
-  end the 5 open terminals? Click again", for 8 seconds); the second ends the host. Your spaces and tabs
-  come back with fresh shells, and the next terminal starts the host on the new build. Leaving it alone is
-  fine: it moves by itself when the last terminal closes.
+- **Move it now (the 5 open terminals come back)** on the terminal host: the same move the update makes,
+  for a host that stayed on the old build. The first tap only arms it ("Move it now? Click again", for 8
+  seconds); the second does it and says how many terminals are back and which agents resumed.
 - **Ask HQ about this** copies the situation as a question (what is behind, what is open, "do not restart
   anything without asking me") and opens Chat; paste it there. Nothing is sent by the app itself.
 

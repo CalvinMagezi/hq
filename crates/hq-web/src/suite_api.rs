@@ -46,6 +46,7 @@ pub(crate) fn routes() -> Router<Arc<WsState>> {
         .route("/api/suite/sheet/cell", post(sheet_cell_handler))
         .route("/api/suite/cards", get(cards_handler))
         .route("/api/suite/edit", post(edit_handler))
+        .merge(crate::suite_pages::routes())
 }
 
 #[derive(Deserialize)]

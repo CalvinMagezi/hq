@@ -10,7 +10,7 @@ import type { IconName } from './icons'
 export type Office = 'front' | 'back'
 
 export interface Place {
-  /** What the stage shows: `web:/chat`, `terminals`, `hub`, or `tests` (a panel of this page). */
+  /** What the stage shows: `web:/chat`, `terminals`, `hub`, or `fleet` or `tests` (panels of this page). */
   view: string
   label: string
   title: string
@@ -22,6 +22,7 @@ export const PLACES: Place[] = [
   { view: 'web:/chat', label: 'Chat', title: 'Chat (Option Cmd 2)', icon: 'chat', office: 'front' },
   { view: 'web:/inbox', label: 'Needs you', title: 'Needs you (Option Cmd 3)', icon: 'bell', office: 'front' },
   { view: 'web:/notes', label: 'Notes and topics', title: 'Notes and topics (Option Cmd 1)', icon: 'notes', office: 'front' },
+  { view: 'fleet', label: 'Overview', title: 'Everything that runs on this computer, and what needs you', icon: 'overview', office: 'back' },
   { view: 'terminals', label: 'Terminals', title: 'Spaces, agents and helpers on this computer', icon: 'terminal', office: 'back' },
   { view: 'web:/tasks', label: 'Tasks', title: 'The tasks HQ and its helpers are working through', icon: 'tasks', office: 'back' },
   { view: 'tests', label: 'Browser tests', title: 'Browser test runs on this computer', icon: 'globe', office: 'back' },
@@ -59,10 +60,14 @@ export function officeOf(where: string): Office {
   return placeOf(where)?.office ?? (where.startsWith('web:') ? 'front' : 'back')
 }
 
-/** What the stage shows, from what the shell says it shows and whether this page's own panel
- * (`tests`) is over the terminals. */
-export function whereIs(shell: string, panel: boolean): string {
-  return shell === 'terminals' && panel ? 'tests' : shell
+/** The panels of this page that go over the terminals. They are places of the back office, but not
+ * views of the shell. */
+export type Panel = 'fleet' | 'tests'
+
+/** What the stage shows, from what the shell says it shows and which of this page's own panels
+ * (if any) is over the terminals. */
+export function whereIs(shell: string, panel: Panel | null): string {
+  return shell === 'terminals' && panel ? panel : shell
 }
 
 /** Where each office last was, so switching back lands where the person left. */
@@ -71,7 +76,7 @@ export interface Memory {
   back: string
 }
 
-export const FIRST: Memory = { front: 'web:/chat', back: 'terminals' }
+export const FIRST: Memory = { front: 'web:/chat', back: 'fleet' }
 
 /** `mem` after the person was at `where`. A place that is not one of the list leaves it alone. */
 export function remember(mem: Memory, where: string): Memory {

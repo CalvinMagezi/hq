@@ -9,7 +9,7 @@ import { useServerValues } from '../suite/useServerValues'
 import { Link } from '@tanstack/react-router'
 import { t } from '~/strings'
 import { useAssetUrl } from '~/lib/useAssetUrl'
-import { fileTypeLabel, sizeLabel, type FileKind, type ReplyFile } from '~/lib/replyFiles'
+import { fileTypeLabel, showsThumbnail, sizeLabel, type FileKind, type ReplyFile } from '~/lib/replyFiles'
 import type { MadeNote, SourceKind } from '~/lib/replySources'
 import { folderLabel } from '~/lib/workPane'
 
@@ -99,6 +99,11 @@ export function FileCard({ file, onOpenNote }: { file: ReplyFile; onOpenNote?: (
           </a>
         )}
       </div>
+      {showsThumbnail(file) && url && (
+        <Link to="/notes/$" params={{ _splat: file.path }} className="hq-made-thumb">
+          <img src={url} alt={file.name} loading="lazy" decoding="async" />
+        </Link>
+      )}
       {file.fidelity && <span className="a-cap a-muted">{file.fidelity}</span>}
     </div>
   )

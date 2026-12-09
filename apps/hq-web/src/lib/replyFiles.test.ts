@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { deliverablesFirst, fileTypeLabel, sizeLabel, toReplyFiles } from './replyFiles'
+import { THUMBNAIL_MAX_BYTES, deliverablesFirst, fileTypeLabel, showsThumbnail, sizeLabel, toReplyFiles } from './replyFiles'
 
 describe('toReplyFiles', () => {
   test('keeps well-formed entries and drops the rest', () => {
@@ -27,4 +27,14 @@ test('deliverable files come before notes, each group in order', () => {
   expect(deliverablesFirst([f('Research.md'), f('Plan.html'), f('Notes.txt'), f('Prices.xlsx')]).map((x) => x.name)).toEqual(['Plan.html', 'Prices.xlsx', 'Research.md', 'Notes.txt'])
   expect(fileTypeLabel(f('Prices.xlsx'))).toBe('XLSX')
   expect(fileTypeLabel(f('README'))).toBe('')
+})
+
+test('a small picture shows in its card and a photo, a pdf or an odd type does not', () => {
+  const f = (kind: string, mime: string, size: number) => ({ kind, mime, size }) as Parameters<typeof showsThumbnail>[0]
+  expect(showsThumbnail(f('image', 'image/png', 90_000))).toBe(true)
+  expect(showsThumbnail(f('image', 'image/jpeg', THUMBNAIL_MAX_BYTES))).toBe(true)
+  expect(showsThumbnail(f('image', 'image/png', THUMBNAIL_MAX_BYTES + 1))).toBe(false)
+  expect(showsThumbnail(f('image', 'image/png', 0))).toBe(false)
+  expect(showsThumbnail(f('image', 'image/svg+xml', 1_000))).toBe(false)
+  expect(showsThumbnail(f('pdf', 'application/pdf', 1_000))).toBe(false)
 })

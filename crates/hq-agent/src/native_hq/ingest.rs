@@ -15,7 +15,10 @@ pub(super) fn result_text(result: &hq_core::types::SessionResult) -> String {
     use hq_core::types::SessionResult;
     let text = result.text();
     let marker = match result {
-        SessionResult::Failed { error, .. } => format!("_[turn failed: {error}]_"),
+        SessionResult::Failed { error, .. } => {
+            tracing::warn!(%error, "a chat turn failed after part of its reply was written");
+            format!("_{}_", crate::failure_words::plain(error, !text.is_empty()))
+        }
         SessionResult::BudgetExhausted(_) => {
             "_[incomplete: stopped at the session budget cap]_".to_string()
         }

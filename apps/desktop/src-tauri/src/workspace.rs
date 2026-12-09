@@ -254,6 +254,18 @@ pub fn remember_place(app: &AppHandle) {
     });
 }
 
+/// Gives the keyboard to the view that is in front, for when the window becomes active again.
+pub fn refocus(app: &AppHandle) {
+    let label = match current(app) {
+        View::Terminals => TERMINALS,
+        View::Hub => CONTROL,
+        View::Web(_) => MAIN,
+    };
+    if let Some(view) = app.get_webview(label) {
+        let _ = view.set_focus();
+    }
+}
+
 /// Shows `label` over the stage, hides `other`, and gives the keyboard to what is shown.
 fn reveal(app: &AppHandle, label: &str, other: &str) {
     lay_out(app);
@@ -277,6 +289,25 @@ fn build_control(app: &AppHandle, window: &Window) -> tauri::Result<()> {
         LogicalSize::new(r.w, r.h),
     )?;
     Ok(())
+}
+
+/// The page zoom the HQ web view is kept at, from the saved place.
+pub fn main_zoom() -> f64 {
+    place::load(&place_file())
+        .zoom
+        .map_or(1.0, hq_desktop::view_menu::clean_zoom)
+}
+
+/// Zooms the HQ web view one step (or back to actual size) and keeps it for the next start.
+pub fn zoom_main(app: &AppHandle, command: hq_desktop::view_menu::Command) {
+    let Some(next) = hq_desktop::view_menu::zoom_for(command, main_zoom()) else {
+        return;
+    };
+    if let Some(view) = app.get_webview(MAIN)
+        && view.set_zoom(next).is_ok()
+    {
+        update_place(|p| p.zoom = (next != 1.0).then_some(next));
+    }
 }
 
 /// Shows HQ's web app at one page, or brings its view forward and takes it there.
@@ -308,13 +339,16 @@ async fn show_main_page(
     desktop: &Desktop,
     path: &str,
 ) -> Result<MainView, String> {
-    let origin = desktop.proxy_origin().await.map_err(|e| format!("{e:#}"))?;
+    let origin = desktop
+        .proxy_origin()
+        .await
+        .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
     if let Some(view) = overlay(app, MAIN) {
         if path != "/" && !move_within(&view, &origin, path) {
             let url = desktop
                 .main_window_url_at(path)
                 .await
-                .map_err(|e| format!("{e:#}"))?;
+                .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
             let parsed: tauri::Url = url
                 .parse()
                 .map_err(|_| "the proxy address is not a URL".to_string())?;
@@ -325,30 +359,57 @@ async fn show_main_page(
     let url = desktop
         .main_window_url_at(path)
         .await
-        .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| hq_desktop::plain::words(&format!("{e:#}")))?;
     let parsed: tauri::Url = url
         .parse()
         .map_err(|_| "the proxy address is not a URL".to_string())?;
     let download_origin = origin.clone();
     let pending = Arc::new(hq_desktop::downloads::PendingDownloads::default());
+    let saved_files = pending.clone();
     let size = logical_size(window).map_err(|e| e.to_string())?;
     let r = model::stage(sidebar(app), size.width, size.height);
     let loaded = app.clone();
     let view = window
         .add_child(
             WebviewBuilder::new(MAIN, WebviewUrl::External(parsed))
+                // The web app leads its title with how many things wait for the person, "(3) Chat
+                // · HQ"; the Dock icon adds that to the terminals waiting.
+                .on_document_title_changed(|webview, title| {
+                    crate::notify::web_waiting(
+                        webview.app_handle(),
+                        hq_desktop::window::title_waiting(&title),
+                    );
+                })
                 // The window's sidebar is the one navigation: hide the page's own rail and bottom bar.
                 .initialization_script(hq_desktop::window::ONE_NAVIGATION_SCRIPT)
                 .on_page_load(move |_, payload| {
                     let finished = payload.event() == PageLoadEvent::Finished;
+                    // A new page in this view starts at actual size on some systems.
+                    if finished && let Some(v) = loaded.get_webview(MAIN) {
+                        let _ = v.set_zoom(main_zoom());
+                    }
                     if finished && matches!(current(&loaded), View::Web(_)) {
                         reveal(&loaded, MAIN, CONTROL);
                     }
                 })
                 .on_navigation(move |url| {
+                    // The page asks to open or show a file it downloaded by moving the window to
+                    // `hq-desktop://open?path=...`. The move is never followed, and only a file
+                    // this shell saved is touched.
+                    if let Some((action, path)) =
+                        hq_desktop::downloads::parse_file_action(url.as_str())
+                    {
+                        if saved_files.is_saved(&path) {
+                            open_saved_file(action, &path);
+                        }
+                        return false;
+                    }
                     hq_desktop::window::navigation_allowed(url.as_str(), &origin)
                 })
                 .on_new_window(|_, _| NewWindowResponse::Deny)
+                // A file dropped on the chat reaches the page as a normal browser drop, so it can
+                // attach to the message. With the shell's own handler on, the drop was swallowed.
+                .disable_drag_drop_handler()
                 // The page's own files (a blob it made, or something the proxy served) go to
                 // Downloads and the page is told how it ended. The page learns it through a DOM
                 // event the shell evaluates, not through a command: this view still cannot call the
@@ -379,6 +440,9 @@ async fn show_main_page(
                     }
                     DownloadEvent::Finished { url, path, success } => {
                         let path = pending.resolve(url.as_str(), path);
+                        if let (true, Some(saved)) = (success, path.as_deref()) {
+                            pending.mark_saved(saved);
+                        }
                         let script =
                             hq_desktop::downloads::finished_script(path.as_deref(), success);
                         let _ = webview.eval(script);
@@ -392,4 +456,19 @@ async fn show_main_page(
         .map_err(|e| e.to_string())?;
     view.hide().map_err(|e| e.to_string())?;
     Ok(MainView::Loading)
+}
+
+/// Hands a file the shell saved to the system: Finder shows it, or the program for its kind opens
+/// it. Only macOS has `open`; elsewhere this does nothing.
+fn open_saved_file(action: hq_desktop::downloads::FileAction, path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open")
+            .args(hq_desktop::downloads::open_args(action, path))
+            .spawn();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (action, path);
+    }
 }

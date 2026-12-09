@@ -1,0 +1,1 @@
+**A busy background terminal no longer eats a core.** A terminal tab you are not looking at that prints a flood (a build or test log) stops being parsed after 4 MB and is repainted from the host's copy when you switch back. Measured on Linux: the page's script time while a background tab flooded fell from 54% to 4% of a core.

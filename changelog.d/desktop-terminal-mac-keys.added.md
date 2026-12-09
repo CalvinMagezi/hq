@@ -1,0 +1,1 @@
+**Desktop terminals take the Mac editing keys.** Cmd with the left and right arrows jumps to the start or end of the line, Cmd Backspace deletes to the start of the line, Option with the arrows moves a word, and Cmd K clears the terminal's scrollback, as in Terminal and Ghostty.

@@ -27,7 +27,6 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use futures::StreamExt;
 use std::pin::Pin;
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
@@ -183,17 +182,19 @@ impl LlmProvider for AnthropicProvider {
     ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>> {
         let body = self.body_for(request, true);
 
-        let resp = self
-            .http
-            .post(self.messages_url())
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", &self.version)
-            .header("content-type", "application/json")
-            .header("accept", "text/event-stream")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| LlmError::from_request_error(&e))?;
+        let resp = crate::http::send_within(
+            self.http
+                .post(self.messages_url())
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", &self.version)
+                .header("content-type", "application/json")
+                .header("accept", "text/event-stream")
+                .json(&body),
+            crate::http::STREAM_START_TIMEOUT,
+        )
+        .await
+        .map_err(crate::http::Stalled::into_error)?
+        .map_err(|e| LlmError::from_request_error(&e))?;
 
         crate::ratelimit::observe(&self.api_base, resp.headers());
         let status = resp.status().as_u16();
@@ -224,7 +225,14 @@ impl LlmProvider for AnthropicProvider {
                     biased;
                     // Receiver gone: stop pumping now and drop the transport.
                     _ = tx.closed() => return,
-                    next = byte_stream.next() => next,
+                    next = crate::http::next_within(&mut byte_stream, crate::http::STREAM_IDLE_TIMEOUT) => next,
+                };
+                let next = match next {
+                    Ok(next) => next,
+                    Err(stalled) => {
+                        let _ = tx.send(Err(stalled.into_error().into())).await;
+                        return;
+                    }
                 };
 
                 match next {

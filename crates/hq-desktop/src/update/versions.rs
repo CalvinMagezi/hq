@@ -152,6 +152,16 @@ pub fn collect(p: &Probe) -> Versions {
     }
 }
 
+/// Whether a terminal host's `host.status` shows it on the same build as this app.
+pub fn host_mark(status: &Value, b: &Build) -> Mark {
+    let sha = status["build_sha"].as_str().unwrap_or("");
+    let same = match &b.git_sha {
+        Some(mine) if !sha.is_empty() => sha7(mine) == sha7(sha),
+        _ => status["binary_stale"].as_bool() != Some(true),
+    };
+    if same { Mark::Same } else { Mark::Waiting }
+}
+
 fn host_line(name: &str, status: Option<&Value>, b: &Build) -> Line {
     let Some(s) = status else {
         return Line::new(
@@ -166,10 +176,7 @@ fn host_line(name: &str, status: Option<&Value>, b: &Build) -> Line {
         .as_str()
         .and_then(release_number)
         .map_or_else(|| sha7(sha).to_string(), |n| format!("main.{n}"));
-    let same = match &b.git_sha {
-        Some(mine) if !sha.is_empty() => sha7(mine) == sha7(sha),
-        _ => s["binary_stale"].as_bool() != Some(true),
-    };
+    let same = host_mark(s, b) == Mark::Same;
     let open = s["agents"].as_u64().unwrap_or(0);
     if same {
         return Line::new(name, label, Mark::Same, "");
@@ -193,7 +200,7 @@ fn host_line(name: &str, status: Option<&Value>, b: &Build) -> Line {
         Mark::Waiting,
         format!(
             "{what} open in it. No action needed: it moves to the new build by itself when the last one closes. \
-             Restarting it now would end them."
+             Moving it now brings them back and resumes each agent."
         ),
     );
     l.action = Some("restart_terminal_host".into());
