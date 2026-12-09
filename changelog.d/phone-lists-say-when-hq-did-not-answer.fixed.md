@@ -1,1 +1,1 @@
-**Phone lists say when HQ did not answer.** Tasks, Helpers and the Tasks tab in Needs you no longer show a blank screen, or "Nothing in progress", when HQ could not be read and nothing was saved. They say HQ is not answering and offer Try again.
+**Phone lists say when HQ did not answer.** Tasks, Helpers and the Tasks tab in Needs you no longer show a blank screen, or "Nothing in progress", when HQ could not be read and nothing was saved. They say HQ has not answered yet and offer Try again.
