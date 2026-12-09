@@ -115,6 +115,9 @@ data class TasksUi(
     /** The words of this screen; the view model and the screen both set it, and no list shows without it. */
     val words: example.hq.spike.ui.shell.Words? = null,
 ) {
+    /** HQ did not answer and no list was ever read, so a blank screen would read as "no tasks". */
+    val unanswered: Boolean get() = loaded && offline && tasks.isEmpty()
+
     /** Whether a task is inside what the All tab is narrowed to. */
     val keep: (TaskItem) -> Boolean get() = TaskFilters.keeps(tree, scope)
     /** The tasks the All tab counts and lists from, narrowed by the filter. */

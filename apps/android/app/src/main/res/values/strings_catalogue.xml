@@ -3718,6 +3718,7 @@
     <string name="helpers_empty_needs">Nothing is waiting for your OK.</string>
     <string name="helpers_empty_working">No helper is working right now.</string>
     <string name="helpers_empty_finished">No finished helpers.</string>
+    <string name="helpers_offline_line">HQ has not answered yet, so your helpers cannot be shown.</string>
     <string name="helpers_hide_finished">Hide finished</string>
     <string name="helpers_show_finished">Show finished</string>
     <string name="helpers_agent_where">%1$s · on %2$s</string>
@@ -3759,6 +3760,7 @@
     <string name="tasks_status_ready">Ready to check</string>
     <string name="tasks_status_complete">Done</string>
     <string name="tasks_empty_active">No open tasks.</string>
+    <string name="tasks_offline_line">HQ has not answered yet, so your tasks cannot be shown.</string>
     <string name="tasks_empty_stuck">Nothing is stuck.</string>
     <string name="tasks_empty_review">Nothing is waiting to be checked.</string>
     <string name="tasks_empty_done">Nothing is done yet.</string>

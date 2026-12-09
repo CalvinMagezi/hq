@@ -144,7 +144,8 @@ private fun Feed(ui: TasksUi, actions: TasksActions, onHelpers: () -> Unit) {
         if (ui.tab == TaskTab.Today && ui.loaded) item(key = "away") { AwayCard(ui.away, ui.tasks) { actions.onAway(true) } }
         if (onAll && ui.scope != TaskScope.Everything) item(key = "scope") { ScopeChip(TaskFilters.label(ui.tree, ui.scope) ?: w.s(R.string.tasks_filtered)) { actions.onScope(TaskScope.Everything) } }
         if (onAll && ui.sessions.isNotEmpty() && ui.chip == AllChip.Active) item(key = "strip") { WorkingStrip(ui.sessions, ui.tasks, onHelpers) }
-        if (groups.isEmpty() && ui.loaded && !ui.offline) item { Text(if (onAll && ui.chip == AllChip.Archived && !ui.archivedLoaded) w.s(R.string.tasks_asking_hq) else if (onAll) TasksLogic.emptyAll(w, ui.chip) else emptyWords(w, ui.tab), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
+        if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.tasks_offline_line), actions.onRefresh) }
+        if (groups.isEmpty() && ui.loaded && !ui.unanswered) item { Text(if (onAll && ui.chip == AllChip.Archived && !ui.archivedLoaded) w.s(R.string.tasks_asking_hq) else if (onAll) TasksLogic.emptyAll(w, ui.chip) else emptyWords(w, ui.tab), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
         groups.forEach { g ->
             if (g.title.isNotBlank()) item(key = "h-${g.key}") { GroupHeader(g, g.key in ui.expanded, actions.onToggleGroup) }
             if (g.key == "waiting" && !onAll) {
