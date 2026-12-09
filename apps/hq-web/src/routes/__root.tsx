@@ -20,6 +20,7 @@ import { SearchOverlay } from '~/components/SearchOverlay'
 import { QuickNoteOverlay } from '~/components/QuickNoteOverlay'
 import { VaultNoteDrawer } from '~/components/VaultNoteDrawer'
 import { InstallPrompt } from '~/components/InstallPrompt'
+import { WhatsNewPopup } from '~/components/WhatsNew'
 import { AppLockGate } from '~/components/AppLockGate'
 import { openSignIn, SignedOutView, SignInPrompt } from '~/components/SignInPrompt'
 import { isCover, needsSignInPage, ownsSignedOut } from '~/lib/covers'
@@ -408,6 +409,8 @@ function VaultShell({ embedded }: { embedded: boolean }) {
           <SignInPrompt />
           <ConnectionSheet connection={connection} open={sheetOpen} onClose={() => setSheetOpen(false)} triggerRef={statusLineRef} />
           <ToastHost />
+          {/* After an update, once: what changed (docs/WHATS_NEW.md). */}
+          {!signedOut && <WhatsNewPopup />}
           {/* The one Search, inside .a-app so it takes the design's widths. */}
           <SearchOverlay />
         </>

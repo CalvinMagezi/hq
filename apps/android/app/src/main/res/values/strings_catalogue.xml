@@ -5808,4 +5808,17 @@
     <string name="vault_area_source_task">From a task</string>
     <string name="vault_area_source_folder">From a folder</string>
     <string name="vault_area_source_owner">Added by you</string>
+    <string name="wn_title">What\'s new</string>
+    <string name="wn_updated">HQ is now on build %1$s.</string>
+    <string name="wn_group_phone">Phone</string>
+    <string name="wn_group_desktop">Desktop</string>
+    <string name="wn_group_engine">Browser engine</string>
+    <string name="wn_group_hq">HQ</string>
+    <string name="wn_more">And %1$s more. They are under Settings, Install and version.</string>
+    <string name="wn_got_it">Got it</string>
+    <string name="wn_release_line">Build %1$s, %2$s</string>
+    <string name="wn_row_title">What\'s new</string>
+    <string name="wn_row_body">What each recent update changed.</string>
+    <string name="wn_row_act">See what\'s new</string>
+    <string name="wn_row_none">This build has no list of changes.</string>
 </resources>

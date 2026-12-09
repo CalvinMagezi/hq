@@ -152,6 +152,7 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
                 FactRow(stringResource(R.string.upd_fact_android), facts.release),
             ),
         )
+        WhatsNewRow()
         Box(Modifier.padding(top = 12.dp)) { UpdateGroup(ui, actions, checkRow = m == null, busyDialog = false) }
         // The check row above already says where the update stands, so there is nothing more to add until a version waits.
         if (m == null) return@Page
@@ -204,6 +205,16 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
         Text(stringResource(R.string.upd_footnote), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
     }
     if (sheet) InstallPermissionSheet { sheet = false }
+}
+
+/** "See what's new": the list this build carries, again, with each release under its own build. Not there while HQ has no list. */
+@Composable
+private fun WhatsNewRow() {
+    val doc = example.hq.spike.ui.shell.LocalWhatsNew.current ?: return
+    if (doc.releases.none { it.lines.isNotEmpty() }) return
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { CardButton(stringResource(R.string.wn_row_act), false) { open = true } }
+    if (open) example.hq.spike.ui.shell.WhatsNewDialog(doc.releases, doc.build, byRelease = true) { open = false }
 }
 
 @Composable
