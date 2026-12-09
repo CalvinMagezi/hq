@@ -43,6 +43,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.net.URLEncoder
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** One remembered note, as `/api/memory` lists it. */
 internal data class MemoryNote(
@@ -346,6 +347,7 @@ private fun NoteRow(
             BasicTextField(
                 value = draft, onValueChange = onDraft, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).clip(shape).background(Mts.Surface000).border(2.dp, Mts.BrandBlue, shape).padding(horizontal = 16.dp, vertical = 12.dp),
+                keyboardOptions = HqKeyboard.Sentences,
             )
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Action(stringResource(if (busy) R.string.memory_saving else R.string.memory_save), !busy && MemoryFacts.canSave(draft, note.summary), onSave)
@@ -376,6 +378,8 @@ private fun SearchBox(query: String, onQuery: (String) -> Unit) {
                 inner()
             }
         },
+        keyboardOptions = HqKeyboard.Search,
+        keyboardActions = HqKeyboard.searchActions(),
     )
 }
 

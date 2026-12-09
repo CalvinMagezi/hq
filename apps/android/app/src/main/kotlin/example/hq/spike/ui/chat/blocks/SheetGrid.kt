@@ -49,6 +49,7 @@ import example.hq.spike.data.suiteEditCell
 import example.hq.spike.data.suitePlot
 import example.hq.spike.data.suiteSheet
 import example.hq.spike.data.suiteTile
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** Counts the sheet edits made in the note being read, so its tiles and plots ask hq again. Null where nothing can be edited. */
 val LocalBlocksRevision = compositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
@@ -155,7 +156,7 @@ private fun CellEditDialog(target: EditTarget, onDismiss: () -> Unit, onStructur
         title = { Text(stringResource(R.string.suite_sheet_edit_title, columnLetters(target.col) + (target.row + 1)), style = HqType.BodyBold, color = Mts.Ink) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(text, { text = it; failed = false }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(text, { text = it; failed = false }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
                 if (failed) Text(stringResource(R.string.suite_sheet_edit_failed), style = HqType.BodySm, color = Mts.InkMuted)
                 // Structure: the header row has no "row below" that means anything to a person, so it only offers a column.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

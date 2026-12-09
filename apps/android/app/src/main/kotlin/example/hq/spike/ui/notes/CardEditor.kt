@@ -42,6 +42,7 @@ import example.hq.spike.data.suiteSaveCard
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.launch
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** The words for each layout hq offers. */
 private fun layoutLabel(layout: String): Int = if (layout == "two-column") R.string.slides_layout_two_column else R.string.slides_layout_content
@@ -127,9 +128,9 @@ private fun EditorHeader(card: CardRow?, dirty: Boolean, busy: Boolean, valid: B
 @Composable
 private fun EditorFields(fields: CardFields, set: (CardFields) -> Unit, problem: String?, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(fields.title, { set(fields.copy(title = it.replace("\n", " "))) }, label = { Text(stringResource(R.string.slides_field_title)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(fields.text, { set(fields.copy(text = it)) }, label = { Text(stringResource(R.string.slides_field_body)) }, minLines = 5, maxLines = 14, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(fields.notes, { set(fields.copy(notes = it)) }, label = { Text(stringResource(R.string.slides_field_notes)) }, minLines = 2, maxLines = 8, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(fields.title, { set(fields.copy(title = it.replace("\n", " "))) }, label = { Text(stringResource(R.string.slides_field_title)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Sentences)
+        OutlinedTextField(fields.text, { set(fields.copy(text = it)) }, label = { Text(stringResource(R.string.slides_field_body)) }, minLines = 5, maxLines = 14, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Sentences)
+        OutlinedTextField(fields.notes, { set(fields.copy(notes = it)) }, label = { Text(stringResource(R.string.slides_field_notes)) }, minLines = 2, maxLines = 8, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Sentences)
         Text(stringResource(R.string.slides_field_layout), style = HqType.BodySmBold, color = Mts.Ink)
         Choices(CardStyles.layouts, fields.layout, { stringResource(layoutLabel(it)) }) { set(fields.copy(layout = it)) }
         Text(stringResource(R.string.slides_field_transition), style = HqType.BodySmBold, color = Mts.Ink)

@@ -1,13 +1,11 @@
 package example.hq.spike.ui.chat
 
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,23 +49,29 @@ import example.hq.spike.ui.chat.blocks.BlockActions
 import example.hq.spike.ui.chat.blocks.NoteRefs
 import example.hq.spike.ui.chat.blocks.rememberCopier
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetScrim
+import example.hq.spike.ui.shell.rememberSheetDrag
+import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-private val Scrim = Color.Black.copy(alpha = 0.62f)
 private val PickerTop = 152.dp
 private val LiftedTop = 190.dp
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
 @Composable
 internal fun SheetFrame(onClose: () -> Unit, top: androidx.compose.ui.unit.Dp?, content: @Composable ColumnScope.() -> Unit) {
-    BackHandler(onBack = onClose)
+    // Back, the scrim, a drag down and a flick all slide the sheet away first; onClose runs when it is gone.
+    val drag = rememberSheetDrag(onClose)
+    SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
+        SheetScrim(drag)
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().then(if (top != null) Modifier.padding(top = top).fillMaxHeight() else Modifier)
-                .clip(SheetShape).background(Mts.Surface100).imePadding().navigationBarsPadding(),
+                .sheetDrag(drag).clip(SheetShape).background(Mts.Surface100).imePadding().navigationBarsPadding(),
         ) {
             Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(width = 32.dp, height = 4.dp).align(Alignment.CenterHorizontally).background(Mts.Line, RoundedCornerShape(2.dp)))
             content()
@@ -138,6 +142,8 @@ fun PickerSheet(picker: Picker, actions: ChatActions) {
             value = picker.query, onValueChange = actions.onPickerQuery, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             modifier = Modifier.focusRequester(focus).padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner -> Box { if (picker.query.isEmpty()) Text(if (isNote) "Search your notes" else "Search your tasks", style = HqType.Body, color = Mts.InkMuted); inner() } },
+            keyboardOptions = HqKeyboard.Search,
+            keyboardActions = HqKeyboard.searchActions(),
         )
         val hint = when {
             picker.results.isNotEmpty() -> null
@@ -172,7 +178,8 @@ private fun PickRow(item: ContextRef, onClick: () -> Unit) {
 /** Long press on a message: the message lifted above the dimmed screen, and what can be done with it. */
 @Composable
 fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockActions, actions: ChatActions) {
-    BackHandler(onBack = actions.onCloseSheet)
+    val drag = rememberSheetDrag(actions.onCloseSheet)
+    SheetBackHandler(drag)
     val copy = rememberCopier()
     val isReply = message.speaker == Speaker.Reply
     val time = ChatTime.clock(message.createdAt)
@@ -184,13 +191,13 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = !message.id.startsWith("local-") && !message.sending && !message.queued
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = actions.onCloseSheet))
+        SheetScrim(drag)
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.padding(top = LiftedTop, start = 16.dp, end = 16.dp, bottom = 12.dp).weight(1f).verticalScroll(rememberScrollState())) {
                 val lift = Modifier.shadow(24.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 if (isReply) ReplyBubble(message, blocks, lifted = true, modifier = lift) else UserBubble(message.text, false, message.files, modifier = lift)
             }
-            Column(Modifier.fillMaxWidth().clip(SheetShape).background(Mts.Surface100).navigationBarsPadding().padding(bottom = 24.dp)) {
+            Column(Modifier.fillMaxWidth().sheetDrag(drag).clip(SheetShape).background(Mts.Surface100).navigationBarsPadding().padding(bottom = 24.dp)) {
                 Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(width = 32.dp, height = 4.dp).align(Alignment.CenterHorizontally).background(Mts.Line, RoundedCornerShape(2.dp)))
                 Text(header.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp))
                 // The board's six rows first, in its order; the rest of what a message can do follows.

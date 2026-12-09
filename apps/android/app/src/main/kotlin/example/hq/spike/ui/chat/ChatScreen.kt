@@ -227,6 +227,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
     val newestFirst = remember(state.messages, state.topics.items, folds) { TopicItems.build(state.messages.filterNot { it.queued }, state.topics.items, folds = folds).asReversed() }
     val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
+    // What a row reads of the chat besides its message: the same object while the draft or the streamed words change, so a row is not drawn again for them.
+    val ctx = remember(state.messages, state.editing, state.offline, state.running) { MessageContext(state.messages, state.editing, state.offline, state.running) }
     val list = rememberLazyListState()
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > LATEST_AFTER } }
@@ -254,7 +256,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
         snapshotFlow { list.firstVisibleItemIndex }.collect { if (it <= LATEST_AFTER) actions.onLoadNewer() }
     }
     LaunchedEffect(state.scrollToBottom) { if (state.scrollToBottom > 0) list.animateScrollToItem(0) }
-    LaunchedEffect(state.live) { if (state.live != null && list.firstVisibleItemIndex <= LATEST_AFTER) list.scrollToItem(0) }
+    // Only when a reply starts: while it grows, the list holds the bottom edge by itself, and a reader who has scrolled up inside a long reply is left where they are.
+    LaunchedEffect(state.live != null) { if (state.live != null && list.firstVisibleItemIndex <= LATEST_AFTER) list.scrollToItem(0) }
     // A row added at the bottom would wait just off screen while the list holds its place: bring it in, but only for a reader who is at the bottom.
     LaunchedEffect(chips.isNotEmpty()) { if (chips.isNotEmpty() && list.firstVisibleItemIndex <= LATEST_AFTER) list.scrollToItem(0) }
     LaunchedEffect(list, state.hasOlder, state.threadId) {
@@ -269,15 +272,16 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
             verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom),
         ) {
             // Follow-up pills come last in the flow, just under the newest reply, and scroll away with it.
-            if (chips.isNotEmpty()) item(key = "chips") { FollowUpChipsSlot(chips, state.messages.lastOrNull()?.id.orEmpty(), actions.onFollowUp) }
+            if (chips.isNotEmpty()) item(key = "chips", contentType = "chips") { FollowUpChipsSlot(chips, state.messages.lastOrNull()?.id.orEmpty(), actions.onFollowUp) }
             // Messages waiting on the phone sit below a reply that is still being written: they go after it.
-            items(waitingFirst, key = { it.id }) { m -> PickableMessage(m.id, TopicPicks.pickable(m), foldPick, actions.topicEdits.onToggle) { MessageItem(m, state, actions, blocks) } }
-            if (state.failed && state.live == null) item(key = "failed") { FailedCard(actions.onRetry) }
-            state.live?.let { item(key = "live") { LiveReplyBubble(it, blocks) } }
-            items(newestFirst, key = { it.key }) { entry ->
+            items(waitingFirst, key = { it.id }, contentType = { Speaker.User }) { m -> PickableMessage(m.id, TopicPicks.pickable(m), foldPick, actions.topicEdits.onToggle) { MessageItem(m, ctx, actions, blocks) } }
+            if (state.failed && state.live == null) item(key = "failed", contentType = "failed") { FailedCard(actions.onRetry) }
+            state.live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
+            // A row is reused for a row of its own kind, so scrolling back through a long chat does not rebuild a reply as a day label.
+            items(newestFirst, key = { it.key }, contentType = { ChatItems.contentType(it) }) { entry ->
                 when (entry) {
                     is ChatItem.Bubble -> PickableMessage(entry.message.id, TopicPicks.pickable(entry.message), foldPick, actions.topicEdits.onToggle) {
-                        MessageItem(entry.message, state, actions, blocks, lit = entry.message.id == lit)
+                        MessageItem(entry.message, ctx, actions, blocks, lit = entry.message.id == lit)
                     }
                     is ChatItem.Work -> WorkRowView(
                         entry, WorkRows.info(state.sessions.sessions, entry.sessionId), opened[entry.key] == true,
@@ -310,27 +314,27 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, chips: List<I
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions, blocks: BlockActions, lit: Boolean = false) {
+internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions, blocks: BlockActions, lit: Boolean = false) {
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = !m.id.startsWith("local-") && !m.sending && !m.queued
     Column(
-        Modifier.then(if (lit) Modifier.clip(RoundedCornerShape(12.dp)).background(Mts.Surface200) else Modifier).swipeToReply(saved && state.editing == null) { actions.onReply(m.id) }.combinedClickable(
+        Modifier.then(if (lit) Modifier.clip(RoundedCornerShape(12.dp)).background(Mts.Surface200) else Modifier).swipeToReply(saved && ctx.editing == null) { actions.onReply(m.id) }.combinedClickable(
             interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = null,
             onLongClickLabel = "Message actions", onClick = {}, onLongClick = { if (!m.sending && !m.queued) actions.onLongPress(m.id) },
         ),
     ) {
-        MarkLine(m, m.replyTo?.let { id -> state.messages.firstOrNull { it.id == id } })
+        MarkLine(m, m.replyTo?.let { id -> ctx.messages.firstOrNull { it.id == id } })
         if (m.speaker == Speaker.User) {
             UserBubble(
                 m.text, m.sending || m.queued, m.files, actions.onOpenFile,
                 spoken = m.spoken,
-                sendStatus = MessageSendState.statusFor(state.messages, m.id, offline = state.offline, running = state.running),
+                sendStatus = MessageSendState.statusFor(ctx.messages, m.id, offline = ctx.offline, running = ctx.running),
                 onRetrySend = { actions.onRetrySend(m.id) },
                 onRemove = { actions.onRemoveQueued(m.id) },
                 refused = m.refused,
             )
         } else {
-            val quick = remember(state.messages, m) { if (saved) QuickReplies.stateOf(state.messages, m) else null }
+            val quick = remember(ctx.messages, m) { if (saved) QuickReplies.stateOf(ctx.messages, m) else null }
             ReplyBubble(m, blocks, onUsed = if (saved) actions.onUsed else null, quick = quick, onQuickReply = actions.onQuickReply, onQuickOther = actions.onQuickOther)
         }
     }

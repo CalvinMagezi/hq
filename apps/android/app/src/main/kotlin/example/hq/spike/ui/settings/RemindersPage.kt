@@ -59,6 +59,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import example.hq.spike.ui.theme.HqKeyboard
 
 private const val POLL_MS = 20_000L
 private const val REASON_MAX = 160
@@ -279,7 +280,7 @@ private fun NewReminderForm(zone: ZoneId, onSet: (title: String, at: ZonedDateTi
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.reminders_what_label), style = HqType.BodyBold, color = Mts.Ink)
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Mts.Line, RoundedCornerShape(12.dp)).padding(12.dp)) {
-            BasicTextField(title, { title = it.take(MAX_TITLE) }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+            BasicTextField(title, { title = it.take(MAX_TITLE) }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
         }
         Text(stringResource(R.string.reminders_when_label), style = HqType.BodyBold, color = Mts.Ink)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

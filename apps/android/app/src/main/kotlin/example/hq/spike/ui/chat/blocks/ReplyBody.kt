@@ -77,9 +77,13 @@ fun blockGap(blocks: List<Block>, i: Int): androidx.compose.ui.unit.Dp =
 /** A reply's text as blocks, in the order it was written. */
 @Composable
 fun ReplyBody(text: String, actions: BlockActions, modifier: Modifier = Modifier, streaming: Boolean = false) {
-    val blocks = remember(text, streaming) { parseBlocks(text, streaming) }
+    // Each update of a streamed reply keeps the blocks that did not change, so only the growing one is drawn again.
+    val held = remember { HeldBlocks() }
+    val blocks = remember(text, streaming) { shareBlocks(held.blocks, parseBlocks(text, streaming)).also { held.blocks = it } }
     Blocks(blocks, actions, modifier)
 }
+
+private class HeldBlocks { var blocks: List<Block> = emptyList() }
 
 /** The notes and tasks a finished reply made, under its text. */
 @Composable

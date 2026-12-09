@@ -246,11 +246,19 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     }
 }
 
-/// Runs one of the View items on the HQ web view. Nothing happens while another page is in front:
-/// the keys are for the page being looked at, and the Terminals page keeps its own font size.
+/// Runs one of the View items on the HQ web view. The zoom keys go to the Terminals page when it
+/// is in front (they change the terminals' text size there); nothing else happens while another
+/// page is in front: the keys are for the page being looked at.
 fn run_view_item(app: &AppHandle, command: view_menu::Command) {
     use view_menu::Command;
-    if !matches!(crate::workspace::current(app), View::Web(_)) {
+    let current = crate::workspace::current(app);
+    if current == View::Terminals {
+        if let Some(name) = command.terminals_name() {
+            let _ = app.emit_to(TERMINALS, "terminals-command", name);
+        }
+        return;
+    }
+    if !matches!(current, View::Web(_)) {
         return;
     }
     let Some(view) = app.get_webview(crate::workspace::MAIN) else {
