@@ -28,6 +28,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -184,9 +190,18 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
     LaunchedEffect(folders) { if (folder !in folders && folders.isNotEmpty()) folder = folders.first() }
     val preview = remember(subject, text) { CaptureWords.preview(subject, text) }
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    // Opened empty from a widget, shortcut or tile: the owner came to type, so the keyboard is up on the field that matters.
+    val typeFirst = subject == null && text == null
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(mode) { if (typeFirst) runCatching { focus.requestFocus() } }
+    // A tap outside only closes the sheet while nothing has been typed; typed words are never thrown away by a stray tap.
+    val startTitle = remember { title }
+    val startBody = remember { body }
+    val dirty = title != startTitle || body != startBody
+    val focusManager = LocalFocusManager.current
     val canSave = !sending && when (mode) { CaptureMode.Note -> title.isNotBlank() || body.isNotBlank(); CaptureMode.Task -> title.isNotBlank(); CaptureMode.Chat -> title.isNotBlank() || body.isNotBlank() }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { if (dirty) focusManager.clearFocus() else onClose() })
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
@@ -203,11 +218,11 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
                     CaptureMode.Note -> {
                         preview?.let { PreviewCard(it) }
                         Field("Title", title, { title = it }, singleLine = true)
-                        Field("Note", body, { body = it }, minHeight = 72.dp)
+                        Field("Note", body, { body = it }, minHeight = 72.dp, focus = focus)
                         FolderField(folder, pickFolder, folders, { pickFolder = !pickFolder }) { folder = it; pickFolder = false }
                     }
                     CaptureMode.Task -> {
-                        Field("Title", title, { title = it }, singleLine = true)
+                        Field("Title", title, { title = it }, singleLine = true, focus = focus)
                         Field("Notes (optional)", body, { body = it }, minHeight = 72.dp)
                         Static("Where", "Personal · Inbox")
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { more = !more }, verticalAlignment = Alignment.CenterVertically) {
@@ -221,12 +236,12 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 dueChoices().forEach { (value, label) -> Pill(label, due == value) { due = value } }
                             }
-                            Field("Assign to", assignTo, { assignTo = it }, singleLine = true, hint = "Nobody. Naming a helper notifies it.")
+                            Field("Assign to", assignTo, { assignTo = it }, singleLine = true, hint = "Nobody. Naming a helper notifies it.", capitalization = KeyboardCapitalization.None)
                         }
                     }
                     CaptureMode.Chat -> {
                         preview?.let { PreviewCard(it) }
-                        Field("Add to the open chat", body.ifBlank { title }, { body = it }, minHeight = 96.dp)
+                        Field("Add to the open chat", body.ifBlank { title }, { body = it }, minHeight = 96.dp, focus = focus)
                     }
                 }
             }
@@ -283,7 +298,10 @@ private fun PreviewCard(p: CaptureWords.Preview) {
 }
 
 @Composable
-private fun Field(label: String, value: String, onChange: (String) -> Unit, singleLine: Boolean = false, minHeight: androidx.compose.ui.unit.Dp = 56.dp, hint: String? = null) {
+private fun Field(
+    label: String, value: String, onChange: (String) -> Unit, singleLine: Boolean = false, minHeight: androidx.compose.ui.unit.Dp = 56.dp, hint: String? = null,
+    focus: FocusRequester? = null, capitalization: KeyboardCapitalization = KeyboardCapitalization.Sentences,
+) {
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Column(
@@ -291,7 +309,8 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit, sing
     ) {
         Text(label, style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
         BasicTextField(
-            value, onChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, singleLine = singleLine, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+            value, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).onFocusChanged { focused = it.isFocused }, singleLine = singleLine,
+            keyboardOptions = KeyboardOptions(capitalization = capitalization, imeAction = if (singleLine) ImeAction.Next else ImeAction.Default), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             decorationBox = { inner -> Box { if (value.isEmpty() && hint != null) Text(hint, style = HqType.BodySm, color = Mts.InkMuted); inner() } },
         )
     }
