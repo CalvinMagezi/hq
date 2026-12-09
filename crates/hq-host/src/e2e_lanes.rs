@@ -546,10 +546,13 @@ impl Lanes {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        if !matches!(op.as_str(), "open" | "snapshot" | "diff" | "act" | "log") {
+        if !matches!(
+            op.as_str(),
+            "open" | "snapshot" | "diff" | "act" | "wait" | "log"
+        ) {
             return Err((
                 "bad_request",
-                "a lane takes open, snapshot, diff, act or log".into(),
+                "a lane takes open, snapshot, diff, act, wait or log".into(),
             ));
         }
         // The host chooses the request id; nothing but the op's own fields passes through.
