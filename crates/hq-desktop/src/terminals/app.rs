@@ -21,6 +21,8 @@ use std::time::{Duration, Instant};
 
 /// How long a branch and its counts are reused before git is asked again.
 const GIT_FRESH: Duration = Duration::from_secs(8);
+/// How long a `ps` result is reused. Under the notice loop's 3 s, so each notice look still sees a fresh list.
+const PS_FRESH: Duration = Duration::from_millis(2500);
 /// Most folders offered while someone types a path.
 const MAX_SUGGESTIONS: usize = 12;
 
@@ -133,6 +135,9 @@ pub struct App {
     /// What the last full look found, so an edit can answer without looking again.
     seen: Mutex<(bool, Vec<AgentView>)>,
     seen_at: Mutex<Instant>,
+    /// The process list of the last `ps`, so the window's look and the notice look, which both
+    /// ask, share one. An agent started by hand shows up at the next look after it expires.
+    procs: Mutex<Option<(Instant, Vec<procs::Proc>)>>,
     presence: PresenceOut,
     /// Where the machine's helpers live, and what the last look found there.
     helper_dir: PathBuf,
@@ -175,6 +180,7 @@ impl App {
             watch: Mutex::default(),
             seen: Mutex::new((true, Vec::new())),
             seen_at: Mutex::new(Instant::now() - Duration::from_secs(3600)),
+            procs: Mutex::new(None),
             presence: PresenceOut::new(presence_dir),
             helper_dir,
             seen_helpers: Mutex::default(),
@@ -374,7 +380,7 @@ impl App {
         let kinds = if roots.is_empty() {
             BTreeMap::new()
         } else {
-            procs::kinds(&procs::scan(), &roots)
+            procs::kinds(&self.process_list(), &roots)
         };
         let live: Vec<String> = status.agents.iter().map(|a| a.name.clone()).collect();
         let changes = self.watch.lock().unwrap().changes(&live, &kinds);
@@ -395,6 +401,20 @@ impl App {
             a.since_secs = watch.since(&a.name, a.need, a.quiet_secs, now);
         }
         (status.reachable, status.agents)
+    }
+
+    /// The running processes, from `ps` at most once per `PS_FRESH`. A look costs a process
+    /// spawn and a parse of every command line on the machine, and the window asks every 1.5 s.
+    fn process_list(&self) -> Vec<procs::Proc> {
+        let mut cached = self.procs.lock().unwrap();
+        if let Some((at, list)) = cached.as_ref()
+            && at.elapsed() < PS_FRESH
+        {
+            return list.clone();
+        }
+        let list = procs::scan();
+        *cached = Some((Instant::now(), list.clone()));
+        list
     }
 
     /// Tells `hq space` who is in each space. Nothing is written for a host that did not answer:

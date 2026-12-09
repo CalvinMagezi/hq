@@ -7,6 +7,7 @@ import { t, tn, type StringKey } from '../../../hq-web/src/strings'
 import { agoText, clock as clockOf, describe, sizeText, stopIsRisky, type Report } from './thisComputer'
 import { forwardNote, forwardTitle, offeredWords } from './services'
 import { ACTION_KEY, afterTry, grouped, minutesLeft, nothingFound, rowAction, rowLine, shortHome, stateLabel, tone as stateTone, type HelperView } from './helpers'
+import { onShown, visibleOnly } from './visible'
 
 interface Settings {
   start_host_on_launch: boolean
@@ -1117,7 +1118,9 @@ async function refresh() {
 }
 
 const POLL_MS = 3000
-window.setInterval(() => void refresh(), POLL_MS)
+// A hidden window does not poll; it looks at once when it is shown again.
+window.setInterval(visibleOnly(document, () => void refresh()), POLL_MS)
+onShown(document, () => void refresh())
 void listen('state-changed', () => void refresh())
 void listen<string[]>('claude-entries-moved', (e) => toast(t('hub_claude_moved', { names: e.payload.join(', ') })))
 void listen<string>('link-failed', (e) => toast(e.payload))
