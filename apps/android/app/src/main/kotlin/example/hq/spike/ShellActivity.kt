@@ -197,6 +197,7 @@ class ShellActivity : ComponentActivity() {
             val status = runCatching { client.lockStatus() }.getOrNull() ?: return@launch
             AppLock.rememberSet(this@ShellActivity, status.set)
             awayMinutes = status.awayMinutes
+            AppLock.awayMinutes = status.awayMinutes
             // The recents screen keeps a picture of the last chat; with a lock it shows nothing.
             if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!status.set)
             if (status.set && !status.unlocked) {
@@ -282,12 +283,14 @@ class ShellActivity : ComponentActivity() {
         example.hq.spike.update.AppVisibility.visible = true
         if (AppLock.wasSet(this) && AppLock.awayTooLong(stoppedAt, System.currentTimeMillis(), awayMinutes)) lockNow()
         stoppedAt = null
+        AppLock.leftAt = null
         chat.returned()
     }
 
     override fun onStop() {
         example.hq.spike.update.AppVisibility.visible = false
         stoppedAt = System.currentTimeMillis()
+        AppLock.leftAt = stoppedAt
         chat.left()
         super.onStop()
     }
@@ -295,6 +298,8 @@ class ShellActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         rereadNotifications()
+        // Coming back to the chat by any door (the icon, a widget, Recents) answers the reply notice that was waiting.
+        if (example.hq.spike.update.AppVisibility.inChat) example.hq.spike.ui.chat.clearReplyNotice(this)
         chat.checkAssistantOffer()
         Thread { example.hq.spike.update.Updater.onForeground(applicationContext) }.start()
         val origin = inAndroidSettings ?: return
@@ -649,7 +654,7 @@ class ShellActivity : ComponentActivity() {
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place
-                    if (place != Place.Inbox) LaunchedEffect(place) { example.hq.spike.update.AppVisibility.inChat = place == Place.Chat }
+                    if (place != Place.Inbox) LaunchedEffect(place) { example.hq.spike.update.AppVisibility.inChat = place == Place.Chat; if (place == Place.Chat) example.hq.spike.ui.chat.clearReplyNotice(this@ShellActivity) }
                     when (place) {
                         Place.Chat -> ChatScreen(chatState, chat.actions, status = shown, onStartHq = ::tryStartAgain, onAiKeys = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Keys) }, onSignIn = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Notifications) }, needs = { ChatNeeds(needsOfChat(inboxState.shownNeeds, chatState.threadId), inboxState, inbox.actions) }, hasNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId).isNotEmpty(), onVoice = ::speakToHq,
                             away = { example.hq.spike.ui.inbox.AwayCard(inboxState, inbox.actions, onSeeAll = { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Updates); requested = Place.Inbox }) })
