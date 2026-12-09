@@ -760,6 +760,7 @@ class ShellActivity : ComponentActivity() {
                 onStartHq = { search.actions.onClose(); tryStartAgain() },
             ),
             stopped = shown is Connection.Stopped,
+            scrollAt = search.scrollAt,
         )
     }
 

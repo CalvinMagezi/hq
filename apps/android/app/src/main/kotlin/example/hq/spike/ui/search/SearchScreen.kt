@@ -95,11 +95,12 @@ class SearchGoes(
 
 /** One search over notes, tasks, chats and helpers, opened from any magnifier or pill. */
 @Composable
-fun SearchScreen(ui: SearchUi, actions: SearchActions, goes: SearchGoes, stopped: Boolean) {
+fun SearchScreen(ui: SearchUi, actions: SearchActions, goes: SearchGoes, stopped: Boolean, scrollAt: Pair<Int, Int> = 0 to 0) {
     BackHandler(onBack = actions.onClose)
     val w = rememberWords()
     val focus = remember { FocusRequester() }
-    val list = rememberLazyListState()
+    // Back from a result brings the list back where the finger left it, not at the top.
+    val list = rememberLazyListState(scrollAt.first, scrollAt.second)
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) { actions.onScrolled(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) }
     val searching = ui.query.isNotBlank()
