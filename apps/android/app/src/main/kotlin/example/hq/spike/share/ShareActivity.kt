@@ -30,7 +30,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -48,7 +47,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
@@ -64,6 +62,10 @@ import example.hq.spike.data.HqServices
 import example.hq.spike.ui.chat.ComposerController
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetScrim
+import example.hq.spike.ui.shell.rememberSheetDrag
+import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.shell.Links
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.theme.HqType
@@ -76,6 +78,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import example.hq.spike.ui.theme.HqKeyboard
 
 /**
  * Hand HQ something from another app: pictures, PDFs and other files shared to HQ, or a passage selected in any app and sent with
@@ -230,11 +233,13 @@ private fun ShareSheet(
     val usable = files.any { it.status == SharedStatus.Ready }
     // A passage needs no upload; files need at least one that went up, and none still going.
     val canSend = !sending && (if (selected != null) true else usable && !uploading)
+    val drag = rememberSheetDrag(onClose)
+    SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
-        // A tap outside closes the sheet only while no question is typed; after that it just puts the keyboard away.
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { if (question.isNotBlank() && question != prefill) focusManager.clearFocus() else onClose() })
+        // A tap outside closes the sheet only while nothing is typed; after that it just puts the keyboard away. A drag follows the same rule.
+        SheetScrim(drag, strength = SCRIM_ALPHA, onTap = { if (question.isNotBlank() && question != prefill) focusManager.clearFocus() else drag.dismiss() })
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag, enabled = !(question.isNotBlank() && question != prefill)).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -303,7 +308,7 @@ private fun QuestionField(value: String, onChange: (String) -> Unit, hint: Strin
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             // The keyboard's own Send key sends, as it does in the voice sheet.
-            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+            keyboardOptions = HqKeyboard.Sentences.copy(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
         )
     }

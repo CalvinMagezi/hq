@@ -41,3 +41,17 @@ export function installRowKeys(doc: Document): () => void {
   doc.addEventListener('keydown', onKey)
   return () => doc.removeEventListener('keydown', onKey)
 }
+
+/** Whether an element is a terminal's own keyboard input (xterm.js's hidden textarea), the one thing that must not keep
+ * the keyboard while the terminal is covered. */
+export function isTerminalInput(el: { classList?: { contains(name: string): boolean } } | null | undefined): boolean {
+  return !!el?.classList?.contains('xterm-helper-textarea')
+}
+
+/** What Cmd W does: put away a helper's view or a panel that covers the terminals, ask once before ending a pane that
+ * has an agent in it, else close the pane. */
+export function closeKeyDoes(s: { helperOpen: boolean; panelOpen: boolean; hasAgent: boolean; asked: boolean }): 'helper' | 'panel' | 'ask' | 'close' {
+  if (s.helperOpen) return 'helper'
+  if (s.panelOpen) return 'panel'
+  return s.hasAgent && !s.asked ? 'ask' : 'close'
+}

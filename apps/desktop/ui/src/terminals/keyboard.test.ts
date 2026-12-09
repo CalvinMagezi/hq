@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { shouldClick, type KeyLike, type Pressable } from './keyboard'
+import { closeKeyDoes, isTerminalInput, shouldClick, type KeyLike, type Pressable } from './keyboard'
 
 const press = (key: string, extra: Partial<KeyLike> = {}): KeyLike => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, repeat: false, ...extra })
 const el = (tagName: string, role: string | null): Pressable => ({ tagName, getAttribute: (n) => (n === 'role' ? role : null) })
@@ -32,4 +32,21 @@ test('real buttons, fields and links keep their own behaviour', () => {
 
 test('a key the page already handled is left alone', () => {
   expect(shouldClick(press('Enter', { defaultPrevented: true }), el('DIV', 'button'))).toBe(false)
+})
+
+test('only the terminal\'s own input is let go of when a terminal is covered', () => {
+  const withClass = (c: string) => ({ classList: { contains: (n: string) => n === c } })
+  expect(isTerminalInput(withClass('xterm-helper-textarea'))).toBe(true)
+  expect(isTerminalInput(withClass('find'))).toBe(false)
+  expect(isTerminalInput(null)).toBe(false)
+  expect(isTerminalInput({})).toBe(false)
+})
+
+test('Cmd W puts a cover away before it touches a shell, and asks before ending an agent', () => {
+  const base = { helperOpen: false, panelOpen: false, hasAgent: false, asked: false }
+  expect(closeKeyDoes(base)).toBe('close')
+  expect(closeKeyDoes({ ...base, panelOpen: true, hasAgent: true })).toBe('panel')
+  expect(closeKeyDoes({ ...base, helperOpen: true, panelOpen: true })).toBe('helper')
+  expect(closeKeyDoes({ ...base, hasAgent: true })).toBe('ask')
+  expect(closeKeyDoes({ ...base, hasAgent: true, asked: true })).toBe('close')
 })

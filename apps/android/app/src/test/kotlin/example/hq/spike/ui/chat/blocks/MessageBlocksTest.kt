@@ -103,4 +103,17 @@ class MessageBlocksTest {
         assertEquals(listOf(0, 1), b.filterIsInstance<Block.Plot>().map { it.index })
         assertEquals(0, b.filterIsInstance<Block.Tile>().single().index)
     }
+    @Test fun aStreamedReplyKeepsTheBlocksThatDidNotChange() {
+        val first = parseBlocks("First paragraph.\n\nSecond is being wri", streaming = true)
+        val next = shareBlocks(first, parseBlocks("First paragraph.\n\nSecond is being written now", streaming = true))
+        assertTrue(next[0] === first[0])
+        assertEquals(Block.Paragraph("Second is being written now"), next[1])
+        assertFalse(next[1] === first[1])
+    }
+
+    @Test fun aReparsedReplyThatIsTheSameIsTheSameList() {
+        val held = parseBlocks("One.\n\nTwo.", streaming = false)
+        assertTrue(shareBlocks(held, parseBlocks("One.\n\nTwo.", streaming = false)) === held)
+        assertEquals(3, shareBlocks(held, parseBlocks("One.\n\nTwo.\n\nThree.", streaming = false)).size)
+    }
 }

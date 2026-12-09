@@ -154,7 +154,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = fixed
     }
 
+    /** Streamed words wait here for [TextBatch.HOLD_MS] and go on together; every other event first takes what is waiting, so nothing is reordered. */
+    private val textBatch = TextBatch()
+    private var textFlush: Job? = null
+
     private fun handle(event: ChatEvent) {
+        if (event is ChatEvent.Text) {
+            if (!textBatch.accepts(event)) flushText()
+            textBatch.add(event)
+            if (textFlush == null) textFlush = viewModelScope.launch { delay(TextBatch.HOLD_MS); textFlush = null; flushText() }
+            return
+        }
+        flushText()
+        handleNow(event)
+    }
+
+    private fun flushText() {
+        textBatch.take()?.let { handleNow(it) }
+    }
+
+    private fun handleNow(event: ChatEvent) {
         // Opened part way back from a search result: live frames would land in the middle of old messages, so they wait for the latest.
         if (!heldWhileAway(event)) _state.update { ChatReducer.apply(it, event, pending) }
         if (CalendarAsk.isCalendarEvent(event)) localOffers.maybeCalendar()
@@ -174,7 +193,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     // The live copy has tool arguments cut at 4000 characters and no ids; the saved one is whole.
                     // The topic page is read first: the question and the reply are saved by now, and the page keeps them on screen until the chat is read.
                     topics.refreshPage()
-                    event.threadId?.let { loadMessages(it) }
+                    event.threadId?.let { loadMessages(it, recent = true) }
                     refreshChats()
                     refreshNow()
                     localOffers.maybeMessaging(threadMatches = true, stopped = event.stopped)
@@ -736,7 +755,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun loadMessages(id: String) {
+    /**
+     * Reads the newest messages. After a reply only a stretch at the end is new, so [recent] reads 30 instead of 100: each message carries the
+     * steps and files of its turn, and the phone parses all of it. If the 30 do not join up with what is shown, the whole page is read.
+     */
+    private suspend fun loadMessages(id: String, recent: Boolean = false) {
         viewModelScope.launch { sessions.refresh(id) }
         // The main chat is read through the topic list when topics are on: its cards and markers stand where folded stretches were.
         if (id == mainThreadId) topics.probe()
@@ -749,10 +772,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             mergeQueued()
             return
         }
-        val page = try { client.messages(id) } catch (e: HqUnavailable) {
+        var asked = if (recent) RECENT_PAGE else HqClient.MESSAGE_PAGE
+        var page = try { client.messages(id, limit = asked) } catch (e: HqUnavailable) {
             // HQ may say the chat is gone; any failure keeps everything as it was.
             return
         }
+        // More than a stretch of news: the short read does not reach what is already shown, so the whole page is read.
+        if (recent && page.size >= asked && page.minByOrNull { it.createdAt }?.let { first -> _state.value.messages.none { m -> m.id == first.id } } == true) {
+            asked = HqClient.MESSAGE_PAGE
+            page = try { client.messages(id) } catch (e: HqUnavailable) { return }
+        }
+        val pageLimit = asked
         val shown = OfferFlow.strip(page.sortedBy { it.createdAt }.map(::toUi), _state.value.answeredOffers)
         if (page.any { it.spoken }) SpokenThreads.mark(getApplication(), id)
         shown.mapNotNull { it.clientId }.forEach { cid ->
@@ -764,7 +794,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (it.threadId != id || it.hasNewer) return@update it
             // Sends the server has not acknowledged yet stay at the end.
             val unsaved = MessageSendState.unsavedLocals(it.messages, shown)
-            val full = page.size >= HqClient.MESSAGE_PAGE
+            val full = page.size >= pageLimit
             val merged = ChatReducer.mergeLatest(it.messages, shown, full)
             it.copy(messages = merged + unsaved, hasOlder = if (merged.size > shown.size) it.hasOlder else full)
         }
@@ -918,6 +948,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun draftKey(threadId: String?) = threadId ?: NEW_CHAT_KEY
 
     private companion object {
+        /** How many messages are read after a reply: the new ones are a few, and each carries its whole turn. */
+        const val RECENT_PAGE = 30
+
         const val DRAFT_PREFS = "chat_drafts"
         const val AWAY_PREFS = "chat_away"
         const val AWAY_LEFT = "left_at"

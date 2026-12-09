@@ -28,7 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -59,6 +58,10 @@ import example.hq.spike.R
 import example.hq.spike.ShellActivity
 import example.hq.spike.data.HqServices
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetScrim
+import example.hq.spike.ui.shell.rememberSheetDrag
+import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.shell.Links
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.theme.HqType
@@ -67,6 +70,7 @@ import java.time.LocalDate
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import example.hq.spike.data.folders
+import example.hq.spike.ui.theme.HqKeyboard
 
 /**
  * Save a thought, a link or a task from anywhere in Android in one step: a small sheet over the app the owner came from.
@@ -200,10 +204,13 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
     val dirty = title != startTitle || body != startBody
     val focusManager = LocalFocusManager.current
     val canSave = !sending && when (mode) { CaptureMode.Note -> title.isNotBlank() || body.isNotBlank(); CaptureMode.Task -> title.isNotBlank(); CaptureMode.Chat -> title.isNotBlank() || body.isNotBlank() }
+    val drag = rememberSheetDrag(onClose)
+    SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { if (dirty) focusManager.clearFocus() else onClose() })
+        // A tap outside closes the sheet only while nothing is typed; after that it just puts the keyboard away. A drag follows the same rule.
+        SheetScrim(drag, strength = SCRIM_ALPHA, onTap = { if (dirty) focusManager.clearFocus() else drag.dismiss() })
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag, enabled = !(dirty)).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -310,7 +317,7 @@ private fun Field(
         Text(label, style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).onFocusChanged { focused = it.isFocused }, singleLine = singleLine,
-            keyboardOptions = KeyboardOptions(capitalization = capitalization, imeAction = if (singleLine) ImeAction.Next else ImeAction.Default), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+            keyboardOptions = HqKeyboard.Sentences.copy(capitalization = capitalization, imeAction = if (singleLine) ImeAction.Next else ImeAction.Default), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             decorationBox = { inner -> Box { if (value.isEmpty() && hint != null) Text(hint, style = HqType.BodySm, color = Mts.InkMuted); inner() } },
         )
     }
