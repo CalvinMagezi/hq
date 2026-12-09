@@ -2,8 +2,9 @@
 //! also clears the app's saved copy, zoom, and back and forward. As data, like `menu`, so the
 //! keys and what each does are tested here and the shell only builds the menu.
 //!
-//! They act on the HQ web view (Chat, Needs you, Notes). The Terminals page keeps its own font
-//! size (`font_size` of a mod's theme).
+//! They act on the HQ web view (Chat, Needs you, Notes). While the Terminals page is in front the
+//! three zoom keys change the terminals' text size instead (`Command::terminals_name`): a menu key
+//! never reaches the page, so the page cannot hear them any other way.
 
 /// What choosing an item does in the HQ web view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +54,20 @@ pub fn items() -> Vec<Item> {
         item("view-back", "Back", "CmdOrCtrl+[", Command::Back),
         item("view-forward", "Forward", "CmdOrCtrl+]", Command::Forward),
     ]
+}
+
+impl Command {
+    /// What the Terminals page is told when the key is pressed while it is in front. The menu takes
+    /// Cmd =, Cmd - and Cmd 0 before any page sees them, so the page's own text size can only
+    /// hear them from here; the other items mean nothing to it.
+    pub fn terminals_name(self) -> Option<&'static str> {
+        match self {
+            Command::ZoomIn => Some("zoom_in"),
+            Command::ZoomOut => Some("zoom_out"),
+            Command::ZoomReset => Some("zoom_reset"),
+            _ => None,
+        }
+    }
 }
 
 pub fn find(id: &str) -> Option<Item> {
@@ -130,6 +145,15 @@ mod tests {
                 .len(),
             all.len()
         );
+    }
+
+    #[test]
+    fn only_the_zoom_keys_reach_the_terminals_page() {
+        let names: Vec<_> = items()
+            .iter()
+            .filter_map(|i| i.command.terminals_name())
+            .collect();
+        assert_eq!(names, ["zoom_in", "zoom_out", "zoom_reset"]);
     }
 
     #[test]
