@@ -1,0 +1,1 @@
+**A picture HQ made shows in its file card.** The page pictures of a deck or document (from an export as png) now appear right in the chat, so you can read them at a glance and tap for the full size. Large photos still open on a tap.

@@ -1,0 +1,1 @@
+**Desktop: the sidebar works from the keyboard.** Tab already reached the rows (spaces, agents, helpers, Chat, Needs you), but Enter and Space did nothing on them. They now open the row, like a click. Coming back to the app with Cmd Tab or the Dock also gives the keyboard back to the page in front, so you can type at once.

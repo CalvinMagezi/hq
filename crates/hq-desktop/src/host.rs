@@ -130,7 +130,7 @@ pub enum HostError {
     AlreadyRunning,
     #[error("the HQ host was not started by this app, so this app will not stop it")]
     NotOurs,
-    #[error("the hq program was not found; looked in: {}", .0.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))]
+    #[error("HQ's program is not installed here, or this app cannot see it. Install HQ, or choose its program in HQ Hub's settings. Looked in: {}", .0.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))]
     ProgramNotFound(Vec<PathBuf>),
     #[error("could not start the HQ host: {0}")]
     Spawn(String),
@@ -561,10 +561,16 @@ async fn tcp_open(port: u16) -> bool {
 }
 
 fn spawn(spec: &HostSpec) -> Result<Child, HostError> {
-    let log = open_log(&spec.log).map_err(|e| HostError::Spawn(format!("log file: {e}")))?;
+    let log = open_log(&spec.log).map_err(|e| {
+        HostError::Spawn(format!(
+            "HQ cannot write its log at {}: {}",
+            spec.log.display(),
+            crate::plain::io_words(&e)
+        ))
+    })?;
     let err = log
         .try_clone()
-        .map_err(|e| HostError::Spawn(e.to_string()))?;
+        .map_err(|e| HostError::Spawn(crate::plain::io_words(&e)))?;
     let mut cmd = Command::new(&spec.program);
     cmd.args(&spec.args)
         .stdin(Stdio::null())
@@ -572,7 +578,8 @@ fn spawn(spec: &HostSpec) -> Result<Child, HostError> {
         .stderr(Stdio::from(err));
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    cmd.spawn().map_err(|e| HostError::Spawn(e.to_string()))
+    cmd.spawn()
+        .map_err(|e| HostError::Spawn(crate::plain::spawn_words(&spec.program, &e)))
 }
 
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {

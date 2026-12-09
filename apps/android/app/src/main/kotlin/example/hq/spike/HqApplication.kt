@@ -1,0 +1,39 @@
+package example.hq.spike
+
+import android.app.Application
+import android.content.Context
+import android.os.Build
+import example.hq.spike.data.HqServices
+import example.hq.spike.safe.CrashMarker
+import java.io.File
+
+/**
+ * Starts the work every launch waits for while Android is still building the first screen. The client, its socket, the sealed token
+ * and the few preference files the first screen reads at once are made on a background thread here, so the main thread finds them
+ * ready (or waits only for what is left) instead of doing them one after another. It changes nothing a screen can see: a failure
+ * here is dropped, and the same call made later on the main thread fails or works exactly as it did before.
+ *
+ * Only the main process: the safe screen runs in its own process and must not start anything of hq's. Nor after two launches in a row
+ * that never drew, which is when the safe screen is what opens.
+ */
+class HqApplication : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        if (!isMainProcess() || CrashMarker.tripped(filesDir)) return
+        val app = this
+        Thread({
+            // The files the first screen reads on the main thread: each one read from disk the first time, which is slow on a phone with slow storage.
+            for (name in EARLY_PREFS) runCatching { app.getSharedPreferences(name, Context.MODE_PRIVATE).all }
+            runCatching { HqServices.get(app) }
+        }, "hq-warm").start()
+    }
+
+    private fun isMainProcess(): Boolean {
+        val name = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Application.getProcessName() else runCatching { File("/proc/self/cmdline").readText().trim('\u0000') }.getOrNull()
+        return name == packageName
+    }
+
+    private companion object {
+        val EARLY_PREFS = listOf("startup", "firstrun", "notif_access", "app_lock", "hub", "web_assets", "internal", "secrets")
+    }
+}

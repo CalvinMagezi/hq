@@ -15,6 +15,7 @@ export const tauriBackend: Backend = {
   complete: (typed) => invoke('terminals_complete', { typed }),
   chooseFolder: () => invoke('terminals_choose_folder'),
   reveal: (space) => invoke('terminals_reveal', { space }),
+  openUrl: (url) => invoke('terminals_open_url', { url }),
   onDrop: (handler) =>
     listen<{ paths: string[]; position: { x: number; y: number } }>('tauri://drag-drop', (e) => {
       // The shell reports physical pixels; the page thinks in CSS pixels.
@@ -23,6 +24,7 @@ export const tauriBackend: Backend = {
     }),
   setSidebar: (width) => invoke('workspace_sidebar', { width }),
   show: (view) => invoke('workspace_show', { view }),
+  current: () => invoke('workspace_current'),
   mods: () => invoke('mods_view'),
   setMod: (id, on) => invoke('mods_set', { id, on }),
   onPane: (handler) => listen<PaneEvent>('terminal-event', (e) => handler(e.payload)),

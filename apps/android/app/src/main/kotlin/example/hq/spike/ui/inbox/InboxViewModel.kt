@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import example.hq.spike.NotifAccess
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.pollWhileShown
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.voice.VoiceTurn
 import example.hq.spike.ui.shell.ClientRestore
@@ -16,7 +17,6 @@ import example.hq.spike.data.HqUnavailable
 import example.hq.spike.ui.helpers.AnswerCheck
 import example.hq.spike.ui.helpers.HelperWords
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -166,12 +166,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
-        viewModelScope.launch {
-            while (true) {
-                if (!frozen) refresh()
-                delay(POLL_MS)
-            }
-        }
+        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
     }
 
     /** Reads the inbox now rather than at the next poll: a chat that waits for an answer shows its request at once. */
