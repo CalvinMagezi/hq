@@ -238,6 +238,7 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Words typed on a task's page and not sent, so Back (or a link that moves on) does not throw them away. */
     private val keptDrafts = KeptDrafts()
+    private val quickPark = QuickPark()
 
     init {
         loadSavedAway()
@@ -747,8 +748,12 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opening the sheet also asks HQ whether its edge worker takes tasks, so the sheet can offer it. */
     private fun quick(q: QuickState?) {
-        val opening = _state.value.quick == null && q != null
-        _state.update { it.copy(quick = q) }
+        val now = _state.value.quick
+        val opening = now == null && q != null
+        // Dismissed with words in it: kept for the next New task. Adding the task clears the sheet by another road and keeps nothing.
+        if (q == null) quickPark.closing(now)
+        val shown = if (opening && q != null) quickPark.opening(q) else q
+        _state.update { it.copy(quick = shown) }
         if (!opening) return
         viewModelScope.launch {
             val edge = try { client.edgeWorker() } catch (e: HqUnavailable) { null }
