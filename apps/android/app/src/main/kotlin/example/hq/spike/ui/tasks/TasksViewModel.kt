@@ -236,6 +236,9 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
     private val saved = example.hq.spike.data.SavedCopy.of(app)
     private var awayReadAt = 0L
 
+    /** Words typed on a task's page and not sent, so Back (or a link that moves on) does not throw them away. */
+    private val keptDrafts = KeptDrafts()
+
     init {
         loadSavedAway()
         viewModelScope.launch {
@@ -606,9 +609,6 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
             if (task != null) open(task) else { say(w().s(R.string.tasks_not_found)); onMissing() }
         }
     }
-
-    /** Words typed on a task's page and not sent, so Back (or a link that moves on) does not throw them away. */
-    private val keptDrafts = KeptDrafts()
 
     private fun closeDetail() {
         _state.value.detail?.let { keptDrafts.keep(it.task.id, it.drafts) }
