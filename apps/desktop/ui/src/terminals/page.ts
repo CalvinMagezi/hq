@@ -12,7 +12,7 @@ import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as office from './office'
 import { agentMark as agentMarkOf } from './agentmark'
-import { closeKeyDoes, installRowKeys, isTerminalInput } from './keyboard'
+import { closeKeyDoes, installRowKeys, isTerminalInput, isTextField } from './keyboard'
 import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
 import { visibleOnly } from '../visible'
@@ -379,11 +379,16 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (e.key === 'Escape' && watched && !helperView.hidden && hvTake.hidden === false) closeHelper()
   })
 
-  async function act(action: Action): Promise<void> {
-    closeHelper()
-    closeTests()
+  /** Applies an edit to the layout and takes the window to the terminals to show it. `stay` is for what happens by
+   * itself (a shell ended): the person is wherever they were (Overview, a helper's view, HQ's own pages) and is not
+   * moved. */
+  async function act(action: Action, opts: { stay?: boolean } = {}): Promise<void> {
+    if (!opts.stay) {
+      closeHelper()
+      closeTests()
+    }
     try {
-      await toTerminals()
+      if (!opts.stay) await toTerminals()
       show(await backend.act(action))
     } catch (e) {
       footEl.textContent = plainError(e)
@@ -514,6 +519,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   // Captured before the terminal sees it, so a mod's key works whatever has focus.
   const onModKey = (e: KeyboardEvent) => {
+    // Not while a name, the folder or the find bar is being typed: Cmd Shift Left there selects text.
+    if (isTextField(e.target as Element | null)) return
     const a = actionForKey(e, mods.actions)
     if (!a) return
     e.preventDefault()
@@ -524,7 +531,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   unlisteners.push(installRowKeys(doc))
 
   // ---- drawing -------------------------------------------------------------------------------
+  /** How many views have been drawn, so a slow look can tell an edit overtook it. */
+  let shown = 0
   function show(next: View): void {
+    shown += 1
     view = next
     drawSide(next)
     drawTabs(next)
@@ -674,9 +684,18 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   doc.addEventListener('pointerdown', (e) => {
     if (menuEl && !menuEl.contains(e.target as Node)) closeMenu()
   })
-  doc.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeMenu()
-  })
+  // Captured: a terminal that has the keyboard (the usual case, the menu does not take it) swallows Escape before the
+  // page sees it. An open menu takes the key, so it does not also reach the shell.
+  doc.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape' || !menuEl) return
+      e.preventDefault()
+      e.stopPropagation()
+      closeMenu()
+    },
+    true,
+  )
   window.addEventListener('blur', closeMenu)
 
   async function copy(text: string): Promise<void> {
@@ -905,7 +924,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (current !== 'terminals') return
     // A helper's view is in front: the keyboard stays with it once it is taken over, else nowhere.
     if (watched) {
-      if (hvTake.hidden) watched.term.focus()
+      // The view keeps the keyboard even while it is read only, so nothing typed goes to the terminal covered by it,
+      // and Cmd F and copy work in it. A field in it (the find bar) is left alone: a poll must not take it away.
+      if (!(doc.activeElement instanceof HTMLInputElement)) watched.term.focus()
       return
     }
     // A panel (Overview, Browser tests) is over the terminals: the keyboard stays in the panel, not in the
@@ -958,7 +979,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
           box.id,
           backend,
           {
-            finished: () => void act({ type: 'close_pane', pane: box.id }),
+            finished: () => void act({ type: 'close_pane', pane: box.id }, { stay: true }),
             focused: () => focusPane(box.id),
           },
           doc,
@@ -1042,11 +1063,20 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   /** Makes a space of `folder`, remembering it for the picker. */
+  let openingFolder = false
   async function openFolder(folder: string): Promise<void> {
-    show(await backend.act({ type: 'new_space', folder }))
-    recents = recent.remember(recents, folder)
-    recent.save(localStorage, recents)
-    closeNewSpace()
+    // A second Enter (or a double click on a folder) while the first is still being made would open the folder twice,
+    // and two shells with it.
+    if (openingFolder) return
+    openingFolder = true
+    try {
+      show(await backend.act({ type: 'new_space', folder }))
+      recents = recent.remember(recents, folder)
+      recent.save(localStorage, recents)
+      closeNewSpace()
+    } finally {
+      openingFolder = false
+    }
   }
 
   async function suggest(): Promise<void> {
@@ -1194,7 +1224,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (busy || stopped) return
     busy = true
     try {
-      show(await backend.view())
+      // A look that started before an edit and ends after it shows the layout as it was: the new tab vanishes for a
+      // poll (and its terminal is thrown away with it). Only a look no edit overtook is drawn.
+      const from = shown
+      const next = await backend.view()
+      if (shown === from) show(next)
       if (looks++ % MODS_EVERY === 0) showMods(await backend.mods())
     } catch (e) {
       footEl.textContent = plainError(e)
