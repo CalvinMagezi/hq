@@ -104,6 +104,10 @@ import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.shell.ConfirmCopy
 import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetScrim
+import example.hq.spike.ui.shell.rememberSheetDrag
+import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.shell.UndoSnackbar
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.shell.pressClick
@@ -1182,11 +1186,12 @@ private fun KeySheetView(sheet: KeySheet, actions: SettingsActions) {
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val field = RoundedCornerShape(12.dp)
     val bad = sheet.error != null
-    BackHandler(enabled = !sheet.checking, onBack = actions.onKeyClose)
+    val drag = rememberSheetDrag(actions.onKeyClose)
+    SheetBackHandler(drag, enabled = !sheet.checking)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(enabled = !sheet.checking, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = actions.onKeyClose))
+        SheetScrim(drag, strength = SCRIM_ALPHA, enabled = !sheet.checking)
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag, enabled = !sheet.checking).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -1412,9 +1417,11 @@ internal fun CopyDetailsSheet(text: String, onClose: () -> Unit) {
 /** A card at the foot of the page over a scrim; a tap outside closes it. */
 @Composable
 internal fun Sheet(onClose: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val drag = rememberSheetDrag(onClose)
+    SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 560.dp).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Mts.Surface200).navigationBarsPadding().padding(24.dp), content = content)
+        SheetScrim(drag, strength = SCRIM_ALPHA)
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 560.dp).sheetDrag(drag).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Mts.Surface200).navigationBarsPadding().padding(24.dp), content = content)
     }
 }
 
