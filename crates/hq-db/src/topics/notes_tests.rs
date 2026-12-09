@@ -530,3 +530,58 @@ fn deleting_a_topic_row_takes_its_note_records_with_it() {
         assert_eq!(n, 0, "{table}");
     }
 }
+
+/// The flake behind "database is locked" on `topic_notes_api`: every action reads the rows it will
+/// change and then writes them, and the daemon and web server commit other rows all the time. A
+/// deferred transaction is refused at once when one of those commits lands between the read and
+/// the write; `atomically` takes the write lock first and waits instead. Real file database, a
+/// second connection writing without pause, and every action must still succeed.
+#[test]
+fn topic_actions_succeed_while_another_connection_keeps_committing() {
+    use super::actions::Ctx;
+    use super::note_actions::{add_note, create_topic, remove_note};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = crate::Database::open(&dir.path().join("_data").join("vault.db")).unwrap();
+    db.with_conn(|c| {
+        c.execute_batch("CREATE TABLE IF NOT EXISTS noise (n INTEGER NOT NULL);")?;
+        let nb = dir.path().join("Notebooks");
+        std::fs::create_dir_all(&nb).unwrap();
+        std::fs::write(nb.join("a.md"), "# A\n").unwrap();
+        crate::search::sync_index(c, &nb)?;
+        Ok(())
+    })
+    .unwrap();
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let noise = {
+        let (db, stop) = (db.clone(), stop.clone());
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                db.with_conn(|c| {
+                    c.execute("INSERT INTO noise (n) VALUES (1)", [])?;
+                    Ok(())
+                })
+                .unwrap();
+            }
+        })
+    };
+
+    let result = db.with_conn(|c| {
+        for i in 0..300 {
+            let made = create_topic(c, &format!("Topic {i}"), Ctx::owner(None))
+                .map_err(|e| anyhow::anyhow!("create {i}: {e:?}"))?;
+            let id = made.topics[0].id.clone();
+            add_note(c, &id, "Notebooks/a.md", Ctx::owner(None))
+                .map_err(|e| anyhow::anyhow!("add {i}: {e:?}"))?;
+            remove_note(c, &id, "Notebooks/a.md", Ctx::owner(None))
+                .map_err(|e| anyhow::anyhow!("remove {i}: {e:?}"))?;
+        }
+        Ok(())
+    });
+    stop.store(true, Ordering::Relaxed);
+    noise.join().unwrap();
+    result.unwrap();
+}

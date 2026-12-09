@@ -94,6 +94,7 @@ pub mod wake_waits;
 pub mod web_auth;
 pub mod wire_time;
 pub mod work_stamp;
+pub mod write_tx;
 
 pub use pool::Database;
 
