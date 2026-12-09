@@ -33,6 +33,8 @@ const EXEC_DEFAULT_SECS: u64 = 120;
 /// Time on top of a command's own limit for the host to start it and answer.
 const EXEC_SLACK: Duration = Duration::from_secs(20);
 const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
+/// One browser lane call: the host lets a lane take 60 s to answer.
+const LANE_CALL_TIMEOUT: Duration = Duration::from_secs(70);
 const DEFAULT_LAUNCH_BOUND: Duration = Duration::from_secs(60);
 /// Silence after the first output that counts as "finished drawing".
 const DRAWN_QUIET_MS: u64 = 600;
@@ -809,6 +811,23 @@ impl HostBackend for NativeBackend {
             });
         }
         self.call(method, params.clone())
+    }
+
+    fn lane(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the four lane methods: this is not a way to call any other host method by name.
+        if !matches!(method, "e2e.open" | "e2e.call" | "e2e.close" | "e2e.list") {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a browser lane method"),
+            });
+        }
+        // A page can be slow: the host gives a lane 60 s to answer, so wait a little longer.
+        let within = if method == "e2e.list" {
+            self.command_timeout
+        } else {
+            LANE_CALL_TIMEOUT
+        };
+        self.call_within(method, params.clone(), within)
     }
 
     fn lockdown(&self, reason: &str) -> Result<Value, AgentHostError> {

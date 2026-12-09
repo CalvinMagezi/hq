@@ -11,11 +11,17 @@ use std::os::unix::fs::PermissionsExt;
 const CANARY_PASS: &str = "fixture-pass-CANARY-1";
 const CANARY_USER: &str = "fixture-user@example.com";
 
+/// The reference on the line holding `needle`: `[e1-a1b2c3]` from the Ekyuma engine, `[ref=e5]`
+/// from the Chromium worker.
 fn ref_on(snapshot: &str, needle: &str) -> String {
     let line = snapshot
         .lines()
         .find(|l| l.contains(needle))
         .unwrap_or_else(|| panic!("no line with {needle} in:\n{snapshot}"));
+    if let Some(i) = line.find("[ref=") {
+        let rest = &line[i + 5..];
+        return rest[..rest.find(']').unwrap()].to_owned();
+    }
     let start = line.rfind(" [e").expect("a reference") + 2;
     line[start..line.len() - 1].to_owned()
 }
@@ -28,6 +34,28 @@ fn call(lanes: &Lanes, lane: &str, request: Value) -> Value {
 
 #[test]
 fn a_model_can_sign_in_by_profile_name_and_no_secret_comes_back() {
+    sign_in_and_search_for_the_secret("ekyuma");
+}
+
+/// The same run on the Chromium worker, when node and Playwright are installed here. The oracle
+/// lane: what the engine's lane does, a real browser does too.
+#[test]
+fn the_chromium_lane_signs_in_the_same_way_and_leaks_nothing() {
+    let has = std::process::Command::new("node")
+        .args(["-e", "require('playwright')"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !has {
+        eprintln!("skipped: node with playwright is not installed here");
+        return;
+    }
+    unsafe { std::env::set_var("HQ_E2E_NO_SANDBOX", "1") };
+    sign_in_and_search_for_the_secret("chromium");
+}
+
+fn sign_in_and_search_for_the_secret(engine: &str) {
     let port = ekyuma_fixtures::start();
     let base = format!("http://127.0.0.1:{port}");
     let dir = tempfile::tempdir().unwrap();
@@ -52,21 +80,25 @@ fn a_model_can_sign_in_by_profile_name_and_no_secret_comes_back() {
         ],
     );
     let opened = lanes
-        .open(&json!({"target": base, "title": "sign in", "profiles": ["fixture"]}))
+        .open(
+            &json!({"target": base, "title": "sign in", "profiles": ["fixture"], "engine": engine}),
+        )
         .unwrap();
     let lane = opened["lane"].as_str().unwrap().to_string();
     let mut seen = vec![opened.to_string()];
 
-    seen.push(
-        call(
-            &lanes,
-            &lane,
-            json!({"op":"open","url":format!("{base}/login")}),
-        )
-        .to_string(),
+    let opened_page = call(
+        &lanes,
+        &lane,
+        json!({"op":"open","url":format!("{base}/login")}),
     );
+    assert_eq!(opened_page["ok"], json!(true), "open failed: {opened_page}");
+    seen.push(opened_page.to_string());
     let snap = call(&lanes, &lane, json!({"op":"snapshot"}));
-    let text = snap["result"]["text"].as_str().unwrap().to_string();
+    let text = snap["result"]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("snapshot failed: {snap}"))
+        .to_string();
     seen.push(snap.to_string());
     for (needle, secret) in [
         ("textbox \"Email\"", "user"),
@@ -169,5 +201,42 @@ fn a_page_cannot_send_the_lane_to_another_origin() {
         r["error"]["code"].as_str().unwrap().starts_with("refused_"),
         "{r}"
     );
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+#[test]
+fn the_chromium_lane_refuses_an_origin_that_is_not_listed() {
+    let has = std::process::Command::new("node")
+        .args(["-e", "require('playwright')"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !has {
+        eprintln!("skipped: node with playwright is not installed here");
+        return;
+    }
+    unsafe { std::env::set_var("HQ_E2E_NO_SANDBOX", "1") };
+    let port = ekyuma_fixtures::start();
+    let base = format!("http://127.0.0.1:{port}");
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        vec![env!("CARGO_BIN_EXE_hq").into(), "e2e-worker".into()],
+    );
+    let lane = lanes
+        .open(&json!({"target": base, "engine": "chromium"}))
+        .unwrap()["lane"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = call(
+        &lanes,
+        &lane,
+        json!({"op":"open","url":"http://169.254.169.254/latest/meta-data/"}),
+    );
+    assert_eq!(r["ok"], json!(false));
+    assert_eq!(r["error"]["code"], "refused_origin_not_allowed");
     lanes.close(&json!({"lane": lane})).unwrap();
 }

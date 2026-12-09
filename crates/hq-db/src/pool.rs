@@ -181,7 +181,7 @@ impl Database {
             // each with its own page cache and a 64 MB map of the file, at cold start, exactly when
             // the database is most contended. Extra connections are closed again after the pool's
             // idle timeout.
-            .min_idle(Some(1))
+            .min_idle(Some(0))
             .connection_timeout(std::time::Duration::from_secs(60))
             .build(manager)?;
 
@@ -366,7 +366,7 @@ mod open_existing_tests {
 mod idle_connection_tests {
     use super::*;
 
-    /// Mutation: `min_idle(Some(1))` removed. r2d2 then keeps `max_size` connections open, so every
+    /// Mutation: `min_idle(Some(0))` removed. r2d2 then keeps `max_size` connections open, so every
     /// `Database::open` (several call sites open one per call) made eight connections, each with
     /// its own page cache and a 64 MB map of the file, and kept them for ten idle minutes.
     #[test]
@@ -376,9 +376,27 @@ mod idle_connection_tests {
         db.with_conn(|c| Ok(c.execute_batch("SELECT 1")?)).unwrap();
         let state = db.pool.state();
         assert!(
-            state.connections <= 2,
+            state.connections <= 1,
             "a freshly opened database holds {} connections",
             state.connections
+        );
+    }
+
+    /// Mutation: `min_idle(Some(0))` becomes `Some(1)`. A reserve connection is replaced on a
+    /// background thread as soon as it is taken, and that connect raced with the first
+    /// read-then-write transaction after an open ("database is locked", code 517; the backup
+    /// roundtrip test for topics failed about one run in twelve). Nothing may open a connection
+    /// behind the caller's back: after the work is done the pool holds only what was asked for.
+    #[test]
+    fn nothing_connects_behind_the_callers_back() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = Database::open(&dir.path().join("vault.db")).unwrap();
+        db.with_conn(|c| Ok(c.execute_batch("SELECT 1")?)).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert_eq!(
+            db.pool.state().connections,
+            1,
+            "a background connect opened a second connection"
         );
     }
 

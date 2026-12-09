@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { shellQuote, listsKey, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
-import type { PaneInfo, View } from './types'
+import { branchTip, agentsText, untilNextMinute, spaceNeed, shellQuote, listsKey, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import type { GitInfo, PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
 
@@ -126,6 +126,42 @@ describe('the Agents list', () => {
   })
 })
 
+describe('the mark on a space', () => {
+  const row = (space: string, need: PaneInfo['need']) => ({ pane: 'p', space, tab: 't', label: 'l', need, secs: 0, agent: 'claude' })
+  test('a space shows what its agents ask: needs you over working over nothing', () => {
+    const rows = [row('s1', 'working'), row('s1', 'blocked'), row('s2', 'working'), row('s3', 'idle'), row('s3', 'done')]
+    expect(spaceNeed(rows, 's1')).toBe('blocked')
+    expect(spaceNeed(rows, 's2')).toBe('working')
+    expect(spaceNeed(rows, 's3')).toBeUndefined()
+    expect(spaceNeed(rows, 'none')).toBeUndefined()
+  })
+})
+
+describe('the branch in a space', () => {
+  const git = (over: Partial<GitInfo>): GitInfo => ({ branch: 'main', ahead: 0, behind: 0, upstream: 'origin/main', ...over })
+  test('the row says how far apart, and `gone` when the upstream was deleted', () => {
+    expect(distance(git({ ahead: 1, behind: 29 }))).toBe('↓29 ↑1')
+    expect(distance(git({ gone: true, ahead: 2 }))).toBe('gone')
+    expect(distance(git({}))).toBe('')
+  })
+  test('the tooltip names the upstream and that the counts are from the last fetch', () => {
+    expect(branchTip(git({ behind: 29, ahead: 1 }))).toBe('Branch main: 29 behind origin/main, 1 ahead of origin/main (as of the last fetch)')
+    expect(branchTip(git({}))).toBe('Branch main, level with origin/main')
+    expect(branchTip(git({ upstream: null }))).toBe('Branch main (no upstream)')
+    expect(branchTip(git({ upstream: 'origin/topic', gone: true }))).toContain('origin/topic was deleted')
+    expect(branchTip(git({ branch: null }))).toBe('')
+    expect(branchTip(undefined)).toBe('')
+  })
+})
+
+describe('the clock', () => {
+  test('it looks again just after the minute changes', () => {
+    expect(untilNextMinute(0)).toBe(60_050)
+    expect(untilNextMinute(59_000)).toBe(1_050)
+    expect(untilNextMinute(119_999)).toBe(51)
+  })
+})
+
 describe('wholePath', () => {
   test('a whole path typed after the starting ~/ replaces it', () => {
     expect(wholePath('~/~/code')).toBe('~/code')
@@ -199,5 +235,12 @@ describe('a dropped path for the shell', () => {
     expect(shellQuote('/Users/me/My Files/a b.txt')).toBe("'/Users/me/My Files/a b.txt'")
     expect(shellQuote("/tmp/it's")).toBe("'/tmp/it'\\''s'")
     expect(shellQuote('/tmp/$(rm -rf x)')).toBe("'/tmp/$(rm -rf x)'")
+  })
+})
+
+describe('agent counts in words', () => {
+  test('one agent, many agents', () => {
+    expect(agentsText(1)).toBe('1 agent')
+    expect(agentsText(3)).toBe('3 agents')
   })
 })

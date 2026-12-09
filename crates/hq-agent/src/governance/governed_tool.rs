@@ -64,6 +64,7 @@ impl GovernedTool {
         let stays_clean = (tool_name == hq_tools::host_run::TOOL
             && !hq_tools::host_run::output_taints(args))
             || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
+            || (tool_name == hq_tools::e2e::TOOL && !hq_tools::e2e::output_taints(args))
             || (tool_name == hq_tools::topic_read::TOOL
                 && !hq_tools::topic_read::output_taints(args))
             || self.owner_notes_only(tool_name, args);
