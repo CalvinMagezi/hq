@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -34,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -60,6 +59,16 @@ private val UserShape = RoundedCornerShape(topStart = 20.dp, topEnd = 6.dp, bott
 private val ReplyShape = RoundedCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 20.dp, bottomStart = 20.dp)
 private const val USER_BUBBLE_SHARE = 0.84f
 
+/**
+ * Wraps its content but is never wider than [share] of the width on offer. It does what `BoxWithConstraints` plus `widthIn` did, without
+ * the second composition pass inside the list that `BoxWithConstraints` costs for every question on the screen.
+ */
+private fun Modifier.maxWidthShare(share: Float): Modifier = layout { measurable, c ->
+    val cap = if (c.hasBoundedWidth) minOf(c.maxWidth, (c.maxWidth * share).toInt()).coerceAtLeast(c.minWidth) else c.maxWidth
+    val placeable = measurable.measure(c.copy(maxWidth = cap))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
 @Composable
 fun UserBubble(
     text: String,
@@ -75,8 +84,8 @@ fun UserBubble(
     /** HQ's reason when it would not take a waiting message. */
     refused: String? = null,
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        Column(Modifier.align(Alignment.CenterEnd).widthIn(max = maxWidth * USER_BUBBLE_SHARE).alpha(if (sending) 0.7f else 1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Box(modifier.fillMaxWidth()) {
+        Column(Modifier.align(Alignment.CenterEnd).maxWidthShare(USER_BUBBLE_SHARE).alpha(if (sending) 0.7f else 1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (text.isNotBlank()) {
                 Text(text, style = HqType.Body, color = Mts.Ink, modifier = Modifier.align(Alignment.End).background(Mts.Surface200, UserShape).padding(horizontal = 16.dp, vertical = 12.dp))
             }

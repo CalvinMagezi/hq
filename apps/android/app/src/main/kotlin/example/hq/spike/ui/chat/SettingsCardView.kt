@@ -68,19 +68,20 @@ fun SettingsCardHost(id: String, onOpenLink: (String) -> Unit, modifier: Modifie
     val context = LocalContext.current
     val client = remember { HqServices.get(context).client }
     val scope = rememberCoroutineScope()
-    var state by remember(id) { mutableStateOf<CardState>(CardState.Loading) }
+    // A card drawn before starts from what it showed, so scrolling back to it does not flash "Loading" and move the list.
+    var state by remember(id) { mutableStateOf<CardState>(SettingsCards.known.last(id)?.let { CardState.Shown(it) } ?: CardState.Loading) }
 
     val device = remember(id) { if (DeviceCards.isDevice(id)) deviceCalendar(context) else null }
 
     suspend fun read(said: Int? = null) {
         state = try {
             val card = if (device != null) withContext(Dispatchers.IO) { device.read() } else SettingsCards.parse(client.json(SettingsCards.path(id)))
-            card?.let { CardState.Shown(it, said) } ?: CardState.Unreadable
+            card?.let { SettingsCards.known.put(id, it); CardState.Shown(it, said) } ?: CardState.Unreadable
         } catch (e: HqUnavailable) {
             CardState.Unreadable
         }
     }
-    LaunchedEffect(id) { read() }
+    LaunchedEffect(id) { if (SettingsCards.known.fresh(id) == null) read() }
 
     fun change(card: SettingsCard, key: String, value: Any?, expect: Any?, undoing: Boolean) {
         scope.launch {
@@ -95,6 +96,7 @@ fun SettingsCardHost(id: String, onOpenLink: (String) -> Unit, modifier: Modifie
                 } else {
                     SettingsCards.parseApplied(client.postJson(SettingsCards.path(id), SettingsCards.changeBody(key, value, expect)))
                 }
+                applied?.let { SettingsCards.known.put(id, it.card) }
                 state = when {
                     applied == null -> CardState.Shown(card, R.string.settings_card_change_failed)
                     undoing -> CardState.Shown(applied.card)

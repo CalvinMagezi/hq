@@ -73,18 +73,20 @@ object ConfirmRules {
 /** The filled Danger pill with a black label: the only red on a screen, on the button that acts. */
 @Composable
 fun DangerButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
+    val press = rememberPress()
     Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Danger).alpha(if (enabled) 1f else 0.5f)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).background(Mts.Danger).alpha(if (enabled) 1f else 0.5f)
+            .pressClick(press, enabled, Haptic.Confirm, onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) { ActLabel(label, busy, Mts.OnDanger) }
 }
 
 @Composable
 private fun AskButton(label: String, modifier: Modifier, enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
+    val press = rememberPress()
     Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.BrandGreen).alpha(if (enabled) 1f else 0.5f)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).background(Mts.BrandGreen).alpha(if (enabled) 1f else 0.5f)
+            .pressClick(press, enabled, Haptic.Confirm, onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) { ActLabel(label, busy, Mts.OnGreen) }
 }
@@ -99,9 +101,10 @@ private fun ActLabel(label: String, busy: Boolean, color: Color) {
 
 @Composable
 private fun KeepButton(label: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+    val press = rememberPress()
     Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).alpha(if (enabled) 1f else 0.5f)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).alpha(if (enabled) 1f else 0.5f)
+            .pressClick(press, enabled, onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 2) }
 }
