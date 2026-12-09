@@ -95,6 +95,9 @@ data class InboxUi(
     /** What the bar counts: the requests whose topic the owner has not silenced. */
     val badge: Int get() = ownerOnlyCount ?: shownNeeds.count { !it.silenced }
 
+    /** HQ did not answer and nothing was ever read, so an empty Updates or Done tab would read as "nothing happened". */
+    val unanswered: Boolean get() = loaded && offline && needs.isEmpty() && updates.isEmpty() && done.isEmpty()
+
     /** The tab holds the catch-up card: more than a few helper requests, and the owner has not waved it off. */
     val catchUp: Boolean get() = !catchUpDismissed && NeedsLayout.catchUp(shownNeeds)
 }
@@ -103,6 +106,7 @@ data class InboxUi(
 data class Allowed(val card: InboxCard, val at: String, val sent: Boolean = false)
 
 class InboxActions(
+    val onRefresh: () -> Unit = {},
     val onTab: (InboxTab) -> Unit = {},
     val onAllow: (InboxCard) -> Unit = {},
     val onAllowSite: (InboxCard) -> Unit = {},
@@ -153,7 +157,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     private val bringing = BringBackGuard()
 
     val actions = InboxActions(
-        onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onNotNow = { answer(it, allow = false) },
+        onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onNotNow = { answer(it, allow = false) },
         onSandboxGrantAnswer = ::answerSandboxGrant,
         onDetails = { c -> _state.update { it.copy(details = c) } }, onClear = { clear(listOf(it)) },
         onClearAll = { clear(_state.value.shownUpdates) }, onUndo = ::undo, onDismissLine = { queue.latest()?.let { queue.expire(it) }; _state.update { it.copy(line = null) } },

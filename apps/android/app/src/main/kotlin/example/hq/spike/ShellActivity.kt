@@ -461,6 +461,11 @@ class ShellActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web?.let { outState.putString(STATE_WEB, it.slug) }
+        // Sheets the owner opened by hand, and the way back to a search, stay put when the phone turns or the app is restored.
+        outState.putBoolean(STATE_RESUME_SEARCH, resumeSearch)
+        outState.putBoolean(STATE_CONNECTION, connectionOpen)
+        outState.putBoolean(STATE_USAGE, usageOpen)
+        outState.putBoolean(STATE_UPGRADER, upgraderOpen)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -474,10 +479,14 @@ class ShellActivity : ComponentActivity() {
         window.decorView.post { example.hq.spike.safe.CrashMarker.drawn(filesDir) }
         // A rotation keeps the web page open; it loads again from its start.
         web = WebPage.fromSlug(savedInstanceState?.getString(STATE_WEB))
+        resumeSearch = savedInstanceState?.getBoolean(STATE_RESUME_SEARCH) == true
+        connectionOpen = savedInstanceState?.getBoolean(STATE_CONNECTION) == true
+        usageOpen = savedInstanceState?.getBoolean(STATE_USAGE) == true
         if (debugExtra(intent, "fixture") == null) firstRunStep = decideFirstRun()
         HqServices.ensureHubRunning(this)
         notifFacts = NotifAccess.read(this)
-        if (debugExtra(intent, "fixture") == null && savedInstanceState == null) decideUpgrader()
+        // The upgrader is asked once and marked shown when it opens, so a turn of the phone must not lose it.
+        if (debugExtra(intent, "fixture") == null && savedInstanceState == null) decideUpgrader() else upgraderOpen = savedInstanceState?.getBoolean(STATE_UPGRADER) == true
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -751,6 +760,7 @@ class ShellActivity : ComponentActivity() {
                 onStartHq = { search.actions.onClose(); tryStartAgain() },
             ),
             stopped = shown is Connection.Stopped,
+            scrollAt = search.scrollAt,
         )
     }
 
@@ -780,6 +790,8 @@ class ShellActivity : ComponentActivity() {
         val go = LocalGoTo.current
         // The Tasks and Helpers panes open a task or take drive switches in place; the doors lead to the whole screens, which stay as they were.
         val doors = example.hq.spike.ui.inbox.WorkDoors(onTasks = { go(Place.Tasks) }, onHelpers = { go(Place.Helpers) })
+        // The sheet opens on Needs each time, not on the tab it was left on.
+        example.hq.spike.ui.inbox.NeedsTabOnClose { inbox.actions.onTab(example.hq.spike.ui.inbox.InboxTab.Needs) }
         InboxScreen(
             inboxState, inbox.actions, onTakeLook = { card -> openFromInbox(card, go) },
             onSeeAllowed = {
@@ -849,6 +861,10 @@ class ShellActivity : ComponentActivity() {
         const val CHAT_NEEDS_POLL_MS = 4_000L
         const val VAULT_DOT_POLL_MS = 120_000L
         const val STATE_WEB = "web"
+        const val STATE_RESUME_SEARCH = "resume_search"
+        const val STATE_CONNECTION = "connection_open"
+        const val STATE_USAGE = "usage_open"
+        const val STATE_UPGRADER = "upgrader_open"
         const val MODE_FILE_MAX = 64L
         const val TAIL_BYTES = 16_384L
         const val UNSAVED_WORK = "Finish or discard what you are writing first"

@@ -879,6 +879,7 @@
     <string name="inbox_details">Details</string>
     <string name="inbox_clear">Clear</string>
     <string name="inbox_no_updates">No updates.</string>
+    <string name="inbox_tab_offline_line">HQ has not answered yet, so this list cannot be shown.</string>
     <string name="inbox_clear_all_updates">Clear all updates</string>
     <string name="inbox_nothing_decided_yet">Nothing decided yet.</string>
     <string name="inbox_you_re_all_caught">You\'re all caught up</string>

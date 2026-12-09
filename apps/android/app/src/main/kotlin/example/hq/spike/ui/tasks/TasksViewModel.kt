@@ -215,7 +215,7 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         onToggleGroup = { k -> _state.update { it.copy(expanded = if (k in it.expanded) it.expanded - k else it.expanded + k) } },
         onToggleWaitingGroup = { k -> _state.update { it.copy(waitingOpen = WaitingGroups.toggleOpen(it.waitingOpen, k, it.waitingGroups)) } },
         onDone = ::done, onTomorrow = ::tomorrow, onUndo = ::undoLast, onDismissLine = { _state.update { it.copy(line = null) }; undo = null },
-        onOpen = ::open, onClose = { _state.update { it.copy(detail = null) } }, onMarkDone = { _state.value.detail?.task?.let(::done); _state.update { it.copy(detail = null) } },
+        onOpen = ::open, onClose = ::closeDetail, onMarkDone = { _state.value.detail?.task?.let(::done); _state.update { it.copy(detail = null) } },
         onPrompt = { p -> detail { it.copy(prompt = p) } },
         onDraft = { d -> detail { it.copy(drafts = it.drafts + ((it.prompt ?: COMMENT_DRAFT) to d)) } }, onSendBack = ::sendBack,
         onStatus = { s -> patchDetail(JSONObject().put("status", s)) }, onPriority = { p -> patchDetail(JSONObject().put("priority", p ?: JSONObject.NULL)) },
@@ -235,6 +235,10 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
 
     private val saved = example.hq.spike.data.SavedCopy.of(app)
     private var awayReadAt = 0L
+
+    /** Words typed on a task's page and not sent, so Back (or a link that moves on) does not throw them away. */
+    private val keptDrafts = KeptDrafts()
+    private val quickPark = QuickPark()
 
     init {
         loadSavedAway()
@@ -607,8 +611,13 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun closeDetail() {
+        _state.value.detail?.let { keptDrafts.keep(it.task.id, it.drafts) }
+        _state.update { it.copy(detail = null) }
+    }
+
     private fun open(t: TaskItem) {
-        _state.update { it.copy(detail = TaskDetail(t)) }
+        _state.update { it.copy(detail = TaskDetail(t, drafts = keptDrafts.of(t.id))) }
         if (t.archivedAt != null) { detailOf(t.id) { it.copy(loading = false) }; return }
         viewModelScope.launch {
             val subs = try { client.tasks(parentId = t.id) } catch (e: HqUnavailable) { emptyList() }
@@ -739,8 +748,12 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opening the sheet also asks HQ whether its edge worker takes tasks, so the sheet can offer it. */
     private fun quick(q: QuickState?) {
-        val opening = _state.value.quick == null && q != null
-        _state.update { it.copy(quick = q) }
+        val now = _state.value.quick
+        val opening = now == null && q != null
+        // Dismissed with words in it: kept for the next New task. Adding the task clears the sheet by another road and keeps nothing.
+        if (q == null) quickPark.closing(now)
+        val shown = if (opening && q != null) quickPark.opening(q) else q
+        _state.update { it.copy(quick = shown) }
         if (!opening) return
         viewModelScope.launch {
             val edge = try { client.edgeWorker() } catch (e: HqUnavailable) { null }
