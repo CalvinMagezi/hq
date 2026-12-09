@@ -129,6 +129,11 @@ export function save(store: Pick<Storage, 'setItem'>, mem: Memory): void {
 
 /** The small count on the Back office switch while the person is in the front office: how many
  * agents and helpers wait for them. Nothing when none does. */
+/** The number on a place's row: HQ's Needs you carries how many things wait, nothing else has one. */
+export function rowBadge(place: Place, waiting: number): string {
+  return place.view === 'web:/inbox' ? backBadge(waiting) : ''
+}
+
 export function backBadge(waiting: number): string {
   if (waiting <= 0) return ''
   return waiting > 9 ? '9+' : String(waiting)

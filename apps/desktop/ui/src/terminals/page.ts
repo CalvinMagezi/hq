@@ -76,6 +76,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** The helper being looked at, over the stage. */
   let watched: { name: string; term: PaneTerm } | undefined
   let lastSide = ''
+  /** How many things the web app says wait for the person: the number on the Needs you row. */
+  let webWaiting = 0
   /** The space whose row was last brought into view. */
   let shownSpace: string | undefined
   /** What the shell's stage shows: `terminals`, `hub` or `web:/…`. */
@@ -690,6 +692,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const on = office.placeOf(where())?.view === entry.view
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', title: entry.title })
     row.append(icon(doc, entry.icon), h(doc, 'span', 'name', entry.label))
+    const count = office.rowBadge(entry, webWaiting)
+    if (count) {
+      row.append(h(doc, 'span', 'badge', count))
+      row.title = `${entry.title}. ${webWaiting} waiting for you`
+    }
     row.addEventListener('click', () => void goTo(entry.view))
     return row
   }
@@ -750,7 +757,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const rows = agentRows(v)
     const crowd = crowded(v)
     // What the person can read in the sidebar; times are shown as minutes (listsKey), so the list is not rebuilt every poll.
-    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id), spaceNeed(rows, s.id)]), space?.id, listsKey(rows, v.helpers ?? []), v.reachable, where(), idleFolded])
+    const key = JSON.stringify([v.layout.spaces.map((s) => [s.id, s.name, s.folder, v.git[s.id], crowd.get(s.id), spaceNeed(rows, s.id)]), space?.id, listsKey(rows, v.helpers ?? []), v.reachable, where(), idleFolded, webWaiting])
     // Counted on every look, drawn or not: two misses in a row is what shows the line.
     drawHostState(v.reachable)
     if (key === lastSide) return
@@ -1266,6 +1273,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       setTimeout(markFocus, 30)
       // A link may have moved the focus to another pane.
       void refresh()
+    })
+    .then((u) => unlisteners.push(u))
+  // What waits in HQ, as the web app's page title says it, for the number on the Needs you row.
+  void backend
+    .onWaiting((n) => {
+      if (n === webWaiting) return
+      webWaiting = n
+      if (view) drawSide(view)
     })
     .then((u) => unlisteners.push(u))
   // The shell may have restored a view before this page could hear about it.

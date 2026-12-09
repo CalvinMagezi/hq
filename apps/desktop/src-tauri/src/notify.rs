@@ -16,7 +16,7 @@ use hq_desktop::workspace::View;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const EVERY: Duration = Duration::from_secs(3);
 
@@ -72,7 +72,18 @@ static WEB_WAITING: AtomicUsize = AtomicUsize::new(0);
 pub fn web_waiting(app: &AppHandle, waiting: usize) {
     if WEB_WAITING.swap(waiting, Ordering::Relaxed) != waiting {
         badge(app);
+        tell_sidebar(app);
     }
+}
+
+/// Tells the sidebar how many things the web app says wait (the number on its Needs you row). Also
+/// answered when the page asks where things stand, since it may have started after the last change.
+pub fn tell_sidebar(app: &AppHandle) {
+    let _ = app.emit_to(
+        crate::workspace::TERMINALS,
+        "web-waiting",
+        WEB_WAITING.load(Ordering::Relaxed),
+    );
 }
 
 /// The Dock icon's number, none when nothing waits.

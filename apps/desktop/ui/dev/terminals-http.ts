@@ -47,6 +47,7 @@ const backend: Backend = {
     views.add(handler)
     return () => views.delete(handler)
   },
+  onWaiting: async () => () => undefined,
 }
 
 startPage(backend)

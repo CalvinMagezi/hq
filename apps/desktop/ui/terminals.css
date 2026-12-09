@@ -56,6 +56,8 @@ input { font: inherit; color: inherit; }
 
 .row { position: relative; display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border-radius: 6px; text-align: left; min-width: 0; color: var(--muted); }
 .row .ico { flex: none; opacity: 0.9; }
+.row .badge { margin-left: auto; flex: none; min-width: 16px; padding: 0 5px; border-radius: 8px; background: #3a3019; color: var(--warn); font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+#app.rail .row .badge { position: absolute; top: 1px; right: 1px; margin: 0; min-width: 13px; padding: 0 3px; line-height: 13px; font-size: 9px; box-shadow: 0 0 0 2px var(--side); }
 .row.on .ico { color: var(--ink); }
 .row:hover { background: #1a1a1c; }
 .row.on { background: var(--row); color: var(--ink); font-weight: 600; }

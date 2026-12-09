@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { FIRST, OFFICES, PLACES, backBadge, landing, load, officeOf, other, parse, placeOf, placesFor, remember, save, whereIs } from './office'
+import { FIRST, OFFICES, PLACES, backBadge, rowBadge, landing, load, officeOf, other, parse, placeOf, placesFor, remember, save, whereIs } from './office'
 
 describe('the places of each office', () => {
   test('every place is in exactly one office, and each office has some', () => {
@@ -108,5 +108,15 @@ describe('the count on the Back office switch', () => {
     expect(backBadge(0)).toBe('')
     expect(backBadge(3)).toBe('3')
     expect(backBadge(12)).toBe('9+')
+  })
+})
+
+describe('the number on a row', () => {
+  const inbox = PLACES.find((p) => p.view === 'web:/inbox')!
+  test('only Needs you carries what waits in HQ, and nothing shows when nothing waits', () => {
+    expect(rowBadge(inbox, 3)).toBe('3')
+    expect(rowBadge(inbox, 12)).toBe('9+')
+    expect(rowBadge(inbox, 0)).toBe('')
+    for (const p of PLACES.filter((x) => x !== inbox)) expect(rowBadge(p, 5), p.view).toBe('')
   })
 })

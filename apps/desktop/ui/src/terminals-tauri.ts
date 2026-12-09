@@ -30,4 +30,5 @@ export const tauriBackend: Backend = {
   onPane: (handler) => listen<PaneEvent>('terminal-event', (e) => handler(e.payload)),
   onCommand: (handler) => listen<string>('terminals-command', (e) => handler(e.payload)),
   onView: (handler) => listen<string>('view-changed', (e) => handler(e.payload)),
+  onWaiting: (handler) => listen<number>('web-waiting', (e) => handler(Number(e.payload) || 0)),
 }

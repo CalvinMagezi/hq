@@ -32,4 +32,6 @@ export interface Backend {
   onPane(handler: (event: PaneEvent) => void): Promise<() => void>
   onCommand(handler: (command: string) => void): Promise<() => void>
   onView(handler: (view: string) => void): Promise<() => void>
+  /** How many things the web app says wait for the person (what its page title leads with). */
+  onWaiting(handler: (waiting: number) => void): Promise<() => void>
 }
