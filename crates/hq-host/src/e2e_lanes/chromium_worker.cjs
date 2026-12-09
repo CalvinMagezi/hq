@@ -283,6 +283,13 @@ async function handle(req) {
       case 'act':
         if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
         return ok(await doAct(req.action || {}));
+      case 'wait': {
+        if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
+        const ms = Math.min(30000, Math.max(0, Number(req.ms) || 0));
+        const t0 = Date.now();
+        await page.waitForTimeout(ms);
+        return ok({ changed: false, waited_ms: Date.now() - t0 });
+      }
       case 'log':
         return ok({ events: log.slice(Math.max(0, Number(req.since) || 0)) });
       case 'close':

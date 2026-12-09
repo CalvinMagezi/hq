@@ -41,7 +41,7 @@ event log (`crates/hq-cli/tests/e2e_lane.rs`).
 
 - **ekyuma** (default): the open-source Rust engine, run as `hq e2e-worker`. It reads pages the
   server renders. With `scripts: true` it also runs the page's own scripts (React apps included,
-  with fetch and XHR through the lane's address list). It has no layout, no WebSocket and no streams.
+  with fetch, XHR and WebSocket through the lane's address list). It has no layout and no streams. A live page answers late: `wait` listens for a while, then `look`.
 - **chromium**: a real Chromium driven through Playwright, for pages that need scripts. It needs
   node and Playwright on that computer:
 

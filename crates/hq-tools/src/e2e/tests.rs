@@ -12,11 +12,11 @@ fn start() -> Value {
 fn only_start_waits_for_the_owner_and_only_page_reads_taint() {
     assert!(changes_computer(&start()));
     for a in [
-        "open", "look", "changes", "act", "log", "finish", "list", "",
+        "open", "look", "changes", "act", "wait", "log", "finish", "list", "",
     ] {
         assert!(!changes_computer(&json!({ "action": a })), "{a}");
     }
-    for a in ["open", "look", "changes", "act", "log", "compare"] {
+    for a in ["open", "look", "changes", "act", "wait", "log", "compare"] {
         assert!(output_taints(&json!({ "action": a })), "{a}");
     }
     for a in ["start", "finish", "list"] {
@@ -195,6 +195,7 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
         ("look", json!({"max_chars": 100}), "snapshot"),
         ("changes", json!({}), "diff"),
         ("act", json!({"act":{"type":"back"}}), "act"),
+        ("wait", json!({"ms": 300}), "wait"),
         ("log", json!({"since": 3}), "log"),
     ] {
         let mut args = json!({"action":action,"lane":lane});
