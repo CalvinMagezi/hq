@@ -44,6 +44,20 @@ class ActivityPaneTest {
         assertEquals(1, opened)
     }
 
+    private fun assertSaysHqDidNotAnswer(tab: InboxTab) {
+        var asked = 0
+        show(InboxUi(loaded = true, offline = true, tab = tab), InboxActions(onRefresh = { asked++ }))
+        rule.onNodeWithText("HQ is not answering, so this list cannot be shown yet.").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("No updates.").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("Nothing decided yet.").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Try again").performClick()
+        assertEquals(1, asked)
+    }
+
+    @Test fun updatesSaysHqDidNotAnswerInsteadOfNoUpdates() = assertSaysHqDidNotAnswer(InboxTab.Updates)
+
+    @Test fun doneSaysHqDidNotAnswerInsteadOfNothingDecided() = assertSaysHqDidNotAnswer(InboxTab.Done)
+
     @Test fun theUpdatesPaneHasNoAccessLink() {
         show(InboxUi(loaded = true, tab = InboxTab.Updates))
         assertEquals(0, rule.onAllNodesWithText("See everything you allowed").fetchSemanticsNodes().size)

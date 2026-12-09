@@ -155,7 +155,8 @@ internal fun DoneFeed(ui: InboxUi, actions: InboxActions, onSeeAllowed: () -> Un
     val gone = ActivityWords.gone(ui.done)
     var goneOpen by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (decided.isEmpty() && gone.isEmpty() && ui.sites.isEmpty()) item(key = "none") { Text(stringResource(R.string.inbox_nothing_decided_yet), style = HqType.BodySm, color = Mts.InkMuted) }
+        if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.inbox_tab_offline_line), actions.onRefresh) }
+        else if (decided.isEmpty() && gone.isEmpty() && ui.sites.isEmpty()) item(key = "none") { Text(stringResource(R.string.inbox_nothing_decided_yet), style = HqType.BodySm, color = Mts.InkMuted) }
         decided.groupBy { InboxWords.dayLabel(it.createdAt) }.forEach { (day, entries) ->
             item(key = "d-$day") { Text(day.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading().padding(top = 8.dp)) }
             item(key = "l-$day") { DoneList(entries, actions, ui.restoring) }
