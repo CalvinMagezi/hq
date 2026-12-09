@@ -29,10 +29,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,9 +43,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +62,10 @@ import example.hq.spike.data.HqServices
 import example.hq.spike.ui.chat.ComposerController
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetScrim
+import example.hq.spike.ui.shell.rememberSheetDrag
+import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.shell.Links
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.theme.HqType
@@ -68,6 +78,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import example.hq.spike.ui.theme.HqKeyboard
 
 /**
  * Hand HQ something from another app: pictures, PDFs and other files shared to HQ, or a passage selected in any app and sent with
@@ -216,15 +227,19 @@ private fun ShareSheet(
     onClose: () -> Unit, onRetry: (String) -> Unit, onDrop: (String) -> Unit, onSend: (String, String?) -> Unit,
 ) {
     var question by rememberSaveable { mutableStateOf(prefill) }
+    val focusManager = LocalFocusManager.current
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val uploading = files.any { it.status == SharedStatus.Uploading }
     val usable = files.any { it.status == SharedStatus.Ready }
     // A passage needs no upload; files need at least one that went up, and none still going.
     val canSend = !sending && (if (selected != null) true else usable && !uploading)
+    val drag = rememberSheetDrag(onClose)
+    SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
+        // A tap outside closes the sheet only while nothing is typed; after that it just puts the keyboard away. A drag follows the same rule.
+        SheetScrim(drag, strength = SCRIM_ALPHA, onTap = { if (question.isNotBlank() && question != prefill) focusManager.clearFocus() else drag.dismiss() })
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag, enabled = !(question.isNotBlank() && question != prefill)).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -240,7 +255,8 @@ private fun ShareSheet(
                 }
                 files.forEach { f -> FileRow(f, onRetry = { onRetry(f.id) }, onDrop = { onDrop(f.id) }) }
             }
-            QuestionField(question, { question = it }, stringResource(if (selected != null) R.string.share_question_hint_selection else R.string.share_question_hint_files))
+            // "Ask HQ" on a passage is a question: the keyboard is up on the field. Files may just be sent, so there it waits for a tap.
+            QuestionField(question, { question = it }, stringResource(if (selected != null) R.string.share_question_hint_selection else R.string.share_question_hint_files), focusAtStart = selected != null, canSend = canSend) { onSend(question, selected) }
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (canSend) Mts.BrandGreen else Mts.Surface200).clickable(enabled = canSend, role = Role.Button) { onSend(question, selected) },
                 contentAlignment = Alignment.Center,
@@ -282,11 +298,18 @@ private fun FileRow(f: SharedFile, onRetry: () -> Unit, onDrop: () -> Unit) {
 }
 
 @Composable
-private fun QuestionField(value: String, onChange: (String) -> Unit, hint: String) {
+private fun QuestionField(value: String, onChange: (String) -> Unit, hint: String, focusAtStart: Boolean, canSend: Boolean, onSend: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (focusAtStart) runCatching { focus.requestFocus() } }
     val shape = RoundedCornerShape(12.dp)
     Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).clip(shape).border(if (focused) 2.dp else 1.dp, if (focused) Mts.BrandBlue else Mts.Line, shape).padding(horizontal = 16.dp, vertical = 14.dp)) {
         if (value.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
-        BasicTextField(value, onChange, Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+        BasicTextField(
+            value, onChange, Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+            // The keyboard's own Send key sends, as it does in the voice sheet.
+            keyboardOptions = HqKeyboard.Sentences.copy(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
+        )
     }
 }

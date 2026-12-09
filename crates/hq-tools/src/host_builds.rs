@@ -239,5 +239,7 @@ pub fn refresh(db: &Database, hosts: Vec<Host>) {
     }
 }
 
+pub mod behind;
+
 #[cfg(test)]
 mod tests;

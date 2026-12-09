@@ -368,9 +368,10 @@ impl AgentSession {
             }
             return Err(err);
         }
+        warn!(error = %message, "reply stream failed after part of the reply was written");
         self.emit_from(
             EventSource::Backend(out.active_backend.clone()),
-            SessionEvent::Error(format!("stream: {err}")),
+            SessionEvent::Error(crate::failure_words::plain(&message, true)),
         );
         Ok(StreamErrorStep::Proceed(Some(message)))
     }

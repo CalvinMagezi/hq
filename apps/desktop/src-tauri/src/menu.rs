@@ -6,13 +6,18 @@ use crate::workspace::TERMINALS;
 use hq_desktop::Desktop;
 use hq_desktop::menu::{Action, find, name, sections};
 use hq_desktop::terminals::menu as terminals;
+use hq_desktop::view_menu;
 use hq_desktop::workspace::View;
 use std::sync::Arc;
-use tauri::menu::{IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::menu::{
+    AboutMetadataBuilder, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu,
+};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 /// Asks the updater to look now; the sidebar's Update control shows what it finds.
 const CHECK_UPDATES_ID: &str = "hq_check_updates";
+/// Opens the sidebar's list of which build each piece on this Mac runs.
+const VERSIONS_ID: &str = "hq_versions";
 
 /// The app's own menu, Edit (copy and paste need it), the model's menus, then Window.
 pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
@@ -23,11 +28,18 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         info.name.clone(),
         true,
         &[
-            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::about(app, None, Some(about()))?,
             &MenuItem::with_id(
                 app,
                 CHECK_UPDATES_ID,
                 "Check for Updates…",
+                true,
+                None::<&str>,
+            )?,
+            &MenuItem::with_id(
+                app,
+                VERSIONS_ID,
+                "Versions on This Mac…",
                 true,
                 None::<&str>,
             )?,
@@ -65,6 +77,17 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 Some(item.accelerator),
             )?)?;
         }
+        if section.title == "hub_menu_view" {
+            for item in view_menu::items() {
+                submenu.append(&MenuItem::with_id(
+                    app,
+                    item.id,
+                    item.label,
+                    true,
+                    Some(item.accelerator),
+                )?)?;
+            }
+        }
         // The system items the default menu kept in these two.
         let tail: Option<Box<dyn IsMenuItem<Wry>>> = match section.title {
             // Cmd W closes the pane while the Terminals window has the keyboard, else the window.
@@ -99,7 +122,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         )?)?;
     }
     menu.append(&terminal)?;
-    menu.append(&Submenu::with_items(
+    let window = Submenu::with_items(
         app,
         "Window",
         true,
@@ -114,9 +137,26 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             &PredefinedMenuItem::separator(app)?,
             &PredefinedMenuItem::minimize(app, None)?,
             &PredefinedMenuItem::maximize(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::bring_all_to_front(app, None)?,
         ],
-    )?)?;
+    )?;
+    // macOS lists the open windows in the menu it knows as the Window menu.
+    #[cfg(target_os = "macos")]
+    window.set_as_windows_menu_for_nsapp()?;
+    menu.append(&window)?;
     Ok(menu)
+}
+
+/// What the About panel says: this build's release name and commit, from the same variables the
+/// updater uses. A build from source has neither and shows the crate's version.
+fn about() -> tauri::menu::AboutMetadata<'static> {
+    let (version, commit) = (option_env!("HQ_BUILD_VERSION"), option_env!("HQ_GIT_SHA"));
+    AboutMetadataBuilder::new()
+        .name(Some("AgentHQ"))
+        .version(Some(version.unwrap_or(env!("CARGO_PKG_VERSION"))))
+        .short_version(commit.map(|c| c.chars().take(7).collect::<String>()))
+        .build()
 }
 
 /// Tells the Terminals page which command was chosen, showing it first when a covering view
@@ -153,6 +193,10 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
         let _ = app.emit_to(TERMINALS, "update-check", ());
         return;
     }
+    if id == VERSIONS_ID {
+        let _ = app.emit_to(TERMINALS, "update-versions", ());
+        return;
+    }
     if id == terminals::SHOW_ID {
         show(app, View::Terminals);
         return;
@@ -167,6 +211,10 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
             (View::Terminals, Some(command)) => send_to_terminals(app, command),
             _ => show(app, View::Terminals),
         }
+        return;
+    }
+    if let Some(item) = view_menu::find(id) {
+        run_view_item(app, item.command);
         return;
     }
     let Some(item) = find(id) else {
@@ -196,4 +244,33 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
             }
         }
     }
+}
+
+/// Runs one of the View items on the HQ web view. The zoom keys go to the Terminals page when it
+/// is in front (they change the terminals' text size there); nothing else happens while another
+/// page is in front: the keys are for the page being looked at.
+fn run_view_item(app: &AppHandle, command: view_menu::Command) {
+    use view_menu::Command;
+    let current = crate::workspace::current(app);
+    if current == View::Terminals {
+        if let Some(name) = command.terminals_name() {
+            let _ = app.emit_to(TERMINALS, "terminals-command", name);
+        }
+        return;
+    }
+    if !matches!(current, View::Web(_)) {
+        return;
+    }
+    let Some(view) = app.get_webview(crate::workspace::MAIN) else {
+        return;
+    };
+    let script = match command {
+        Command::HardReload => view_menu::HARD_RELOAD_SCRIPT,
+        Command::Back => view_menu::BACK_SCRIPT,
+        Command::Forward => view_menu::FORWARD_SCRIPT,
+        Command::ZoomIn | Command::ZoomOut | Command::ZoomReset => {
+            return crate::workspace::zoom_main(app, command);
+        }
+    };
+    let _ = view.eval(script);
 }

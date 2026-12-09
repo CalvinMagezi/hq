@@ -3,6 +3,7 @@
 //! `capabilities/terminals.json`.
 
 use hq_desktop::Desktop;
+use hq_desktop::update::versions::Versions;
 use hq_desktop::update::{Status, Tapped, Updater};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
@@ -29,9 +30,36 @@ pub async fn update_seen(updater: State<'_, Arc<Updater>>) -> Reply<()> {
     Ok(())
 }
 
+/// Which build each piece on this Mac is on (app, `hq` copies, the two hosts, MCP connections).
+#[tauri::command]
+pub async fn update_versions(
+    desktop: State<'_, Arc<Desktop>>,
+    updater: State<'_, Arc<Updater>>,
+) -> Reply<Versions> {
+    let program = desktop.program();
+    let updater = updater.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || updater.versions(Some(&program)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Moves the terminal host onto the installed build and brings every shell back, resuming each
+/// agent that was running (the window asks the owner first). Says what came back.
+#[tauri::command]
+pub async fn update_restart_host(
+    desktop: State<'_, Arc<Desktop>>,
+    terminals: State<'_, Arc<hq_desktop::terminals::app::App>>,
+) -> Reply<hq_desktop::terminals::handover::Moved> {
+    let program = desktop.program();
+    let terminals = terminals.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || terminals.move_host(&program))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// The tap: installs the staged update and reopens the app. When helpers are working it asks
-/// first (`force` is the second tap). The terminal host is never stopped, so every shell keeps
-/// running and the reopened window attaches to the same ones.
+/// first (`force` is the second tap). The terminal host is moved by the reopened app, which starts
+/// it on the new build and resumes every agent that was running (`terminals::handover`).
 #[tauri::command]
 pub async fn update_apply(
     app: AppHandle,

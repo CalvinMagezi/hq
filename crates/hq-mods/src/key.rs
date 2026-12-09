@@ -7,11 +7,13 @@ use std::fmt;
 /// the macOS ones that work in every app. A test in `hq-desktop` keeps the window's list in step.
 pub const RESERVED: &[&str] = &[
     // The window
+    "Alt+CmdOrCtrl+0",
     "Alt+CmdOrCtrl+1",
     "Alt+CmdOrCtrl+2",
     "Alt+CmdOrCtrl+3",
     "Alt+CmdOrCtrl+N",
     "Alt+CmdOrCtrl+R",
+    "Alt+Shift+CmdOrCtrl+R",
     "Shift+CmdOrCtrl+D",
     "Shift+CmdOrCtrl+O",
     "Shift+CmdOrCtrl+R",

@@ -795,7 +795,13 @@ fn open_dialog(d: &hq_acp::Dialog) -> (Dialog, Vec<String>, Choice) {
         .collect();
     let reject = d.options.iter().find(|o| o.kind == OptionKind::RejectOnce);
     let decline = reject.map_or(Choice::Cancelled, |o| Choice::Option(o.id.clone()));
-    let command = d.command.clone().or_else(|| d.paths.first().cloned());
+    // A call through a gateway tool (`hq_call`) shows the tool it forwards to, where a command
+    // or a path would be.
+    let command = d
+        .command
+        .clone()
+        .or_else(|| d.paths.first().cloned())
+        .or_else(|| d.mcp_tool.as_ref().map(|t| format!("tool {t}")));
     let mut text = vec![d.title.clone()];
     text.extend(options.iter().map(|o| format!("{}. {}", o.id, o.label)));
     let dialog = Dialog {

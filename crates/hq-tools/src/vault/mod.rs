@@ -32,14 +32,32 @@ pub use write::*;
 
 // ─── Helpers ────────────────────────────────────────────────────
 
-fn note_to_json(note: &hq_core::types::Note) -> Value {
-    json!({
+fn note_to_json(vault_root: &std::path::Path, note: &hq_core::types::Note) -> Value {
+    let mut out = json!({
         "path": note.path,
         "title": note.title,
         "content": note.content,
         "tags": note.tags,
         "modified_at": note.modified_at.to_rfc3339(),
-    })
+    });
+    attach_freshness(vault_root, note, &mut out);
+    out
+}
+
+/// Adds `freshness` to a note's JSON when the note gives a reason to check it before relying on
+/// it (it says it is superseded, it is dated and old, a newer note of its series exists, ...).
+/// Nothing is added for an ordinary recent note. Worked out from the note's name, dates and text
+/// at read time; never stored and never written to the note (`hq_memory::note_freshness`).
+pub(crate) fn attach_freshness(
+    vault_root: &std::path::Path,
+    note: &hq_core::types::Note,
+    out: &mut Value,
+) {
+    if let Some(marks) = hq_memory::note_freshness::assess_note(vault_root, note)
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("freshness".into(), marks.to_json());
+    }
 }
 
 pub(crate) fn sync_note_index_and_cache(

@@ -23,6 +23,7 @@ import { InstallPrompt } from '~/components/InstallPrompt'
 import { AppLockGate } from '~/components/AppLockGate'
 import { openSignIn, SignedOutView, SignInPrompt } from '~/components/SignInPrompt'
 import { isCover, needsSignInPage, ownsSignedOut } from '~/lib/covers'
+import { titleWithWaiting } from '~/lib/inboxBadge'
 import { BalanceChip, HeaderTitle, placeFact, placeTitle } from '~/components/StatusLine'
 import { HeaderClock } from '~/components/HeaderClock'
 import { SavedStrip } from '~/components/SavedStrip'
@@ -59,6 +60,7 @@ import { listenForWipe } from '~/lib/wipe'
 import { syncPushSubscription } from '~/lib/webPush'
 import { fetchSetupStatus, shouldRedirectToSetup, showsNoSignIn } from '~/lib/setupApi'
 import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
+import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
 
 
 export function NotFoundPage() {
@@ -88,7 +90,7 @@ export const Route = createRootRoute({
     if (target) throw redirect({ to: target.to as '/', search: target.search as never, hash: target.hash, replace: true })
   },
   head: () => ({
-    scripts: [{ children: EMBED_HEAD_SCRIPT }],
+    scripts: [{ children: EMBED_HEAD_SCRIPT }, { children: EARLY_HELLO_SCRIPT }],
     meta: [
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },
@@ -311,9 +313,12 @@ function VaultShell({ embedded }: { embedded: boolean }) {
     if (hit.notice?.key === 'lite_no_spending') toastNotice(t('lite_no_spending'))
   }, [lite, pathname, navigate])
 
+  // What waits for the person leads the title, so a browser tab (and the desktop app's Dock icon)
+  // shows it without the page being open in front.
+  const waiting = useHQStore((s) => s.pendingApprovalsCount)
   useEffect(() => {
-    document.title = t('document_title', { place: placeTitle(pathname) })
-  }, [pathname])
+    document.title = titleWithWaiting(t('document_title', { place: placeTitle(pathname) }), waiting)
+  }, [pathname, waiting])
 
   // Another tab of this HQ was refused and wiped the browser: this one shows nothing either.
   useEffect(() => listenForWipe(signedOutElsewhere), [])

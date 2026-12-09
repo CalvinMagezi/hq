@@ -7,7 +7,24 @@ object ChatReducer {
     /** The server's newest page in place, keeping older pages already loaded when they join up, so a reload never moves someone reading them. */
     fun mergeLatest(current: List<UiMessage>, latest: List<UiMessage>, pageWasFull: Boolean): List<UiMessage> {
         val join = if (pageWasFull && latest.isNotEmpty()) current.indexOfFirst { it.id == latest.first().id } else -1
-        return if (join > 0) current.take(join) + latest else latest
+        return keepSame(current, if (join > 0) current.take(join) + latest else latest)
+    }
+
+    /**
+     * [next] with every message that equals the one already held under its id replaced by that very object, and the held list itself when
+     * nothing changed. A reload after each reply otherwise makes a new object of every message, and the screen draws them all again.
+     */
+    fun keepSame(held: List<UiMessage>, next: List<UiMessage>): List<UiMessage> {
+        if (held.isEmpty()) return next
+        val byId = HashMap<String, UiMessage>(held.size * 2)
+        for (m in held) byId[m.id] = m
+        var changed = held.size != next.size
+        val out = ArrayList<UiMessage>(next.size)
+        for (m in next) {
+            val old = byId[m.id]
+            if (old != null && old == m) out += old else { out += m; changed = true }
+        }
+        return if (changed) out else held
     }
 
     fun apply(state: ChatUiState, event: ChatEvent, pendingClientIds: Set<String>): ChatUiState = when (event) {

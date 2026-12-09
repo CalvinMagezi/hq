@@ -34,6 +34,10 @@ import example.hq.spike.R
 import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetScrim
+import example.hq.spike.ui.shell.rememberSheetDrag
+import example.hq.spike.ui.shell.sheetDrag
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
@@ -49,11 +53,12 @@ internal fun ModelSheetView(sheet: ModelSheet, actions: SettingsActions) {
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     val busy = sheet.picking != null
     val list = sheet.list
-    BackHandler(enabled = !busy, onBack = actions.onModelClose)
+    val drag = rememberSheetDrag(actions.onModelClose)
+    SheetBackHandler(drag, enabled = !busy)
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = SCRIM_ALPHA)).clickable(enabled = !busy, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = actions.onModelClose))
+        SheetScrim(drag, strength = SCRIM_ALPHA, enabled = !busy)
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag, enabled = !busy).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

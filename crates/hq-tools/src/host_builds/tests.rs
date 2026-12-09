@@ -20,6 +20,7 @@ fn row(host: &str, version: &str, sha: &str, reachable: bool) -> HostBuild {
         reachable,
         checked_at: NOW - 60,
         answered_at: Some(NOW - 60),
+        refused_at: None,
     }
 }
 

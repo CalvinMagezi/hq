@@ -144,6 +144,7 @@ fn updater(w: &World, signer: &Signer, build: Build, net: FakeNet, version: Stri
             key: signer.public(),
             turned_off: false,
             idle_host_dir: None,
+            helper_host_dir: None,
         },
         Arc::new(net),
         Arc::new(FakeRun {
@@ -215,13 +216,19 @@ async fn a_newer_release_is_staged_then_one_tap_installs_it() {
         net(HashMap::new()),
         String::new(),
     );
+    let note = again.status().updated.expect("a note");
     assert_eq!(
-        again.status().updated,
-        Some(Updated {
-            from: "main.1000".into(),
-            to: "main.1003".into()
-        })
+        (note.from.as_str(), note.to.as_str()),
+        ("main.1000", "main.1003")
     );
+    assert!(note.changed.contains(&"App replaced".to_string()));
+    assert!(
+        note.changed
+            .contains(&"hq replaced at ~/bin/hq".to_string()),
+        "{:?}",
+        note.changed
+    );
+    assert!(note.failed.is_empty());
     assert!(!beside(&w.bundle, ".old").exists());
     assert!(!w.desktop.join("update").exists());
 }
@@ -342,6 +349,7 @@ fn a_copy_outside_applications_or_with_the_switch_never_updates() {
         key: s.public(),
         turned_off: false,
         idle_host_dir: None,
+        helper_host_dir: None,
     };
     let fake = || -> (Arc<dyn Fetch>, Arc<dyn Runner>) {
         (

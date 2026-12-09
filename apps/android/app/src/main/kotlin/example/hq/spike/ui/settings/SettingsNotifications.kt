@@ -17,8 +17,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,7 +65,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -109,6 +106,7 @@ import example.hq.spike.NotifOrigin
 import example.hq.spike.ui.webhost.WebPage
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
+import example.hq.spike.ui.theme.HqKeyboard
 
 // Notifications, silences and the server HQ section of Settings. Split from SettingsScreens.kt; the code is as it was.
 @Composable
@@ -352,7 +350,7 @@ private fun ServerField(label: String, value: String, hint: String, busy: Boolea
                 value, onChange, Modifier.fillMaxWidth(), enabled = !busy, singleLine = true,
                 textStyle = HqType.Body.copy(color = Mts.Ink),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
+                keyboardOptions = HqKeyboard.Plain.copy(keyboardType = keyboard),
             )
         }
     }

@@ -144,7 +144,8 @@ private fun Feed(ui: TasksUi, actions: TasksActions, onHelpers: () -> Unit) {
         if (ui.tab == TaskTab.Today && ui.loaded) item(key = "away") { AwayCard(ui.away, ui.tasks) { actions.onAway(true) } }
         if (onAll && ui.scope != TaskScope.Everything) item(key = "scope") { ScopeChip(TaskFilters.label(ui.tree, ui.scope) ?: w.s(R.string.tasks_filtered)) { actions.onScope(TaskScope.Everything) } }
         if (onAll && ui.sessions.isNotEmpty() && ui.chip == AllChip.Active) item(key = "strip") { WorkingStrip(ui.sessions, ui.tasks, onHelpers) }
-        if (groups.isEmpty() && ui.loaded && !ui.offline) item { Text(if (onAll && ui.chip == AllChip.Archived && !ui.archivedLoaded) w.s(R.string.tasks_asking_hq) else if (onAll) TasksLogic.emptyAll(w, ui.chip) else emptyWords(w, ui.tab), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
+        if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.tasks_offline_line), actions.onRefresh) }
+        if (groups.isEmpty() && ui.loaded && !ui.unanswered) item { Text(if (onAll && ui.chip == AllChip.Archived && !ui.archivedLoaded) w.s(R.string.tasks_asking_hq) else if (onAll) TasksLogic.emptyAll(w, ui.chip) else emptyWords(w, ui.tab), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
         groups.forEach { g ->
             if (g.title.isNotBlank()) item(key = "h-${g.key}") { GroupHeader(g, g.key in ui.expanded, actions.onToggleGroup) }
             if (g.key == "waiting" && !onAll) {
@@ -297,7 +298,7 @@ private fun SelectionBar(ui: TasksUi, actions: TasksActions) {
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(w.s(R.string.tasks_set_status) to "status", w.s(R.string.tasks_set_priority) to "priority").forEach { (label, prompt) ->
                 Box(
-                    Modifier.heightIn(min = 40.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = !ui.bulking, role = Role.Button) { actions.onBulkPrompt(prompt) }.padding(horizontal = 16.dp),
+                    Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = !ui.bulking, role = Role.Button) { actions.onBulkPrompt(prompt) }.padding(horizontal = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) { Text(if (ui.bulking) w.s(R.string.tasks_working_ellipsis) else label, style = HqType.BodySmBold, color = Mts.Ink) }
             }
@@ -428,7 +429,7 @@ internal fun TaskRow(t: TaskItem, today: LocalDate, actions: TasksActions, now: 
                 if (Aging.isOld(t.updatedAt, now)) Text(w.s(R.string.tasks_old), style = HqType.Caption.copy(fontWeight = FontWeight.Bold), color = Mts.Amber, modifier = Modifier.padding(top = 2.dp))
             }
             if (t.status == "ready_for_review") Box(
-                Modifier.padding(top = 14.dp, start = 8.dp).heightIn(min = 36.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onOpen(t) }.padding(horizontal = 14.dp),
+                Modifier.padding(top = 14.dp, start = 8.dp).heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onOpen(t) }.padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(stringResource(R.string.tasks_check_it), style = HqType.BodySmBold, color = Mts.Ink) }
         }

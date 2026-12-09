@@ -161,6 +161,13 @@ pub const TOOLS: &[Entry] = &[
         instead: "ask in the main chat to change the desktop window",
     },
     Entry {
+        tool: "e2e",
+        class: Class::Change,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to test one of your apps in a browser",
+    },
+    Entry {
         tool: "helper_setup",
         class: Class::Change,
         withheld_on: NOT_TYPED,

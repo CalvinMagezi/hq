@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, Lock, PanelRight, Paperclip, PencilLine, Search, X } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
-import { useThreadStore, useLiveTurn, type ThreadMessage } from '~/store/threadStore'
+import { useThreadStore, useLiveRunning, useLiveSteps, type ThreadMessage } from '~/store/threadStore'
 import { useWS } from '~/context/WebSocketContext'
 import { t, tn } from '~/strings'
 import { useSharedConnection } from '~/lib/connection'
@@ -35,6 +35,7 @@ import { paneShowsRequests } from '~/lib/workPane'
 import { useQuery } from '@tanstack/react-query'
 import { fetchSettings } from '~/lib/settingsApi'
 import { FOCUS_DELAY_MS, type Editing } from './chatViewTypes'
+import { caretToEndOfKeptDraft } from './caret'
 import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
 import { TopicsUiContext } from './TopicsContext'
@@ -74,7 +75,9 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const activeThreadId = useThreadStore((s) => s.activeThreadId)
   const setActiveThread = useThreadStore((s) => s.setActiveThread)
   const messages = useThreadStore((s) => (activeThreadId ? s.threadMessages[activeThreadId] : undefined)) ?? []
-  const liveTurn = useLiveTurn(activeThreadId)
+  // Whether a reply is streaming, not the reply: this page must not redraw on every token.
+  const liveTurn = useLiveRunning(activeThreadId)
+  const liveSteps = useLiveSteps(activeThreadId)
   const { send, connected } = useWS()
   const connState = useSharedConnection()
   const banner = bannerKey(connState, isSharedComputer())
@@ -106,7 +109,12 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const input = draft.text
   const drop = useFileDrop(addFiles)
 
-  const focusInput = () => setTimeout(() => inputRef.current?.focus({ preventScroll: true }), FOCUS_DELAY_MS)
+  // A draft kept from before (another place, a reload) opens with the caret at its start: put it at the end.
+  const focusInput = () =>
+    setTimeout(() => {
+      inputRef.current?.focus({ preventScroll: true })
+      caretToEndOfKeptDraft(inputRef.current)
+    }, FOCUS_DELAY_MS)
 
   useChatOpen(active, threadId, activeThreadId, focusInput)
 
@@ -172,10 +180,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     focusInput,
   })
 
-  const allAssistantSteps = [
-    ...messages.flatMap((m) => (m.role === 'assistant' ? (m.toolSteps ?? []) : [])),
-    ...(liveTurn?.toolSteps ?? []),
-  ]
+  const allAssistantSteps = useMemo(
+    () => [...messages.flatMap((m) => (m.role === 'assistant' ? (m.toolSteps ?? []) : [])), ...(liveSteps ?? [])],
+    [messages, liveSteps],
+  )
   const { runs: helperRuns } = useThreadHelperRuns(activeThreadId, connected)
   const chatHelpers = resolveChatHelpers(helperRuns, allAssistantSteps)
   const runningHelpersCount = countRunningHelpers(chatHelpers)

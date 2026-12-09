@@ -132,11 +132,16 @@ const MAX_PENDING: usize = 64;
 /// Where each running download was told to go. macOS reports no path when a download ends, so
 /// without this the page would be told every download failed, even one that landed.
 #[derive(Default)]
-pub struct PendingDownloads(Mutex<HashMap<String, PathBuf>>);
+pub struct PendingDownloads {
+    running: Mutex<HashMap<String, PathBuf>>,
+    saved: Mutex<Vec<PathBuf>>,
+}
 
 impl PendingDownloads {
     pub fn remember(&self, url: &str, path: &Path) {
-        let Ok(mut map) = self.0.lock() else { return };
+        let Ok(mut map) = self.running.lock() else {
+            return;
+        };
         if map.len() >= MAX_PENDING {
             map.clear();
         }
@@ -145,9 +150,92 @@ impl PendingDownloads {
 
     /// The path a finished download went to: the one the system reported, else the one remembered.
     pub fn resolve(&self, url: &str, reported: Option<PathBuf>) -> Option<PathBuf> {
-        let kept = self.0.lock().ok().and_then(|mut map| map.remove(url));
+        let kept = self.running.lock().ok().and_then(|mut map| map.remove(url));
         reported.or(kept)
     }
+
+    /// Notes that the shell itself saved this file, so the page may ask for it to be opened or
+    /// shown. Only the newest [`MAX_PENDING`] stay.
+    pub fn mark_saved(&self, path: &Path) {
+        let Ok(mut saved) = self.saved.lock() else {
+            return;
+        };
+        saved.retain(|p| p != path);
+        if saved.len() >= MAX_PENDING {
+            saved.remove(0);
+        }
+        saved.push(path.to_path_buf());
+    }
+
+    /// Whether the shell saved this exact file during this run. A path the page names that the
+    /// shell did not write is never touched.
+    pub fn is_saved(&self, path: &Path) -> bool {
+        self.saved
+            .lock()
+            .is_ok_and(|saved| saved.iter().any(|p| p == path))
+    }
+}
+
+/// What the page may ask the shell to do with a file the shell saved.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum FileAction {
+    /// Open it in the program the system picks for its kind.
+    Open,
+    /// Show it in Finder.
+    Reveal,
+}
+
+/// Kinds of file the shell opens in their own program: documents, sheets, decks, pictures and
+/// plain text. Never a page, a script or an app, which would run when opened.
+const OPENABLE: &[&str] = &[
+    "docx", "xlsx", "pptx", "pdf", "png", "jpg", "jpeg", "gif", "webp", "csv", "md", "txt",
+];
+
+/// Whether a file of this name may be opened (as against shown in Finder).
+pub fn openable(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| OPENABLE.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// The action an address asks for: `hq-desktop://open?path=<file>` or `hq-desktop://reveal?path=<file>`.
+/// The page moves its window there and the shell takes the move instead of loading anything. Only
+/// these two words and one absolute path are accepted; whether the file is one the shell saved is
+/// the caller's check.
+pub fn parse_file_action(url: &str) -> Option<(FileAction, PathBuf)> {
+    let url = Url::parse(url).ok()?;
+    if url.scheme() != "hq-desktop"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    let action = match url.host_str()? {
+        "open" => FileAction::Open,
+        "reveal" => FileAction::Reveal,
+        _ => return None,
+    };
+    let mut pairs = url.query_pairs();
+    let (key, value) = pairs.next()?;
+    if key != "path" || pairs.next().is_some() {
+        return None;
+    }
+    let path = PathBuf::from(value.into_owned());
+    path.is_absolute().then_some((action, path))
+}
+
+/// The arguments to macOS `open` for an action: `-R` shows the file in Finder. An open of a kind
+/// not in the list shows it instead.
+pub fn open_args(action: FileAction, path: &Path) -> Vec<std::ffi::OsString> {
+    let reveal = action == FileAction::Reveal || !openable(path);
+    let mut args = Vec::new();
+    if reveal {
+        args.push("-R".into());
+    }
+    args.push(path.as_os_str().to_owned());
+    args
 }
 
 /// The script that tells the page how a download ended: one `CustomEvent` with `{name, path,
@@ -161,6 +249,8 @@ pub fn finished_script(path: Option<&Path>, success: bool) -> String {
         "name": name,
         "path": path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
         "success": success && path.is_some(),
+        // This app can open the file or show it in Finder; an older one cannot, and says nothing.
+        "actions": success && path.is_some(),
     });
     // U+2028 and U+2029 are legal in a JS string since ES2019, but escape them for older engines.
     let detail = detail
@@ -200,6 +290,79 @@ mod tests {
         pending.remember("u", Path::new("other.html"));
         assert_eq!(pending.resolve("u", Some(reported.clone())), Some(reported));
         assert_eq!(pending.resolve("never-started", None), None);
+    }
+
+    #[test]
+    fn only_a_file_the_shell_saved_may_be_acted_on() {
+        let pending = PendingDownloads::default();
+        let saved = PathBuf::from("/srv/example/Downloads/Deck.pptx");
+        assert!(!pending.is_saved(&saved));
+        pending.mark_saved(&saved);
+        assert!(pending.is_saved(&saved));
+        assert!(!pending.is_saved(Path::new("/srv/example/Downloads/Other.pptx")));
+        assert!(!pending.is_saved(Path::new("/srv/example/Downloads/../Deck.pptx")));
+        for n in 0..(MAX_PENDING + 5) {
+            pending.mark_saved(Path::new(&format!("/d/{n}.pdf")));
+        }
+        assert!(!pending.is_saved(&saved), "the oldest ones are forgotten");
+        assert!(pending.is_saved(Path::new(&format!("/d/{}.pdf", MAX_PENDING + 4))));
+    }
+
+    #[test]
+    fn a_file_action_names_one_word_and_one_absolute_path() {
+        let ok = |u: &str| parse_file_action(u);
+        assert_eq!(
+            ok("hq-desktop://open?path=%2Fsrv%2Fexample%2FDownloads%2FQ%201.xlsx"),
+            Some((
+                FileAction::Open,
+                PathBuf::from("/srv/example/Downloads/Q 1.xlsx")
+            ))
+        );
+        assert_eq!(
+            ok("hq-desktop://reveal?path=%2Ftmp%2Fa.pdf"),
+            Some((FileAction::Reveal, PathBuf::from("/tmp/a.pdf")))
+        );
+        for bad in [
+            "hq-desktop://delete?path=%2Ftmp%2Fa.pdf",
+            "hq-desktop://open",
+            "hq-desktop://open?path=relative.pdf",
+            "hq-desktop://open?path=%2Ftmp%2Fa.pdf&path=%2Ftmp%2Fb.pdf",
+            "hq-desktop://open?file=%2Ftmp%2Fa.pdf",
+            "hq-desktop://open?path=%2Ftmp%2Fa.pdf&run=1",
+            "hq-desktop://open?path=%2Ftmp%2Fa.pdf#x",
+            "hq-desktop://u@open?path=%2Ftmp%2Fa.pdf",
+            "hq-desktop://open:80?path=%2Ftmp%2Fa.pdf",
+            "hq://open?path=%2Ftmp%2Fa.pdf",
+            "https://open/?path=%2Ftmp%2Fa.pdf",
+            "not a url",
+        ] {
+            assert_eq!(ok(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn open_runs_documents_and_shows_everything_else_in_finder() {
+        let a = |act, p: &str| -> Vec<String> {
+            open_args(act, Path::new(p))
+                .iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect()
+        };
+        assert_eq!(a(FileAction::Open, "/d/Deck.PPTX"), ["/d/Deck.PPTX"]);
+        assert_eq!(
+            a(FileAction::Reveal, "/d/Deck.pptx"),
+            ["-R", "/d/Deck.pptx"]
+        );
+        for risky in [
+            "/d/a.html",
+            "/d/a.command",
+            "/d/a.app",
+            "/d/a.sh",
+            "/d/a",
+            "/d/a.docm",
+        ] {
+            assert_eq!(a(FileAction::Open, risky), ["-R", risky], "{risky}");
+        }
     }
 
     #[test]
@@ -327,6 +490,7 @@ mod tests {
         assert_eq!(value["name"], "a\"); alert(1); (\".csv");
         assert_eq!(value["path"], path.to_string_lossy().as_ref());
         assert_eq!(value["success"], true);
+        assert_eq!(value["actions"], true);
     }
 
     #[test]
@@ -334,6 +498,7 @@ mod tests {
         let value = |s: String| detail_of(&s);
         let failed = value(finished_script(None, false));
         assert_eq!(failed["success"], false);
+        assert_eq!(failed["actions"], false);
         assert_eq!(failed["name"], "");
         // A "success" with no path is not one.
         assert_eq!(value(finished_script(None, true))["success"], false);

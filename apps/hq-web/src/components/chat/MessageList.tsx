@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, ArrowDown, Loader2, RotateCw } from 'lucide-react'
 import { t } from '~/strings'
 import { useWS } from '~/context/WebSocketContext'
-import { useLiveTurn, useThreadStore, type ThreadMessage } from '~/store/threadStore'
+import { useLiveRunning, useThreadStore, type ThreadMessage } from '~/store/threadStore'
 import { loadOlderMessages } from '~/lib/threadApi'
-import { ChatBubble, type Quoted } from './ChatBubble'
+import type { Quoted } from './ChatBubble'
+import { MessageRow, type RowActs } from './MessageRow'
 import { StartScreen } from './StartScreen'
 import { LiveTurnView } from './LiveTurnView'
-import { StreamErrorBoundary } from './StreamErrorBoundary'
 import { useStickToBottom } from './useStickToBottom'
 import { isMcpLocked } from './mcpLock'
 import type { MadeNote } from '~/lib/replySources'
@@ -17,7 +17,6 @@ import { feedRows, lookupMessages, type Feed, type FeedRow, type LoadOlder } fro
 import { WorkRow } from './WorkRow'
 import { DayLabel, topicRow } from './TopicRows'
 import { useTopicsUi } from './TopicsContext'
-import { PickRow } from './FoldPicker'
 import { ScrolledBack } from './ScrolledBack'
 import { NOT_PICKING } from './usePicking'
 import { pickable } from '~/lib/topicPick'
@@ -79,7 +78,9 @@ export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
 export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onPick, onStop, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo, topics }: Props) {
-  const liveTurn = useLiveTurn(threadId)
+  // Whether a reply is streaming, and how many steps it has: not its text, so the list does not redraw per token.
+  const liveTurn = useLiveRunning(threadId)
+  const liveSteps = useThreadStore((s) => (threadId ? s.live[threadId]?.toolSteps.length ?? 0 : 0))
   const { connected } = useWS()
   const unansweredKey = connected ? 'fail_finish_reply_no_reply' : 'fail_finish_reply_unreachable'
   const flatOlderAvailable = useThreadStore((s) => (threadId ? s.olderAvailable[threadId] ?? false : false))
@@ -92,13 +93,33 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
   const rows: FeedRow[] = useMemo(() => (topics ? feedRows(topics.feed.items, topics.tail) : buildRows(messages)), [messages, topics])
   // Replies quote, and cards of questions look up, the messages that are on screen.
   const lookup = useMemo(() => (topics ? lookupMessages(topics.feed.items, topics.tail) : messages), [messages, topics])
-  const activity = `${messages.length}:${liveTurn?.content.length ?? 0}:${liveTurn?.toolSteps.length ?? 0}`
+  const activity = `${messages.length}:${liveTurn}:${liveSteps}`
   const { atBottom, hasUnseen, scrollToBottom } = useStickToBottom(scrollRef, contentRef, threadId, activity)
   const olderPage = useOlderPages(threadId, olderAvailable, scrollRef, sentinelRef, topics ? topics.feed.items[0]?.itemId : messages[0]?.messageId, topics?.loadOlder)
 
   useEffect(() => {
     if (followSignal > 0) scrollToBottom()
   }, [followSignal, scrollToBottom])
+
+  // Handlers are read at call time, so the object is made once and rows are not redrawn when the page is.
+  const latest = useRef({ onEdit, onRegenerate, onSave, onMakeTask, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, fold: ui.fold })
+  latest.current = { onEdit, onRegenerate, onSave, onMakeTask, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, fold: ui.fold }
+  const acts: RowActs = useMemo(
+    () => ({
+      edit: (m) => latest.current.onEdit(m),
+      regenerate: () => latest.current.onRegenerate(),
+      save: (m) => latest.current.onSave?.(m),
+      makeTask: (m) => latest.current.onMakeTask?.(m),
+      openUsed: (m) => latest.current.onOpenUsed?.(m),
+      openMade: (note) => latest.current.onOpenMade?.(note),
+      reply: (m) => latest.current.onReply?.(m),
+      star: (m) => latest.current.onStar?.(m),
+      quickPick: (card, text) => latest.current.onQuickReply?.(card, text),
+      quickOther: (card) => latest.current.onQuickOther?.(card),
+      fold: (id) => latest.current.fold?.start(id),
+    }),
+    [],
+  )
 
   const last = messages[messages.length - 1]
   // Regenerating after a session update would replace that update, which is the drive log.
@@ -134,49 +155,30 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
             if (row.kind === 'topic') return topicRow(row.item, ui.openTopic)
             const { message: m, index: i } = row
             const inTopic = row.topic !== undefined
+            const saved = isSaved(m)
             return (
-            <StreamErrorBoundary key={m.messageId} plainText={m.content} resetKey={m.content}>
-            <PickRow id={m.messageId} picking={ui.fold ?? NOT_PICKING} pickable={pickable(m)}>
-            <ChatBubble
-              key={m.messageId}
-              message={{
-                id: m.messageId,
-                role: m.role,
-                content: m.content,
-                timestamp: m.createdAt,
-                toolSteps: m.toolSteps,
-                stepCredits: m.stepCredits,
-                reasoning: m.reasoning,
-                attachments: m.attachments,
-                stopped: m.stopped,
-                driver: m.driver,
-                viaMcp: m.viaMcp,
-                recordedVia: m.recordedVia,
-                spoken: m.spoken,
-                recalled: m.recalled,
-                starred: m.starred,
-                offRecord: m.offRecord,
-                notice: m.notice,
-                fromTopics: m.fromTopics,
-                changedNotes: m.changedNotes,
-                settingsCards: m.settingsCards,
-              }}
-              quoted={quotedFor(lookup, m.replyTo)}
-              quick={isSaved(m) ? quickState(lookup, m) : null}
-              onQuickPick={onQuickReply ? (text) => onQuickReply(m, text) : undefined}
-              onQuickOther={onQuickOther ? () => onQuickOther(m) : undefined}
-              onReply={onReply && isSaved(m) && !m.driver ? () => onReply(m) : undefined}
-              onStar={onStar && isSaved(m) && !m.offRecord ? () => onStar(m) : undefined}
-              onOpenUsed={onOpenUsed && m.role === 'assistant' ? () => onOpenUsed(m) : undefined}
-              onOpenMade={onOpenMade}
-              onEdit={m.role === 'user' && !liveTurn && isSaved(m) && !inTopic && !isMcpLocked(lookup, i) ? () => onEdit(m) : undefined}
-              onRegenerate={canRegenerate && m === last && !inTopic ? onRegenerate : undefined}
-              onSave={onSave && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onSave(m) : undefined}
-              onMakeTask={onMakeTask && m.role === 'assistant' && !liveTurn && isSaved(m) && !m.driver ? () => onMakeTask(m) : undefined}
-              onFold={ui.fold && pickable(m) ? () => ui.fold?.start(m.messageId) : undefined}
-            />
-            </PickRow>
-            </StreamErrorBoundary>
+              <MessageRow
+                key={m.messageId}
+                m={m}
+                quoted={quotedFor(lookup, m.replyTo)}
+                quick={saved ? quickState(lookup, m) : null}
+                picking={ui.fold ?? NOT_PICKING}
+                pickable={pickable(m)}
+                can={{
+                  edit: m.role === 'user' && !liveTurn && saved && !inTopic && !isMcpLocked(lookup, i),
+                  regenerate: canRegenerate && m === last && !inTopic,
+                  save: !!onSave && m.role === 'assistant' && !liveTurn && saved && !m.driver,
+                  makeTask: !!onMakeTask && m.role === 'assistant' && !liveTurn && saved && !m.driver,
+                  reply: !!onReply && saved && !m.driver,
+                  star: !!onStar && saved && !m.offRecord,
+                  openUsed: !!onOpenUsed && m.role === 'assistant',
+                  openMade: !!onOpenMade,
+                  quick: !!onQuickReply,
+                  quickOther: !!onQuickOther,
+                  fold: !!ui.fold && pickable(m),
+                }}
+                acts={acts}
+              />
             )
           })}
 
