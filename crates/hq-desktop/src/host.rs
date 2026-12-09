@@ -576,10 +576,31 @@ fn spawn(spec: &HostSpec) -> Result<Child, HostError> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(err));
+    if let Some(path) = agent_path(dirs::home_dir().as_deref(), std::env::var_os("PATH")) {
+        cmd.env("PATH", path);
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     cmd.spawn()
         .map_err(|e| HostError::Spawn(crate::plain::spawn_words(&spec.program, &e)))
+}
+
+/// The PATH the host runs helpers with. An app opened from the Dock has only the system's short
+/// PATH, and a helper started in a sandbox is exec'd directly, so a `claude` or `codex` installed
+/// under the home folder would otherwise fail to start. The folders a shell profile usually adds
+/// come after what the app already had.
+fn agent_path(
+    home: Option<&Path>,
+    current: Option<std::ffi::OsString>,
+) -> Option<std::ffi::OsString> {
+    let mut dirs: Vec<PathBuf> = current
+        .iter()
+        .flat_map(|p| std::env::split_paths(p))
+        .collect();
+    dirs.extend(crate::helpers::search_dirs(home, None));
+    let mut seen = std::collections::HashSet::new();
+    dirs.retain(|d| seen.insert(d.clone()));
+    std::env::join_paths(dirs).ok()
 }
 
 fn open_log(path: &Path) -> std::io::Result<std::fs::File> {
@@ -909,6 +930,23 @@ pub(crate) fn tests_support_unused_port() -> u16 {
 
 #[cfg(all(test, unix))]
 mod tests {
+    #[test]
+    fn a_helper_started_from_the_dock_can_find_tools_under_home() {
+        let home = Path::new("/home/user");
+        let path = agent_path(Some(home), Some("/usr/bin:/bin".into())).unwrap();
+        let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+        assert_eq!(
+            &dirs[..2],
+            [PathBuf::from("/usr/bin"), PathBuf::from("/bin")]
+        );
+        assert!(dirs.contains(&home.join(".local/bin")));
+        assert_eq!(
+            dirs.len(),
+            dirs.iter().collect::<std::collections::HashSet<_>>().len()
+        );
+        assert!(agent_path(None, None).is_some());
+    }
+
     use super::*;
     use tokio::net::TcpListener;
 
