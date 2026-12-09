@@ -10,6 +10,7 @@ import { APP_VERSION, reloadForNewer, useNewerHq } from '~/lib/version'
 import { HqHttpError, refuseSignIn } from '~/lib/hqAuth'
 import { signOutCurrentDevice } from '~/lib/deviceSignIn'
 import { useInstallOffer } from '~/components/InstallPrompt'
+import { WhatsNewCard } from '~/components/WhatsNew'
 import { t } from '~/strings'
 import { supportDetails } from '~/lib/supportDetails'
 
@@ -46,6 +47,7 @@ export function VersionPage() {
         <span className="a-muted">{t('ver_browser_line', { version: APP_VERSION })}</span>
         {hello && <span className="a-muted">{t('ver_hq_line', { version: hello.version })}</span>}
       </div>
+      <WhatsNewCard />
       <div className="a-card">
         <b>{t('ver_updates_title')}</b>
         <span className="a-muted">{t('ver_updates_body')}</span>

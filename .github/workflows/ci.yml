@@ -445,6 +445,8 @@ jobs:
         run: bash scripts/release/android-seq-test.sh
       - name: Stable auto-promote picks only soaked, newer main releases
         run: bash scripts/release/pick-promotable-test.sh
+      - name: The What's new list is built from release tags and pull request lines
+        run: python3 -I scripts/release/whats_new_test.py
       - name: Mac app update description pins both downloads
         run: bash scripts/release/desktop-channel-test.sh
       - name: Changed-areas script fails open and skips only what it should
