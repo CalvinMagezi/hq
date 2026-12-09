@@ -46,7 +46,7 @@ pub enum SessionError {
 
 impl From<ClientError> for SessionError {
     fn from(e: ClientError) -> Self {
-        SessionError::Host(e.to_string())
+        SessionError::Host(crate::plain::words(&e.to_string()))
     }
 }
 
@@ -245,6 +245,57 @@ impl Sessions {
         );
     }
 
+    /// What a shell in `pane` is started with: the environment the window supplies, and the pane's
+    /// own name so an agent in it can ask `hq space` who else is around.
+    fn env_for(&self, pane: &str) -> serde_json::Map<String, serde_json::Value> {
+        self.shell
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), json!(v)))
+            .chain([("HQ_PANE".to_string(), json!(pane))])
+            .collect()
+    }
+
+    /// Starts again every shell a restarted host remembers and is waiting to be told how to start
+    /// (the environment only the window can supply). Returns their names. A host that remembers
+    /// nothing returns an empty list.
+    pub fn resume_awaiting(&self) -> Result<Vec<String>, SessionError> {
+        let _one_at_a_time = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        let mut client = Client::connect(&self.dir)?;
+        let waiting = client.call("agent.awaiting", json!({}))?;
+        let names: Vec<String> = waiting
+            .get("agents")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.get("name").and_then(|n| n.as_str()).map(String::from))
+            .collect();
+        for name in &names {
+            client.call(
+                "agent.resume",
+                json!({ "name": name, "env": self.env_for(name) }),
+            )?;
+        }
+        Ok(names)
+    }
+
+    /// Types `text` into a pane's shell as if the person had, without a view being open.
+    pub fn send_text(&self, pane: &str, text: &str) -> Result<(), SessionError> {
+        let mut client = Client::connect(&self.dir)?;
+        client.call("agent.send_text", json!({ "name": pane, "text": text }))?;
+        Ok(())
+    }
+
+    /// The process id of the host at this folder, when it answers.
+    pub fn host_pid(&self) -> Option<u32> {
+        let mut client = Client::connect(&self.dir).ok()?;
+        let status = client.call("host.status", json!({})).ok()?;
+        status
+            .get("pid")
+            .and_then(|p| p.as_u64())
+            .and_then(|p| u32::try_from(p).ok())
+    }
+
     fn start_if_needed(&self, pane: &PaneSpec, rows: u16, cols: u16) -> Result<(), SessionError> {
         let mut client = Client::connect(&self.dir)?;
         let listed = client.call("agent.list", json!({}))?;
@@ -268,14 +319,7 @@ impl Sessions {
             return Ok(());
         }
         let argv = pane.argv.clone().unwrap_or_else(|| self.shell.argv.clone());
-        let env: serde_json::Map<String, serde_json::Value> = self
-            .shell
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), json!(v)))
-            // The pane's own name, so an agent in it can ask `hq space` who else is around.
-            .chain([("HQ_PANE".to_string(), json!(pane.id))])
-            .collect();
+        let env = self.env_for(&pane.id);
         // After the host restarted, a shell it remembers waits to be started again with the
         // environment its starter supplies: this is that starter.
         if let Ok(waiting) = client.call("agent.awaiting", json!({}))
@@ -355,11 +399,16 @@ impl Sessions {
     }
 
     /// Tells the host to read a pane's screen as an agent of this kind (`None` to stop), because
-    /// someone started one in its shell.
+    /// someone started one in its shell. A kind the host has no rule file for is not an error to
+    /// try again: the pane is an agent whose state the host cannot read, and says `unknown`.
     pub fn set_detect(&self, pane: &str, kind: Option<&str>) -> Result<(), SessionError> {
-        Client::connect(&self.dir)?
-            .call("agent.set_detect", json!({ "name": pane, "agent": kind }))?;
-        Ok(())
+        match Client::connect(&self.dir)?
+            .call("agent.set_detect", json!({ "name": pane, "agent": kind }))
+        {
+            Ok(_) => Ok(()),
+            Err(e) if e.code() == Some("unsupported") => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// What the host knows of every pane: the sidebar's Working and Idle groups come from it.

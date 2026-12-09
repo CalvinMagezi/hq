@@ -43,19 +43,23 @@ pub async fn update_versions(
         .map_err(|e| e.to_string())
 }
 
-/// Ends the terminal host so the next one starts on the installed build. The window asks the
-/// owner first, saying how many terminals that ends. Returns how many were open.
+/// Moves the terminal host onto the installed build and brings every shell back, resuming each
+/// agent that was running (the window asks the owner first). Says what came back.
 #[tauri::command]
-pub async fn update_restart_host(updater: State<'_, Arc<Updater>>) -> Reply<u64> {
-    let updater = updater.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || updater.restart_terminal_host())
+pub async fn update_restart_host(
+    desktop: State<'_, Arc<Desktop>>,
+    terminals: State<'_, Arc<hq_desktop::terminals::app::App>>,
+) -> Reply<hq_desktop::terminals::handover::Moved> {
+    let program = desktop.program();
+    let terminals = terminals.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || terminals.move_host(&program))
         .await
         .map_err(|e| e.to_string())?
 }
 
 /// The tap: installs the staged update and reopens the app. When helpers are working it asks
-/// first (`force` is the second tap). The terminal host is never stopped, so every shell keeps
-/// running and the reopened window attaches to the same ones.
+/// first (`force` is the second tap). The terminal host is moved by the reopened app, which starts
+/// it on the new build and resumes every agent that was running (`terminals::handover`).
 #[tauri::command]
 pub async fn update_apply(
     app: AppHandle,

@@ -15,12 +15,16 @@ export interface Backend {
   chooseFolder(): Promise<string | null>
   /** Shows a space's folder in Finder. */
   reveal(space: string): Promise<void>
+  /** Opens a web link clicked in a terminal, in the browser. The app refuses anything but http and https. */
+  openUrl(url: string): Promise<void>
   /** Files or folders dropped on the window, with where (in CSS pixels from its top left). */
   onDrop(handler: (paths: string[], x: number, y: number) => void): Promise<() => void>
   /** Tells the shell how wide the sidebar is, so the pages over the stage start where it ends. */
   setSidebar(width: number): Promise<number>
   /** Shows a view of the stage: `terminals`, `hub` or `web:/chat`. */
   show(view: string): Promise<void>
+  /** Which view of the stage shows now, in the same words. */
+  current(): Promise<string>
   /** The desktop mods in `~/.hq/desktop/mods/`, and the owner's Turn on, Turn off or Not now. */
   mods(): Promise<ModsView>
   setMod(id: string, on: boolean): Promise<ModsView>

@@ -1,0 +1,1 @@
+**The branch line in the desktop sidebar is more honest.** A folder with `git init` and no commit yet now shows its branch, a branch whose upstream was deleted (a merged pull request) says `gone` instead of silently showing nothing, and the tooltip names the upstream and says the ahead/behind counts are from the last fetch.
