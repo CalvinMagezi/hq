@@ -210,7 +210,7 @@ private fun BackButton(label: String?, onBack: () -> Unit) {
 @Composable
 private fun GreenPill(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
-        modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
+        modifier.heightIn(min = 48.dp).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = HqType.BodySmBold, color = if (enabled) Mts.OnGreen else Mts.InkMuted) }
 }
@@ -267,10 +267,10 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
         var blocksOpen by remember(note.path) { mutableStateOf(false) }
         var commentsOpen by remember(note.path) { mutableStateOf(false) }
         Row(Modifier.padding(horizontal = 8.dp)) {
-            androidx.compose.material3.TextButton({ blocksOpen = true }, Modifier.heightIn(min = 40.dp)) {
+            androidx.compose.material3.TextButton({ blocksOpen = true }, Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.docblocks_open), style = HqType.BodySm, color = Mts.BrandBlue)
             }
-            if (kind != null) androidx.compose.material3.TextButton({ commentsOpen = true }, Modifier.heightIn(min = 40.dp)) {
+            if (kind != null) androidx.compose.material3.TextButton({ commentsOpen = true }, Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.comments_open), style = HqType.BodySm, color = Mts.BrandBlue)
             }
         }
@@ -530,7 +530,7 @@ private fun WritePage(w: WriteState, folders: List<String>, actions: NotesAction
                     keyboardOptions = HqKeyboard.Sentences,
                 )
                 Row(
-                    Modifier.padding(top = 8.dp, bottom = 12.dp).heightIn(min = 36.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onChooseFolder(true) }.padding(horizontal = 14.dp),
+                    Modifier.padding(top = 8.dp, bottom = 12.dp).heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onChooseFolder(true) }.padding(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(HqIcons.Folder, null, Modifier.size(18.dp), tint = Mts.Ink)

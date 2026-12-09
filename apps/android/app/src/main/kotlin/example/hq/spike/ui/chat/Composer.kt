@@ -77,12 +77,12 @@ private fun ItemChips(state: ChatUiState, actions: ChatActions) {
 @Composable
 private fun Chip(icon: ImageVector, label: String, removeLabel: String, onRemove: () -> Unit) {
     Row(
-        Modifier.heightIn(min = 36.dp).widthIn(max = 220.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).padding(start = 12.dp),
+        Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).padding(start = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(16.dp), tint = Mts.Ink)
         Text(label, style = HqType.ToolLine, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-        Box(Modifier.size(36.dp).clickable(role = Role.Button, onClickLabel = removeLabel, onClick = onRemove).semantics { contentDescription = removeLabel }, contentAlignment = Alignment.Center) {
+        Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = removeLabel, onClick = onRemove).semantics { contentDescription = removeLabel }, contentAlignment = Alignment.Center) {
             Icon(HqIcons.Close, null, Modifier.size(16.dp), tint = Mts.Ink)
         }
     }
@@ -100,7 +100,7 @@ private fun FileChips(files: List<PendingFile>, actions: ChatActions) {
             Row(
                 Modifier.heightIn(min = 48.dp).widthIn(max = 200.dp).clip(ChipShape).background(Mts.Surface100).border(1.dp, if (failed) Mts.DangerText else Mts.Hairline, ChipShape)
                     .then(if (file.retryable) Modifier.clickable(role = Role.Button, onClickLabel = "Try uploading ${file.name} again") { actions.onRetryFile(file.id) } else Modifier)
-                    .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+                    .padding(start = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(32.dp).background(Mts.Surface200, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
@@ -113,7 +113,7 @@ private fun FileChips(files: List<PendingFile>, actions: ChatActions) {
                         if (file.retryable) Text(stringResource(R.string.chat_retry), style = HqType.NavLabel, color = Mts.Ink)
                     }
                 }
-                Box(Modifier.size(36.dp).clickable(role = Role.Button, onClickLabel = "Remove ${file.name}") { actions.onRemoveFile(file.id) }.semantics { contentDescription = "Remove ${file.name}" }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = "Remove ${file.name}") { actions.onRemoveFile(file.id) }.semantics { contentDescription = "Remove ${file.name}" }, contentAlignment = Alignment.Center) {
                     Icon(HqIcons.Close, null, Modifier.size(20.dp), tint = Mts.Ink)
                 }
             }

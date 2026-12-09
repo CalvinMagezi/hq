@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import example.hq.spike.ui.chat.ActionRow
 import example.hq.spike.ui.chat.SheetFrame
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
 
 /** One row of a [SheetList]: either something to do, or a group that opens a second list. */
@@ -48,7 +49,7 @@ fun SheetListSheet(title: String, subtitle: String?, items: List<SheetItem>, bac
     var open by remember { mutableStateOf<SheetGroup?>(null) }
     SheetFrame(onClose, top = top) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-            Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1)
+            Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, modifier = Modifier.asHeading())
             if (!subtitle.isNullOrBlank()) Text(subtitle, style = HqType.Caption, color = Mts.InkMuted, maxLines = 1)
         }
         Column(Modifier.verticalScroll(rememberScrollState())) {

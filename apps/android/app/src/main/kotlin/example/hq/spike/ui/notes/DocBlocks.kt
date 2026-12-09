@@ -99,7 +99,7 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
                                 Column(Modifier.fillMaxWidth().clickable { editing = BlockEdit.Change(row) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
                                     Text(row.kind, style = HqType.Caption, color = Mts.InkMuted)
                                     Text(row.src, style = HqType.BodySm, color = Mts.Ink, maxLines = PREVIEW_LINES, overflow = TextOverflow.Ellipsis)
-                                    TextButton({ editing = BlockEdit.Add(row) }, Modifier.heightIn(min = 40.dp)) { Text(stringResource(R.string.docblocks_add_below), style = HqType.BodySm, color = Mts.BrandBlue) }
+                                    TextButton({ editing = BlockEdit.Add(row) }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.docblocks_add_below), style = HqType.BodySm, color = Mts.BrandBlue) }
                                 }
                             }
                             item {

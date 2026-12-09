@@ -33,6 +33,7 @@ import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
 import java.time.Instant
 
@@ -44,7 +45,7 @@ fun BriefingPage(b: BriefingUi, onClose: () -> Unit, onRetry: () -> Unit, onTask
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconAction(HqIcons.ArrowBack, "Back", iconSize = 24.dp, onClick = onClose)
             Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                Text(BriefingWords.title(rememberWords()), style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1)
+                Text(BriefingWords.title(rememberWords()), style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, modifier = Modifier.asHeading())
                 Text(b.name, style = HqType.Caption, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -95,7 +96,7 @@ private fun Body(b: Briefing, name: String, onTask: (BriefTask) -> Unit, onNote:
 
 @Composable
 private fun Label(text: String) {
-    Text(text.uppercase(), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp))
+    Text(text.uppercase(), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.asHeading().padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp))
 }
 
 @Composable

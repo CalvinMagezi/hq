@@ -157,7 +157,7 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
 fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (String) -> Unit = {}) {
     val go = LocalGoTo.current
     val blocks = rememberBlockActions(state, actions)
-    val pickers = rememberSystemPickers(actions.onFiles)
+    val pickers = rememberSystemPickers(actions.onFiles, actions.onNotice)
     Box(Modifier.fillMaxSize()) {
         when (val page = state.page) {
             is Page.SelectText -> SelectTextPage(page.text, actions.onClosePage)
@@ -340,7 +340,7 @@ internal fun MessageItem(m: UiMessage, state: ChatUiState, actions: ChatActions,
 @Composable
 private fun LatestPill(modifier: Modifier, label: Int, onClick: () -> Unit) {
     Row(
-        modifier.heightIn(min = 44.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
+        modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).clickable(role = Role.Button, onClick = onClick).padding(start = 14.dp, end = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(label), style = HqType.ToolLine, color = Mts.Ink)

@@ -112,7 +112,7 @@ private fun NoteChip(path: String, state: ChipState, onClick: () -> Unit) {
     }
     val dim = state != ChipState.Ready
     Row(
-        Modifier.heightIn(min = 36.dp).clip(CircleShape).chipBorder(missing).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
+        Modifier.heightIn(min = 48.dp).clip(CircleShape).chipBorder(missing).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (missing) Icon(HqIcons.Warning, null, Modifier.size(16.dp), tint = Mts.Amber) else Icon(HqIcons.Notes, null, Modifier.size(16.dp), tint = if (dim) Mts.InkMuted else Mts.Ink)
@@ -123,7 +123,7 @@ private fun NoteChip(path: String, state: ChipState, onClick: () -> Unit) {
 @Composable
 private fun MoreChip(count: Int, onClick: () -> Unit) {
     Row(
-        Modifier.heightIn(min = 36.dp).clip(CircleShape).chipBorder(false).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
+        Modifier.heightIn(min = 48.dp).clip(CircleShape).chipBorder(false).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { Text("+$count more", style = HqType.ToolLine, color = Mts.InkMuted, maxLines = 1) }
 }

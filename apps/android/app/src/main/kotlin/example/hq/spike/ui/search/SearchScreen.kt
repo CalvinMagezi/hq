@@ -69,6 +69,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 import example.hq.spike.ui.theme.HqKeyboard
@@ -266,7 +267,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(ui: SearchUi,
 
     if (all || ui.scope == SearchScope.Notes) {
         ui.tagTopic?.let { t ->
-            item(key = "h-tag") { Text(stringResource(R.string.search_tag_group), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) }
+            item(key = "h-tag") { Text(stringResource(R.string.search_tag_group), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.asHeading().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp)) }
             item(key = "tag-${t.ref.id}") { TagTopicRow(t) { pick { goes.onTagTopic(t.ref) } } }
         }
         if (ui.notes.isNotEmpty() || ui.loading) item(key = "h-notes") { GroupHeader(SearchScope.Notes, ui.notes.size, ui.notes.size > cap) { actions.onScope(SearchScope.Notes) } }

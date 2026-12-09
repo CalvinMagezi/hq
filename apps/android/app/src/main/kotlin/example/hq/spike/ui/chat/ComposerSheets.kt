@@ -75,16 +75,18 @@ internal fun SheetFrame(onClose: () -> Unit, top: androidx.compose.ui.unit.Dp?, 
 }
 
 /** The system pickers. Registered where the screen stays composed: a launcher registered inside the sheet is unregistered when the sheet closes, before the picker returns. */
-class SystemPickers(val photos: () -> Unit, val files: () -> Unit)
+class SystemPickers(val photos: () -> Unit, val files: () -> Unit, val camera: () -> Unit = {})
 
 @Composable
-fun rememberSystemPickers(onFiles: (List<android.net.Uri>) -> Unit): SystemPickers {
+fun rememberSystemPickers(onFiles: (List<android.net.Uri>) -> Unit, onNotice: (String) -> Unit = {}): SystemPickers {
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { onFiles(it) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { onFiles(it) }
-    return remember(photos, files) {
+    val camera = rememberChatCamera({ onFiles(listOf(it)) }, onNotice)
+    return remember(photos, files, camera) {
         SystemPickers(
             photos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             files = { files.launch(arrayOf("*/*")) },
+            camera = camera,
         )
     }
 }
@@ -101,7 +103,9 @@ fun AddSheet(actions: ChatActions, pickers: SystemPickers) {
                 Tile(HqIcons.Tasks, "A task", Modifier.weight(1f)) { actions.onPickKind(ContextRef.Kind.Task) }
             }
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Tile(HqIcons.Camera, "A photo", Modifier.weight(1f)) { actions.onCloseAdd(); pickers.photos() }
+                // The camera icon opens the camera; the gallery has its own tile.
+                Tile(HqIcons.Camera, "Camera", Modifier.weight(1f)) { actions.onCloseAdd(); pickers.camera() }
+                Tile(HqIcons.Image, "A photo", Modifier.weight(1f)) { actions.onCloseAdd(); pickers.photos() }
                 Tile(HqIcons.File, "A file", Modifier.weight(1f)) { actions.onCloseAdd(); pickers.files() }
             }
         }

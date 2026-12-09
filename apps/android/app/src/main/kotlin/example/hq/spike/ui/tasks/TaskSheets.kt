@@ -111,7 +111,7 @@ fun QuickAddSheet(q: QuickState, today: LocalDate, edge: HqClient.EdgeWorker?, a
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     parsed.understood.forEach { u ->
                         Row(
-                            Modifier.heightIn(min = 36.dp).clip(CircleShape).background(Mts.Surface200).clickable(role = Role.Button, onClickLabel = w.s(R.string.tasks_remove_chip, u.label)) { actions.onQuick(q.copy(text = without(q.text, u.range))) }.padding(start = 14.dp, end = 8.dp),
+                            Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).clickable(role = Role.Button, onClickLabel = w.s(R.string.tasks_remove_chip, u.label)) { actions.onQuick(q.copy(text = without(q.text, u.range))) }.padding(start = 14.dp, end = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                         ) { Text(u.label, style = HqType.BodySmBold, color = Mts.Ink); Icon(HqIcons.Close, null, Modifier.size(18.dp), tint = Mts.Ink) }
                     }
