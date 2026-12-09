@@ -1,0 +1,1 @@
+**A kept draft opens with the caret at its end.** Leave the chat with half a message in the box, come back, and what you type next went in front of the old words. The caret now sits after them, unless you had put it somewhere yourself.
