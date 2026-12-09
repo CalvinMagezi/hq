@@ -15,6 +15,7 @@ import { agentMark as agentMarkOf } from './agentmark'
 import { closeKeyDoes, installRowKeys, isTerminalInput } from './keyboard'
 import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
+import { visibleOnly } from '../visible'
 import * as recent from './recent'
 import { reorderable } from './reorder'
 import * as side from './sidebar'
@@ -29,6 +30,8 @@ function scrollOf(...els: HTMLElement[]): () => void {
 
 const POLL_MS = 1500
 const SUGGEST_MS = 120
+/** One look in this many also reads the mods folder. */
+const MODS_EVERY = 4
 /** Terminals of other tabs kept attached and out of sight. Each holds its scrollback in memory. */
 const KEEP_HIDDEN = 8
 
@@ -1184,12 +1187,15 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   drawOffices()
 
   // ---- keeping up ----------------------------------------------------------------------------
+  // The mods folder changes when the owner asks HQ for one, not every second, so it is read on
+  // every fourth look (and at once after a press in the mods panel, which answers with its own view).
+  let looks = 0
   async function refresh(): Promise<void> {
     if (busy || stopped) return
     busy = true
     try {
       show(await backend.view())
-      showMods(await backend.mods())
+      if (looks++ % MODS_EVERY === 0) showMods(await backend.mods())
     } catch (e) {
       footEl.textContent = plainError(e)
     } finally {
@@ -1230,7 +1236,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     clockTimer = setTimeout(tickClock, untilNextMinute(Date.now()))
   }
   tickClock()
-  const timers = [beat, setInterval(() => void refresh(), POLL_MS)]
+  // A hidden window does not poll; coming back (`wake`, above) looks at once.
+  const timers = [beat, setInterval(visibleOnly(doc, () => void refresh()), POLL_MS)]
   void backend.onPane((event) => (watched?.term.id === event.pane ? watched.term : terms.get(event.pane))?.handle(event)).then((u) => unlisteners.push(u))
   void backend.onCommand(run).then((u) => unlisteners.push(u))
   // Files dropped from Finder: on the sidebar a folder becomes a space; on a terminal the paths are

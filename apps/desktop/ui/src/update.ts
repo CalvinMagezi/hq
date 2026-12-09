@@ -327,6 +327,11 @@ export function startUpdateControl(doc: Document, backend: UpdateBackend): void 
 
   const refresh = async () => {
     clearTimeout(timer)
+    // Nobody sees the pill in a hidden window; the visibility handler below looks when it returns.
+    if (doc.hidden) {
+      timer = setTimeout(refresh, POLL_MS)
+      return
+    }
     try {
       last = await backend.status()
     } catch {
