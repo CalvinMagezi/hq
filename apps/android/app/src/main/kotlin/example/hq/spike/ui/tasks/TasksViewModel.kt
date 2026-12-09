@@ -215,7 +215,7 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         onToggleGroup = { k -> _state.update { it.copy(expanded = if (k in it.expanded) it.expanded - k else it.expanded + k) } },
         onToggleWaitingGroup = { k -> _state.update { it.copy(waitingOpen = WaitingGroups.toggleOpen(it.waitingOpen, k, it.waitingGroups)) } },
         onDone = ::done, onTomorrow = ::tomorrow, onUndo = ::undoLast, onDismissLine = { _state.update { it.copy(line = null) }; undo = null },
-        onOpen = ::open, onClose = { _state.update { it.copy(detail = null) } }, onMarkDone = { _state.value.detail?.task?.let(::done); _state.update { it.copy(detail = null) } },
+        onOpen = ::open, onClose = ::closeDetail, onMarkDone = { _state.value.detail?.task?.let(::done); _state.update { it.copy(detail = null) } },
         onPrompt = { p -> detail { it.copy(prompt = p) } },
         onDraft = { d -> detail { it.copy(drafts = it.drafts + ((it.prompt ?: COMMENT_DRAFT) to d)) } }, onSendBack = ::sendBack,
         onStatus = { s -> patchDetail(JSONObject().put("status", s)) }, onPriority = { p -> patchDetail(JSONObject().put("priority", p ?: JSONObject.NULL)) },
@@ -607,8 +607,16 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Words typed on a task's page and not sent, so Back (or a link that moves on) does not throw them away. */
+    private val keptDrafts = KeptDrafts()
+
+    private fun closeDetail() {
+        _state.value.detail?.let { keptDrafts.keep(it.task.id, it.drafts) }
+        _state.update { it.copy(detail = null) }
+    }
+
     private fun open(t: TaskItem) {
-        _state.update { it.copy(detail = TaskDetail(t)) }
+        _state.update { it.copy(detail = TaskDetail(t, drafts = keptDrafts.of(t.id))) }
         if (t.archivedAt != null) { detailOf(t.id) { it.copy(loading = false) }; return }
         viewModelScope.launch {
             val subs = try { client.tasks(parentId = t.id) } catch (e: HqUnavailable) { emptyList() }
