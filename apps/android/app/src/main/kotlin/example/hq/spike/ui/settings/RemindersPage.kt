@@ -111,7 +111,7 @@ internal fun RemindersPage() {
     var failure by remember { mutableStateOf<String?>(null) }
     var showText by remember { mutableStateOf(AlertPoster.showReminderText(context)) }
     var reload by remember { mutableStateOf(0) }
-    LaunchedEffect(finished, reload) {
+    example.hq.spike.ui.shell.LaunchedWhileStarted(finished, reload) {
         while (true) {
             read = try { RemindersRead.Got(client.reminders(done = finished)) } catch (e: HqUnavailable) { RemindersRead.Offline(if (e.status > 0) RouteFailure(e.status, e.serverMessage) else null) }
             delay(POLL_MS)

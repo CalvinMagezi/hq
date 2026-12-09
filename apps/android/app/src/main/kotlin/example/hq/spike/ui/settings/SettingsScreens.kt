@@ -897,10 +897,10 @@ private fun PairApp(ui: SettingsUi, actions: SettingsActions) {
     val pair = ui.pair ?: return
     val platform = pair.platform
     val context = androidx.compose.ui.platform.LocalContext.current
-    val left by produceState(pair.expiresAt - Instant.now().epochSecond, pair.code) {
+    val left by example.hq.spike.ui.shell.produceStateWhileStarted(pair.expiresAt - Instant.now().epochSecond, pair.code) {
         while (true) { value = (pair.expiresAt - Instant.now().epochSecond).coerceAtLeast(0); delay(1_000) }
     }
-    LaunchedEffect(pair.code) { while (true) { actions.onPairPoll(); delay(PAIR_POLL_MS) } }
+    example.hq.spike.ui.shell.LaunchedWhileStarted(pair.code) { while (true) { actions.onPairPoll(); delay(PAIR_POLL_MS) } }
     val expired = left <= 0
     val w = example.hq.spike.ui.shell.rememberWords()
     Page {
@@ -953,7 +953,7 @@ internal fun TextLink(text: String, color: Color, enabled: Boolean = true, onCli
 @Composable
 private fun Devices(ui: SettingsUi, actions: SettingsActions) {
     val code = ui.deviceCode
-    val left by produceState(0L, code) {
+    val left by example.hq.spike.ui.shell.produceStateWhileStarted(0L, code) {
         while (code != null) { value = (code.expiresAt - Instant.now().epochSecond).coerceAtLeast(0); delay(1_000) }
     }
     Page {

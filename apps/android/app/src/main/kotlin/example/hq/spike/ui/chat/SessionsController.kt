@@ -5,11 +5,11 @@ import example.hq.spike.R
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.setSessionDrive
+import example.hq.spike.data.pollWhileShown
 import example.hq.spike.data.unwatchSession
 import example.hq.spike.data.watchedSessions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -49,12 +49,8 @@ class SessionsController(
         val id = state.value.threadId ?: return
         state.update { it.copy(sessions = it.sessions.copy(open = true)) }
         poll?.cancel()
-        poll = scope.launch {
-            while (true) {
-                refresh(id)
-                delay(SESSIONS_POLL_MS)
-            }
-        }
+        // Only while the app is in front: a sheet left open must not keep asking HQ with the screen off.
+        poll = scope.launch { pollWhileShown(SESSIONS_POLL_MS) { refresh(id) } }
     }
 
     fun close() {
