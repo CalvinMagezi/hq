@@ -89,6 +89,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
@@ -526,6 +527,7 @@ private fun WritePage(w: WriteState, folders: List<String>, actions: NotesAction
                 BasicTextField(
                     value = w.title, onValueChange = actions.onTitle, textStyle = HqType.H2.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (w.title.isEmpty()) Text(stringResource(R.string.notes_title), style = HqType.H2, color = Mts.InkMuted); inner() } },
+                    keyboardOptions = HqKeyboard.Sentences,
                 )
                 Row(
                     Modifier.padding(top = 8.dp, bottom = 12.dp).heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onChooseFolder(true) }.padding(horizontal = 14.dp),
@@ -545,6 +547,7 @@ private fun WritePage(w: WriteState, folders: List<String>, actions: NotesAction
                     value = w.text, onValueChange = actions.onText, textStyle = HqType.Body.copy(color = Mts.Ink, lineHeight = 26.sp), cursorBrush = SolidColor(Mts.BrandGreen), visualTransformation = MarkdownTransformation,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
                     decorationBox = { inner -> Box { if (w.text.text.isEmpty()) Text(stringResource(R.string.notes_start_writing), style = HqType.Body.copy(lineHeight = 26.sp), color = Mts.InkMuted); inner() } },
+                    keyboardOptions = HqKeyboard.Sentences,
                 )
             }
         }
@@ -618,6 +621,8 @@ private fun FolderChooser(w: WriteState, folders: List<String>, actions: NotesAc
             value = find, onValueChange = { find = it }, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner -> Box { if (find.isEmpty()) Text(stringResource(R.string.notes_find_a_folder), style = HqType.Body, color = Mts.InkMuted); inner() } },
+            keyboardOptions = HqKeyboard.Search,
+            keyboardActions = HqKeyboard.searchActions(),
         )
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             items(shown, key = { it }) { folder ->

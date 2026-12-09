@@ -41,6 +41,8 @@ import example.hq.spike.R
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.theme.rememberFieldText
 
 private val FieldShape = RoundedCornerShape(24.dp)
 private val ChipShape = RoundedCornerShape(12.dp)
@@ -150,8 +152,9 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
         LaunchedEffect(state.focusDraft) { if (state.focusDraft > 0) { focus.requestFocus(); keyboard?.show() } }
         LaunchedEffect(state.composerSent) { if (state.composerSent > 0) { focusManager.clearFocus(); keyboard?.hide() } }
+        val field = rememberFieldText(state.draft, actions.onDraft)
         BasicTextField(
-            value = state.draft, onValueChange = actions.onDraft, textStyle = HqType.Body.copy(color = Mts.Ink),
+            value = field.value, onValueChange = field.onChange, textStyle = HqType.Body.copy(color = Mts.Ink),
             cursorBrush = SolidColor(Mts.Ink), maxLines = MAX_LINES,
             modifier = Modifier.weight(1f).focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
                 .border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
@@ -161,6 +164,7 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
                     inner()
                 }
             },
+            keyboardOptions = HqKeyboard.Sentences,
         )
         // Off the record sits by the send button; an edit keeps the edited message's marks, so it is not offered then.
         if (state.editing == null) OffRecordToggle(state.offRecord, actions.onToggleOffRecord)

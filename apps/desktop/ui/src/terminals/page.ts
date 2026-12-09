@@ -12,8 +12,8 @@ import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as office from './office'
 import { agentMark as agentMarkOf } from './agentmark'
-import { installRowKeys } from './keyboard'
-import { PaneTerm, setLook } from './pane'
+import { closeKeyDoes, installRowKeys, isTerminalInput } from './keyboard'
+import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
 import * as recent from './recent'
 import { reorderable } from './reorder'
@@ -188,12 +188,20 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** Shows or hides a panel (`which` defaults to the one last shown). Callers follow with `placeChanged`. */
   function setTests(on: boolean, which: office.Panel = panel): void {
     tests = on
+    if (on) releaseKeys()
     panel = which
     testsEl.hidden = !(on && which === 'tests')
     fleetEl.hidden = !(on && which === 'fleet')
     lastTests = ''
     lastFleet = ''
     if (on && view) paintPanel(view)
+  }
+
+  /** Takes the keyboard off a terminal that is about to be hidden (a panel, or another view, covers it). The sidebar
+   * does not take focus when it is clicked, so otherwise what is typed next goes to a shell nobody can see. */
+  function releaseKeys(): void {
+    const a = doc.activeElement
+    if (isTerminalInput(a)) (a as HTMLElement).blur()
   }
 
   function closeTests(): void {
@@ -387,10 +395,40 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     void act({ type: 'focus', pane })
   }
 
+  /** Cmd W. Over a panel or a helper's view it puts that away, as it does for any panel on a Mac: the shell it
+   * would close is hidden beneath and nobody chose it. On a pane with an agent in it the first press asks (the same
+   * two steps as the close buttons), and the second, within a few seconds, ends it. */
+  let askedClose: { pane: string; lapse: ReturnType<typeof setTimeout> } | undefined
+  function closePaneKey(pane: string): void {
+    const agent = view ? agentRows(view).find((r) => r.pane === pane) : undefined
+    const does = closeKeyDoes({ helperOpen: !!watched && !helperView.hidden, panelOpen: tests, hasAgent: !!agent, asked: askedClose?.pane === pane })
+    if (does === 'helper') return closeHelper()
+    if (does === 'panel') return closeTests()
+    if (askedClose) clearTimeout(askedClose.lapse)
+    if (does === 'ask') {
+      const words = `Press Cmd W again to end ${agent?.agent ?? 'the agent'}.`
+      footEl.textContent = words
+      askedClose = {
+        pane,
+        lapse: setTimeout(() => {
+          askedClose = undefined
+          if (footEl.textContent === words) footEl.textContent = ''
+        }, 3500),
+      }
+      return
+    }
+    askedClose = undefined
+    void act({ type: 'close_pane', pane })
+  }
+
   function run(command: string): void {
     const layout = view?.layout
     const space = layout && activeSpace(layout)
     const tab = activeTab(space)
+    // The View menu's zoom keys: the menu takes them before the page can see the keys themselves.
+    if (command === 'zoom_in') return changeZoom(1)
+    if (command === 'zoom_out') return changeZoom(-1)
+    if (command === 'zoom_reset') return changeZoom(0)
     if (command === 'new_space') return openNewSpace()
     if (command === 'toggle_sidebar') return setSide(side.toggled(sidebar))
     if (command === 'toggle_office') return void goTo(office.other(offices, where()))
@@ -408,7 +446,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
     if (command === 'split_right') return go({ type: 'split', pane, dir: 'right' })
     if (command === 'split_down') return go({ type: 'split', pane, dir: 'down' })
-    if (command === 'close_pane') return go({ type: 'close_pane', pane })
+    if (command === 'close_pane') return closePaneKey(pane)
     if (command.startsWith('tab:')) {
       const target = tabForNumber(space, Number(command.slice(4)))
       return target ? go({ type: 'show_tab', tab: target.id }) : undefined
@@ -853,6 +891,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.el.classList.toggle('focus', id === tab?.focus)
       t.el.classList.toggle('solo', solo)
     }
+    // HQ's web app (or the control page) is in front: the terminals are hidden, so nothing here takes the keyboard.
+    if (current !== 'terminals') return
     // A helper's view is in front: the keyboard stays with it once it is taken over, else nowhere.
     if (watched) {
       if (hvTake.hidden) watched.term.focus()
@@ -1213,6 +1253,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       current = name
       if (name !== 'terminals') {
         expectOwn = false
+        releaseKeys()
         setTests(false)
       } else if (expectOwn) {
         expectOwn = false
@@ -1233,7 +1274,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     .then((name) => {
       if (name === current) return
       current = name
-      if (name !== 'terminals') setTests(false)
+      if (name !== 'terminals') {
+        releaseKeys()
+        setTests(false)
+      }
       placeChanged()
     })
     .catch(() => undefined)

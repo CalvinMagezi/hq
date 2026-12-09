@@ -42,6 +42,9 @@ object TurnUndo {
 
     fun body(turn: String): JSONObject = JSONObject().put("message_id", turn)
 
+    /** What HQ last said Undo would take back, per reply, so a row scrolled back into view does not ask again at once. */
+    val known = RowCache<Int>(ttlMs = 60_000)
+
     /**
      * What one press did: notes put back, notes sent to the Trash (made by HQ), topic moves undone, cleared items brought back, and
      * everything left as it was.
@@ -73,11 +76,12 @@ fun ChangedNotesLine(changed: ChangedNotes, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val client = remember { HqServices.get(context).client }
     val scope = rememberCoroutineScope()
-    var undoable by remember(changed.turn) { mutableIntStateOf(0) }
+    var undoable by remember(changed.turn) { mutableIntStateOf(TurnUndo.known.last(changed.turn) ?: 0) }
     var said by remember(changed.turn) { mutableStateOf<String?>(null) }
     var busy by remember(changed.turn) { mutableStateOf(false) }
     LaunchedEffect(changed.turn) {
-        undoable = try { TurnUndo.undoable(client.json(TurnUndo.path(changed.turn))) } catch (e: HqUnavailable) { 0 }
+        if (TurnUndo.known.fresh(changed.turn) != null) return@LaunchedEffect
+        undoable = try { TurnUndo.undoable(client.json(TurnUndo.path(changed.turn))).also { TurnUndo.known.put(changed.turn, it) } } catch (e: HqUnavailable) { 0 }
     }
     val label = stringResource(R.string.chat_changed_undo_label)
     Row(modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -109,6 +113,8 @@ fun ChangedNotesLine(changed: ChangedNotes, modifier: Modifier = Modifier) {
                             } catch (e: HqUnavailable) {
                                 context.getString(R.string.chat_changed_failed)
                             }
+                            // Whatever was taken back, what Undo can do now is not what it could.
+                            TurnUndo.known.forget(changed.turn)
                             busy = false
                         }
                     }

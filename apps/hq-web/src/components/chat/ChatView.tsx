@@ -35,6 +35,7 @@ import { paneShowsRequests } from '~/lib/workPane'
 import { useQuery } from '@tanstack/react-query'
 import { fetchSettings } from '~/lib/settingsApi'
 import { FOCUS_DELAY_MS, type Editing } from './chatViewTypes'
+import { caretToEndOfKeptDraft } from './caret'
 import { useAwayCard } from './useAwayCard'
 import { sessionWorkInfo } from '~/lib/workRows'
 import { TopicsUiContext } from './TopicsContext'
@@ -108,7 +109,12 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const input = draft.text
   const drop = useFileDrop(addFiles)
 
-  const focusInput = () => setTimeout(() => inputRef.current?.focus({ preventScroll: true }), FOCUS_DELAY_MS)
+  // A draft kept from before (another place, a reload) opens with the caret at its start: put it at the end.
+  const focusInput = () =>
+    setTimeout(() => {
+      inputRef.current?.focus({ preventScroll: true })
+      caretToEndOfKeptDraft(inputRef.current)
+    }, FOCUS_DELAY_MS)
 
   useChatOpen(active, threadId, activeThreadId, focusInput)
 

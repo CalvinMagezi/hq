@@ -19,7 +19,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.Motion
 import example.hq.spike.ui.theme.Mts
 
 /**
@@ -64,11 +69,14 @@ fun MoreMenuLayer(
 ) {
     BackHandler(onBack = onClose)
     val label = stringResource(R.string.more_menu)
+    // The dim and the menu fade in over [Motion.FAST_MS], each on its own so no full-screen layer is needed.
+    val appear = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { appear.animateTo(1f, tween(Motion.FAST_MS, easing = Motion.Enter)) }
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = appear.value }.background(Scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose))
         val shape = RoundedCornerShape(16.dp)
         Column(
-            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 60.dp, end = 8.dp).width(272.dp)
+            Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 60.dp, end = 8.dp).width(272.dp).graphicsLayer { alpha = appear.value }
                 .background(Mts.Surface100, shape).border(1.dp, Mts.Line, shape).padding(6.dp)
                 .semantics { contentDescription = label }.testTag("more-menu"),
         ) {

@@ -29,6 +29,7 @@ import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private const val TASK_BLOCKED = "blocked"
 private const val TASK_REVIEW = "ready_for_review"
@@ -65,7 +66,7 @@ private fun NoteBox(ui: HelpersUi, actions: HelpersActions) {
     val shape = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().heightIn(min = 72.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text(stringResource(R.string.coder_note_hint), style = HqType.Caption, color = Mts.InkMuted)
-        BasicTextField(ui.jobNote, actions.onJobNote, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+        BasicTextField(ui.jobNote, actions.onJobNote, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
     }
 }
 
