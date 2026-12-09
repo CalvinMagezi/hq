@@ -2561,6 +2561,7 @@ chat_off_record_on: "Off the record: HQ keeps this out of its memory, summaries 
 chat_off_record_off: "Send off the record"
 chat_off_record_label: "Off the record"
 chat_off_record_waits: "Off-the-record messages send only while HQ is reachable"
+chat_reply_waits: "A reply to a message can only be sent while HQ is reachable and has finished answering."
 chat_acted_for_you: "HQ acted for you"
 chat_via_mcp: "via {caller}"
 chat_via_mcp_title: "Asked through HQ's connector by an outside app"

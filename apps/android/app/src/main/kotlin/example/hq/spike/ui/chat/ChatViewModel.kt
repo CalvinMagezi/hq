@@ -283,7 +283,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (marks.offRecord) return _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_off_record_waits))) }
             if (marks.replyTo == null) return queue(clientId, text, sendFiles, sendContexts, fromComposer, marks.topic)
         }
-        if (!s.connected || s.running) return
+        if (!s.connected || s.running) {
+            // A reply to one message cannot wait in line (the outbox keeps plain words). Send looked pressable, so say why nothing happened.
+            if (marks.replyTo != null && fromComposer) _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_reply_waits))) }
+            return
+        }
         pending += clientId
         lastQuestion = LastQuestion(s.threadId, text, sendFiles, sendContexts)
         val kept = if (replaceFrom == null) s.messages else s.messages.takeWhile { it.id != replaceFrom }
