@@ -45,6 +45,16 @@ const QUEUE_DEPTH: usize = 100;
 const INBOX_SOURCE: &str = "edge-worker-dispatch";
 /// The Inbox item that asks for the first task's yes; allowing it gives that yes.
 pub const FIRST_TASK_KEY: &str = "edge-worker-dispatch-first-task";
+/// The Inbox item that asks the owner to allow one repository: the key ends with its name.
+const REPO_KEY_PREFIX: &str = "edge-worker-dispatch-repo:";
+
+/// The repository an allow card is about, when `key` is one. The key ends in `#<task>`, so a
+/// card the owner dismissed does not stop a later job on the same repository from asking again.
+pub fn repo_of_allow_key(key: &str) -> Option<&str> {
+    let rest = key.strip_prefix(REPO_KEY_PREFIX)?;
+    let repo = rest.split('#').next().unwrap_or_default();
+    (!repo.is_empty()).then_some(repo)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -809,6 +819,47 @@ fn ask_for_first_confirmation(db: &Database, task: &t::Task, budget_usd: f64) {
         ),
     )
     .with_dedup_key(FIRST_TASK_KEY);
+    if let Err(e) = hq_db::value_items::emit(db, &item) {
+        tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
+    }
+}
+
+/// The card that lets the owner say yes to a repository whose workflows use secrets or previews.
+/// Allowing it (the Inbox answer route) confirms the repository and wakes the queue, so the job
+/// the owner already asked for starts without another message.
+pub(super) fn ask_to_allow_repo(db: &Database, report: &super::repos::RepoReport, task_id: &str) {
+    let mut why = Vec::new();
+    if !report.secrets.is_empty() {
+        why.push(format!(
+            "its workflows use these secrets: {}",
+            report.secrets.join(", ")
+        ));
+    }
+    if !report.previews.is_empty() {
+        why.push(format!(
+            "it deploys previews ({})",
+            report.previews.join(", ")
+        ));
+    }
+    if report.unchecked {
+        why.push("HQ could not read all of its workflow files".to_string());
+    }
+    let item = ValueItem::new(
+        INBOX_SOURCE,
+        ValueKind::ActionNeeded,
+        format!("Allow HQ Coder on {}", report.repo),
+        format!(
+            "You asked for a coding job on {}. HQ asks once because {}, and a pull request could \
+             run them. Allow it and the job starts now. HQ only pushes hq/ branches and never \
+             merges.",
+            report.repo,
+            why.join(" and ")
+        ),
+    )
+    .with_dedup_key(format!(
+        "{REPO_KEY_PREFIX}{}#{task_id}",
+        report.repo.to_ascii_lowercase()
+    ));
     if let Err(e) = hq_db::value_items::emit(db, &item) {
         tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
     }
