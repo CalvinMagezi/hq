@@ -157,7 +157,7 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
 fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (String) -> Unit = {}) {
     val go = LocalGoTo.current
     val blocks = rememberBlockActions(state, actions)
-    val pickers = rememberSystemPickers(actions.onFiles)
+    val pickers = rememberSystemPickers(actions.onFiles, actions.onNotice)
     Box(Modifier.fillMaxSize()) {
         when (val page = state.page) {
             is Page.SelectText -> SelectTextPage(page.text, actions.onClosePage)
