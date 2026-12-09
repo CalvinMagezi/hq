@@ -1,1 +1,3 @@
 **The terminal host sleeps when nothing happens.** It used to look for callers every 50 ms and check each open terminal's viewer every 250 ms, which was about 56 wake-ups a second with eight terminals open and cost the Mac battery for nothing. It now waits for a caller to connect and for a viewer to leave, and wakes about 8 times a second (measured on Linux). Typing, attaching and closing behave as before.
+
+It also fixes a rare empty screen: a terminal that printed and ended at once could be shown blank when you looked at it at that very moment, because output queued behind the first paint was dropped.

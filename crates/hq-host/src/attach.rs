@@ -195,6 +195,16 @@ fn send_loop(pane: &Pane, attached: Attached, w: &mut impl Write, done: &AtomicB
     }
     // A pane that ended before the viewer arrived has no `EXIT` coming through the stream.
     if let crate::pane::PaneStatus::Exited { code } = pane.status() {
+        // Output that arrived between the paint and this look is already queued (the exit is
+        // published only after the last of it): send it first, or a shell that printed and ended
+        // at once shows an empty screen.
+        while let Ok(frame) = frames.try_recv() {
+            if let Frame::Out(bytes) = frame
+                && write_chunked(w, KIND_OUT, &bytes).is_err()
+            {
+                return;
+            }
+        }
         let _ = write_frame(w, KIND_EXIT, &code.to_le_bytes());
         let _ = write_frame(w, KIND_CLOSE, b"exited");
         return;
