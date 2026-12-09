@@ -209,6 +209,9 @@ class ShareActivity : ComponentActivity() {
 
 internal enum class SharedStatus { Uploading, Ready, Failed, TooBig, Empty }
 
+/** What the files allow: send, wait for an upload, or retry or remove one first. */
+internal enum class SendGate { Go, Uploading, Fix, Nothing }
+
 internal data class SharedFile(
     val id: String,
     val uri: Uri,
@@ -229,10 +232,9 @@ private fun ShareSheet(
     var question by rememberSaveable { mutableStateOf(prefill) }
     val focusManager = LocalFocusManager.current
     val shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    val uploading = files.any { it.status == SharedStatus.Uploading }
-    val usable = files.any { it.status == SharedStatus.Ready }
-    // A passage needs no upload; files need at least one that went up, and none still going.
-    val canSend = !sending && (if (selected != null) true else usable && !uploading)
+    val gate = ShareRules.gate(files.map { it.status })
+    // A passage needs no upload; files need at least one that went up, none still going and none left failed.
+    val canSend = !sending && (if (selected != null) true else gate == SendGate.Go)
     val drag = rememberSheetDrag(onClose)
     SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
@@ -262,7 +264,7 @@ private fun ShareSheet(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    stringResource(if (sending) R.string.share_sending else if (uploading) R.string.share_uploading else R.string.share_send),
+                    stringResource(if (sending) R.string.share_sending else if (selected == null && gate == SendGate.Uploading) R.string.share_uploading else if (selected == null && gate == SendGate.Fix) R.string.share_fix_files else R.string.share_send),
                     style = HqType.BodySmBold, color = if (canSend) Mts.OnGreen else Mts.InkMuted,
                 )
             }

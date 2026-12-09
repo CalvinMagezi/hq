@@ -148,6 +148,7 @@ fun PickerSheet(picker: Picker, actions: ChatActions) {
         val hint = when {
             picker.results.isNotEmpty() -> null
             picker.loading -> "Looking…"
+            picker.failed -> stringResource(R.string.chat_picker_failed)
             isNote && picker.query.isBlank() -> "Type a few words to find a note."
             else -> "Nothing matches that."
         }
@@ -186,10 +187,10 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
     val header = stringResource(R.string.chat_msg_sheet_title) + if (time.isNotEmpty()) " · $time" else ""
     // Inside a topic page edit and regenerate are off: the server refuses them for a message that belongs to a topic.
     val inTopic = state.topics.page != null
-    val canRegenerate = isReply && !state.running && !inTopic && state.messages.lastOrNull()?.id == message.id
-    val canEdit = !isReply && !message.sending && !state.running && !inTopic
+    val canRegenerate = MessageSheetRules.canRegenerate(message, state.messages.lastOrNull(), state.running, inTopic)
     // Reply and star need the server's id, which a message still on its way does not have yet.
-    val saved = !message.id.startsWith("local-") && !message.sending && !message.queued
+    val saved = MessageSheetRules.saved(message)
+    val canEdit = MessageSheetRules.canEdit(message, state.running, inTopic)
     Box(Modifier.fillMaxSize()) {
         SheetScrim(drag)
         Column(Modifier.fillMaxSize()) {
