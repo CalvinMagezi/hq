@@ -28,7 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
@@ -311,9 +310,8 @@ private fun Field(
         Text(label, style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).onFocusChanged { focused = it.isFocused }, singleLine = singleLine,
-            keyboardOptions = KeyboardOptions(capitalization = capitalization, imeAction = if (singleLine) ImeAction.Next else ImeAction.Default), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+            keyboardOptions = HqKeyboard.Sentences.copy(capitalization = capitalization, imeAction = if (singleLine) ImeAction.Next else ImeAction.Default), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             decorationBox = { inner -> Box { if (value.isEmpty() && hint != null) Text(hint, style = HqType.BodySm, color = Mts.InkMuted); inner() } },
-            keyboardOptions = HqKeyboard.Sentences,
         )
     }
 }
