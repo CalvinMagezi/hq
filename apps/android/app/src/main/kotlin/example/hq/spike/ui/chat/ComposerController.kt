@@ -67,7 +67,8 @@ class ComposerController(
 
     fun choose(item: ContextRef) {
         search?.cancel()
-        state.update { s -> s.copy(picker = null, contexts = if (item in s.contexts) s.contexts else (s.contexts + item).takeLast(MAX_CONTEXT)) }
+        // The next thing to do is write the question: the message box takes focus and the keyboard comes up.
+        state.update { s -> s.copy(picker = null, focusDraft = s.focusDraft + 1, contexts = if (item in s.contexts) s.contexts else (s.contexts + item).takeLast(MAX_CONTEXT)) }
     }
 
     fun removeContext(item: ContextRef) = state.update { it.copy(contexts = it.contexts - item) }

@@ -30,7 +30,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,9 +131,12 @@ fun PickerSheet(picker: Picker, actions: ChatActions) {
     SheetFrame(actions.onClosePicker, top = PickerTop) {
         Text(if (isNote) "Pick a note" else "Pick a task", style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         val shape = RoundedCornerShape(24.dp)
+        // Notes list nothing until a few words are typed, so that box is ready for typing. Tasks list at once, and the keyboard would cover them.
+        val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+        if (isNote) LaunchedEffect(Unit) { focus.requestFocus() }
         BasicTextField(
             value = picker.query, onValueChange = actions.onPickerQuery, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
-            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
+            modifier = Modifier.focusRequester(focus).padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner -> Box { if (picker.query.isEmpty()) Text(if (isNote) "Search your notes" else "Search your tasks", style = HqType.Body, color = Mts.InkMuted); inner() } },
         )
         val hint = when {

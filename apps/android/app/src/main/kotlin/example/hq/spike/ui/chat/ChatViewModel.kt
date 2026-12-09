@@ -35,7 +35,7 @@ import example.hq.spike.data.note
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val services = HqServices.get(app)
     private val client = services.client
-    private val drafts = app.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)
+    private val drafts = DraftKeeper(PrefsDraftStore(app.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)), viewModelScope)
     private val starToasts = StarToastCount(app.getSharedPreferences(StarToastCount.PREFS, Context.MODE_PRIVATE))
     private var resultTimer: Job? = null
     private val _state = MutableStateFlow(ChatUiState())
@@ -94,7 +94,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onClosePicker = composer::closePicker, onChoose = composer::choose, onFiles = composer::addFiles, onRetryFile = composer::retry,
         onRemoveFile = composer::removeFile, onLongPress = { id -> _state.update { it.copy(pressed = id) } },
         onCloseSheet = { _state.update { it.copy(pressed = null) } }, onSelectText = { text -> _state.update { it.copy(pressed = null, page = Page.SelectText(text)) } },
-        onRegenerate = ::regenerate, onEditResend = ::editResend, onCancelEdit = { _state.update { s -> s.copy(editing = null, draft = "", files = s.files.filter { it.uri.isNotEmpty() }) } },
+        onRegenerate = ::regenerate, onEditResend = ::editResend, onCancelEdit = { _state.update(::leaveEdit) },
         onNoteMenu = { open -> _state.update { it.copy(noteMenu = open) } }, onTogglePin = noteFiles::togglePin,
         onExport = { _state.value.note?.let { n -> _state.update { it.copy(noteMenu = false) }; exporter.choose(n.path, n.title, n.body) } }, onExportFormat = exporter::start, onExportClose = exporter::close, onExportAgain = exporter::again,
         onLoadOlder = ::loadOlder, onLoadNewer = ::loadNewer, onToLatest = { viewModelScope.launch { toLatest() } }, onOffer = ::answerOffer, onScheduleOffer = ::scheduleOffer, onFewer = { id -> tellHq(id, "fewer", R.string.chat_pill_fewer_done) }, onNever = { id -> tellHq(id, "never", R.string.chat_pill_never_done) },
@@ -221,7 +221,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun setDraft(text: String) {
         _state.update { FollowUpChips.onDraftChanged(it, text) }
-        drafts.edit().putString(draftKey(_state.value.threadId), text).apply()
+        // The words of a message being edited are never kept as the draft: they would come back after a restart as if typed. The draft that was there is kept as it was.
+        if (_state.value.editing == null) drafts.save(draftKey(_state.value.threadId), text)
+    }
+
+    /** Leaves an edit: the box goes back to the draft that was there before, and the old message's files go. */
+    private fun leaveEdit(s: ChatUiState): ChatUiState =
+        s.afterEdit(drafts.read(draftKey(s.threadId)))
+
+    override fun onCleared() {
+        drafts.flush()
+        super.onCleared()
     }
 
     /** Text that came from outside (the share sheet): added after what is already typed, never over it. */
@@ -292,9 +302,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 scrollToBottom = it.scrollToBottom + 1,
                 composerSent = if (fromComposer) it.composerSent + 1 else it.composerSent,
             )
-            if (fromComposer) sent.copy(draft = "", contexts = emptyList(), files = emptyList(), replyingTo = null) else sent
+            // Sending an edit gives back the draft that was set aside; any other send empties the box.
+            if (fromComposer) sent.copy(draft = if (replaceFrom != null) drafts.read(draftKey(s.threadId)) else "", contexts = emptyList(), files = emptyList(), replyingTo = null) else sent
         }
-        if (fromComposer) drafts.edit().remove(draftKey(s.threadId)).apply()
+        if (fromComposer && replaceFrom == null) drafts.clear(draftKey(s.threadId))
         if (!services.connection.sendChat(withContext(text, sendContexts), s.threadId, clientId, replaceFrom, sendFiles, marks = marks)) markNotSent(clientId)
         else if (fromComposer) localOffers.maybeRepo(text)
     }
@@ -311,7 +322,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val sent = it.copy(failed = false, offerResult = null, scrollToBottom = it.scrollToBottom + 1, composerSent = if (fromComposer) it.composerSent + 1 else it.composerSent)
             if (fromComposer) sent.copy(draft = "", contexts = emptyList(), files = emptyList()) else sent
         }
-        if (fromComposer) drafts.edit().remove(draftKey(s.threadId)).apply()
+        if (fromComposer) drafts.clear(draftKey(s.threadId))
         mergeQueued()
         services.chatSender.pump()
     }
@@ -453,7 +464,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** The next send answers [id]; the field takes focus. */
     private fun replyTo(id: String) {
         if (_state.value.findMessage(id)?.takeIf { !it.id.startsWith("local-") } == null) return
-        _state.update { it.copy(pressed = null, replyingTo = id, editing = null, focusDraft = it.focusDraft + 1) }
+        // Replying while an edit is open ends the edit: the old message's words must not go out as the reply.
+        _state.update { leaveEdit(it).copy(pressed = null, replyingTo = id, focusDraft = it.focusDraft + 1) }
     }
 
     /** Stars a message at once and asks HQ; if HQ does not take it, the star goes back and a notice says so. */
@@ -588,7 +600,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     threadId = threadId, earlier = mainThreadId != null && threadId != mainThreadId, title = row?.title ?: it.title,
                     messages = shown, hasOlder = if (found != null) found.view.older != null else w?.hasOlder == true, hasNewer = if (found != null) found.view.newer != null else w?.hasNewer == true,
                     focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null), found) else it.topics,
-                    live = null, failed = false, draft = drafts.getString(draftKey(threadId), "").orEmpty(), contexts = emptyList(), files = emptyList(),
+                    live = null, failed = false, draft = drafts.read(draftKey(threadId)), contexts = emptyList(), files = emptyList(),
                     editing = null, replyingTo = null, offRecord = false, pressed = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(),
                 )
             }
@@ -682,7 +694,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         sessions.cancelPoll()
         _state.update {
-            ChatUiState(connected = it.connected, draft = drafts.getString(draftKey(null), "").orEmpty(), chats = it.chats, suggestions = it.suggestions, now = it.now, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
+            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
         }
         mergeQueued()
     }
@@ -691,7 +703,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
             it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false,
-                draft = drafts.getString(draftKey(id), "").orEmpty(), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone))
+                draft = drafts.read(draftKey(id)), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone))
         }
         sessions.cancelPoll()
         mergeQueued()
@@ -719,7 +731,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The app went out of sight: when, kept on this phone only, so the fold line can say how long the owner was away. */
-    fun left() = awayPrefs.edit().putLong(AWAY_LEFT, System.currentTimeMillis()).apply()
+    fun left() {
+        drafts.flush()
+        awayPrefs.edit().putLong(AWAY_LEFT, System.currentTimeMillis()).apply()
+    }
 
     /** The app came to the front. */
     fun returned() = topicActions.returned(awayPrefs.getLong(AWAY_LEFT, 0L).takeIf { it > 0L }, System.currentTimeMillis())
