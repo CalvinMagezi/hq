@@ -64,8 +64,8 @@ pub fn running_build() -> crate::update::Build {
         git_sha: BUILD_SHA.get().cloned().unwrap_or_default(),
     }
 }
-/// The accept loop checks the stop flag this often.
-const ACCEPT_POLL: Duration = Duration::from_millis(50);
+/// The longest a quiet host sleeps before it looks at its stop flag.
+const ACCEPT_POLL: Duration = Duration::from_millis(250);
 /// After an unexpected accept error (out of descriptors, say) wait before retrying.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(200);
 /// Most text one `agent.read` returns. JSON escaping can double newlines and
@@ -272,13 +272,27 @@ impl Server {
                 }
             }
             if idle {
-                std::thread::sleep(ACCEPT_POLL);
+                self.wait_for_callers();
             }
         }
         // Stop the agents but leave them listed for the next start.
         self.host.shutdown();
         let _ = std::fs::remove_file(&self.path);
         let _ = std::fs::remove_file(&self.agent_path);
+    }
+
+    /// Sleeps until a caller connects on either socket, or `ACCEPT_POLL` passes (so `stop` is
+    /// seen). The host used to look every 50 ms whether anyone had come, which kept a quiet host
+    /// waking 20 times a second; this wakes only when someone connects.
+    fn wait_for_callers(&self) {
+        use nix::poll::{PollFd, PollFlags, poll};
+        use std::os::fd::AsFd;
+        let mut fds = [
+            PollFd::new(self.listener.as_fd(), PollFlags::POLLIN),
+            PollFd::new(self.agent_listener.as_fd(), PollFlags::POLLIN),
+        ];
+        // A failed wait (a signal, say) just means looking again at once.
+        let _ = poll(&mut fds, ACCEPT_POLL.as_millis() as u16);
     }
 
     fn admit(&self, stream: UnixStream, door: &Door) {

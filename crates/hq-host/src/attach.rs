@@ -44,8 +44,10 @@ pub const MAX_PAYLOAD: usize = 1024 * 1024;
 pub const DEFAULT_SCROLLBACK: usize = 5_000;
 /// Most scrollback rows a viewer may ask for.
 pub const MAX_SCROLLBACK: usize = 20_000;
-/// How often the sending side checks whether the viewer has gone.
-const POLL: Duration = Duration::from_millis(250);
+/// The longest the sending side sleeps without looking whether the viewer has gone. A viewer that
+/// leaves wakes it at once (`Pane::nudge_viewers`), so this is only the backstop: it used to be
+/// 250 ms, which kept every attached pane waking four times a second while nothing happened.
+const POLL: Duration = Duration::from_secs(30);
 
 pub fn write_frame(w: &mut impl Write, kind: u8, payload: &[u8]) -> std::io::Result<()> {
     debug_assert!(payload.len() <= MAX_PAYLOAD);
@@ -171,6 +173,7 @@ where
     };
     receive_loop(&pane, reader, &done);
     done.store(true, Ordering::SeqCst);
+    pane.nudge_viewers();
     let _ = sender.join();
     Ok(())
 }
@@ -208,6 +211,7 @@ fn send_loop(pane: &Pane, attached: Attached, w: &mut impl Write, done: &AtomicB
                 let _ = write_frame(w, KIND_CLOSE, b"exited");
                 return;
             }
+            Ok(Frame::Check) => {}
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => {
                 let _ = write_frame(w, KIND_CLOSE, b"too slow or detached");
