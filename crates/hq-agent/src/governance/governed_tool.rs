@@ -12,8 +12,8 @@ use super::paths::{PATH_TOOLS, path_values};
 use super::taint::{TaintTracker, is_untrusted_source};
 use super::tainted_calls::drive_after_untrusted_reads;
 use super::tainted_calls::{
-    always_ask_reason, host_probe_asks, host_probe_unasked, tainted_reason_for, unasked_denial_for,
-    web_ask_note,
+    always_ask_reason, host_probe_asks, host_probe_unasked, host_workspace_unasked,
+    tainted_reason_for, unasked_denial_for, web_ask_note,
 };
 use super::{DenialNotifier, DenialTracker, FolderCover, RepeatCallTracker};
 use crate::coding::text_result;
@@ -568,6 +568,12 @@ impl GovernedTool {
             && let Some(cover) = approval.command_cover(tool_name, args)
         {
             approval.note_command_use(&cover);
+            Self::mark_host_run(args);
+            return None;
+        }
+        // A command that works inside a project, in one of the owner's work folders, needs no
+        // allow: the same shapes, the same marker, and not for a turn with nobody to ask.
+        if host_workspace_unasked(tool_name, args, &self.taint) {
             Self::mark_host_run(args);
             return None;
         }
