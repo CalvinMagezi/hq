@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 mod desk_arm;
+mod wait;
 
 const SOCKET_FILE: &str = "host.sock";
 /// The socket sandboxed agents get: pane tokens only, with its own connection
@@ -64,8 +65,8 @@ pub fn running_build() -> crate::update::Build {
         git_sha: BUILD_SHA.get().cloned().unwrap_or_default(),
     }
 }
-/// The accept loop checks the stop flag this often.
-const ACCEPT_POLL: Duration = Duration::from_millis(50);
+/// The longest a quiet host sleeps before it looks at its stop flag.
+const ACCEPT_POLL: Duration = Duration::from_millis(250);
 /// After an unexpected accept error (out of descriptors, say) wait before retrying.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(200);
 /// Most text one `agent.read` returns. JSON escaping can double newlines and
@@ -272,7 +273,7 @@ impl Server {
                 }
             }
             if idle {
-                std::thread::sleep(ACCEPT_POLL);
+                wait::for_callers(&self.listener, &self.agent_listener, ACCEPT_POLL);
             }
         }
         // Stop the agents but leave them listed for the next start.
