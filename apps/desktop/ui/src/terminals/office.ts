@@ -47,9 +47,10 @@ export function placeOf(where: string): Place | undefined {
   const first = '/' + where.slice('web:/'.length).split('/')[0]
   const named = PLACES.find((p) => p.view === `web:${first}`)
   if (named) return named
-  // The web app's home and its settings (the gear in its own header) are the front office's, and
-  // its helpers page is the Terminals' Helpers section drawn by the web app.
-  if (first === '/' || first === '/settings') return PLACES[0]
+  // The web app's home is Chat's. Its settings (the gear in its own header) are in the front office
+  // but no row of the sidebar: lighting Chat there said the opposite of the page's own title. Its
+  // helpers page is the Terminals' Helpers section drawn by the web app.
+  if (first === '/') return PLACES[0]
   if (first === '/helpers') return PLACES.find((p) => p.view === 'terminals')
   return undefined
 }

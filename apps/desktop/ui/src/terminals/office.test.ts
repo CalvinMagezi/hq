@@ -25,6 +25,16 @@ describe('the places of each office', () => {
     expect(placeOf('web:/inbox/abc-1')?.view).toBe('web:/inbox')
     expect(placeOf('web:/helpers/h-1')?.view).toBe('terminals')
     expect(placeOf('web:/nowhere')).toBeUndefined()
+    expect(placeOf('web:/')?.view).toBe('web:/chat')
+  })
+
+  test('Settings is in the front office but lights no row, and is not where the office returns to', () => {
+    expect(placeOf('web:/settings')).toBeUndefined()
+    expect(placeOf('web:/settings/devices')).toBeUndefined()
+    expect(officeOf('web:/settings')).toBe('front')
+    const mem = { front: 'web:/notes', back: 'terminals' }
+    expect(remember(mem, 'web:/settings')).toBe(mem)
+    expect(landing(remember(mem, 'web:/settings'), 'front')).toBe('web:/notes')
     expect(placeOf('hub')?.label).toBe('This computer')
   })
 

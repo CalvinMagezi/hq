@@ -101,8 +101,10 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
 /// web app's own side rail and bottom bar are hidden. The window's sidebar is the one navigation
 /// (front office: Chat, Needs you, Notes and topics; back office: the workbench), so a second set of
 /// Vault and Chat links under it only contradicted it. The page's own header stays: its title, the
-/// connection line, Search, the balance and the gear that leads to Settings (which the gear shows at
-/// every width here, since the rail that held it is gone).
+/// connection line, Search, the balance and the gear that leads to Settings (which the gear shows from
+/// 360 px up here, since the rail that held it is gone; below that the "more" menu holds Settings and
+/// a second gear beside it only repeated it). The page's own clock is hidden: the sidebar has one, in
+/// this computer's time, and two clocks side by side could disagree.
 ///
 /// It is a constructed style sheet, which a page's content security policy does not block, and it
 /// works with whichever build of the web app the hub serves. The class names are the web app's own;
@@ -111,7 +113,9 @@ pub const ONE_NAVIGATION_SCRIPT: &str = "(() => { try { \
 const sheet = new CSSStyleSheet(); \
 sheet.replaceSync('.a-rail, .a-nav { display: none !important; } \
 .a-shell { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto minmax(0, 1fr) !important; grid-template-areas: \"top\" \"main\" !important; } \
-.a-top-gear { display: inline-flex !important; }'); \
+.a-top-gear { display: inline-flex !important; } \
+.a-clock { display: none !important; } \
+@container app (max-width: 359px) { .a-top-gear { display: none !important; } }'); \
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; \
 } catch (e) {} })();";
 
@@ -136,6 +140,39 @@ pub fn link_path(link: &str) -> Option<String> {
     let path = format!("/{}", link.strip_prefix("hq://")?);
     let linkable = matches!(path.as_str(), "/chat" | "/inbox") || path.starts_with("/inbox/");
     linkable.then(|| main_path_allowed(&path)).flatten()
+}
+
+/// The page of HQ's web app that its document title says is in front, or none. The web app titles
+/// every page "{place} · HQ" (with "(3) " in front when things wait), and the page changes by itself
+/// (the gear, "Open in Vault", a link inside the Inbox) without the shell having moved it, so the
+/// title is how the sidebar learns where the person is. The title is page text and so untrusted:
+/// only the web app's own place names count, each for one fixed path, anything else is none. The
+/// path only says what the sidebar should show: it is never loaded, and `/settings` is still not a
+/// page a card or a link may open (`main_path_allowed`).
+pub fn title_page(title: &str) -> Option<&'static str> {
+    let rest = match title.strip_prefix('(') {
+        Some(after) => after.split_once(") ").map_or(title, |(_, rest)| rest),
+        None => title,
+    };
+    match rest.strip_suffix(" · HQ")? {
+        "Chat" => Some("/chat"),
+        "Inbox" => Some("/inbox"),
+        "Vault" => Some("/notes"),
+        "Tasks" => Some("/tasks"),
+        "Coding tools" => Some("/helpers"),
+        "Settings" => Some("/settings"),
+        _ => None,
+    }
+}
+
+/// Whether `shown` (the path the shell last put the window at, such as `/inbox/abc-1`, or `/` for the
+/// start) is already inside the place `path` names (such as `/inbox`).
+pub fn same_page(shown: &str, path: &str) -> bool {
+    let first = |p: &str| match p.trim_start_matches('/').split('/').next() {
+        None | Some("") => "chat".to_string(),
+        Some(first) => first.to_string(),
+    };
+    first(shown) == first(path)
 }
 
 /// The terminal pane an `hq://terminals/<pane>` link names, or none. Showing a pane is all the link
@@ -276,6 +313,65 @@ mod tests {
     }
 
     #[test]
+    fn the_page_title_says_which_page_is_in_front() {
+        for (title, path) in [
+            ("Chat · HQ", "/chat"),
+            ("(3) Chat · HQ", "/chat"),
+            ("(99+) Inbox · HQ", "/inbox"),
+            ("Vault · HQ", "/notes"),
+            ("Tasks · HQ", "/tasks"),
+            ("Coding tools · HQ", "/helpers"),
+            ("Settings · HQ", "/settings"),
+        ] {
+            assert_eq!(title_page(title), Some(path), "{title}");
+        }
+        for none in [
+            "Agent HQ · HQ",
+            "Chat",
+            "Chat · HQ · HQ",
+            "chat · HQ",
+            "Evil · HQ",
+            "(3) · HQ",
+            "",
+        ] {
+            assert_eq!(title_page(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn the_title_names_in_this_file_are_the_ones_the_web_app_uses() {
+        let strings = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/hq-web/src/strings/en.gen.ts"),
+        )
+        .unwrap();
+        for (key, name) in [
+            ("place_chat", "Chat"),
+            ("place_inbox", "Inbox"),
+            ("place_notes", "Vault"),
+            ("place_tasks", "Tasks"),
+            ("place_helpers", "Coding tools"),
+            ("place_settings", "Settings"),
+        ] {
+            assert!(
+                strings.contains(&format!("{key}: \"{name}\"")),
+                "{key} is no longer \"{name}\": the sidebar would stop following the page"
+            );
+        }
+        assert!(strings.contains("document_title: \"{place} · HQ\""));
+    }
+
+    #[test]
+    fn a_page_inside_a_place_is_that_place() {
+        assert!(same_page("/inbox/abc-1", "/inbox"));
+        assert!(same_page("/", "/chat"));
+        assert!(same_page("/chat", "/"));
+        assert!(!same_page("/chat", "/settings"));
+        assert!(!same_page("/notes", "/inbox"));
+        assert!(same_page("/settings/devices", "/settings"));
+    }
+
+    #[test]
     fn a_pane_link_names_one_pane_and_nothing_else() {
         assert_eq!(link_pane("hq://terminals/t43"), Some("t43"));
         for bad in [
@@ -391,13 +487,14 @@ mod tests {
             ".a-rail{",
             ".a-nav{",
             ".a-top-gear{",
+            ".a-clock{",
         ] {
             assert!(
                 css.contains(rule),
                 "{rule} is gone from the web app's styles"
             );
         }
-        for hidden in [".a-rail", ".a-nav", ".a-top-gear"] {
+        for hidden in [".a-rail", ".a-nav", ".a-top-gear", ".a-clock"] {
             assert!(ONE_NAVIGATION_SCRIPT.contains(hidden));
         }
         // The header is kept and nothing leaves the page.
