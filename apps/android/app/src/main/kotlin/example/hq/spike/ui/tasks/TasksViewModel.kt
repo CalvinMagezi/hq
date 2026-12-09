@@ -8,6 +8,7 @@ import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqClient.TaskItem
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.pollWhileShown
 import example.hq.spike.ui.shell.Undo
 import example.hq.spike.data.HqUnavailable
 import java.time.LocalDate
@@ -18,7 +19,6 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -236,10 +236,9 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
     init {
         loadSavedAway()
         viewModelScope.launch {
-            while (true) {
+            pollWhileShown(POLL_MS) {
                 if (!frozen) refresh()
                 if (!frozen && _state.value.tab == TaskTab.Today) readAway()
-                delay(POLL_MS)
             }
         }
         // Every time HQ turns Connected the briefing is read again, whatever the clock says.
