@@ -142,6 +142,20 @@ pub struct AgentHostConfig {
     #[serde(default = "default_drive_after_untrusted_reads")]
     pub drive_after_untrusted_reads: bool,
 
+    /// Whether `host_run` commands that only work inside a project (git add, commit, switch,
+    /// fetch, pull, merge; building and testing) run with no card
+    /// when the folder is one of your work folders (`host_run_work_roots`, or the usual places
+    /// such as `~/Documents/GitHub` and `~/Developer`). Looking at files, history and GitHub
+    /// never asks. False keeps the old rule: you allow each kind once per folder and chat.
+    #[serde(default = "default_host_run_unasked_in_work_folders")]
+    pub host_run_unasked_in_work_folders: bool,
+
+    /// More folders that hold your projects, besides the usual places. An absolute path, or one
+    /// starting with `~/` for any home folder. A command runs with no card only inside one of
+    /// them (never in the folder itself), so a repository you downloaded elsewhere still asks.
+    #[serde(default)]
+    pub host_run_work_roots: Vec<String>,
+
     /// Instructions (prompts, keys) the driver may send one session before Drive
     /// switches itself off, counted from the last time the user turned Drive on.
     /// Clamped to 1..=100 by `nudge_budget`.
@@ -816,6 +830,10 @@ fn default_drive_after_untrusted_reads() -> bool {
     true
 }
 
+fn default_host_run_unasked_in_work_folders() -> bool {
+    true
+}
+
 pub const DEFAULT_DRIVER_NUDGE_BUDGET: u32 = 8;
 pub const DEFAULT_DRIVER_NO_PROGRESS_LIMIT: u32 = 3;
 /// Eight, up from three. Each driven session is a full agent turn on the chat model per wake,
@@ -972,6 +990,8 @@ impl Default for AgentHostConfig {
             drive_new_watches: default_drive_new_watches(),
             drive_team_workers: default_drive_team_workers(),
             drive_after_untrusted_reads: default_drive_after_untrusted_reads(),
+            host_run_unasked_in_work_folders: default_host_run_unasked_in_work_folders(),
+            host_run_work_roots: Vec::new(),
             driver_nudge_budget: default_driver_nudge_budget(),
             driver_no_progress_limit: default_driver_no_progress_limit(),
             driver_key_allowance: default_driver_key_allowance(),
