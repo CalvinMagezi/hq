@@ -113,6 +113,8 @@ object Widgets {
     }
 
     private fun capture(c: Context) = RemoteViews(c.packageName, R.layout.widget_capture).apply {
+        // Anywhere on the widget that is not a button opens a note: a tap that lands between the buttons is not lost.
+        setOnClickPendingIntent(R.id.capture_root, captureIntent(c, 1, CaptureMode.Note))
         setOnClickPendingIntent(R.id.capture_field, captureIntent(c, 1, CaptureMode.Note))
         setOnClickPendingIntent(R.id.capture_text, captureIntent(c, 1, CaptureMode.Note))
         setOnClickPendingIntent(R.id.capture_note, captureIntent(c, 2, CaptureMode.Note))
@@ -160,8 +162,12 @@ object Widgets {
     fun tasksView(c: Context): RemoteViews {
         val (lines, total) = taskLines(c)
         val rows = intArrayOf(R.id.task_row1, R.id.task_row2, R.id.task_row3)
+        // Before HQ has answered once the widget knows nothing: it must not say that nothing is in progress.
+        val heard = prefs(c).contains(TASKS)
         return RemoteViews(c.packageName, R.layout.widget_tasks).apply {
-            setTextViewText(R.id.tasks_label, "IN PROGRESS · $total")
+            setOnClickPendingIntent(R.id.tasks_root, AlertPoster.open(c, "hq://tasks"))
+            setTextViewText(R.id.tasks_label, if (heard) "IN PROGRESS · $total" else "IN PROGRESS")
+            setTextViewText(R.id.tasks_empty, if (heard) "Nothing in progress." else "Waiting for HQ")
             setOnClickPendingIntent(R.id.tasks_add, captureIntent(c, 4, CaptureMode.Task))
             setViewVisibility(R.id.tasks_empty, if (lines.isEmpty()) View.VISIBLE else View.GONE)
             rows.forEachIndexed { i, rowId ->

@@ -55,7 +55,10 @@ import example.hq.spike.R
 import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.pressClick
+import example.hq.spike.ui.shell.pressFrame
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 
@@ -118,7 +121,7 @@ private fun Feed(ui: HelpersUi, actions: HelpersActions) {
         val others = live.filter { !it.own }
         items(others, key = { it.id }) { HelperCardView(it, actions) }
         if (own.isNotEmpty()) {
-            item(key = "own-title") { Text(stringResource(R.string.helpers_own_work).uppercase(), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.padding(top = 8.dp)) }
+            item(key = "own-title") { Text(stringResource(R.string.helpers_own_work).uppercase(), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.asHeading().padding(top = 8.dp)) }
             items(own, key = { it.id }) { HelperCardView(it, actions) }
         }
         if (past.isNotEmpty()) {
@@ -192,8 +195,9 @@ private const val SWEEP_SHARE = 0.4f
 
 @Composable
 internal fun OutlineButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Mts.Ink, maxLines: Int = 1, onClick: () -> Unit) {
+    val press = example.hq.spike.ui.shell.rememberPress()
     Box(
-        modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 24.dp),
+        modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).pressClick(press, enabled, onClick = onClick).padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = HqType.BodySmBold, color = color, maxLines = maxLines) }
 }

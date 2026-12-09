@@ -1,0 +1,1 @@
+**Every button and chip on the phone is at least 48 dp tall.** The remove buttons on attached files, the Try again and Remove words under an unsent message, and a number of chips in Chat, Tasks, the Vault and Settings were between 32 and 44 dp, which is easy to miss with a thumb on a small screen. They are now 48 dp, and a test keeps new ones from going under.

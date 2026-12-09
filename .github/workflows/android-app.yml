@@ -51,5 +51,13 @@ jobs:
         working-directory: apps/android
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
-          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:minifyReleaseWithR8 --no-daemon --console=plain -Phq.releasesRepo="${{ github.repository }}"
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:minifyReleaseWithR8 :app:compileReleaseArtProfile --no-daemon --console=plain -Phq.releasesRepo="${{ github.repository }}"
           find app/build/intermediates/dex/release -name '*.dex' -print0 | du -cb --files0-from=- | tail -1 | awk '{printf "release dex after R8: %.1f MB (35.1 MB before)\n", $1 / 1e6}'
+          # The baseline profile is written with wildcards (src/main/baseline-prof.txt). The build expands them against the code
+          # R8 kept, and a rule that matched nothing leaves no error, so the expanded list is counted here: it must hold the app's
+          # own methods. (The compiled binary is tiny, about 4 KB, because it is a bitmap of method ids; its size says nothing.)
+          rules=$(find app/build/intermediates -path '*combined_art_profile*' -name 'baseline-prof.txt' | head -1)
+          test -n "$rules" || { echo "no combined baseline profile found" >&2; exit 1; }
+          own=$(grep -c 'example/hq/spike/' "$rules")
+          echo "baseline profile: $(wc -l < "$rules") rules, $own of them the app's own ($rules)"
+          test "$own" -ge 3000 || { echo "the baseline profile holds almost none of the app's own code: its wildcard rules matched little" >&2; exit 1; }

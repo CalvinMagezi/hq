@@ -62,6 +62,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import example.hq.spike.data.AppLock
 import example.hq.spike.data.HqServices
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.theme.HqType
@@ -202,6 +203,7 @@ class VoiceActivity : ComponentActivity() {
     private fun unlockThen(then: () -> Unit) {
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (!keyguard.isKeyguardLocked) {
+            if (!appLockAllows()) return toLock()
             unlocked.value = true
             return then()
         }
@@ -211,6 +213,7 @@ class VoiceActivity : ComponentActivity() {
             override fun onDismissSucceeded() {
                 dismissing = false
                 Counters.get(this@VoiceActivity).bump(Counter.LockedUnlocked)
+                if (!appLockAllows()) return toLock()
                 unlocked.value = true
                 then()
             }
@@ -219,6 +222,16 @@ class VoiceActivity : ComponentActivity() {
 
             override fun onDismissError() = gaveUp()
         })
+    }
+
+    /** The sheet shows HQ's replies, so with a PIN set it opens only under a live unlock, like every other screen of the app. */
+    private fun appLockAllows(): Boolean =
+        AppLock.mayOpenSheet(AppLock.wasSet(this), AppLock.token != null, AppLock.leftAt, System.currentTimeMillis(), AppLock.awayMinutes)
+
+    /** The PIN is asked for in the app: the sheet steps aside and the shell shows the lock. The microphone was never opened. */
+    private fun toLock() {
+        startActivity(Intent(this, example.hq.spike.ShellActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        finish()
     }
 
     private fun gaveUp() {
@@ -239,7 +252,8 @@ class VoiceActivity : ComponentActivity() {
 internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -> Unit, engine: () -> LargeDownload?, onMic: () -> Unit, onClose: () -> Unit, onSettings: () -> Unit = {}, onOpenChat: (String) -> Unit = {}, onType: () -> Unit = {}, onDontSend: () -> Unit = {}, onSendAgain: () -> Unit = {}, onDropScreen: () -> Unit = {}, onShareText: () -> Unit = {}, onDropText: () -> Unit = {}, onScreenHint: () -> Unit = {}, onSend: (String) -> Unit = {}, onDropPicture: () -> Unit = {}) {
     val w = rememberWords()
     val needsModel = state.phase == VoicePhase.NeedsModel || state.phase == VoicePhase.Downloading
-    Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = onClose), contentAlignment = Alignment.BottomCenter) {
+    // While the heard words wait to be checked, a tap outside must not throw them away; the x and Back still close.
+    Box(Modifier.fillMaxSize().background(Mts.Surface000.copy(alpha = SCRIM_ALPHA)).clickable(onClick = { if (state.phase != VoicePhase.Checking) onClose() }), contentAlignment = Alignment.BottomCenter) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = SHEET_RADIUS.dp, topEnd = SHEET_RADIUS.dp)).background(Mts.Surface100)
                 .clickable(enabled = false, onClick = {}).imePadding().navigationBarsPadding().padding(SHEET_PADDING.dp),

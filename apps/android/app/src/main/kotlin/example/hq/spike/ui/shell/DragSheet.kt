@@ -218,14 +218,14 @@ fun Modifier.sheetDrag(state: SheetDragState, enabled: Boolean = true): Modifier
         }
 }
 
-/** The dim behind a sheet: it fades with the sheet's travel, and a tap on it slides the sheet away unless [enabled] is false (the sheet is busy). */
+/** The dim behind a sheet: it fades with the sheet's travel, and a tap on it slides the sheet away unless [enabled] is false (the sheet is busy) or [onTap] says otherwise. */
 @Composable
-fun SheetScrim(state: SheetDragState, strength: Float = 0.62f, label: String? = null, enabled: Boolean = true) {
+fun SheetScrim(state: SheetDragState, strength: Float = 0.62f, label: String? = null, enabled: Boolean = true, onTap: (() -> Unit)? = null) {
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { alpha = SheetMotion.scrimShare(state.offset, state.height) }
             .background(Color.Black.copy(alpha = strength))
-            .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label, onClick = { state.dismiss() }),
+            .clickable(enabled = enabled, interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = label, onClick = { if (onTap != null) onTap() else state.dismiss() }),
     )
 }
 

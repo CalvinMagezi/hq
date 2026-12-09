@@ -94,24 +94,26 @@ class HqServices private constructor(private val app: Context) {
                     FirstLaunch.markDone(app)
                     if (downSince - StartRules.lastAnswer(app) >= ANSWER_MARK_MS) StartRules.markAnswer(app, downSince)
                     recompute()
-                    delay(LIVE_POLL_MS)
+                    delay(beatMs(LIVE_POLL_MS, AWAY_LIVE_POLL_MS))
                 } else {
                     sawDown = true
                     healthy = false
                     withContext(Dispatchers.IO) { probe() }
                     recompute()
-                    delay(DOWN_POLL_MS)
+                    // A start is watched closely for its first seconds: each quarter second sooner that /health is heard is a quarter second
+                    // off the wait on the start screen and off the first list. After that, hq is slow or stopped, and a second is enough.
+                    delay(if (System.currentTimeMillis() - downSince < CLOSE_WATCH_MS) START_POLL_MS else DOWN_POLL_MS)
                 }
             }
         }
         // The 3 s offline wait and the 5 s chat-link wait have no event of their own, so the state is decided again every second.
-        scope.launch { while (true) { delay(DOWN_POLL_MS); recompute() } }
+        scope.launch { while (true) { delay(beatMs(DOWN_POLL_MS, AWAY_BEAT_MS)); recompute() } }
         scope.launch { connection.events.collect { chatSender.onEvent(it) } }
         scope.launch {
             kotlinx.coroutines.flow.combine(connection.connected, status) { up, s -> up && s !is Connection.Offline }
                 .collect { chatSender.setReady(it) }
         }
-        scope.launch { while (true) { delay(DOWN_POLL_MS); chatSender.tick() } }
+        scope.launch { while (true) { delay(beatMs(DOWN_POLL_MS, AWAY_BEAT_MS)); chatSender.tick() } }
     }
 
     /** Reads the four steps once: the hub service, hq's process, its port. */
@@ -180,6 +182,12 @@ class HqServices private constructor(private val app: Context) {
         const val CHAT_OUTBOX_FILE = "chat_outbox.json"
         private const val LIVE_POLL_MS = 5_000L
         private const val DOWN_POLL_MS = 1_000L
+        private const val START_POLL_MS = 250L
+        private const val CLOSE_WATCH_MS = 20_000L
+
+        /** With the screen away nothing is drawn from these: the state is decided again every few seconds, and a healthy hq is asked half as often. */
+        private const val AWAY_BEAT_MS = 5_000L
+        private const val AWAY_LIVE_POLL_MS = 15_000L
         private const val ANSWER_MARK_MS = 60_000L
         private const val PORT_TIMEOUT_MS = 300
         private const val SOCKET_GRACE_MS = 5_000L
