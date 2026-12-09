@@ -766,7 +766,8 @@ variables, which switch transcript saving off) never reach an agent.
 ## Using it from HQ
 
 `HQ_HOST_DIR` overrides where HQ looks for the host (default `~/.hq/run/host`),
-which is also how a second, isolated host is run for testing. A launch is
+which is also how a second, isolated host is run for testing. A value naming the
+desktop app's own terminals host is ignored, since every shell there inherits it. A launch is
 reported ready only after the agent has drawn its first screen and gone quiet;
 an agent that is still starting, or sits at a dialog such as Claude's folder
 trust prompt, is reported as `blocked` with its screen and no prompt is typed.

@@ -737,9 +737,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
     row.addEventListener('click', () => void watchHelper(r, starter))
     const state = needWords(r.need)
-    row.title = [`${agentLook(r.agent).name}: ${r.label}`, `${state}, started ${elapsed(r.secs)} ago`, r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
+    row.title = [`${agentLook(r.agent).name}: ${r.label}`, `${state}, started ${elapsed(r.secs)} ago`, r.harness ? `Runs on: ${r.harness}` : '', r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
     row.setAttribute('aria-label', `${agentLook(r.agent).name}: ${r.label}. ${state}, started ${elapsed(r.secs)} ago`)
-    row.append(agentMark(r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), stateMark(r.need))
+    row.append(agentMark(r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', [r.harness, elapsed(r.secs)].filter(Boolean).join(' · ')), stateMark(r.need))
     return row
   }
 

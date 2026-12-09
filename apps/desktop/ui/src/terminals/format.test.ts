@@ -189,6 +189,7 @@ describe('helpers by who started them', () => {
     // Nobody types helpers into existence: what HQ starts for the owner is HQ's, so no group says "you".
     expect(groups.map((g) => g.title)).toEqual(['Started by HQ', 'Started by Review the PR', 'Started by gone-ses', 'Unknown starter'])
     expect(groups[0].rows.map((r) => r.name)).toEqual(['a1', 'a2', 'a6'])
+    expect(helperGroups([h('p', { harness: 'work-profile' })])[0].rows[0].harness).toBe('work-profile')
     expect(groups[0].rows[0].label).toBe('Review the PR')
     expect(groups[1].rows[0].label).toBe('child work')
     expect(groups[2].rows[0].label).toBe('a4')

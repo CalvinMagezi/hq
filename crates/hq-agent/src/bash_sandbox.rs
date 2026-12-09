@@ -37,7 +37,7 @@ const HQ_KEY_FILES: &[&str] = &[
 /// process outside this sandbox), the ssh multiplex sockets to other machines (`run/ssh`, each an
 /// open login), and this device's pairing identity (`bridge`). Bubblewrap mounts an empty tmpfs
 /// over each; Seatbelt denies reading them and connecting to the sockets inside.
-const HQ_HIDDEN_DIRS: &[&str] = &[".hq/run", ".hq/bridge"];
+const HQ_HIDDEN_DIRS: &[&str] = &[".hq/run", ".hq/bridge", ".hq/desktop/terminals"];
 
 /// Directories whose contents decide who the machine trusts on the private plane (the hub's
 /// devices, the tunnel's hub and its serve and reach maps). A command may read them but not change

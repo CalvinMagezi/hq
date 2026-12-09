@@ -9,10 +9,6 @@ pub const LOCAL_HOST: &str = "local";
 /// the host they were started on.
 pub const NATIVE_HOST: &str = "native";
 
-/// Where the built-in host keeps its socket, token and `session.json`:
-/// `HQ_HOST_DIR` when set (the same variable panes get, so hooks and HQ agree),
-/// else `~/.hq/run/host`. A unix socket path is limited to about 100 bytes, so a
-/// long override can fail to bind.
 /// Where the owner keeps agent state rule files that replace or add to the
 /// built-in ones (`<id>.toml`, the same format). The host reads them at start, so
 /// a CLI that changes its screens is fixed with a file instead of a release.
@@ -23,11 +19,25 @@ pub fn detect_overrides_dir() -> std::path::PathBuf {
 /// The control socket `hq host serve` binds inside [`native_host_dir`]; the same name as in `hq-host`.
 pub const HOST_SOCKET_FILE: &str = "host.sock";
 
+/// Where the host behind the desktop app's own terminals keeps its socket and token.
+pub fn desktop_terminals_dir() -> std::path::PathBuf {
+    super::HqConfig::hq_dir().join("desktop").join("terminals")
+}
+
+/// Where the built-in host keeps its socket, token and `session.json`:
+/// `HQ_HOST_DIR` when set, else `~/.hq/run/host`. A unix socket path is limited to
+/// about 100 bytes, so a long override can fail to bind.
 pub fn native_host_dir() -> std::path::PathBuf {
-    match std::env::var_os("HQ_HOST_DIR") {
-        Some(dir) if !dir.is_empty() => dir.into(),
-        _ => super::HqConfig::hq_dir().join("run").join("host"),
-    }
+    host_dir_from(std::env::var_os("HQ_HOST_DIR"), &super::HqConfig::hq_dir())
+}
+
+fn host_dir_from(set: Option<std::ffi::OsString>, hq: &std::path::Path) -> std::path::PathBuf {
+    // A shell in the desktop app's terminals inherits `HQ_HOST_DIR` naming that terminals host,
+    // which never runs HQ's helpers: following it would hide them and lock down the wrong host.
+    set.filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|dir| *dir != hq.join("desktop").join("terminals"))
+        .unwrap_or_else(|| hq.join("run").join("host"))
 }
 
 /// Where coding-agent sessions run and how HQ reaches each machine's built-in
@@ -1176,6 +1186,21 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.hosts["laptop"].ssh, "me@100.64.0.1");
         assert_eq!(cfg.hosts["laptop"].gate_command, "hq host gate");
+    }
+
+    #[test]
+    fn the_desktop_terminals_host_is_never_taken_for_the_machines() {
+        let hq = std::path::Path::new("/home/user/.hq");
+        let from = |set: &str| host_dir_from(Some(set.into()), hq);
+        let machine = hq.join("run").join("host");
+        assert_eq!(from("/home/user/.hq/desktop/terminals"), machine);
+        assert_eq!(from("/home/user/.hq/desktop/terminals/"), machine);
+        assert_eq!(from(""), machine);
+        assert_eq!(host_dir_from(None, hq), machine);
+        assert_eq!(
+            from("/elsewhere/host"),
+            std::path::Path::new("/elsewhere/host")
+        );
     }
 
     #[test]

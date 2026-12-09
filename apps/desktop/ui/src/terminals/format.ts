@@ -187,6 +187,8 @@ export interface HelperRow {
   need: PaneInfo['need']
   secs: number
   purpose: string
+  /** The name HQ started it under, which tells two profiles of one agent apart. */
+  harness: string
   cwd: string
 }
 
@@ -231,7 +233,7 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
       title = UNKNOWN_STARTER
     }
     const group = groups.get(title) ?? { title, rows: [] }
-    group.rows.push({ name: h.name, label: helperLabel(h), agent: h.agent, need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
+    group.rows.push({ name: h.name, label: helperLabel(h), agent: h.agent, need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', harness: h.meta?.harness ?? '', cwd: h.cwd })
     groups.set(title, group)
   }
   return [...groups.values()]
