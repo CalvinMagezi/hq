@@ -200,8 +200,25 @@ fn runs_something_else(w: &str) -> bool {
         || w == "-C"
 }
 
+/// A word that names no place outside the project folder: not an absolute path, not `~`, no `..`.
+/// A build tool takes the folder to build in, or where to write, as a flag value
+/// (`--manifest-path=/elsewhere/Cargo.toml`, `go build -o /Users/me/.zshrc`, `pytest
+/// --basetemp=/Users/me/Documents`, which empties that folder, `yarn test --cwd /Downloads/repo`),
+/// so a word that leaves the folder, alone or after an `=`, is not workspace and asks.
+fn stays_inside(w: &str) -> bool {
+    let value = if w.starts_with('-') {
+        w.split_once('=').map_or("", |(_, v)| v)
+    } else {
+        w
+    };
+    !value.starts_with(['/', '~']) && value.split('/').all(|c| c != "..")
+}
+
 fn plain_args(rest: &[&str]) -> bool {
-    rest.len() <= 16 && rest.iter().all(|w| plain(w) && !runs_something_else(w))
+    rest.len() <= 16
+        && rest
+            .iter()
+            .all(|w| plain(w) && !runs_something_else(w) && stays_inside(w))
 }
 
 fn cargo(rest: &[&str]) -> Option<String> {
@@ -260,8 +277,11 @@ fn make_paths(argv: &[&str]) -> Option<String> {
 }
 
 fn pytest(rest: &[&str]) -> Option<String> {
-    (rest.len() <= 8 && rest.iter().all(|w| plain(w) && !runs_something_else(w)))
-        .then(|| "pytest".to_string())
+    (rest.len() <= 8
+        && rest
+            .iter()
+            .all(|w| plain(w) && !runs_something_else(w) && stays_inside(w)))
+    .then(|| "pytest".to_string())
 }
 
 /// Why a command that is neither a read nor workspace always asks, in a few words for the card.
