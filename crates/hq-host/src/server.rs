@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 mod desk_arm;
+mod wait;
 
 const SOCKET_FILE: &str = "host.sock";
 /// The socket sandboxed agents get: pane tokens only, with its own connection
@@ -272,27 +273,13 @@ impl Server {
                 }
             }
             if idle {
-                self.wait_for_callers();
+                wait::for_callers(&self.listener, &self.agent_listener, ACCEPT_POLL);
             }
         }
         // Stop the agents but leave them listed for the next start.
         self.host.shutdown();
         let _ = std::fs::remove_file(&self.path);
         let _ = std::fs::remove_file(&self.agent_path);
-    }
-
-    /// Sleeps until a caller connects on either socket, or `ACCEPT_POLL` passes (so `stop` is
-    /// seen). The host used to look every 50 ms whether anyone had come, which kept a quiet host
-    /// waking 20 times a second; this wakes only when someone connects.
-    fn wait_for_callers(&self) {
-        use nix::poll::{PollFd, PollFlags, poll};
-        use std::os::fd::AsFd;
-        let mut fds = [
-            PollFd::new(self.listener.as_fd(), PollFlags::POLLIN),
-            PollFd::new(self.agent_listener.as_fd(), PollFlags::POLLIN),
-        ];
-        // A failed wait (a signal, say) just means looking again at once.
-        let _ = poll(&mut fds, ACCEPT_POLL.as_millis() as u16);
     }
 
     fn admit(&self, stream: UnixStream, door: &Door) {
