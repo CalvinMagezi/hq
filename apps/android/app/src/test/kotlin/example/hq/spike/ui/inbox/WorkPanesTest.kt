@@ -94,6 +94,21 @@ class WorkPanesTest {
         assertEquals(listOf("a"), opened)
     }
 
+    @Test fun whenHqDidNotAnswerAndNothingWasReadThePaneSaysThatNotThatNothingIsOpen() {
+        var asked = 0
+        rule.setContent { HqTheme { TasksPane(TasksUi(loaded = true, offline = true), {}, doors, onTryAgain = { asked++ }) } }
+        rule.onNodeWithText("HQ is not answering, so your tasks cannot be shown yet.").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Nothing in progress. Tasks HQ is working on show here.").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Try again").performClick()
+        assertEquals(1, asked)
+    }
+
+    @Test fun anAnswerLostAfterTasksWereReadKeepsTheLastListAndSaysNothingElse() {
+        showTasks(TasksUi(loaded = true, offline = true, tasks = listOf(task("a", "in_progress", title = "Order tracker, May"))))
+        rule.onNodeWithText("Order tracker, May").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("HQ is not answering, so your tasks cannot be shown yet.").fetchSemanticsNodes().size)
+    }
+
     @Test fun withNothingOpenThePaneSaysSo() {
         showTasks(TasksUi(loaded = true, tasks = listOf(task("a", "complete"))))
         rule.onNodeWithText("Nothing in progress. Tasks HQ is working on show here.").assertIsDisplayed()

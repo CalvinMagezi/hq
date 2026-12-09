@@ -784,7 +784,7 @@ class ShellActivity : ComponentActivity() {
                 settings.actions.onOpen()
                 example.hq.spike.ui.settings.SettingsRoutes.stack("access")?.forEach(settings.actions.onPage)
             },
-            tasksPane = { example.hq.spike.ui.inbox.TasksPane(tasksState, tasks.actions.onOpen, doors) },
+            tasksPane = { example.hq.spike.ui.inbox.TasksPane(tasksState, tasks.actions.onOpen, doors, tasks.actions.onRefresh) },
             helpersPane = { example.hq.spike.ui.inbox.HelpersPane(chatState.sessions, chat.actions, doors) },
         )
     }
