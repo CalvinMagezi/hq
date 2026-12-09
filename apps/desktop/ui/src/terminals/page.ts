@@ -14,6 +14,7 @@ import * as office from './office'
 import { agentMark as agentMarkOf } from './agentmark'
 import { installRowKeys } from './keyboard'
 import { PaneTerm, setLook } from './pane'
+import { scrollToShow } from './inview'
 import * as recent from './recent'
 import { reorderable } from './reorder'
 import * as side from './sidebar'
@@ -75,6 +76,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** The helper being looked at, over the stage. */
   let watched: { name: string; term: PaneTerm } | undefined
   let lastSide = ''
+  /** The space whose row was last brought into view. */
+  let shownSpace: string | undefined
   /** What the shell's stage shows: `terminals`, `hub` or `web:/…`. */
   let current = 'terminals'
   /** One of this page's panels (Overview, Browser tests) is over the terminals: not a view of the
@@ -752,6 +755,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     agentsEl.replaceChildren(...parts)
     drawHelpers(v)
     keep()
+    // A space chosen from the keyboard, or just made, may be below the fold of a long list.
+    if (space?.id !== shownSpace) {
+      shownSpace = space?.id
+      const row = spacesEl.querySelector<HTMLElement>('.row.on')
+      if (row) spacesEl.scrollTop = scrollToShow(spacesEl.scrollTop, spacesEl.clientHeight, row.offsetTop - spacesEl.offsetTop, row.offsetHeight)
+    }
     $('agent-count').textContent = rows.length > 0 ? String(rows.length) : ''
   }
 
