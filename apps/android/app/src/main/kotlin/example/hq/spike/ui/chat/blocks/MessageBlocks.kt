@@ -53,6 +53,20 @@ fun parseBlocks(text: String, streaming: Boolean = false): List<Block> {
     return out
 }
 
+/**
+ * [next] with each block that equals the one at the same place in [held] replaced by that very block. A reply that is still arriving
+ * is parsed again at every update; keeping the old instances lets the screen skip every block that did not change.
+ */
+fun shareBlocks(held: List<Block>, next: List<Block>): List<Block> {
+    if (held.isEmpty()) return next
+    var changed = held.size != next.size
+    val out = next.mapIndexed { i, b ->
+        val old = held.getOrNull(i)
+        if (old != null && old == b) old else { changed = true; b }
+    }
+    return if (changed) out else held
+}
+
 private val FENCE = Regex("^\\s*```\\s*([\\w+-]*)(?:\\s+(.*?))?\\s*$")
 private val CLOSING_FENCE = Regex("^\\s*```\\s*$")
 private val HEADING = Regex("^(#{1,6})\\s+(.*)$")
@@ -63,6 +77,10 @@ private val QUOTE = Regex("^\\s*>")
 private val CHECK = Regex("^\\s*[-*+]\\s+\\[( |x|X)]\\s+.*$")
 private val BULLET = Regex("^\\s*[-*+]\\s+.*$")
 private val ORDERED = Regex("^\\s*\\d+[.)]\\s+.*$")
+private val QUOTE_MARK = Regex("^\\s*>\\s?")
+private val CHECK_ITEM = Regex("^\\s*[-*+]\\s+\\[( |x|X)]\\s+(.*)$")
+private val LIST_MARK = Regex("^\\s*([-*+]|\\d+[.)])\\s+")
+private val CELL_SPLIT = Regex("(?<!\\\\)\\|")
 
 private fun fenced(lines: List<String>, start: Int, lang: String, info: String, out: MutableList<Block>, streaming: Boolean, sheets: IntArray): Int {
     var j = start + 1
@@ -85,7 +103,7 @@ private fun fenced(lines: List<String>, start: Int, lang: String, info: String, 
 private fun quote(lines: List<String>, start: Int, out: MutableList<Block>): Int {
     var j = start
     val body = mutableListOf<String>()
-    while (j < lines.size && QUOTE.containsMatchIn(lines[j])) { body += lines[j].replaceFirst(Regex("^\\s*>\\s?"), ""); j++ }
+    while (j < lines.size && QUOTE.containsMatchIn(lines[j])) { body += lines[j].replaceFirst(QUOTE_MARK, ""); j++ }
     out += Block.Quote(body.joinToString("\n"))
     return j
 }
@@ -94,7 +112,7 @@ private fun checklist(lines: List<String>, start: Int, out: MutableList<Block>):
     var j = start
     val items = mutableListOf<Pair<Boolean, String>>()
     while (j < lines.size && CHECK.matches(lines[j])) {
-        val m = Regex("^\\s*[-*+]\\s+\\[( |x|X)]\\s+(.*)$").matchEntire(lines[j])!!
+        val m = CHECK_ITEM.matchEntire(lines[j])!!
         items += (m.groupValues[1] != " ") to m.groupValues[2].trim(); j++
     }
     out += Block.Checklist(items)
@@ -107,7 +125,7 @@ private fun list(lines: List<String>, start: Int, out: MutableList<Block>): Int 
     val items = mutableListOf<String>()
     val marker = if (ordered) ORDERED else BULLET
     while (j < lines.size && marker.matches(lines[j]) && !CHECK.matches(lines[j])) {
-        items += lines[j].replaceFirst(Regex("^\\s*([-*+]|\\d+[.)])\\s+"), "").trim(); j++
+        items += lines[j].replaceFirst(LIST_MARK, "").trim(); j++
     }
     out += Block.Bullets(ordered, items)
     return j
@@ -130,7 +148,7 @@ private fun table(lines: List<String>, start: Int, out: MutableList<Block>): Int
 
 private fun cells(line: String): List<String> {
     val t = line.trim().removePrefix("|").removeSuffix("|")
-    return t.split(Regex("(?<!\\\\)\\|")).map { it.replace("\\|", "|").trim() }
+    return t.split(CELL_SPLIT).map { it.replace("\\|", "|").trim() }
 }
 
 private fun paragraph(lines: List<String>, start: Int, out: MutableList<Block>): Int {
