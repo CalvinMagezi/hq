@@ -28,8 +28,29 @@ enum Cause {
     Unknown,
 }
 
+/// The HTTP status a streaming reader reports as "Invalid status code: 500 Internal Server Error".
+/// An OpenAI-compatible stream wraps it as a "network error", but the service did answer: the status
+/// says whose problem it is, and "your signal" is the wrong thing to tell the owner about a 500.
+fn status_of(e: &str) -> Option<u16> {
+    let rest = e.split("invalid status code:").nth(1)?;
+    rest.trim_start().get(..3)?.parse().ok()
+}
+
 fn classify(error: &str) -> Cause {
     let e = error.to_ascii_lowercase();
+    if let Some(status) = status_of(&e) {
+        match status {
+            401 | 403 => return Cause::Key,
+            402 => return Cause::Credit,
+            408 => return Cause::Connection,
+            413 => return Cause::TooLong,
+            429 => return Cause::Busy,
+            500..=599 => return Cause::Service,
+            // Any other refusal is the request's fault, not the link's.
+            400..=499 => return Cause::Unknown,
+            _ => {}
+        }
+    }
     let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
     // Order matters: a stalled stream is wrapped as "transient error", and a context overflow
     // can mention a token limit that is not a payment problem.
@@ -160,6 +181,26 @@ mod tests {
             ),
             ("context overflow: maximum context length", Cause::TooLong),
             ("server error (503): upstream said no", Cause::Service),
+            (
+                "network error: Invalid status code: 500 Internal Server Error",
+                Cause::Service,
+            ),
+            (
+                "backend transient error: network error: Invalid status code: 429 Too Many Requests",
+                Cause::Busy,
+            ),
+            (
+                "network error: Invalid status code: 401 Unauthorized",
+                Cause::Key,
+            ),
+            (
+                "network error: Invalid status code: 402 Payment Required",
+                Cause::Credit,
+            ),
+            (
+                "network error: Invalid status code: 400 Bad Request",
+                Cause::Unknown,
+            ),
             ("something nobody planned for", Cause::Unknown),
         ];
         for (error, cause) in cases {

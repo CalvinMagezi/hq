@@ -3,13 +3,16 @@ import { t } from '~/strings'
 
 type Key = Parameters<typeof t>[0]
 
-/** The banner words for a connection state, or null when nothing needs saying. */
-export function bannerKey(state: ConnectionState, sharedComputer: boolean): Key | null {
+/**
+ * The banner words for a connection state, or null when nothing needs saying. `replying` is whether a reply is
+ * running: only then does "the reply goes on" say something true; with none running, what waits is the next message.
+ */
+export function bannerKey(state: ConnectionState, sharedComputer: boolean, replying = true): Key | null {
   switch (state) {
     case 'starting':
       return 'chat_banner_starting'
     case 'reconnecting':
-      return 'chat_banner_reconnecting'
+      return replying ? 'chat_banner_reconnecting' : 'chat_banner_reconnecting_idle'
     case 'unreachable':
       return sharedComputer ? 'chat_banner_shared' : 'chat_banner_unreachable'
     case 'offline':

@@ -2171,7 +2171,14 @@
     <string name="gs_done">Done</string>
     <string name="gs_mark_done">Mark done</string>
     <string name="chat_group_today">Today</string>
-    <string name="chat_table_size">%1$s rows · %2$s columns</string>
+    <plurals name="chat_table_rows">
+        <item quantity="one">%1$s row</item>
+        <item quantity="other">%1$s rows</item>
+    </plurals>
+    <plurals name="chat_table_cols">
+        <item quantity="one">%1$s column</item>
+        <item quantity="other">%1$s columns</item>
+    </plurals>
     <string name="chat_table_copy">Copy table</string>
     <string name="chat_table_expand">Expand table</string>
     <string name="chat_table_copied">Table copied</string>
@@ -2465,6 +2472,7 @@
     <string name="fail_finish_reply_no_reply">Couldn\'t finish this reply. HQ didn\'t answer in time. Try again.</string>
     <string name="chat_banner_starting">HQ is starting. What you send waits here until HQ is up.</string>
     <string name="chat_banner_reconnecting">Reconnecting. The reply goes on when the link is back.</string>
+    <string name="chat_banner_reconnecting_idle">Reconnecting. What you send waits here until the link is back.</string>
     <string name="chat_banner_unreachable">Your HQ can\'t be reached. What you send waits here until it is back.</string>
     <string name="chat_banner_offline">You\'re offline. What you send waits here until you\'re back online.</string>
     <string name="chat_banner_ai_down">The AI service isn\'t answering. HQ is fine. Vault and tasks work.</string>
@@ -4360,7 +4368,6 @@
     <string name="inbox_refresh_feed">Refresh the list</string>
     <string name="inbox_none_found">Nothing here</string>
     <string name="inbox_d_open">Open</string>
-    <string name="inbox_d_score">Weight</string>
     <string name="ver_updates_title">Updates</string>
     <string name="ver_updates_body">HQ installs signed releases on its own.</string>
     <string name="ver_updates_value">By itself</string>
