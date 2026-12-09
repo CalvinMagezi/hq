@@ -40,8 +40,8 @@ event log (`crates/hq-cli/tests/e2e_lane.rs`).
 ## Two engines, one protocol
 
 - **ekyuma** (default): the open-source Rust engine, run as `hq e2e-worker`. It reads pages the
-  server renders. It runs no page scripts yet, so a single-page app that builds its screen in the
-  browser looks empty to it.
+  server renders. With `scripts: true` it also runs the page's own scripts (React apps included,
+  with fetch and XHR through the lane's address list). It has no layout, no WebSocket and no streams.
 - **chromium**: a real Chromium driven through Playwright, for pages that need scripts. It needs
   node and Playwright on that computer:
 
@@ -53,7 +53,9 @@ event log (`crates/hq-cli/tests/e2e_lane.rs`).
   The host writes `worker.cjs` there itself. The worker blocks every address the lane's list does
   not name (pages, scripts, images, fetches, websockets), turns off downloads, popups, permissions
   and service workers, and speaks the same lines as the engine, so one test can run on both and a
-  difference between them is a finding.
+  difference between them is a finding. Start one lane of each on the same target, drive both
+  through the same steps, then `compare` with the two lane ids: it lists the lines only one engine
+  shows (reference codes and engine headers are ignored). That list is the engine's to-do list.
 
 ## Limits worth knowing
 
