@@ -4,4 +4,4 @@ text no longer comes back as a draft after a restart. Drafts are written once yo
 key, which spares the disk on a slow phone. Picking a note or task to attach now opens the keyboard on the
 message box, and the note picker's search box is ready to type in.
 Send on a reply to a message while HQ is unreachable or still answering no longer does nothing in
-silence: a line says the reply can only go once HQ is back and finished.
+silence: a line says a reply goes only when HQ is reachable and idle.
