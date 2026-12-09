@@ -11,7 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import example.hq.spike.update.AppVisibility
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -106,14 +108,21 @@ class HqServices private constructor(private val app: Context) {
                 }
             }
         }
-        // The 3 s offline wait and the 5 s chat-link wait have no event of their own, so the state is decided again every second.
-        scope.launch { while (true) { delay(beatMs(DOWN_POLL_MS, AWAY_BEAT_MS)); recompute() } }
+        // The 3 s offline wait and the 5 s chat-link wait have no event of their own, so the state is decided again every second, and the
+        // chat outbox's clock is read on the same beat: one wake-up for both, not one each. With the screen away it is every few seconds,
+        // and the screen coming back decides at once.
+        scope.launch { while (true) { delay(beatMs(DOWN_POLL_MS, AWAY_BEAT_MS)); beat() } }
+        scope.launch { AppVisibility.onScreen.drop(1).collect { if (it) beat() } }
         scope.launch { connection.events.collect { chatSender.onEvent(it) } }
         scope.launch {
             kotlinx.coroutines.flow.combine(connection.connected, status) { up, s -> up && s !is Connection.Offline }
                 .collect { chatSender.setReady(it) }
         }
-        scope.launch { while (true) { delay(beatMs(DOWN_POLL_MS, AWAY_BEAT_MS)); chatSender.tick() } }
+    }
+
+    private fun beat() {
+        recompute()
+        chatSender.tick()
     }
 
     /** Reads the four steps once: the hub service, hq's process, its port. */
@@ -186,7 +195,7 @@ class HqServices private constructor(private val app: Context) {
         private const val CLOSE_WATCH_MS = 20_000L
 
         /** With the screen away nothing is drawn from these: the state is decided again every few seconds, and a healthy hq is asked half as often. */
-        private const val AWAY_BEAT_MS = 5_000L
+        private const val AWAY_BEAT_MS = 10_000L
         private const val AWAY_LIVE_POLL_MS = 15_000L
         private const val ANSWER_MARK_MS = 60_000L
         private const val PORT_TIMEOUT_MS = 300

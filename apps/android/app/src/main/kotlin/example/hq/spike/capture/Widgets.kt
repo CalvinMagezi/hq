@@ -44,6 +44,29 @@ class TasksWidget : AppWidgetProvider() {
 /** What the Needs you widget says: a count, or that it is quiet and when that was last checked. */
 data class NeedsFacts(val count: Int, val title: String?, val checkedAt: String, val checkedMs: Long = 0L)
 
+/**
+ * What one poll's answer asks of the Needs you widget. The hub polls every 20 seconds, and a launcher redraws a widget each time it
+ * is handed a new picture, so an answer that says what the widget already says is not saved or drawn again, only now and then:
+ * the saved time stays fresh enough that the widget never reads as stale, and a quiet widget's "Checked" minute moves on.
+ */
+object NeedsStamp {
+    /** How old the saved time may get while nothing changes; well under the 10 minutes after which the widget says "Last checked". */
+    const val SAVE_EVERY_MS = 2 * 60_000L
+    /** Mirrors the widget's own stale line (see [Widgets]); an answer after this long redraws the widget so the line goes away. */
+    const val STALE_MS = 10 * 60 * 1000L
+
+    data class Step(val persist: Boolean, val render: Boolean)
+
+    fun decide(old: NeedsFacts, count: Int, title: String?, nowMs: Long, clock: String): Step {
+        val changed = old.count != count || old.title != title
+        val wasStale = old.checkedMs == 0L || nowMs - old.checkedMs > STALE_MS
+        // A quiet widget prints "Checked HH:mm", so it is drawn again when the minute moves; one with items prints no time.
+        val minuteMoved = count == 0 && old.checkedAt != clock
+        val render = changed || wasStale || minuteMoved
+        return Step(persist = render || nowMs - old.checkedMs >= SAVE_EVERY_MS, render = render)
+    }
+}
+
 /** One row of the Tasks widget: the task's id for opening it, its number and its title. */
 data class TaskLine(val id: String, val number: String, val title: String)
 
@@ -54,7 +77,7 @@ object Widgets {
     private const val CHECKED = "checked"
     private const val CHECKED_MS = "checked_ms"
     /** How old the last answer from HQ may be before the widget says when it was read. */
-    private const val STALE_MS = 10 * 60 * 1000L
+    private const val STALE_MS = NeedsStamp.STALE_MS
     /** The most items one poll reads, so a count at this size means "at least". */
     private const val NEEDS_CAP = 30
     private const val TASKS = "tasks"
@@ -73,8 +96,11 @@ object Widgets {
     /** Called by the hub's poll with how many items wait and the newest one's title. */
     @JvmStatic
     fun needs(c: Context, count: Int, newestTitle: String?) {
-        prefs(c).edit().putInt(COUNT, count).putString(TITLE, newestTitle).putString(CHECKED, LocalTime.now().format(CLOCK)).putLong(CHECKED_MS, System.currentTimeMillis()).apply()
-        renderAll(c)
+        val now = System.currentTimeMillis()
+        val clock = LocalTime.now().format(CLOCK)
+        val step = NeedsStamp.decide(needsFacts(c), count, newestTitle, now, clock)
+        if (step.persist) prefs(c).edit().putInt(COUNT, count).putString(TITLE, newestTitle).putString(CHECKED, clock).putLong(CHECKED_MS, now).apply()
+        if (step.render) renderAll(c)
     }
 
     /** Called by the hub's poll: reads the tasks in progress at most once a minute, and only when such a widget is on a screen. */

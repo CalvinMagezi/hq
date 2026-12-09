@@ -529,10 +529,10 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     private fun watchScreen(id: String) {
         screenJob?.cancel()
         screenJob = viewModelScope.launch {
-            while (true) {
+            // Only while the app is in front: a helper's page left open must not read its screen all night.
+            pollWhileShown(SCREEN_MS) {
                 val lines = try { client.helperScreen(id).lines } catch (e: HqUnavailable) { null }
                 if (lines != null && !frozen) editOpen { if (it.id == id) it.copy(screen = lines) else it }
-                delay(SCREEN_MS)
             }
         }
     }

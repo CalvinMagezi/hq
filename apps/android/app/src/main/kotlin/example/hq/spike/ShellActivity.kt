@@ -560,9 +560,12 @@ class ShellActivity : ComponentActivity() {
                     inbox.refreshNow()
                     return@LaunchedEffect
                 }
-                while (true) {
-                    delay(CHAT_NEEDS_POLL_MS)
-                    inbox.refreshNow()
+                // Only while the app is in front: a long reply run with the screen off is asked about when the owner looks, and by the alert watch.
+                lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                    while (true) {
+                        delay(CHAT_NEEDS_POLL_MS)
+                        inbox.refreshNow()
+                    }
                 }
             }
             // The quiet dot on Vault: HQ is asked now and then whether it filed something while the owner was elsewhere.
