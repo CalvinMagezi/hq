@@ -123,8 +123,11 @@ pub async fn workspace_sidebar(app: tauri::AppHandle, width: f64) -> Reply<f64> 
 }
 
 /// Which view the stage shows now, in the words `workspace_show` takes. The page asks once it is
-/// listening, because the shell may have restored a view before the page could hear about it.
+/// listening, because the shell may have restored a view before the page could hear about it. It is
+/// also told how many things wait in HQ, for the same reason.
 #[tauri::command]
 pub async fn workspace_current(app: tauri::AppHandle) -> Reply<String> {
+    // The page that asks is just starting: tell it what waits in HQ too.
+    crate::notify::tell_sidebar(&app);
     Ok(crate::workspace::current(&app).name())
 }

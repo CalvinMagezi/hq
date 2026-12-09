@@ -317,6 +317,25 @@ pub async fn show_main(app: &AppHandle, desktop: &Desktop, path: &str) -> Result
     show_view(app, desktop, View::Web(path)).await
 }
 
+/// The web page moved by itself to `path`'s place: the stage still shows the web view, so only what
+/// the shell says is in front changes, and the sidebar is told. Nothing moves and nothing is kept
+/// for the next start (that is for a place the person chose). Does nothing when the web view is not
+/// the one in front, or the page is still inside the place the shell last named.
+fn follow_page(app: &AppHandle, path: &str) {
+    {
+        let current = app.state::<Current>();
+        let mut shown = current.0.lock().unwrap();
+        let View::Web(now) = &*shown else {
+            return;
+        };
+        if hq_desktop::window::same_page(now, path) {
+            return;
+        }
+        *shown = View::Web(path.to_string());
+    }
+    let _ = app.emit_to(TERMINALS, "view-changed", format!("web:{path}"));
+}
+
 /// Takes the web view to `path` inside the page it already shows. False when it shows anything
 /// else, which only a fresh load can fix.
 fn move_within(view: &Webview, origin: &str, path: &str) -> bool {
@@ -379,6 +398,11 @@ async fn show_main_page(
                         webview.app_handle(),
                         hq_desktop::window::title_waiting(&title),
                     );
+                    // The page also moves by itself (the gear, a link inside a note): the sidebar
+                    // follows what the title says is in front.
+                    if let Some(path) = hq_desktop::window::title_page(&title) {
+                        follow_page(webview.app_handle(), path);
+                    }
                 })
                 // The window's sidebar is the one navigation: hide the page's own rail and bottom bar.
                 .initialization_script(hq_desktop::window::ONE_NAVIGATION_SCRIPT)

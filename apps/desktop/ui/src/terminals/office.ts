@@ -47,9 +47,10 @@ export function placeOf(where: string): Place | undefined {
   const first = '/' + where.slice('web:/'.length).split('/')[0]
   const named = PLACES.find((p) => p.view === `web:${first}`)
   if (named) return named
-  // The web app's home and its settings (the gear in its own header) are the front office's, and
-  // its helpers page is the Terminals' Helpers section drawn by the web app.
-  if (first === '/' || first === '/settings') return PLACES[0]
+  // The web app's home is Chat's. Its settings (the gear in its own header) are in the front office
+  // but no row of the sidebar: lighting Chat there said the opposite of the page's own title. Its
+  // helpers page is the Terminals' Helpers section drawn by the web app.
+  if (first === '/') return PLACES[0]
   if (first === '/helpers') return PLACES.find((p) => p.view === 'terminals')
   return undefined
 }
@@ -128,6 +129,11 @@ export function save(store: Pick<Storage, 'setItem'>, mem: Memory): void {
 
 /** The small count on the Back office switch while the person is in the front office: how many
  * agents and helpers wait for them. Nothing when none does. */
+/** The number on a place's row: HQ's Needs you carries how many things wait, nothing else has one. */
+export function rowBadge(place: Place, waiting: number): string {
+  return place.view === 'web:/inbox' ? backBadge(waiting) : ''
+}
+
 export function backBadge(waiting: number): string {
   if (waiting <= 0) return ''
   return waiting > 9 ? '9+' : String(waiting)

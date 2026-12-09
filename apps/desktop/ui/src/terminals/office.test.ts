@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { FIRST, OFFICES, PLACES, backBadge, landing, load, officeOf, other, parse, placeOf, placesFor, remember, save, whereIs } from './office'
+import { FIRST, OFFICES, PLACES, backBadge, rowBadge, landing, load, officeOf, other, parse, placeOf, placesFor, remember, save, whereIs } from './office'
 
 describe('the places of each office', () => {
   test('every place is in exactly one office, and each office has some', () => {
@@ -25,6 +25,16 @@ describe('the places of each office', () => {
     expect(placeOf('web:/inbox/abc-1')?.view).toBe('web:/inbox')
     expect(placeOf('web:/helpers/h-1')?.view).toBe('terminals')
     expect(placeOf('web:/nowhere')).toBeUndefined()
+    expect(placeOf('web:/')?.view).toBe('web:/chat')
+  })
+
+  test('Settings is in the front office but lights no row, and is not where the office returns to', () => {
+    expect(placeOf('web:/settings')).toBeUndefined()
+    expect(placeOf('web:/settings/devices')).toBeUndefined()
+    expect(officeOf('web:/settings')).toBe('front')
+    const mem = { front: 'web:/notes', back: 'terminals' }
+    expect(remember(mem, 'web:/settings')).toBe(mem)
+    expect(landing(remember(mem, 'web:/settings'), 'front')).toBe('web:/notes')
     expect(placeOf('hub')?.label).toBe('This computer')
   })
 
@@ -98,5 +108,15 @@ describe('the count on the Back office switch', () => {
     expect(backBadge(0)).toBe('')
     expect(backBadge(3)).toBe('3')
     expect(backBadge(12)).toBe('9+')
+  })
+})
+
+describe('the number on a row', () => {
+  const inbox = PLACES.find((p) => p.view === 'web:/inbox')!
+  test('only Needs you carries what waits in HQ, and nothing shows when nothing waits', () => {
+    expect(rowBadge(inbox, 3)).toBe('3')
+    expect(rowBadge(inbox, 12)).toBe('9+')
+    expect(rowBadge(inbox, 0)).toBe('')
+    for (const p of PLACES.filter((x) => x !== inbox)) expect(rowBadge(p, 5), p.view).toBe('')
   })
 })
