@@ -247,7 +247,7 @@ private fun FinishedRow(r: Reminder) {
 @Composable
 private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = 40.dp).clip(CircleShape)
+        Modifier.heightIn(min = 48.dp).clip(CircleShape)
             .background(if (selected) Mts.BrandGreen else Mts.Surface000)
             .border(1.dp, if (selected) Mts.BrandGreen else Mts.Line, CircleShape)
             .semantics { this.selected = selected }

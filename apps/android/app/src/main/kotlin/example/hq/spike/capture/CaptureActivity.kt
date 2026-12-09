@@ -347,7 +347,7 @@ private fun FolderField(folder: String, open: Boolean, folders: List<String>, on
 @Composable
 private fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = 36.dp).clip(CircleShape).then(if (selected) Modifier.background(Mts.Surface200).border(1.dp, Mts.BrandGreen, CircleShape) else Modifier.border(1.dp, Mts.Line, CircleShape)).clickable(role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp),
+        Modifier.heightIn(min = 48.dp).clip(CircleShape).then(if (selected) Modifier.background(Mts.Surface200).border(1.dp, Mts.BrandGreen, CircleShape) else Modifier.border(1.dp, Mts.Line, CircleShape)).clickable(role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1) }
 }

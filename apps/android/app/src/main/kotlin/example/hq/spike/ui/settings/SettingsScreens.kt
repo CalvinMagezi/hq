@@ -1279,7 +1279,7 @@ private fun CaptureWidgets(ui: SettingsUi, actions: SettingsActions) {
                 if (i > 0) Divider()
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(name, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
-                    Box(Modifier.heightIn(min = 40.dp).clip(CircleShape).background(Mts.Surface200).clickable(role = Role.Button) { actions.onAddWidget(i) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.settings_add), style = HqType.BodySmBold, color = Mts.Ink) }
+                    Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).clickable(role = Role.Button) { actions.onAddWidget(i) }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.settings_add), style = HqType.BodySmBold, color = Mts.Ink) }
                 }
             }
         }
