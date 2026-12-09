@@ -72,7 +72,9 @@ import example.hq.spike.data.Connection
 import example.hq.spike.data.ConnectionTone
 import example.hq.spike.data.ConnectionWords
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.sideSafe
 
 /**
  * Every place the shell can show. Two are on the bar, left to right: Vault and Chat. Inbox ("Needs you") is a layer over the
@@ -162,7 +164,7 @@ fun HqShell(
     val bus = remember { ReselectBus() }
     val wordsOf = rememberWords()
     CompositionLocalProvider(LocalGoTo provides { current = it }, LocalReselect provides bus.taps, LocalOpenSearch provides onOpenSearch, LocalAttention provides attention, LocalNeedsLayerOpen provides (current == Place.Inbox)) {
-        Box(Modifier.fillMaxSize().background(Mts.Surface000)) {
+        Box(Modifier.fillMaxSize().background(Mts.Surface000).sideSafe()) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 TopBar(
                     title = if (head == Place.Chat) stringResource(R.string.chat_head_title) else head.label,
@@ -234,7 +236,7 @@ fun TopBar(
             .then(if (openWords == null) Modifier else Modifier.clearAndSetSemantics { contentDescription = openWords })
         TitleAndStatus(
             open, stacked = stackStatus,
-            title = { Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.asHeading()) },
             status = {
                 // The word says what HQ is doing, so it is read out when it changes; the dot alone would say nothing.
                 Row(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

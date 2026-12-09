@@ -75,6 +75,7 @@ import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 
@@ -576,7 +577,7 @@ private fun CaughtUp(ui: InboxUi, actions: InboxActions) {
             }
         }
         if (today.isNotEmpty()) {
-            item { Text("You decided today".uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(bottom = 6.dp)) }
+            item { Text("You decided today".uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading().padding(bottom = 6.dp)) }
             item { DoneList(today, actions, ui.restoring) }
         }
     }
@@ -612,7 +613,7 @@ private fun UpdatesFeed(ui: InboxUi, actions: InboxActions, filter: UpdateFilter
         if (rows.isEmpty() && ui.loaded) item { Text(stringResource(R.string.inbox_no_updates), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
         val groups = rows.groupBy { InboxWords.dayLabel(it.createdAt) }
         groups.forEach { (label, group) ->
-            item(key = "g-$label") { Text(label.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp)) }
+            item(key = "g-$label") { Text(label.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading().padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 8.dp)) }
             items(group, key = { it.id }) { UpdateRow(it, actions) }
         }
     }
