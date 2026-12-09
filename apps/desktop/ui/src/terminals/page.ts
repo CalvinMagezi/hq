@@ -891,6 +891,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.el.classList.toggle('focus', id === tab?.focus)
       t.el.classList.toggle('solo', solo)
     }
+    // HQ's web app (or the control page) is in front: the terminals are hidden, so nothing here takes the keyboard.
+    if (current !== 'terminals') return
     // A helper's view is in front: the keyboard stays with it once it is taken over, else nowhere.
     if (watched) {
       if (hvTake.hidden) watched.term.focus()
