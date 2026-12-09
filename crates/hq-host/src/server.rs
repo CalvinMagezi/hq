@@ -21,6 +21,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+mod desk_arm;
+
 const SOCKET_FILE: &str = "host.sock";
 /// The socket sandboxed agents get: pane tokens only, with its own connection
 /// limits, so nothing an agent does can crowd out the operator on `host.sock`.
@@ -729,9 +731,7 @@ impl Conn {
                 Ok(json!({}))
             }
             "events.poll" => self.poll_events(&params),
-            m if m.starts_with("desktop.") => {
-                crate::desk::call(m, &params).map_err(|(code, message)| body(code, message))
-            }
+            m if m.starts_with("desktop.") || m.starts_with("e2e.") => self.desk_arm(m, &params),
             m if m.starts_with("agent.") => self.agent_call(m, &params),
             other => Err(body("unknown_method", format!("no method {other:?}"))),
         }

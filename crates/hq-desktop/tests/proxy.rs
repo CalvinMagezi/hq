@@ -377,6 +377,50 @@ async fn an_unreachable_hq_is_a_bad_gateway() {
 }
 
 #[tokio::test]
+async fn a_window_loading_a_page_of_a_gone_hq_gets_words_not_a_blank_page() {
+    let dead = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let proxy = proxy::start(ProxyConfig {
+        listen: "127.0.0.1:0".parse().unwrap(),
+        upstream: dead,
+    })
+    .await
+    .unwrap();
+    let url = format!("http://127.0.0.1:{}/", proxy.addr.port());
+    let res = client()
+        .get(&url)
+        .header("accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        res.headers()[proxy::UPSTREAM_GONE_HEADER],
+        proxy::UPSTREAM_GONE_VALUE,
+        "the marker the web app reads stays on the page too"
+    );
+    assert!(
+        res.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let body = res.text().await.unwrap();
+    assert!(body.contains("HQ is not answering"), "{body}");
+    // The web app's own data requests still get the bare 502.
+    let data = client()
+        .get(format!("http://127.0.0.1:{}/api/hello", proxy.addr.port()))
+        .header("accept", "application/json")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(data.status(), StatusCode::BAD_GATEWAY);
+    assert!(data.text().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn a_gone_hq_the_person_stopped_is_marked_stopped() {
     let dead = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -511,6 +555,19 @@ async fn a_shut_gate_forwards_nothing() {
         .unwrap();
     assert_eq!(res.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(res.text().await.unwrap(), proxy::HELD_PORT_LINE);
+    assert_eq!(seen.0.load(Ordering::SeqCst), 0, "nothing went upstream");
+    // A window loading a page gets the same line as words, still with nothing sent upstream.
+    let page = client()
+        .get(format!("http://127.0.0.1:{}/", proxy.addr.port()))
+        .header("accept", "text/html,application/xhtml+xml")
+        .header("authorization", "Bearer t")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(page.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    let body = page.text().await.unwrap();
+    assert!(body.contains("<h1>"), "{body}");
+    assert!(body.contains("holds this port"), "{body}");
     assert_eq!(seen.0.load(Ordering::SeqCst), 0, "nothing went upstream");
     open.store(true, Ordering::SeqCst);
     let res = client().get(&url).send().await.unwrap();

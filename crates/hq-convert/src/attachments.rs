@@ -180,7 +180,9 @@ async fn prepare_one(
         out.body
             .push_str(&format!("\n\n[Image attached: {}]", path.display()));
         push_ocr_text(out, path).await;
-        out.images.push((path.to_path_buf(), mime));
+        // The prompt names the original; the model is sent a copy sized for it.
+        out.images
+            .push(crate::model_image::for_model(path, mime).await);
         return (mime.to_string(), FileStatus::Image);
     }
     if OCR_ONLY_IMAGES.contains(&ext.as_str()) {

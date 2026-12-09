@@ -468,7 +468,7 @@ pub async fn run_native_hq(
                                 result.is_complete(),
                                 estimate_tokens(result.text()),
                             ),
-                            Err(e) => (format!("(HQ error: {e})"), false, 0),
+                            Err(e) => (failed_text(e), false, 0),
                         };
                         sink(DetachedTurnOutcome {
                             turn_id: turn_id.unwrap_or_default(),
@@ -534,7 +534,7 @@ pub async fn run_native_hq(
             })
         }
         Err(e) => {
-            let text = format!("(HQ error: {e})");
+            let text = failed_text(&e);
             Ok(NativeHqResult {
                 text,
                 success: false,
@@ -545,6 +545,13 @@ pub async fn run_native_hq(
             })
         }
     }
+}
+
+/// The words for a turn that failed before it wrote anything. The error stays in the log.
+fn failed_text(e: &anyhow::Error) -> String {
+    let detail = format!("{e:#}");
+    tracing::warn!(error = %detail, "a chat turn failed before any reply was written");
+    crate::failure_words::plain(&detail, false)
 }
 
 #[cfg(test)]

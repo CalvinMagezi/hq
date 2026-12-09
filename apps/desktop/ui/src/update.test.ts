@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { askText, fresh, pillFor, short, type Status } from './update'
+import { askText, fresh, movedText, pillFor, short, type Status } from './update'
 
 const base = { build: 'main.1000', error: null, checked_at: 1, updated: null }
 const st = (over: Partial<Status> & Pick<Status, 'phase'>): Status => ({ ...base, ...over } as Status)
@@ -13,13 +13,13 @@ describe('the Update control', () => {
   test('a staged update is one tap, named by its short build', () => {
     const p = pillFor(st({ phase: 'ready', version: '0.9.1-main.1003' }), fresh())
     expect(p).toMatchObject({ text: 'Update to main.1003', action: 'apply', kind: 'ready' })
-    expect(p?.title).toContain('terminals keep running')
+    expect(p?.title).toContain('each agent resumes')
   })
 
   test('working helpers turn the next tap into Update anyway', () => {
     const p = pillFor(st({ phase: 'ready', version: '0.9.1-main.1003' }), { ...fresh(), helpers: 2 })
-    expect(p).toMatchObject({ text: '2 helpers are working · Update anyway', action: 'apply_anyway' })
-    expect(pillFor(st({ phase: 'ready', version: 'v' }), { ...fresh(), helpers: 1 })?.text).toStartWith('1 helper is')
+    expect(p).toMatchObject({ text: '2 sessions are working · Update anyway', action: 'apply_anyway' })
+    expect(pillFor(st({ phase: 'ready', version: 'v' }), { ...fresh(), helpers: 1 })?.text).toStartWith('1 session is')
   })
 
   test('a download in the background says so and cannot be tapped', () => {
@@ -81,5 +81,15 @@ describe('what each piece runs', () => {
     expect(q).toContain('updated to main.1032')
     expect(q).toContain('- Terminal host: main.1024 (waiting). 5 terminals are open in it.')
     expect(q).toContain('Do not restart anything without asking me')
+  })
+})
+
+describe('the move of the terminal host', () => {
+  test('says how many terminals are back and which agents resumed', () => {
+    expect(movedText({ ended: 5, restored: 5, resumed: ['t1', 't2'], failed: [] })).toBe('5 terminals are back, 2 agents resumed where they left off.')
+    expect(movedText({ ended: 1, restored: 1, resumed: [], failed: [] })).toBe('1 terminal is back.')
+  })
+  test('names what could not be resumed', () => {
+    expect(movedText({ ended: 1, restored: 1, resumed: [], failed: ['t1: claude was not resumed'] })).toContain('Not resumed: t1')
   })
 })
