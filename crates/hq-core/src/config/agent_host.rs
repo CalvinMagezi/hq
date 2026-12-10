@@ -643,6 +643,30 @@ pub struct SandboxConfig {
     pub loopback_ports: Vec<u16>,
 }
 
+/// Longest host name DNS allows.
+const MAX_HOST_LEN: usize = 253;
+
+/// Whether `entry` is a usable `allow_domains` entry: a host name or IP address, optionally
+/// `*.`-prefixed for subdomains, optionally `:port` (1 to 65535). No scheme, path or spaces.
+pub fn valid_allow_domain(entry: &str) -> bool {
+    let (host, port) = match entry.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (entry, None),
+    };
+    if port.is_some_and(|p| !matches!(p.parse::<u16>(), Ok(n) if n > 0)) {
+        return false;
+    }
+    let bare = host.strip_prefix("*.").unwrap_or(host);
+    !bare.is_empty()
+        && bare.len() <= MAX_HOST_LEN
+        && !bare.starts_with(['.', '-'])
+        && !bare.ends_with(['.', '-'])
+        && !bare.contains("..")
+        && bare
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+}
+
 fn default_hide_credentials() -> bool {
     true
 }
@@ -1027,6 +1051,35 @@ impl Default for AgentHostConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_allow_domain_is_a_host_with_an_optional_wildcard_and_port() {
+        for good in [
+            "pub.dev",
+            "*.example.com",
+            "example.com:8443",
+            "10.0.0.2:3000",
+        ] {
+            assert!(valid_allow_domain(good), "{good}");
+        }
+        for bad in [
+            "",
+            "https://example.com",
+            "example.com/path",
+            "exa mple.com",
+            "example.com:0",
+            "example.com:99999",
+            "example.com:",
+            "*.",
+            "*",
+            ".example.com",
+            "example..com",
+            "a.*.example.com",
+            "example.com\nevil.com",
+        ] {
+            assert!(!valid_allow_domain(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn merging_is_off_by_default_and_falls_back_to_the_publish_repos() {

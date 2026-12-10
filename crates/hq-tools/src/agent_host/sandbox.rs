@@ -303,6 +303,27 @@ mod tests {
         AgentHostConfig::default()
     }
 
+    /// A change the owner approved through `config_edit` reaches the next launch's plan: `host()`
+    /// loads the config file on every call, so nothing needs a restart.
+    #[test]
+    fn a_profile_changed_from_chat_is_the_next_plans_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, "agent_host:\n  sandbox:\n    profile: strict\n").unwrap();
+        let load = || {
+            hq_core::config::HqConfig::load_from_path(&path)
+                .unwrap()
+                .agent_host
+        };
+        assert_eq!(plan(&load())["profile"], "strict");
+        let key = crate::config_edit::key("agent_host.sandbox.profile").unwrap();
+        crate::config_edit::write_key(&path, key, &json!("open")).unwrap();
+        assert_eq!(plan(&load())["profile"], "open");
+        let key = crate::config_edit::key("agent_host.sandbox.mode").unwrap();
+        crate::config_edit::write_key(&path, key, &json!("none")).unwrap();
+        assert_eq!(plan(&load())["mode"], "none");
+    }
+
     #[test]
     fn grants_only_widen_a_plan_and_leave_an_unsandboxed_one_alone() {
         use hq_core::grants::SandboxDelta;
