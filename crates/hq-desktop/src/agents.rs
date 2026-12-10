@@ -48,6 +48,8 @@ pub struct AgentView {
     /// What the starter said about it (`spawned_by_kind`, `spawned_by`, `purpose`, `label`), when
     /// the host keeps such a note. Empty for an agent nobody described. Shown, never acted on.
     pub meta: BTreeMap<String, String>,
+    /// What a blocked agent's dialog is about (`command`, `edit`, `question`), never its text.
+    pub asks: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -104,6 +106,10 @@ fn view(entry: &Value) -> Option<AgentView> {
             .and_then(Value::as_u64)
             .and_then(|p| u32::try_from(p).ok()),
         since_secs: 0,
+        asks: entry
+            .pointer("/pending/kind")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         meta: entry
             .get("meta")
             .and_then(Value::as_object)
@@ -139,6 +145,14 @@ mod tests {
 
     fn entry(name: &str, status: &str, state: Option<&str>, done: bool) -> Value {
         json!({ "name": name, "status": status, "state": state, "done": done, "quiet_ms": 61_500 })
+    }
+
+    #[test]
+    fn a_blocked_agent_says_what_its_dialog_is_about() {
+        let mut asking = entry("t1", "running", Some("blocked"), false);
+        asking["pending"] = json!({ "kind": "command", "command": "rm -rf build" });
+        let listed = from_list(&json!({ "agents": [asking] }));
+        assert_eq!(listed[0].asks.as_deref(), Some("command"));
     }
 
     #[test]
