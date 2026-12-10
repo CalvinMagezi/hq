@@ -45,6 +45,17 @@ const CONFINED_CHILD_TOOLS: &[&str] = &[
     "spawn_subagents",
 ];
 
+/// What a read-only child (the explorer role) never gets: the tools that change a file, and the ones
+/// that start more children. Taken from the set it would otherwise have, so a new tool stays in.
+const READ_ONLY_DENIED_TOOLS: &[&str] = &[
+    "write_file",
+    "edit_file",
+    "file_edit_batch",
+    "rollback_file",
+    "todo_write",
+    "spawn_subagents",
+];
+
 /// The unified child-execution runtime.
 ///
 /// Cheap to clone (every field is `Arc`/`Copy`/small), so it can be moved into
@@ -519,6 +530,7 @@ impl AgentService {
                     &self.allowed_paths,
                     self.confined,
                     child_wants_web(req),
+                    child_is_read_only(req),
                 )
                 .iter()
                 .map(|t| t.name().to_string())
@@ -714,6 +726,7 @@ impl AgentService {
                 &resolution.allowed_paths,
                 confined,
                 child_wants_web(req),
+                child_is_read_only(req),
             )
         };
         // External children are tool-free, so a catalog they cannot load from is noise.
@@ -806,6 +819,7 @@ impl AgentService {
         allowed_paths: &[PathBuf],
         confined: bool,
         wants_web: bool,
+        read_only: bool,
     ) -> Vec<Box<dyn crate::tools::AgentTool>> {
         let state_cache = hq_tools_coding::file_edit::FileStateCache::default();
         let history = hq_tools_coding::file_edit::FileHistory::default();
@@ -865,6 +879,11 @@ impl AgentService {
         // language server would walk straight out of the folder.
         if confined {
             tools.retain(|t| CONFINED_CHILD_TOOLS.contains(&t.name()));
+        }
+        // An explorer is told it cannot write; here it really cannot. It also starts no children:
+        // each one is another model stream, and a look at code is one bounded job.
+        if read_only {
+            tools.retain(|t| !READ_ONLY_DENIED_TOOLS.contains(&t.name()));
         }
         tools
     }
@@ -955,6 +974,11 @@ fn child_wants_web(req: &ChildRequest) -> bool {
     req.agent_type == hq_core::types::SubagentType::Verifier
         || req.goal.contains("http://")
         || req.goal.contains("https://")
+}
+
+/// Whether a child may only look: the explorer role.
+fn child_is_read_only(req: &ChildRequest) -> bool {
+    req.agent_type == hq_core::types::SubagentType::Explorer
 }
 
 /// Fraction of the parent's USD budget a child of this role receives.

@@ -202,12 +202,6 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
                 <span>{formatWhen(made + REQUEST_LIFETIME_MS)}</span>
               </div>
             )}
-            {n.metadata.score !== undefined && (
-              <div className="a-drow">
-                <span>{t('inbox_d_score')}</span>
-                <span>{n.metadata.score.toFixed(2)}</span>
-              </div>
-            )}
           </div>
           {isPending && topic && n.silenced && (
             <p className="a-cap a-muted">

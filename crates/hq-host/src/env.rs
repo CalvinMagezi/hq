@@ -45,6 +45,13 @@ pub fn pane_env(extra: &[(String, String)]) -> Vec<(String, String)> {
     let utf8 = std::env::vars_os()
         .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)));
     let mut env = filter_env(utf8);
+    // A host started from a desktop app or a service has a short PATH, and a sandboxed helper is
+    // exec'd directly, so the folders tools are usually installed in are added here.
+    env.retain(|(name, _)| name != "PATH");
+    env.push((
+        "PATH".into(),
+        crate::exec::search_path().to_string_lossy().into_owned(),
+    ));
     env.push(("TERM".into(), TERM_VALUE.into()));
     for (k, v) in extra {
         env.retain(|(name, _)| name != k);
@@ -82,6 +89,20 @@ mod tests {
         ]));
         let names: Vec<&str> = kept.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(names, ["PATH", "LC_ALL", "XDG_CONFIG_HOME"]);
+    }
+
+    #[test]
+    fn a_pane_can_find_tools_under_home_and_the_system_folders() {
+        let env = pane_env(&[]);
+        let path = env
+            .iter()
+            .find(|(n, _)| n == "PATH")
+            .map(|(_, v)| v.clone());
+        let dirs: Vec<std::path::PathBuf> = std::env::split_paths(&path.unwrap()).collect();
+        assert!(dirs.contains(&std::path::PathBuf::from("/usr/local/bin")));
+        if let Some(home) = std::env::var_os("HOME").filter(|h| !h.is_empty()) {
+            assert!(dirs.contains(&std::path::PathBuf::from(home).join(".local/bin")));
+        }
     }
 
     #[test]

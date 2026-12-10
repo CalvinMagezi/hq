@@ -56,6 +56,10 @@ class SettingsCardsTest {
             {"key":"c","label":"C","value":true,"control":{"type":"switch"}}]}"""
         assertEquals(listOf("c"), SettingsCards.parse(JSONObject(odd))!!.rows.map { it.key })
         assertNull(SettingsCards.parse(JSONObject("""{"id":"memory","title":"M","rows":[]}""")))
+        // No rows but a note is still a card: the spending card when no limit is set.
+        val bare = SettingsCards.parse(JSONObject("""{"id":"spending","title":"S","note":"No limit is set.","rows":[]}"""))!!
+        assertEquals(emptyList<String>(), bare.rows.map { it.key })
+        assertEquals("No limit is set.", bare.note)
         assertNull(SettingsCards.parse(JSONObject("""{"id":"Bad Id","title":"M","rows":[{"key":"c","label":"C","value":true,"control":{"type":"switch"}}]}""")))
         assertNull(SettingsCards.parse(null))
     }

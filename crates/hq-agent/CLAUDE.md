@@ -23,6 +23,13 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   modes, in process). It is the only sub-agent substrate.
   `agent_send_message` and `agent_read_inbox` are plain vault-mailbox tools for
   handing text to `relay` or another local mailbox id.
+- **Explorers only look.** A sub-agent with `role: explorer` is built without `write_file`, `edit_file`,
+  `file_edit_batch`, `rollback_file`, `todo_write` and `spawn_subagents` (`READ_ONLY_DENIED_TOOLS` in
+  `agents/service.rs`), whether or not it is confined with `allowed_paths`; the prompt's "you cannot write"
+  was the only barrier before. With `allowed_paths` it also has no shell, so on a phone it holds four tools
+  (`read_file`, `find_files`, `grep`, `list_dir`). The parent sees only a 200-character preview of each child,
+  and reads the rest with `subagent_run_result`. The recipe for reading a repository is the shipped skill
+  `repo-analysis` (`crates/hq-tools/assets/skills/repo-analysis/`), reached from `github_clone`'s description.
 - **Tool hint**: `crates/hq-agent/src/tool_hint.rs` adds one "Tools that may fit this message (not
   loaded yet; call tool_search to load): ..." line to the per-turn context note when the message
   clearly needs a deferred tool. It ranks with `hq_tool_api::tool_rank`, offline, from the message

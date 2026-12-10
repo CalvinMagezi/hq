@@ -309,6 +309,7 @@ mod tests {
             panes.insert(
                 id.clone(),
                 AgentView {
+                    asks: None,
                     name: id.clone(),
                     agent: kind.map(str::to_string),
                     need: *need,

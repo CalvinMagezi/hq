@@ -47,6 +47,7 @@ pub fn note_for(space: &Space, agents: &BTreeMap<String, AgentView>, now: i64) -
                 state: live.map_or("unknown", |a| state_name(a.need)).to_string(),
                 since_secs: live.map_or(0, |a| a.since_secs),
                 title: live.map(|a| a.title.clone()).unwrap_or_default(),
+                asks: live.and_then(|a| a.asks.clone()),
             });
         }
     }
@@ -106,6 +107,7 @@ mod tests {
 
     fn agent(name: &str, kind: Option<&str>, need: Need) -> AgentView {
         AgentView {
+            asks: None,
             name: name.into(),
             agent: kind.map(str::to_string),
             need,
