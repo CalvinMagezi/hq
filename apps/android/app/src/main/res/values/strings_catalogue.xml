@@ -256,6 +256,9 @@
     <string name="channel_app_updates_name">App updates</string>
     <string name="channel_app_updates_description">A new version of AgentHQ.</string>
     <string name="channel_app_updates_line">Silent</string>
+    <string name="channel_app_back_name">Back to AgentHQ</string>
+    <string name="channel_app_back_description">Pops up for a moment after an update closed HQ, so one tap opens it again.</string>
+    <string name="channel_app_back_line">Pop-up, no sound</string>
     <string name="channel_downloads_name">Downloads</string>
     <string name="channel_downloads_description">Big downloads and how far they are.</string>
     <string name="channel_downloads_line">Silent · shows progress</string>
@@ -428,6 +431,7 @@
     <string name="upd_n_install">Install</string>
     <string name="upd_n_installed_title">Updated to %1$s</string>
     <string name="upd_n_installed_body">AgentHQ is running the new version.</string>
+    <string name="upd_n_back_body">Tap to open AgentHQ again.</string>
     <string name="upd_n_withdrawn_body">Open HQ to see what to do.</string>
     <string name="upd_gear_dot">Settings, update ready</string>
     <string name="upd_card_title">Update ready</string>
@@ -455,6 +459,11 @@
     <string name="upd_sheet_open">Open Android settings</string>
     <string name="upd_back_allowed">Installs allowed, downloading the update.</string>
     <string name="upd_leave_page">You can leave this page. The download goes on, and Android asks you to confirm when it is ready.</string>
+    <string name="upd_auto_title">Update by itself while I am away</string>
+    <string name="upd_auto_sub">Downloads on Wi-Fi and installs once you have been out of HQ for 10 minutes and nothing is running. Not more than once in 6 hours.</string>
+    <string name="upd_close_title">AgentHQ closes while it updates</string>
+    <string name="upd_close_body">It stays shut for a few seconds. When the new version is ready a notice pops up: tap it to come back. What you typed is kept.</string>
+    <string name="upd_close_go">Update now</string>
     <string name="upd_updated_snack">Updated to %1$s</string>
     <string name="upd_old_title">This update needs a newer Android</string>
     <string name="upd_old_body">Version %1$s needs Android %2$s or newer. This phone has Android %3$s, so HQ stays on %4$s and keeps working.</string>

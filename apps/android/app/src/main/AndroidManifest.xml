@@ -22,6 +22,8 @@
   <uses-permission android:name="android.permission.WAKE_LOCK"/>
   <!-- Lets the in-app updater hand a verified APK to Android's installer; the owner still confirms each install. -->
   <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+  <!-- Android 12 and newer: the app replacing itself needs no confirm screen, so an update that starts while the owner is away ends without a tap. -->
+  <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"/>
   <!-- The voice screen hears the owner while it is open, and apps that hold this permission themselves may ask the on-device recogniser for dictation. Audio is recognised on the phone and never stored or sent. -->
   <uses-permission android:name="android.permission.RECORD_AUDIO"/>
   <uses-feature android:name="android.hardware.microphone" android:required="false"/>

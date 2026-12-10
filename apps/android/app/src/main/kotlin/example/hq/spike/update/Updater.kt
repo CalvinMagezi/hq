@@ -61,6 +61,10 @@ object Updater {
     private const val KEY_OPENED = "opened_code"
     private const val KEY_SNOOZE_CODE = "snooze_code"
     private const val KEY_SNOOZE_UNTIL = "snooze_until"
+    private const val KEY_AUTO = "auto_when_away"
+    private const val KEY_AUTO_AT = "auto_installed_at"
+    private const val KEY_WAS_OPEN = "installing_was_open"
+    private const val BUSY_RETRY_MS = 5L * 60 * 1000
     private const val KEY_N_CODE = "notice_code"
     private const val KEY_N_FIRST = "notice_first"
     private const val KEY_N_LAST = "notice_last"
@@ -103,6 +107,12 @@ object Updater {
     @Volatile private var forceStop = false
     @Volatile private var listening = false
 
+    /** True while the download in flight was started by the updater itself: it waits for the owner to be away instead of installing at once. */
+    @Volatile private var autoDownload = false
+    private val autoBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    @Volatile private var autoTask: java.util.concurrent.ScheduledFuture<*>? = null
+    private val scheduler = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "hq-update-auto").apply { isDaemon = true } }
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -122,6 +132,7 @@ object Updater {
         if (!sleep(FIRST_CHECK_MS)) return
         while (alive()) {
             if (UpdateLogic.due(prefs(context).getLong(KEY_LAST_CHECK, 0), System.currentTimeMillis())) check(context)
+            tryAuto(context)
             if (!sleep(WATCH_POLL_MS)) return
         }
     }
@@ -135,6 +146,7 @@ object Updater {
         if (!UpdateLogic.enabled()) { set(context, UpdateState.Off); return }
         settleInstalled(context)
         reloadSaved(context)
+        if (flow.value is UpdateState.Downloaded) scheduleAuto(context, UpdateLogic.AUTO_AWAY_MS)
     }
 
     private fun listenToDownloads() {
@@ -149,6 +161,7 @@ object Updater {
         when (s) {
             is DlState.Done -> afterDownload(context, m)
             DlState.Ready, is DlState.Cancelled, is DlState.NoSpace -> {
+                autoDownload = false
                 if (flow.value is UpdateState.Downloading) { prefs(context).edit().remove(KEY_PENDING).apply(); set(context, UpdateState.Available(m)) }
             }
             else -> if (flow.value is UpdateState.Available) set(context, UpdateState.Downloading)
@@ -210,7 +223,7 @@ object Updater {
         p.edit().putLong(KEY_OFFERED, m.versionCode).apply()
         val state = if (readyApk(context, m)) UpdateState.Downloaded(m) else UpdateState.Available(m)
         set(context, state)
-        notifyOffer(context, m)
+        if (!autoStart(context, m, state)) notifyOffer(context, m)
     }
 
     /** One notice when a version is found, then a reminder after a week (an urgent version, each day). */
@@ -235,6 +248,7 @@ object Updater {
         app = context.applicationContext
         current = manifest
         forceStop = stopAndInstall
+        autoDownload = false
         listenToDownloads()
         val p = prefs(context)
         p.edit().putLong(KEY_PENDING, manifest.versionCode).apply()
@@ -248,6 +262,7 @@ object Updater {
     /** The checked file is here: the install goes on at once while the app is in front, otherwise a notice carries it. */
     private fun afterDownload(context: Context, m: ChannelManifest) {
         set(context, UpdateState.Downloaded(m))
+        if (autoDownload) { autoDownload = false; scheduleAuto(context, 0); return }
         if (!AppVisibility.visible && !forceStop) { UpdateNotices.downloaded(context, m); return }
         gateThenCommit(context, m)
     }
@@ -268,7 +283,7 @@ object Updater {
         }
         try {
             commit(context, apk)
-            prefs(context).edit().putLong(KEY_INSTALLING, m.versionCode).putString(KEY_INSTALLING_NAME, m.version).remove(KEY_PENDING).apply()
+            prefs(context).edit().putLong(KEY_INSTALLING, m.versionCode).putString(KEY_INSTALLING_NAME, m.version).putBoolean(KEY_WAS_OPEN, AppVisibility.visible).remove(KEY_PENDING).apply()
             UpdateNotices.clear(context)
             set(context, UpdateState.Installing)
         } catch (e: IOException) {
@@ -359,10 +374,11 @@ object Updater {
         val code = p.getLong(KEY_INSTALLING, 0)
         if (code <= 0 || installedCode(context) < code) return
         val name = p.getString(KEY_INSTALLING_NAME, null) ?: installedName(context)
-        p.edit().remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_PENDING).putLong(KEY_INSTALLED_AT, System.currentTimeMillis()).putString(KEY_INSTALLED_NAME, name).apply()
+        val wasOpen = p.getBoolean(KEY_WAS_OPEN, false)
+        p.edit().remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_WAS_OPEN).remove(KEY_PENDING).putLong(KEY_INSTALLED_AT, System.currentTimeMillis()).putString(KEY_INSTALLED_NAME, name).apply()
         dropSaved(context)
         File(Downloads.dirOf(context), APK_NAME).delete()
-        UpdateNotices.installed(context, name)
+        UpdateNotices.installed(context, name, comeBack = wasOpen)
         lineFlow.value = Line(R.string.upd_updated_snack, name)
     }
 
@@ -399,7 +415,7 @@ object Updater {
         if (m != null) prefs(context).edit().putLong(KEY_OPENED, m.versionCode).apply()
         refreshDot()
         val s = flow.value
-        if (s is UpdateState.Downloaded && canInstall(context)) { current = s.manifest; gateThenCommit(context, s.manifest); return }
+        // A checked file is not installed just because the page opened: the install closes HQ, so the owner taps it (after being told).
         if (System.currentTimeMillis() - prefs(context).getLong(KEY_LAST_CHECK, 0) > PAGE_CHECK_MS) check(context)
     }
 
@@ -543,6 +559,10 @@ object Updater {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setSize(apk.length())
+        params.setAppPackageName(context.packageName)
+        // Android 12 and newer: an app updating itself needs no confirm screen, so an install that starts while the owner is away ends
+        // without anything to tap. Where Android does not allow it (a build too soon after the last, or an older Android) it asks as before.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = installer.createSession(params)
         installer.openSession(id).use { session ->
             apk.inputStream().use { input -> session.openWrite(APK_NAME, 0, apk.length()).use { out -> input.copyTo(out, BUFFER_BYTES); session.fsync(out) } }
@@ -550,6 +570,74 @@ object Updater {
             // Mutable because the installer adds its status to the intent.
             val pending = PendingIntent.getBroadcast(context, REQUEST_CODE, result, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
             session.commit(pending.intentSender)
+        }
+    }
+
+    /** The owner's switch: a checked update installs by itself while the app is away. On until the owner turns it off. */
+    fun autoOn(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO, true)
+
+    fun setAuto(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_AUTO, on).apply()
+        if (on && flow.value is UpdateState.Downloaded) scheduleAuto(context, UpdateLogic.AUTO_AWAY_MS)
+    }
+
+    /** The screen left sight: a checked update installs by itself once the app has been away long enough. */
+    fun leftApp(context: Context) {
+        app = context.applicationContext
+        if (flow.value is UpdateState.Downloaded) scheduleAuto(context, UpdateLogic.AUTO_AWAY_MS)
+    }
+
+    private fun snoozed(context: Context, m: ChannelManifest): Boolean {
+        val p = prefs(context)
+        return p.getLong(KEY_SNOOZE_CODE, 0) == m.versionCode && System.currentTimeMillis() < p.getLong(KEY_SNOOZE_UNTIL, 0)
+    }
+
+    private fun autoAllowed(context: Context, m: ChannelManifest): Boolean = UpdateLogic.enabled() && m.switches.autoInstall && autoOn(context) && !snoozed(context, m)
+
+    /** True when the update will go on by itself (download on a free network, install while away); false leaves the owner's notice to speak. */
+    private fun autoStart(context: Context, m: ChannelManifest, state: UpdateState): Boolean {
+        if (!autoAllowed(context, m) || !canInstall(context) || m.size <= 0) return false
+        if (state is UpdateState.Downloaded) { scheduleAuto(context, 0); return true }
+        if (!UpdateLogic.autoDownloadOk(example.hq.spike.download.AndroidDownloadEnv(context).net())) return false
+        autoDownload = true
+        set(context, UpdateState.Downloading)
+        Downloads.engine(context, itemOf(m)).request()
+        return true
+    }
+
+    private fun scheduleAuto(context: Context, delayMs: Long) {
+        val c = context.applicationContext
+        autoTask?.cancel(false)
+        autoTask = scheduler.schedule(Runnable {
+            try { tryAuto(c) } catch (e: Exception) { Log.w(TAG, "auto install stopped: ${e.javaClass.simpleName}") }
+        }, delayMs, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Installs a checked update by itself when the app has been out of sight long enough and HQ has nothing running; otherwise
+     * looks again when the wait is over. Never while the owner is in the app, and never one the owner put off with "Not now".
+     */
+    fun tryAuto(context: Context) {
+        app = context.applicationContext
+        if (!autoBusy.compareAndSet(false, true)) return
+        try {
+            val m = (flow.value as? UpdateState.Downloaded)?.manifest ?: return
+            val p = prefs(context)
+            val now = System.currentTimeMillis()
+            val lastAt = p.getLong(KEY_AUTO_AT, 0)
+            val wait = UpdateLogic.autoWait(autoAllowed(context, m), AppVisibility.visible, AppVisibility.hiddenSince, now, lastAt, m.urgent)
+            if (wait != null) {
+                val again = UpdateLogic.autoRetryIn(wait, AppVisibility.hiddenSince, now, lastAt)
+                if (again > 0) scheduleAuto(context, again)
+                return
+            }
+            if (!canInstall(context)) return
+            if (busyNow(context) != null) { scheduleAuto(context, BUSY_RETRY_MS); return }
+            current = m
+            p.edit().putLong(KEY_AUTO_AT, now).apply()
+            gateThenCommit(context, m)
+        } finally {
+            autoBusy.set(false)
         }
     }
 
