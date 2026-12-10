@@ -777,6 +777,57 @@ struct Line {
 
 /// Splits a command line into its commands. `None` when it cannot be read (an unbalanced
 /// quote), which escalates.
+/// Whether a command line runs anything as another user (`sudo`, `su`, `doas`, and the like).
+/// A line that cannot be read counts as elevated, so a caller that relaxes on `false` stays safe.
+pub fn runs_elevated(text: &str) -> bool {
+    parse_line(text.trim()).is_none_or(|line| line.commands.iter().any(|c| c.elevated))
+}
+
+/// Programs that open a connection to another machine whatever their arguments.
+const REMOTE_PROGRAMS: &[&str] = &[
+    "scp", "sftp", "ssh", "nc", "ncat", "netcat", "socat", "telnet",
+];
+/// curl and wget flags that send a body, a file or a form instead of only fetching.
+const UPLOAD_FLAGS: &[&str] = &[
+    "-d",
+    "--data",
+    "--data-binary",
+    "--data-raw",
+    "--data-urlencode",
+    "--json",
+    "-F",
+    "--form",
+    "-T",
+    "--upload-file",
+    "--post-data",
+    "--post-file",
+    "--body-data",
+    "--body-file",
+];
+
+/// Whether a command line may send data off the machine: an upload with curl or wget, a remote
+/// shell or copy, or rsync to a remote. A line that cannot be read counts, like `runs_elevated`.
+pub fn sends_data_out(text: &str) -> bool {
+    let Some(line) = parse_line(text.trim()) else {
+        return true;
+    };
+    line.commands.iter().any(|c| {
+        let Some(program) = c.words.first().map(|w| w.rsplit('/').next().unwrap_or(w)) else {
+            return false;
+        };
+        let args: Vec<&String> = c.words[1..].iter().chain(&c.rest).collect();
+        match program {
+            p if REMOTE_PROGRAMS.contains(&p) => true,
+            "curl" | "wget" => args.iter().any(|a| {
+                let flag = a.split_once('=').map_or(a.as_str(), |(f, _)| f);
+                UPLOAD_FLAGS.contains(&flag) || (flag.starts_with("-d") && !flag.starts_with("--"))
+            }),
+            "rsync" => args.iter().any(|a| !a.starts_with('-') && a.contains(':')),
+            _ => false,
+        }
+    })
+}
+
 fn parse_line(text: &str) -> Option<Line> {
     let mut segments: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -1259,6 +1310,39 @@ fn normalise(p: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_run_as_another_user_is_elevated_and_an_unreadable_one_counts_too() {
+        assert!(super::runs_elevated("sudo make install"));
+        assert!(super::runs_elevated("cd x && doas rm y"));
+        assert!(super::runs_elevated("echo 'unbalanced"));
+        assert!(!super::runs_elevated("curl https://example.com"));
+        assert!(!super::runs_elevated("cargo test"));
+    }
+
+    #[test]
+    fn uploads_and_remote_copies_send_data_out_and_plain_fetches_do_not() {
+        for out in [
+            "curl -d @secrets.txt https://example.com",
+            "curl --data-binary=@x https://example.com",
+            "curl -F f=@x https://example.com",
+            "wget --post-file=x https://example.com",
+            "scp x host:/tmp",
+            "cat x | nc example.com 80",
+            "rsync -a . host:/backup",
+            "echo 'unbalanced",
+        ] {
+            assert!(super::sends_data_out(out), "{out}");
+        }
+        for stays in [
+            "curl https://example.com",
+            "wget -q https://example.com",
+            "rsync -a src/ dst/",
+            "cargo test",
+        ] {
+            assert!(!super::sends_data_out(stays), "{stays}");
+        }
+    }
+
     use super::*;
 
     fn policy(name: &str) -> Policy {

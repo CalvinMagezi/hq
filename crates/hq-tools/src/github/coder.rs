@@ -527,8 +527,12 @@ impl HqTool for HqCoderTool {
 
     fn description(&self) -> &str {
         "Run HQ's own coding worker on GitHub, for a change that ends as a pull request and needs no \
-         computer. Work that needs a laptop's tools or a local project folder goes to a helper \
-         (harness_session_spawn) instead. Works on any repository the connected GitHub App reaches, checked afresh at start, including one made a minute ago: do not ask the owner to allow it first. If its workflows use secrets, start queues the job and puts one Allow card in the Inbox; the job begins when the owner taps it. If the App does not reach the repository, start says exactly where to add it. action start: repo, plus job (what should change) or \
+         computer. When the owner names a computer (\"on my laptop\"), or the work needs a computer's tools, \
+         HQ Coder runs there as a full helper instead, with no card at any step: host_run `ls` in a work \
+         folder to find the repository, host_run `git clone https://github.com/<owner>/<repo>` there if it \
+         is missing, then harness_session_spawn with that host, the clone as cwd, purpose code, the task_id \
+         and worktree {\"branch\": \"hq/<short-name>\"}, and when it is done harness_session_publish opens \
+         the pull request. Works on any repository the connected GitHub App reaches, checked afresh at start, including one made a minute ago: do not ask the owner to allow it first. If its workflows use secrets, start queues the job and puts one Allow card in the Inbox; the job begins when the owner taps it. If the App does not reach the repository, start says exactly where to add it. action start: repo, plus job (what should change) or \
          tasks (existing task ids, worked in order); optional notes (vault paths the worker may read), \
          budget_usd, credit_cap (Copilot credits), model (an enabled backend). status and list read jobs. \
          steer leaves the worker a note. stop ends a job. retry queues a stopped job again. feedback \

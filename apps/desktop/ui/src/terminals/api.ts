@@ -36,4 +36,9 @@ export interface Backend {
   onView(handler: (view: string) => void): Promise<() => void>
   /** How many things the web app says wait for the person (what its page title leads with). */
   onWaiting(handler: (waiting: number) => void): Promise<() => void>
+  /** One read from this machine's own HQ, by name; HQ's JSON as it came. Fails when HQ cannot be read. */
+  hubRead(what: HubRead): Promise<unknown>
 }
+
+/** The reads the window may ask HQ for (`crates/hq-desktop/src/hub_read.rs`). */
+export type HubRead = { kind: 'inbox' } | { kind: 'desks' } | { kind: 'desk_spend' } | { kind: 'shift'; since: number } | { kind: 'hosts' }

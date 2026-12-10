@@ -1,0 +1,1 @@
+**An agent message is marked delivered only after it was typed.** A crash between claiming and typing used to lose the message while the thread showed it delivered; now it is retried. A message that expired unread, or that waited for a session that ended, leaves one note on the task thread so the sender can see it never arrived.

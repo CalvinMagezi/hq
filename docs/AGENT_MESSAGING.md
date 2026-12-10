@@ -74,7 +74,12 @@ The message is queued. If the recipient is idle or done it is typed into its pan
 at once; otherwise the supervisor types it in when the recipient next goes idle
 (the host's state events wake it within seconds, and the minute sweep is the
 safety net). One message is delivered per idle period, oldest first, claimed in a
-single write so two sweeps cannot both deliver it. A failed typing puts it back.
+single write so two sweeps cannot both deliver it. The claim is a two-minute lease; the message is
+marked delivered only after it was typed. A failed typing puts it back at once, and a crash between
+claim and typing means the lease runs out and it is typed again (a duplicate, never a loss; each typing
+carries its own nonce). A message nobody typed within a day, and a message waiting for a session that
+ended, each get one note on the task thread (author `hq`) so the sender can see it did not arrive; the
+second kind stays deliverable if the session is resumed within the day.
 
 The recipient sees the text framed as coming from another agent:
 

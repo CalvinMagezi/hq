@@ -197,6 +197,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "workspace_show",
                 "workspace_sidebar",
                 "workspace_current",
+                "hub_read",
                 "mods_view",
                 "mods_set",
                 "update_status",
@@ -320,11 +321,25 @@ fn the_control_window_loads_nothing_from_outside() {
             "an inline or foreign script: <script{head}>"
         );
     }
-    let ts = read(&ui.join("src/main.ts"));
-    assert!(
-        !ts.contains("innerHTML") && !ts.contains("insertAdjacentHTML") && !ts.contains("eval(")
-    );
-    assert!(!ts.contains("fetch(") && !ts.contains("XMLHttpRequest") && !ts.contains("WebSocket"));
+    let mut sources = vec![read(&ui.join("src/main.ts"))];
+    for entry in std::fs::read_dir(ui.join("src/hub")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "ts")
+            && !path.to_string_lossy().ends_with(".test.ts")
+        {
+            sources.push(read(&path));
+        }
+    }
+    for ts in sources {
+        assert!(
+            !ts.contains("innerHTML")
+                && !ts.contains("insertAdjacentHTML")
+                && !ts.contains("eval(")
+        );
+        assert!(
+            !ts.contains("fetch(") && !ts.contains("XMLHttpRequest") && !ts.contains("WebSocket")
+        );
+    }
 }
 
 #[test]
@@ -398,16 +413,17 @@ fn the_app_is_named_agenthq_and_the_window_and_pages_carry_their_titles() {
     assert!(workspace.contains("model::TITLE"));
     assert_eq!(hq_desktop::workspace::TITLE, "AgentHQ");
     let html = read(&shell().join("ui/index.html"));
-    assert!(html.contains("<title>HQ Hub</title>"));
+    assert!(html.contains("<title>Building</title>"));
 }
 
 #[test]
-fn the_control_window_has_the_three_tabs_and_the_new_commands_are_granted() {
+fn the_control_window_has_the_four_tabs_and_the_new_commands_are_granted() {
     let html = read(&shell().join("ui/index.html"));
     for tab in [
         "data-tab=\"computer\"",
         "data-tab=\"devices\"",
         "data-tab=\"helpers\"",
+        "data-tab=\"rules\"",
     ] {
         assert!(html.contains(tab), "{tab}");
     }
