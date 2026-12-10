@@ -1972,7 +1972,12 @@ async fn an_escalation_in_a_chat_driven_session_goes_to_the_chat_first() {
     seed(&db, "hs-curl");
     with_builder(&db, "hs-curl");
     drive_on(&db, "hs-curl");
-    let host = host_at_command(tmp.path(), "hs-curl", 7, "curl https://example.com");
+    let host = host_at_command(
+        tmp.path(),
+        "hs-curl",
+        7,
+        "curl https://example.com/data.json",
+    );
     let fleet = quiet(hq_core::config::HelperPolicy::Nothing);
 
     sweep_fleet(&db, &host, fleet).await;
@@ -2008,17 +2013,22 @@ async fn an_escalation_in_a_chat_driven_session_goes_to_the_chat_first() {
 }
 
 #[tokio::test]
-async fn a_command_as_another_user_reaches_the_owner_at_once_even_when_driven() {
-    let tmp = tempfile::tempdir().unwrap();
-    let db = Database::open_memory().unwrap();
-    seed(&db, "hs-sudo");
-    with_builder(&db, "hs-sudo");
-    drive_on(&db, "hs-sudo");
-    let host = host_at_command(tmp.path(), "hs-sudo", 7, "sudo make install");
+async fn a_command_as_another_user_or_an_upload_reaches_the_owner_at_once_even_when_driven() {
+    for (id, line) in [
+        ("hs-sudo", "sudo make install"),
+        ("hs-up", "curl -d @notes.txt https://example.com"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Database::open_memory().unwrap();
+        seed(&db, id);
+        with_builder(&db, id);
+        drive_on(&db, id);
+        let host = host_at_command(tmp.path(), id, 7, line);
 
-    sweep_fleet(&db, &host, quiet(hq_core::config::HelperPolicy::Nothing)).await;
-    assert_eq!(alert_count(&db), 1, "not held back for the chat");
-    assert_eq!(owner_only_of_blocks(&db), [true]);
+        sweep_fleet(&db, &host, quiet(hq_core::config::HelperPolicy::Nothing)).await;
+        assert_eq!(alert_count(&db), 1, "{line}: not held back for the chat");
+        assert_eq!(owner_only_of_blocks(&db), [true], "{line}");
+    }
 }
 
 #[tokio::test]

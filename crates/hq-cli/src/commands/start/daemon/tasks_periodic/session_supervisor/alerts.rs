@@ -100,11 +100,11 @@ impl BlockRule {
     }
 
     /// The owner is told at once, even when a chat drives the session: a prompt that loses work
-    /// when the owner asked to hear about those, a command run as another user, or a policy
-    /// escalation nobody drives. A driving chat gets every other escalation first and says
+    /// when the owner asked to hear about those, a command run as another user or one that may
+    /// send data out (`floor`), or a policy escalation nobody drives. A driving chat gets every other escalation first and says
     /// `Needs you:` when it is the owner's call; `raise_unanswered` is the net after `grace`.
-    fn asks_now(&self, escalated: bool, loses: bool, driven: bool, elevated: bool) -> bool {
-        (escalated && (!driven || elevated)) || (self.policy == HelperPolicy::LosesWork && loses)
+    fn asks_now(&self, escalated: bool, loses: bool, driven: bool, floor: bool) -> bool {
+        (escalated && (!driven || floor)) || (self.policy == HelperPolicy::LosesWork && loses)
     }
 
     /// Only the owner can decide it, so it counts on the badge.
@@ -113,13 +113,16 @@ impl BlockRule {
     }
 }
 
-/// The dialog asks to run something as another user, which no chat answers for the owner.
-fn runs_elevated(agent: &AgentInfo) -> bool {
+/// The dialog's command runs as another user or may send data off the machine. The driving
+/// chat has read the helper's screen, so it never answers those for the owner.
+fn owner_floor(agent: &AgentInfo) -> bool {
     agent
         .pending
         .as_deref()
         .and_then(|d| d.command.as_deref())
-        .is_some_and(hq_core::command_policy::runs_elevated)
+        .is_some_and(|c| {
+            hq_core::command_policy::runs_elevated(c) || hq_core::command_policy::sends_data_out(c)
+        })
 }
 
 fn loses_work(agent: &AgentInfo) -> bool {
@@ -574,7 +577,7 @@ fn raise_blocked(
         // their inbox when the answer is theirs to give. The owner hears about the block only
         // if it is still there after `grace` (`raise_unanswered`). A chat that only watches
         // cannot answer, so its owner is told at once.
-        if rule.asks_now(escalated, loses, row.drive, runs_elevated(agent)) {
+        if rule.asks_now(escalated, loses, row.drive, owner_floor(agent)) {
             // Only the owner can allow it: the chat does not get to sit on it for the grace.
             raise_to_owner(db, row, agent, screen, note, link.as_ref(), true);
         } else if !row.drive || rule.grace.is_zero() {
