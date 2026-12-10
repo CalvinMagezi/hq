@@ -5488,6 +5488,9 @@
     <string name="chat_pane_tasks_all">All tasks</string>
     <string name="approval_quote_send">What HQ will send</string>
     <string name="approval_show_call">Show the exact request</string>
+    <string name="approval_details">Details</string>
+    <string name="chat_approval_approved">Approved</string>
+    <string name="chat_approval_denied">Denied</string>
     <string name="chat_stub_open">Open %1$s in Needs you</string>
     <string name="chat_ctx_seconds_done">%1$s s</string>
     <string name="work_row_title">Helper log · %1$s</string>

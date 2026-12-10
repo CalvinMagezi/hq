@@ -21,6 +21,7 @@ import {
 import { toastAlert } from '~/lib/toast'
 import { paneShowsRequests } from '~/lib/workPane'
 import { useWorkPane, usePane } from '~/store/workPaneStore'
+import { useHQStore } from '~/store/hqStore'
 import { t, tn } from '~/strings'
 
 type ApprovalAction =
@@ -36,6 +37,8 @@ type ApprovalAction =
   | 'dismiss'
 
 const POLL_MS = 4000
+/** Answered cards kept on screen with their outcome, newest first, so the slot never fills with old answers. */
+const RESOLVED_SHOWN = 3
 const HTTP_CONFLICT = 409
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
@@ -57,12 +60,19 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   const key = ['chat-approvals', threadId]
   const list = useQuery({
     queryKey: key,
-    queryFn: async () => (await fetchNotificationsClient({ state: 'all', limit: 100 })).notifications,
+    queryFn: async () => {
+      const res = await fetchNotificationsClient({ state: 'all', limit: 100 })
+      // The same answer carries the counts, so the Needs you pill drops as soon as a card is answered here.
+      useHQStore.getState().setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count)
+      return res.notifications
+    },
     enabled: !!threadId,
     refetchInterval: POLL_MS,
   })
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string | null>>({})
+  // What the owner answered here, so the card stays in place with its outcome instead of vanishing.
+  const [outcomes, setOutcomes] = useState<Record<string, 'approved' | 'denied'>>({})
   const seenPending = useRef<Set<string>>(new Set())
 
   const items = approvalsForThread(list.data ?? [], threadId, sessionIds)
@@ -84,6 +94,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     enabled: hasSandboxGrant,
     retry: false,
   })
+  const resolved = items.filter((i) => i.state !== 'pending' && outcomes[i.id]).slice(-RESOLVED_SHOWN)
   const answered = items.filter((i) => i.state !== 'pending' && seenPending.current.has(i.id)).length
   const canKeepGoing = pending.length === 0 && waiting && answered !== 0
   const showSummary = answered !== 0 && !waiting
@@ -93,6 +104,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     setErrors((prev) => ({ ...prev, [item.id]: null }))
     try {
       await executeNotificationAction(item.id, action, opts)
+      setOutcomes((prev) => ({ ...prev, [item.id]: action === 'reject' || action === 'dismiss' ? 'denied' : 'approved' }))
     } catch (err) {
       if (!(err instanceof HqHttpError && err.status === HTTP_CONFLICT)) {
         const msg = err instanceof Error ? err.message : t('notice_action_try_again')
@@ -116,6 +128,14 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   return (
     <div className="shrink-0 max-h-[45dvh] overflow-y-auto overscroll-contain px-3 sm:px-6 pb-2">
       <div className="max-w-4xl mx-auto space-y-2">
+        {resolved.map((item) => (
+          <section key={item.id} className="a-card" data-testid="approval-resolved" aria-label={item.title}>
+            <p className="text-xs">
+              <b>{item.title}</b> ·{' '}
+              {t(outcomes[item.id] === 'approved' ? 'chat_approval_approved' : 'chat_approval_denied')}
+            </p>
+          </section>
+        ))}
         {live.map((item) => (
           <ApprovalEntry
             key={item.id}
@@ -213,6 +233,7 @@ function ApprovalEntry({ item, grants, starters, busy, error, onAnswer }: EntryP
       )}
       <ApprovalCard
         quoteTitle={t('approval_quote_chat')}
+        summary={item.metadata.approval?.summary}
         tool={item.metadata.approval?.tool}
         args={item.metadata.approval?.args}
         inWords={rest || item.description}
