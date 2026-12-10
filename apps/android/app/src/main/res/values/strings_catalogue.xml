@@ -458,7 +458,7 @@
     <string name="upd_sheet_step_3">Go back to AgentHQ</string>
     <string name="upd_sheet_open">Open Android settings</string>
     <string name="upd_back_allowed">Installs allowed, downloading the update.</string>
-    <string name="upd_leave_page">You can leave this page. The download goes on, and Android asks you to confirm when it is ready.</string>
+    <string name="upd_leave_page">You can leave this page. The download goes on. With the switch above on, the update installs once you have been out of HQ for 10 minutes.</string>
     <string name="upd_auto_title">Update by itself while I am away</string>
     <string name="upd_auto_sub">Downloads on Wi-Fi and installs once you have been out of HQ for 10 minutes and nothing is running. Not more than once in 6 hours.</string>
     <string name="upd_close_title">AgentHQ closes while it updates</string>
