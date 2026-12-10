@@ -14,7 +14,7 @@ import {
   undoWindowOpen,
   useToasts,
 } from '~/lib/toast'
-import { ApprovalCard, allowLabel, quoteArgs } from './ApprovalCard'
+import { ApprovalCard, allowKeyHint, allowLabel, approvalKeyAction, handleApprovalKeyDown, quoteArgs } from './ApprovalCard'
 import { CENTRED, Dialog, dismissOutcome, fitsSideBySide, redLabelProblem } from './Dialog'
 import { ToastView, toastPlacement } from './Toast'
 
@@ -138,12 +138,72 @@ describe('Approval card (02 checks 2 and 6)', () => {
     expect(html).not.toContain('class="a-btn"')
   })
 
-  test('a plain request is "Allow once" at the same weight as Decline, after it: neither is filled', () => {
+  test('a plain request has a neutral-filled safe Decline button, outlined Allow once, focusable card, and key hints', () => {
     const html = card({ tool: 'vault_write', args: { path: 'a.md' }, loses: false, verb: null })
     expect(html).toContain('Allow once')
+    expect(html).toContain('class="a-btn safe"')
     expect(html).toContain('class="a-btn secondary"')
+    expect(html).toContain('class="a-card is-approval"')
+    expect(html).toContain('tabindex="0"')
+    expect(html).toContain('<kbd class="a-kbd"')
+    expect(html).toContain(allowKeyHint())
+    expect(allowKeyHint(true)).toBe('⌘↵')
+    expect(allowKeyHint(false)).toBe('Ctrl+↵')
     expect(html).not.toContain('class="a-btn"')
     expect(html.indexOf('Decline')).toBeLessThan(html.indexOf('Allow once'))
+  })
+
+  test('Enter on a focused card calls decline; Cmd+Enter and Ctrl+Enter call allow', () => {
+    let declined = 0
+    let allowed = 0
+    let prevented = 0
+    const fire = (over: Record<string, unknown>) =>
+      handleApprovalKeyDown(
+        {
+          key: 'Enter',
+          metaKey: false,
+          ctrlKey: false,
+          altKey: false,
+          shiftKey: false,
+          nativeEvent: { isComposing: false },
+          target: { tagName: 'SECTION', isContentEditable: false, closest: () => null },
+          preventDefault: () => {
+            prevented += 1
+          },
+          ...over,
+        } as never,
+        {
+          onDecline: () => {
+            declined += 1
+          },
+          onAllow: () => {
+            allowed += 1
+          },
+        },
+      )
+
+    fire({})
+    expect(declined).toBe(1)
+    expect(allowed).toBe(0)
+    expect(prevented).toBe(1)
+
+    // Plain Enter even while focused on the Allow button still takes the safe answer.
+    fire({ target: { tagName: 'BUTTON', isContentEditable: false, closest: () => null } })
+    expect(declined).toBe(2)
+    expect(allowed).toBe(0)
+
+    fire({ metaKey: true })
+    expect(allowed).toBe(1)
+    expect(declined).toBe(2)
+
+    fire({ ctrlKey: true })
+    expect(allowed).toBe(2)
+    expect(declined).toBe(2)
+
+    // Enter inside a textarea or while busy never answers a card.
+    expect(approvalKeyAction({ key: 'Enter', targetTag: 'TEXTAREA' }, {})).toBe('ignore')
+    expect(approvalKeyAction({ key: 'Enter' }, { busy: true })).toBe('ignore')
+    expect(approvalKeyAction({ key: 'Enter', metaKey: true }, { canAllow: false })).toBe('ignore')
   })
 })
 

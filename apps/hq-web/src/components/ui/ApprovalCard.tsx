@@ -1,8 +1,74 @@
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { t } from '~/strings'
 import { approvalMessage } from '~/lib/approvalMessage'
 
 const QUOTE_LIMIT = 600
+const MAC_PLATFORM = /mac|iphone|ipad|ipod/i
+const FORM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
+
+export interface ApprovalKeyInput {
+  key: string
+  metaKey?: boolean
+  ctrlKey?: boolean
+  altKey?: boolean
+  shiftKey?: boolean
+  isComposing?: boolean
+  targetTag?: string
+  targetIsContentEditable?: boolean
+  targetHandlesOwnEnter?: boolean
+}
+
+export type ApprovalKeyOutcome = 'decline' | 'allow' | 'ignore'
+
+/** True on Apple platforms, where Cmd is the primary modifier key. */
+export function isMacPlatform(platform?: string): boolean {
+  const p = platform ?? (typeof navigator !== 'undefined' ? navigator.platform : '')
+  return MAC_PLATFORM.test(p)
+}
+
+/** Small key label shown on risky allow buttons. */
+export function allowKeyHint(mac: boolean = isMacPlatform()): string {
+  return t(mac ? 'approval_kbd_allow_mac' : 'approval_kbd_allow_other')
+}
+
+/** Enter on a focused approval card takes only the safe answer; Cmd/Ctrl+Enter allows. */
+export function approvalKeyAction(
+  e: ApprovalKeyInput,
+  opts: { busy?: boolean; canAllow?: boolean },
+): ApprovalKeyOutcome {
+  if (opts.busy || e.isComposing || e.key !== 'Enter') return 'ignore'
+  if (e.targetIsContentEditable || e.altKey || e.shiftKey) return 'ignore'
+  if (e.targetTag && FORM_TAGS.has(e.targetTag.toUpperCase())) return 'ignore'
+  if (e.metaKey || e.ctrlKey) return opts.canAllow === false ? 'ignore' : 'allow'
+  if (e.targetHandlesOwnEnter) return 'ignore'
+  return 'decline'
+}
+
+/** Converts a React keyboard event on an approval card into a safe/allow decision. */
+export function handleApprovalKeyDown(
+  e: KeyboardEvent<HTMLElement>,
+  opts: { busy?: boolean; canAllow?: boolean; onDecline: () => void; onAllow: () => void },
+): void {
+  const target = e.target as HTMLElement | null
+  const outcome = approvalKeyAction(
+    {
+      key: e.key,
+      metaKey: e.metaKey,
+      ctrlKey: e.ctrlKey,
+      altKey: e.altKey,
+      shiftKey: e.shiftKey,
+      isComposing: e.nativeEvent?.isComposing,
+      targetTag: target?.tagName,
+      targetIsContentEditable: target?.isContentEditable,
+      targetHandlesOwnEnter: Boolean(target?.closest?.('summary, a')),
+    },
+    opts,
+  )
+  if (outcome === 'ignore') return
+  e.preventDefault()
+  if (outcome === 'decline') opts.onDecline()
+  else opts.onAllow()
+}
 
 /** The arguments as one line the owner can read: `{"path": "Projects/Old plan.md"}`. */
 export function quoteArgs(args: Record<string, unknown> | null | undefined): string {
@@ -49,6 +115,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
   const cut = raw.length > QUOTE_LIMIT
   const shown = cut ? raw.slice(0, QUOTE_LIMIT) : raw
   const allow = allowLabel(p.loses, p.verb)
+  const allowHint = allowKeyHint()
   // The card quotes the message when the request is about sending words; the tool call itself sits under "Show the exact request".
   const message = p.command ? null : approvalMessage(p.args)
   const call = (
@@ -60,7 +127,19 @@ export function ApprovalCard(p: ApprovalCardProps) {
     </blockquote>
   )
   return (
-    <section className="a-card" aria-label={t('approval_head', { who: t('approval_who_hq') })}>
+    <section
+      className="a-card is-approval"
+      tabIndex={0}
+      aria-label={t('approval_head', { who: t('approval_who_hq') })}
+      onKeyDown={(e) =>
+        handleApprovalKeyDown(e, {
+          busy: p.busy,
+          canAllow: p.canAllow,
+          onDecline: p.onDecline,
+          onAllow: p.onAllow,
+        })
+      }
+    >
       {message ? (
         <>
           <p className="text-xs font-semibold">{t('approval_quote_send')}</p>
@@ -88,19 +167,27 @@ export function ApprovalCard(p: ApprovalCardProps) {
         </>
       )}
       <div className="a-dlg-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onDecline}>
+        <button type="button" className="a-btn safe" disabled={p.busy} onClick={p.onDecline}>
           {t('notice_action_decline')}
+          <kbd className="a-kbd" aria-hidden="true">
+            {t('approval_kbd_safe')}
+          </kbd>
         </button>
         {p.canAllow !== false && (
           <button
             type="button"
-            // Equal weight: neither answer is filled, and only the one that takes something away is red.
+            // Safe answer is neutral-filled; allowing stays outlined or red when destructive.
             className={allowTone(p.loses) === 'danger' ? 'a-btn danger' : 'a-btn secondary'}
             disabled={p.busy}
             aria-busy={p.busy || undefined}
             onClick={p.onAllow}
           >
             {p.busy ? t('approval_answering') : allow}
+            {!p.busy && (
+              <kbd className="a-kbd" aria-hidden="true">
+                {allowHint}
+              </kbd>
+            )}
           </button>
         )}
         {p.more}
