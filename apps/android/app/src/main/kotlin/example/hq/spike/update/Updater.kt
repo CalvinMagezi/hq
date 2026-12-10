@@ -414,7 +414,6 @@ object Updater {
         val m = manifestOf(flow.value) ?: current
         if (m != null) prefs(context).edit().putLong(KEY_OPENED, m.versionCode).apply()
         refreshDot()
-        val s = flow.value
         // A checked file is not installed just because the page opened: the install closes HQ, so the owner taps it (after being told).
         if (System.currentTimeMillis() - prefs(context).getLong(KEY_LAST_CHECK, 0) > PAGE_CHECK_MS) check(context)
     }

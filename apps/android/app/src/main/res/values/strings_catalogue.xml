@@ -427,7 +427,7 @@
     <string name="upd_n_found_body">AgentHQ %1$s · %2$s download. Tap to see what is new.</string>
     <string name="upd_n_remind_body">AgentHQ %1$s is still waiting. Tap to see what is new.</string>
     <string name="upd_n_downloaded_title">AgentHQ %1$s is downloaded.</string>
-    <string name="upd_n_downloaded_body">Checked and ready. Android will ask you to confirm.</string>
+    <string name="upd_n_downloaded_body">Checked and ready. Tap to install. HQ closes for a few seconds.</string>
     <string name="upd_n_install">Install</string>
     <string name="upd_n_installed_title">Updated to %1$s</string>
     <string name="upd_n_installed_body">AgentHQ is running the new version.</string>
