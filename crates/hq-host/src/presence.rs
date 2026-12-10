@@ -26,6 +26,9 @@ pub struct PanePresence {
     pub state: String,
     pub since_secs: u64,
     pub title: String,
+    /// What a blocked pane's dialog is about (`command`, `question`), never its text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,6 +229,7 @@ mod tests {
 
     fn pane(id: &str, agent: Option<&str>, state: &str, cwd: &str) -> PanePresence {
         PanePresence {
+            asks: None,
             pane: id.into(),
             tab: "t1".into(),
             cwd: cwd.into(),
