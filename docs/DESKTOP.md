@@ -89,6 +89,8 @@ agents as Needs you, Working and Idle with how long each has been in that state.
 right says how many are working and shows the clock. **Window, Terminals** (Shift Cmd T) brings the
 terminals back in front of an HQ view.
 
+**New desk.** Pressing Cmd T or clicking `+` on any floor row opens the New desk dialog over the stage. It lists the coding agents installed on this computer (from `crates/hq-desktop/src/helpers.rs`), takes the job text, and prefills an editable `hq/<slug>` branch name. Submitting validates the branch name, creates a local git worktree from the floor's current HEAD under `<repo>/../.hq-desks/<repo-name>/<branch>` (refusing if that folder already exists), and opens a new tab in that worktree running the chosen agent with the job text passed directly in `argv` with no shell interpolation. Everything stays local to this computer with no call to the HQ server.
+
 **Notices.** When an agent in one of your terminals stops to ask you something, or finishes after at
 least fifteen seconds of work, and you are not looking at that pane, macOS shows a notice ("Claude
 needs you", "in hq"). It names the agent and the space, never anything the agent printed, is posted as HQ

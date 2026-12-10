@@ -2,6 +2,7 @@
 //! start and view panes, and describe what the sidebar shows. The Tauri shell turns these calls
 //! into commands and carries pane output to the window; nothing here knows about a window.
 
+use super::desk::{self, DeskError, InstalledAgent};
 use super::git::{self, GitInfo};
 use super::handover::{self, Gate, Moved};
 use super::layout::{Dir, Layout, LayoutError};
@@ -21,6 +22,8 @@ use std::time::{Duration, Instant};
 
 /// How long a branch and its counts are reused before git is asked again.
 const GIT_FRESH: Duration = Duration::from_secs(8);
+/// How long the list of installed coding helpers is reused before PATH is scanned again.
+const AGENTS_FRESH: Duration = Duration::from_secs(30);
 /// How long a `ps` result is reused. Under the notice loop's 3 s, so each notice look still sees a fresh list.
 const PS_FRESH: Duration = Duration::from_millis(2500);
 /// Most folders offered while someone types a path.
@@ -37,6 +40,13 @@ pub enum Action {
     /// A new tab (a new terminal) in a space, in the space's folder.
     NewTab {
         space: String,
+    },
+    /// A new desk in a space: creates a git worktree for `branch` and starts `agent` with `job`.
+    NewDesk {
+        space: String,
+        agent: String,
+        job: String,
+        branch: String,
     },
     Split {
         pane: String,
@@ -97,6 +107,8 @@ pub struct View {
     pub helpers: Vec<AgentView>,
     /// The browser lanes running or lately ended on this computer (`lanes.rs`), newest first.
     pub lanes: Vec<super::lanes::Lane>,
+    /// Coding helpers from `helpers::SPECS` found installed on this computer.
+    pub agents: Vec<InstalledAgent>,
     pub home: PathBuf,
 }
 
@@ -106,6 +118,8 @@ pub enum AppError {
     Layout(#[from] LayoutError),
     #[error("{0}")]
     Session(#[from] SessionError),
+    #[error("{0}")]
+    Desk(#[from] DeskError),
     #[error("{0} is not a folder on this computer")]
     NotAFolder(String),
     #[error("could not save the layout: {0}")]
@@ -131,6 +145,7 @@ pub struct App {
     /// Helpers (by name) the person took over.
     taken: Mutex<HashSet<String>>,
     git: Mutex<BTreeMap<PathBuf, (Instant, GitInfo)>>,
+    agents: Mutex<Option<(Instant, Vec<InstalledAgent>)>>,
     watch: Mutex<Watch>,
     /// What the last full look found, so an edit can answer without looking again.
     seen: Mutex<(bool, Vec<AgentView>)>,
@@ -177,6 +192,7 @@ impl App {
             helper_sessions,
             taken: Mutex::default(),
             git: Mutex::default(),
+            agents: Mutex::new(None),
             watch: Mutex::default(),
             seen: Mutex::new((true, Vec::new())),
             seen_at: Mutex::new(Instant::now() - Duration::from_secs(3600)),
@@ -363,8 +379,23 @@ impl App {
             panes: agents.into_iter().map(|a| (a.name.clone(), a)).collect(),
             helpers: self.seen_helpers.lock().unwrap().clone(),
             lanes: super::lanes::read(&self.desktop_dir.join("lanes")),
+            agents: self.installed_agents(),
             home: self.home.clone(),
         }
+    }
+
+    fn installed_agents(&self) -> Vec<InstalledAgent> {
+        let mut cached = self.agents.lock().unwrap();
+        if let Some((at, list)) = cached.as_ref()
+            && at.elapsed() < AGENTS_FRESH
+        {
+            return list.clone();
+        }
+        let dirs =
+            crate::helpers::search_dirs(Some(&self.home), std::env::var_os("PATH").as_deref());
+        let list = desk::installed_agents(&dirs);
+        *cached = Some((Instant::now(), list.clone()));
+        list
     }
 
     /// What the host knows of every pane, with the agent found in each shell. A pane whose shell
@@ -457,9 +488,11 @@ impl App {
 
     /// Applies one edit, saves, stops the shells of whatever was closed, and returns the new view.
     pub fn act(&self, action: Action) -> Result<View, AppError> {
+        let dirs =
+            crate::helpers::search_dirs(Some(&self.home), std::env::var_os("PATH").as_deref());
         let closed = {
             let mut layout = self.layout.lock().unwrap();
-            let closed = apply(&mut layout, action, &self.home)?;
+            let closed = apply(&mut layout, action, &self.home, &dirs)?;
             store::save(&self.layout_path, &layout)
                 .map_err(|e| AppError::Save(crate::plain::io_words(&e)))?;
             closed
@@ -592,7 +625,12 @@ impl App {
 }
 
 /// Applies `action` to `layout`; returns the panes whose shells must stop.
-fn apply(layout: &mut Layout, action: Action, home: &Path) -> Result<Vec<String>, AppError> {
+fn apply(
+    layout: &mut Layout,
+    action: Action,
+    home: &Path,
+    helper_dirs: &[PathBuf],
+) -> Result<Vec<String>, AppError> {
     Ok(match action {
         Action::NewSpace { folder } => {
             let folder = resolve_folder(&folder, home)?;
@@ -601,6 +639,15 @@ fn apply(layout: &mut Layout, action: Action, home: &Path) -> Result<Vec<String>
         }
         Action::NewTab { space } => {
             layout.new_tab(&space, None, None)?;
+            vec![]
+        }
+        Action::NewDesk {
+            space,
+            agent,
+            job,
+            branch,
+        } => {
+            open_desk(layout, &space, &agent, &job, &branch, helper_dirs)?;
             vec![]
         }
         Action::Split { pane, dir } => {
@@ -646,6 +693,36 @@ fn apply(layout: &mut Layout, action: Action, home: &Path) -> Result<Vec<String>
             vec![]
         }
     })
+}
+
+fn open_desk(
+    layout: &mut Layout,
+    space: &str,
+    agent: &str,
+    job: &str,
+    branch: &str,
+    helper_dirs: &[PathBuf],
+) -> Result<(), AppError> {
+    let repo = layout
+        .spaces
+        .iter()
+        .find(|s| s.id == space)
+        .map(|s| s.folder.clone())
+        .ok_or_else(|| LayoutError::Missing(space.to_string()))?;
+    // Validate inputs and locate the agent before touching git, so failures leave no worktree behind.
+    let argv = desk::agent_argv(agent, helper_dirs, job)?;
+    let worktree = desk::create_worktree(&repo, branch)?;
+    layout.new_tab(space, Some(worktree), Some(argv))?;
+    if let Some(title) = desk::tab_title(job)
+        && let Some(tab_id) = layout
+            .spaces
+            .iter()
+            .find(|s| s.id == space)
+            .map(|s| s.active_tab.clone())
+    {
+        let _ = layout.rename_tab(&tab_id, Some(title));
+    }
+    Ok(())
 }
 
 /// `~` and `~/x` mean the home folder; the rest must be an absolute folder that exists.
@@ -787,15 +864,95 @@ mod tests {
                 folder: work.display().to_string(),
             },
             home.path(),
+            &[],
         )
         .unwrap();
         let space = layout.spaces[0].id.clone();
-        apply(&mut layout, Action::NewTab { space }, home.path()).unwrap();
+        apply(&mut layout, Action::NewTab { space }, home.path(), &[]).unwrap();
         let tab = layout.spaces[0].tabs[1].id.clone();
         let pane = layout.spaces[0].tabs[1].focus.clone();
-        let closed = apply(&mut layout, Action::CloseTab { tab }, home.path()).unwrap();
+        let closed = apply(&mut layout, Action::CloseTab { tab }, home.path(), &[]).unwrap();
         assert_eq!(closed, [pane]);
         assert_eq!(layout.spaces[0].tabs.len(), 1);
+    }
+
+    #[test]
+    fn new_desk_creates_worktree_and_opens_tab_with_agent_argv() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::process::{Command, Stdio};
+
+        let root = tempfile::tempdir().unwrap();
+        let repo = folder(root.path(), "sample-repo");
+        let bin = folder(root.path(), "bin");
+        let exe = bin.join("claude");
+        std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut perms = std::fs::metadata(&exe).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&exe, perms).unwrap();
+
+        for args in [
+            &["init", "-b", "main"][..],
+            &["commit", "--allow-empty", "-m", "init"][..],
+        ] {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success();
+            assert!(ok, "git {args:?} failed");
+        }
+
+        let mut layout = Layout::default();
+        let dirs = vec![bin];
+        apply(
+            &mut layout,
+            Action::NewSpace {
+                folder: repo.display().to_string(),
+            },
+            root.path(),
+            &dirs,
+        )
+        .unwrap();
+        let space = layout.spaces[0].id.clone();
+        apply(
+            &mut layout,
+            Action::NewDesk {
+                space: space.clone(),
+                agent: "claude-code".to_string(),
+                job: "Keep next value on empty login".to_string(),
+                branch: "hq/login-empty-next".to_string(),
+            },
+            root.path(),
+            &dirs,
+        )
+        .unwrap();
+
+        assert_eq!(layout.spaces[0].tabs.len(), 2);
+        let tab = &layout.spaces[0].tabs[1];
+        assert_eq!(tab.name.as_deref(), Some("Keep next value on empty login"));
+        let pane = layout.pane(&tab.focus).unwrap();
+        let expected_dir = root
+            .path()
+            .join(desk::DESKS_DIR)
+            .join("sample-repo")
+            .join("hq-login-empty-next");
+        assert_eq!(pane.folder, expected_dir);
+        assert!(pane.folder.is_dir());
+        assert_eq!(
+            pane.argv.as_deref(),
+            Some(
+                [
+                    exe.to_string_lossy().into_owned(),
+                    "Keep next value on empty login".to_string()
+                ]
+                .as_slice()
+            )
+        );
     }
 
     #[test]
