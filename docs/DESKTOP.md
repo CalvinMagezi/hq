@@ -535,7 +535,9 @@ shell cannot move from one process to another, so the update moves the *conversa
 If the app is quit or crashes between 2 and 3, the next start finds the plan and finishes. A pane that
 opens while the host is down (the old "host unreachable: No such file" error) starts the host again
 itself and attaches. A turn in the middle of an answer is cut short, which is why the Update tap asks
-once more when terminal agents or helpers are working. The line the sidebar shows after the update says
+once more when terminal agents or helpers are working: **Install when they finish** waits (the sidebar
+says so, and a click stops the wait) and installs the first time nothing is working, looked at every 15
+seconds; **Update now** goes ahead at once. The line the sidebar shows after the update says
 how many terminals are back and how many agents resumed, and lists any that could not be.
 
 #### Everything in step

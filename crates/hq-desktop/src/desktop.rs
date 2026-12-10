@@ -67,6 +67,8 @@ pub struct HubReport {
     pub almost_full: bool,
     pub lockdown: Option<LockdownView>,
     pub helpers: HelpersSummary,
+    /// What holds HQ's port when something this app did not start answers there.
+    pub port_holder: Option<crate::port_holder::PortHolder>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -659,6 +661,15 @@ impl Desktop {
             ProgramView { path, version }
         });
         let free_bytes = free_bytes(&HqConfig::hq_dir());
+        let port_holder = if matches!(facts.status, host::HostStatus::External) {
+            let port = self.config.ws_port;
+            tokio::task::spawn_blocking(move || crate::port_holder::listener_of(port))
+                .await
+                .ok()
+                .flatten()
+        } else {
+            None
+        };
         let attention = |need| {
             helpers
                 .agents
@@ -681,6 +692,7 @@ impl Desktop {
                 working: attention(agents::Need::Working),
                 needs_you: attention(agents::Need::Blocked),
             },
+            port_holder,
         }
     }
 

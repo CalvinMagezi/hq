@@ -16,10 +16,15 @@ describe('the Update control', () => {
     expect(p?.title).toContain('each agent resumes')
   })
 
-  test('working helpers turn the next tap into Update anyway', () => {
+  test('working helpers turn the next tap into Install when they finish', () => {
     const p = pillFor(st({ phase: 'ready', version: '0.9.1-main.1003' }), { ...fresh(), helpers: 2 })
-    expect(p).toMatchObject({ text: '2 sessions are working · Update anyway', action: 'apply_anyway' })
+    expect(p).toMatchObject({ text: '2 sessions are working · Install when they finish', action: 'when_idle' })
     expect(pillFor(st({ phase: 'ready', version: 'v' }), { ...fresh(), helpers: 1 })?.text).toStartWith('1 session is')
+  })
+
+  test('a waiting install says so, and a click stops the wait', () => {
+    const p = pillFor(st({ phase: 'ready', version: '0.9.1-main.1003', when_idle: true }), { ...fresh(), helpers: 2 })
+    expect(p).toMatchObject({ text: 'main.1003 installs when every session finishes', action: 'cancel_idle' })
   })
 
   test('a download in the background says so and cannot be tapped', () => {
