@@ -110,8 +110,10 @@ const COLS: &str = "id, harness, label, host, agent_name, workspace_id, pane_id,
 
 mod resume;
 pub mod settle;
+pub mod shift;
 mod slots;
 pub use resume::{restore_drive_lost_to_exit, restore_lost_drives};
+pub use shift::{DESK_SHIFT_LIMIT, DeskItem, DeskRecord, DeskShift, desks_for_shift, desks_since};
 pub use slots::*;
 
 type ChangeHook = Box<dyn Fn(&str) + Send + Sync>;
