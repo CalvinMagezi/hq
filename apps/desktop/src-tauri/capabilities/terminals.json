@@ -16,6 +16,7 @@
     "allow-workspace-show",
     "allow-workspace-sidebar",
     "allow-workspace-current",
+    "allow-hub-read",
     "allow-mods-view",
     "allow-mods-set",
     "allow-update-status",

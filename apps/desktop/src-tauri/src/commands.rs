@@ -76,6 +76,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         crate::terminal_commands::workspace_show,
         crate::terminal_commands::workspace_sidebar,
         crate::terminal_commands::workspace_current,
+        crate::terminal_commands::hub_read,
         crate::mod_commands::mods_view,
         crate::mod_commands::mods_set,
         crate::update_commands::update_status,

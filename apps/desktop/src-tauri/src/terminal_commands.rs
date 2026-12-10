@@ -131,3 +131,13 @@ pub async fn workspace_current(app: tauri::AppHandle) -> Reply<String> {
     crate::notify::tell_sidebar(&app);
     Ok(crate::workspace::current(&app).name())
 }
+
+/// One read from this machine's own HQ (Sign-off items, desks, spend, the shift report, hosts).
+/// The page names the read; the path and the token stay on this side.
+#[tauri::command]
+pub async fn hub_read(
+    desktop: State<'_, Arc<Desktop>>,
+    what: hq_desktop::hub_read::HubRead,
+) -> Reply<hq_desktop::hub_read::Json> {
+    desktop.hub_read(&what).await.map_err(shown)
+}
