@@ -197,6 +197,7 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
                 "workspace_sidebar",
                 "workspace_current",
                 "hub_read",
+                "hub_ask",
                 "mods_view",
                 "mods_set",
                 "update_status",

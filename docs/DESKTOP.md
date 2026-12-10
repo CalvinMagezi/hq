@@ -121,6 +121,7 @@ missing note changes nothing) and a Mac host with this build.
 |---|---|
 | Cmd T | A new terminal (tab) in this space |
 | Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last. Always, whatever the window is showing |
+| Shift Cmd A | Ask HQ about the focused terminal: a panel on the right sends your question with what the terminal shows, and HQ answers there. Nothing is typed into the terminal |
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Vault, HQ, Sign-off |
 | Option Cmd 0 | Go to HQ, or back to where you were |

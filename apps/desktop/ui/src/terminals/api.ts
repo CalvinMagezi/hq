@@ -36,6 +36,8 @@ export interface Backend {
   onWaiting(handler: (waiting: number) => void): Promise<() => void>
   /** One read from this machine's own HQ, by name; HQ's JSON as it came. Fails when HQ cannot be read. */
   hubRead(what: HubRead): Promise<unknown>
+  /** Asks HQ one question about a desk, with the text the desk shows; HQ's answer as plain text. Nothing is typed into the desk. */
+  hubAsk(question: string, screen: string, label: string): Promise<string>
 }
 
 /** The reads the window may ask HQ for (`crates/hq-desktop/src/hub_read.rs`). */

@@ -22,6 +22,7 @@ mod chat_uploads;
 mod coder_api;
 mod copilot_signin_api;
 mod copilot_usage_api;
+mod desks_ask;
 mod device_actions_api;
 mod device_auth;
 mod devices_door;

@@ -352,3 +352,18 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 /* The folded sidebar hides names and stacks by class; these panels need them. */
 #app.rail #fleet-view .name, #app.rail #tests-view .lane-main .name { display: block; }
 #app.rail #fleet-view .stack, #app.rail #tests-view .lane-main .stack { display: flex; }
+
+/* Ask HQ: a button in a pane's corner, and the panel docked right of the floor. */
+.pane-ask { position: absolute; top: 6px; right: 14px; z-index: 3; padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--menu); color: var(--muted); font: 11px var(--ui); cursor: pointer; opacity: 0; transition: opacity 0.12s; }
+.pane:hover .pane-ask, .pane.focus .pane-ask, .pane-ask:focus-visible { opacity: 1; }
+.pane-ask:hover { color: var(--ink); border-color: var(--accent); }
+#ask-panel { flex: 0 0 320px; display: flex; flex-direction: column; gap: 8px; padding: 10px; border-left: 1px solid var(--line); background: var(--side); color: var(--ink); font: 13px var(--ui); min-height: 0; }
+#ask-panel[hidden] { display: none; }
+#ask-panel .ask-title { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-weight: 600; }
+#ask-panel .ask-close { border: 0; background: none; color: var(--muted); font-size: 16px; cursor: pointer; }
+#ask-panel .ask-close:hover { color: var(--ink); }
+#ask-panel .ask-box { resize: vertical; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--row); color: var(--ink); font: inherit; }
+#ask-panel .ask-box:focus { outline: none; border-color: var(--accent); }
+#ask-panel .ask-out { flex: 1 1 0; min-height: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#ask-panel .ask-out.thinking { color: var(--dim); }
+#ask-panel .ask-out.error { color: var(--danger); }

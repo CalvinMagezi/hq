@@ -309,3 +309,17 @@ the shift report, which machines are awake). It reads them through one command, 
 - Redirects are not followed, proxies are not used, a read times out after 5 seconds, and an answer over
   2 MB is refused.
 - The token never reaches the page. The page gets HQ's JSON for that one read.
+
+### Asking HQ about a desk
+
+The one write the window can make to HQ is `hub_ask` (`hub_read::ask`): "Ask HQ" in a pane header sends
+one question, the desk's name and the desk's visible text (the screen and up to 200 lines of scrollback,
+capped at 64 KB for the whole request) to `POST /api/desks/ask` and shows the text that comes back.
+
+- It reaches that one route only, under the same checks as a read: this machine's own HQ, its web token,
+  the server proved to hold it, no redirects, no proxy. A paired hub is refused.
+- It waits up to 90 seconds, because HQ runs a model turn.
+- HQ treats the screen as untrusted terminal output (data, never instructions) and answers in read-only
+  mode. The answer is shown as plain text.
+- It never reaches a desk: the route does not use the harness session tools, so nothing is typed into the
+  terminal, and the page has no command that does so from this path.

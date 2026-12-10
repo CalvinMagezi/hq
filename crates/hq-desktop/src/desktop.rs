@@ -880,6 +880,18 @@ impl Desktop {
         crate::hub_read::read(self.upstream, token, what).await
     }
 
+    /// Asks this machine's own HQ one question about a desk (`hub_read::ask`), under the same
+    /// checks as `hub_read`. HQ answers; nothing is typed into the desk.
+    pub async fn hub_ask(&self, question: &str, screen: &str, label: &str) -> Result<String> {
+        let Some(token) = self.local_token() else {
+            bail!("this window asks only this computer's own HQ, with its web token set");
+        };
+        if !host::proves_hq(self.upstream, token).await {
+            bail!("the server on HQ's port did not prove it is HQ");
+        }
+        crate::hub_read::ask(self.upstream, token, question, screen, label).await
+    }
+
     /// The address of the main window: the proxy, with this machine's web token in the fragment so
     /// its own HQ signs itself in. The fragment never goes to the proxy or HQ; it stays in the
     /// window, where the page that loads reads it. So it is added only when the server behind the

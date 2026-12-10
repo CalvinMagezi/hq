@@ -132,6 +132,21 @@ pub async fn workspace_current(app: tauri::AppHandle) -> Reply<String> {
     Ok(crate::workspace::current(&app).name())
 }
 
+/// One question to this machine's own HQ about a desk, with the desk's visible text. HQ answers;
+/// nothing is sent to the desk.
+#[tauri::command]
+pub async fn hub_ask(
+    desktop: State<'_, Arc<Desktop>>,
+    question: String,
+    screen: String,
+    label: String,
+) -> Reply<String> {
+    desktop
+        .hub_ask(&question, &screen, &label)
+        .await
+        .map_err(shown)
+}
+
 /// One read from this machine's own HQ (Sign-off items, desks, spend, the shift report, hosts).
 /// The page names the read; the path and the token stay on this side.
 #[tauri::command]

@@ -71,6 +71,7 @@ const backend: Backend = {
   },
   // Sample answers for hub_read; each feature that reads HQ adds its own shape here.
   hubRead: async (what) => HUB_SAMPLES[what.kind],
+  hubAsk: async () => new Promise((resolve) => setTimeout(() => resolve('This is a sample answer from the dev mock.'), 600)),
   onWaiting: async (handler) => {
     handler(3)
     return () => undefined
