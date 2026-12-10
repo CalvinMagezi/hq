@@ -99,16 +99,30 @@ impl BlockRule {
         self.quiet && !escalated && !(self.policy == HelperPolicy::LosesWork && loses)
     }
 
-    /// The owner is told at once, even when a chat drives the session: a policy escalation, or
-    /// a prompt that loses work when the owner asked to hear about those.
-    fn asks_now(&self, escalated: bool, loses: bool) -> bool {
-        escalated || (self.policy == HelperPolicy::LosesWork && loses)
+    /// The owner is told at once, even when a chat drives the session: a prompt that loses work
+    /// when the owner asked to hear about those, a command run as another user or one that may
+    /// send data out (`floor`), or a policy escalation nobody drives. A driving chat gets every other escalation first and says
+    /// `Needs you:` when it is the owner's call; `raise_unanswered` is the net after `grace`.
+    fn asks_now(&self, escalated: bool, loses: bool, driven: bool, floor: bool) -> bool {
+        (escalated && (!driven || floor)) || (self.policy == HelperPolicy::LosesWork && loses)
     }
 
     /// Only the owner can decide it, so it counts on the badge.
     fn owner_only(&self, escalated: bool, loses: bool) -> bool {
         !self.owned || escalated || loses || self.policy == HelperPolicy::Everything
     }
+}
+
+/// The dialog's command runs as another user or may send data off the machine. The driving
+/// chat has read the helper's screen, so it never answers those for the owner.
+fn owner_floor(agent: &AgentInfo) -> bool {
+    agent
+        .pending
+        .as_deref()
+        .and_then(|d| d.command.as_deref())
+        .is_some_and(|c| {
+            hq_core::command_policy::runs_elevated(c) || hq_core::command_policy::sends_data_out(c)
+        })
 }
 
 fn loses_work(agent: &AgentInfo) -> bool {
@@ -395,8 +409,10 @@ fn raise_unanswered(
     }
     tracing::info!(session = %row.id, "session-supervisor: block not cleared by its driver, telling the owner");
     // The escalation is in the event log, so a re-raise keeps what the first raise knew.
-    let owner_only = rule.owner_only(last_block_escalated(db, &row.id), loses_work(agent));
-    if row.owner_thread.is_some() {
+    let escalated = last_block_escalated(db, &row.id);
+    let owner_only = rule.owner_only(escalated, loses_work(agent));
+    // An escalation keeps its card with the dialog's buttons: the chat had its chance.
+    if row.owner_thread.is_some() && !escalated {
         badge_web_inbox(db, row, seq, owner_only);
     } else {
         let link = record_on_task(db, row, Event::Blocked);
@@ -573,7 +589,7 @@ fn raise_blocked(
         // their inbox when the answer is theirs to give. The owner hears about the block only
         // if it is still there after `grace` (`raise_unanswered`). A chat that only watches
         // cannot answer, so its owner is told at once.
-        if rule.asks_now(escalated, loses) {
+        if rule.asks_now(escalated, loses, row.drive, owner_floor(agent)) {
             // Only the owner can allow it: the chat does not get to sit on it for the grace.
             raise_to_owner(db, row, agent, screen, note, link.as_ref(), true);
         } else if !row.drive || rule.grace.is_zero() {

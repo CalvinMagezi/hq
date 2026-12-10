@@ -1712,8 +1712,13 @@ Helpers do not fill the Inbox. A prompt from a session that has a command policy
 parent session or a task waits `inbox.fleet.grace_minutes` (default 15) for them to answer it,
 and only then becomes one item. A finished or stopped helper is counted in one rolling "N helpers
 finished today" item that is never pushed. Sign-ins, connector and chat approvals, escalations
-and prompts that lose work are owner-only: they come at once and are the only ones the phone
-badge counts. A daily task (`inbox-tidy`, off with `daemon.inbox_tidy: false`) moves requests
+and prompts that lose work are owner-only and the only ones the phone badge counts. They come at
+once, except a command-policy escalation in a session a chat drives: that chat gets it first,
+answers it when it serves the goal, and says `Needs you:` when it is the owner's call; the card
+comes only if the block outlives the grace. The chat has read the helper's screen, so this lets
+HQ approve a plain fetch or an unnamed tool for the helper. A command run as another user (`sudo`
+and the like) or one that may send data out (a curl or wget upload, `scp`, `ssh`, `nc`, `rsync`
+to a remote) still comes to the owner at once. A daily task (`inbox-tidy`, off with `daemon.inbox_tidy: false`) moves requests
 from ended or silent sessions out of Needs you into Done as "No longer waiting"; `hq inbox tidy`
 shows what it would move, and `hq inbox restore --since 1d` brings items back.
 
