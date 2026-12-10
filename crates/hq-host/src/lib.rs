@@ -200,7 +200,9 @@ pub use worktree::{
     remove as remove_worktree, status as worktree_status,
 };
 #[cfg(unix)]
-pub use worktree_copy::INCLUDE_FILE as WORKTREE_INCLUDE_FILE;
+pub use worktree_copy::{
+    DEFAULT_INCLUDE_FILE as DEFAULT_WORKTREE_INCLUDE_FILE, INCLUDE_FILE as WORKTREE_INCLUDE_FILE,
+};
 
 /// Set to `1` in the environment of `hq host serve` to keep it from opening the TCP gate the
 /// config names. The desktop app's own terminal host sets it: the gate belongs to the machine's

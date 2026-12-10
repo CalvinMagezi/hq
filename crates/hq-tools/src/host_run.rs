@@ -167,6 +167,24 @@ pub fn shown_command(argv: &[String]) -> String {
         .join(" ")
 }
 
+/// The facts an approval card shows in place of the raw arguments: computer, folder and the whole
+/// command, never cut. `None` when the arguments are not a command this tool would run.
+pub fn summary(args: &Value) -> Option<Vec<(&'static str, String)>> {
+    let argv = words(args)?;
+    if argv.is_empty() {
+        return None;
+    }
+    let mut rows = vec![
+        ("Computer", host_of(args)),
+        ("Folder", arg_str(args, "cwd")),
+        ("Command", format!("$ {}", shown_command(&argv))),
+    ];
+    if jobs::background(args) {
+        rows.push(("Runs", "In the background, in the helper sandbox".into()));
+    }
+    Some(rows)
+}
+
 fn host_of(args: &Value) -> String {
     arg_str(args, "host").trim().to_string()
 }

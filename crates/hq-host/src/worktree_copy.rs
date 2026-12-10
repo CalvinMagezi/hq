@@ -4,6 +4,8 @@
 //! Code reads). Only paths that file names AND git ignores are copied, so nothing git would
 //! show as a change is ever planted. Copies are copy-on-write clones where the file system
 //! has them (APFS, btrfs, XFS), so a large `node_modules` costs almost no time or disk.
+//! A repository with no `.worktreeinclude` of its own falls back to [`DEFAULT_INCLUDE_FILE`] in
+//! the host's HQ folder, when the owner wrote one (`node_modules/` there warms every JS repo).
 
 use std::io::Write;
 use std::path::{Component, Path};
@@ -11,6 +13,8 @@ use std::process::{Command, Stdio};
 
 /// The file that names what a new worktree gets.
 pub const INCLUDE_FILE: &str = ".worktreeinclude";
+/// The host-wide fallback, in the host's HQ folder, for a repository with no include file.
+pub const DEFAULT_INCLUDE_FILE: &str = "default.worktreeinclude";
 /// Most paths copied into one worktree; a pattern that matches more is too broad to be meant.
 const MAX_PATHS: usize = 500;
 
@@ -144,12 +148,14 @@ fn copy_path(src: &Path, dst: &Path) -> Result<(), String> {
 
 /// Copies into the new worktree `target` what `.worktreeinclude` names from the repository's
 /// main folder `main`. The worktree's own `.worktreeinclude` wins, so the list matches the
-/// commit it was made at; the main folder's is used when the commit has none. Never fails the
-/// worktree: what could not be copied is reported.
-pub fn copy_included(main: &Path, target: &Path) -> Copied {
+/// commit it was made at; the main folder's is used when the commit has none, and `fallback`
+/// (the host's [`DEFAULT_INCLUDE_FILE`]) when neither has one. Never fails the worktree: what
+/// could not be copied is reported.
+pub fn copy_included(main: &Path, target: &Path, fallback: Option<&Path>) -> Copied {
     let mut done = Copied::default();
     let include = [target.join(INCLUDE_FILE), main.join(INCLUDE_FILE)]
         .into_iter()
+        .chain(fallback.map(Path::to_path_buf))
         .find(|p| p.is_file());
     let Some(include) = include else {
         return done;
@@ -239,7 +245,7 @@ mod tests {
         let (tmp, main) = repo(Some(".env\nnode_modules/\ndraft.env\n"));
         let target = tmp.path().join("wt");
         git(&main, &["worktree", "add", "-q", target.to_str().unwrap()]);
-        let mut done = copy_included(&main, &target);
+        let mut done = copy_included(&main, &target, None);
         done.copied.sort();
         assert_eq!(
             done.copied,
@@ -265,7 +271,7 @@ mod tests {
         let (tmp, main) = repo(None);
         let target = tmp.path().join("wt");
         git(&main, &["worktree", "add", "-q", target.to_str().unwrap()]);
-        assert_eq!(copy_included(&main, &target), Copied::default());
+        assert_eq!(copy_included(&main, &target, None), Copied::default());
         assert!(!target.join(".env").exists());
     }
 
@@ -275,10 +281,55 @@ mod tests {
         let target = tmp.path().join("wt");
         git(&main, &["worktree", "add", "-q", target.to_str().unwrap()]);
         fs::write(target.join(".env"), "MINE=1").unwrap();
-        let done = copy_included(&main, &target);
+        let done = copy_included(&main, &target, None);
         assert!(done.copied.is_empty());
         assert_eq!(done.not_copied.len(), 1, "{done:?}");
         assert_eq!(fs::read_to_string(target.join(".env")).unwrap(), "MINE=1");
+    }
+
+    #[test]
+    fn a_repository_without_an_include_file_takes_the_hosts_default() {
+        let (tmp, main) = repo(None);
+        let default = tmp.path().join(DEFAULT_INCLUDE_FILE);
+        fs::write(&default, "node_modules/\n").unwrap();
+        let target = tmp.path().join("wt");
+        git(&main, &["worktree", "add", "-q", target.to_str().unwrap()]);
+        let mut done = copy_included(&main, &target, Some(&default));
+        done.copied.sort();
+        assert_eq!(
+            done.copied,
+            ["node_modules", "web/node_modules"],
+            "{done:?}"
+        );
+        assert!(target.join("web/node_modules/x/i.js").is_file());
+        assert!(
+            !target.join(".env").exists(),
+            "the default does not name it"
+        );
+    }
+
+    #[test]
+    fn the_repositorys_own_include_file_wins_over_the_hosts_default() {
+        let (tmp, main) = repo(Some(".env\n"));
+        let default = tmp.path().join(DEFAULT_INCLUDE_FILE);
+        fs::write(&default, "node_modules/\n").unwrap();
+        let target = tmp.path().join("wt");
+        git(&main, &["worktree", "add", "-q", target.to_str().unwrap()]);
+        let done = copy_included(&main, &target, Some(&default));
+        assert_eq!(done.copied, [".env"], "{done:?}");
+        assert!(!target.join("node_modules").exists());
+    }
+
+    #[test]
+    fn a_missing_default_copies_nothing() {
+        let (tmp, main) = repo(None);
+        let target = tmp.path().join("wt");
+        git(&main, &["worktree", "add", "-q", target.to_str().unwrap()]);
+        let absent = tmp.path().join(DEFAULT_INCLUDE_FILE);
+        assert_eq!(
+            copy_included(&main, &target, Some(&absent)),
+            Copied::default()
+        );
     }
 
     #[cfg(unix)]
@@ -291,7 +342,7 @@ mod tests {
         fs::create_dir_all(&outside).unwrap();
         fs::remove_dir_all(target.join("web")).ok();
         std::os::unix::fs::symlink(&outside, target.join("web")).unwrap();
-        let done = copy_included(&main, &target);
+        let done = copy_included(&main, &target, None);
         assert!(done.copied.is_empty(), "{done:?}");
         assert!(!outside.join("node_modules").exists());
     }
