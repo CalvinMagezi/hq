@@ -124,6 +124,7 @@ missing note changes nothing) and a Mac host with this build.
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Vault, HQ, Sign-off |
 | Option Cmd 0 | Go to HQ, or back to where you were |
+| Cmd Esc | Step out of the terminal you are in to HQ; whatever runs there keeps running. Plain Esc always goes to the terminal |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
 | Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |
