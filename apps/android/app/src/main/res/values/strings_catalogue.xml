@@ -428,7 +428,6 @@
     <string name="upd_n_install">Install</string>
     <string name="upd_n_installed_title">Updated to %1$s</string>
     <string name="upd_n_installed_body">AgentHQ is running the new version.</string>
-    <string name="upd_n_installed_reopen_body">Tap to go back to your chat.</string>
     <string name="upd_n_withdrawn_body">Open HQ to see what to do.</string>
     <string name="upd_gear_dot">Settings, update ready</string>
     <string name="upd_card_title">Update ready</string>
