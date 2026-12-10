@@ -39,6 +39,27 @@ pub(crate) fn serve(
     Ok(json!({ "files": stat(&cwd, &p.paths) }))
 }
 
+/// The `agent.head` call: the commit the agent's folder is at, so HQ can tell a reviewer what to
+/// check out.
+pub(crate) fn serve_head(
+    params: &Value,
+    folder_of: impl FnOnce(&str) -> Result<PathBuf, HostError>,
+) -> Result<Value, ErrorBody> {
+    #[derive(serde::Deserialize)]
+    struct Named {
+        name: String,
+    }
+    let p: Named = serde_json::from_value(params.clone()).map_err(|e| ErrorBody {
+        code: "invalid_params".into(),
+        message: e.to_string(),
+    })?;
+    let cwd = folder_of(&p.name).map_err(|e| ErrorBody {
+        code: e.code().into(),
+        message: e.to_string(),
+    })?;
+    Ok(json!({ "head": crate::worktree::head(&cwd) }))
+}
+
 /// What the host finds for each of `paths` (at most [`MAX_PATHS`]; the rest are ignored) in `root`.
 pub fn stat(root: &Path, paths: &[String]) -> Vec<FileFact> {
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
