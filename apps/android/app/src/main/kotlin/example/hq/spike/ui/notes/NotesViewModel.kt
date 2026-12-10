@@ -65,6 +65,7 @@ import example.hq.spike.data.setPinned
 class NotesActions(
     val onRefresh: () -> Unit = {},
     val onOpenFolder: (String) -> Unit = {},
+    val onRetryFolder: () -> Unit = {},
     val onOpenNote: (String) -> Unit = {},
     val onBack: () -> Unit = {},
     val onNew: (String) -> Unit = {},
@@ -168,7 +169,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val scrolls = ScrollMemory()
 
     val actions = NotesActions(
-        onRefresh = ::refresh, onOpenFolder = ::openFolder, onOpenNote = ::openNote,
+        onRefresh = ::refresh, onOpenFolder = ::openFolder, onRetryFolder = ::retryFolder, onOpenNote = ::openNote,
         onBack = ::back, onNew = ::newNote, onEdit = ::edit, onMenu = { open -> _state.update { it.copy(menu = open) } },
         onTogglePin = ::togglePin, onMakeTask = ::makeTask,
         onExport = { (_state.value.reader as? ReaderPhase.Ready)?.note?.let { n -> _state.update { it.copy(menu = false) }; exporter.choose(n.path, n.title, n.body) } },
@@ -387,6 +388,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         loadFolder(path)
     }
 
+    /** The folder page on screen asks HQ again, after it said HQ did not answer. */
+    private fun retryFolder() {
+        (_state.value.top as? NotesRoute.Folder)?.let { loadFolder(it.path) }
+    }
+
     private fun loadFolder(path: String) {
         _state.update { it.copy(folder = FolderView(path)) }
         viewModelScope.launch {
@@ -396,7 +402,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val chips = inTopics.await()
             _state.update { s ->
                 if ((s.folder?.path) != path) s
-                else s.copy(folder = FolderView(path, listing?.folders.orEmpty(), listing?.notes.orEmpty(), loading = false, mtimes = listing?.mtimes.orEmpty(), topics = chips), offline = s.offline || listing == null)
+                else s.copy(folder = FolderView(path, listing?.folders.orEmpty(), listing?.notes.orEmpty(), loading = false, mtimes = listing?.mtimes.orEmpty(), topics = chips, failed = listing == null), offline = s.offline || listing == null)
             }
         }
     }
@@ -894,7 +900,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         edit { it.copy(status = SaveStatus.Saving, leaving = false) }
         viewModelScope.launch {
             try {
-                val path = w.path ?: client.createNote(w.folder, w.title.ifBlank { firstLine(w.text.text) }, w.text.text)
+                val path = w.path ?: client.createNote(w.folder, w.title.ifBlank { firstLine(w.text.text) }, w.text.text, clientId = NoteSaveKey.of(w.session, w.folder, w.title, w.text.text))
                 if (w.path != null) client.saveNote(path, w.text.text, w.base)
                 drafts.edit().remove(draftKey(w.path, w.folder)).apply()
                 _state.update { it.copy(write = null, stack = it.stack.dropLast(1)) }

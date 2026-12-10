@@ -30,7 +30,10 @@ data class PendingFile(
 }
 
 /** The note or task picker: what is typed and what matched. */
-data class Picker(val kind: ContextRef.Kind, val query: String = "", val results: List<ContextRef> = emptyList(), val loading: Boolean = true)
+data class Picker(val kind: ContextRef.Kind, val query: String = "", val results: List<ContextRef> = emptyList(), val loading: Boolean = true,
+    /** HQ could not be reached for this search: the sheet says so instead of "Nothing matches that". */
+    val failed: Boolean = false,
+)
 
 sealed interface Page {
     data class SelectText(val text: String) : Page

@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.WhatsNewDoc
@@ -78,7 +79,9 @@ fun WhatsNewPopupHost(state: WhatsNewState) {
 /** The list as a dialog: one heading per area, or one per release when [byRelease]. The one button is the only way out besides Back. */
 @Composable
 fun WhatsNewDialog(releases: List<WhatsNewRelease>, build: Int, byRelease: Boolean, onClose: () -> Unit) {
-    Dialog(onDismissRequest = onClose) {
+    // After an update a tap beside the list does not close it: the one button and Back are the ways out, as said above, so a stray
+    // touch cannot record the build as read before the owner has seen the lines. The list opened from Settings closes on that tap.
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(dismissOnClickOutside = byRelease)) {
         Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface200).padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.wn_title), style = HqType.ScreenTitle, color = Mts.Ink, modifier = Modifier.asHeading())
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {

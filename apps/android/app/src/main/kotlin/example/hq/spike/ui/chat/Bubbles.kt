@@ -160,12 +160,13 @@ fun ReplyBubble(
     if (message.tools.isNotEmpty() && message.work.notice == null) QuietFooter(message.tools, if (onUsed != null && !lifted) ({ onUsed(message.id) }) else null)
     blocks.onOpenTopic?.let { open -> if (message.work.fromTopics.isNotEmpty()) FromTopicChips(message.work.fromTopics, open) }
     // Only a saved reply knows its turn: the line asks HQ what Undo would do, so an old reply shows what is true now.
-    message.work.changedNotes?.let { if (!message.id.startsWith("local-")) ChangedNotesLine(it) }
+    // The copy lifted over the message sheet is for reading and copying: it draws none of the lines below that act (Undo, Forget, answer buttons, cards), which the real reply under it keeps.
+    message.work.changedNotes?.let { if (!lifted && !message.id.startsWith("local-")) ChangedNotesLine(it) }
     // What HQ saved on its own while answering: one quiet line each, with Forget. Only a saved reply knows its turn.
-    message.work.turn?.let { if (!message.id.startsWith("local-")) SavedMemoriesLine(it, message.createdAt) }
-    if (quick != null) QuickReplyRow(quick, { text -> onQuickReply(message.id, text) }, { onQuickOther(message.id) })
+    message.work.turn?.let { if (!lifted && !message.id.startsWith("local-")) SavedMemoriesLine(it, message.createdAt) }
+    if (quick != null && !lifted) QuickReplyRow(quick, { text -> onQuickReply(message.id, text) }, { onQuickOther(message.id) })
     // A settings card is HQ's own drawing of a setting, never text from the reply: only a saved reply names one.
-    if (!message.id.startsWith("local-")) message.settingsCards.forEach { id -> SettingsCardHost(id, blocks.onOpenLink, Modifier.padding(top = 12.dp)) }
+    if (!lifted && !message.id.startsWith("local-")) message.settingsCards.forEach { id -> SettingsCardHost(id, blocks.onOpenLink, Modifier.padding(top = 12.dp)) }
 }
 
 /**
@@ -230,9 +231,10 @@ fun LiveReplyBubble(live: LiveReply, blocks: BlockActions) = ReplyFrame {
         else -> stringResource(idle)
     }
     val hasSteps = live.steps.isNotEmpty()
+    val expandedWords = stringResource(if (open) R.string.inbox_update_expanded else R.string.inbox_update_collapsed)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 40.dp)
-            .then(if (hasSteps) Modifier.clickable(role = Role.Button) { open = !open }.semantics { stateDescription = if (open) "Expanded" else "Collapsed" } else Modifier),
+            .then(if (hasSteps) Modifier.clickable(role = Role.Button) { open = !open }.semantics { stateDescription = expandedWords } else Modifier),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Spinner(18)

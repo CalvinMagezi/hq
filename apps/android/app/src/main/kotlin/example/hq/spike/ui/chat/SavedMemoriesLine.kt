@@ -105,9 +105,11 @@ private fun SavedLine(memory: SavedMemories.Saved, onForgotten: () -> Unit) {
     val scope = rememberCoroutineScope()
     var said by remember(memory.id) { mutableStateOf<String?>(null) }
     var busy by remember(memory.id) { mutableStateOf(false) }
+    // HQ could not be reached: the line says so and keeps Forget, so the press can be tried again.
+    var failed by remember(memory.id) { mutableStateOf(false) }
     val label = stringResource(R.string.chat_saved_forget_label)
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(said ?: stringResource(R.string.chat_saved, memory.summary), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
+        Text(said ?: if (failed) stringResource(R.string.chat_saved_failed) else stringResource(R.string.chat_saved, memory.summary), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
         if (said == null) {
             Text(
                 stringResource(R.string.chat_saved_forget),
@@ -116,13 +118,15 @@ private fun SavedLine(memory: SavedMemories.Saved, onForgotten: () -> Unit) {
                     .semantics { contentDescription = label }
                     .clickable(enabled = !busy, role = Role.Button) {
                         busy = true
+                        failed = false
                         scope.launch {
                             said = try {
                                 client.postJson(SavedMemories.forgetPath(memory.id))
                                 onForgotten()
                                 context.getString(R.string.chat_saved_forgotten)
                             } catch (e: HqUnavailable) {
-                                context.getString(R.string.chat_saved_failed)
+                                failed = true
+                                null
                             }
                             busy = false
                         }
