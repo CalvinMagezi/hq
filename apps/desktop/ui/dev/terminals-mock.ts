@@ -40,7 +40,7 @@ const VIEW: View = {
 
 const views = new Set<(v: string) => void>()
 let current = 'terminals'
-const HUB_SAMPLES: Record<HubRead['kind'], unknown> = { inbox: [], desks: [], desk_spend: [], shift: {}, hosts: [] }
+const HUB_SAMPLES: Record<HubRead['kind'], unknown> = { inbox: [], desks: [], desk_spend: { sessions: [{ session_id: 'Review PR 212', spent_usd: 1.2, cap_usd: 5, paused: false }] }, shift: {}, hosts: [] }
 
 const backend: Backend = {
   start: async () => undefined,
