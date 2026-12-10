@@ -12,6 +12,8 @@ import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as spine from './spine'
 import { agentMark as agentMarkOf } from './agentmark'
+import { endDeskCopy, floorLine, paneHeaderData } from './desk'
+import { EndDeskDialog } from './enddialog'
 import { closeKeyDoes, installRowKeys, isTerminalInput, isTextField } from './keyboard'
 import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
@@ -55,7 +57,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const helpersEl = $('helpers')
   const helpersBlock = $('helpers-block')
   const tabsEl = $('tabs')
+  const floorHeadEl = $('floor-head')
+  const floorDotEl = $('floor-dot')
+  const floorNameEl = $('floor-name')
+  const floorMetaEl = $('floor-meta')
+  const stepOutBtn = $<HTMLButtonElement>('step-out')
   const stage = $('stage')
+  const endDialog = new EndDeskDialog(doc, stage)
   const helperView = $('helper-view')
   const hvBody = $('hv-body')
   const hvTake = $<HTMLButtonElement>('hv-take')
@@ -387,29 +395,27 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     void act({ type: 'focus', pane })
   }
 
+  /** Opens the centred confirmation modal before ending a pane that runs an agent. */
+  function confirmEndPane(pane: string, agent: AgentRow): void {
+    if (endDialog.isOpen) return
+    releaseKeys()
+    const copy = endDeskCopy(agent.label, agent.agent)
+    endDialog.open(copy.title, copy.body, {
+      onEnd: () => void act({ type: 'close_pane', pane }),
+      // Deferred so the Enter or Escape key cycle finishes before xterm regains focus.
+      onCancel: () => setTimeout(markFocus, 0),
+    })
+  }
+
   /** Cmd W. Over a panel or a helper's view it puts that away, as it does for any panel on a Mac: the shell it
-   * would close is hidden beneath and nobody chose it. On a pane with an agent in it the first press asks (the same
-   * two steps as the close buttons), and the second, within a few seconds, ends it. */
-  let askedClose: { pane: string; lapse: ReturnType<typeof setTimeout> } | undefined
+   * would close is hidden beneath and nobody chose it. On a pane with an agent it opens the End desk modal. */
   function closePaneKey(pane: string): void {
+    if (endDialog.isOpen) return
     const agent = view ? agentRows(view).find((r) => r.pane === pane) : undefined
-    const does = closeKeyDoes({ helperOpen: !!watched && !helperView.hidden, panelOpen: tests, hasAgent: !!agent, asked: askedClose?.pane === pane })
+    const does = closeKeyDoes({ helperOpen: !!watched && !helperView.hidden, panelOpen: tests, hasAgent: !!agent })
     if (does === 'helper') return closeHelper()
     if (does === 'panel') return closeTests()
-    if (askedClose) clearTimeout(askedClose.lapse)
-    if (does === 'ask') {
-      const words = `Press Cmd W again to end ${agent?.agent ?? 'the agent'}.`
-      footEl.textContent = words
-      askedClose = {
-        pane,
-        lapse: setTimeout(() => {
-          askedClose = undefined
-          if (footEl.textContent === words) footEl.textContent = ''
-        }, 3500),
-      }
-      return
-    }
-    askedClose = undefined
+    if (does === 'ask' && agent) return confirmEndPane(pane, agent)
     void act({ type: 'close_pane', pane })
   }
 
@@ -502,6 +508,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   // Captured before the terminal sees it, so a mod's key works whatever has focus.
   const onModKey = (e: KeyboardEvent) => {
+    if (endDialog.isOpen) return
     // Not while a name, the folder or the find bar is being typed: Cmd Shift Left there selects text.
     if (isTextField(e.target as Element | null)) return
     const a = actionForKey(e, mods.actions)
@@ -520,10 +527,32 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     shown += 1
     view = next
     drawSide(next)
+    drawFloorHead(next)
     drawTabs(next)
     drawStage(next)
     drawStatus()
     if (tests) paintPanel(next)
+  }
+
+  let lastFloorHead = ''
+  function drawFloorHead(v: View): void {
+    const space = activeSpace(v.layout)
+    const tab = activeTab(space)
+    if (!space || !tab) {
+      floorHeadEl.hidden = true
+      lastFloorHead = ''
+      return
+    }
+    const title = spaceTitle(space)
+    const meta = floorLine(tab.root)
+    const key = `${space.id}\0${title}\0${meta}`
+    if (key === lastFloorHead) return
+    lastFloorHead = key
+    floorHeadEl.hidden = false
+    floorDotEl.textContent = initial(title)
+    floorDotEl.style.background = dotColor(space.id)
+    floorNameEl.textContent = title
+    floorMetaEl.textContent = meta
   }
 
   function spaceRow(space: Space, on: boolean, v: View, shared: string[] | undefined, rows: AgentRow[]): HTMLElement {
@@ -660,7 +689,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   // terminals and the find bar take their own clicks; the click itself still happens.
   const keepFocus = (e: MouseEvent) => {
     const target = e.target
-    if (target instanceof Element && !target.closest('input, textarea, select, .xterm, .find')) e.preventDefault()
+    if (target instanceof Element && !target.closest('input, textarea, select, .xterm, .find, .end-backdrop')) e.preventDefault()
   }
   doc.addEventListener('mousedown', keepFocus)
   doc.addEventListener('pointerdown', (e) => {
@@ -885,7 +914,16 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         }
         el.append(labelEl)
         const close = h(doc, 'button', 'close', '×', { title: 'Close terminal', 'aria-label': 'Close terminal' })
-        guardedClose(close, rows.filter((r) => r.tab === t.id).length, () => void act({ type: 'close_tab', tab: t.id }))
+        const tabAgents = rows.filter((r) => r.tab === t.id)
+        const soloAgent = panesOf(t.root).length === 1 ? tabAgents[0] : undefined
+        if (soloAgent) {
+          close.addEventListener('click', (e) => {
+            e.stopPropagation()
+            confirmEndPane(soloAgent.pane, soloAgent)
+          })
+        } else {
+          guardedClose(close, tabAgents.length, () => void act({ type: 'close_tab', tab: t.id }))
+        }
         el.append(close)
         el.addEventListener('click', () => {
           if (t.id !== tab?.id || current !== 'terminals' || tests) void act({ type: 'show_tab', tab: t.id })
@@ -932,9 +970,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (!(doc.activeElement instanceof HTMLInputElement)) watched.term.focus()
       return
     }
-    // A panel (Overview, Browser tests) is over the terminals: the keyboard stays in the panel, not in the
-    // terminal hidden beneath it, which every poll would otherwise pull it back into.
-    if (tests) return
+    // A panel (Overview, Browser tests) or the end-desk modal is over the terminals: the keyboard
+    // stays there, not in the terminal hidden beneath it.
+    if (tests || endDialog.isOpen) return
     // Not while a field (the new space folder, a name being typed) has the keyboard.
     if (tab && !(doc.activeElement instanceof HTMLInputElement)) terms.get(tab.focus)?.focus()
   }
@@ -983,6 +1021,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       terms.delete(id)
       used.delete(id)
     }
+    const rows = agentRows(v)
     for (const box of want.panes) {
       let t = terms.get(box.id)
       const fresh = !t
@@ -998,6 +1037,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         )
         terms.set(box.id, t)
         stage.append(t.el)
+      }
+      if (tab) {
+        const hdr = paneHeaderData(v, tab, box.id, rows)
+        t.setHeader(doc, hdr.agent, hdr.label, hdr.edge)
       }
       place(t.el, box)
       t.reveal()
@@ -1242,6 +1285,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   })
   setSide(sidebar, false)
   drawRooms()
+  stepOutBtn.append(icon(doc, 'stepout', 14), h(doc, 'span', '', 'Step out'), h(doc, 'kbd', '', 'Cmd Esc'))
+  stepOutBtn.addEventListener('click', () => run('step_out'))
   waitingEl.addEventListener('click', () => void goTo('web:/inbox'))
 
   // ---- keeping up ----------------------------------------------------------------------------
@@ -1382,6 +1427,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       window.removeEventListener('focus', wake)
       for (const u of unlisteners) u()
       resizer.disconnect()
+      endDialog.dispose()
       closeHelper()
       for (const t of terms.values()) t.dispose()
       terms.clear()

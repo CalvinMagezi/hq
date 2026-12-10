@@ -1,15 +1,21 @@
 // A dev-only entry: the Terminals page against fixed sample data, so it can be opened and screenshotted
 // in an ordinary browser with no Rust side running. Never bundled into the app. Build and serve with
 // `bun run dev:mock` from apps/desktop, then open http://localhost:5180/terminals-mock.html.
+// Query param `?state=split | find | end` opens those views for visual inspection.
 import type { Backend } from '../src/terminals/api'
 import { startPage } from '../src/terminals/page'
-import type { PaneInfo, View } from '../src/terminals/types'
+import type { PaneEvent, PaneInfo, View } from '../src/terminals/types'
 
 const HOME = '/Users/you'
+const STATE = new URLSearchParams(window.location.search).get('state') ?? ''
+const SPLIT_MODE = STATE === 'split' || STATE === 'find'
 
 function pane(name: string, agent: string | null, need: PaneInfo['need'], title: string, cwd: string, ageSecs: number, asks?: string): PaneInfo {
   return { name, agent, need, title, cwd, quiet_secs: need === 'idle' ? 480 : 3, age_secs: ageSecs, pid: 4100, since_secs: ageSecs, asks: asks ?? null }
 }
+
+const P1_ROOT = { kind: 'pane' as const, id: 'p1', folder: `${HOME}/code/project-one` }
+const P2_ROOT = { kind: 'pane' as const, id: 'p2', folder: `${HOME}/code/project-one` }
 
 const VIEW: View = {
   home: HOME,
@@ -18,7 +24,17 @@ const VIEW: View = {
     version: 1,
     active: 's1',
     spaces: [
-      { id: 's1', folder: `${HOME}/code/project-one`, active_tab: 't1', tabs: [{ id: 't1', name: 'Fix login', focus: 'p1', root: { kind: 'pane', id: 'p1', folder: `${HOME}/code/project-one` } }, { id: 't2', name: 'Tests', focus: 'p2', root: { kind: 'pane', id: 'p2', folder: `${HOME}/code/project-one` } }] },
+      {
+        id: 's1',
+        folder: `${HOME}/code/project-one`,
+        active_tab: 't1',
+        tabs: SPLIT_MODE
+          ? [{ id: 't1', name: 'Fix login', focus: 'p2', root: { kind: 'split', id: 'sp1', dir: 'right', ratio: 0.5, a: P1_ROOT, b: P2_ROOT } }]
+          : [
+              { id: 't1', name: 'Fix login', focus: 'p1', root: P1_ROOT },
+              { id: 't2', name: 'Tests', focus: 'p2', root: P2_ROOT },
+            ],
+      },
       { id: 's2', folder: `${HOME}/code/project-two`, active_tab: 't3', tabs: [{ id: 't3', name: 'Package release', focus: 'p3', root: { kind: 'pane', id: 'p3', folder: `${HOME}/code/project-two` } }] },
       { id: 's3', folder: `${HOME}/code/project-three`, active_tab: 't4', tabs: [{ id: 't4', name: 'Port the inbox', focus: 'p4', root: { kind: 'pane', id: 'p4', folder: `${HOME}/code/project-three` } }] },
     ],
@@ -29,8 +45,8 @@ const VIEW: View = {
     [`${HOME}/code/project-three`]: { branch: 'develop', ahead: 0, behind: 0 },
   },
   panes: {
-    p1: pane('Fix login', 'claude', 'working', 'Running the hq-web tests', `${HOME}/code/project-one`, 720),
-    p2: pane('Tests', 'codex', 'working', 'Running the workspace tests', `${HOME}/code/project-one`, 180),
+    p1: pane('Fix login', 'claude', 'working', 'Fix login', `${HOME}/code/project-one`, 720),
+    p2: pane('Tests', 'codex', 'working', 'Tests', `${HOME}/code/project-one`, 180),
     p3: pane('Package release', 'claude', 'blocked', 'Wants to run npm publish', `${HOME}/code/project-two`, 240, 'Run npm publish?'),
     p4: pane('Port the inbox', 'gemini', 'idle', 'Waiting on the build', `${HOME}/code/project-three`, 480),
   },
@@ -38,13 +54,47 @@ const VIEW: View = {
   lanes: [],
 }
 
+const SAMPLE_OUTPUT: Record<string, string> = {
+  p1: [
+    '~/code/project-one  main',
+    '',
+    '* Fix the login redirect after sign-in',
+    '  Read src/auth.rs (212 lines)',
+    '  Edit src/auth.rs',
+    '  + let next = safe_next(&query.next);',
+    '  - let next = query.next.clone();',
+    '  Summary 412 tests run: 412 passed',
+    '',
+  ].join('\r\n'),
+  p2: [
+    '~/code/project-one  tests',
+    '',
+    'codex running the workspace test suite',
+    '',
+    'PASS auth::login::redirect_keeps_next',
+    'PASS auth::login::refuses_offsite_next',
+    'PASS auth::login::empty_next_goes_home',
+    'PASS session::expires_after_idle',
+    '1,204 of 2,926',
+    '',
+  ].join('\r\n'),
+}
+
+const paneHandlers = new Set<(e: PaneEvent) => void>()
+const commandHandlers = new Set<(c: string) => void>()
 const views = new Set<(v: string) => void>()
 let current = 'terminals'
+
 const backend: Backend = {
   start: async () => undefined,
   view: async () => VIEW,
   act: async () => VIEW,
-  open: async () => undefined,
+  open: async (id) => {
+    const sample = SAMPLE_OUTPUT[id]
+    if (!sample) return
+    const data = btoa(sample)
+    setTimeout(() => paneHandlers.forEach((h) => h({ pane: id, kind: 'screen', data })), 30)
+  },
   input: async () => undefined,
   resize: async () => undefined,
   detach: async () => undefined,
@@ -61,8 +111,14 @@ const backend: Backend = {
   current: async () => current,
   mods: async () => ({ rows: [], theme: null, actions: [], too_many: false }),
   setMod: async () => ({ rows: [], theme: null, actions: [], too_many: false }),
-  onPane: async () => () => undefined,
-  onCommand: async () => () => undefined,
+  onPane: async (handler) => {
+    paneHandlers.add(handler)
+    return () => paneHandlers.delete(handler)
+  },
+  onCommand: async (handler) => {
+    commandHandlers.add(handler)
+    return () => commandHandlers.delete(handler)
+  },
   onView: async (handler) => {
     views.add(handler)
     return () => views.delete(handler)
@@ -74,3 +130,20 @@ const backend: Backend = {
 }
 
 startPage(backend)
+
+if (STATE === 'find') {
+  setTimeout(() => {
+    const rightPane = document.querySelector<HTMLElement>('.pane[data-pane="p2"]')
+    const textarea = rightPane?.querySelector<HTMLElement>('.xterm-helper-textarea')
+    textarea?.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true }))
+    const input = rightPane?.querySelector<HTMLInputElement>('.find input')
+    if (input) {
+      input.value = 'login'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+  }, 400)
+}
+
+if (STATE === 'end') {
+  setTimeout(() => commandHandlers.forEach((h) => h('close_pane')), 300)
+}
