@@ -2555,6 +2555,9 @@
     <string name="chat_off_record_label">Off the record</string>
     <string name="chat_off_record_waits">Off-the-record messages send only while HQ is reachable</string>
     <string name="chat_reply_waits">A reply goes only when HQ is reachable and idle</string>
+    <string name="chat_regenerate_waits">Run it again once HQ is reachable</string>
+    <string name="chat_stop_failed">Could not reach HQ to stop this reply</string>
+    <string name="chat_picker_failed">Could not search just now. Check the connection.</string>
     <string name="chat_acted_for_you">HQ acted for you</string>
     <string name="chat_via_mcp">via %1$s</string>
     <string name="chat_via_mcp_title">Asked through HQ\'s connector by an outside app</string>
@@ -4726,6 +4729,7 @@
     <string name="vault_still_reading">Still reading your notes</string>
     <string name="vault_getting_notes">Getting your notes…</string>
     <string name="vault_offline_line">HQ is not running. Your notes will load when it starts.</string>
+    <string name="notes_folder_offline_line">HQ has not answered yet, so this folder cannot be shown.</string>
     <string name="vault_error_line">HQ did not answer as expected.</string>
     <string name="trash_restored_vault">Restored to Vault</string>
     <string name="vault_camera_denied">HQ needs the camera to take a photo. You can allow it in the phone\'s settings.</string>
@@ -4957,6 +4961,7 @@
     <string name="share_send">Send to chat</string>
     <string name="share_sending">Sending</string>
     <string name="share_uploading">Uploading</string>
+    <string name="share_fix_files">Retry or remove the files that failed</string>
     <string name="share_question_hint_files">Ask something about this (optional)</string>
     <string name="share_question_hint_selection">What do you want to know\? (optional)</string>
     <string name="share_default_files">Have a look at this.</string>

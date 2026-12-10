@@ -424,10 +424,11 @@ private fun FolderPage(ui: NotesUi, actions: NotesActions) {
                 if (notes.isNotEmpty()) item { SectionLabel(stringResource(if (timed && ui.sort == FolderSort.Newest) R.string.vault_notes_newest else R.string.notes_a_to_z), notes.size) }
                 if (timed && notes.size > 1) item { SortRow(ui.sort, actions.onSort) }
                 if (view.loading) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner(28) } }
+                if (view.failed) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.notes_folder_offline_line), actions.onRetryFolder) }
                 items(notes, key = { it }) { path ->
                     example.hq.spike.ui.notes.NoteRow(example.hq.spike.data.HqClient.NoteItem(path, NoteRefs.title(path), "", view.mtimes[path].orEmpty(), false)) { actions.onOpenNote(path) }
                 }
-                if (!view.loading && view.notes.isEmpty() && view.folders.isEmpty()) item { Text(stringResource(R.string.notes_nothing_in_this_folder), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
+                if (!view.loading && !view.failed && view.notes.isEmpty() && view.folders.isEmpty()) item { Text(stringResource(R.string.notes_nothing_in_this_folder), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
             }
             NewNoteButton(stringResource(R.string.notes_new_here), Modifier.align(Alignment.BottomEnd).padding(16.dp)) { actions.onNew(view.path) }
         }
