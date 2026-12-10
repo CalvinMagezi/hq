@@ -158,6 +158,42 @@ pub(crate) fn block_end(lines: &[String], i: usize, indent: usize, to: usize) ->
     end
 }
 
+fn is_item(line: &str, indent: usize) -> bool {
+    let rest = &line[indent..];
+    rest == "-" || rest.starts_with("- ")
+}
+
+/// One past the last line of a block sequence under the key at `i`, whose items sit deeper than
+/// the key or at its own indent (both are YAML), when that is all the block holds. A key with
+/// nothing under it ends at its own line.
+fn block_sequence_end(lines: &[String], i: usize, indent: usize, to: usize) -> Option<usize> {
+    let Some(first) = (i + 1..to).find(|&j| !is_blank_or_comment(&lines[j])) else {
+        return Some(i + 1);
+    };
+    let item_indent = indent_of(&lines[first]);
+    if item_indent <= indent && !(item_indent == indent && is_item(&lines[first], indent)) {
+        return Some(i + 1);
+    }
+    if !is_item(&lines[first], item_indent) {
+        return None;
+    }
+    let mut end = first + 1;
+    for (j, line) in lines.iter().enumerate().take(to).skip(first + 1) {
+        if is_blank_or_comment(line) {
+            continue;
+        }
+        let at = indent_of(line);
+        if at == item_indent && is_item(line, at) {
+            end = j + 1;
+        } else if at <= indent {
+            break;
+        } else {
+            return None;
+        }
+    }
+    Some(end)
+}
+
 /// The text after `key:` on a line, without a trailing comment.
 fn inline_value(line: &str, indent: usize, key: &str) -> String {
     let rest = &line[indent + key.len() + 1..];
@@ -190,6 +226,15 @@ fn apply(
         Some(i) => {
             let end = block_end(lines, i, indent, to);
             let inline = inline_value(&lines[i], indent, key);
+            if path.len() == 1 && inline.is_empty() && rendered.starts_with('[') {
+                if let Some(seq_end) = block_sequence_end(lines, i, indent, to) {
+                    lines.splice(
+                        i..seq_end,
+                        [format!("{}{key}: {rendered}", " ".repeat(indent))],
+                    );
+                    return Ok(());
+                }
+            }
             if path.len() == 1 {
                 if end != i + 1 || inline.is_empty() || inline.starts_with(['|', '>', '&', '*']) {
                     bail!(
