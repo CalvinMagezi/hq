@@ -777,6 +777,12 @@ struct Line {
 
 /// Splits a command line into its commands. `None` when it cannot be read (an unbalanced
 /// quote), which escalates.
+/// Whether a command line runs anything as another user (`sudo`, `su`, `doas`, and the like).
+/// A line that cannot be read counts as elevated, so a caller that relaxes on `false` stays safe.
+pub fn runs_elevated(text: &str) -> bool {
+    parse_line(text.trim()).is_none_or(|line| line.commands.iter().any(|c| c.elevated))
+}
+
 fn parse_line(text: &str) -> Option<Line> {
     let mut segments: Vec<String> = Vec::new();
     let mut cur = String::new();
@@ -1259,6 +1265,15 @@ fn normalise(p: &Path) -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_line_run_as_another_user_is_elevated_and_an_unreadable_one_counts_too() {
+        assert!(super::runs_elevated("sudo make install"));
+        assert!(super::runs_elevated("cd x && doas rm y"));
+        assert!(super::runs_elevated("echo 'unbalanced"));
+        assert!(!super::runs_elevated("curl https://example.com"));
+        assert!(!super::runs_elevated("cargo test"));
+    }
+
     use super::*;
 
     fn policy(name: &str) -> Policy {
