@@ -226,14 +226,16 @@ fn apply(
         Some(i) => {
             let end = block_end(lines, i, indent, to);
             let inline = inline_value(&lines[i], indent, key);
-            if path.len() == 1 && inline.is_empty() && rendered.starts_with('[') {
-                if let Some(seq_end) = block_sequence_end(lines, i, indent, to) {
-                    lines.splice(
-                        i..seq_end,
-                        [format!("{}{key}: {rendered}", " ".repeat(indent))],
-                    );
-                    return Ok(());
-                }
+            if path.len() == 1
+                && inline.is_empty()
+                && rendered.starts_with('[')
+                && let Some(seq_end) = block_sequence_end(lines, i, indent, to)
+            {
+                lines.splice(
+                    i..seq_end,
+                    [format!("{}{key}: {rendered}", " ".repeat(indent))],
+                );
+                return Ok(());
             }
             if path.len() == 1 {
                 if end != i + 1 || inline.is_empty() || inline.starts_with(['|', '>', '&', '*']) {
