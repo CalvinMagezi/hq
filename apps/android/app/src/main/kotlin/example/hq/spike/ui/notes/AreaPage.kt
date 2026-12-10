@@ -51,6 +51,7 @@ import example.hq.spike.ui.chat.blocks.NoteRefs
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 // A topic seen from the Vault (board V-Phone-Area), the chips that open it (V-Phone-Note, V-Phone-Folder) and the sheet that adds a note or a folder to one.
 
@@ -252,6 +253,7 @@ private fun NewTopicField(busy: Boolean, onCreate: (String) -> Unit) {
             value = name, onValueChange = { name = it }, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner -> Box { if (name.isEmpty()) Text(stringResource(R.string.vault_topic_new_hint), style = HqType.Body, color = Mts.InkMuted); inner() } },
+            keyboardOptions = HqKeyboard.Sentences,
         )
         Box(
             Modifier.heightIn(min = 48.dp).clip(CircleShape).background(if (ready) Mts.BrandGreen else Mts.Surface200).clickable(enabled = ready, role = Role.Button) { onCreate(name) }.padding(horizontal = 20.dp),

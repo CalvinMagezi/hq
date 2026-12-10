@@ -15,8 +15,11 @@ use std::path::Path;
 pub enum Mark {
     /// On this app's build.
     Same,
-    /// On an older build; `note` says what moves it.
+    /// On an older build that nothing has moved: `note` says what will.
     Behind,
+    /// On an older build on purpose, until something the owner is doing ends (terminals open,
+    /// a tool holding an MCP connection). Not a fault.
+    Waiting,
     /// Not running, or not answering.
     Unknown,
 }
@@ -27,6 +30,10 @@ pub struct Line {
     pub build: String,
     pub mark: Mark,
     pub note: String,
+    /// A button the window can offer for this line (`restart_terminal_host`), when there is one.
+    pub action: Option<String>,
+    /// How many terminals a restart of this host would end.
+    pub open: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -36,6 +43,10 @@ pub struct Versions {
     pub lines: Vec<Line>,
     /// Every line that runs is on this build.
     pub in_step: bool,
+    /// Lines that need something done (a copy the next Update replaces, a host not answering).
+    pub behind: usize,
+    /// Lines that wait on purpose and catch up by themselves.
+    pub waiting: usize,
 }
 
 /// What the lines are measured from. Each host is `(name, its host.status, if it answered)`.
@@ -46,6 +57,24 @@ pub struct Probe<'a> {
     pub build: &'a Build,
     pub hosts: Vec<(&'static str, Option<Value>)>,
     pub now: i64,
+}
+
+impl Line {
+    fn new(
+        what: impl Into<String>,
+        build: impl Into<String>,
+        mark: Mark,
+        note: impl Into<String>,
+    ) -> Self {
+        Self {
+            what: what.into(),
+            build: build.into(),
+            mark,
+            note: note.into(),
+            action: None,
+            open: None,
+        }
+    }
 }
 
 fn sha7(sha: &str) -> &str {
@@ -67,12 +96,7 @@ fn is_this_build(out: &str, b: &Build) -> bool {
 }
 
 pub fn collect(p: &Probe) -> Versions {
-    let mut lines = vec![Line {
-        what: "App".into(),
-        build: p.build.label(),
-        mark: Mark::Same,
-        note: String::new(),
-    }];
+    let mut lines = vec![Line::new("App", p.build.label(), Mark::Same, "")];
     let mut newest_hq: Option<i64> = None;
     for (path, _) in files::hq_targets(p.home, p.configured) {
         let name = path
@@ -90,26 +114,26 @@ pub fn collect(p: &Probe) -> Versions {
                 .map_or(0, |d| d.as_secs() as i64);
             newest_hq = Some(newest_hq.map_or(t, |n| n.max(t)));
         }
-        lines.push(Line {
-            what: format!("hq at {name}"),
-            build: if out.is_empty() {
-                "does not answer".into()
+        lines.push(Line::new(
+            format!("hq at {name}"),
+            if out.is_empty() {
+                "does not answer".to_string()
             } else {
                 label_of(&out)
             },
-            mark: if out.is_empty() {
+            if out.is_empty() {
                 Mark::Unknown
             } else if same {
                 Mark::Same
             } else {
                 Mark::Behind
             },
-            note: if same || out.is_empty() {
-                String::new()
+            if same || out.is_empty() {
+                ""
             } else {
-                "the next Update replaces it".into()
+                "The next Update replaces this copy."
             },
-        });
+        ));
     }
     for (name, status) in &p.hosts {
         lines.push(host_line(name, status.as_ref(), p.build));
@@ -117,48 +141,71 @@ pub fn collect(p: &Probe) -> Versions {
     if let Some(mcp) = mcp_line(p, newest_hq) {
         lines.push(mcp);
     }
-    let in_step = lines.iter().all(|l| l.mark != Mark::Behind);
+    let count = |m: Mark| lines.iter().filter(|l| l.mark == m).count();
+    let (behind, waiting) = (count(Mark::Behind), count(Mark::Waiting));
     Versions {
         app: p.build.label(),
+        in_step: behind == 0 && waiting == 0,
+        behind,
+        waiting,
         lines,
-        in_step,
     }
+}
+
+/// Whether a terminal host's `host.status` shows it on the same build as this app.
+pub fn host_mark(status: &Value, b: &Build) -> Mark {
+    let sha = status["build_sha"].as_str().unwrap_or("");
+    let same = match &b.git_sha {
+        Some(mine) if !sha.is_empty() => sha7(mine) == sha7(sha),
+        _ => status["binary_stale"].as_bool() != Some(true),
+    };
+    if same { Mark::Same } else { Mark::Waiting }
 }
 
 fn host_line(name: &str, status: Option<&Value>, b: &Build) -> Line {
     let Some(s) = status else {
-        return Line {
-            what: name.into(),
-            build: "not running".into(),
-            mark: Mark::Unknown,
-            note: "starts on the new build when needed".into(),
-        };
+        return Line::new(
+            name,
+            "not running",
+            Mark::Unknown,
+            "It starts on the new build when needed.",
+        );
     };
     let sha = s["build_sha"].as_str().unwrap_or("");
     let label = s["host_version"]
         .as_str()
         .and_then(release_number)
         .map_or_else(|| sha7(sha).to_string(), |n| format!("main.{n}"));
-    let same = match &b.git_sha {
-        Some(mine) if !sha.is_empty() => sha7(mine) == sha7(sha),
-        _ => s["binary_stale"].as_bool() != Some(true),
-    };
+    let same = host_mark(s, b) == Mark::Same;
     let open = s["agents"].as_u64().unwrap_or(0);
-    let note = if same {
-        String::new()
-    } else if open == 0 {
-        "moves to the new build by itself within a minute".into()
-    } else {
-        format!(
-            "{open} open: it moves when the last one closes, because restarting it now would end them"
-        )
-    };
-    Line {
-        what: name.into(),
-        build: label,
-        mark: if same { Mark::Same } else { Mark::Behind },
-        note,
+    if same {
+        return Line::new(name, label, Mark::Same, "");
     }
+    if open == 0 {
+        return Line::new(
+            name,
+            label,
+            Mark::Waiting,
+            "Nothing is open in it, so it moves to the new build by itself within a minute.",
+        );
+    }
+    let what = if open == 1 {
+        "1 terminal is".to_string()
+    } else {
+        format!("{open} terminals are")
+    };
+    let mut l = Line::new(
+        name,
+        label,
+        Mark::Waiting,
+        format!(
+            "{what} open in it. No action needed: it moves to the new build by itself when the last one closes. \
+             Moving it now brings them back and resumes each agent."
+        ),
+    );
+    l.action = Some("restart_terminal_host".into());
+    l.open = Some(open);
+    l
 }
 
 /// `1-02:03:04`, `02:03:04` or `03:04` (what `ps` prints for elapsed time) in seconds.
@@ -217,12 +264,12 @@ fn mcp_line(p: &Probe, newest_hq: Option<i64>) -> Option<Line> {
     let swapped = newest_hq?;
     let old: Vec<_> = mcp.iter().filter(|r| p.now - r.2 < swapped).collect();
     if old.is_empty() {
-        return Some(Line {
-            what: "MCP connections".into(),
-            build: format!("{} open", mcp.len()),
-            mark: Mark::Same,
-            note: String::new(),
-        });
+        return Some(Line::new(
+            "MCP connections",
+            format!("{} open", mcp.len()),
+            Mark::Same,
+            "",
+        ));
     }
     let mut who: Vec<String> = old
         .iter()
@@ -231,19 +278,19 @@ fn mcp_line(p: &Probe, newest_hq: Option<i64>) -> Option<Line> {
         .collect();
     who.sort();
     who.dedup();
-    Some(Line {
-        what: "MCP connections".into(),
-        build: format!("{} of {} on the old build", old.len(), mcp.len()),
-        mark: Mark::Behind,
-        note: format!(
-            "held by {}; they take the new build when you restart those tools",
+    Some(Line::new(
+        "MCP connections",
+        format!("{} of {} on the old build", old.len(), mcp.len()),
+        Mark::Waiting,
+        format!(
+            "Held by {}. No action needed: they take the new build the next time you restart those tools.",
             if who.is_empty() {
                 "other tools".to_string()
             } else {
                 who.join(", ")
             }
         ),
-    })
+    ))
 }
 
 fn app_name(command: &str) -> String {
@@ -293,9 +340,11 @@ mod tests {
     fn a_host_behind_with_terminals_open_says_why_it_waits() {
         let s = serde_json::json!({"host_version":"0.9.1-main.1020","build_sha":"ea4acbfa1111","agents":3,"binary_stale":true});
         let l = host_line("Terminal host", Some(&s), &build());
-        assert_eq!(l.mark, Mark::Behind);
+        assert_eq!(l.mark, Mark::Waiting);
         assert_eq!(l.build, "main.1020");
-        assert!(l.note.contains("3 open") && l.note.contains("last one closes"));
+        assert!(l.note.contains("3 terminals are open") && l.note.contains("last one closes"));
+        assert_eq!(l.action.as_deref(), Some("restart_terminal_host"));
+        assert_eq!(l.open, Some(3));
         let idle = serde_json::json!({"host_version":"0.9.1-main.1020","build_sha":"ea4acbfa","agents":0,"binary_stale":true});
         assert!(
             host_line("Terminal host", Some(&idle), &build())
@@ -338,10 +387,11 @@ mod tests {
             .iter()
             .find(|l| l.what == "MCP connections")
             .unwrap();
-        assert_eq!(m.mark, Mark::Behind);
+        assert_eq!(m.mark, Mark::Waiting);
         assert_eq!(m.build, "1 of 2 on the old build");
         assert!(m.note.contains("Claude"));
         assert!(!v.in_step);
+        assert_eq!((v.behind, v.waiting), (0, 1));
         let hq = v
             .lines
             .iter()

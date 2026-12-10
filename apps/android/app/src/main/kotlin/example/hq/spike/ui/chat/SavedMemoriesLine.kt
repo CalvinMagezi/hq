@@ -50,6 +50,9 @@ object SavedMemories {
 
     fun forgetPath(id: Long): String = "/api/memory/$id/forget"
 
+    /** What HQ last said it saved per reply. Only an older reply is read from here: a new one keeps asking, because HQ writes its memories a moment after the reply. */
+    val known = RowCache<List<Saved>>(ttlMs = 5 * 60_000L)
+
     /** The memories in the answer; an entry without an id or words is dropped, so a bad row shows no line. */
     fun parse(answer: JSONObject): List<Saved> {
         val rows = answer.optJSONArray("saved") ?: return emptyList()
@@ -81,29 +84,32 @@ fun SavedMemoriesLine(turn: String, createdAt: String, modifier: Modifier = Modi
     if (!SavedMemories.wanted(createdAt)) return
     val context = LocalContext.current
     val client = remember { HqServices.get(context).client }
-    var saved by remember(turn) { mutableStateOf<List<SavedMemories.Saved>>(emptyList()) }
+    var saved by remember(turn) { mutableStateOf<List<SavedMemories.Saved>>(if (SavedMemories.fresh(createdAt)) emptyList() else SavedMemories.known.last(turn).orEmpty()) }
     LaunchedEffect(turn) {
+        if (!SavedMemories.fresh(createdAt) && SavedMemories.known.fresh(turn) != null) return@LaunchedEffect
         val tries = if (SavedMemories.fresh(createdAt)) (SavedMemories.WATCH_SECONDS * 1000 / SavedMemories.WATCH_EVERY_MS).toInt() else 1
         repeat(tries) {
-            saved = try { SavedMemories.parse(client.json(SavedMemories.path(turn))) } catch (e: HqUnavailable) { emptyList() }
+            saved = try { SavedMemories.parse(client.json(SavedMemories.path(turn))).also { SavedMemories.known.put(turn, it) } } catch (e: HqUnavailable) { emptyList() }
             if (saved.isNotEmpty()) return@LaunchedEffect
             delay(SavedMemories.WATCH_EVERY_MS)
         }
     }
     if (saved.isEmpty()) return
-    Column(modifier.fillMaxWidth()) { saved.forEach { SavedLine(it) } }
+    Column(modifier.fillMaxWidth()) { saved.forEach { SavedLine(it) { SavedMemories.known.forget(turn) } } }
 }
 
 @Composable
-private fun SavedLine(memory: SavedMemories.Saved) {
+private fun SavedLine(memory: SavedMemories.Saved, onForgotten: () -> Unit) {
     val context = LocalContext.current
     val client = remember { HqServices.get(context).client }
     val scope = rememberCoroutineScope()
     var said by remember(memory.id) { mutableStateOf<String?>(null) }
     var busy by remember(memory.id) { mutableStateOf(false) }
+    // HQ could not be reached: the line says so and keeps Forget, so the press can be tried again.
+    var failed by remember(memory.id) { mutableStateOf(false) }
     val label = stringResource(R.string.chat_saved_forget_label)
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(said ?: stringResource(R.string.chat_saved, memory.summary), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
+        Text(said ?: if (failed) stringResource(R.string.chat_saved_failed) else stringResource(R.string.chat_saved, memory.summary), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
         if (said == null) {
             Text(
                 stringResource(R.string.chat_saved_forget),
@@ -112,12 +118,15 @@ private fun SavedLine(memory: SavedMemories.Saved) {
                     .semantics { contentDescription = label }
                     .clickable(enabled = !busy, role = Role.Button) {
                         busy = true
+                        failed = false
                         scope.launch {
                             said = try {
                                 client.postJson(SavedMemories.forgetPath(memory.id))
+                                onForgotten()
                                 context.getString(R.string.chat_saved_forgotten)
                             } catch (e: HqUnavailable) {
-                                context.getString(R.string.chat_saved_failed)
+                                failed = true
+                                null
                             }
                             busy = false
                         }

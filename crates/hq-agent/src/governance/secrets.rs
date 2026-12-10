@@ -33,6 +33,8 @@ pub(crate) const HOME_SECRET_PATHS: &[&str] = &[
     // The built-in host's operator token and sockets, and the ssh multiplex sockets: either one
     // starts processes outside every sandbox.
     ".hq/run",
+    // The desktop app's terminals host does the same, and it starts them with no sandbox.
+    ".hq/desktop/terminals",
     // This device's pairing identity: whoever holds it is this device to every paired machine.
     ".hq/bridge",
     ".hq/wallet.enc",
@@ -431,6 +433,7 @@ mod tests {
             ".hq/run/host/operator.token",
             ".hq/run/host/host.sock",
             ".hq/run/host/agent.sock",
+            ".hq/desktop/terminals/operator.token",
             ".hq/run/ssh/mux-laptop",
             ".hq/bridge/bridge.key",
             ".netrc",

@@ -239,17 +239,20 @@ jobs:
 
   web:
     name: Build web
+    needs: version
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
-      contents: read # checkout only
+      contents: read # checkout, and the release tags
+      pull-requests: read # the one "whats-new:" line of each merged pull request
     outputs:
       tree_sha256: ${{ steps.hash.outputs.tree_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # whats-new.json reads the history between release tags
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -260,6 +263,28 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile
           bun run build
+
+      # What changed in each recent release, for the apps' "What's new" popup (docs/WHATS_NEW.md). It
+      # goes into the web build, so it is hashed, packaged and signed like every other web file and
+      # both apps read the same copy. A failure to read the pull requests costs only their own
+      # `whats-new:` lines: the titles still make the list.
+      - name: Write what is new in this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          echo '{}' > "$RUNNER_TEMP/pr-lines.json"
+          if gh api --paginate "repos/$REPO/pulls?state=closed&per_page=100" \
+            --jq '[.[] | select(.merged_at != null) | {key: (.number | tostring), value: ((.body // "") | split("\n") | map(select(test("^[\\s>*-]*whats-new"; "i"))) | .[0])} | select(.value != null)] | from_entries' \
+            > "$RUNNER_TEMP/pr-pages.json"; then
+            jq -s 'add // {}' "$RUNNER_TEMP/pr-pages.json" > "$RUNNER_TEMP/pr-lines.json"
+          else
+            echo "::warning::could not read pull request descriptions; using titles only"
+          fi
+          python3 -I scripts/release/whats_new.py --build "$BUILD" --version "$VERSION" --date "$(date -u +%F)" \
+            --pr-lines "$RUNNER_TEMP/pr-lines.json" --out apps/hq-web/dist/client/whats-new.json
 
       # One hash over every file's path and content, published as a job output. The
       # consumers recompute it over the whole downloaded tree, so a file added,

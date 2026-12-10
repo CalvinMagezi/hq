@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { shellQuote, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
-import type { PaneInfo, View } from './types'
+import { branchTip, agentsText, untilNextMinute, spaceNeed, shellQuote, listsKey, agentRows, helperGroups, tabNeed, initial, rowLabel, clock, distance, dotColor, elapsed, folderName, groups, spaceTitle, tabLabel, wholePath, workingText } from './format'
+import type { GitInfo, PaneInfo, View } from './types'
 
 const info = (over: Partial<PaneInfo>): PaneInfo => ({ name: 't1', agent: 'claude', need: 'idle', title: '', cwd: '/w', quiet_secs: 0, age_secs: 0, pid: 1, since_secs: 0, ...over })
 
@@ -91,17 +91,74 @@ describe('the Agents list', () => {
   })
 
   test('blocked comes first, then working, then idle, longest first', () => {
-    const row = (pane: string, need: PaneInfo['need'], secs: number) => ({ pane, space: 's', tab: 'b', label: pane, need, secs })
-    const g = groups([row('a', 'idle', 5), row('b', 'working', 10), row('c', 'blocked', 1), row('d', 'working', 99), row('e', 'done', 50)])
+    const row = (pane: string, need: PaneInfo['need'], secs: number) => ({ pane, space: 's', tab: 'b', label: pane, agent: 'claude', need, secs })
+    const g = groups([row('a', 'idle', 5), row('b', 'working', 10), row('c', 'blocked', 1), row('d', 'working', 99), row('e', 'done', 50), row('f', 'unknown', 70)])
     expect(g.blocked.map((r) => r.pane)).toEqual(['c'])
     expect(g.working.map((r) => r.pane)).toEqual(['d', 'b'])
     expect(g.idle.map((r) => r.pane)).toEqual(['e', 'a'])
+    // An agent the host cannot read is not idle.
+    expect(g.unread.map((r) => r.pane)).toEqual(['f'])
+  })
+
+  test('each row carries the agent the host read, so the mark can be its own', () => {
+    const mixed: View = { ...view, panes: { ...view.panes, t1: info({ name: 't1', agent: 'antigravity', need: 'working' }), t3: info({ name: 't3', agent: 'codex', need: 'idle' }) } }
+    expect(agentRows(mixed).map((r) => r.agent)).toEqual(['antigravity', 'codex'])
+  })
+
+  test('the lists are only rebuilt when something a person can see changes', () => {
+    const a = agentRows(view)
+    const tick = a.map((r) => ({ ...r, secs: r.secs + 2 }))
+    expect(listsKey(tick, [])).toBe(listsKey(a, []))
+    const minute = a.map((r) => ({ ...r, secs: r.secs + 61 }))
+    expect(listsKey(minute, [])).not.toBe(listsKey(a, []))
+    const turned = a.map((r, i) => (i === 0 ? { ...r, need: 'blocked' as const } : r))
+    expect(listsKey(turned, [])).not.toBe(listsKey(a, []))
+    const swapped = a.map((r, i) => (i === 0 ? { ...r, agent: 'agy' } : r))
+    expect(listsKey(swapped, [])).not.toBe(listsKey(a, []))
+    const hs = [info({ name: 'h1', agent: 'agy', age_secs: 70, quiet_secs: 1 })]
+    expect(listsKey(a, [{ ...hs[0], quiet_secs: 9, age_secs: 72 }])).toBe(listsKey(a, hs))
   })
 
   test('the status line counts working agents and says nothing when none', () => {
     const rows = agentRows(view)
     expect(workingText(rows)).toBe('1 working')
     expect(workingText([])).toBe('')
+  })
+})
+
+describe('the mark on a space', () => {
+  const row = (space: string, need: PaneInfo['need']) => ({ pane: 'p', space, tab: 't', label: 'l', need, secs: 0, agent: 'claude' })
+  test('a space shows what its agents ask: needs you over working over nothing', () => {
+    const rows = [row('s1', 'working'), row('s1', 'blocked'), row('s2', 'working'), row('s3', 'idle'), row('s3', 'done')]
+    expect(spaceNeed(rows, 's1')).toBe('blocked')
+    expect(spaceNeed(rows, 's2')).toBe('working')
+    expect(spaceNeed(rows, 's3')).toBeUndefined()
+    expect(spaceNeed(rows, 'none')).toBeUndefined()
+  })
+})
+
+describe('the branch in a space', () => {
+  const git = (over: Partial<GitInfo>): GitInfo => ({ branch: 'main', ahead: 0, behind: 0, upstream: 'origin/main', ...over })
+  test('the row says how far apart, and `gone` when the upstream was deleted', () => {
+    expect(distance(git({ ahead: 1, behind: 29 }))).toBe('↓29 ↑1')
+    expect(distance(git({ gone: true, ahead: 2 }))).toBe('gone')
+    expect(distance(git({}))).toBe('')
+  })
+  test('the tooltip names the upstream and that the counts are from the last fetch', () => {
+    expect(branchTip(git({ behind: 29, ahead: 1 }))).toBe('Branch main: 29 behind origin/main, 1 ahead of origin/main (as of the last fetch)')
+    expect(branchTip(git({}))).toBe('Branch main, level with origin/main')
+    expect(branchTip(git({ upstream: null }))).toBe('Branch main (no upstream)')
+    expect(branchTip(git({ upstream: 'origin/topic', gone: true }))).toContain('origin/topic was deleted')
+    expect(branchTip(git({ branch: null }))).toBe('')
+    expect(branchTip(undefined)).toBe('')
+  })
+})
+
+describe('the clock', () => {
+  test('it looks again just after the minute changes', () => {
+    expect(untilNextMinute(0)).toBe(60_050)
+    expect(untilNextMinute(59_000)).toBe(1_050)
+    expect(untilNextMinute(119_999)).toBe(51)
   })
 })
 
@@ -132,6 +189,7 @@ describe('helpers by who started them', () => {
     // Nobody types helpers into existence: what HQ starts for the owner is HQ's, so no group says "you".
     expect(groups.map((g) => g.title)).toEqual(['Started by HQ', 'Started by Review the PR', 'Started by gone-ses', 'Unknown starter'])
     expect(groups[0].rows.map((r) => r.name)).toEqual(['a1', 'a2', 'a6'])
+    expect(helperGroups([h('p', { harness: 'work-profile' })])[0].rows[0].harness).toBe('work-profile')
     expect(groups[0].rows[0].label).toBe('Review the PR')
     expect(groups[1].rows[0].label).toBe('child work')
     expect(groups[2].rows[0].label).toBe('a4')
@@ -178,5 +236,12 @@ describe('a dropped path for the shell', () => {
     expect(shellQuote('/Users/me/My Files/a b.txt')).toBe("'/Users/me/My Files/a b.txt'")
     expect(shellQuote("/tmp/it's")).toBe("'/tmp/it'\\''s'")
     expect(shellQuote('/tmp/$(rm -rf x)')).toBe("'/tmp/$(rm -rf x)'")
+  })
+})
+
+describe('agent counts in words', () => {
+  test('one agent, many agents', () => {
+    expect(agentsText(1)).toBe('1 agent')
+    expect(agentsText(3)).toBe('3 agents')
   })
 })

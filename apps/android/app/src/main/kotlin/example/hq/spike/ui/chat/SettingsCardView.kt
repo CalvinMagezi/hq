@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -52,7 +54,7 @@ private sealed interface CardState {
     /** The card with its current values; [said] is a short line under it, [busy] while a tap is on its way. */
     data class Shown(val card: SettingsCard, val said: Int? = null, val busy: Boolean = false) : CardState
     /** A change was made: the one line it collapses to, with Undo when there is one. */
-    data class Done(val card: SettingsCard, val summary: String, val undo: CardUndo?, val busy: Boolean = false) : CardState
+    data class Done(val card: SettingsCard, val summary: String, val undo: CardUndo?, val busy: Boolean = false, val said: Int? = null) : CardState
 }
 
 private val CardShape = RoundedCornerShape(16.dp)
@@ -68,25 +70,26 @@ fun SettingsCardHost(id: String, onOpenLink: (String) -> Unit, modifier: Modifie
     val context = LocalContext.current
     val client = remember { HqServices.get(context).client }
     val scope = rememberCoroutineScope()
-    var state by remember(id) { mutableStateOf<CardState>(CardState.Loading) }
+    // A card drawn before starts from what it showed, so scrolling back to it does not flash "Loading" and move the list.
+    var state by remember(id) { mutableStateOf<CardState>(SettingsCards.known.last(id)?.let { CardState.Shown(it) } ?: CardState.Loading) }
 
     val device = remember(id) { if (DeviceCards.isDevice(id)) deviceCalendar(context) else null }
 
     suspend fun read(said: Int? = null) {
         state = try {
             val card = if (device != null) withContext(Dispatchers.IO) { device.read() } else SettingsCards.parse(client.json(SettingsCards.path(id)))
-            card?.let { CardState.Shown(it, said) } ?: CardState.Unreadable
+            card?.let { SettingsCards.known.put(id, it); CardState.Shown(it, said) } ?: CardState.Unreadable
         } catch (e: HqUnavailable) {
             CardState.Unreadable
         }
     }
-    LaunchedEffect(id) { read() }
+    LaunchedEffect(id) { if (SettingsCards.known.fresh(id) == null) read() }
 
     fun change(card: SettingsCard, key: String, value: Any?, expect: Any?, undoing: Boolean) {
         scope.launch {
             state = when (val s = state) {
                 is CardState.Shown -> s.copy(busy = true, said = null)
-                is CardState.Done -> s.copy(busy = true)
+                is CardState.Done -> s.copy(busy = true, said = null)
                 else -> s
             }
             try {
@@ -95,14 +98,15 @@ fun SettingsCardHost(id: String, onOpenLink: (String) -> Unit, modifier: Modifie
                 } else {
                     SettingsCards.parseApplied(client.postJson(SettingsCards.path(id), SettingsCards.changeBody(key, value, expect)))
                 }
+                applied?.let { SettingsCards.known.put(id, it.card) }
                 state = when {
-                    applied == null -> CardState.Shown(card, R.string.settings_card_change_failed)
+                    applied == null -> failedChange(state, card)
                     undoing -> CardState.Shown(applied.card)
                     else -> CardState.Done(applied.card, applied.summary, applied.undo)
                 }
             } catch (e: HqUnavailable) {
                 if (e.status == HTTP_CONFLICT) read(R.string.settings_card_moved_on)
-                else state = CardState.Shown(card, R.string.settings_card_change_failed)
+                else state = failedChange(state, card)
             } catch (e: CardConflict) {
                 read(R.string.settings_card_moved_on)
             }
@@ -112,19 +116,27 @@ fun SettingsCardHost(id: String, onOpenLink: (String) -> Unit, modifier: Modifie
     Column(modifier.fillMaxWidth().clip(CardShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CardShape).padding(horizontal = 16.dp, vertical = 8.dp)) {
         when (val s = state) {
             CardState.Loading -> CardLine(stringResource(R.string.settings_card_loading))
-            CardState.Unreadable -> CardLine(stringResource(R.string.settings_card_unreadable))
+            // A card that could not be read offers another try, so a weak link does not leave it dead until the reply is scrolled away and back.
+            CardState.Unreadable -> example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.settings_card_unreadable), { state = CardState.Loading; scope.launch { read() } })
             is CardState.Shown -> CardBody(s.card, s.said, s.busy, onOpenLink) { row, value -> change(s.card, row.key, value, row.value, false) }
             is CardState.Done -> {
                 DoneLine(s.summary, s.undo != null && !s.busy, onUndo = { s.undo?.let { u -> change(s.card, u.key, u.value, u.expect, true) } })
                 if (SettingsCards.staysOpen(s.card)) {
-                    CardBody(s.card, null, s.busy, onOpenLink) { row, value -> change(s.card, row.key, value, row.value, false) }
-                }
+                    CardBody(s.card, s.said, s.busy, onOpenLink) { row, value -> change(s.card, row.key, value, row.value, false) }
+                } else s.said?.let { CardLine(stringResource(it)) }
             }
         }
     }
 }
 
 private const val HTTP_CONFLICT = 409
+
+/**
+ * What a card shows when HQ could not take a tap. A card that had collapsed to its line keeps that line and its Undo, so one
+ * dropped request does not take the way back with it; a card still open is shown as it was, with the failure said.
+ */
+private fun failedChange(now: CardState, card: SettingsCard): CardState =
+    if (now is CardState.Done) now.copy(busy = false, said = R.string.settings_card_change_failed) else CardState.Shown(card, R.string.settings_card_change_failed)
 
 /** The calendar card, on the phone's own calendars and the choice the calendar settings page keeps. */
 private fun deviceCalendar(context: android.content.Context): DeviceCards.Calendar {
@@ -181,14 +193,18 @@ private fun CardBody(card: SettingsCard, said: Int?, busy: Boolean, onOpenLink: 
 @Composable
 private fun CardRowView(row: CardRow, busy: Boolean, onChange: (Any?) -> Unit) {
     when (val control = row.control) {
-        CardControl.Switch -> Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The whole row is the switch, so a screen reader says what it sets together with its state.
+        CardControl.Switch -> Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(value = row.value == true, enabled = !busy, role = Role.Switch, onValueChange = { on -> onChange(on) }),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
                 Text(row.label, style = HqType.BodySmBold, color = Mts.Ink)
                 row.detail?.let { Text(it, style = HqType.Caption, color = Mts.InkMuted) }
             }
             Switch(
                 checked = row.value == true,
-                onCheckedChange = if (busy) null else ({ on -> onChange(on) }),
+                onCheckedChange = null,
                 colors = SwitchDefaults.colors(
                     checkedTrackColor = Mts.BrandGreen,
                     checkedThumbColor = Mts.OnGreen,
@@ -217,7 +233,7 @@ private fun ChoiceChips(control: CardControl.Choice, value: Any?, busy: Boolean,
             Row(
                 Modifier.heightIn(min = 48.dp).clip(ChoiceShape).background(if (selected) Mts.Surface100 else Mts.Surface200)
                     .border(if (selected) 2.dp else 1.dp, if (selected) Mts.BrandGreen else Mts.Line, ChoiceShape)
-                    .clickable(enabled = !busy && !selected, role = Role.RadioButton) { onChange(option.value) }
+                    .selectable(selected = selected, enabled = !busy, role = Role.RadioButton) { if (!selected) onChange(option.value) }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -236,9 +252,9 @@ private fun StepperRow(row: CardRow, control: CardControl.Stepper, busy: Boolean
             Text(row.label, style = HqType.BodySmBold, color = Mts.Ink)
             row.detail?.let { Text(it, style = HqType.Caption, color = Mts.InkMuted) }
         }
-        StepButton("−", stringResource(R.string.settings_card_less), !busy && SettingsCards.canStep(control, now, false)) { onChange(SettingsCards.stepped(control, now, false)) }
+        StepButton("−", stringResource(R.string.settings_card_less) + " " + row.label, !busy && SettingsCards.canStep(control, now, false)) { onChange(SettingsCards.stepped(control, now, false)) }
         Text(stringResource(R.string.settings_card_amount, now, control.unit), style = HqType.BodySmBold, color = Mts.Ink)
-        StepButton("+", stringResource(R.string.settings_card_more_of), !busy && SettingsCards.canStep(control, now, true)) { onChange(SettingsCards.stepped(control, now, true)) }
+        StepButton("+", stringResource(R.string.settings_card_more_of) + " " + row.label, !busy && SettingsCards.canStep(control, now, true)) { onChange(SettingsCards.stepped(control, now, true)) }
     }
 }
 

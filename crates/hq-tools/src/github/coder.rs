@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::app::AppClient;
 use super::dispatch::{self, DISPATCH_TAG, PARKED_TAG};
+use super::repos::{RepoAccess, RepoReport};
 use super::{read_api, repo, text};
 use hq_tool_api::registry::HqTool;
 
@@ -39,6 +40,13 @@ impl HqCoderTool {
     pub fn new(db: Arc<Database>, origin_thread: Option<String>) -> Self {
         Self { db, origin_thread }
     }
+}
+
+/// What the owner's request meets at the repository.
+enum Gate {
+    Open,
+    /// Queue the job, and ask the owner to allow the repository; it starts when they do.
+    NeedsYes(RepoReport),
 }
 
 /// The limits a call asks for, each checked against what the owner allows.
@@ -189,14 +197,51 @@ impl HqCoderTool {
 
     async fn start(&self, args: &Value) -> Result<Value> {
         let config = HqConfig::load()?;
-        let repo = repo(args)?;
         let app = AppClient::standard()?;
-        if !dispatch::allowed_repos(&config, &app)
-            .iter()
-            .any(|r| r.eq_ignore_ascii_case(&repo))
-        {
-            bail!("{repo} is not a repository HQ Coder may work on");
+        self.start_with(args, &config, &app).await
+    }
+
+    /// Whether the owner's request to code on `repo` may go ahead. The owner asking for a named
+    /// repository in their own chat, and approving the call, is the consent: the check is only
+    /// whether HQ can reach it and whether its workflows hold secrets the owner has not seen.
+    /// It reads GitHub afresh, never a listing saved earlier, so a repository made after the last
+    /// scan works at once.
+    async fn open_to_the_owner(
+        &self,
+        repo: &str,
+        config: &HqConfig,
+        app: &AppClient,
+    ) -> Result<Gate> {
+        let narrow = &config.github_write.repos;
+        let listed = narrow.iter().any(|r| r.eq_ignore_ascii_case(repo));
+        if app.store().load().is_none() {
+            // No App: the owner's list and a token in the environment are all there is.
+            if listed {
+                return Ok(Gate::Open);
+            }
+            bail!(
+                "GitHub is not connected, so HQ has no way into {repo}. Connect GitHub from \
+                 Settings and ask again"
+            );
         }
+        if !narrow.is_empty() && !listed {
+            bail!(
+                "{repo} is not in the owner's own list github_write.repos (config.yaml on this \
+                 device), which narrows HQ Coder to the repositories named there. Add {repo} to \
+                 that list, or empty the list to allow every repository the App reaches"
+            );
+        }
+        Ok(match app.repo_access(repo).await? {
+            RepoAccess::Ready => Gate::Open,
+            RepoAccess::NeedsYes(report) => Gate::NeedsYes(report),
+            RepoAccess::OutOfReach(words) => bail!("{words}"),
+        })
+    }
+
+    async fn start_with(&self, args: &Value, config: &HqConfig, app: &AppClient) -> Result<Value> {
+        let repo = repo(args)?;
+        let gate = self.open_to_the_owner(&repo, config, app).await?;
+        let config = config.clone();
         let wanted = settings(args, &config)?;
         let notes = strings(args, "notes");
         for note in &notes {
@@ -220,14 +265,29 @@ impl HqCoderTool {
             self.open_jobs(c, &tasks, &repo, &wanted, &config, &notes)?;
             Ok(tasks)
         })?;
+        let needs_repo_yes = match (&gate, started.first()) {
+            (Gate::NeedsYes(report), Some(first)) => {
+                dispatch::ask_to_allow_repo(&self.db, report, &first.id);
+                true
+            }
+            _ => false,
+        };
         dispatch::kick();
         let waiting = app.store().load().is_some_and(|r| !r.first_task_confirmed);
         let ids: Vec<&str> = started.iter().map(|t| t.display_id.as_str()).collect();
-        Ok(json!({
+        let mut reply = json!({
             "started": ids,
             "jobs_ahead_in_queue": ahead,
             "waiting_for_first_task_yes_in_inbox": waiting,
-        }))
+        });
+        if needs_repo_yes {
+            reply["waiting_for_repo_yes_in_inbox"] = json!(format!(
+                "A card in the Inbox asks the owner to allow {repo}, because its workflows use \
+                 secrets. Say so in one line. The job is queued and starts by itself when they tap \
+                 Allow; no second request is needed."
+            ));
+        }
+        Ok(reply)
     }
 
     /// One job per task, each after the one before it, with the owner's notes linked.
@@ -444,7 +504,7 @@ impl HqTool for HqCoderTool {
     fn description(&self) -> &str {
         "Run HQ's own coding worker on GitHub, for a change that ends as a pull request and needs no \
          computer. Work that needs a laptop's tools or a local project folder goes to a helper \
-         (harness_session_spawn) instead. action start: repo, plus job (what should change) or \
+         (harness_session_spawn) instead. Works on any repository the connected GitHub App reaches, checked afresh at start, including one made a minute ago: do not ask the owner to allow it first. If its workflows use secrets, start queues the job and puts one Allow card in the Inbox; the job begins when the owner taps it. If the App does not reach the repository, start says exactly where to add it. action start: repo, plus job (what should change) or \
          tasks (existing task ids, worked in order); optional notes (vault paths the worker may read), \
          budget_usd, credit_cap (Copilot credits), model (an enabled backend). status and list read jobs. \
          steer leaves the worker a note. stop ends a job. retry queues a stopped job again. feedback \
@@ -862,5 +922,186 @@ mod tests {
         assert!(forged.is_err());
         let own = tool.execute(worker_args(Some("tk-1"), &lease)).await;
         assert!(own.is_ok());
+    }
+
+    mod owner_asks {
+        use super::*;
+        use crate::github::app::{AppRecord, Store};
+        use hq_db::value_items;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const REPO: &str = "test-owner/test-repo";
+
+        struct Fixture {
+            _dir: tempfile::TempDir,
+            server: MockServer,
+            app: AppClient,
+        }
+
+        async fn fixture(token_status: u16) -> Fixture {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("github"));
+            store
+                .save_key(include_str!("testdata/test_app_key.pem"))
+                .unwrap();
+            store
+                .save_record(&AppRecord {
+                    app_id: 1,
+                    client_id: "Iv-test".into(),
+                    slug: "hq-coder-abc".into(),
+                    owner_login: "test-owner".into(),
+                    owner_id: 42,
+                    owner_name: None,
+                    installation_id: Some(9),
+                    repository_selection: Some("selected".into()),
+                    needs_reconnect: false,
+                    first_task_confirmed: true,
+                })
+                .unwrap();
+            let server = MockServer::start().await;
+            let app = AppClient::new(store, &format!("{}/", server.uri())).unwrap();
+            Mock::given(method("POST"))
+                .and(path("/app/installations/9/access_tokens"))
+                .respond_with(
+                    ResponseTemplate::new(token_status).set_body_json(json!({"token": "ghs_t"})),
+                )
+                .mount(&server)
+                .await;
+            Fixture {
+                _dir: dir,
+                server,
+                app,
+            }
+        }
+
+        async fn get(f: &Fixture, at: &str, status: u16, body: Value) {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(ResponseTemplate::new(status).set_body_json(body))
+                .mount(&f.server)
+                .await;
+        }
+
+        /// A repository the saved scan has never heard of, with the given workflow text.
+        async fn new_repository(f: &Fixture, workflow: Option<&str>) {
+            let repo = format!("/repos/{REPO}");
+            let info = json!({"full_name": REPO, "private": true, "default_branch": "main"});
+            get(f, &repo, 200, info).await;
+            get(f, &format!("{repo}/contents/"), 200, json!([])).await;
+            get(
+                f,
+                &format!("{repo}/branches/main"),
+                200,
+                json!({"protected": true}),
+            )
+            .await;
+            let dir = format!("{repo}/contents/.github/workflows");
+            match workflow {
+                None => get(f, &dir, 404, json!({})).await,
+                Some(text) => {
+                    get(f, &dir, 200, json!([{"name": "ci.yml"}])).await;
+                    Mock::given(method("GET"))
+                        .and(path(format!("{dir}/ci.yml")))
+                        .respond_with(ResponseTemplate::new(200).set_body_string(text))
+                        .mount(&f.server)
+                        .await;
+                }
+            }
+        }
+
+        async fn ask(config: &HqConfig, tool: &HqCoderTool, app: &AppClient) -> Result<Value> {
+            let args = json!({"action": "start", "repo": REPO, "job": "add a ratchet runner"});
+            tool.start_with(&args, config, app).await
+        }
+
+        #[tokio::test]
+        async fn a_repository_missing_from_the_saved_scan_just_starts() {
+            let f = fixture(201).await;
+            new_repository(&f, None).await;
+            assert!(f.app.repositories().is_empty(), "nothing was scanned");
+            let tool = HqCoderTool::new(db(), None);
+            let reply = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
+            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert!(reply.get("waiting_for_repo_yes_in_inbox").is_none());
+            // The look is saved, so the queue's own list now includes it.
+            let allowed = dispatch::allowed_repos(&HqConfig::default(), &f.app);
+            assert_eq!(allowed, [REPO]);
+        }
+
+        #[tokio::test]
+        async fn a_repository_with_secrets_queues_the_job_and_one_card_lets_it_go() {
+            let f = fixture(201).await;
+            new_repository(&f, Some("env: ${{ secrets.DEPLOY_KEY }}")).await;
+            let db = db();
+            let tool = HqCoderTool::new(db.clone(), None);
+            let reply = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
+            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert!(reply["waiting_for_repo_yes_in_inbox"].is_string());
+            assert!(dispatch::allowed_repos(&HqConfig::default(), &f.app).is_empty());
+
+            let cards =
+                value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
+            let card = cards
+                .iter()
+                .find(|c| c.title.contains(REPO))
+                .expect("an Allow card");
+            let key = card.dedup_key.as_deref().unwrap();
+            assert_eq!(dispatch::repo_of_allow_key(key), Some(REPO));
+            assert!(card.body.contains("DEPLOY_KEY"));
+
+            // What the Inbox's Allow does.
+            assert!(f.app.confirm_repository(REPO).unwrap());
+            assert_eq!(
+                dispatch::allowed_repos(&HqConfig::default(), &f.app),
+                [REPO]
+            );
+            // The same repository asks again for a later job only if its secrets changed.
+            let again = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
+            assert!(again.get("waiting_for_repo_yes_in_inbox").is_none());
+        }
+
+        #[tokio::test]
+        async fn a_repository_the_app_does_not_reach_says_exactly_where_to_add_it() {
+            let f = fixture(422).await;
+            let tool = HqCoderTool::new(db(), None);
+            let words = ask(&HqConfig::default(), &tool, &f.app)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                words.contains("github.com/settings/installations/9"),
+                "{words}"
+            );
+            assert!(words.contains("test-repo"), "{words}");
+            assert!(!words.contains("not a repository HQ Coder may work on"));
+        }
+
+        #[tokio::test]
+        async fn another_account_points_at_the_install_link() {
+            let f = fixture(422).await;
+            let tool = HqCoderTool::new(db(), None);
+            let args = json!({"action": "start", "repo": "someone-else/thing", "job": "x"});
+            let words = tool
+                .start_with(&args, &HqConfig::default(), &f.app)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                words.contains("github.com/apps/hq-coder-abc/installations/new"),
+                "{words}"
+            );
+        }
+
+        #[tokio::test]
+        async fn the_owners_own_narrow_list_still_holds() {
+            let f = fixture(201).await;
+            new_repository(&f, None).await;
+            let mut config = HqConfig::default();
+            config.github_write.repos = vec!["test-owner/other".into()];
+            let tool = HqCoderTool::new(db(), None);
+            let words = ask(&config, &tool, &f.app).await.unwrap_err().to_string();
+            assert!(words.contains("github_write.repos"), "{words}");
+        }
     }
 }

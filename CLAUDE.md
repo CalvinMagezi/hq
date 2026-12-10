@@ -223,7 +223,7 @@ reference to them in old notes or skills as stale:
   touchpoint generators (morning brief, digest composer and similar), and the
   CodeProposal approve-and-run path.
 - The Cursor and Claude Code singleton tools (replaced by `harness_session`),
-  browser and computer-use automation, the Chrome extension bridge, and the
+  browser and computer-use automation (one bounded exception: the owner's own-apps e2e test lane, `docs/plans/e2e-browser-testing-and-desktop.md`), the Chrome extension bridge, and the
   desktop, mobile, WhatsApp and Obsidian clients.
 - Plan mode (`PermissionMode::Plan`, `SessionMode`): HQ plans in tasks and the vault before it executes.
 - `hq-audio` (voice transcription), `hq-company` (company registry and secret

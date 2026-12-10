@@ -156,10 +156,14 @@ pub(super) struct Launch<'a> {
 
 /// What a host is told about who started a session and why, so a window that lists the host's
 /// agents (the desktop app's Helpers) can group them without asking HQ. Display only.
-pub(super) fn launch_meta(l: &Launch<'_>) -> Vec<(String, String)> {
+pub(super) fn launch_meta(l: &Launch<'_>, harness: &str) -> Vec<(String, String)> {
     // A starter nobody described stays unknown: filing it under the owner told the window that a
     // person started what another coding session had.
-    let mut meta = vec![("purpose".to_string(), l.purpose.as_str().to_string())];
+    let mut meta = vec![
+        ("purpose".to_string(), l.purpose.as_str().to_string()),
+        // The owner's own name for it, so two profiles of one agent can be told apart.
+        ("harness".to_string(), harness.chars().take(80).collect()),
+    ];
     if let Some(origin) = l.origin {
         meta.push(("spawned_by_kind".to_string(), origin.to_string()));
     }
@@ -697,7 +701,7 @@ async fn launch_with(
         strict,
         unsandboxed,
         grants,
-        meta: launch_meta(&l),
+        meta: launch_meta(&l, &harness.name),
     };
     let began = std::time::Instant::now();
     let host = l.host.clone();

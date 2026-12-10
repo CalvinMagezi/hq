@@ -52,6 +52,7 @@ import example.hq.spike.ui.chat.blocks.NoteRefs
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 // The path bar, its down-arrow sheet, Move this note, the sort chips and the previous/next row. The rules are in [VaultNav].
 
@@ -214,6 +215,8 @@ private fun ColumnScope.MoveBody(view: PathSheetView, folder: String, note: Note
         value = find, onValueChange = { find = it }, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
         decorationBox = { inner -> Box { if (find.isEmpty()) Text(stringResource(R.string.notes_find_a_folder), style = HqType.Body, color = Mts.InkMuted); inner() } },
+        keyboardOptions = HqKeyboard.Search,
+        keyboardActions = HqKeyboard.searchActions(),
     )
     val counts = view.counts
     if (counts == null) {

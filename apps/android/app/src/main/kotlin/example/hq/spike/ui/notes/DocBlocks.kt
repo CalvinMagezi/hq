@@ -46,6 +46,7 @@ import example.hq.spike.data.suiteInsertTable
 import example.hq.spike.data.suiteDeleteBlock
 import example.hq.spike.data.suiteEditBlock
 import example.hq.spike.data.suiteInsertBlock
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** What the person is doing to the list: changing one block, or adding one after a block (or at the end, or at the top). */
 private sealed interface BlockEdit {
@@ -98,7 +99,7 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
                                 Column(Modifier.fillMaxWidth().clickable { editing = BlockEdit.Change(row) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
                                     Text(row.kind, style = HqType.Caption, color = Mts.InkMuted)
                                     Text(row.src, style = HqType.BodySm, color = Mts.Ink, maxLines = PREVIEW_LINES, overflow = TextOverflow.Ellipsis)
-                                    TextButton({ editing = BlockEdit.Add(row) }, Modifier.heightIn(min = 40.dp)) { Text(stringResource(R.string.docblocks_add_below), style = HqType.BodySm, color = Mts.BrandBlue) }
+                                    TextButton({ editing = BlockEdit.Add(row) }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.docblocks_add_below), style = HqType.BodySm, color = Mts.BrandBlue) }
                                 }
                             }
                             item {
@@ -157,7 +158,7 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
                     },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(field, { field = it; failed = false }, minLines = 3, maxLines = 12, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(field, { field = it; failed = false }, minLines = 3, maxLines = 12, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Sentences)
                             // Below the field: the selection's Cut and Copy bar floats above the text and would cover it.
                             FormatToolbar { field = it(field); failed = false }
                             if (failed) Text(stringResource(R.string.docblocks_failed), style = HqType.BodySm, color = Mts.InkMuted)

@@ -1,0 +1,1 @@
+**Dropping a file on the chat works in the Mac app.** The app's own drop handler swallowed files dropped on the chat window, so nothing attached. The chat now gets the drop like a browser would, and the file attaches to your message.

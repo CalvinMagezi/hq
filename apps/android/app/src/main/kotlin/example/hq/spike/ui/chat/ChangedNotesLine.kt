@@ -42,6 +42,9 @@ object TurnUndo {
 
     fun body(turn: String): JSONObject = JSONObject().put("message_id", turn)
 
+    /** What HQ last said Undo would take back, per reply, so a row scrolled back into view does not ask again at once. */
+    val known = RowCache<Int>(ttlMs = 60_000)
+
     /**
      * What one press did: notes put back, notes sent to the Trash (made by HQ), topic moves undone, cleared items brought back, and
      * everything left as it was.
@@ -73,16 +76,19 @@ fun ChangedNotesLine(changed: ChangedNotes, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val client = remember { HqServices.get(context).client }
     val scope = rememberCoroutineScope()
-    var undoable by remember(changed.turn) { mutableIntStateOf(0) }
+    var undoable by remember(changed.turn) { mutableIntStateOf(TurnUndo.known.last(changed.turn) ?: 0) }
     var said by remember(changed.turn) { mutableStateOf<String?>(null) }
     var busy by remember(changed.turn) { mutableStateOf(false) }
+    // A press HQ could not be reached for says so and keeps Undo, which the line itself invites ("Try again").
+    var failed by remember(changed.turn) { mutableStateOf(false) }
     LaunchedEffect(changed.turn) {
-        undoable = try { TurnUndo.undoable(client.json(TurnUndo.path(changed.turn))) } catch (e: HqUnavailable) { 0 }
+        if (TurnUndo.known.fresh(changed.turn) != null) return@LaunchedEffect
+        undoable = try { TurnUndo.undoable(client.json(TurnUndo.path(changed.turn))).also { TurnUndo.known.put(changed.turn, it) } } catch (e: HqUnavailable) { 0 }
     }
     val label = stringResource(R.string.chat_changed_undo_label)
     Row(modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            said ?: if (changed.items == 0) pluralStringResource(R.plurals.chat_changed_notes, changed.count, changed.count)
+            said ?: if (failed) stringResource(R.string.chat_changed_failed) else if (changed.items == 0) pluralStringResource(R.plurals.chat_changed_notes, changed.count, changed.count)
             else pluralStringResource(R.plurals.chat_changed_things, changed.count + changed.items, changed.count + changed.items),
             style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false),
         )
@@ -94,6 +100,7 @@ fun ChangedNotesLine(changed: ChangedNotes, modifier: Modifier = Modifier) {
                     .semantics { contentDescription = label }
                     .clickable(enabled = !busy, role = Role.Button) {
                         busy = true
+                        failed = false
                         scope.launch {
                             said = try {
                                 val r = TurnUndo.result(client.postJson("/api/turn/undo", TurnUndo.body(changed.turn)))
@@ -107,8 +114,11 @@ fun ChangedNotesLine(changed: ChangedNotes, modifier: Modifier = Modifier) {
                                     )
                                 }
                             } catch (e: HqUnavailable) {
-                                context.getString(R.string.chat_changed_failed)
+                                failed = true
+                                null
                             }
+                            // Whatever was taken back, what Undo can do now is not what it could.
+                            TurnUndo.known.forget(changed.turn)
                             busy = false
                         }
                     }

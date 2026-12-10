@@ -420,11 +420,15 @@ impl Updater {
         helper_host: &Path,
         force: bool,
     ) -> Result<Tapped, String> {
-        if !force
-            && let Some(count) = helpers_working(helper_host)
-            && count > 0
-        {
-            return Ok(Tapped::HelpersWorking { count });
+        // Both hosts move: the helper host's helpers and the terminal host's agents resume after,
+        // but a turn in the middle is cut short, so the owner is asked once when any is working.
+        let working: u64 = [Some(helper_host), self.opts.idle_host_dir.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter_map(helpers_working)
+            .sum();
+        if !force && working > 0 {
+            return Ok(Tapped::HelpersWorking { count: working });
         }
         let applied = self.apply(configured, current_uid())?;
         Ok(Tapped::Reopening {
@@ -449,6 +453,21 @@ impl Updater {
             }
         })
         .await;
+    }
+
+    /// The build this app is, for comparing the hosts against.
+    pub fn build(&self) -> &Build {
+        &self.opts.build
+    }
+
+    /// Adds what the terminal host's move did to the note shown after an update: what came back,
+    /// and what could not.
+    pub fn add_notes(&self, changed: Vec<String>, failed: Vec<String>) {
+        let mut s = self.state.lock().unwrap();
+        if let Some(u) = s.updated.as_mut() {
+            u.changed.extend(changed);
+            u.failed.extend(failed);
+        }
     }
 
     /// Which build each piece on this Mac is on, for the window's "Versions" list.

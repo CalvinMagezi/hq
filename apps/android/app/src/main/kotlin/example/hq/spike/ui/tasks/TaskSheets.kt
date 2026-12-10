@@ -63,6 +63,7 @@ import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import java.time.LocalDate
+import example.hq.spike.ui.theme.HqKeyboard
 
 private val Highlight = Color(0x4000ADEE)
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
@@ -104,12 +105,13 @@ fun QuickAddSheet(q: QuickState, today: LocalDate, edge: HqClient.EdgeWorker?, a
                 visualTransformation = remember(today) { Understood(w, today) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).clip(shape).background(Mts.Surface000).border(2.dp, Mts.BrandBlue, shape).padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus),
                 decorationBox = { inner -> Box { if (q.text.isEmpty()) Text(stringResource(R.string.tasks_what_needs_doing), style = HqType.Body, color = Mts.InkMuted); inner() } },
+                keyboardOptions = HqKeyboard.Sentences,
             )
             if (parsed.understood.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     parsed.understood.forEach { u ->
                         Row(
-                            Modifier.heightIn(min = 36.dp).clip(CircleShape).background(Mts.Surface200).clickable(role = Role.Button, onClickLabel = w.s(R.string.tasks_remove_chip, u.label)) { actions.onQuick(q.copy(text = without(q.text, u.range))) }.padding(start = 14.dp, end = 8.dp),
+                            Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).clickable(role = Role.Button, onClickLabel = w.s(R.string.tasks_remove_chip, u.label)) { actions.onQuick(q.copy(text = without(q.text, u.range))) }.padding(start = 14.dp, end = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                         ) { Text(u.label, style = HqType.BodySmBold, color = Mts.Ink); Icon(HqIcons.Close, null, Modifier.size(18.dp), tint = Mts.Ink) }
                     }
@@ -167,7 +169,7 @@ private fun MoreFields(q: QuickState, today: LocalDate, edge: HqClient.EdgeWorke
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, Mts.Line, shape).background(Mts.Surface100).padding(horizontal = 16.dp, vertical = 8.dp)) {
             Text(stringResource(R.string.tasks_notes_optional), style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
-            BasicTextField(q.notes, { actions.onQuick(q.copy(notes = it)) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+            BasicTextField(q.notes, { actions.onQuick(q.copy(notes = it)) }, Modifier.fillMaxWidth().heightIn(min = 48.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
         }
         Text(stringResource(R.string.tasks_priority), style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -369,6 +371,7 @@ private fun Entry(hint: String, value: String, enabled: Boolean, onChange: (Stri
             value, onChange, Modifier.weight(1f).heightIn(min = 48.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
             textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             decorationBox = { inner -> Box { if (value.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted); inner() } },
+            keyboardOptions = HqKeyboard.Sentences,
         )
         Box(Modifier.size(48.dp).clip(CircleShape).background(if (canSend) Mts.BrandGreen else Mts.Surface200).alpha(if (canSend) 1f else 0.5f).clickable(enabled = canSend, role = Role.Button, onClickLabel = w.s(R.string.chat_send), onClick = onSend), contentAlignment = Alignment.Center) {
             Icon(HqIcons.Send, null, Modifier.size(24.dp), tint = if (canSend) Mts.OnGreen else Mts.InkMuted)
@@ -385,7 +388,7 @@ private fun SendBackDialog(d: TaskDetail, actions: TasksActions) {
             Text(stringResource(R.string.tasks_what_should_change), style = HqType.H2, color = Mts.Ink)
             Text(stringResource(R.string.tasks_your_answer_goes_on), style = HqType.BodySm, color = Mts.InkMuted)
             val shape = RoundedCornerShape(12.dp)
-            BasicTextField(d.draft, actions.onDraft, Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+            BasicTextField(d.draft, actions.onDraft, Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
             Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Mts.BrandGreen).alpha(if (d.draft.isBlank() || d.busy) 0.5f else 1f).clickable(enabled = d.draft.isNotBlank() && !d.busy, role = Role.Button, onClick = actions.onSendBack), contentAlignment = Alignment.Center) { Text(stringResource(R.string.tasks_send_back), style = HqType.BodySmBold, color = Mts.OnGreen) }
         }
     }

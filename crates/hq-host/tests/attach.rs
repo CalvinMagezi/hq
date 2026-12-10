@@ -197,6 +197,37 @@ fn the_window_resizes_the_pane() {
     owner.call("agent.kill", json!({ "name": "size" })).unwrap();
 }
 
+/// A shell that prints and ends at once, viewed at the moment it ends: what it printed is shown
+/// whichever side of the exit the viewer arrives on. Attaching used to be slow enough to hide a
+/// gap where the exit was seen before the output queued after the paint.
+#[test]
+fn a_process_that_prints_and_ends_at_once_still_shows_what_it_printed() {
+    let host = Running::start();
+    for i in 0..40 {
+        let name = format!("blip-{i}");
+        let _owner = host.spawn(&name, &format!("echo marker-{i}"), 24, 80);
+        // A pane that has already ended refuses the view (the app then reads its screen instead).
+        let Ok(attach) = host.client().attach(&name, None, None) else {
+            continue;
+        };
+        let (mut reader, _w) = attach.split();
+        reader.set_timeout(Some(WAIT));
+        let mut seen = String::new();
+        while let Some((k, p)) = reader.next_frame().unwrap() {
+            if k != KIND_CLOSE && k != KIND_EXIT {
+                seen.push_str(&text(&p));
+            }
+            if k == KIND_CLOSE {
+                break;
+            }
+        }
+        assert!(
+            seen.contains(&format!("marker-{i}")),
+            "run {i} showed {seen:?}"
+        );
+    }
+}
+
 #[test]
 fn an_ending_process_sends_its_exit_code_then_closes() {
     let host = Running::start();

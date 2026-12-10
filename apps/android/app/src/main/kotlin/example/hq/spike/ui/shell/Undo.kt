@@ -98,7 +98,8 @@ fun SnackbarRow(text: String, action: String?, onAction: () -> Unit, modifier: M
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, style = HqType.BodySm, color = Mts.Surface100, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
-        if (action != null) Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 16.dp).testTag("undo"), contentAlignment = Alignment.Center) {
+        val press = rememberPress()
+        if (action != null) Box(Modifier.heightIn(min = 48.dp).pressFrame(press).pressClick(press, haptic = Haptic.Confirm, onClick = onAction).padding(horizontal = 16.dp).testTag("undo"), contentAlignment = Alignment.Center) {
             Text(action, style = HqType.BodySmBold, color = Mts.UndoBlue)
         }
     }

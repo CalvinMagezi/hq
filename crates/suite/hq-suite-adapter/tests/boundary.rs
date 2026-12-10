@@ -235,6 +235,8 @@ const MAY_NAME_SUITE: &[&str] = &[
     // `office_open`: a workbook, document or deck from elsewhere becomes a note.
     "crates/hq-tools-office/src/open.rs",
     "crates/hq-web/src/suite_api.rs",
+    // The page pictures of a note (`hq_suite_adapter::look`), kept apart from `suite_api.rs`.
+    "crates/hq-web/src/suite_pages.rs",
 ];
 
 fn workspace_root() -> PathBuf {

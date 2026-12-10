@@ -167,5 +167,107 @@ fn the_card_says_why_a_command_always_asks() {
     assert!(w(&["sudo", "x"]).contains("administrator"));
     assert!(w(&["gh", "pr", "create"]).contains("GitHub"));
     assert!(w(&["brew", "install", "x"]).contains("installs"));
-    assert!(w(&["mystery"]).contains("no rule"));
+    assert!(w(&["mystery"]).contains("does not recognise"));
+}
+
+#[test]
+fn a_push_a_pull_request_and_anything_that_leaves_the_computer_is_never_workspace() {
+    for argv in [
+        &["git", "push"][..],
+        &["git", "push", "origin", "feature"],
+        &["git", "push", "-u", "origin", "feature"],
+        &["git", "push", "--force", "origin", "feature"],
+        &["gh", "pr", "create", "--fill"],
+        &["gh", "pr", "comment", "1", "--body", "x"],
+        &["curl", "https://example.com"],
+        &["git", "fetch", "https://example.com/x.git"],
+        &[
+            "git",
+            "pull",
+            "--ff-only",
+            "https://example.com/x.git",
+            "main",
+        ],
+        &["git", "checkout", "README.md"],
+        &["git", "rebase", "main"],
+        &["git", "commit", "--amend", "-m", "x"],
+        &["cargo", "install", "ripgrep"],
+        &["cargo", "run"],
+        &["bun", "install"],
+        &["mkdir", "../outside"],
+        &["touch", "/tmp/x"],
+    ] {
+        assert_eq!(class_of(&call(argv)), Class::Sensitive, "{argv:?}");
+    }
+}
+
+#[test]
+fn the_wider_project_commands_are_workspace() {
+    assert_eq!(
+        label(&["cargo", "fmt", "--all"]).as_deref(),
+        Some("cargo fmt")
+    );
+    assert_eq!(label(&["cargo", "tree"]).as_deref(), Some("cargo tree"));
+    assert_eq!(
+        label(&["bun", "test", "src/a.test.ts"]).as_deref(),
+        Some("bun test")
+    );
+    assert_eq!(
+        label(&["bun", "run", "format"]).as_deref(),
+        Some("bun run format")
+    );
+    assert_eq!(
+        label(&["git", "merge", "--ff-only", "origin/main"]).as_deref(),
+        Some("git merge")
+    );
+    assert_eq!(
+        label(&["git", "cherry-pick", "abc1234"]).as_deref(),
+        Some("git cherry-pick")
+    );
+    assert_eq!(
+        label(&["git", "restore", "--staged", "src/a.rs"]).as_deref(),
+        Some("git restore")
+    );
+    assert_eq!(
+        label(&["mkdir", "-p", "docs/techdebt"]).as_deref(),
+        Some("mkdir")
+    );
+    assert_eq!(label(&["touch", "docs/x.md"]).as_deref(), Some("touch"));
+    // Not a discard: restoring a file's contents is `git restore <path>`, which stays sensitive.
+    assert_eq!(label(&["git", "restore", "src/a.rs"]), None);
+    assert_eq!(label(&["git", "merge", "-X", "theirs", "main"]), None);
+}
+
+#[test]
+fn a_command_runs_unasked_only_where_someone_is_here_and_the_shape_allows() {
+    let at = |attended, work_folder| Setting {
+        attended,
+        work_folder,
+    };
+    let look = call(&["git", "status"]);
+    let build = call(&["cargo", "test"]);
+    let delete = call(&["rm", "-rf", "target"]);
+    assert!(runs_unasked(&look, at(true, false)));
+    assert!(runs_unasked(&look, at(true, true)));
+    assert!(!runs_unasked(&look, at(false, true)));
+    assert!(!runs_unasked(&build, at(true, false)));
+    assert!(runs_unasked(&build, at(true, true)));
+    assert!(!runs_unasked(&build, at(false, true)));
+    assert!(!runs_unasked(&delete, at(true, true)));
+    // A pane that keeps running is always the owner's call.
+    let mut background = look.clone();
+    background["background"] = json!(true);
+    assert!(!runs_unasked(&background, at(true, true)));
+}
+
+#[test]
+fn the_card_says_why_in_plain_words() {
+    let w = |a: &[&str]| sensitive_reason(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    assert!(w(&["git", "push", "--force", "origin", "x"]).contains("overwrite"));
+    assert!(w(&["cat", "/Users/alice/.ssh/id_ed25519"]).contains("logins or keys"));
+    assert!(w(&["env"]).contains("logins"));
+    assert!(w(&["gh", "auth", "token"]).contains("login"));
+    assert!(w(&["gh", "pr", "merge", "1"]).contains("pr_merge"));
+    assert!(w(&["find", ".", "-delete"]).contains("delete"));
+    assert!(w(&["chmod", "-R", "777", "."]).contains("how the computer"));
 }

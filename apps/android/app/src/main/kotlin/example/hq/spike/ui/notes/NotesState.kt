@@ -95,6 +95,8 @@ data class FolderView(
     val path: String, val folders: List<Pair<String, Int>> = emptyList(), val notes: List<String> = emptyList(), val loading: Boolean = true, val mtimes: Map<String, String> = emptyMap(),
     /** The topics the folder is in; null while Topics is off or on an HQ without them, so no chip is drawn. */
     val topics: List<TopicRef>? = null,
+    /** HQ did not answer for this folder: the page says so, instead of "Nothing in this folder". */
+    val failed: Boolean = false,
 )
 
 /**
@@ -137,6 +139,8 @@ data class WriteState(
     val base: String? = null,
     /** Set when HQ refused the save because the note changed elsewhere. */
     val conflict: Conflict? = null,
+    /** Names this editor session, so a Save sent twice by a failing link makes one note ([NoteSaveKey]). */
+    val session: String = java.util.UUID.randomUUID().toString(),
 ) {
     val isNew: Boolean get() = path == null
     val dirty: Boolean get() = text.text != original || (isNew && title.isNotBlank())

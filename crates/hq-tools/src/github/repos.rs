@@ -60,6 +60,16 @@ pub struct RepoReport {
     pub confirmed: bool,
 }
 
+/// What a fresh look at one repository found.
+#[derive(Debug)]
+pub enum RepoAccess {
+    Ready,
+    /// The App reaches it, but its workflows use secrets or previews the owner has not seen.
+    NeedsYes(RepoReport),
+    /// The App does not reach it. The text says exactly where to add it.
+    OutOfReach(String),
+}
+
 impl RepoReport {
     pub fn flagged(&self) -> bool {
         self.unchecked || !self.secrets.is_empty() || !self.previews.is_empty()
@@ -276,6 +286,47 @@ impl AppClient {
         found.confirmed = true;
         self.save_repositories(&reports)?;
         Ok(true)
+    }
+
+    /// How `repo` stands for HQ Coder, read afresh: ready, waiting for the owner's yes, or out of
+    /// the App's reach with the words that say what to tap. A listing saved earlier is never
+    /// the answer, so a repository made or added since then works the moment it exists.
+    pub async fn repo_access(&self, repo: &str) -> Result<RepoAccess> {
+        let Err(e) = self.ensure_picked(repo).await else {
+            return Ok(RepoAccess::Ready);
+        };
+        match e.downcast_ref::<TokenRefused>() {
+            Some(TokenRefused::NeedsConfirmation(_)) => self
+                .repositories()
+                .into_iter()
+                .find(|r| r.repo.eq_ignore_ascii_case(repo))
+                .map(RepoAccess::NeedsYes)
+                .ok_or(e),
+            Some(TokenRefused::NotCovered(_) | TokenRefused::NotInstalled) => {
+                Ok(RepoAccess::OutOfReach(self.reach_words(repo)))
+            }
+            _ => Err(e),
+        }
+    }
+
+    fn reach_words(&self, repo: &str) -> String {
+        let Some(record) = self.store().load() else {
+            return format!(
+                "GitHub is not connected, so HQ has no way into {repo}. Connect GitHub from Settings."
+            );
+        };
+        let (owner, name) = repo.split_once('/').unwrap_or((repo, repo));
+        if owner.eq_ignore_ascii_case(&record.owner_login) {
+            return format!(
+                "HQ's GitHub App does not have {repo} yet. Open {} and under Repository access add {name}, then ask again and the job starts.",
+                record.repositories_url()
+            );
+        }
+        format!(
+            "HQ's GitHub App is connected to {} only, so it does not reach {repo}. Install it on {owner} from {}, add {name}, then ask again and the job starts.",
+            record.owner_login,
+            record.install_url()
+        )
     }
 
     /// Refuses work on a flagged repository the owner has not confirmed. Read afresh every time,

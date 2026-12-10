@@ -36,6 +36,7 @@ import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private const val CUSTOM_TAB_SESSION = "android.support.customtabs.extra.SESSION"
 private const val STANDING_CONNECTED = "connected"
@@ -155,7 +156,7 @@ private fun JobForm(link: HqClient.GithubLink, ui: HelpersUi, actions: HelpersAc
     }
     Column(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(2.dp, Mts.BrandBlue, shape).padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text(stringResource(R.string.github_job_hint), style = HqType.Caption, color = Mts.InkMuted)
-        BasicTextField(ui.githubJob, actions.onGithubJob, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+        BasicTextField(ui.githubJob, actions.onGithubJob, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
     }
     Text(stringResource(R.string.github_job_example), style = HqType.BodySm, color = Mts.InkMuted)
     Text(stringResource(R.string.github_budget_each, HelperWords.dollars(ui.taskBudgetUsd)), style = HqType.BodySm, color = Mts.InkMuted)

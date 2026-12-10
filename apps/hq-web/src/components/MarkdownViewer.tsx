@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { t, tn } from '~/strings'
@@ -16,37 +16,22 @@ import { wikilinkExtension } from '~/lib/wikilinks'
 import { isHtmlPath } from '~/lib/htmlDashboard'
 import { downloadVaultFile, vaultFileExists } from '~/lib/vaultApi'
 import { chipIdsInHtml, shortId } from '~/lib/idChips'
-
-// Lazy-load shiki only when first needed (avoids bundling all grammars eagerly)
-let highlighterPromise: Promise<any> | null = null
-function getHighlighterLazy() {
-    if (!highlighterPromise) {
-        highlighterPromise = import('shiki').then(({ createHighlighter }) =>
-            createHighlighter({
-                themes: ['vitesse-dark'],
-                langs: ['javascript', 'typescript', 'tsx', 'json', 'bash', 'yaml', 'markdown', 'python'],
-            })
-        )
-    }
-    return highlighterPromise
-}
+import { highlightCode, highlighterIfLoaded, loadHighlighter } from '~/lib/highlighter'
 
 function escapeHtml(text: string) {
     return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 }
 
-// Configure marked renderer once at module level (not per-component-render)
-// A promise, not a flag: concurrent callers must all wait until the renderer is registered.
-let markedConfigured: Promise<void> | null = null
+// Marked's renderers are registered once, when this file loads, so a reply draws on its first render.
+// Code is coloured when the highlighter has loaded; until then it is plain and marked as waiting.
 let markedReady = false
-function ensureMarkedConfigured() {
-    markedConfigured ??= configureMarked().then(() => { markedReady = true })
-    return markedConfigured
-}
+const PENDING_COLOUR = 'data-colour-pending'
 
 // `[[Note]]` links are read by a marked extension, so one inside a code block or a code span
 // stays the code it is. Registered once, before the first render.
 marked.use({ extensions: [wikilinkExtension] })
+configureMarked()
+markedReady = true
 
 function renderHtml(markdown: string, chipIds = false): string {
     const raw = marked.parse(markdown, { async: false }) as string
@@ -67,12 +52,7 @@ function firstHtml(content: string, bare: boolean | undefined): string {
 }
 
 
-async function configureMarked() {
-    // A failed chunk load (offline, or stale after a redeploy) still registers the renderers, unhighlighted.
-    const highlighter = await getHighlighterLazy().catch((err) => {
-        console.warn('MarkdownViewer: syntax highlighting unavailable', err)
-        return null
-    })
+function configureMarked() {
     marked.use({
         // Review comments (hqmd `comment` blocks) are not drawn as code: a run of them folds into one small marker.
         hooks: {
@@ -96,14 +76,11 @@ async function configureMarked() {
                     const pie = parseMermaidPie(token.text)
                     if (pie.ok) return chartSlot(renderChartHtml(pie.spec))
                 }
-                let highlighted: string
-                try {
-                    if (!highlighter) throw new Error('no highlighter')
-                    highlighted = highlighter.codeToHtml(token.text, { lang: token.lang || 'text', theme: 'vitesse-dark' })
-                } catch {
-                    highlighted = `<pre><code>${escapeHtml(token.text)}</code></pre>`
-                }
-                return `<div class="code-block-wrapper">${langLabel ? `<div class="code-block-header">${langLabel}</div>` : ''}<button class="code-copy-btn" data-copy-text="${encodeURIComponent(token.text)}">Copy</button>${highlighted}</div>`
+                const coloured = highlightCode(token.text, token.lang || 'text')
+                const highlighted = coloured ?? `<pre><code>${escapeHtml(token.text)}</code></pre>`
+                // Not coloured yet only because the highlighter is still on its way: the viewer draws the block again then.
+                const waiting = coloured === null && !highlighterIfLoaded() ? ` ${PENDING_COLOUR}` : ''
+                return `<div class="code-block-wrapper"${waiting}>${langLabel ? `<div class="code-block-header">${langLabel}</div>` : ''}<button class="code-copy-btn" data-copy-text="${encodeURIComponent(token.text)}">Copy</button>${highlighted}</div>`
             },
             // A backticked vault path opens the note, the way agents most often name one in chat.
             codespan(token: any) {
@@ -146,12 +123,15 @@ export function tableText(table: HTMLTableElement): string {
         .join('\n')
 }
 
-/** Resolves once chat replies render on their first paint. */
-export const markdownReady = () => ensureMarkedConfigured()
+/** Resolves once chat replies render on their first paint: now, since nothing is waited for. */
+export const markdownReady = () => Promise.resolve()
 
 /** `bare` drops the frontmatter panel and selection toolbar, for chat bubbles. */
 export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: { content: string; activePath?: string; zoom?: number; bare?: boolean; onOpenFile?: (path: string) => void }) {
     const [html, setHtml] = useState(() => firstHtml(content, bare))
+    // The same object while the html is the same: React 19 sets innerHTML again for a new `{ __html }`
+    // object even when the text is equal, which redrew every message in the chat on each keystroke.
+    const inner = useMemo(() => ({ __html: html }), [html])
     const [frontmatter, setFrontmatter] = useState<Record<string, any>>({})
     const [metaOpen, setMetaOpen] = useState(false)
     // A table opened on its own, at the width the page allows.
@@ -189,11 +169,13 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
             }
             setFrontmatter(fm)
 
-            // 2. Ensure marked renderer is configured (only runs once globally)
-            await ensureMarkedConfigured()
-
             const result = renderHtml(md, !!bare)
             if (active) setHtml(result)
+            // A code block drawn plain while the highlighter loaded is drawn again once it has.
+            if (result.includes(PENDING_COLOUR)) {
+                await loadHighlighter()
+                if (active) setHtml(renderHtml(md, !!bare))
+            }
         }
 
         processContent().catch((err) => {
@@ -346,7 +328,7 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
 
             <div
                 className="md-content"
-                dangerouslySetInnerHTML={{ __html: html }}
+                dangerouslySetInnerHTML={inner}
             />
             {expanded && (
                 <Sheet title={t('chat_table_full_title')} placement="center" className="hq-table-full" onClose={() => setExpanded(null)}>

@@ -1,6 +1,6 @@
 import { type Dispatch, type SetStateAction } from 'react'
 import { useHQStore } from '~/store/hqStore'
-import { type ThreadMessage, type useLiveTurn } from '~/store/threadStore'
+import type { ThreadMessage } from '~/store/threadStore'
 import { t } from '~/strings'
 import { answerOffer } from '~/lib/offersApi'
 import { type ChatAttachment } from '~/lib/chatUploads'
@@ -9,7 +9,8 @@ import { type SendMarks } from './chatViewTypes'
 
 interface Args {
   activeThreadId: string | null
-  liveTurn: ReturnType<typeof useLiveTurn>
+  /** A reply is streaming into this chat. */
+  liveTurn: boolean
   connected: boolean
   draft: ReturnType<typeof useDraft>
   sendChat: (tid: string, content: string, files: ChatAttachment[], replaceFrom?: string, marks?: SendMarks) => void

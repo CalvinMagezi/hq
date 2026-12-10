@@ -1,5 +1,7 @@
 package example.hq.spike.ui.shell
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,10 +16,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import example.hq.spike.ui.theme.Motion
 import kotlinx.coroutines.delay
 
 /** The four places the shell lets something ask for attention. Each shows at most one thing at a time. */
@@ -230,5 +234,8 @@ fun SnackbarSlot(budget: AttentionBudget, aboveBar: Dp, belowBar: Dp, modifier: 
     LaunchedEffect(item.kind, item.key, item.token) {
         AttentionBudget.shownFor(item, Undo.millis(context))?.let { delay(it); budget.expire(item) }
     }
-    Box(modifier.padding(bottom = if (item.coversBar) belowBar else aboveBar).fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }) { item.content?.invoke() }
+    // A new line fades in over [Motion.FAST_MS]; the same line posted again (its timer restarting) stays as it is.
+    val appear = remember(item.kind, item.key) { Animatable(0f) }
+    LaunchedEffect(item.kind, item.key) { appear.animateTo(1f, tween(Motion.FAST_MS, easing = Motion.Enter)) }
+    Box(modifier.padding(bottom = if (item.coversBar) belowBar else aboveBar).fillMaxWidth().graphicsLayer { alpha = appear.value }.semantics { liveRegion = LiveRegionMode.Polite }) { item.content?.invoke() }
 }

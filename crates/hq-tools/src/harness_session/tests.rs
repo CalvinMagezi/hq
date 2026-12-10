@@ -1823,7 +1823,7 @@ fn spawn_req<'a>(
 }
 
 fn meta_of(l: &Launch<'_>, key: &str) -> Option<String> {
-    launch::launch_meta(l)
+    launch::launch_meta(l, "claude-code")
         .into_iter()
         .find(|(k, _)| k == key)
         .map(|(_, v)| v)
