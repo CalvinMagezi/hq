@@ -63,7 +63,7 @@ object Updater {
     private const val KEY_SNOOZE_UNTIL = "snooze_until"
     private const val KEY_AUTO = "auto_when_away"
     private const val KEY_AUTO_AT = "auto_installed_at"
-    private const val KEY_WAS_OPEN = "installing_was_open"
+    private const val KEY_OPEN_AT = "installing_open_at"
     private const val BUSY_RETRY_MS = 5L * 60 * 1000
     private const val KEY_N_CODE = "notice_code"
     private const val KEY_N_FIRST = "notice_first"
@@ -283,7 +283,7 @@ object Updater {
         }
         try {
             commit(context, apk)
-            prefs(context).edit().putLong(KEY_INSTALLING, m.versionCode).putString(KEY_INSTALLING_NAME, m.version).putBoolean(KEY_WAS_OPEN, AppVisibility.visible).remove(KEY_PENDING).apply()
+            prefs(context).edit().putLong(KEY_INSTALLING, m.versionCode).putString(KEY_INSTALLING_NAME, m.version).putLong(KEY_OPEN_AT, if (AppVisibility.visible) System.currentTimeMillis() else 0L).remove(KEY_PENDING).apply()
             UpdateNotices.clear(context)
             set(context, UpdateState.Installing)
         } catch (e: IOException) {
@@ -374,8 +374,9 @@ object Updater {
         val code = p.getLong(KEY_INSTALLING, 0)
         if (code <= 0 || installedCode(context) < code) return
         val name = p.getString(KEY_INSTALLING_NAME, null) ?: installedName(context)
-        val wasOpen = p.getBoolean(KEY_WAS_OPEN, false)
-        p.edit().remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_WAS_OPEN).remove(KEY_PENDING).putLong(KEY_INSTALLED_AT, System.currentTimeMillis()).putString(KEY_INSTALLED_NAME, name).apply()
+        // Only an install that began with the owner in the app, and not long ago, gets the pop-up: a stale stamp never pulls them up later.
+        val wasOpen = UpdateLogic.reopenDue(p.getLong(KEY_OPEN_AT, 0), System.currentTimeMillis())
+        p.edit().remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_OPEN_AT).remove(KEY_PENDING).putLong(KEY_INSTALLED_AT, System.currentTimeMillis()).putString(KEY_INSTALLED_NAME, name).apply()
         dropSaved(context)
         File(Downloads.dirOf(context), APK_NAME).delete()
         UpdateNotices.installed(context, name, comeBack = wasOpen)

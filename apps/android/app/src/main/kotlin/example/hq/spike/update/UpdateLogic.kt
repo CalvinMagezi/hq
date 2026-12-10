@@ -264,6 +264,11 @@ object UpdateLogic {
         else -> null
     }
 
+    /** The come-back pop-up is for an install that began with the owner in the app this recently. */
+    const val REOPEN_WINDOW_MS = 15L * 60 * 1000
+
+    fun reopenDue(openAt: Long, now: Long): Boolean = openAt > 0 && now >= openAt && now - openAt <= REOPEN_WINDOW_MS
+
     /** How long to wait before asking [autoWait] again; 0 when there is nothing to wait for. */
     fun autoRetryIn(wait: AutoWait?, hiddenSince: Long, now: Long, lastAutoAt: Long): Long = when (wait) {
         AutoWait.JustLeft -> (hiddenSince + AUTO_AWAY_MS - now).coerceAtLeast(1_000)

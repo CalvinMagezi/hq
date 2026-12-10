@@ -66,4 +66,12 @@ class AutoUpdateLogicTest {
         assertTrue(UpdateLogic.parse(json(""))!!.switches.autoInstall)
         assertFalse(UpdateLogic.parse(json(""","switches":{"autoInstall":false}"""))!!.switches.autoInstall)
     }
+
+    @Test fun theComeBackPopUpIsOnlyForAnInstallStartedInTheAppJustNow() {
+        assertTrue(UpdateLogic.reopenDue(now - 5 * min, now))
+        assertTrue(UpdateLogic.reopenDue(now - 15 * min, now))
+        assertFalse(UpdateLogic.reopenDue(now - 16 * min, now))
+        assertFalse(UpdateLogic.reopenDue(0, now))
+        assertFalse(UpdateLogic.reopenDue(now + min, now))
+    }
 }
