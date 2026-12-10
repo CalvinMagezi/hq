@@ -95,9 +95,9 @@ impl HqTool for GithubWriteTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         let app = AppClient::new(Store::at(self.records.clone()), &self.api_base)?;
         let record = app.store().load();
-        // GitHub refuses a token for a repository the person did not pick, so the installation
-        // is the allowlist unless the owner narrowed it in config.
-        let installation_decides = record.is_some() && self.repos.is_empty();
+        // GitHub refuses a token for a repository the person did not pick, so with an App the
+        // installation is the allowlist; the config list is for running without one.
+        let installation_decides = record.is_some();
         let allowed = match installation_decides {
             true => vec![repo(&args)?],
             false => self.repos.clone(),

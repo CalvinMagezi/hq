@@ -170,9 +170,10 @@ fn spend_words(job: &coder_jobs::Job) -> String {
     format!("It used ${:.2} of ${:.2}.", job.spent_usd, job.budget_usd)
 }
 
-/// The repositories the worker may take tasks for. With an App: those the person picked and
-/// that need no confirmation, narrowed by config. A connection that stopped working allows
-/// none, rather than falling back to the config list. Without an App: the config list.
+/// The repositories the worker may take tasks for. With an App: those the person picked on
+/// GitHub (the installation is the allowlist; `github_write.repos` is for running without one).
+/// A connection that stopped working allows none, rather than falling back to the config list.
+/// Without an App: the config list.
 pub fn allowed_repos(config: &HqConfig, app: &AppClient) -> Vec<String> {
     let narrow = &config.github_write.repos;
     let Some(record) = app.store().load() else {
@@ -185,7 +186,6 @@ pub fn allowed_repos(config: &HqConfig, app: &AppClient) -> Vec<String> {
         .into_iter()
         .filter(|r| r.picked())
         .map(|r| r.repo)
-        .filter(|r| narrow.is_empty() || narrow.iter().any(|n| n.eq_ignore_ascii_case(r)))
         .collect()
 }
 
