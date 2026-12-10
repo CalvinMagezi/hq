@@ -12,7 +12,6 @@ class ChatActions(
     val onRetrySend: (String) -> Unit = {},
     /** Removes a message still waiting on the phone to be sent. */
     val onRemoveQueued: (String) -> Unit = {},
-    val onFollowUp: (String) -> Unit = {},
     /** A quick-reply button on a card: the card's id and the text to send as the reply to it. */
     val onQuickReply: (String, String) -> Unit = { _, _ -> },
     /** Something else on a card: the field opens on that card. */
@@ -99,6 +98,8 @@ class ChatActions(
     val onOpenTopic: OpenTopic = { _, _ -> },
     /** Puts the cursor in the composer: "Continue there" opens a topic and writes into it. */
     val onFocusComposer: () -> Unit = {},
+    /** The composer put the cursor in the box for the latest ask, so it is not asked again. */
+    val onFocusServed: () -> Unit = {},
     val onCloseTopic: () -> Unit = {},
     val onRetryTopic: () -> Unit = {},
     val onTopicOlder: () -> Unit = {},

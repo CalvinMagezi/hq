@@ -150,8 +150,15 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: () -> 
         val focus = remember { androidx.compose.ui.focus.FocusRequester() }
         val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
         val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
-        LaunchedEffect(state.focusDraft) { if (state.focusDraft > 0) { focus.requestFocus(); keyboard?.show() } }
-        LaunchedEffect(state.composerSent) { if (state.composerSent > 0) { focusManager.clearFocus(); keyboard?.hide() } }
+        // Each cue acts once. The box leaves the screen with the Vault tab or a topic page and comes back; counts left over from earlier must not
+        // open the keyboard again, or close it on a person who just tapped the box.
+        LaunchedEffect(state.focusDraft) {
+            if (ComposerCues.focusDue(state.focusDraft, state.focusServed)) { actions.onFocusServed(); focus.requestFocus(); keyboard?.show() }
+        }
+        val sentWhenShown = remember { state.composerSent }
+        LaunchedEffect(state.composerSent) {
+            if (ComposerCues.sentSince(sentWhenShown, state.composerSent)) { focusManager.clearFocus(); keyboard?.hide() }
+        }
         val field = rememberFieldText(state.draft, actions.onDraft)
         BasicTextField(
             value = field.value, onValueChange = field.onChange, textStyle = HqType.Body.copy(color = Mts.Ink),

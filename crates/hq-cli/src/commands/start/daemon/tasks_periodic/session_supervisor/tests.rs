@@ -499,6 +499,42 @@ async fn a_finished_turn_puts_the_task_up_for_review_not_complete() {
 }
 
 #[tokio::test]
+async fn a_finished_turn_leaves_a_record_on_the_task_that_never_quotes_the_screen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    let task = seed_with_task(&db, "hs-rec");
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE tasks SET description = 'Review it.\n\nAcceptance criteria:\nWrite critique.md' WHERE id = ?1",
+            [&task],
+        )?)
+    })
+    .unwrap();
+    let done = fake_host(
+        tmp.path(),
+        &[("hs-rec", "done", 3)],
+        "SCREEN-ONLY-SECRET all tests pass",
+    );
+
+    sweep(&db, &done, None).await;
+    sweep(&db, &done, None).await;
+
+    let cp = db
+        .with_conn(|c| hq_db::tasks::latest_checkpoint(c, &task))
+        .unwrap()
+        .expect("a finished turn leaves a checkpoint");
+    assert_eq!(cp.actor, "hq-finish-record");
+    // The test host cannot look at files, and the record says so rather than guessing.
+    assert!(cp.summary.contains("critique.md"), "{}", cp.summary);
+    assert!(cp.summary.contains("could not look"), "{}", cp.summary);
+    assert!(!cp.summary.contains("SCREEN-ONLY-SECRET"));
+    let n: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM task_checkpoints", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(n, 1, "a second sweep of the same turn adds nothing");
+}
+
+#[tokio::test]
 async fn an_agent_at_an_auth_error_screen_blocks_the_task_instead_of_finishing_it() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();

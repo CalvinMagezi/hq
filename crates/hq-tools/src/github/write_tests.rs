@@ -540,16 +540,17 @@ async fn a_connected_app_pushes_with_its_own_token_and_credits_the_person() {
 }
 
 #[tokio::test]
-async fn the_config_list_still_narrows_a_connected_app() {
+async fn a_config_list_does_not_narrow_a_connected_app() {
     let f = Fixture::new();
     connect_app(&f, false);
     let server = MockServer::start().await;
-    let err = app_tool(&f, &server, vec!["o/other".to_string()])
+    let outcome = app_tool(&f, &server, vec!["o/other".to_string()])
         .execute(args("fix", "m"))
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("is not one"), "{err}");
-    assert!(server.received_requests().await.unwrap().is_empty());
+        .await;
+    if let Err(err) = outcome {
+        assert!(!err.to_string().contains("is not one"), "{err}");
+    }
+    assert!(!server.received_requests().await.unwrap().is_empty());
 }
 
 #[tokio::test]

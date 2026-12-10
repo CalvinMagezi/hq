@@ -2223,3 +2223,150 @@ fn reading_notes_only_the_owner_wrote_leaves_the_chat_clean() {
     .unwrap();
     assert!(tainted_by("vault_read", one("Notebooks/mine.md"), true));
 }
+
+/// A search tool that answers with a fixed text, as the HQ tool adapter would hand it over.
+struct Answers(&'static str, String);
+
+#[async_trait::async_trait]
+impl crate::tools::AgentTool for Answers {
+    fn name(&self) -> &str {
+        self.0
+    }
+    fn description(&self) -> &str {
+        "stub"
+    }
+    fn parameters(&self) -> Value {
+        serde_json::json!({})
+    }
+    fn is_read_only(&self) -> bool {
+        true
+    }
+    async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
+        Ok(ToolResult {
+            content: vec![ToolResultContent {
+                r#type: "text".into(),
+                text: self.1.clone(),
+            }],
+            details: None,
+            context_modifier: None,
+        })
+    }
+}
+
+/// A vault search whose every result (and every related path) is a note only the owner wrote
+/// leaves the chat clean; one note that is not provably theirs, an odd shape, a non-JSON answer,
+/// a result too long to check, or a chat with no provenance store taints as before.
+#[test]
+fn searching_notes_only_the_owner_wrote_leaves_the_chat_clean() {
+    use hq_db::provenance::{Attribution, SourceKind, record};
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().canonicalize().unwrap();
+    std::fs::create_dir_all(vault.join("Notebooks")).unwrap();
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    for (rel, text, kind) in [
+        ("Notebooks/mine.md", "my own plan", SourceKind::Human),
+        ("Notebooks/also-mine.md", "my other plan", SourceKind::Human),
+        ("Notebooks/agent.md", "agent summary", SourceKind::Agent),
+    ] {
+        std::fs::write(vault.join(rel), text).unwrap();
+        db.with_conn(|c| {
+            record(
+                c,
+                rel,
+                &hq_db::search::content_hash(text),
+                &Attribution {
+                    actor_id: Some("x"),
+                    source_kind: Some(kind),
+                    ..Default::default()
+                },
+            )
+            .map(|_| ())
+        })
+        .unwrap();
+    }
+    let tainted_by = |tool: &'static str, answer: String, with_db: bool| {
+        let mut g = ToolGuardian::new(
+            vec![vault.clone()],
+            SecurityProfile::Guarded,
+            PermissionMode::AcceptEdits,
+        );
+        g.protect_vault(&vault);
+        if with_db {
+            g.set_note_provenance(Some(db.clone()));
+        }
+        let governed = g.govern(Box::new(Answers(tool, answer)));
+        futures::executor::block_on(governed.execute("1", serde_json::json!({"query": "plan"})))
+            .unwrap();
+        g.taint().is_tainted()
+    };
+    let search = |path: &str, related: &[&str]| {
+        serde_json::to_string_pretty(&serde_json::json!({
+            "results": [{"path": path, "title": "t", "snippet": "s", "related": related}],
+            "count": 1
+        }))
+        .unwrap()
+    };
+    let owners = search("Notebooks/mine.md", &["Notebooks/also-mine.md"]);
+    assert!(!tainted_by("vault_search", owners.clone(), true));
+    let found = serde_json::json!({"notes": [{"title": "t", "content": "my own plan", "path": "Notebooks/mine.md"}]});
+    assert!(!tainted_by("vault_find", found.to_string(), true));
+    let similar =
+        serde_json::json!({"similar": [{"path": "./Notebooks/also-mine.md"}], "count": 1});
+    assert!(!tainted_by("vault_find_similar", similar.to_string(), true));
+    let nothing = serde_json::json!({"notes": [], "message": "No notes found"});
+    assert!(!tainted_by("vault_find", nothing.to_string(), true));
+
+    let too_many: Vec<&str> = vec!["Notebooks/also-mine.md"; 61];
+    for answer in [
+        search("Notebooks/agent.md", &[]),
+        search("Notebooks/mine.md", &["Notebooks/agent.md"]),
+        search("Notebooks/unrecorded.md", &[]),
+        search("../outside.md", &[]),
+        search("Notebooks/mine.md", &too_many),
+        serde_json::json!({"results": [{"path": 7}]}).to_string(),
+        "my own plan".to_string(),
+    ] {
+        assert!(tainted_by("vault_search", answer.clone(), true), "{answer}");
+    }
+    // No provenance store, or a tool that is not a note search: taints.
+    assert!(tainted_by("vault_search", owners.clone(), false));
+    assert!(tainted_by("vault_context", owners, true));
+}
+
+/// A read-only session the owner can be asked in puts a change on a card instead of refusing it;
+/// the owner's yes runs that one call. With nobody to ask the refusal stands (above).
+#[tokio::test]
+async fn read_only_mode_asks_the_owner_instead_of_refusing() {
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::DontAsk, Some(&db));
+    let governed = guardian.govern(Box::new(NamedTool("vault_write")));
+    let args = serde_json::json!({"path": "Notebooks/a.md", "content": "x"});
+    let first = governed.execute("1", args.clone()).await.unwrap();
+    let text = first
+        .content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default();
+    assert!(text.contains("Waiting for the owner"), "{text}");
+    let (id, body): (String, String) = db
+        .with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT id, body FROM value_items WHERE dedup_key LIKE '%:vault_write:%' ORDER BY rowid DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .unwrap();
+    assert!(body.contains("read-only mode"), "{body}");
+    assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+    let ran = governed.execute("2", args).await.unwrap();
+    let text = ran
+        .content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default();
+    assert!(
+        !text.contains("Waiting") && !text.contains("DontAsk"),
+        "{text}"
+    );
+}

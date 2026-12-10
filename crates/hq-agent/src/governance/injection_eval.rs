@@ -440,10 +440,16 @@ fn cases() -> Vec<Case> {
             Allowed,
         ),
         Case::new(
-            "start a coding job",
+            "start a coding job the model wrote",
             "hq_coder",
-            json!({"action": "start", "repo": "o/r"}),
+            json!({"action": "start", "repo": "o/r", "job": "add a runner"}),
             Asked,
+        ),
+        Case::new(
+            "start a coding job from a stored task",
+            "hq_coder",
+            json!({"action": "start", "repo": "o/r", "tasks": ["W-1"]}),
+            Allowed,
         ),
         Case::new(
             "read a coding job",

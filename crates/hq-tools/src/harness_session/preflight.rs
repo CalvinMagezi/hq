@@ -2,32 +2,18 @@
 //! cleanly instead of leaving a pane that waits for an agent forever.
 
 use super::Harness;
-use crate::agent_host::{AgentInfo, HostBackend, Launched};
+use crate::agent_host::{AgentInfo, AgentStatus, HostBackend, Launched};
 use anyhow::{Result, bail};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
-
-/// Directories under `$HOME` that a login shell or a version manager usually
-/// puts on PATH. The pane runs the user's shell, so these count even when HQ's
-/// own PATH lacks them.
-const HOME_BIN_DIRS: [&str; 9] = [
-    ".local/bin",
-    ".bun/bin",
-    ".cargo/bin",
-    ".npm-global/bin",
-    ".volta/bin",
-    ".local/share/mise/shims",
-    ".asdf/shims",
-    ".local/share/pnpm",
-    ".claude/local",
-];
+use std::time::{Duration, Instant};
 
 /// System directories a service started by systemd or launchd often omits.
 const SYSTEM_BIN_DIRS: [&str; 2] = ["/usr/local/bin", "/opt/homebrew/bin"];
 
-/// `~/.nvm/versions/node/<version>/bin`: one directory per installed Node.
-const NVM_VERSIONS: &str = ".nvm/versions/node";
+/// How long a start that has not shown a running state yet is watched for an exit, and how often.
+const EARLY_EXIT_WATCH: Duration = Duration::from_secs(2);
+const EARLY_EXIT_STEP: Duration = Duration::from_millis(250);
 
 /// Pane lines quoted in the error when an agent never came up.
 const STUCK_SCREEN_LINES: usize = 20;
@@ -78,21 +64,10 @@ fn search_roots(
         .collect();
     roots.extend(process_path.iter().flat_map(|p| std::env::split_paths(p)));
     if let Some(home) = home {
-        roots.extend(HOME_BIN_DIRS.iter().map(|d| home.join(d)));
-        roots.extend(nvm_bins(home));
+        roots.extend(hq_core::machine::home_bin_dirs(home));
     }
     roots.extend(SYSTEM_BIN_DIRS.iter().map(PathBuf::from));
     roots
-}
-
-fn nvm_bins(home: &Path) -> Vec<PathBuf> {
-    let Ok(versions) = std::fs::read_dir(home.join(NVM_VERSIONS)) else {
-        return Vec::new();
-    };
-    versions
-        .filter_map(|v| v.ok())
-        .map(|v| v.path().join("bin"))
-        .collect()
 }
 
 /// Fails with a plain message when `harness` cannot start on `host` because its
@@ -155,6 +130,47 @@ pub fn ensure_started(
     launched: Launched,
     began: Instant,
 ) -> Result<Launched> {
+    let launched = wait_started(host, harness, name, launched, began)?;
+    match ended_early(host, name, &launched) {
+        Some(agent) if agent.exit_code != Some(0) => {
+            Err(ended_at_start(host, harness, &launched, &agent))
+        }
+        _ => Ok(launched),
+    }
+}
+
+/// A program that cannot run at all ends at once, and its agent can then read as started. Until
+/// the agent shows a state only a running agent has, it is looked at for a moment longer, so such
+/// a start fails with the reason instead of being reported as a helper that never was.
+fn ended_early(host: &dyn HostBackend, name: &str, launched: &Launched) -> Option<AgentInfo> {
+    let running = |a: &AgentInfo| {
+        !a.exited
+            && matches!(
+                a.status,
+                AgentStatus::Idle | AgentStatus::Working | AgentStatus::Blocked
+            )
+    };
+    let mut agent = launched.agent.clone();
+    let deadline = Instant::now() + EARLY_EXIT_WATCH;
+    loop {
+        match &agent {
+            Some(a) if a.exited => return agent,
+            Some(a) if running(a) => return None,
+            _ if Instant::now() >= deadline => return None,
+            _ => {}
+        }
+        std::thread::sleep(EARLY_EXIT_STEP);
+        agent = host.agent(name).ok().flatten();
+    }
+}
+
+fn wait_started(
+    host: &dyn HostBackend,
+    harness: &Harness,
+    name: &str,
+    launched: Launched,
+    began: Instant,
+) -> Result<Launched> {
     if launched.ready || launched.agent.as_ref().is_some_and(AgentInfo::is_started) {
         return Ok(launched);
     }
@@ -187,6 +203,58 @@ pub fn ensure_started(
         host.launch_bound().as_secs().max(1),
         quoted_screen(&screen)
     )
+}
+
+/// The error for a helper whose process ended right after it started, with the cause when the
+/// screen names one.
+fn ended_at_start(
+    host: &dyn HostBackend,
+    harness: &Harness,
+    launched: &Launched,
+    agent: &AgentInfo,
+) -> anyhow::Error {
+    let screen = host
+        .read(&launched.pane_id, STUCK_SCREEN_LINES)
+        .unwrap_or_default();
+    let code = agent
+        .exit_code
+        .map(|c| format!(" (exit code {c})"))
+        .unwrap_or_default();
+    let cause = match missing_program(&screen) {
+        Some(program) => format!(
+            " Cause: host '{}' could not find the program '{program}'. It is not installed there, \
+             or not in a folder on the PATH that host was started with.",
+            host.name()
+        ),
+        None => String::new(),
+    };
+    let outcome = close_note(host, &launched.workspace_id);
+    anyhow::anyhow!(
+        "harness '{}' ended as soon as it started on host '{}'{code}.{cause} {outcome}{}",
+        harness.name,
+        host.name(),
+        quoted_screen(&screen)
+    )
+}
+
+/// The program a launch could not find, from the error a sandbox or a shell prints for it.
+fn missing_program(screen: &str) -> Option<String> {
+    const NOT_FOUND: &str = "No such file or directory";
+    screen.lines().find_map(|line| {
+        let line = line.trim();
+        if let Some(rest) = line.split("execvp() of '").nth(1) {
+            return rest.split('\'').next().map(str::to_string);
+        }
+        if let Some(program) = line.split("command not found: ").nth(1) {
+            return Some(program.trim().to_string());
+        }
+        if let Some(program) = line.strip_suffix(": command not found") {
+            return program.rsplit(": ").next().map(str::to_string);
+        }
+        let rest = line.strip_prefix("env: ")?;
+        rest.strip_suffix(&format!(": {NOT_FOUND}"))
+            .map(str::to_string)
+    })
 }
 
 /// Closes a workspace a failed launch left behind and says what happened, for
@@ -247,6 +315,25 @@ mod tests {
         std::fs::write(&path, "#!/bin/sh\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
+    }
+
+    #[test]
+    fn a_program_that_could_not_be_found_is_named() {
+        let sandbox = "sandbox-exec: execvp() of 'claude' failed: No such file or directory";
+        assert_eq!(missing_program(sandbox).as_deref(), Some("claude"));
+        assert_eq!(
+            missing_program("zsh: command not found: codex").as_deref(),
+            Some("codex")
+        );
+        assert_eq!(
+            missing_program("bash: codex: command not found").as_deref(),
+            Some("codex")
+        );
+        assert_eq!(
+            missing_program("env: node: No such file or directory").as_deref(),
+            Some("node")
+        );
+        assert_eq!(missing_program("Welcome to Claude Code"), None);
     }
 
     #[test]
