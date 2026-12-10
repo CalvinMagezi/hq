@@ -90,7 +90,7 @@ pub(super) fn plan(cfg: &AgentHostConfig) -> Value {
 /// `plan` with a session's grants added: more writable and readable paths, loopback ports and
 /// proxy rules. A plan with no sandbox (`mode: none`) is returned as it was, and nothing is ever
 /// removed, so a grant can only widen what the owner's config already allows.
-pub(super) fn extend_plan(
+pub(crate) fn extend_plan(
     mut plan: Value,
     grants: &hq_core::grants::SandboxDelta,
     kind: &str,
@@ -251,7 +251,7 @@ pub(super) fn full_plan() -> Value {
 }
 
 /// The plan a launch under `strict_paths` gets: the same allowlist, always the strict profile.
-pub(super) fn strict_plan(cfg: &AgentHostConfig) -> Value {
+pub(crate) fn strict_plan(cfg: &AgentHostConfig) -> Value {
     let mut strict = cfg.clone();
     strict.sandbox.mode = SandboxMode::Process;
     strict.sandbox.profile = SandboxProfile::Strict;

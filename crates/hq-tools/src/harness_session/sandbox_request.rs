@@ -1376,6 +1376,97 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_with_the_node_starter_launches_with_it_and_needs_no_restart() {
+        use super::super::sandbox_access::{ALLOW_STARTER, apply_answer};
+        use hq_db::harness_sessions_registry as registry;
+        let f = fixture(false);
+        let repo = f.home.join("repo");
+        let repo_str = repo.to_string_lossy().into_owned();
+        // One earlier helper's request, answered with "allow Node tools for this repository".
+        let id = store::file(
+            &f.db,
+            &NewGrant {
+                session_id: SESSION,
+                task_id: None,
+                host: "local",
+                repo: &repo_str,
+                capability: "egress",
+                resource: "registry.npmjs.org:443",
+                delta: &SandboxDelta::default(),
+                state: store::PENDING,
+                decided_by: store::BY_SYSTEM,
+                helper_reason: "",
+                decision_note: "",
+                expires_at: None,
+            },
+            1,
+        )
+        .unwrap();
+        let item =
+            ValueItem::new(SOURCE, ValueKind::ActionNeeded, "t", "b").with_dedup_key(key_for(&id));
+        value_items::insert(&f.db, &item).unwrap();
+        assert!(apply_answer(&f.db, &item.id, ALLOW_STARTER, Some("node-build"), 5).unwrap() > 0);
+        // A new helper in the same repository, with no request of its own.
+        f.db.with_conn(|c| {
+            registry::insert(
+                c,
+                &registry::NewSession {
+                    id: "hs-new",
+                    harness: "codex",
+                    label: "",
+                    cwd: &repo_str,
+                    mission_id: None,
+                    placement: registry::Placement {
+                        host: "local",
+                        agent_name: "hs-new",
+                        workspace_id: "w",
+                        pane_id: "p",
+                    },
+                    purpose: None,
+                },
+            )
+        })
+        .unwrap();
+        let cfg = AgentHostConfig::default();
+        let delta = launch_delta(&f.db, &cfg, "hs-new", Some(&TestPaths(f.home.clone())), 10);
+        assert!(delta.loopback_ephemeral);
+        for host in [
+            "registry.npmjs.org",
+            "registry.yarnpkg.com",
+            "fonts.googleapis.com",
+            "fonts.gstatic.com",
+        ] {
+            assert!(delta.allow.contains(&(host.to_string(), 443)), "{host}");
+        }
+        let plan = crate::agent_host::sandbox::extend_plan(
+            crate::agent_host::sandbox::strict_plan(&cfg),
+            &delta,
+            "codex",
+        );
+        let allow = plan["allow"].as_array().unwrap();
+        assert!(allow.iter().any(|r| r["host"] == "fonts.gstatic.com"));
+        assert!(
+            allow
+                .iter()
+                .any(|r| r["host"] == "127.0.0.1" && r["port_ranges"].is_array())
+        );
+        let closed: Vec<u64> = plan["loopback_except"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_u64)
+            .collect();
+        for port in hq_core::grants::PROTECTED_LOCAL_PORTS {
+            assert!(closed.contains(&u64::from(*port)), "{port} stays closed");
+        }
+        // Nothing is owed: the launch already carries it.
+        assert!(matches!(
+            plan_restart(&Arc::new(f.db), "hs-new"),
+            Restart::NotDue
+        ));
+    }
+
+    #[test]
     fn a_launch_rechecks_stored_paths_and_adds_nothing_without_a_view_of_the_host() {
         let f = fixture(true);
         let d = SandboxDelta {
