@@ -1,0 +1,1 @@
+**HQ asks you only when it decides to.** A new `owner_ask` tool lets HQ put a yes or no question to you on a card in the chat and your Inbox, for the things that are truly yours to decide (spending money, deleting your work, publishing in public). Approve means yes and Dismiss means no. The answer approves nothing else, and HQ can read a late answer back with `check`.

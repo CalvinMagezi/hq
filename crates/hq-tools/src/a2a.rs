@@ -146,15 +146,32 @@ pub fn report_to_parent(
     if relay_capped(db, child, event)? {
         return Ok(None);
     }
-    let body = match (last_reply(output), tail_of(output)) {
-        (Some(reply), _) => format!(
-            "Delegated session {} {event}. Its final reply:\n{}",
+    // The helper's own report_done beats its screen: it says what it did and where its output
+    // is, and it is what the owner's review reads. The screen is the fallback, labelled as such.
+    let said = db
+        .with_conn(|c| registry::settle::done_report(c, &child.id))
+        .ok()
+        .flatten();
+    let body = match (said, last_reply(output), tail_of(output)) {
+        (Some(report), _, _) => {
+            let named = if report.artifacts.is_empty() {
+                "It named no output files.".to_string()
+            } else {
+                format!("Output it named: {}.", report.artifacts.join(", "))
+            };
+            format!(
+                "Delegated session {} {event}. Its own report (report_done, as the helper worded it, not checked by HQ): \"{}\" {named}",
+                child.id, report.summary
+            )
+        }
+        (None, Some(reply), _) => format!(
+            "Delegated session {} {event}. It made no report_done, so this is its screen, not a report. Its final reply:\n{}",
             child.id,
             tail_of(&reply)
         ),
-        (None, tail) if !tail.is_empty() => {
+        (None, None, tail) if !tail.is_empty() => {
             format!(
-                "Delegated session {} {event}. Its last output:\n{tail}",
+                "Delegated session {} {event}. It made no report_done, so this is its screen, not a report. Its last output:\n{tail}",
                 child.id
             )
         }
@@ -1237,7 +1254,8 @@ pub fn sanitize(text: &str) -> String {
 }
 
 /// Types the next waiting message into `to_session`, using `send` for the typing.
-/// Returns the delivered message id. A failed `send` puts the message back.
+/// Returns the delivered message id. A failed `send` puts the message back; a message counts as
+/// delivered only after `send` succeeded.
 pub fn deliver_next(
     db: &Database,
     to_session: &str,
@@ -1265,8 +1283,12 @@ pub fn deliver_next(
     };
     match send(&text) {
         Ok(()) => {
+            // Delivered means typed: the claim was only a lease until now.
             let (to, id) = (to_session.to_string(), message.id);
-            db.with_conn(move |c| registry::set_relay_depth(c, &to, Some(id)))?;
+            db.with_conn(move |c| {
+                t::confirm_message(c, id)?;
+                registry::set_relay_depth(c, &to, Some(id))
+            })?;
             Ok(Some(message.id))
         }
         Err(e) => {
