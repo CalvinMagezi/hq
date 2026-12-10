@@ -723,6 +723,8 @@ mod tests {
         let update = |source: &str, push_all| alerts_owner(source, false, false, None, push_all);
         assert!(update(hq_tools::notify::NOTIFY_SOURCE, false));
         assert!(update(hq_core::types::REMINDER_SOURCE, false));
+        // A CI watch the owner asked for rings when it settles.
+        assert!(update(hq_core::types::PR_WATCH_SOURCE, false));
         // Tips, digests and upkeep notes wait in the Inbox, unless push_all asks for everything.
         assert!(!update("daily_brief", false));
         assert!(!update("backup_digest", false));
