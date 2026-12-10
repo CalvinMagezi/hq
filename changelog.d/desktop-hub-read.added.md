@@ -1,0 +1,1 @@
+Desktop: the window can read a fixed set of things from this computer's own HQ (Sign-off items, desks, spend, the shift report, hosts) through one read-only command, after HQ proves it holds the web token.

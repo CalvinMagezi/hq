@@ -914,12 +914,8 @@ impl Conn {
                     "pending": info.pending.as_deref().map(|d| dialog_json(d, true)),
                 }))
             }
-            // The commit the agent's folder is at, so HQ can tell a reviewer what to check out.
-            "agent.head" => {
-                let p: Named = parse(params)?;
-                let info = host.info(&p.name).map_err(host_err)?;
-                Ok(json!({ "head": crate::worktree::head(&info.cwd) }))
-            }
+            "agent.head" => crate::files::serve_head(params, |n| host.info(n).map(|i| i.cwd)),
+            "agent.files" => crate::files::serve(params, |n| host.info(n).map(|i| i.cwd)),
             "agent.answer" => {
                 let p: AnswerParams = parse(params)?;
                 let choice = match (p.option, p.decline) {

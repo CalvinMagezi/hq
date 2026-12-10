@@ -860,6 +860,26 @@ impl Desktop {
         Ok(slot.as_ref().expect("just set").origin())
     }
 
+    /// This machine's web token, when this app talks to its own HQ (a paired hub has its own).
+    fn local_token(&self) -> Option<&str> {
+        self.config
+            .web_auth_token
+            .as_deref()
+            .filter(|t| !t.trim().is_empty() && self.config.bridge.hub_web_listen().is_none())
+    }
+
+    /// One of the reads in `hub_read`, from this machine's own HQ, once the server on HQ's port has
+    /// proved it holds the token. Refused for a paired hub and when no token is set.
+    pub async fn hub_read(&self, what: &crate::hub_read::HubRead) -> Result<serde_json::Value> {
+        let Some(token) = self.local_token() else {
+            bail!("this window reads only this computer's own HQ, with its web token set");
+        };
+        if !host::proves_hq(self.upstream, token).await {
+            bail!("the server on HQ's port did not prove it is HQ");
+        }
+        crate::hub_read::read(self.upstream, token, what).await
+    }
+
     /// The address of the main window: the proxy, with this machine's web token in the fragment so
     /// its own HQ signs itself in. The fragment never goes to the proxy or HQ; it stays in the
     /// window, where the page that loads reads it. So it is added only when the server behind the
@@ -875,11 +895,7 @@ impl Desktop {
             bail!("that page cannot be opened from here");
         };
         let origin = self.proxy_origin().await?;
-        let local_token = self
-            .config
-            .web_auth_token
-            .as_deref()
-            .filter(|t| !t.trim().is_empty() && self.config.bridge.hub_web_listen().is_none());
+        let local_token = self.local_token();
         let proven = match local_token {
             Some(token) => host::proves_hq(self.upstream, token).await,
             None => false,
