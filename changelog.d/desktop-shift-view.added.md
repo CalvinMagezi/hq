@@ -1,0 +1,1 @@
+**Desktop Shift report view.** Coming back to AgentHQ after 30 minutes or more away now opens a Shift report summarizing desks that finished, failed, or are waiting for you, along with desk spend when available. You can also open it at any time with Shift Cmd Y or by clicking the clock in the signal bar, jump to a desk or Sign-off from each card, and leave with Esc or Cmd Esc.

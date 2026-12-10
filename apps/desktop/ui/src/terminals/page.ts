@@ -7,6 +7,21 @@ import { agentLook, needWords } from './agents'
 import { agentRows, agentsText, branchTip, listsKey, clock, distance, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { drawFleet, fleetOf, type FleetRow } from './fleet'
+import {
+  AWAY_SINCE_KEY,
+  LAST_SEEN_KEY,
+  TOUCH_THROTTLE_MS,
+  drawShift,
+  isShiftKey,
+  parseDeskSpend,
+  parseShift,
+  readTimestamp,
+  shiftSince,
+  shouldShowShift,
+  writeTimestamp,
+  type ShiftDesk,
+  type ShiftViewState,
+} from './shift'
 import { HOST_DOWN_ACTION, HOST_DOWN_WORDS, HOST_STARTING, nextHostState, type HostState } from './hoststate'
 import { icon } from './icons'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
@@ -71,6 +86,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const waitingEl = $<HTMLButtonElement>('sig-waiting')
   const testsEl = $('tests-view')
   const fleetEl = $('fleet-view')
+  const shiftEl = $('shift-view')
+  const clockEl = $<HTMLButtonElement>('clock')
 
   let view: View | undefined
   const terms = new Map<string, PaneTerm>()
@@ -98,6 +115,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let lastTests = ''
   let lastFleet = ''
   let lastTabs = ''
+  let shiftSeq = 0
+  let shiftState: ShiftViewState | undefined
+  let lastTouchMs = 0
   let busy = false
   let stopped = false
   let sidebar = side.load(localStorage)
@@ -179,6 +199,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     panel = which
     testsEl.hidden = !(on && which === 'tests')
     fleetEl.hidden = !(on && which === 'fleet')
+    shiftEl.hidden = !(on && which === 'shift')
     lastTests = ''
     lastFleet = ''
     if (on && view) paintPanel(view)
@@ -201,7 +222,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** Takes the window to a place: HQ, the floors or a room. */
   async function goTo(target: string): Promise<void> {
     try {
-      if (target === 'tests' || target === 'fleet') {
+      if (target === 'tests' || target === 'fleet' || target === 'shift') {
         closeHelper()
         if (current !== 'terminals') {
           expectOwn = true
@@ -229,7 +250,41 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   function paintPanel(v: View): void {
     if (panel === 'fleet') paintFleet(v)
-    else paintTests(v)
+    else if (panel === 'tests') paintTests(v)
+  }
+
+  function paintShift(): void {
+    if (!shiftState) return
+    drawShift(doc, shiftEl, shiftState, {
+      openDesk: (desk) => void openShiftDesk(desk),
+      answer: () => void goTo('web:/inbox'),
+    })
+  }
+
+  /** Opens a desk from the Shift report: its local pane when running here, else the Map view. */
+  async function openShiftDesk(desk: ShiftDesk): Promise<void> {
+    const row = view ? fleetOf(view).rows.find((r) => r.pane === desk.sessionId) : undefined
+    if (row && view) return openRun(row, view)
+    await goTo('fleet')
+  }
+
+  /** Opens the Shift report over the stage and fetches the shift briefing and spend from HQ. */
+  async function openShift(sinceMs?: number): Promise<void> {
+    const nowMs = Date.now()
+    const fromMs = sinceMs ?? shiftSince(readTimestamp(localStorage, AWAY_SINCE_KEY), nowMs)
+    const seq = ++shiftSeq
+    shiftState = { report: parseShift(null), spendUsd: null, sinceMs: fromMs, nowMs, loading: true }
+    await goTo('shift')
+    paintShift()
+    const [shiftRes, spendRes] = await Promise.allSettled([
+      backend.hubRead({ kind: 'shift', since: Math.floor(fromMs / 1000) }),
+      backend.hubRead({ kind: 'desk_spend' }),
+    ])
+    if (seq !== shiftSeq || stopped) return
+    const report = shiftRes.status === 'fulfilled' ? parseShift(shiftRes.value) : parseShift(null)
+    const spendUsd = spendRes.status === 'fulfilled' ? parseDeskSpend(spendRes.value) : null
+    shiftState = { report, spendUsd, sinceMs: fromMs, nowMs, loading: false }
+    paintShift()
   }
 
   /** Redraws a panel only when its words changed, and gives the keyboard back to the row that had it
@@ -504,6 +559,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const onModKey = (e: KeyboardEvent) => {
     // Not while a name, the folder or the find bar is being typed: Cmd Shift Left there selects text.
     if (isTextField(e.target as Element | null)) return
+    if (isShiftKey(e)) {
+      e.preventDefault()
+      e.stopPropagation()
+      void openShift()
+      return
+    }
     const a = actionForKey(e, mods.actions)
     if (!a) return
     e.preventDefault()
@@ -667,17 +728,22 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (menuEl && !menuEl.contains(e.target as Node)) closeMenu()
   })
   // Captured: a terminal that has the keyboard (the usual case, the menu does not take it) swallows Escape before the
-  // page sees it. An open menu takes the key, so it does not also reach the shell.
-  doc.addEventListener(
-    'keydown',
-    (e) => {
-      if (e.key !== 'Escape' || !menuEl) return
+  // page sees it. An open menu or the Shift report takes the key so it does not also reach the shell.
+  const onEscapeKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Escape') return
+    if (menuEl) {
       e.preventDefault()
       e.stopPropagation()
       closeMenu()
-    },
-    true,
-  )
+      return
+    }
+    if (tests && panel === 'shift' && !isTextField(e.target as Element | null)) {
+      e.preventDefault()
+      e.stopPropagation()
+      closeTests()
+    }
+  }
+  doc.addEventListener('keydown', onEscapeKey, true)
   window.addEventListener('blur', closeMenu)
 
   async function copy(text: string): Promise<void> {
@@ -1243,6 +1309,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   setSide(sidebar, false)
   drawRooms()
   waitingEl.addEventListener('click', () => void goTo('web:/inbox'))
+  clockEl.addEventListener('click', () => void openShift())
 
   // ---- keeping up ----------------------------------------------------------------------------
   // The mods folder changes when the owner asks HQ for one, not every second, so it is read on
@@ -1271,6 +1338,23 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   })
   resizer.observe(stage)
 
+  function touchPresence(force = false): void {
+    const now = Date.now()
+    if (!force && now - lastTouchMs < TOUCH_THROTTLE_MS) return
+    lastTouchMs = now
+    writeTimestamp(localStorage, LAST_SEEN_KEY, now)
+  }
+
+  function checkAwayOnReturn(): void {
+    const now = Date.now()
+    const lastSeen = readTimestamp(localStorage, LAST_SEEN_KEY)
+    lastTouchMs = now
+    writeTimestamp(localStorage, LAST_SEEN_KEY, now)
+    if (!shouldShowShift(lastSeen, now)) return
+    writeTimestamp(localStorage, AWAY_SINCE_KEY, lastSeen as number)
+    void openShift(lastSeen as number)
+  }
+
   // After the computer sleeps, timers stood still and a view may have been dropped. Look at once on
   // coming back, and let every pane that gave up try again.
   let lastBeat = Date.now()
@@ -1279,6 +1363,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     drawStatus()
     for (const t of terms.values()) t.wake()
     void refresh()
+    checkAwayOnReturn()
   }
   const beat = setInterval(() => {
     const now = Date.now()
@@ -1286,10 +1371,18 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     lastBeat = now
   }, POLL_MS)
   const onVisible = () => {
-    if (!doc.hidden) wake()
+    if (doc.hidden) touchPresence(true)
+    else wake()
   }
+  const onUserInput = () => touchPresence()
+  const onBlur = () => touchPresence(true)
+  // Seed last-seen on a fresh profile so the first away period is measured from now.
+  if (readTimestamp(localStorage, LAST_SEEN_KEY) === null) touchPresence(true)
   doc.addEventListener('visibilitychange', onVisible)
+  doc.addEventListener('pointerdown', onUserInput, { passive: true })
+  doc.addEventListener('keydown', onUserInput, { passive: true })
   window.addEventListener('focus', wake)
+  window.addEventListener('blur', onBlur)
 
   // The clock changes on the minute, not up to ten seconds after it.
   let clockTimer: ReturnType<typeof setTimeout>
@@ -1377,9 +1470,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       clearTimeout(clockTimer)
       for (const t of timers) clearInterval(t)
       doc.removeEventListener('visibilitychange', onVisible)
+      doc.removeEventListener('pointerdown', onUserInput)
+      doc.removeEventListener('keydown', onUserInput)
       doc.removeEventListener('keydown', onModKey, true)
+      doc.removeEventListener('keydown', onEscapeKey, true)
       doc.removeEventListener('mousedown', keepFocus)
       window.removeEventListener('focus', wake)
+      window.removeEventListener('blur', onBlur)
       for (const u of unlisteners) u()
       resizer.disconnect()
       closeHelper()

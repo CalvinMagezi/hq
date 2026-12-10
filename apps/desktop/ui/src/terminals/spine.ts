@@ -44,8 +44,8 @@ export function placeOf(where: string): Place | undefined {
   return undefined
 }
 
-/** The panels of this page that go over the terminals. They are rooms, but not views of the shell. */
-export type Panel = 'fleet' | 'tests'
+/** The panels of this page that go over the terminals. Not views of the shell. */
+export type Panel = 'fleet' | 'tests' | 'shift'
 
 /** What the stage shows, from what the shell says it shows and which of this page's own panels
  * (if any) is over the terminals. */
