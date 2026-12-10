@@ -322,3 +322,87 @@ fn the_card_says_why_in_plain_words() {
     assert!(w(&["find", ".", "-delete"]).contains("delete"));
     assert!(w(&["chmod", "-R", "777", "."]).contains("how the computer"));
 }
+
+#[test]
+fn a_plain_push_of_an_hq_branch_is_workspace_and_nothing_else_is() {
+    for argv in [
+        &["git", "push", "origin", "hq/fix-plant-log"][..],
+        &["git", "push", "-u", "origin", "hq/ekyuma/task-4"],
+        &["git", "push", "--set-upstream", "origin", "hq/x"],
+    ] {
+        assert_eq!(class_of(&call(argv)), Class::Workspace, "{argv:?}");
+    }
+    for argv in [
+        &["git", "push", "origin", "main"][..],
+        &["git", "push", "--force", "origin", "hq/x"],
+        &["git", "push", "origin", "+hq/x"],
+        &["git", "push", "origin", "hq/x:main"],
+        &["git", "push", "origin", "--delete", "hq/x"],
+        &["git", "push", "origin", "hq/"],
+        &["git", "push", "origin", "hq/../main"],
+        &["git", "push", "https://example.com/x.git", "hq/x"],
+        &["git", "push"],
+    ] {
+        assert_eq!(class_of(&call(argv)), Class::Sensitive, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_plain_github_clone_is_workspace_and_nothing_else_is() {
+    for argv in [
+        &["git", "clone", "https://github.com/example-org/ekyuma"][..],
+        &[
+            "git",
+            "clone",
+            "https://github.com/example-org/ekyuma.git",
+            "ekyuma",
+        ],
+        &["git", "clone", "--depth", "1", "https://github.com/a/b"],
+        &[
+            "git",
+            "clone",
+            "--depth",
+            "50",
+            "https://github.com/a/b.git",
+            "b-work",
+        ],
+    ] {
+        assert_eq!(class_of(&call(argv)), Class::Workspace, "{argv:?}");
+    }
+    for argv in [
+        &["git", "clone", "https://example.com/a/b"][..],
+        &["git", "clone", "http://github.com/a/b"],
+        &["git", "clone", "https://user@github.com/a/b"],
+        &["git", "clone", "https://github.com/a/b/c"],
+        &["git", "clone", "https://github.com/a/../b"],
+        &["git", "clone", "git@github.com:a/b.git"],
+        &["git", "clone", "ext::sh -c x"],
+        &["git", "clone", "file:///etc"],
+        &["git", "clone", "-u", "x", "https://github.com/a/b"],
+        &["git", "clone", "--upload-pack=x", "https://github.com/a/b"],
+        &["git", "clone", "-c", "core.x=y", "https://github.com/a/b"],
+        &["git", "clone", "--template=/tmp", "https://github.com/a/b"],
+        &[
+            "git",
+            "clone",
+            "--recurse-submodules",
+            "https://github.com/a/b",
+        ],
+        &[
+            "git",
+            "clone",
+            "--separate-git-dir",
+            "/tmp/x",
+            "https://github.com/a/b",
+        ],
+        &["git", "clone", "https://github.com/a/b", "../elsewhere"],
+        &["git", "clone", "https://github.com/a/b", "/tmp/x"],
+        &["git", "clone", "https://github.com/a/b", ".hidden"],
+        &["git", "clone", "https://github.com/a/b", "-x"],
+        &["git", "clone", "--depth", "0", "https://github.com/a/b"],
+        &["git", "clone", "--depth", "x", "https://github.com/a/b"],
+        &["git", "clone"],
+    ] {
+        assert_eq!(class_of(&call(argv)), Class::Sensitive, "{argv:?}");
+    }
+}

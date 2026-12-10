@@ -200,31 +200,41 @@ pub fn deliver_after_of(conn: &Connection, id: i64) -> Result<Option<String>> {
 /// counts its age from the time it was due.
 const MESSAGE_TTL_HOURS: i64 = 24;
 
+/// How long a claim holds a message before another sweep may take it: long enough to type it,
+/// short enough that one lost to a crash is retried within a few sweeps.
+const CLAIM_LEASE_SECS: i64 = 120;
+
 /// Takes the oldest message nobody has delivered to `to_session` yet and that is due: a delayed
-/// message waits for its time without holding back the ones behind it. The claim
-/// is one conditional write, so two sweeps cannot both deliver it. Give it back
-/// with `release_message` if typing it failed.
+/// message waits for its time without holding back the ones behind it. The claim is a lease
+/// (`claimed_at`), one conditional write, so two sweeps cannot both type it. The message counts as
+/// delivered only when `confirm_message` says it was typed; `release_message` gives it back at
+/// once, and a claim nobody confirms (a crash between the two) is offered again when the lease
+/// runs out. A retry can type a message twice, never lose it; each typing has its own nonce.
 pub fn claim_next_message(conn: &Connection, to_session: &str) -> Result<Option<TaskComment>> {
+    let lease = format!("-{CLAIM_LEASE_SECS} seconds");
     let next: Option<i64> = conn
         .query_row(
             "SELECT id FROM task_comments \
              WHERE to_session_id = ?1 AND kind = ?2 AND delivered_at IS NULL \
+               AND (claimed_at IS NULL OR claimed_at < datetime('now', ?4)) \
                AND (deliver_after IS NULL OR deliver_after <= datetime('now')) \
                AND COALESCE(deliver_after, created_at) >= datetime('now', ?3) \
              ORDER BY id LIMIT 1",
             params![
                 to_session,
                 KIND_MESSAGE,
-                format!("-{MESSAGE_TTL_HOURS} hours")
+                format!("-{MESSAGE_TTL_HOURS} hours"),
+                lease
             ],
             |r| r.get(0),
         )
         .optional()?;
     let Some(id) = next else { return Ok(None) };
     let claimed = conn.execute(
-        "UPDATE task_comments SET delivered_at = datetime('now') \
-         WHERE id = ?1 AND delivered_at IS NULL",
-        params![id],
+        "UPDATE task_comments SET claimed_at = datetime('now') \
+         WHERE id = ?1 AND delivered_at IS NULL \
+           AND (claimed_at IS NULL OR claimed_at < datetime('now', ?2))",
+        params![id, lease],
     )?;
     if claimed == 0 {
         return Ok(None);
@@ -236,13 +246,101 @@ pub fn claim_next_message(conn: &Connection, to_session: &str) -> Result<Option<
     )?))
 }
 
-/// Makes a claimed message deliverable again, after a failed attempt to type it.
-pub fn release_message(conn: &Connection, id: i64) -> Result<()> {
+/// Marks a claimed message delivered, once it was typed.
+pub fn confirm_message(conn: &Connection, id: i64) -> Result<()> {
     conn.execute(
-        "UPDATE task_comments SET delivered_at = NULL WHERE id = ?1",
+        "UPDATE task_comments SET delivered_at = datetime('now'), claimed_at = NULL WHERE id = ?1",
         params![id],
     )?;
     Ok(())
+}
+
+/// Makes a claimed message deliverable at once, after a failed attempt to type it.
+pub fn release_message(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE task_comments SET delivered_at = NULL, claimed_at = NULL WHERE id = ?1",
+        params![id],
+    )?;
+    Ok(())
+}
+
+/// A message that did not reach its recipient, for the note on its thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Undelivered {
+    pub id: i64,
+    pub task_id: String,
+    pub from: String,
+    pub to: String,
+}
+
+fn note_undelivered(
+    conn: &Connection,
+    sql: &str,
+    args: &[&dyn rusqlite::ToSql],
+    marker: &str,
+    text: impl Fn(&Undelivered) -> String,
+) -> Result<Vec<Undelivered>> {
+    let mut stmt = conn.prepare(sql)?;
+    let found = stmt
+        .query_map(args, |r| {
+            Ok(Undelivered {
+                id: r.get(0)?,
+                task_id: r.get(1)?,
+                from: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                to: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for m in &found {
+        add_comment(conn, &m.task_id, "hq", &text(m), None)?;
+        conn.execute(
+            &format!("UPDATE task_comments SET {marker} = datetime('now') WHERE id = ?1"),
+            params![m.id],
+        )?;
+    }
+    Ok(found)
+}
+
+/// Messages nobody typed within `MESSAGE_TTL_HOURS`: each gets one note on its task thread, so
+/// the sender can see it never arrived. The message itself is never delivered after this.
+pub fn expire_stale_messages(conn: &Connection) -> Result<Vec<Undelivered>> {
+    note_undelivered(
+        conn,
+        "SELECT id, task_id, sender_session_id, to_session_id FROM task_comments \
+         WHERE kind = ?1 AND delivered_at IS NULL AND expiry_noted_at IS NULL \
+           AND COALESCE(deliver_after, created_at) < datetime('now', ?2) ORDER BY id",
+        &[&KIND_MESSAGE, &format!("-{MESSAGE_TTL_HOURS} hours")],
+        "expiry_noted_at",
+        |m| {
+            format!(
+                "Message {} from {} to {} expired: it was not typed within {MESSAGE_TTL_HOURS} hours, so it will not be delivered. Send it again if it still matters.",
+                m.id, m.from, m.to
+            )
+        },
+    )
+}
+
+/// Messages still waiting for a session that has ended: one note each on the task thread. They
+/// stay deliverable, so a session resumed within `MESSAGE_TTL_HOURS` still receives them.
+pub fn note_undelivered_at_end(conn: &Connection, session: &str) -> Result<Vec<Undelivered>> {
+    note_undelivered(
+        conn,
+        "SELECT id, task_id, sender_session_id, to_session_id FROM task_comments \
+         WHERE kind = ?1 AND to_session_id = ?2 AND delivered_at IS NULL AND exit_noted_at IS NULL \
+           AND COALESCE(deliver_after, created_at) >= datetime('now', ?3) ORDER BY id",
+        &[
+            &KIND_MESSAGE,
+            &session.to_string(),
+            &format!("-{MESSAGE_TTL_HOURS} hours"),
+        ],
+        "exit_noted_at",
+        |m| {
+            format!(
+                "Message {} from {} to {} was not delivered: {} ended before it was typed. It is typed if {} is resumed within {MESSAGE_TTL_HOURS} hours of the message.",
+                m.id, m.from, m.to, m.to, m.to
+            )
+        },
+    )
 }
 
 /// How many messages `from_session` has sent in the last `minutes`.
@@ -537,9 +635,145 @@ mod tests {
             })
             .unwrap();
         make_due(&db, id, "-1 seconds");
-        db.with_conn(|c| claim_next_message(c, "hs-a")).unwrap();
+        let typed = db
+            .with_conn(|c| claim_next_message(c, "hs-a"))
+            .unwrap()
+            .unwrap();
+        db.with_conn(|c| confirm_message(c, typed.id)).unwrap();
         assert_eq!(db.with_conn(|c| delayed_waiting(c, "hs-a")).unwrap(), 2);
         assert!(delayed(&db, &task, "hs-a", "p4", 60, 3).is_some());
+    }
+
+    #[test]
+    fn a_claimed_message_is_not_delivered_until_it_is_confirmed_and_comes_back_if_nobody_does() {
+        let (db, task) = setup();
+        db.with_conn(|c| add_message(c, &task, "hs-a", "hs-b", "typed?", None))
+            .unwrap();
+        let claimed = db
+            .with_conn(|c| claim_next_message(c, "hs-b"))
+            .unwrap()
+            .unwrap();
+        assert!(claimed.delivered_at.is_none(), "claiming is not delivering");
+        assert!(
+            db.with_conn(|c| claim_next_message(c, "hs-b"))
+                .unwrap()
+                .is_none(),
+            "nobody else takes it while the lease holds"
+        );
+        // A crash between claim and typing: the lease runs out and the message is offered again.
+        db.with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE task_comments SET claimed_at = datetime('now', '-10 minutes') WHERE id = ?1",
+                [claimed.id],
+            )?)
+        })
+        .unwrap();
+        let again = db
+            .with_conn(|c| claim_next_message(c, "hs-b"))
+            .unwrap()
+            .expect("an unconfirmed claim is retried");
+        assert_eq!(again.id, claimed.id);
+        db.with_conn(|c| confirm_message(c, again.id)).unwrap();
+        db.with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE task_comments SET claimed_at = datetime('now', '-10 minutes')",
+                [],
+            )?)
+        })
+        .unwrap();
+        assert!(
+            db.with_conn(|c| claim_next_message(c, "hs-b"))
+                .unwrap()
+                .is_none(),
+            "a confirmed message is never typed twice"
+        );
+        let shown = db.with_conn(|c| list_comments(c, &task)).unwrap();
+        assert!(shown[0].delivered_at.is_some());
+    }
+
+    fn age(db: &Database, id: i64, hours: i64) {
+        db.with_conn(|c| {
+            Ok(c.execute(
+                "UPDATE task_comments SET created_at = datetime('now', ?2) WHERE id = ?1",
+                params![id, format!("-{hours} hours")],
+            )?)
+        })
+        .unwrap();
+    }
+
+    fn thread_notes(db: &Database, task: &str) -> Vec<String> {
+        db.with_conn(|c| list_comments(c, task))
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "comment")
+            .map(|m| m.body)
+            .collect()
+    }
+
+    #[test]
+    fn a_message_that_expired_unread_is_reported_once_on_the_senders_thread() {
+        let (db, task) = setup();
+        let old = db
+            .with_conn(|c| add_message(c, &task, "hs-a", "hs-b", "stale", None))
+            .unwrap();
+        let fresh = db
+            .with_conn(|c| add_message(c, &task, "hs-a", "hs-c", "fresh", None))
+            .unwrap();
+        let delivered = db
+            .with_conn(|c| add_message(c, &task, "hs-a", "hs-d", "typed long ago", None))
+            .unwrap();
+        db.with_conn(|c| confirm_message(c, delivered.id)).unwrap();
+        for id in [old.id, delivered.id] {
+            age(&db, id, 30);
+        }
+        let expired = db.with_conn(expire_stale_messages).unwrap();
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].id, old.id);
+        let notes = thread_notes(&db, &task);
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(
+            notes[0].contains("hs-a") && notes[0].contains("hs-b") && notes[0].contains("expired"),
+            "{notes:?}"
+        );
+        assert!(
+            db.with_conn(expire_stale_messages).unwrap().is_empty(),
+            "once"
+        );
+        let _ = fresh;
+        assert_eq!(thread_notes(&db, &task).len(), 1);
+    }
+
+    #[test]
+    fn a_message_left_for_a_session_that_ended_is_reported_once_and_stays_deliverable() {
+        let (db, task) = setup();
+        db.with_conn(|c| add_message(c, &task, "hs-a", "hs-b", "too late", None))
+            .unwrap();
+        db.with_conn(|c| add_message(c, &task, "hs-a", "hs-c", "for another", None))
+            .unwrap();
+        let told = db
+            .with_conn(|c| note_undelivered_at_end(c, "hs-b"))
+            .unwrap();
+        assert_eq!(told.len(), 1);
+        let notes = thread_notes(&db, &task);
+        assert!(
+            notes[0].contains("hs-b") && notes[0].contains("ended before"),
+            "{notes:?}"
+        );
+        assert!(
+            db.with_conn(|c| note_undelivered_at_end(c, "hs-b"))
+                .unwrap()
+                .is_empty(),
+            "told once"
+        );
+        assert_eq!(thread_notes(&db, &task).len(), 1);
+        // A resumed session still gets it.
+        assert_eq!(
+            db.with_conn(|c| claim_next_message(c, "hs-b"))
+                .unwrap()
+                .unwrap()
+                .body,
+            "too late"
+        );
     }
 
     #[test]

@@ -39,6 +39,8 @@ interface Props {
   /** The next send goes off the record. */
   offRecord?: boolean
   onToggleOffRecord?: () => void
+  /** The desk tray sits flush on top, so the composer squares its top corners. */
+  hasTray?: boolean
 }
 
 /** Message input with attachments, and the send/stop button. */
@@ -60,7 +62,7 @@ export function sendState({ connected, running, canQueue, plain, blocked, hasCon
 }
 
 export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function ChatComposer(
-  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord },
+  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord, hasTray = false },
   ref,
 ) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -208,7 +210,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
         </p>
       )}
 
-      <div className="a-comp" data-off-record={offRecord || undefined}>
+      <div className="a-comp" data-off-record={offRecord || undefined} data-tray={hasTray || undefined}>
       <div className="a-comp-in">
         <input
           ref={fileInputRef}

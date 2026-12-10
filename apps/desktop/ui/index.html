@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HQ Hub</title>
+  <title>Building</title>
   <link rel="stylesheet" href="aligned-ui.css">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -11,12 +11,19 @@
   <div class="a-app hub-app" id="app">
     <header class="a-top hub-top">
       <span class="hub-mark" aria-hidden="true"><span class="a-mark"></span></span>
-      <div class="a-tt"><h1 class="a-title">HQ Hub</h1><span class="a-status"><span id="hub-dot" class="a-dot"></span><span id="hub-status"></span></span></div>
+      <div class="a-tt hub-tt">
+        <div class="hub-head-row">
+          <h1 class="a-title">Building</h1>
+          <span class="a-status"><span id="hub-dot" class="a-dot"></span><span id="hub-status"></span></span>
+        </div>
+        <p class="hub-sub">How your headquarters is set up</p>
+      </div>
     </header>
-    <nav class="a-tabs" aria-label="Sections">
-      <button type="button" class="a-tab" role="tab" data-tab="computer" aria-selected="true">This computer</button>
-      <button type="button" class="a-tab" role="tab" data-tab="devices" aria-selected="false">Devices</button>
-      <button type="button" class="a-tab" role="tab" data-tab="helpers" aria-selected="false">Helpers <em id="tab-need" class="hub-need" hidden></em></button>
+    <nav class="a-tabs" role="tablist" aria-label="Sections">
+      <button type="button" class="a-tab" role="tab" data-tab="computer" aria-selected="true"><span class="hub-tab-ico"></span><span>This computer</span></button>
+      <button type="button" class="a-tab" role="tab" data-tab="devices" aria-selected="false"><span class="hub-tab-ico"></span><span>Devices</span></button>
+      <button type="button" class="a-tab" role="tab" data-tab="helpers" aria-selected="false"><span class="hub-tab-ico"></span><span>Staff</span><em id="tab-need" class="hub-need" hidden></em></button>
+      <button type="button" class="a-tab" role="tab" data-tab="rules" aria-selected="false"><span class="hub-tab-ico"></span><span>Rules</span></button>
     </nav>
 
     <main class="hub-main">
@@ -63,25 +70,6 @@
             <button type="button" id="open-log" class="a-btn compact quiet"></button></div>
         </div>
         <p id="host-error" class="hub-error" role="alert"></p>
-        <div id="notice-block" class="a-set hub-set">
-          <div class="a-li">
-            <div class="a-li-main"><b id="notice-title">Notices</b><span id="notice-state">When one of your own terminals needs you or finishes a long piece of work and you are not looking at it, AgentHQ says so, and counts the ones waiting on its Dock icon. Several at once become one notice. Nothing leaves this computer.</span></div>
-            <select id="notice-level" class="a-input hub-select" aria-labelledby="notice-title">
-              <option value="all">Needs me, or finished</option>
-              <option value="needs_only">Only when an agent needs me</option>
-              <option value="off">No notices (Dock count only)</option>
-            </select>
-          </div>
-          <div class="a-li">
-            <div class="a-li-main"><b id="notice-sound-title">Sound</b><span>A short sound with each notice.</span></div>
-            <button type="button" id="notice-sound" class="a-sw" role="switch" aria-checked="true" aria-labelledby="notice-sound-title"></button>
-          </div>
-          <div class="a-li" id="notice-hint-row" hidden>
-            <div class="a-li-main"><b id="notice-hint-title"></b><span id="notice-hint"></span></div>
-            <button type="button" id="notice-settings" class="a-btn compact">Open System Settings</button>
-          </div>
-        </div>
-        <p id="notice-warning" class="hub-error" role="alert"></p>
       </section>
 
       <section id="tab-devices" hidden>
@@ -173,6 +161,33 @@
         </div>
         <div id="helper-detail" hidden></div>
         <p id="helpers-error" class="hub-error" role="alert"></p>
+      </section>
+
+      <section id="tab-rules" hidden>
+        <h2 class="a-label">What runs without asking</h2>
+        <div class="a-card">
+          <p class="hub-why">Desks edit and test in their own worktrees and push hq/ branches without asking. Publishing, releasing, merging and spending past a cap always ask you first, in Sign-off.</p>
+        </div>
+        <h2 class="a-label">Notices</h2>
+        <div id="notice-block" class="a-set hub-set">
+          <div class="a-li">
+            <div class="a-li-main"><b id="notice-title">Notices</b><span id="notice-state">When one of your own terminals needs you or finishes a long piece of work and you are not looking at it, AgentHQ says so, and counts the ones waiting on its Dock icon. Several at once become one notice. Nothing leaves this computer.</span></div>
+            <select id="notice-level" class="a-input hub-select" aria-labelledby="notice-title">
+              <option value="all">Needs me, or finished</option>
+              <option value="needs_only">Only when an agent needs me</option>
+              <option value="off">No notices (Dock count only)</option>
+            </select>
+          </div>
+          <div class="a-li">
+            <div class="a-li-main"><b id="notice-sound-title">Sound</b><span>A short sound with each notice.</span></div>
+            <button type="button" id="notice-sound" class="a-sw" role="switch" aria-checked="true" aria-labelledby="notice-sound-title"></button>
+          </div>
+          <div class="a-li" id="notice-hint-row" hidden>
+            <div class="a-li-main"><b id="notice-hint-title"></b><span id="notice-hint"></span></div>
+            <button type="button" id="notice-settings" class="a-btn compact">Open System Settings</button>
+          </div>
+        </div>
+        <p id="notice-warning" class="hub-error" role="alert"></p>
       </section>
     </main>
 
