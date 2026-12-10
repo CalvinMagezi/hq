@@ -305,7 +305,7 @@ a.a-card:hover,button.a-card:hover{border-color:var(--line)}
 .a-btn.compact{min-height:44px;padding:0 16px}
 .a-btn:not(.secondary):not(.safe):not(.tonal):not(.quiet):not(.danger) .a-kbd{color:var(--on-green);border-color:currentColor}
 .a-btn.safe .a-kbd{color:var(--surface-000);border-color:currentColor}
-.a-btn.danger .a-kbd{color:#000;border-color:currentColor}
+.a-btn.danger .a-kbd{color:inherit;border-color:currentColor}
 .a-btn.block{display:flex;width:100%}
 .a-btn:disabled,.a-btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
 .a-btn:disabled:hover{background:var(--brand-green)}

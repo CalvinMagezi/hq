@@ -204,6 +204,8 @@ describe('Approval card (02 checks 2 and 6)', () => {
     expect(approvalKeyAction({ key: 'Enter', targetTag: 'TEXTAREA' }, {})).toBe('ignore')
     expect(approvalKeyAction({ key: 'Enter' }, { busy: true })).toBe('ignore')
     expect(approvalKeyAction({ key: 'Enter', metaKey: true }, { canAllow: false })).toBe('ignore')
+    // A focused button keeps its own Enter: tabbing to Allow and pressing Enter must not decline.
+    expect(approvalKeyAction({ key: 'Enter', targetHandlesOwnEnter: true }, {})).toBe('ignore')
   })
 })
 

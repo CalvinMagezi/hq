@@ -60,7 +60,7 @@ export function handleApprovalKeyDown(
       isComposing: e.nativeEvent?.isComposing,
       targetTag: target?.tagName,
       targetIsContentEditable: target?.isContentEditable,
-      targetHandlesOwnEnter: Boolean(target?.closest?.('summary, a')),
+      targetHandlesOwnEnter: Boolean(target?.closest?.('button, summary, a')),
     },
     opts,
   )
