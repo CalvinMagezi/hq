@@ -572,7 +572,8 @@ impl OwnerApproval {
         let mut item = ValueItem::new(
             SOURCE,
             ValueKind::ActionNeeded,
-            format!("HQ wants to run {tool}"),
+            hq_tools::approval_note::title_for(tool, &held)
+                .unwrap_or_else(|| format!("HQ wants to run {tool}")),
             format!(
                 "{}Your chat with HQ asks to run {tool} with exactly these arguments:\n\n{shown}\n\n\
                  {note}Approve to let it run once. Dismiss to refuse.",

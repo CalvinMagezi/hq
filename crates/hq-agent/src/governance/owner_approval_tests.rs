@@ -51,6 +51,35 @@ async fn a_request_keeps_its_call_without_the_runtime_keys() {
 }
 
 #[tokio::test]
+async fn a_request_is_headed_by_what_it_would_do_not_by_its_tool_name() {
+    let (db, approval) = approval();
+    let title_of = |db: &Database, tool: &str| -> String {
+        let id = request_id(db, tool);
+        db.with_conn(|c| {
+            Ok(
+                c.query_row("SELECT title FROM value_items WHERE id = ?1", [id], |r| {
+                    r.get::<_, String>(0)
+                })?,
+            )
+        })
+        .unwrap()
+    };
+    approval
+        .check(
+            "host_run",
+            &json!({"host": "laptop", "cwd": "/Users/alice/Downloads/x", "argv": ["git", "push"]}),
+        )
+        .await;
+    assert_eq!(
+        title_of(&db, "host_run"),
+        "HQ wants to run a command on laptop"
+    );
+    // A tool with no sentence of its own keeps the old headline, which the apps know how to word.
+    approval.check("task_delete", &json!({"id": "t-1"})).await;
+    assert_eq!(title_of(&db, "task_delete"), "HQ wants to delete a task");
+}
+
+#[tokio::test]
 async fn an_approved_call_runs_once_with_exactly_its_arguments() {
     let (db, approval) = approval();
     let args = json!({"command": "rm -rf build"});
