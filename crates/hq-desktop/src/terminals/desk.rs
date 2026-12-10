@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn argv_is_built_for_every_coding_helper_with_job_as_single_arg() {
-        let bin = tempfile::tempdir().unwrap();
+        let bin = crate::chooser::private_test_dir();
         let dirs = vec![bin.path().to_path_buf()];
         let coding_specs: Vec<_> = SPECS
             .iter()
@@ -248,7 +248,7 @@ mod tests {
 
     #[test]
     fn argv_rejects_empty_job_and_missing_or_unknown_agent() {
-        let bin = tempfile::tempdir().unwrap();
+        let bin = crate::chooser::private_test_dir();
         let dirs = vec![bin.path().to_path_buf()];
         make_executable(bin.path(), "claude");
         assert_eq!(

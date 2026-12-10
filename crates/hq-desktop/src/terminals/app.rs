@@ -881,7 +881,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         use std::process::{Command, Stdio};
 
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::chooser::private_test_dir();
         let repo = folder(root.path(), "sample-repo");
         let bin = folder(root.path(), "bin");
         let exe = bin.join("claude");
