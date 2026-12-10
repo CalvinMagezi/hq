@@ -157,12 +157,10 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::e2e::TOOL {
         return hq_tools::e2e::changes_computer(args);
     }
+    // Starting, steering or stopping a coding job is the owner's own request in their own chat,
+    // like starting a helper. Only a budget, which spends money, waits for a yes.
     if tool == hq_tools::github::coder::CODER_TOOL {
-        let action = args
-            .get("action")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        return !hq_tools::github::coder::READ_ACTIONS.contains(&action);
+        return args.get("action").and_then(Value::as_str) == Some("budget");
     }
     if tool == hq_tool_api::office::OFFICE_TOOL {
         let action = args

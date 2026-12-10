@@ -300,8 +300,8 @@ async fn http_get_as(
     Ok(cap_to(body, max_chars))
 }
 
-/// The read tools, plus `github_write`, which refuses every call until the owner lists
-/// repositories in `github_write.repos`.
+/// The read tools, plus `github_write`: with a GitHub App it publishes to the repositories the
+/// owner picked on GitHub, without one only to those listed in `github_write.repos`.
 pub fn create_github_tools(write_repos: &[String]) -> Vec<Box<dyn HqTool>> {
     vec![
         Box::new(GithubReadTool),
