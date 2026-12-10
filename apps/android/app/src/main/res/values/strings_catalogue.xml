@@ -4929,15 +4929,6 @@
     <string name="chat_wait_next">Waiting to send. It is next.</string>
     <string name="chat_outbox_full">100 messages are already waiting to send.</string>
     <string name="chat_try_again">Try again</string>
-    <string name="chat_chip_note_1">Summarise what you saved</string>
-    <string name="chat_chip_note_2">Link to related notes</string>
-    <string name="chat_chip_note_3">Make a task from this</string>
-    <string name="chat_chip_task_1">Show my tasks for today</string>
-    <string name="chat_chip_task_2">Break into smaller steps</string>
-    <string name="chat_chip_task_3">What else needs me\?</string>
-    <string name="chat_chip_search_1">Summarise the key points</string>
-    <string name="chat_chip_search_2">Save this as a note</string>
-    <string name="chat_chip_search_3">What should I do next\?</string>
     <string name="chat_ask_calendar">HQ needs calendar access to check or add events on your phone.</string>
     <string name="chat_ask_calendar_allow">Allow</string>
     <string name="chat_ask_calendar_blocked">Calendar access is off, turn it on in app settings.</string>

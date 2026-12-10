@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -182,7 +184,19 @@ fun HqShell(
                 strip(current)
                 BannerSlot(attention)
                 Box(Modifier.weight(1f).fillMaxWidth().imePadding()) { content(head); aboveBar(head) }
-                if (!WindowInsets.isImeVisible) BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
+                // The bar slides under the keyboard as it rises and comes back as it falls, so the message box never hops by the bar's height at either end.
+                val density = LocalDensity.current
+                val barPx = with(density) { (SlimBarHeight + SlimBarLine).toPx() } + WindowInsets.navigationBars.getBottom(density)
+                val keyboardCoversBar by remember(barPx) { derivedStateOf { ImeBar.covers(barPx, WindowInsets.ime.getBottom(density)) } }
+                if (!keyboardCoversBar) {
+                    Box(Modifier.layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints)
+                        val height = ImeBar.height(placeable.height, WindowInsets.ime.getBottom(this))
+                        layout(placeable.width, height) { placeable.place(0, 0) }
+                    }.clipToBounds()) {
+                        BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
+                    }
+                }
             }
             if (current == Place.Inbox) NeedsLayer(onClose = { current = Place.Chat }) { content(Place.Inbox) }
             if (moreShown) {

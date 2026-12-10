@@ -82,7 +82,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onFollowUp = ::followUp, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
+        onDraft = ::setDraft, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow, onStop = ::stop, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
@@ -105,7 +105,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onSaveToVault = ::saveToVault, onMakeTask = ::makeTask, onUsed = { id -> _state.update { it.copy(pressed = null, used = id) } },
         onCloseUsed = { _state.update { it.copy(used = null) } }, onOpenShelf = { _state.update { it.copy(notice = null) }; onOpenShelf() }, onOpenLink = ::openLink,
         onAskNote = ::askAboutNote,
-        onOpenTopic = topics::openTopic, onFocusComposer = ::focusComposer, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
+        onOpenTopic = topics::openTopic, onFocusComposer = ::focusComposer, onFocusServed = ::focusServed, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
         onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
         onUndoFolds = topicActions::undoFolds,
         topicEdits = TopicEditActions(
@@ -239,7 +239,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun setDraft(text: String) {
-        _state.update { FollowUpChips.onDraftChanged(it, text) }
+        _state.update { it.copy(draft = text) }
         // The words of a message being edited are never kept as the draft: they would come back after a restart as if typed. The draft that was there is kept as it was.
         if (_state.value.editing == null) drafts.save(draftKey(_state.value.threadId), text)
     }
@@ -382,14 +382,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         else _state.update { (if (it.editing != null) leaveEdit(it) else it).let { left -> left.copy(replyingTo = cardId, draft = draftWith(left.draft, text), focusDraft = left.focusDraft + 1) } }
     }
 
-    private fun followUp(text: String) {
+    private fun sendPrompt(text: String) {
         submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList())
     }
 
     /** A tap on a "now" pill: HQ is told, the pill goes, and its request is sent as the person's own message. */
     private fun pickNow(s: NowSuggestion) {
         answerNow(s, NowSuggestions.TAPPED)
-        followUp(s.prompt)
+        sendPrompt(s.prompt)
     }
 
     /** The pill leaves the screen at once. HQ is told so it stays away; if it cannot be told, the pill is simply gone for now. */
@@ -775,6 +775,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun returned() = topicActions.returned(awayPrefs.getLong(AWAY_LEFT, 0L).takeIf { it > 0L }, System.currentTimeMillis())
 
     fun focusComposer() = _state.update { it.copy(focusDraft = it.focusDraft + 1) }
+
+    private fun focusServed() = _state.update { if (it.focusServed == it.focusDraft) it else it.copy(focusServed = it.focusDraft) }
 
     fun checkAssistantOffer() = localOffers.checkAssistant()
 

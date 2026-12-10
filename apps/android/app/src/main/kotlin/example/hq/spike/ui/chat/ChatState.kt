@@ -106,6 +106,8 @@ data class ChatUiState(
     val draft: String = "",
     /** Goes up each time a link asks for the composer (hq://chat?compose=1); the field takes focus and the keyboard on every change. */
     val focusDraft: Int = 0,
+    /** The [focusDraft] the composer has already acted on, so a count left over from before does not open the keyboard each time the box comes back on screen. */
+    val focusServed: Int = 0,
     /** Goes up each time a message is sent from the composer, so the field clears focus and hides the keyboard. */
     val composerSent: Int = 0,
     /** Goes up each time a message is sent, so the conversation scrolls back to the newest item. */
@@ -161,10 +163,6 @@ data class ChatUiState(
     val replyCompletedInSession: Boolean = false,
     /** The agent sessions this chat watches, and whether their sheet is open. */
     val sessions: SessionsUi = SessionsUi(),
-    /** Reply id of a turn that ended in this session; follow-up chips show only for this id. */
-    val finishedReplyId: String? = null,
-    /** Reply id whose follow-up chips were dismissed by typing; keeps them hidden even if the draft is cleared. */
-    val dismissedFollowUpId: String? = null,
     /** Topics: the mixed list of the main chat, and the topic open as a page. Empty and null while topics are off. */
     val topics: TopicsUi = TopicsUi(),
 ) {
