@@ -1373,3 +1373,28 @@ async fn a_request_hq_cleared_comes_back_from_activity_one_at_a_time() {
     .await;
     assert_eq!(again.status(), axum::http::StatusCode::CONFLICT);
 }
+
+#[tokio::test]
+async fn an_owner_ask_card_answered_through_the_inbox_reads_yes() {
+    let db = std::sync::Arc::new(hq_db::Database::open_memory().unwrap());
+    let approval = hq_agent::governance::OwnerApproval::new(db.clone(), "web:t1");
+    let tool = hq_agent::governance::OwnerAskTool::new(
+        approval,
+        hq_agent::governance::TaintTracker::new(),
+    );
+    let asked = tool
+        .call(&serde_json::json!({"question": "Spend $5?", "wait_seconds": 0}))
+        .await
+        .unwrap();
+    let id = asked["id"].as_str().unwrap().to_string();
+    let items = scan_value_items(&db, Some("pending")).unwrap();
+    let card = items.iter().find(|i| i.title == "Spend $5?").unwrap();
+    assert_eq!(card.metadata.approval.as_ref().unwrap()["thread_id"], "t1");
+    let val_id = card.id.strip_prefix("val_").unwrap_or(&card.id).to_string();
+    record_action(&db, &val_id, ENGAGEMENT_APPROVED).unwrap();
+    let said = tool
+        .call(&serde_json::json!({"action": "check", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(said["answer"], "yes");
+}
