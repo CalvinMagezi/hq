@@ -1406,15 +1406,30 @@ mod tests {
             ValueItem::new(SOURCE, ValueKind::ActionNeeded, "t", "b").with_dedup_key(key_for(&id));
         value_items::insert(&f.db, &item).unwrap();
         assert!(apply_answer(&f.db, &item.id, ALLOW_STARTER, Some("node-build"), 5).unwrap() > 0);
-        // A new helper in the same repository, with no request of its own.
+        // A new helper in a worktree of the same repository, with no request of its own.
+        let wt = f.home.join("HQ/worktrees/repo/hs-new");
+        let wt_str = wt.to_string_lossy().into_owned();
         f.db.with_conn(|c| {
+            hq_db::session_checkouts::record(
+                c,
+                &hq_db::session_checkouts::NewCheckout {
+                    session_id: "hs-new",
+                    folder: &wt_str,
+                    worktree: Some(&wt_str),
+                    repo: Some(&repo_str),
+                    branch: Some("work"),
+                    detached: None,
+                    owns: &[],
+                    head: None,
+                },
+            )?;
             registry::insert(
                 c,
                 &registry::NewSession {
                     id: "hs-new",
                     harness: "codex",
                     label: "",
-                    cwd: &repo_str,
+                    cwd: &wt_str,
                     mission_id: None,
                     placement: registry::Placement {
                         host: "local",
