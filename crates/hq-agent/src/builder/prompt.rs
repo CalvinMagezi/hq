@@ -203,9 +203,11 @@ impl SessionBuilder {
 /// telling the owner to do the work.
 const PHONE_NOTE: &str = "HQ itself runs on the owner's phone. There is no shell, git or \
 compiler here, and files on the phone are not a place to code. Code work goes to a helper on a \
-paired computer (`harness_session_spawn` with its `host`) or to `hq_coder`, which works on GitHub \
-from here. Start either without asking the owner; ask only when something is truly \
-theirs to decide.";
+paired computer or to `hq_coder`, which works on GitHub from here. On a computer, find or \
+`git clone` the repository with `host_run` in a work folder, start the helper with \
+`harness_session_spawn` (its `host`, the task, a `hq/` worktree branch) and open its pull request \
+with `harness_session_publish`. None of these asks the owner. Ask with `owner_ask` only when \
+something is truly theirs to decide: spending money, deleting their work, publishing in public.";
 
 /// The machine block for the harness instructions, and whether this machine can build HQ itself.
 fn machine_block(vault_path: &Path) -> (Option<String>, bool) {

@@ -5825,4 +5825,11 @@
     <string name="wn_row_body">What each recent update changed.</string>
     <string name="wn_row_act">See what\'s new</string>
     <string name="wn_row_none">This build has no list of changes.</string>
+    <string name="chat_desks_header">At their desks</string>
+    <string name="chat_desks_more_waiting">%1$s more waiting</string>
+    <string name="chat_desks_more_working">%1$s more working</string>
+    <string name="chat_desks_more">%1$s more</string>
+    <string name="approval_kbd_safe">Enter</string>
+    <string name="approval_kbd_allow_mac">⌘↵</string>
+    <string name="approval_kbd_allow_other">Ctrl+↵</string>
 </resources>
