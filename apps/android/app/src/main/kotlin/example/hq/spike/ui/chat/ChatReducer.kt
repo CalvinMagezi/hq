@@ -48,7 +48,7 @@ object ChatReducer {
             saved != null && base.none { it.id == saved.id } -> base + saved
             else -> base
         }
-        return state.copy(threadId = e.threadId, messages = messages, live = LiveReply(), failed = false, finishedReplyId = null, replyCompletedInSession = false)
+        return state.copy(threadId = e.threadId, messages = messages, live = LiveReply(), failed = false, replyCompletedInSession = false)
     }
 
     private fun reply(state: ChatUiState, event: ChatEvent): ChatUiState {
@@ -80,7 +80,6 @@ object ChatReducer {
             live = null,
             messages = if (added) state.messages + message else state.messages,
             failed = state.failed || (empty && !e.stopped),
-            finishedReplyId = if (added) message.id else state.finishedReplyId,
             replyCompletedInSession = state.replyCompletedInSession || (!empty && !e.stopped),
         )
     }

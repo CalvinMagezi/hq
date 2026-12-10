@@ -1,0 +1,1 @@
+**The phone's message box and keyboard behave.** The keyboard no longer pops open by itself when you come back to the chat after replying to or attaching something, and the message box no longer hops up and down by the height of the bottom bar when the keyboard opens or closes. The Plus menu and the message menu put the keyboard away before they rise.

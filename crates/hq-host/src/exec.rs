@@ -39,16 +39,6 @@ const EXTRA_BIN_DIRS: &[&str] = &[
     "/usr/sbin",
     "/sbin",
 ];
-/// Folders under the home folder where the helpers and tools the owner installs for themselves
-/// land (`claude`, `codex` and `cursor-agent` in `.local/bin`, `bun`, `cargo`, `npm -g`, HQ's own
-/// `bin`). A host started by a service manager has none of them on its PATH.
-const HOME_BIN_DIRS: &[&str] = &[
-    ".local/bin",
-    ".bun/bin",
-    ".cargo/bin",
-    ".npm-global/bin",
-    "bin",
-];
 /// Variables the command inherits from the host. Nothing else does: the host's own environment
 /// can hold tokens of its own.
 const PASS_ENV: &[&str] = &[
@@ -116,7 +106,7 @@ fn with_extras(mut dirs: Vec<PathBuf>, home: Option<&Path>) -> Vec<PathBuf> {
     let homes = home
         .filter(|h| h.is_absolute())
         .into_iter()
-        .flat_map(|h| HOME_BIN_DIRS.iter().map(move |d| h.join(d)));
+        .flat_map(hq_core::machine::home_bin_dirs);
     for extra in EXTRA_BIN_DIRS.iter().map(PathBuf::from).chain(homes) {
         if !dirs.contains(&extra) {
             dirs.push(extra);
