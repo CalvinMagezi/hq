@@ -47,6 +47,8 @@ const ALWAYS_PUSHED_SOURCES: &[&str] = &[
     hq_core::types::DUE_REMINDER_SOURCE,
     // A reminder the owner set for a time: it must ring when they chose.
     hq_core::types::REMINDER_SOURCE,
+    // A CI watch the owner asked for in chat: "ping me when green" is only useful if it reaches them.
+    hq_core::types::PR_WATCH_SOURCE,
     // A question with a deadline: a default may fire if it is not seen.
     hq_db::owner_decisions::SOURCE,
 ];

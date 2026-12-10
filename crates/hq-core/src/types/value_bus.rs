@@ -112,6 +112,11 @@ pub const DUE_REMINDER_SOURCE: &str = "due_reminder";
 /// owner asked for it at that time.
 pub const REMINDER_SOURCE: &str = "reminder";
 
+/// Source of the line a CI watch (`pr_watch`) leaves when the pull requests it follows settle: green,
+/// failed or timed out. The owner asked for it, so it is pushed like a reminder; it names the
+/// repository and pull request numbers, never a title or anything a check printed.
+pub const PR_WATCH_SOURCE: &str = "pr_watch";
+
 /// Source of the weekly adoption digest: how the person uses HQ.
 pub const ADOPTION_DIGEST_SOURCE: &str = "adoption_digest";
 
