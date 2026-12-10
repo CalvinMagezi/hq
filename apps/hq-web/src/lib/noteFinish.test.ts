@@ -76,6 +76,8 @@ describe('review mapping', () => {
     expect(reviewTag(v({ review_state: 'disputed' }))).toBe('disputed')
     expect(reviewTag(v({ unattributed: true }))).toBe('unknown')
     expect(whoWrote(v({ source_kind: 'agent', actor: 'scout' }))).toEqual({ kind: 'helper', name: 'scout' })
+    // A note HQ's own chat wrote is HQ's, not "hq, a helper".
+    expect(whoWrote(v({ source_kind: 'agent', actor: 'hq' }))).toEqual({ kind: 'hq' })
     expect(whoWrote(v({ source_kind: 'imported' })).kind).toBe('imported')
     expect(offersLooksRight(v({ review_state: 'accepted' }))).toBe(false)
     expect(offersLooksRight(v({}))).toBe(true)
