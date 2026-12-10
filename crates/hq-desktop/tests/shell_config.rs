@@ -157,10 +157,11 @@ fn each_window_has_its_own_capability_and_the_two_grant_exactly_the_app_commands
 
     let control = capability("control");
     let terminals = capability("terminals");
-    assert!(
-        control.is_disjoint(&terminals),
-        "a command is granted to both windows"
-    );
+    // One read-only command is shared: `hub_read` only asks this machine's own HQ for rows from a
+    // closed list (`hq_desktop::hub_read`), and the Building window shows each paired computer's
+    // state from it. Any other command granted to both windows is still a mistake.
+    let shared: BTreeSet<String> = control.intersection(&terminals).cloned().collect();
+    assert_eq!(shared, BTreeSet::from(["hub_read".to_string()]));
     for command in [
         "helpers_list",
         "helpers_check",

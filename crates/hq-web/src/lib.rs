@@ -34,6 +34,7 @@ pub mod github_connect_api;
 pub mod gmail_ingest;
 mod helper_runs_api;
 mod helper_setup_api;
+mod host_state;
 mod lane_quotas_api;
 mod mcp_http;
 mod memory_api;

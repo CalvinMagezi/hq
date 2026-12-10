@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use crate::WsState;
 use crate::error::ApiError;
+use crate::host_state;
 
 const MAX_LABEL_CHARS: usize = 80;
 const MAX_PROMPT_CHARS: usize = 20_000;
@@ -118,15 +119,24 @@ fn harness_categories() -> serde_json::Map<String, Value> {
         .collect()
 }
 
-/// The computers HQ can start agents on, each with its HQ folder when it has one.
-pub(crate) async fn hosts_handler() -> Response {
-    let result = tokio::task::spawn_blocking(|| {
+/// The computers HQ can start agents on, each with its HQ folder when it has one, and whether it
+/// is here, awake, asleep or offline (`host_state`).
+pub(crate) async fn hosts_handler(State(state): State<Arc<WsState>>) -> Response {
+    let db = state.db.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        let paired = host_state::paired_last_seen(&db);
+        let now = chrono::Utc::now().timestamp();
         agent_host::all_hosts().map(|hosts| {
             // One thread per computer, so offline ones do not add up their timeouts.
             std::thread::scope(|scope| {
                 let rows: Vec<_> = hosts.iter().map(|h| scope.spawn(|| host_row(h))).collect();
                 rows.into_iter()
                     .map(|r| r.join().unwrap_or_else(|_| json!({ "reachable": false })))
+                    .map(|mut row| {
+                        let seen = row["host"].as_str().and_then(|n| paired.get(n)).copied();
+                        host_state::annotate(&mut row, seen, now);
+                        row
+                    })
                     .collect::<Vec<_>>()
             })
         })
