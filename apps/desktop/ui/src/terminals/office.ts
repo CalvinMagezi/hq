@@ -20,12 +20,12 @@ export interface Place {
 
 export const PLACES: Place[] = [
   { view: 'web:/chat', label: 'Chat', title: 'Chat (Option Cmd 2)', icon: 'chat', office: 'front' },
-  { view: 'web:/inbox', label: 'Needs you', title: 'Needs you (Option Cmd 3)', icon: 'bell', office: 'front' },
-  { view: 'web:/notes', label: 'Notes and topics', title: 'Notes and topics (Option Cmd 1)', icon: 'notes', office: 'front' },
-  { view: 'fleet', label: 'Overview', title: 'Everything that runs on this computer, and what needs you', icon: 'overview', office: 'back' },
+  { view: 'web:/inbox', label: 'Needs you', title: 'Needs you (Option Cmd 3)', icon: 'approve', office: 'front' },
+  { view: 'web:/notes', label: 'Notes and topics', title: 'Notes and topics (Option Cmd 1)', icon: 'vault', office: 'front' },
+  { view: 'fleet', label: 'Overview', title: 'Everything that runs on this computer, and what needs you', icon: 'map', office: 'back' },
   { view: 'terminals', label: 'Terminals', title: 'Spaces, agents and helpers on this computer', icon: 'terminal', office: 'back' },
-  { view: 'web:/tasks', label: 'Tasks', title: 'The tasks HQ and its helpers are working through', icon: 'tasks', office: 'back' },
-  { view: 'tests', label: 'Browser tests', title: 'Browser test runs on this computer', icon: 'globe', office: 'back' },
+  { view: 'web:/tasks', label: 'Tasks', title: 'The tasks HQ and its helpers are working through', icon: 'ops', office: 'back' },
+  { view: 'tests', label: 'Browser tests', title: 'Browser test runs on this computer', icon: 'testlab', office: 'back' },
   { view: 'hub', label: 'This computer', title: 'Pairing, helpers and settings of this computer', icon: 'computer', office: 'back' },
 ]
 

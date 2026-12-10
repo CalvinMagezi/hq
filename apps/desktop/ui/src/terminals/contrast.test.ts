@@ -27,7 +27,7 @@ export function ratio(a: string, b: string): number {
 }
 
 // Where text sits: the sidebar, the stage, a lit row, and a menu.
-const SURFACES: Record<string, string> = { side: variable('side'), bg: variable('bg'), row: variable('row'), menu: '#232326', hover: '#1a1a1c' }
+const SURFACES: Record<string, string> = { side: variable('side'), bg: variable('bg'), row: variable('row'), menu: variable('menu'), hover: variable('hover'), press: variable('press') }
 const TEXT = ['ink', 'muted', 'dim', 'accent', 'warn', 'danger']
 
 describe('text colours', () => {
@@ -40,10 +40,9 @@ describe('text colours', () => {
   }
 
   test('the empty ring of an idle mark is visible (3:1 for a drawing)', () => {
-    const ring = css.match(/\.ring \{[^}]*border: 1\.5px solid (#[0-9a-fA-F]{6})/)?.[1]
-    expect(ring).toBeDefined()
-    expect(ratio(ring as string, SURFACES.side)).toBeGreaterThanOrEqual(3)
-    expect(ratio(ring as string, SURFACES.row)).toBeGreaterThanOrEqual(3)
+    expect(css).toMatch(/\.ring \{[^}]*border: 1\.5px solid var\(--line-strong\)/)
+    expect(ratio(variable('line-strong'), SURFACES.side)).toBeGreaterThanOrEqual(3)
+    expect(ratio(variable('line-strong'), SURFACES.row)).toBeGreaterThanOrEqual(3)
   })
 
   test('a spinner holds still for a person who asked for less motion', () => {
