@@ -1,11 +1,13 @@
 // The control window: three screens over the Rust side. Everything the other device or HQ tells us
 // (names, ids, notes) goes into the page with textContent, never as markup.
+import { plainError } from './plainError'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { t, tn, type StringKey } from '../../../hq-web/src/strings'
 import { agoText, clock as clockOf, describe, sizeText, stopIsRisky, type Report } from './thisComputer'
 import { forwardNote, forwardTitle, offeredWords } from './services'
 import { ACTION_KEY, afterTry, grouped, minutesLeft, nothingFound, rowAction, rowLine, shortHome, stateLabel, tone as stateTone, type HelperView } from './helpers'
+import { onShown, visibleOnly } from './visible'
 
 interface Settings {
   start_host_on_launch: boolean
@@ -140,7 +142,7 @@ function button(label: string, onClick: () => void): HTMLButtonElement {
 }
 
 function message(e: unknown): string {
-  return typeof e === 'string' ? e : e instanceof Error ? e.message : 'That did not work.'
+  return plainError(e)
 }
 
 // A notice stays until the person closes it: it never times out.
@@ -1116,7 +1118,9 @@ async function refresh() {
 }
 
 const POLL_MS = 3000
-window.setInterval(() => void refresh(), POLL_MS)
+// A hidden window does not poll; it looks at once when it is shown again.
+window.setInterval(visibleOnly(document, () => void refresh()), POLL_MS)
+onShown(document, () => void refresh())
 void listen('state-changed', () => void refresh())
 void listen<string[]>('claude-entries-moved', (e) => toast(t('hub_claude_moved', { names: e.payload.join(', ') })))
 void listen<string>('link-failed', (e) => toast(e.payload))
@@ -1189,6 +1193,40 @@ async function saveAwareness() {
   toast(on ? 'Claude Code sessions will hear about the other agents in their space.' : 'Turned off.')
   await refreshAwareness()
 }
+
+interface Notices {
+  level: 'all' | 'needs_only' | 'off'
+  sound: boolean
+  permission: 'unknown' | 'not_asked' | 'denied' | 'allowed' | 'bare'
+  hint: string | null
+  waiting: number
+}
+
+async function refreshNotices() {
+  const n = await invoke<Notices>('notices_status')
+  $<HTMLSelectElement>('notice-level').value = n.level
+  $('notice-sound').setAttribute('aria-checked', String(n.sound))
+  $('notice-hint-row').hidden = n.hint === null
+  $('notice-hint').textContent = n.hint ?? ''
+  $('notice-hint-title').textContent =
+    n.permission === 'denied' ? 'Not allowed by macOS' : n.permission === 'bare' ? 'Run from source' : 'Waiting for your answer'
+  // Only a refusal has a place to go; the other two need no button.
+  $('notice-settings').hidden = n.permission !== 'denied'
+}
+
+async function saveNotices(flipSound: boolean) {
+  const level = $<HTMLSelectElement>('notice-level').value
+  const shown = $('notice-sound').getAttribute('aria-checked') === 'true'
+  await invoke('notices_set', { level, sound: flipSound ? !shown : shown })
+  await refreshNotices()
+}
+
+$('notice-level').addEventListener('change', () => guarded('notice-warning', () => saveNotices(false)))
+$('notice-sound').addEventListener('click', () => guarded('notice-warning', () => saveNotices(true)))
+$('notice-settings').addEventListener('click', () => guarded('notice-warning', async () => { await invoke('notices_open_settings') }))
+void guarded('notice-warning', refreshNotices)
+// The answer macOS gives changes when the person flips it in System Settings and comes back.
+window.addEventListener('focus', () => void guarded('notice-warning', refreshNotices))
 
 $('aware-on').addEventListener('click', () => guarded('aware-warning', saveAwareness))
 void guarded('aware-warning', refreshAwareness)

@@ -173,3 +173,31 @@ export function commentsIn(result: { comments?: unknown; revision?: unknown }): 
   if (!Array.isArray(result.comments) || typeof result.revision !== 'string') return null
   return { revision: result.revision, comments: result.comments as SuiteComment[] }
 }
+
+// ---- The pages of a note, drawn by hq the way a PDF would be (`/api/suite/pages`) ----
+
+/** How many pages a deck, document or sheet note has, and what the layout measured. */
+export interface NotePagesInfo {
+  kind: 'slides' | 'doc' | 'sheet'
+  pages: number
+  shown: number
+  warnings: string[]
+}
+
+export const fetchNotePages = (path: string) => hqJson<NotePagesInfo>(`/api/suite/pages?path=${encodeURIComponent(path)}`)
+
+/** The address of one page's picture, counted from 1. */
+export const notePageUrl = (path: string, n: number) => `/api/suite/page?path=${encodeURIComponent(path)}&n=${n}`
+
+/** The `suite_kind` a note's front matter names, or null. Cheap: it reads the front matter only. */
+export function suiteKindOf(text: string): string | null {
+  if (!text.startsWith('---')) return null
+  const end = text.indexOf('\n---', 3)
+  if (end < 0) return null
+  return /^suite_kind:\s*["']?([a-z-]+)/m.exec(text.slice(0, end))?.[1] ?? null
+}
+
+/** Notes the pages view is offered for: the ones the suite made or opened as a deck, document or sheet. */
+export function hasPages(kind: string | null): boolean {
+  return kind === 'doc' || kind === 'slides' || kind === 'sheet' || kind === 'dashboard'
+}

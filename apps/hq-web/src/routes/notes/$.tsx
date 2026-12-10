@@ -20,7 +20,8 @@ import { MoveNote } from '~/components/vault/MoveNote'
 import { ImageViewer } from '~/components/ImageViewer'
 import { NoteEditor } from '~/components/NoteEditor'
 import { SuiteBar } from '~/components/notes/SuiteBar'
-import { suiteSourceOf } from '~/lib/suiteApi'
+import { NotePages } from '~/components/notes/NotePages'
+import { hasPages, suiteKindOf, suiteSourceOf } from '~/lib/suiteApi'
 import { useHQStore } from '~/store/hqStore'
 import { CopyPathMenu, type CopyMenuState } from '~/components/CopyPathMenu'
 import { ExportMenu, type ExportMenuState } from '~/components/ExportMenu'
@@ -341,6 +342,7 @@ ${safeHtml}
                             onChanged={() => queryClient.invalidateQueries({ queryKey: vaultKeys.note(filePath) })}
                         />
                     )}
+                    {hasPages(suiteKindOf(content)) && <NotePages path={filePath} />}
                     <NoteBody content={content} activePath={filePath} zoom={mdZoom} hash={hash} onSaved={() => queryClient.invalidateQueries({ queryKey: vaultKeys.note(filePath) })} />
                 </>
             )

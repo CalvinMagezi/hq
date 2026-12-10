@@ -1,0 +1,15 @@
+# Baseline profile: tells Android which of the app's code to compile ahead of time, so the first screen after an install or an
+# update does not run through the slow interpreter. Hand-written with wildcards, because no phone is on hand in CI to record one:
+# the whole app's own code, and the parts of its libraries that the first screen runs. Compose's own code ships its own profile in
+# its libraries. Android applies this on the phone while it is idle and charging (androidx.profileinstaller hands it over), so the
+# first effect shows the morning after an update, not at once.
+#
+# H = hot, S = runs at startup, P = runs after startup. A line that names only a class (no ->) has the class loaded and verified ahead.
+HSPLexample/hq/spike/**;->**(**)**
+Lexample/hq/spike/**;
+HSPLokhttp3/**;->**(**)**
+Lokhttp3/**;
+HSPLokio/**;->**(**)**
+Lokio/**;
+HSPLkotlinx/coroutines/**;->**(**)**
+Lkotlinx/coroutines/**;

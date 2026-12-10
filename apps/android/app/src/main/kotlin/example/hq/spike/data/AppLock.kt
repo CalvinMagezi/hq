@@ -65,6 +65,19 @@ object AppLock {
     /** Digits only, 4 to 8 of them: the rule HQ keeps. */
     fun validPin(pin: String): Boolean = pin.length in MIN_PIN..MAX_PIN && pin.all { it in '0'..'9' }
 
+    /** When the shell last went out of sight, or null while it is in front. Read by the sheets that open over other apps (the voice sheet). */
+    @Volatile var leftAt: Long? = null
+
+    /** The minutes away after which HQ asks for the PIN again, as the shell last heard them from HQ. */
+    @Volatile var awayMinutes: Int = DEFAULT_AWAY_MINUTES
+
+    /**
+     * Whether a sheet that shows HQ's replies may open now: no PIN is set, or this app holds a live unlock and has not been away
+     * long enough for the shell to ask again. A sheet that cannot open sends the owner to the shell, which shows the lock.
+     */
+    fun mayOpenSheet(pinSet: Boolean, unlocked: Boolean, leftAt: Long?, now: Long, awayMinutes: Int): Boolean =
+        !pinSet || (unlocked && !awayTooLong(leftAt, now, awayMinutes))
+
     /** True once the app was away long enough to ask again. */
     fun awayTooLong(stoppedAt: Long?, now: Long, awayMinutes: Int): Boolean = stoppedAt != null && now - stoppedAt >= awayMinutes * 60_000L
 

@@ -20,6 +20,7 @@ pub mod attachments;
 pub mod brand;
 pub mod inbound;
 pub mod ingest;
+pub mod model_image;
 pub mod note_pdf;
 pub mod ocr;
 pub mod outbound;

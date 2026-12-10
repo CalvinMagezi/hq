@@ -38,6 +38,7 @@ pub(crate) fn call(method: &str, params: &Value) -> Result<Value, (&'static str,
             Ok(seen)
         }
         "desktop.term" => crate::desk_term::call(params, now()),
+        m if m.starts_with("e2e.") => crate::e2e_lanes::call(m, params),
         m if m.starts_with("desktop.mod_") => crate::desk_mods::call(m, params)
             .unwrap_or_else(|| Err(("unknown_method", format!("no method {m:?}")))),
         other => Err(("unknown_method", format!("no method {other:?}"))),

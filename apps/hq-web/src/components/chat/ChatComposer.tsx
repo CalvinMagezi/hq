@@ -85,10 +85,15 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
     requestAnimationFrame(() => textareaRef.current?.setSelectionRange(out.caret, out.caret))
   }
 
+  const lastLength = useRef(0)
   useLayoutEffect(() => {
     const el = textareaRef.current
     if (!el) return
-    el.style.height = 'auto'
+    // Growing (the usual keystroke): the content can only have got taller, so the box is not reset first.
+    // The reset makes the whole page measure its layout again on every key; it is kept for text that got shorter.
+    const grew = value.length >= lastLength.current
+    lastLength.current = value.length
+    if (!grew || !el.style.height) el.style.height = 'auto'
     el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`
   }, [value])
 

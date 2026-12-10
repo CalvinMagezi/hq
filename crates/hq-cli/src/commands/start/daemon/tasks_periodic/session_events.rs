@@ -13,8 +13,14 @@ use tracing::{debug, warn};
 
 /// How long one wait for host events lasts before asking again.
 const POLL_WAIT: Duration = Duration::from_secs(25);
-/// Pause after the host could not be reached, before trying again.
+/// Pause after the host could not be reached, before trying again. It doubles with each miss in a
+/// row up to [`MAX_RETRY_PAUSE`]: a host that is off (a Mac asleep, nothing paired) is asked about
+/// forever, and each ask reads the config, opens the database and tries a socket, so on a phone a
+/// flat ten seconds is a steady cost for an answer that does not change.
 const RETRY_PAUSE: Duration = Duration::from_secs(10);
+/// The longest wait between asks of a host that stays away. The once-a-minute sweep still runs on
+/// its own timer, so a host that comes back is noticed by it even before this loop asks again.
+const MAX_RETRY_PAUSE: Duration = Duration::from_secs(120);
 /// Fewest seconds between two event-driven sweeps, so a burst of events costs one.
 const MIN_SWEEP_GAP: Duration = Duration::from_secs(2);
 
@@ -30,11 +36,19 @@ fn wants_sweep(events: &HostEvents) -> bool {
         })
 }
 
+/// The wait after the `misses`th failure in a row to reach the host: 10 s, 20 s, 40 s, 80 s, then 2 min.
+fn retry_pause(misses: u32) -> Duration {
+    let doublings = misses.saturating_sub(1).min(4);
+    (RETRY_PAUSE * (1 << doublings)).min(MAX_RETRY_PAUSE)
+}
+
 pub async fn run_session_event_loop(host_name: String, db: Database, config: HqConfig) {
     let mut cursor: Option<u64> = None;
+    let mut misses: u32 = 0;
     loop {
         let Ok(host) = agent_host::host(Some(&host_name)) else {
-            tokio::time::sleep(RETRY_PAUSE).await;
+            misses = misses.saturating_add(1);
+            tokio::time::sleep(retry_pause(misses)).await;
             continue;
         };
         let after = cursor;
@@ -45,15 +59,18 @@ pub async fn run_session_event_loop(host_name: String, db: Database, config: HqC
                 // No host running is normal when nothing uses the native host.
                 debug!(host = %host_name, error = %e, "session-events: host not reachable");
                 cursor = None;
-                tokio::time::sleep(RETRY_PAUSE).await;
+                misses = misses.saturating_add(1);
+                tokio::time::sleep(retry_pause(misses)).await;
                 continue;
             }
             Err(e) => {
                 warn!(error = %e, "session-events: poll task failed");
-                tokio::time::sleep(RETRY_PAUSE).await;
+                misses = misses.saturating_add(1);
+                tokio::time::sleep(retry_pause(misses)).await;
                 continue;
             }
         };
+        misses = 0;
         for event in events.events.iter().filter(|e| e.kind == "lockdown") {
             alert_lockdown(
                 &db,
@@ -117,6 +134,15 @@ mod tests {
         assert!(wants_sweep(&events(&[("state", Some("blocked"))], false)));
         assert!(wants_sweep(&events(&[("exited", None)], false)));
         assert!(wants_sweep(&events(&[], true)));
+    }
+
+    #[test]
+    fn a_host_that_stays_away_is_asked_less_and_less_often() {
+        let waits: Vec<u64> = (1..=8).map(|n| retry_pause(n).as_secs()).collect();
+        assert_eq!(waits, [10, 20, 40, 80, 120, 120, 120, 120]);
+        // Never shorter than the first wait, even for a count that makes no sense, and never past the cap.
+        assert_eq!(retry_pause(0), RETRY_PAUSE);
+        assert_eq!(retry_pause(u32::MAX), MAX_RETRY_PAUSE);
     }
 
     #[test]

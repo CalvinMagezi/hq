@@ -2,6 +2,10 @@
 
 <!-- What does this change, and why? Link the issue if there is one. -->
 
+## What's new (optional)
+
+<!-- One plain line the owner will read after the update, as `whats-new: ...`, or `whats-new: skip` to hide this change from the list. Without one the title is used. See docs/WHATS_NEW.md. -->
+
 ## How it was tested
 
 <!-- Commands run, manual checks, anything not verified. -->

@@ -40,4 +40,5 @@ pub const ATTESTED_TOOLS: &[&str] = &[
     "my_tool",
     "routine",
     "desktop_mod",
+    "e2e",
 ];

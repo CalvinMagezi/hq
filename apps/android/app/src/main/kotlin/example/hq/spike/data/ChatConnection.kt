@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import okhttp3.Response
@@ -25,6 +26,16 @@ data class SendMarks(
     /** The owner saw that an edit from main drops messages that belong to topics, and sent it anyway. */
     val confirmDrop: Boolean = false,
 )
+
+/** When the phone tells HQ it is looking at the chat, and when it has nothing to say. */
+object PresenceRules {
+    /** A change goes out at once, and a phone that keeps looking repeats it, because HQ believes a device for 45 seconds. */
+    fun shouldSend(looking: Boolean, last: Boolean, sentAt: Long, now: Long): Boolean =
+        looking != last || (looking && now - sentAt >= ChatConnection.HEARTBEAT_MS)
+
+    /** True when the screen is away and HQ was already told the phone is not looking: only the screen coming back changes that. */
+    fun restsWhileAway(visible: Boolean, last: Boolean): Boolean = !visible && !last
+}
 
 /**
  * One web socket to the local hq that stays up: a fresh single-use ticket for every connection and a
@@ -64,11 +75,22 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
         var last = false
         var sentAt = 0L
         while (true) {
+            // Screen away and "not looking" already told: nothing can change until the app is in front again, so the loop sleeps
+            // instead of waking every few seconds all night.
+            if (PresenceRules.restsWhileAway(AppVisibility.visible, last)) {
+                AppVisibility.onScreen.first { it }
+                continue
+            }
             val looking = AppVisibility.visible && AppVisibility.inChat
             val now = System.currentTimeMillis()
-            if ((looking != last || (looking && now - sentAt >= HEARTBEAT_MS)) && write(presenceFrame(looking))) {
-                last = looking
-                sentAt = now
+            if (PresenceRules.shouldSend(looking, last, sentAt, now)) {
+                if (write(presenceFrame(looking))) {
+                    last = looking
+                    sentAt = now
+                } else if (!looking && socket == null) {
+                    // No socket to tell: HQ has dropped this phone's presence with it, so there is nothing left to retract.
+                    last = false
+                }
             }
             delay(PRESENCE_WATCH_MS)
         }
@@ -149,7 +171,7 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
         fun presenceFrame(looking: Boolean, client: String = CLIENT_ID): JSONObject =
             JSONObject().put("type", "presence").put("client", client).put("looking", looking)
 
-        private const val HEARTBEAT_MS = 20_000L
+        internal const val HEARTBEAT_MS = 20_000L
         private const val PRESENCE_WATCH_MS = 3_000L
         private const val EVENT_BUFFER = 512
         private const val MIN_WAIT_MS = 1_000L

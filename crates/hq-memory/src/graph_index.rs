@@ -321,7 +321,7 @@ fn reindex_page_inner(db: &Database, vault: &VaultClient, rel_path: &str) -> Res
             .is_err())
     })? && page.is_some();
     db.with_conn(|conn| {
-        let tx = conn.unchecked_transaction()?;
+        let tx = hq_db::write_tx::immediate(conn)?;
         let existing: Option<i64> = tx
             .query_row("SELECT id FROM entity_nodes WHERE page_path = ?1", [rel_path], |r| r.get(0))
             .ok();

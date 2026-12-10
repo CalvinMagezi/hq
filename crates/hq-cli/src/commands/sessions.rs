@@ -139,6 +139,7 @@ pub async fn run(
             let result = hq_tools::harness_session::spawn_with(
                 &db,
                 hq_tools::harness_session::SpawnRequest {
+                    origin: None,
                     host: host.as_deref(),
                     harness: &harness,
                     prompt: prompt.as_deref(),

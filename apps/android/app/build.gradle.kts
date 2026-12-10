@@ -211,6 +211,8 @@ dependencies {
     implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.1")
     // Unpacks the models' .tar.bz2 releases (Apache-2.0).
     implementation("org.apache.commons:commons-compress:1.27.1")
+    // Hands the baseline profile (src/main/baseline-prof.txt) to Android on a phone the app was installed on by hand, which no store did.
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     testImplementation("junit:junit:4.13.2")
     // The platform's org.json is a stub in JVM unit tests.

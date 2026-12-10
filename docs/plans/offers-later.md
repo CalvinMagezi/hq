@@ -92,6 +92,7 @@ days between offers.
 | `now_topic` | with Topics on: one live topic of the main chat that has been quiet 2 to 21 days, has at least 3 messages and (for an initiative topic) an initiative that still has an open task; only a name a model may see (`hq_db::topics::trust`), never an HQ-made one; key `topic:<id>`; a tap counts as activity in the topic (`hq_db::topics::quiet::touch`) | "Pick up: <topic name>" |
 | `now_matter` | the open matters note's entries, 1 to 30 days old, not already covered by a task or topic above | "Pick up: ..." |
 | `now_backup` | no backup set up, none written yet, or the newest more than 2 days old (`hq_backup::health`); one key a week (`backup:<ISO week>`), after tasks and before matters | "No backup is set up", "Last backup 5 days ago" |
+| `now_review` | five or more tasks in review, whoever they are assigned to, read from the task table alone (`hq_db::tasks::review_queue`); says how many would pass when the newest live sweep plan put them in its `passed` bucket and they still wait, otherwise only the count; one key a week (`review:<ISO week>`), after the backup row and before topics; a tap asks HQ to go through the queue and change nothing | "811 to review, 603 would pass", "811 tasks wait for review" |
 
 Nothing is suggested before 06:00 or from 22:00 in the owner's zone, or when nothing is pending.
 `POST /api/suggestions/now/answer { key, kind, answer }` takes `tapped`, `dismissed`, or (open matters only) `done`. The rows

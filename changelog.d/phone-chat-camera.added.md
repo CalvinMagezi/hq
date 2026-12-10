@@ -1,0 +1,1 @@
+**The chat can take a photo.** The Add sheet's camera tile now opens the camera (it used to open the gallery under a camera icon), and the gallery has its own "A photo" tile. A photo of a receipt, a price list or a stock shelf goes straight into the message, and HQ reads it like any other picture. The camera is asked for once if it has not been allowed yet.

@@ -148,7 +148,24 @@ fn pass(db: &Database, hosts: Vec<hq_tools::agent_host::Host>) -> Result<(usize,
     let mut live = HashSet::new();
     let mut raised = 0;
     for host in hosts {
-        let Ok(look) = host.desk() else { continue };
+        let look = match host.desk() {
+            Ok(look) => {
+                // It knows the question: any earlier refusal for being too old no longer stands.
+                let _ = hq_db::host_builds::clear_refused(db, host.name());
+                look
+            }
+            Err(e) => {
+                // A host too old for the desktop look is raised as out of date (`host_builds::behind`).
+                if hq_tools::host_builds::behind::is_refusal(&e) {
+                    let _ = hq_db::host_builds::note_refused(
+                        db,
+                        host.name(),
+                        chrono::Utc::now().timestamp(),
+                    );
+                }
+                continue;
+            }
+        };
         let read = read_look(host.name(), &look);
         if !read.answered {
             continue;

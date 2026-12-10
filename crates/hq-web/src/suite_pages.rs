@@ -1,0 +1,147 @@
+//! `/api/suite/pages` and `/api/suite/page`: a deck, document or sheet note as the pages a person
+//! would see, drawn locally by the engine that writes the PDF (`hq_suite_adapter::look`, the same
+//! pictures `office_export png` saves). The apps show them beside the note's own view, so the
+//! owner sees what HQ made without opening Word, Excel or PowerPoint.
+//!
+//! One render makes every page, so the pages of the last few notes are kept for a few minutes,
+//! keyed by the note's size and time stamp: turning pages costs nothing and an edit shows at once.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
+
+use axum::extract::{Query, State};
+use axum::http::header;
+use axum::response::IntoResponse;
+use axum::routing::get;
+use axum::{Json, Router};
+use hq_suite_adapter::look::{self, Looked};
+use serde::Deserialize;
+use tokio::sync::Semaphore;
+
+use crate::WsState;
+use crate::error::ApiError;
+
+/// Pages drawn for one note, as `office_export png` draws them.
+const MAX_PAGES: usize = 12;
+/// Notes whose pages are kept at once.
+const KEEP: usize = 3;
+/// How long a kept render is trusted when the note has not changed.
+const FRESH: Duration = Duration::from_secs(600);
+
+/// One render at a time: drawing pages is heavy on a phone, and a second caller for the same
+/// note finds the first one's result waiting in the cache.
+static SLOT: Semaphore = Semaphore::const_new(1);
+
+type Stamp = (PathBuf, Option<SystemTime>, u64);
+
+struct Kept {
+    stamp: Stamp,
+    at: Instant,
+    looked: Arc<Looked>,
+}
+
+static CACHE: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+
+pub(crate) fn routes() -> Router<Arc<WsState>> {
+    Router::new()
+        .route("/api/suite/pages", get(pages_handler))
+        .route("/api/suite/page", get(page_handler))
+}
+
+#[derive(Deserialize)]
+pub(crate) struct PagesQuery {
+    path: String,
+    /// Which page, counted from 1.
+    n: Option<usize>,
+}
+
+fn kept(stamp: &Stamp) -> Option<Arc<Looked>> {
+    let mut cache = CACHE.lock().ok()?;
+    cache.retain(|k| k.at.elapsed() < FRESH);
+    cache
+        .iter()
+        .find(|k| &k.stamp == stamp)
+        .map(|k| k.looked.clone())
+}
+
+fn keep(stamp: Stamp, looked: Arc<Looked>) {
+    let Ok(mut cache) = CACHE.lock() else { return };
+    cache.retain(|k| k.stamp.0 != stamp.0);
+    if cache.len() >= KEEP {
+        cache.remove(0);
+    }
+    cache.push(Kept {
+        stamp,
+        at: Instant::now(),
+        looked,
+    });
+}
+
+/// The pages of the note at `rel`, from the cache when the note is unchanged.
+async fn looked_at(state: &WsState, rel: &str) -> Result<Arc<Looked>, ApiError> {
+    let plain = !rel.is_empty()
+        && rel.ends_with(".md")
+        && !rel.starts_with('/')
+        && !rel.split('/').any(|part| part == "..");
+    if !plain || !state.path_allowed(rel) {
+        return Err(ApiError::not_found());
+    }
+    let abs = state.vault_path.join(rel);
+    let meta = std::fs::metadata(&abs).map_err(|_| ApiError::not_found())?;
+    if !meta.is_file() {
+        return Err(ApiError::not_found());
+    }
+    let stamp: Stamp = (abs, meta.modified().ok(), meta.len());
+    if let Some(hit) = kept(&stamp) {
+        return Ok(hit);
+    }
+    let _turn = SLOT.acquire().await.map_err(ApiError::internal)?;
+    // Another caller may have drawn it while this one waited for its turn.
+    if let Some(hit) = kept(&stamp) {
+        return Ok(hit);
+    }
+    let (vault, rel) = (state.vault_path.clone(), rel.to_string());
+    let looked = tokio::task::spawn_blocking(move || look::render(&vault, &rel, MAX_PAGES))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::unprocessable(format!("{e:#}")))?;
+    let looked = Arc::new(looked);
+    keep(stamp, looked.clone());
+    Ok(looked)
+}
+
+/// How many pages the note has, what kind it is and what the layout measured.
+pub(crate) async fn pages_handler(
+    State(state): State<Arc<WsState>>,
+    Query(q): Query<PagesQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let looked = looked_at(&state, &q.path).await?;
+    Ok(Json(serde_json::json!({
+        "kind": looked.kind,
+        "pages": looked.pages,
+        "shown": looked.images.len(),
+        "warnings": looked.warnings,
+    })))
+}
+
+/// One page as a PNG.
+pub(crate) async fn page_handler(
+    State(state): State<Arc<WsState>>,
+    Query(q): Query<PagesQuery>,
+) -> Result<impl IntoResponse, ApiError> {
+    let looked = looked_at(&state, &q.path).await?;
+    let n = q.n.unwrap_or(1);
+    let png = n
+        .checked_sub(1)
+        .and_then(|i| looked.images.get(i))
+        .ok_or_else(ApiError::not_found)?
+        .clone();
+    Ok((
+        [
+            (header::CONTENT_TYPE, "image/png"),
+            (header::CACHE_CONTROL, "private, no-cache"),
+        ],
+        png,
+    ))
+}

@@ -47,7 +47,7 @@ pub(crate) const DRIVEN_FOR_SECS: i64 = 3600;
 
 /// Where the app's own terminals' host keeps its socket.
 pub fn terminals_dir() -> PathBuf {
-    crate::desk::desktop_dir().join("terminals")
+    hq_core::config::desktop_terminals_dir()
 }
 
 /// Where the typing stamps are kept.

@@ -9,6 +9,7 @@ import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqClient.HelperHost
 import example.hq.spike.data.HqClient.HelperRow
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.pollWhileShown
 import example.hq.spike.data.HqUnavailable
 import org.json.JSONObject
 import java.time.LocalDateTime
@@ -155,6 +156,8 @@ data class HelpersUi(
         return (rows.filter { !it.archived }.map { HelperWords.card(w, it, asks[it.id], now, lastWords[it.id]) } + edgeRuns.map { HelperWords.edgeCard(w, it, now) })
             .sortedWith(HelperWords.order)
     }
+    /** HQ did not answer and no list was ever read, so a blank screen would read as "no helpers". */
+    val unanswered: Boolean get() = loaded && offline && rows.isEmpty() && edgeRuns.isEmpty()
     fun count(filter: HelperFilter) = cards.count { matches(it, filter) }
     val openCard: HelperCard? get() = open?.let { o -> cards.firstOrNull { it.id == o.id } }
 }
@@ -167,6 +170,7 @@ fun matches(card: HelperCard, filter: HelperFilter) = when (filter) {
 }
 
 class HelpersActions(
+    val onRefresh: () -> Unit = {},
     val onFilter: (HelperFilter) -> Unit = {},
     val onToggleFinished: () -> Unit = {},
     val onOpen: (String) -> Unit = {},
@@ -271,6 +275,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onHarness = ::chooseHarness,
         onNextHost = ::nextHost,
         onRefreshHosts = ::loadHosts,
+        onRefresh = { viewModelScope.launch { refresh() } },
         onStartSubmit = ::submitStart,
         onAttachOpen = ::openPicker,
         onAttachQuery = ::searchPicker,
@@ -455,12 +460,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        viewModelScope.launch {
-            while (true) {
-                if (!frozen) refresh()
-                delay(POLL_MS)
-            }
-        }
+        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
     }
 
     fun freeze(fixed: HelpersUi) {
@@ -533,10 +533,10 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     private fun watchScreen(id: String) {
         screenJob?.cancel()
         screenJob = viewModelScope.launch {
-            while (true) {
+            // Only while the app is in front: a helper's page left open must not read its screen all night.
+            pollWhileShown(SCREEN_MS) {
                 val lines = try { client.helperScreen(id).lines } catch (e: HqUnavailable) { null }
                 if (lines != null && !frozen) editOpen { if (it.id == id) it.copy(screen = lines) else it }
-                delay(SCREEN_MS)
             }
         }
     }

@@ -52,6 +52,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Host { .. }
         | Commands::Quota { .. }
         | Commands::SelfApply { .. }
+        | Commands::E2eWorker { .. }
         | Commands::Agents { .. }
         | Commands::Models { .. }
         | Commands::Github(_) => LiteRule::NotInLite,
@@ -243,6 +244,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         }
         Commands::Update(_)
         | Commands::UpdateDb { .. }
+        | Commands::E2eWorker { .. }
         | Commands::Net { .. }
         | Commands::Edge { .. } => {
             unreachable!("handled before config load")

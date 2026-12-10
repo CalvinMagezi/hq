@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -35,6 +34,7 @@ import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** A full-width green pill. Grey while it cannot be used; a spinner while [busy]. */
 @Composable
@@ -76,7 +76,7 @@ fun PlainField(label: String, value: String, hint: String, enabled: Boolean = tr
             BasicTextField(
                 value, onChange, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
                 textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
-                keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false),
+                keyboardOptions = HqKeyboard.Plain.copy(keyboardType = keyboard),
             )
         }
     }
@@ -106,7 +106,7 @@ fun SecretField(
                     value, onChange, fieldModifier.fillMaxWidth(), enabled = enabled, singleLine = true,
                     textStyle = HqType.Body.copy(color = Mts.Ink, fontFamily = FontFamily.Monospace, letterSpacing = 0.1.em), cursorBrush = SolidColor(Mts.Ink),
                     visualTransformation = if (show) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    keyboardOptions = HqKeyboard.Secret,
                 )
             }
         }

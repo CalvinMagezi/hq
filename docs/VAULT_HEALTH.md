@@ -136,3 +136,18 @@ the result of the move, instead of pointing it at the wrong one.
   there are. With 22,000 broken links, a vault far messier than a real one, the whole check takes
   about ten seconds; with a few hundred it is well under one. The check runs in the background
   and a screen never waits on a scan it did not ask for.
+
+## Notes that may be out of date
+
+A note can be well formed and still wrong because the world moved on. HQ works this out when it reads
+a note, from the note's own name, dates and text, and tells itself in one sentence when something
+says to check it first: the note says it is superseded (a `status` or `superseded_by` property, or a
+"Superseded" line at the bottom), a model or an import made it, it is dated in its name and that day
+is over a month ago, it names dates after its last edit that have passed, a newer note with the same
+name and a later date sits beside it, or nobody has touched it for four months. Daily entries such as
+digests, logs and meetings are never treated as a series, so an old one is not called replaced.
+
+Nothing is stored and nothing is written into the note. `hq vault freshness` is the dry run: how many
+notes carry each reason and a few examples of each, so you can see what HQ would say before it says
+it. Design and the rest of the plan (task relations, stored hints with Undo):
+`docs/architecture/background-alignment-2026-12-08.md`.

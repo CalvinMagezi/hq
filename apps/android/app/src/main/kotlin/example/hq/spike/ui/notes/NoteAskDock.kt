@@ -18,7 +18,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +43,7 @@ import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private val Small = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
@@ -82,7 +82,7 @@ internal fun NoteAskDock(card: NoteAskCard?, onAsk: (String) -> Unit, onOpenChat
                 value = draft, onValueChange = { draft = it },
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp)).background(Mts.Surface100).padding(horizontal = 16.dp, vertical = 12.dp),
                 textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.BrandGreen), maxLines = 4,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
+                keyboardOptions = HqKeyboard.Sentences.copy(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { send() }),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (draft.isEmpty()) Text(stringResource(R.string.vault_ask_about), style = HqType.Body, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)

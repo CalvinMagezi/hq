@@ -1,5 +1,6 @@
 use super::stream::handle_stream_json;
 use super::*;
+use futures::StreamExt;
 use hq_core::types::{ChatMessage, MessageRole, ToolCall, ToolDefinition};
 use serde_json::json;
 

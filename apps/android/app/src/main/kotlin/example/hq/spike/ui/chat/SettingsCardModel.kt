@@ -33,6 +33,9 @@ data class CardApplied(val card: SettingsCard, val summary: String, val undo: Ca
 object SettingsCards {
     /** Most cards one reply draws; HQ sends at most this many, and the app does not trust that. */
     const val MAX_PER_REPLY = 3
+
+    /** What each card last showed. A card is read again when it is drawn, but not within 20 seconds of the last read. */
+    val known = RowCache<SettingsCard>(ttlMs = 20_000L)
     private const val MAX_ROWS = 24
     private const val MAX_OPTIONS = 8
     private val ID = Regex("[a-z][a-z_]{0,31}")

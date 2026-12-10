@@ -41,6 +41,8 @@ public class HubService extends Service {
     private static final long FORCE_STOP_AFTER_MS = 20_000;
     private static final long MAX_LOG_BYTES = 5L << 20;
     private static final long RECOVER_MIN_GAP_MS = 5 * 60 * 1000L;
+    private static final long NOTICE_LOOK_MS = 2_000;
+    private static final long NOTICE_LOOK_AWAY_MS = 15_000;
     private static final String SIGN_IN_MARK = "#token=";
     private static final long MODE_FILE_MAX_BYTES = 64;
 
@@ -357,7 +359,9 @@ public class HubService extends Service {
                     shown = key;
                     getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(active));
                 }
-                Thread.sleep(2000);
+                // The words change when a start step or the link changes, which the screen shows within a second; the notice in the
+                // shade can lag by seconds, and with the screen away nobody is reading it, so it looks a few times a minute then.
+                Thread.sleep(example.hq.spike.data.PollWhileShownKt.beatMs(NOTICE_LOOK_MS, NOTICE_LOOK_AWAY_MS, example.hq.spike.update.AppVisibility.INSTANCE.getVisible()));
             } catch (InterruptedException e) {
                 return;
             } catch (RuntimeException e) {

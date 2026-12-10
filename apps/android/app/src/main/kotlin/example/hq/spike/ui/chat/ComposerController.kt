@@ -44,7 +44,7 @@ class ComposerController(
 
     fun queryPicker(query: String) {
         val kind = state.value.picker?.kind ?: return
-        state.update { s -> s.copy(picker = s.picker?.copy(query = query, loading = true)) }
+        state.update { s -> s.copy(picker = s.picker?.copy(query = query, loading = true, failed = false)) }
         runSearch(kind, query, wait = true)
     }
 
@@ -52,6 +52,7 @@ class ComposerController(
         search?.cancel()
         search = scope.launch {
             if (wait) delay(SEARCH_WAIT_MS)
+            var failed = false
             val found = try {
                 if (kind == ContextRef.Kind.Note) {
                     if (query.isBlank()) emptyList() else client.searchNotes(query).map { (path, title, _) -> ContextRef(kind, path, title.ifBlank { NoteRefs.title(path) }) }
@@ -59,15 +60,17 @@ class ComposerController(
                     client.searchTasks(query).map { (id, title, _) -> ContextRef(kind, id, title) }
                 }
             } catch (e: HqUnavailable) {
+                failed = true
                 emptyList()
             }
-            state.update { s -> s.copy(picker = s.picker?.takeIf { it.kind == kind && it.query == query }?.copy(results = found, loading = false) ?: s.picker) }
+            state.update { s -> s.copy(picker = s.picker?.takeIf { it.kind == kind && it.query == query }?.copy(results = found, loading = false, failed = failed) ?: s.picker) }
         }
     }
 
     fun choose(item: ContextRef) {
         search?.cancel()
-        state.update { s -> s.copy(picker = null, contexts = if (item in s.contexts) s.contexts else (s.contexts + item).takeLast(MAX_CONTEXT)) }
+        // The next thing to do is write the question: the message box takes focus and the keyboard comes up.
+        state.update { s -> s.copy(picker = null, focusDraft = s.focusDraft + 1, contexts = if (item in s.contexts) s.contexts else (s.contexts + item).takeLast(MAX_CONTEXT)) }
     }
 
     fun removeContext(item: ContextRef) = state.update { it.copy(contexts = it.contexts - item) }

@@ -32,6 +32,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private const val CHIP_NAME_LINES = 1
 
@@ -126,7 +127,7 @@ private fun AttachPicker(kind: AttachKind, form: StartForm, actions: HelpersActi
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (form.pickQuery.isEmpty()) Text(stringResource(hintWords(kind)), style = HqType.Body, color = Mts.InkMuted)
-            BasicTextField(form.pickQuery, actions.onAttachQuery, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), singleLine = true)
+            BasicTextField(form.pickQuery, actions.onAttachQuery, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), singleLine = true, keyboardOptions = HqKeyboard.Search, keyboardActions = HqKeyboard.searchActions())
         }
         if (form.pickQuery.isNotBlank() && form.pickResults.isEmpty()) Text(stringResource(R.string.helpers_attach_none), style = HqType.BodySm, color = Mts.InkMuted)
         form.pickResults.forEach { found ->

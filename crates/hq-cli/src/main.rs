@@ -17,6 +17,11 @@ mod dispatch;
 mod render;
 
 fn main() -> Result<()> {
+    // The engine worker comes first, before any env file, config, tracing or runtime: it reads web
+    // pages, so it gets none of HQ's state, and its stdout carries protocol lines only.
+    if std::env::args().nth(1).as_deref() == Some("e2e-worker") {
+        std::process::exit(commands::e2e_worker::run(std::env::args().skip(2)));
+    }
     android_runtime::init();
     // Load .env files BEFORE spawning any tokio threads, so set_var is safe.
     // `update` and `update-db` run as root from a timer: a .env in the current

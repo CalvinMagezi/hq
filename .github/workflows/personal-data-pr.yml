@@ -1,0 +1,90 @@
+name: Personal-data scan (pull requests)
+
+# The private denylist is a repository secret. ci.yml cannot read it on a pull request without
+# handing it to whatever code the pull request changes (this repository is public), so until now it
+# only ran after a merge and a leak turned main red first. This workflow runs from main after a
+# CI run starts on a pull request from this repository. It never executes anything from the pull
+# request: the scan script and baseline come from main, the pull request's files are only read as
+# text, and the result is posted as a commit status. To make it block auto-merge, add the status
+# `Personal-data scan (private denylist, PR)` to the required checks of main.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [requested]
+
+permissions: {}
+
+jobs:
+  scan:
+    name: Scan the pull request against the private denylist
+    # Only our own pull requests: a fork's files are never checked out here, and nothing runs for a push.
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # checkout only
+      statuses: write # the one status this workflow posts
+    env:
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      ACTOR: ${{ github.event.workflow_run.actor.login }}
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      CONTEXT: "Personal-data scan (private denylist, PR)"
+    steps:
+      - name: Mark it pending
+        run: |
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f state=pending -f context="$CONTEXT" \
+            -f description="Scanning the pull request files" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID"
+
+      # The trusted copy: main, where this workflow file itself lives.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+
+      # The pull request's files, as data. Nothing in this directory is run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: pr
+          persist-credentials: false
+
+      - name: Scan
+        id: scan
+        env:
+          PERSONAL_DENYLIST: ${{ secrets.PERSONAL_DENYLIST }}
+        run: |
+          set +e
+          if [ "$ACTOR" = "dependabot[bot]" ]; then
+            echo "state=success" >> "$GITHUB_OUTPUT"
+            echo "text=Skipped for a dependency bump" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$PERSONAL_DENYLIST" ]; then
+            echo "state=failure" >> "$GITHUB_OUTPUT"
+            echo "text=The private denylist secret is empty, so nothing was checked" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The allow list and the baseline are main's, so a pull request cannot widen what is skipped.
+          cp trusted/.personal-data-allow pr/.personal-data-allow
+          cd pr
+          PERSONAL_BASELINE="$GITHUB_WORKSPACE/trusted/scripts/personal-data-baseline.txt" \
+            bash "$GITHUB_WORKSPACE/trusted/scripts/personal-data-scan.sh" > "$RUNNER_TEMP/scan.log" 2>&1
+          rc=$?
+          grep -v 'null byte' "$RUNNER_TEMP/scan.log" | grep -E '^(personal data in|personal-data-scan)' || true
+          if [ "$rc" -eq 0 ]; then
+            echo "state=success" >> "$GITHUB_OUTPUT"
+            echo "text=No personal data found" >> "$GITHUB_OUTPUT"
+          else
+            echo "state=failure" >> "$GITHUB_OUTPUT"
+            echo "text=Personal data in the pull request files, see the run log" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Post the result
+        if: always()
+        env:
+          STATE: ${{ steps.scan.outputs.state || 'failure' }}
+          TEXT: ${{ steps.scan.outputs.text || 'The scan did not finish' }}
+        run: |
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f state="$STATE" -f context="$CONTEXT" \
+            -f description="$TEXT" -f target_url="$GITHUB_SERVER_URL/$REPO/actions/runs/$GITHUB_RUN_ID"

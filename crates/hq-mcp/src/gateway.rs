@@ -2153,4 +2153,23 @@ mod tests {
             assert!(!SESSION_ALLOWLIST.contains(&tool), "{tool}");
         }
     }
+
+    /// The tools the supervisor answers for a helper without a dialog are tools its own token
+    /// may call, and none of the ones that push work out.
+    #[test]
+    fn the_tools_answered_without_a_dialog_are_on_the_session_list() {
+        for tool in hq_tools::harness_session::policy::OWN_TOOLS_WITHOUT_ASKING {
+            assert!(SESSION_ALLOWLIST.contains(tool), "{tool}");
+        }
+        for tool in [
+            "harness_session_publish",
+            "harness_session_request_merge",
+            "agent_delegate",
+        ] {
+            assert!(
+                !hq_tools::harness_session::policy::OWN_TOOLS_WITHOUT_ASKING.contains(&tool),
+                "{tool} still asks"
+            );
+        }
+    }
 }

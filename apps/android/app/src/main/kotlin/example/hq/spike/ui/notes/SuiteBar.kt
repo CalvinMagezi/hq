@@ -46,6 +46,7 @@ import example.hq.spike.data.suiteOffload
 import example.hq.spike.data.suiteShrink
 import example.hq.spike.data.suiteSinks
 import example.hq.spike.data.suiteUndo
+import example.hq.spike.ui.theme.HqKeyboard
 
 /** What a note says about the file it was made from, read from its front matter. */
 data class SuiteSource(val path: String)
@@ -181,7 +182,7 @@ private fun KeepInSinkDialog(sinks: List<SinkInfo>, onDismiss: () -> Unit, onKee
                 sinks.forEach { s ->
                     BarButton((if (s.id == chosen) "● " else "○ ") + s.id) { chosen = s.id }
                 }
-                if (sinks.isNotEmpty()) OutlinedTextField(code, { code = it.uppercase() }, label = { Text(stringResource(R.string.cold_code_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (sinks.isNotEmpty()) OutlinedTextField(code, { code = it.uppercase() }, label = { Text(stringResource(R.string.cold_code_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Code)
             }
         },
         confirmButton = {
@@ -197,7 +198,7 @@ private fun RecoveryCodeDialog(title: String, go: String, onDismiss: () -> Unit,
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(code, { code = it.uppercase() }, label = { Text(stringResource(R.string.cold_code_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+        text = { OutlinedTextField(code, { code = it.uppercase() }, label = { Text(stringResource(R.string.cold_code_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Code) },
         confirmButton = { TextButton(onClick = { onGo(code.trim()) }, enabled = code.isNotBlank()) { Text(go) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cold_cancel)) } },
     )
