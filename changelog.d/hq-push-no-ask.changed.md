@@ -1,1 +1,0 @@
-A helper's push of its own `hq/` branch, and `harness_session_publish`, no longer stop for an owner card by default. The host's own checks still apply. Set `publish.ask_first: true` to get the old card back for repositories not on the list.
