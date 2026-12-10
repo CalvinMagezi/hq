@@ -123,6 +123,20 @@ fn ref_word(w: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
 }
 
+/// A branch under `hq/`, named plainly: no refspec (`:`), no force (`+`), no option.
+fn hq_branch(w: &str) -> bool {
+    const MAX_CHARS: usize = 80;
+    w.strip_prefix("hq/").is_some_and(|name| {
+        !name.is_empty()
+            && w.len() <= MAX_CHARS
+            && !name.contains("..")
+            && !name.starts_with(['-', '/', '.'])
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-/.".contains(c))
+    })
+}
+
 fn commit_message(w: &str) -> bool {
     !w.is_empty() && w.chars().count() <= MAX_MESSAGE_CHARS && !w.starts_with('-')
 }
@@ -168,6 +182,14 @@ fn git(rest: &[&str]) -> Option<String> {
                 && refs.len() == 1
                 && branch_name(refs[0])
         }
+        // The owner's rule: HQ's own `hq/` branches go out without a card; any other push, a
+        // force, a delete or a refspec still asks.
+        "push" => match rest {
+            [remote, branch] | ["-u" | "--set-upstream", remote, branch] => {
+                ref_word(remote) && hq_branch(branch)
+            }
+            _ => false,
+        },
         "cherry-pick" => matches!(rest, [rev] if branch_name(rev)),
         "restore" => match rest {
             ["--staged", paths @ ..] => {

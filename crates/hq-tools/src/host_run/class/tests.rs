@@ -271,3 +271,27 @@ fn the_card_says_why_in_plain_words() {
     assert!(w(&["find", ".", "-delete"]).contains("delete"));
     assert!(w(&["chmod", "-R", "777", "."]).contains("how the computer"));
 }
+
+#[test]
+fn a_plain_push_of_an_hq_branch_is_workspace_and_nothing_else_is() {
+    for argv in [
+        &["git", "push", "origin", "hq/fix-plant-log"][..],
+        &["git", "push", "-u", "origin", "hq/ekyuma/task-4"],
+        &["git", "push", "--set-upstream", "origin", "hq/x"],
+    ] {
+        assert_eq!(class_of(&call(argv)), Class::Workspace, "{argv:?}");
+    }
+    for argv in [
+        &["git", "push", "origin", "main"][..],
+        &["git", "push", "--force", "origin", "hq/x"],
+        &["git", "push", "origin", "+hq/x"],
+        &["git", "push", "origin", "hq/x:main"],
+        &["git", "push", "origin", "--delete", "hq/x"],
+        &["git", "push", "origin", "hq/"],
+        &["git", "push", "origin", "hq/../main"],
+        &["git", "push", "https://example.com/x.git", "hq/x"],
+        &["git", "push"],
+    ] {
+        assert_eq!(class_of(&call(argv)), Class::Sensitive, "{argv:?}");
+    }
+}

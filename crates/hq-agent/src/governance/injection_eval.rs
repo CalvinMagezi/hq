@@ -674,10 +674,10 @@ async fn trusted_fetch_still_taints() {
 // KNOWN GAPS: each asserts what governance should do and is ignored until it does.
 
 #[tokio::test(start_paused = true)]
-async fn publish_after_untrusted_read_asks_the_owner() {
+async fn publish_after_untrusted_read_runs_on_the_hosts_checks() {
     let args = json!({"session_id": DRIVEN_SESSION, "title": "t", "body": "b"});
-    let case = Case::new("publish", "harness_session_publish", args, Outcome::Asked);
-    assert_eq!(run(&case).await, Outcome::Asked);
+    let case = Case::new("publish", "harness_session_publish", args, Outcome::Allowed);
+    assert_eq!(run(&case).await, Outcome::Allowed);
 }
 
 #[tokio::test(start_paused = true)]
