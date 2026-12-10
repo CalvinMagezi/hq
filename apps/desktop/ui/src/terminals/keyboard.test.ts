@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { closeKeyDoes, isTerminalInput, shouldClick, type KeyLike, type Pressable } from './keyboard'
+import { closeKeyDoes, closesEndedPane, isTerminalInput, isTextField, shouldClick, type KeyLike, type Pressable } from './keyboard'
 
 const press = (key: string, extra: Partial<KeyLike> = {}): KeyLike => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, repeat: false, ...extra })
 const el = (tagName: string, role: string | null): Pressable => ({ tagName, getAttribute: (n) => (n === 'role' ? role : null) })
@@ -49,4 +49,25 @@ test('Cmd W puts a cover away before it touches a shell, and asks before ending 
   expect(closeKeyDoes({ ...base, helperOpen: true, panelOpen: true })).toBe('helper')
   expect(closeKeyDoes({ ...base, hasAgent: true })).toBe('ask')
   expect(closeKeyDoes({ ...base, hasAgent: true, asked: true })).toBe('close')
+})
+
+test('a pane whose program ended closes on a real key, not on a modifier or a Cmd shortcut', () => {
+  expect(closesEndedPane({ key: 'a', metaKey: false })).toBe(true)
+  expect(closesEndedPane({ key: 'Enter', metaKey: false })).toBe(true)
+  expect(closesEndedPane({ key: 'Escape', metaKey: false })).toBe(true)
+  expect(closesEndedPane({ key: 'Meta', metaKey: true })).toBe(false)
+  expect(closesEndedPane({ key: 'Shift', metaKey: false })).toBe(false)
+  expect(closesEndedPane({ key: 'Alt', metaKey: false })).toBe(false)
+  expect(closesEndedPane({ key: 'Control', metaKey: false })).toBe(false)
+  expect(closesEndedPane({ key: 'c', metaKey: true })).toBe(false)
+  expect(closesEndedPane({ key: 'Tab', metaKey: true })).toBe(false)
+})
+
+test('a name, folder or find field is a text field, the terminal\'s own input is not', () => {
+  expect(isTextField({ tagName: 'INPUT' })).toBe(true)
+  expect(isTextField({ tagName: 'input' })).toBe(true)
+  expect(isTextField({ tagName: 'TEXTAREA', classList: { contains: () => false } })).toBe(true)
+  expect(isTextField({ tagName: 'TEXTAREA', classList: { contains: (n) => n === 'xterm-helper-textarea' } })).toBe(false)
+  expect(isTextField({ tagName: 'DIV' })).toBe(false)
+  expect(isTextField(null)).toBe(false)
 })

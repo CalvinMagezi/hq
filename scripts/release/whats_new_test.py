@@ -87,6 +87,20 @@ class WhatsNew(unittest.TestCase):
         entries = generate(r, 20)["releases"][0]["entries"]
         self.assertEqual([e["text"] for e in entries], ["Something people notice"])
 
+    def test_a_conventional_title_loses_its_type_and_work_about_the_work_is_left_out(self):
+        r = self.repo
+        r.commit("fix(desktop): start the helper host with the tool folders on PATH (#1)", path="crates/hq-core/src/lib.rs")
+        r.commit("feat: the chat keeps its place (#2)")
+        r.commit("Audit: the assistant, agents working together, and scale (#3)")
+        r.commit("Docs and website: one chat, topics and Undo (#4)")
+        r.commit("Code health: drop unused deps (#5)")
+        r.commit("Fixed a real problem (#6)")
+        entries = generate(r, 20)["releases"][0]["entries"]
+        self.assertEqual(
+            [(e["area"], e["text"]) for e in entries],
+            [("desktop", "Start the helper host with the tool folders on PATH"), ("hq", "The chat keeps its place"), ("hq", "Fixed a real problem")],
+        )
+
     def test_a_pull_request_line_replaces_the_title_and_can_hide_it(self):
         r = self.repo
         r.commit("Wave 3 plumbing (#4)")

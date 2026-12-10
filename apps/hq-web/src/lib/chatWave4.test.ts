@@ -33,6 +33,9 @@ test('Stop goes over HTTP when the socket is down, and fails only when neither r
 test('each connection state has its own banner and failure line', () => {
   expect(bannerKey('connected', false)).toBeNull()
   expect(bannerKey('starting', false)).toBe('chat_banner_starting')
+  // "The reply goes on" is only said while a reply is running.
+  expect(bannerKey('reconnecting', false, true)).toBe('chat_banner_reconnecting')
+  expect(bannerKey('reconnecting', false, false)).toBe('chat_banner_reconnecting_idle')
   expect(bannerKey('unreachable', true)).toBe('chat_banner_shared')
   expect(stopFailureKey('offline')).toBe('fail_stop_reply_offline')
   expect(sendFailureKey('unreachable')).toBe('fail_send_message_unreachable')

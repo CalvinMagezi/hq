@@ -55,3 +55,20 @@ export function closeKeyDoes(s: { helperOpen: boolean; panelOpen: boolean; hasAg
   if (s.panelOpen) return 'panel'
   return s.hasAgent && !s.asked ? 'ask' : 'close'
 }
+
+/** Keys that are only a modifier (or a key with no character yet). Pressing one is how a shortcut starts, not a reply. */
+const BARE_MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock', 'Fn', 'FnLock', 'NumLock', 'ScrollLock', 'Hyper', 'Super', 'Dead', 'Process', 'Unidentified'])
+
+/** Whether a key press closes a pane whose program already ended ("Press any key to close"). A modifier on its own does
+ * not, nor does anything held with Cmd: those are the person starting Cmd C to copy the message, or Cmd Tab to leave. */
+export function closesEndedPane(e: { key: string; metaKey: boolean }): boolean {
+  return !e.metaKey && !BARE_MODIFIERS.has(e.key)
+}
+
+/** Whether an element is a field the person types words into (a name, the folder, the find bar), as opposed to the
+ * terminal's own hidden input. The page's capture-phase keys must leave what is typed there alone. */
+export function isTextField(el: { tagName?: string; classList?: { contains(name: string): boolean } } | null | undefined): boolean {
+  const tag = el?.tagName?.toUpperCase()
+  if (tag === 'INPUT' || tag === 'SELECT') return true
+  return tag === 'TEXTAREA' && !isTerminalInput(el)
+}

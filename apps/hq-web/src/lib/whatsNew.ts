@@ -68,8 +68,16 @@ export function unseenReleases(doc: WhatsNewDoc, seen: number | null): WhatsNewR
   return doc.releases.filter((r) => r.build > seen && r.entries.length > 0)
 }
 
-/** Lines of several releases as one list per area, in the order phone, desktop, engine, HQ; a line said twice is said once. */
-export function groupByArea(releases: WhatsNewRelease[]): Array<{ area: WhatsNewArea; lines: WhatsNewEntry[] }> {
+/**
+ * The headings in the order the reader cares about: the phone first, except inside the desktop app (it marks
+ * its window `data-hq-shell="desktop"`, crates/hq-desktop/src/window.rs), where its own lines come first.
+ */
+export function areaOrder(inDesktopApp: boolean = typeof document !== 'undefined' && document.documentElement.dataset.hqShell === 'desktop'): WhatsNewArea[] {
+  return inDesktopApp ? ['desktop', 'phone', 'engine', 'hq'] : AREA_ORDER
+}
+
+/** Lines of several releases as one list per area, in the order phone, desktop, engine, HQ (desktop first in the desktop app); a line said twice is said once. */
+export function groupByArea(releases: WhatsNewRelease[], order: WhatsNewArea[] = areaOrder()): Array<{ area: WhatsNewArea; lines: WhatsNewEntry[] }> {
   const seen = new Set<string>()
   const by = new Map<WhatsNewArea, WhatsNewEntry[]>()
   for (const r of releases) {
@@ -80,7 +88,7 @@ export function groupByArea(releases: WhatsNewRelease[]): Array<{ area: WhatsNew
       by.set(e.area, [...(by.get(e.area) ?? []), e])
     }
   }
-  return AREA_ORDER.filter((a) => by.has(a)).map((area) => ({ area, lines: by.get(area) ?? [] }))
+  return order.filter((a) => by.has(a)).map((area) => ({ area, lines: by.get(area) ?? [] }))
 }
 
 /** Keeps the first `max` lines of the grouped list and says how many were left out. */

@@ -41,6 +41,7 @@ export function reorderable(
     const start = axis === 'x' ? down.clientX : down.clientY
     let moved = false
     let index = -1
+    let cancelled = false
     const others = () => [...list.querySelectorAll<HTMLElement>(item)].filter((o) => o !== el)
     const pos = (e: PointerEvent) => (axis === 'x' ? e.clientX : e.clientY)
     const mark = (found: HTMLElement[], at: number) => {
@@ -48,12 +49,21 @@ export function reorderable(
       if (at < found.length) found[at]?.classList.add('drop-before')
       else found[found.length - 1]?.classList.add('drop-after')
     }
+    // Escape gives the drag up, as in Finder: the item stays where it was when the pointer lets go.
+    const onKey = (k: KeyboardEvent) => {
+      if (k.key !== 'Escape' || !moved) return
+      cancelled = true
+      index = -1
+      for (const o of list.querySelectorAll<HTMLElement>(item)) o.classList.remove('drop-before', 'drop-after')
+    }
     const move = (e: PointerEvent) => {
+      if (cancelled) return
       if (!moved && Math.abs(pos(e) - start) < DRAG_FROM) return
       if (!moved) {
         moved = true
         active = true
         el.setPointerCapture(down.pointerId)
+        el.ownerDocument.addEventListener('keydown', onKey, true)
         el.classList.add('dragging')
         list.classList.add('reordering')
       }
@@ -66,6 +76,7 @@ export function reorderable(
       mark(found, index)
     }
     const end = (e: PointerEvent) => {
+      el.ownerDocument.removeEventListener('keydown', onKey, true)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', end)
       el.removeEventListener('pointercancel', end)

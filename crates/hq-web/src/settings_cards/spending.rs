@@ -18,6 +18,9 @@ const BACKGROUND: &str = "background_run";
 /// A card with more budgets than this shows the first ones; the page has the rest.
 const MAX_ROWS: usize = 4;
 const NOTE: &str = "Lower only. To raise a limit, open Spending: it asks for your screen lock.";
+/// With no limit set there is nothing to lower: the card says so and points at the page that sets one.
+const NOTE_NONE: &str =
+    "No spending limit is set. To set one, open Spending: it asks for your screen lock.";
 
 fn period(p: BudgetPeriod) -> &'static str {
     match p {
@@ -76,11 +79,12 @@ pub(super) fn view(_state: &WsState) -> CardView {
             cap,
         ));
     }
+    let note = if list.is_empty() { NOTE_NONE } else { NOTE };
     CardView {
         id: Card::Spending.id().into(),
         title: Card::Spending.title().into(),
         rows: list,
-        note: Some(NOTE.into()),
+        note: Some(note.into()),
         more: Card::Spending.more_link().into(),
     }
 }

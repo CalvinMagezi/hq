@@ -25,6 +25,13 @@ describe('plain text from markdown', () => {
     expect(plainText('- one\n- two\n1. three\n> quoted')).toBe('one two three quoted')
   })
 
+  test('reads a task list and a table without their boxes and dividers', () => {
+    expect(plainText('- [ ] confirm price\n- [x] call Peter')).toBe('confirm price call Peter')
+    expect(plainText('| Item | Price |\n|---|:--:|\n| Matooke | 12000 |')).toBe('Item Price Matooke 12000')
+    expect(plainText('Above\n\n---\n\nBelow')).toBe('Above Below')
+    expect(plainText('a - b -- c')).toBe('a - b -- c')
+  })
+
   test('leaves snake_case words alone and reads _emphasis_', () => {
     expect(plainText('set main_branch to _this_ value')).toBe('set main_branch to this value')
   })

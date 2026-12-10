@@ -117,6 +117,7 @@ sheet.replaceSync('.a-rail, .a-nav { display: none !important; } \
 .a-clock { display: none !important; } \
 @container app (max-width: 359px) { .a-top-gear { display: none !important; } }'); \
 document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; \
+document.documentElement.dataset.hqShell = 'desktop'; \
 } catch (e) {} })();";
 
 /// The script that takes a window already showing HQ to `path` without loading it again, so a
@@ -497,6 +498,9 @@ mod tests {
         for hidden in [".a-rail", ".a-nav", ".a-top-gear", ".a-clock"] {
             assert!(ONE_NAVIGATION_SCRIPT.contains(hidden));
         }
+        // The page is told it is in the app, which the What's new list reads to put Desktop first.
+        assert!(ONE_NAVIGATION_SCRIPT.contains("dataset.hqShell = 'desktop'"));
+        assert!(web("src/lib/whatsNew.ts").contains("dataset.hqShell === 'desktop'"));
         // The header is kept and nothing leaves the page.
         assert!(!ONE_NAVIGATION_SCRIPT.contains(".a-top {"));
         for out in ["fetch", "XMLHttpRequest", "http", "invoke", "__TAURI"] {
