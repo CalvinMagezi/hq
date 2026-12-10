@@ -77,7 +77,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
 
   const items = approvalsForThread(list.data ?? [], threadId, sessionIds)
   for (const i of items) if (i.state === 'pending') seenPending.current.add(i.id)
-  const pending = items.filter((i) => i.state === 'pending')
+  // An answer given here counts at once: the card is no longer live while the list catches up, so it cannot be tapped twice.
+  const pending = items.filter((i) => i.state === 'pending' && !outcomes[i.id])
   // One live Allow once per screen: while the pane shows Needs you the thread keeps only stubs, and otherwise only the oldest request is live.
   const pane = usePane(threadId)
   const { live, stubs: waitingStubs } = liveAndStubs(pending, paneShowsRequests(pane))
@@ -94,8 +95,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     enabled: hasSandboxGrant,
     retry: false,
   })
-  const resolved = items.filter((i) => i.state !== 'pending' && outcomes[i.id]).slice(-RESOLVED_SHOWN)
-  const answered = items.filter((i) => i.state !== 'pending' && seenPending.current.has(i.id)).length
+  const resolved = items.filter((i) => outcomes[i.id]).slice(-RESOLVED_SHOWN)
+  const answered = items.filter((i) => (i.state !== 'pending' || outcomes[i.id]) && seenPending.current.has(i.id)).length
   const canKeepGoing = pending.length === 0 && waiting && answered !== 0
   const showSummary = answered !== 0 && !waiting
 
@@ -122,7 +123,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     }
   }
 
-  if (!threadId || (pending.length === 0 && answered === 0 && !waiting)) {
+  if (!threadId || (pending.length === 0 && answered === 0 && resolved.length === 0 && !waiting)) {
     return otherwise ? <div className="hq-slot">{otherwise}</div> : null
   }
   return (

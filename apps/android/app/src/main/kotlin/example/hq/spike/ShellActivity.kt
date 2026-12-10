@@ -608,8 +608,11 @@ class ShellActivity : ComponentActivity() {
             val notifUi = notifFacts?.let { NotifUi(it, ::turnOnNotifications) }
             var currentPlace by remember { mutableStateOf(start) }
             val watchedSessions = chatState.sessions.sessions.map { it.id }.toSet()
-            val chatNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId, watchedSessions)
             val chatResolved = resolvedOfChat(inboxState.resolved, chatState.threadId, watchedSessions)
+            // An answered card leaves at once, before the list catches up, so it cannot be answered twice or sit under its own outcome.
+            // ponytail: a refresh slower than RESOLVED_SHOW_MS shows the card again until it lands; the server's 409 covers a second tap.
+            val answeredIds = chatResolved.map { it.card.id }.toSet()
+            val chatNeeds = needsOfChat(inboxState.shownNeeds, chatState.threadId, watchedSessions).filter { it.id !in answeredIds }
             val hasChatNeeds = chatNeeds.isNotEmpty()
             val blockedByOtherSlot = example.hq.spike.ui.chat.LaterAskDecider.blockedByOtherSlot(
                 connected = shown is Connection.Connected,
