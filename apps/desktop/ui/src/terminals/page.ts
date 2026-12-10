@@ -16,6 +16,7 @@ import {
   parseDeskSpend,
   parseShift,
   readTimestamp,
+  reportIds,
   shiftSince,
   shouldShowShift,
   writeTimestamp,
@@ -282,7 +283,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     ])
     if (seq !== shiftSeq || stopped) return
     const report = shiftRes.status === 'fulfilled' ? parseShift(shiftRes.value) : parseShift(null)
-    const spendUsd = spendRes.status === 'fulfilled' ? parseDeskSpend(spendRes.value) : null
+    const spendUsd = spendRes.status === 'fulfilled' ? parseDeskSpend(spendRes.value, reportIds(report)) : null
     shiftState = { report, spendUsd, sinceMs: fromMs, nowMs, loading: false }
     paintShift()
   }

@@ -110,19 +110,25 @@ export function parseShift(raw: unknown): ShiftReport {
   }
 }
 
-/** Sums `spent_usd` from `desk_spend` defensively; returns `null` when spend is missing or zero. */
-export function parseDeskSpend(raw: unknown): number | null {
+/** Sums `spent_usd` of the desks in `ids` (the desks in the report): HQ keeps each desk's whole
+ * spend, not what it spent in a time window. `null` when nothing is known or it is zero. */
+export function parseDeskSpend(raw: unknown, ids: ReadonlySet<string>): number | null {
   if (!isRecord(raw) || !Array.isArray(raw.sessions)) return null
   let total = 0
   let found = false
   for (const item of raw.sessions) {
-    if (!isRecord(item)) continue
+    if (!isRecord(item) || typeof item.session_id !== 'string' || !ids.has(item.session_id)) continue
     const spent = item.spent_usd
     if (typeof spent !== 'number' || !Number.isFinite(spent) || spent < 0) continue
     total += spent
     found = true
   }
   return found && total > 0 ? total : null
+}
+
+/** The session ids a report names, so spend is summed over those desks only. */
+export function reportIds(r: ShiftReport): Set<string> {
+  return new Set([...r.finished, ...r.failed, ...r.waiting].map((d) => d.sessionId))
 }
 
 export function isEmptyShift(r: ShiftReport): boolean {
@@ -169,10 +175,10 @@ export function formatWaitingSince(iso: string | undefined): string {
   return `since ${clock(new Date(ms))}`
 }
 
-/** `Spent $1.70 while you were away.`, or empty when spend is unknown. */
+/** `These desks have spent $1.70 in all.`, or empty when spend is unknown. */
 export function formatSpend(usd: number | null): string {
   if (usd === null || !Number.isFinite(usd) || usd <= 0) return ''
-  return `Spent $${usd.toFixed(2)} while you were away.`
+  return `These desks have spent $${usd.toFixed(2)} in all.`
 }
 
 /** Whether coming back to the window should open the Shift report automatically. */

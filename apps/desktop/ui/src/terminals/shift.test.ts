@@ -62,6 +62,8 @@ describe('parseShift', () => {
 })
 
 describe('parseDeskSpend', () => {
+  // s-9 is a desk outside the report: its spend must not be counted.
+  const IDS = new Set(['s-1', 's-2', 's-3', 's-4'])
   test('sums valid spent_usd values and ignores malformed entries', () => {
     expect(
       parseDeskSpend({
@@ -70,17 +72,18 @@ describe('parseDeskSpend', () => {
           { session_id: 's-2', spent_usd: 0.45, cap_usd: 5, paused: false },
           { session_id: 's-3', spent_usd: -1 },
           { session_id: 's-4', spent_usd: 'NaN' },
+          { session_id: 's-9', spent_usd: 40 },
           null,
         ],
-      }),
+      }, IDS),
     ).toBeCloseTo(1.7, 5)
   })
 
   test('returns null when spend is absent, empty, or zero', () => {
-    expect(parseDeskSpend(null)).toBeNull()
-    expect(parseDeskSpend({})).toBeNull()
-    expect(parseDeskSpend({ sessions: [] })).toBeNull()
-    expect(parseDeskSpend({ sessions: [{ session_id: 's-1', spent_usd: 0 }] })).toBeNull()
+    expect(parseDeskSpend(null, IDS)).toBeNull()
+    expect(parseDeskSpend({}, IDS)).toBeNull()
+    expect(parseDeskSpend({ sessions: [] }, IDS)).toBeNull()
+    expect(parseDeskSpend({ sessions: [{ session_id: 's-1', spent_usd: 0 }] }, IDS)).toBeNull()
   })
 })
 
@@ -119,7 +122,7 @@ describe('formatting helpers', () => {
     expect(formatWaitingSince('not-a-date')).toBe('')
     expect(formatWaitingSince(undefined)).toBe('')
 
-    expect(formatSpend(1.7)).toBe('Spent $1.70 while you were away.')
+    expect(formatSpend(1.7)).toBe('These desks have spent $1.70 in all.')
     expect(formatSpend(null)).toBe('')
     expect(formatSpend(0)).toBe('')
   })
