@@ -188,11 +188,12 @@ fun HqShell(
                 // The bar slides under the keyboard as it rises and comes back as it falls, so the message box never hops by the bar's height at either end.
                 val density = LocalDensity.current
                 val barPx = with(density) { (SlimBarHeight + SlimBarLine).toPx() } + WindowInsets.navigationBars.getBottom(density)
-                val keyboardCoversBar by remember(barPx) { derivedStateOf { ImeBar.covers(barPx, WindowInsets.ime.getBottom(density)) } }
+                val ime = WindowInsets.ime
+                val keyboardCoversBar by remember(barPx) { derivedStateOf { ImeBar.covers(barPx, ime.getBottom(density)) } }
                 if (!keyboardCoversBar) {
                     Box(Modifier.layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints)
-                        val height = ImeBar.height(placeable.height, WindowInsets.ime.getBottom(this))
+                        val height = ImeBar.height(placeable.height, ime.getBottom(this))
                         layout(placeable.width, height) { placeable.place(0, 0) }
                     }.clipToBounds()) {
                         BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
