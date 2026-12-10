@@ -91,19 +91,19 @@ const APPROVAL_WAIT: Duration = if cfg!(test) {
 } else {
     Duration::from_secs(60)
 };
-const APPROVAL_POLL: Duration = if cfg!(test) {
+pub(super) const APPROVAL_POLL: Duration = if cfg!(test) {
     Duration::from_millis(50)
 } else {
     Duration::from_secs(1)
 };
 /// How long a request, and the owner's answer to it, lasts.
-const APPROVAL_TTL_HOURS: i64 = 24;
+pub(super) const APPROVAL_TTL_HOURS: i64 = 24;
 /// Requests one chat may have waiting at once, so a looping model cannot flood the inbox.
-const MAX_WAITING_APPROVALS: i64 = 5;
+pub(super) const MAX_WAITING_APPROVALS: i64 = 5;
 /// Only requests from the last few hours count toward that cap. There is one long chat that never
 /// ends, so five cards left unanswered over a day would otherwise stop every later ask in it; a
 /// loop floods in seconds, and an owner who has been away for hours has not looped.
-const WAITING_COUNT_HOURS: i64 = 3;
+pub(super) const WAITING_COUNT_HOURS: i64 = 3;
 /// A waiting card this old gives way to a new one when the chat is at the cap.
 const STALE_CARD_MINUTES: i64 = 10;
 /// Approval scopes of web chats read `web:<thread>`; a session's `owner_thread` is the bare thread.
@@ -220,7 +220,7 @@ pub const STREAK_WINDOW_SECS: i64 = 30 * 60;
 /// Where a session asks the owner. Set only on sessions the owner drives from a chat; every
 /// other session (sub-agents of unattended work, daemon tasks, watches) has none and never asks.
 pub struct OwnerApproval {
-    db: Arc<Database>,
+    pub(super) db: Arc<Database>,
     /// Which chat the approvals belong to, set by the runtime and never by the model.
     scope: String,
     /// The owner's question when it was asked by voice, quoted at the top of each request.
@@ -397,7 +397,7 @@ impl OwnerApproval {
         })
     }
 
-    fn prefix(&self) -> String {
+    pub(super) fn prefix(&self) -> String {
         owner_approval_prefix(&self.scope)
     }
 

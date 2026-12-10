@@ -95,6 +95,21 @@ for itself (SSH and cloud keys, HQ's config and approval key), calls on an unatt
 sessions with no approval store. Code: `injection_verdict` in `governance/injection.rs`,
 `ask_instead_note` in `governance/governed_tool.rs`, `check_asked_noted` in `owner_approval.rs`.
 
+## HQ asking on its own (`owner_ask`)
+
+Most calls run without a card. When HQ decides something is the owner's to decide (spending
+their money, deleting or overwriting their work, publishing something in public, a choice only
+they can make), it calls `owner_ask` with a yes or no question. The card is an owner approval
+card of this chat (key `owner-approval:<scope>:owner_ask:<id>`), so it shows inline in the chat
+and in the Inbox, and Approve means yes, Dismiss means no.
+
+- Only a session with an approval store (the owner's own chat) has the tool. An unattended turn
+  is refused: nobody is there to answer.
+- The answer is read without being spent, so `check` with the id gives the same answer later.
+- A yes approves nothing else. No gate reads an `owner_ask` key, `needs_owner` is false for the
+  tool, and a test checks that a yes leaves every other call's gate at Ask.
+- It shares the cap of five waiting requests per chat with the approval cards.
+
 ## Folder allow
 
 An approval card for a command or an edit offers "Allow <folder> for this chat". Answering it

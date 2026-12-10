@@ -534,6 +534,13 @@ impl SessionBuilder {
                 crate::agents::ReportProgressTool::new().with_context(child_ctx.clone()),
             ));
         }
+        // Only a session the owner drives from a chat has an approval store, so only it can ask.
+        if let Some(approval) = &self.owner_approval {
+            tools.push(Box::new(crate::governance::OwnerAskTool::new(
+                approval.clone(),
+                taint.clone(),
+            )));
+        }
         tools
     }
 
