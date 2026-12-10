@@ -956,6 +956,132 @@ fn a_report_prefers_the_final_reply_and_falls_back_to_the_tail() {
 }
 
 #[test]
+fn a_helpers_own_report_replaces_its_screen_in_what_the_lead_is_told() {
+    let w = world();
+    child_of(&w.db, "hs-a", "hs-kid", "tk-2", 1);
+    let kid =
+        w.db.with_conn(|c| registry::get(c, "hs-kid"))
+            .unwrap()
+            .unwrap();
+    w.db.with_conn(|c| {
+        registry::settle::store_done_report(
+            c,
+            "hs-kid",
+            &registry::settle::DoneReport {
+                summary: "Migrated the schema".into(),
+                artifacts: vec!["db/migrate.sql".into()],
+            },
+        )
+    })
+    .unwrap();
+    report_to_parent(&w.db, &kid, "finished", SCREEN).unwrap();
+    let body =
+        w.db.with_conn(|c| t::list_comments(c, "tk-2"))
+            .unwrap()
+            .remove(0)
+            .body;
+    assert!(
+        body.contains("Its own report (report_done, as the helper worded it, not checked by HQ): \"Migrated the schema\"")
+            && body.contains("db/migrate.sql"),
+        "{body}"
+    );
+    assert!(!body.contains("391"), "the screen is not quoted: {body}");
+}
+
+#[test]
+fn a_screen_quoted_to_the_lead_says_it_is_the_screen() {
+    let w = world();
+    child_of(&w.db, "hs-a", "hs-kid", "tk-2", 1);
+    let kid =
+        w.db.with_conn(|c| registry::get(c, "hs-kid"))
+            .unwrap()
+            .unwrap();
+    report_to_parent(&w.db, &kid, "finished", "no marker here, just text").unwrap();
+    let body =
+        w.db.with_conn(|c| t::list_comments(c, "tk-2"))
+            .unwrap()
+            .remove(0)
+            .body;
+    assert!(body.contains("no report_done"), "{body}");
+}
+
+#[test]
+fn a_message_is_delivered_only_after_it_was_typed_and_a_failed_typing_leaves_it_waiting() {
+    let w = world();
+    session(&w.db, "hs-x", Some("tk-2"));
+    session(&w.db, "hs-y", Some("tk-2"));
+    w.db.with_conn(|c| t::add_message(c, "tk-2", "hs-x", "hs-y", "hello", None))
+        .unwrap();
+    let delivered_at = |db: &Database| {
+        db.with_conn(|c| Ok(t::list_comments(c, "tk-2")?.remove(0).delivered_at))
+            .unwrap()
+    };
+    let during = std::cell::Cell::new(None);
+    let failed = deliver_next(&w.db, "hs-y", |_| {
+        during.set(Some(delivered_at(&w.db)));
+        anyhow::bail!("the pane was gone")
+    });
+    assert!(failed.is_err());
+    assert_eq!(
+        during.take(),
+        Some(None),
+        "not delivered while it is being typed"
+    );
+    assert!(
+        delivered_at(&w.db).is_none(),
+        "a failed typing delivers nothing"
+    );
+    // Back in line at once, not after a lease.
+    let again = deliver_next(&w.db, "hs-y", |_| {
+        during.set(Some(delivered_at(&w.db)));
+        Ok(())
+    })
+    .unwrap();
+    assert!(again.is_some());
+    assert_eq!(during.take(), Some(None));
+    assert!(delivered_at(&w.db).is_some(), "typed, so delivered");
+}
+
+#[test]
+fn a_sender_is_told_when_its_message_expires_or_its_recipient_ends() {
+    let w = world();
+    session(&w.db, "hs-x", Some("tk-2"));
+    session(&w.db, "hs-y", Some("tk-2"));
+    session(&w.db, "hs-z", Some("tk-2"));
+    let (old, waiting) =
+        w.db.with_conn(|c| {
+            let old = t::add_message(c, "tk-2", "hs-x", "hs-y", "old", None)?;
+            let waiting = t::add_message(c, "tk-2", "hs-x", "hs-z", "waiting", None)?;
+            c.execute(
+                "UPDATE task_comments SET created_at = datetime('now', '-30 hours') WHERE id = ?1",
+                [old.id],
+            )?;
+            Ok((old, waiting))
+        })
+        .unwrap();
+    crate::harness_session::finish_record::note_undelivered(&w.db, Some("hs-z"));
+    crate::harness_session::finish_record::note_undelivered(&w.db, Some("hs-z"));
+    let notes: Vec<String> =
+        w.db.with_conn(|c| t::list_comments(c, "tk-2"))
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.kind == "comment")
+            .map(|m| m.body)
+            .collect();
+    assert_eq!(notes.len(), 2, "{notes:?}");
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains(&format!("Message {} ", old.id)) && n.contains("expired"))
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.contains(&format!("Message {} ", waiting.id)) && n.contains("ended before"))
+    );
+}
+
+#[test]
 fn a_spawn_from_a_session_becomes_a_delegation_of_the_same_work() {
     let (request, ignored) = spawn_as_delegation(&json!({
         "harness": "pi",

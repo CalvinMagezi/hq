@@ -98,6 +98,9 @@ struct HostPhase {
     screens: HashMap<String, String>,
     /// The commit each finished writer's folder is at, so a new one is named in its alert.
     heads: HashMap<String, GitHead>,
+    /// What the host found for the files a finished or ended session's task names. A session
+    /// missing here was not asked, or its host could not say.
+    files: HashMap<String, Vec<hq_host::FileFact>>,
 }
 
 /// Every host call of a sweep, under one deadline. Blocking (ssh, subprocesses),
@@ -132,6 +135,7 @@ fn gather_hosts(
 
     let mut screens = HashMap::new();
     let mut heads = HashMap::new();
+    let mut files = HashMap::new();
     for row in rows {
         // An exited pane is read once more: its last screen is the run's output.
         let readable = matches!(liveness(&polled, row), Liveness::Alive(_))
@@ -160,11 +164,31 @@ fn gather_hosts(
                 heads.insert(row.id.clone(), head);
             }
         }
+        // The files its task names, for the finish record: a helper without HQ tools cannot say
+        // what it left behind, so the host looks. A turn that ended or a process that did.
+        let ended = finished || exited_pane(&polled, row).is_some();
+        if ended && Instant::now() < deadline {
+            let wanted = db
+                .with_conn(|c| {
+                    Ok(hq_tools::harness_session::finish_record::wanted_files(
+                        c, row,
+                    ))
+                })
+                .unwrap_or_default();
+            if !wanted.is_empty()
+                && let Ok(found) = (resolve.as_ref())(&row.host)
+                    .map(within_budget)
+                    .and_then(|host| Ok(host.files(&row.agent_name, &wanted)?))
+            {
+                files.insert(row.id.clone(), found);
+            }
+        }
     }
     HostPhase {
         polled,
         screens,
         heads,
+        files,
     }
 }
 
@@ -410,6 +434,8 @@ struct Seen<'a> {
     dismissed: bool,
     /// The commit its folder is at, for a finished writer.
     head: Option<&'a GitHead>,
+    /// What the host found for the files its task names.
+    files: Option<&'a [hq_host::FileFact]>,
 }
 
 /// Store a live session's screen, keep its resume token current, and alert
@@ -427,6 +453,7 @@ fn sweep_alive(
         screen,
         dismissed,
         head,
+        files,
     } = seen;
     let db_arc = Arc::new(db.clone());
     // The previous sweep saw it blocked and this one does not: how long it waited.
@@ -465,7 +492,7 @@ fn sweep_alive(
             let rule = fleet.block_rule(db, row, driver_grace);
             alert_blocked(db, row, agent, screen, resolve, rule)
         }
-        AgentStatus::Done => alert_finished(db, row, agent, screen, head, fleet),
+        AgentStatus::Done => alert_finished(db, row, agent, screen, (head, files), fleet),
         _ => {}
     }
 }
@@ -626,6 +653,8 @@ async fn supervise(
         }
         Err(e) => tracing::warn!(error = %e, "session-supervisor: could not restore Drive"),
     }
+    // Messages that can no longer arrive (older than their 24 hours) are told to their senders.
+    hq_tools::harness_session::finish_record::note_undelivered(db, None);
     let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 100))?;
     let (rows, resolver, host_budget) = (running.clone(), resolve.clone(), sweep.host_budget);
     let tracked: HashSet<String> = running
@@ -673,6 +702,7 @@ async fn supervise(
                     screen,
                     dismissed,
                     head,
+                    files: phase.files.get(&row.id).map(Vec::as_slice),
                 };
                 sweep_alive(db, &row, seen, &resolve, sweep.driver_grace, &sweep.fleet);
                 stall::check(db, &row, &agent, screen, sweep.stall_after);
@@ -737,6 +767,18 @@ async fn supervise(
             Event::Exited
         };
         let link = record_on_task(db, &row, event);
+        // What it left behind, from facts HQ read: the last commit noted, and the files its task
+        // names if the host could still look at its folder.
+        hq_tools::harness_session::finish_record::note_undelivered(db, Some(&row.id));
+        hq_tools::harness_session::finish_record::write(
+            db,
+            &row,
+            hq_tools::harness_session::finish_record::When::Exit,
+            &hq_tools::harness_session::finish_record::Observed {
+                files: phase.files.get(&row.id).map(Vec::as_slice),
+                ..Default::default()
+            },
+        );
         // A worktree with nothing uncommitted goes; one with changes stays, and the message says where.
         let worktree = match (resolve.as_ref())(&row.host) {
             Ok(host) => {
