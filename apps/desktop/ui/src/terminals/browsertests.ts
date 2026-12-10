@@ -1,4 +1,4 @@
-// The Browser tests place of the back office. The runner that will fill it with live lanes
+// The Test lab room. The runner that will fill it with live lanes
 // (`browser.*` host methods, one tile per lane with Take over) has not landed, so today it shows what
 // the host can already say: terminals and helpers on this computer whose title or starter names a
 // browser test tool. That is a guess from words, not a test result, and the panel says so.

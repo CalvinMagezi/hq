@@ -98,8 +98,8 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
 }
 
 /// What the desktop shell adds to every page of HQ's web app it shows, before the page runs: the
-/// web app's own side rail and bottom bar are hidden. The window's sidebar is the one navigation
-/// (front office: Chat, Needs you, Notes and topics; back office: the workbench), so a second set of
+/// web app's own side rail and bottom bar are hidden. The window's spine is the one navigation
+/// (HQ, the floors and the rooms), so a second set of
 /// Vault and Chat links under it only contradicted it. The page's own header stays: its title, the
 /// connection line, Search, the balance and the gear that leads to Settings (which the gear shows from
 /// 360 px up here, since the rail that held it is gone; below that the "more" menu holds Settings and
