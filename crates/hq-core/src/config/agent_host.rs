@@ -292,10 +292,14 @@ pub struct PublishConfig {
     /// Off refuses every request.
     #[serde(default = "default_publish_enabled")]
     pub enabled: bool,
-    /// `<owner>/<repo>` names HQ opens pull requests for without asking. A repository not listed
-    /// asks the owner once (the answer lasts 30 days). Empty by default.
+    /// `<owner>/<repo>` names HQ opens pull requests for without asking when `ask_first` is on.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// Ask the owner once per repository not in `repos` before a helper's first pull request
+    /// there (the answer lasts 30 days). Off by default: the host's checks (never the default
+    /// branch, never forced, no CI or hook files, nothing shaped like a credential) are the gate.
+    #[serde(default)]
+    pub ask_first: bool,
     /// Most changed files in one publish. Clamped to 1..=CEILING_PUBLISH_FILES.
     #[serde(default = "default_publish_max_files")]
     pub max_files: u32,
@@ -349,6 +353,7 @@ impl Default for PublishConfig {
         Self {
             enabled: default_publish_enabled(),
             repos: Vec::new(),
+            ask_first: false,
             max_files: default_publish_max_files(),
             max_bytes: default_publish_max_bytes(),
             max_per_session_per_day: default_publish_per_day(),

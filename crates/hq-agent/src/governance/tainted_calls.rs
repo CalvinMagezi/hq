@@ -18,7 +18,6 @@ const NO_ASK_DENIED_TOOLS: &[&str] = &[
     "harness_session_resume",
     "agent_delegate",
     "harness_session_send",
-    "harness_session_publish",
 ];
 
 /// Bytes of path, query and fragment a tainted `web_fetch` may carry unasked. Ordinary page
@@ -157,9 +156,6 @@ pub(super) fn tainted_reason_for(
     }
     match tool {
         "harness_session_send" => Some("would type into a running coding agent".into()),
-        "harness_session_publish" => {
-            Some("would push a helper's branch and open a pull request".into())
-        }
         hq_tools::github::coder::CODER_TOOL if coder_brief(args) => {
             Some("would brief a coding job with words written after reading outside text".into())
         }
@@ -643,7 +639,6 @@ mod tests {
             "harness_session_handoff",
             "harness_session_resume",
             "agent_delegate",
-            "harness_session_publish",
         ] {
             assert!(
                 unasked_denial(tool, &json!({}), &taint, true).is_some(),

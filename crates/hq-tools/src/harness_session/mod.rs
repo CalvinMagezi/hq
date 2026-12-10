@@ -28,6 +28,7 @@ pub mod dismiss;
 pub mod error_screen;
 pub mod events;
 mod fallback;
+pub mod finish_record;
 pub mod fleet;
 mod folder_request;
 mod grant_guard;

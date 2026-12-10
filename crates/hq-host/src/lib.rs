@@ -6,11 +6,13 @@
 // The host runs coding agents in terminals and talks over Unix sockets, so it exists on Unix
 // only. On other platforms (HQ Lite on Windows) the crate keeps just the small pure helpers other
 // crates call, and the rest is a plain "not available" at their call sites.
+mod file_facts;
 mod names;
 pub mod presence;
 #[cfg(unix)]
 mod spawn_params;
 mod turn_record;
+pub use file_facts::{FileFact, FileState, MAX_HASHED_BYTES, MAX_PATHS as MAX_FILE_FACT_PATHS};
 pub use names::check_folder_name;
 pub use session_mcp::{
     OPENCODE_CONFIG_ENV, SESSION_MCP_SERVER, SESSION_TOKEN_ENV, SessionMcp, codex_flags,
@@ -56,6 +58,8 @@ mod events;
 mod exe_stamp;
 #[cfg(unix)]
 mod exec;
+#[cfg(unix)]
+mod files;
 #[cfg(unix)]
 mod gate;
 #[cfg(unix)]

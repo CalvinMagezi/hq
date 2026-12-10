@@ -123,6 +123,45 @@ fn ref_word(w: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c))
 }
 
+/// A branch under `hq/`, named plainly: no refspec (`:`), no force (`+`), no option.
+fn hq_branch(w: &str) -> bool {
+    const MAX_CHARS: usize = 80;
+    w.strip_prefix("hq/").is_some_and(|name| {
+        !name.is_empty()
+            && w.len() <= MAX_CHARS
+            && !name.contains("..")
+            && !name.starts_with(['-', '/', '.'])
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-/.".contains(c))
+    })
+}
+
+/// `https://github.com/<owner>/<repo>[.git]` and nothing else: no other host, scheme, login or path.
+fn github_url(w: &str) -> bool {
+    let Some(path) = w.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    matches!(path.split('/').collect::<Vec<_>>()[..], [owner, repo] if ref_word(owner) && repo_word(repo))
+}
+
+/// A repository or folder name: one plain segment, not hidden, not an option.
+fn repo_word(w: &str) -> bool {
+    const MAX_CHARS: usize = 100;
+    !w.is_empty()
+        && w.len() <= MAX_CHARS
+        && !w.starts_with(['-', '.'])
+        && w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+}
+
+/// A shallow clone depth, written as git takes it.
+fn depth(w: &str) -> bool {
+    const MAX_DEPTH: u32 = 1000;
+    w.parse::<u32>().is_ok_and(|d| (1..=MAX_DEPTH).contains(&d))
+}
+
 fn commit_message(w: &str) -> bool {
     !w.is_empty() && w.chars().count() <= MAX_MESSAGE_CHARS && !w.starts_with('-')
 }
@@ -167,6 +206,28 @@ fn git(rest: &[&str]) -> Option<String> {
                 .all(|w| matches!(**w, "--ff-only" | "--no-edit" | "--no-ff"))
                 && refs.len() == 1
                 && branch_name(refs[0])
+        }
+        // The owner's rule: HQ's own `hq/` branches go out without a card; any other push, a
+        // force, a delete or a refspec still asks.
+        "push" => match rest {
+            [remote, branch] | ["-u" | "--set-upstream", remote, branch] => {
+                ref_word(remote) && hq_branch(branch)
+            }
+            _ => false,
+        },
+        // A plain GitHub clone into this folder: no option that runs a program, sets config or
+        // writes elsewhere (`--upload-pack`, `-c`, `--template`, `--separate-git-dir`, submodules).
+        "clone" => {
+            let (rest, shallow_ok) = match rest {
+                ["--depth", d, tail @ ..] => (tail, depth(d)),
+                _ => (rest, true),
+            };
+            shallow_ok
+                && match rest {
+                    [url] => github_url(url),
+                    [url, name] => github_url(url) && repo_word(name),
+                    _ => false,
+                }
         }
         "cherry-pick" => matches!(rest, [rev] if branch_name(rev)),
         "restore" => match rest {

@@ -5837,3 +5837,12 @@ wn_row_title: "What's new"
 wn_row_body: "What each recent update changed."
 wn_row_act: "See what's new"
 wn_row_none: "This build has no list of changes."
+
+# Chat deck: desk tray above the composer and safe approval key labels
+chat_desks_header: "At their desks"
+chat_desks_more_waiting: "{n} more waiting"
+chat_desks_more_working: "{n} more working"
+chat_desks_more: "{n} more"
+approval_kbd_safe: "Enter"
+approval_kbd_allow_mac: "⌘↵"
+approval_kbd_allow_other: "Ctrl+↵"
