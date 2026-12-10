@@ -424,16 +424,7 @@ pub fn version_of(program: &Path, limit: Duration, sandbox: bool) -> Version {
 pub fn search_dirs(home: Option<&Path>, path_var: Option<&std::ffi::OsStr>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     if let Some(h) = home {
-        for rel in [
-            ".local/bin",
-            ".bun/bin",
-            ".npm-global/bin",
-            ".cargo/bin",
-            ".claude/local",
-            "bin",
-        ] {
-            dirs.push(h.join(rel));
-        }
+        dirs.extend(hq_core::machine::home_bin_dirs(h));
     }
     dirs.extend(
         ["/opt/homebrew/bin", "/usr/local/bin"]

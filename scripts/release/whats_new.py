@@ -35,6 +35,11 @@ LINE = re.compile(r"^[\s>*-]*whats-new(?:\((" + "|".join(AREAS) + r")\))?\s*:\s*
 HIDE = {"skip", "none", "no", "-", "n/a", "hidden"}
 # A title that starts like this is housekeeping, not something the owner would notice.
 HOUSEKEEPING = re.compile(r"^(ci|docs?|chore|tests?|release|bump|revert|refactor|build|merge|deps?)\b\s*[:(]", re.I)
+# Titles about the work rather than the product: an audit, a study, a code-health round, "Docs and website: ...".
+NOT_PRODUCT = re.compile(r"^(audit|study|code health|docs? and \w+|research)\b[^:]{0,30}:", re.I)
+# A conventional commit title, "fix(desktop): start the host", keeps what follows the colon. The scope, when it
+# is one of the headings, picks the heading; the type says nothing the owner needs.
+CONVENTIONAL = re.compile(r"^(feat|fix|perf|style)(?:\(([^)]*)\))?!?:\s*(.+)$", re.I)
 # Paths that never change what the owner sees.
 QUIET_PATHS = ("docs/", ".github/", "scripts/", "tests/", "changelog.d/", "release/", "deny.toml", "TECHDEBT.md")
 AREA_PREFIX = {"desktop": "desktop", "phone": "phone", "android": "phone", "e2e": "engine", "ekyuma": "engine"}
@@ -120,11 +125,17 @@ def entry_of(repo, sha, subject, body, pr_lines):
             return None
         area = area or area_of(subject, paths)
     else:
-        if HOUSEKEEPING.match(subject.strip()):
+        if HOUSEKEEPING.match(subject.strip()) or NOT_PRODUCT.match(subject.strip()):
             return None
         if paths and all(p.startswith(QUIET_PATHS) or p.endswith(".md") for p in paths):
             return None
-        area, text = area_of(subject, paths), STRIP_PREFIX.sub("", subject.strip())
+        title = subject.strip()
+        conv = CONVENTIONAL.match(title)
+        scope = ""
+        if conv:
+            scope, title = (conv.group(2) or "").lower(), conv.group(3)
+        area = AREA_PREFIX.get(scope) or area_of(title if conv else subject, paths)
+        text = STRIP_PREFIX.sub("", title)
     text = clean(text)
     if not text:
         return None

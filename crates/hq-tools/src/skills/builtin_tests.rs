@@ -16,6 +16,7 @@ const ENGINEERING: &str = "hq-engineering-core";
 const EDGE_ENGINEERING: &str = "hq-engineering-edge";
 const LEARN_A_TOOL: &str = "learn-a-tool";
 const VIDEO_TRANSCRIPT: &str = "video-transcript";
+const REPO_ANALYSIS: &str = "repo-analysis";
 const CALENDAR: &str = CALENDAR_CREATION_SKILL;
 const READING: &str = CALENDAR_READING_SKILL;
 const EDITING: &str = CALENDAR_EDITING_SKILL;
@@ -114,6 +115,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             EDGE_ENGINEERING,
             LEARN_A_TOOL,
             VIDEO_TRANSCRIPT,
+            REPO_ANALYSIS,
             WAYFINDER,
             DIAGNOSE,
             REVIEW_LOOP,
@@ -136,6 +138,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             EDGE_ENGINEERING,
             LEARN_A_TOOL,
             VIDEO_TRANSCRIPT,
+            REPO_ANALYSIS,
             WAYFINDER,
             DIAGNOSE,
             REVIEW_LOOP,
@@ -156,6 +159,7 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             EDGE_ENGINEERING,
             LEARN_A_TOOL,
             VIDEO_TRANSCRIPT,
+            REPO_ANALYSIS,
             WAYFINDER,
             DIAGNOSE,
             REVIEW_LOOP,

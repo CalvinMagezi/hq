@@ -106,8 +106,10 @@ export function toCard(raw: unknown): SettingsCard | null {
   const o = asObject(raw)
   if (!o || typeof o.id !== 'string' || !ID.test(o.id) || !Array.isArray(o.rows)) return null
   const rows = o.rows.slice(0, MAX_ROWS).flatMap((r) => toRow(r) ?? [])
-  if (rows.length === 0) return null
-  return { id: o.id, title: text(o.title) ?? o.id, rows, note: text(o.note), more: typeof o.more === 'string' ? o.more : '' }
+  // A card with nothing to set can still have something to say: the spending card with no limit set is a note and a link.
+  const note = text(o.note)
+  if (rows.length === 0 && !note) return null
+  return { id: o.id, title: text(o.title) ?? o.id, rows, note, more: typeof o.more === 'string' ? o.more : '' }
 }
 
 export function toApplied(raw: unknown): CardApplied | null {

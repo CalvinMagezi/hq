@@ -111,6 +111,57 @@ fn what_discards_publishes_or_runs_something_else_is_not_workspace() {
     }
 }
 
+/// A flag value or a word that points outside the project turns a build into one in another folder,
+/// or into a write over something the owner keeps: it asks.
+#[test]
+fn a_build_that_names_a_place_outside_the_project_asks() {
+    for argv in [
+        &[
+            "cargo",
+            "build",
+            "--manifest-path=/Users/alice/Downloads/repo/Cargo.toml",
+        ][..],
+        &["cargo", "test", "--manifest-path", "../other/Cargo.toml"],
+        &["cargo", "build", "--target-dir=/Users/alice/Documents"],
+        &["cargo", "nextest", "run", "--manifest-path=~/x/Cargo.toml"],
+        &["go", "build", "-o", "/Users/alice/.zshrc"],
+        &["go", "test", "../other/..."],
+        &["pytest", "--basetemp=/Users/alice/Documents"],
+        &["pytest", "-c", "/Users/alice/Downloads/pytest.ini"],
+        &["pytest", "--rootdir=../.."],
+        &["yarn", "test", "--cwd", "/Users/alice/Downloads/repo"],
+        &["pnpm", "test", "--dir=../other"],
+        &["bun", "test", "/Users/alice/Downloads/repo"],
+    ] {
+        assert_eq!(label(argv), None, "{argv:?}");
+        assert_eq!(class_of(&call(argv)), Class::Sensitive, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_build_that_names_a_place_inside_the_project_still_runs() {
+    for (argv, want) in [
+        (
+            &["cargo", "build", "--manifest-path=crates/a/Cargo.toml"][..],
+            "cargo build",
+        ),
+        (
+            &["cargo", "test", "-p", "hq-tools", "--", "--nocapture"],
+            "cargo test",
+        ),
+        (&["go", "build", "-o", "bin/app", "./..."], "go build"),
+        (&["go", "test", "./..."], "go test"),
+        (
+            &["pytest", "tests/test_a.py::test_x", "-k", "token"],
+            "pytest",
+        ),
+        (&["pytest", "--junitxml=out/report.xml"], "pytest"),
+        (&["bun", "test", "src/a.test.ts"], "bun test"),
+    ] {
+        assert_eq!(label(argv).as_deref(), Some(want), "{argv:?}");
+    }
+}
+
 #[test]
 fn building_and_testing_the_project_is_workspace_and_says_it_runs_project_code() {
     for (argv, want) in [

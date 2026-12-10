@@ -82,6 +82,8 @@ export function whoWrote(version: NoteVersion | null): WhoKind {
     case 'human':
       return { kind: 'you' }
     case 'agent':
+      // HQ's own chat writes as the agent named "hq" (the default agent name); only another name is a helper.
+      if (version.actor?.trim().toLowerCase() === 'hq') return { kind: 'hq' }
       return version.actor ? { kind: 'helper', name: version.actor } : { kind: 'unknown' }
     case 'generated':
     case 'system':

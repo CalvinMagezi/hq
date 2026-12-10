@@ -9,7 +9,9 @@ import { type ITheme, Terminal } from '@xterm/xterm'
 import type { Backend } from './api'
 import { FindBar } from './find'
 import { addJumpButton } from './jump'
+import { closesEndedPane } from './keyboard'
 import { macKeyAction } from './keys'
+import { reopenDelay } from './retry'
 import { clampStep, loadStep, saveStep, zoomKey } from './zoom'
 import type { PaneEvent } from './types'
 
@@ -63,8 +65,7 @@ const CATCH_UP_BYTES = 12 * 1024 * 1024
  * costs a core. Its shell and the host's copy go on, and showing it again paints that copy. */
 const HIDDEN_LIMIT_BYTES = 4 * 1024 * 1024
 const NEWLINE = '\x1b\r'
-const REOPEN_AFTER_MS = 500
-const REOPEN_LIMIT = 3
+const REOPEN_LIMIT = 5
 
 function bytes(base64: string | undefined): Uint8Array {
   const raw = atob(base64 ?? '')
@@ -150,7 +151,9 @@ export class PaneTerm {
     this.term.loadAddon(this.find.addon)
     addJumpButton(doc, this.el, this.term)
     this.term.attachCustomKeyEventHandler((e) => {
-      if (this.ended && e.type === 'keydown') {
+      // A helper's view is read only and holds the keyboard; Escape is the page's way out of it (xterm would swallow it).
+      if (this.watching && e.key === 'Escape') return false
+      if (this.ended && e.type === 'keydown' && closesEndedPane(e)) {
         this.hooks.finished()
         return false
       }
@@ -289,7 +292,9 @@ export class PaneTerm {
       // The box may have settled on another size while the host was answering.
       if (`${this.term.rows}x${this.term.cols}` !== size) this.sendSize()
     } catch (e) {
-      this.say(plainError(e))
+      // The host may be starting again (after an update, or a wake from sleep): try again, a few times, instead of
+      // leaving a blank terminal that takes keys and sends them nowhere. `reconnect` says why when it gives up.
+      this.reconnect(plainError(e))
     }
   }
 
@@ -484,7 +489,7 @@ export class PaneTerm {
       if (this.disposed || this.ended) return
       this.term.reset()
       void this.connect()
-    }, REOPEN_AFTER_MS)
+    }, reopenDelay(this.reopens))
   }
 
   private say(text: string): void {

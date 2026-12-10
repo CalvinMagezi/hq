@@ -61,8 +61,10 @@ object SettingsCards {
         val id = o.optString("id").takeIf { ID.matches(it) } ?: return null
         val rows = o.optJSONArray("rows") ?: return null
         val parsed = (0 until minOf(rows.length(), MAX_ROWS)).mapNotNull { rows.optJSONObject(it)?.let(::row) }
-        if (parsed.isEmpty()) return null
-        return SettingsCard(id, o.optString("title", id), parsed, o.optString("note", "").ifBlank { null }, o.optString("more", ""))
+        val note = o.optString("note", "").ifBlank { null }
+        // A card with nothing to set can still have something to say (the spending card with no limit set).
+        if (parsed.isEmpty() && note == null) return null
+        return SettingsCard(id, o.optString("title", id), parsed, note, o.optString("more", ""))
     }
 
     fun parseApplied(o: JSONObject): CardApplied? {

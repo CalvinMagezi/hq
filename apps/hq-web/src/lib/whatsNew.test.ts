@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { groupByArea, limitLines, parseWhatsNew, popupOnOpen, readSeen, unseenReleases, writeSeen, type WhatsNewDoc } from './whatsNew'
+import { areaOrder, groupByArea, limitLines, parseWhatsNew, popupOnOpen, readSeen, unseenReleases, writeSeen, type WhatsNewDoc } from './whatsNew'
 
 const doc: WhatsNewDoc = {
   build: 30,
@@ -53,6 +53,13 @@ describe('what to show', () => {
     const g = groupByArea(unseenReleases(doc, 10))
     expect(g.map((x) => x.area)).toEqual(['phone', 'desktop', 'hq'])
     expect(g[0]?.lines.map((l) => l.text)).toEqual(['Search keeps its place'])
+  })
+  test('inside the desktop app its own lines come first', () => {
+    const g = groupByArea(unseenReleases(doc, 10), areaOrder(true))
+    expect(g.map((x) => x.area)).toEqual(['desktop', 'phone', 'hq'])
+    expect(areaOrder(false)[0]).toBe('phone')
+    // No page here, so no marker: the phone first.
+    expect(areaOrder()[0]).toBe('phone')
   })
   test('the popup keeps a few lines and counts the rest', () => {
     const g = groupByArea([{ build: 1, date: '', entries: [1, 2, 3].map((n) => ({ area: 'phone' as const, text: `p${n}` })).concat([{ area: 'hq' as const, text: 'h1' }]) }])

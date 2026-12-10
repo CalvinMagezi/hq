@@ -1188,6 +1188,30 @@ async fn a_phone_asking_for_a_code_change_is_pointed_at_the_coder() {
     );
 }
 
+/// A phone asked to read a repository through, in plain words. The clone tool and the helpers tool
+/// are both deferred, so the hint has to name them or the model answers from memory.
+#[cfg(feature = "suite")]
+#[tokio::test]
+async fn a_phone_asking_to_read_a_repo_through_is_pointed_at_the_clone_and_the_helpers() {
+    let session = build_measurement_session_with(SessionProfile::Standard, |c| {
+        c.profile = hq_core::config::Profile::Mobile;
+    })
+    .await;
+    let deferred = session.deferred_tool_catalog().await;
+    for ask in [
+        "go through my CalvinMagezi/hq repo and give me a deep analysis of how it works",
+        "clone the repo and read through the code",
+        "review the codebase of my shop site on GitHub",
+        "analyse the repo and tell me where the payments logic lives",
+    ] {
+        let named = crate::tool_hint::likely_tools(ask, &deferred);
+        assert!(
+            named.contains(&"github_clone".to_string()),
+            "\"{ask}\" names {named:?}"
+        );
+    }
+}
+
 /// The ways a person actually asks (for a file, a person remembered, a project, a helper), not the catalog's own sentences. Each has to make the hint name the tool that does it,
 /// or the model answers in text and says it cannot.
 #[cfg(feature = "suite")]

@@ -7,7 +7,9 @@ export function plainText(markdown: string | null | undefined): string {
     .replace(/```[\s\S]*?(```|$)/g, ' ') // code blocks, even one that is cut off
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1') // pictures keep their alt text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // links keep their words
+    .replace(/^[\s|:-]*-{3,}[\s|:-]*$/gm, ' ') // a table's divider row and a rule, which say nothing in words
     .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '') // heading, quote and list markers at a line start
+    .replace(/^\s{0,3}\[[ xX]\]\s+/gm, '') // a task's box, left after its list marker
     .replace(/(^|\s)_{1,2}([^_\s][^_]*?)_{1,2}(?=\s|$)/g, '$1$2') // _emphasis_ (not snake_case)
     .replace(/[*~`]+/g, '') // bold, strike, code ticks, and any left over from a cut-off message
     .replace(/[[\]]/g, '') // the brackets of a link that was cut off

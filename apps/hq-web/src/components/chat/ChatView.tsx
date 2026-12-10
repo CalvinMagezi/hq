@@ -80,7 +80,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const liveSteps = useLiveSteps(activeThreadId)
   const { send, connected } = useWS()
   const connState = useSharedConnection()
-  const banner = bannerKey(connState, isSharedComputer())
+  const banner = bannerKey(connState, isSharedComputer(), liveTurn)
   const inHub = useInHub()
   const savedLine = savedBannerLine(connState, isSharedComputer(), inHub, messages.reduce<number | null>((m, x) => (m === null || x.createdAt > m ? x.createdAt : m), null))
   const outboxChat = useChatOutbox(activeThreadId)
