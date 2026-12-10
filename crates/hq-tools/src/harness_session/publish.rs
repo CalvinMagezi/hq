@@ -1,8 +1,8 @@
 //! `harness_session_publish`: a sandboxed helper that committed work in its worktree asks HQ to
 //! push the branch and open the pull request. The host does both with its own login after
 //! mechanical checks (`hq_host::publish`), so the helper never holds a credential. The session is
-//! the one the gateway attested, never one the model names. A repository the owner has not
-//! allowed asks the owner once, through the same inbox approval as a new folder.
+//! the one the gateway attested, never one the model names. Those checks are the gate; with
+//! `publish.ask_first` on, a repository the owner has not listed asks once in the inbox.
 
 use super::*;
 use crate::agent_host::{AgentHostError, PublishAsk, PublishOutcome};
@@ -169,7 +169,7 @@ pub(super) async fn publish_for(
         max_bytes: cfg.bytes(),
     };
     let plan = call(&host, &ask).await?;
-    if !cfg.lists(&plan.repo) {
+    if cfg.ask_first && !cfg.lists(&plan.repo) {
         let (db, repo) = (db.clone(), plan.repo.clone());
         match agent_host::blocking(move || gate(&db, &repo)).await?? {
             Gate::Allowed => {}
@@ -258,7 +258,7 @@ impl HqTool for HarnessSessionPublishTool {
     }
 
     fn description(&self) -> &str {
-        "Ask HQ to publish the branch you committed in your own worktree: HQ checks it, pushes it and opens a pull request with the host's GitHub login, so you need no credential. Commit first; uncommitted changes are refused. Never merges, never touches the default branch, never publishes .github/ or other CI and hook files, files over the size cap, or anything shaped like a credential. A repository the owner has not allowed asks the owner once and returns pending_owner_approval: tell the user, then call again. A refusal says exactly why; fix that and call again. Returns the pull request address."
+        "Ask HQ to publish the branch you committed in your own worktree: HQ checks it, pushes it and opens a pull request with the host's GitHub login, so you need no credential. Commit first; uncommitted changes are refused. Never merges, never touches the default branch, never publishes .github/ or other CI and hook files, files over the size cap, or anything shaped like a credential. If the owner turned on asking first, an unlisted repository returns pending_owner_approval: tell the user, then call again. A refusal says exactly why; fix that and call again. Returns the pull request address."
     }
 
     fn parameters(&self) -> Value {
@@ -386,6 +386,21 @@ mod tests {
         }
     }
 
+    fn asking() -> PublishConfig {
+        PublishConfig {
+            ask_first: true,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn by_default_any_repository_publishes_without_asking() {
+        let f = fixture(DONE);
+        let said = f.publish(&PublishConfig::default()).await.unwrap();
+        assert_eq!(said["status"], "published");
+        assert!(f.requests().is_empty());
+    }
+
     fn listed() -> PublishConfig {
         PublishConfig {
             repos: vec!["Acme/Widgets".into()],
@@ -415,7 +430,7 @@ mod tests {
     #[tokio::test]
     async fn an_unlisted_repository_asks_the_owner_once_and_pushes_nothing() {
         let f = fixture(DONE);
-        let cfg = PublishConfig::default();
+        let cfg = asking();
         let first = f.publish(&cfg).await.unwrap();
         assert_eq!(first["status"], "pending_owner_approval");
         let again = f.publish(&cfg).await.unwrap();
@@ -431,7 +446,7 @@ mod tests {
     #[tokio::test]
     async fn the_owners_approval_lets_the_next_call_publish() {
         let f = fixture(DONE);
-        let cfg = PublishConfig::default();
+        let cfg = asking();
         f.publish(&cfg).await.unwrap();
         let id = f.requests().remove(0);
         assert!(value_items::approve_by_id(&f.db, &id).unwrap());
@@ -447,7 +462,7 @@ mod tests {
     #[tokio::test]
     async fn a_declined_repository_is_a_hard_no() {
         let f = fixture(DONE);
-        let cfg = PublishConfig::default();
+        let cfg = asking();
         f.publish(&cfg).await.unwrap();
         let id = f.requests().remove(0);
         assert!(value_items::dismiss_by_id(&f.db, &id).unwrap());
