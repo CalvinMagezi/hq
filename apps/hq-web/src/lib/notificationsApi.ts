@@ -35,6 +35,13 @@ export interface ApprovalQuote {
   /** Approvals for commands and edits this chat raised lately, and when the card starts offering a way out. */
   recent_requests?: number
   nudge_at?: number
+  /** What the card shows in full in place of the raw arguments, read from the bound call: absent for most tools and from an older HQ. */
+  summary?: ApprovalSummaryRow[] | null
+}
+
+export interface ApprovalSummaryRow {
+  label: string
+  value: string
 }
 
 /** A blocked agent's dialog as the server read it (`metadata.dialog`). */

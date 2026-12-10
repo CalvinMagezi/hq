@@ -1,0 +1,95 @@
+package example.hq.spike.ui.inbox
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import example.hq.spike.data.HqClient
+import example.hq.spike.data.summaryRows
+import example.hq.spike.ui.theme.HqTheme
+import org.json.JSONArray
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** A request HQ summarised is answered on its card in the chat, with Details one tap away and the answer left in place. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w390dp-h1200dp-xxhdpi")
+class InlineApprovalTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @org.junit.Before fun english() = java.util.Locale.setDefault(java.util.Locale.ENGLISH)
+
+    private val rows = listOf(HqClient.SummaryRow("Computer", "laptop"), HqClient.SummaryRow("Command", "\$ git push"))
+    private val longDescription = "Your chat with HQ asks to run host_run with exactly these arguments:\n\n" + "{\"argv\": [\"x\"]}".repeat(60)
+
+    private fun item(summary: List<HqClient.SummaryRow>) = HqClient.InboxItem(
+        "val_1", "action_needed", "HQ wants to run a command on laptop", longDescription, "pending", "2026-12-01T12:00:00+00:00", null, null, null, listOf("approve", "reject"),
+        approval = HqClient.ApprovalFacts("host_run", "{}", loses = false, verb = null, threadId = "th-1", summary = summary),
+    )
+
+    @Test fun summaryRowsSkipEmptyOnes() {
+        val parsed = summaryRows(JSONArray("""[{"label":"Command","value":"${'$'} ls"},{"label":"","value":"x"},{"label":"Folder","value":"  "}]"""))
+        assertEquals(listOf(HqClient.SummaryRow("Command", "\$ ls")), parsed)
+        assertTrue(summaryRows(null).isEmpty())
+    }
+
+    @Test fun aLongRequestWithASummaryIsAnsweredOnItsCard() {
+        val card = InboxWords.card(item(rows))
+        assertTrue(card.canAllow)
+        assertEquals(rows, card.summary)
+    }
+
+    @Test fun aRequestFromAChatThatReadOutsideTextOpensItsDetailsFirst() {
+        val tainted = item(rows).let { it.copy(approval = it.approval!!.copy(tainted = true)) }
+        assertFalse(InboxWords.card(tainted).canAllow)
+    }
+
+    @Test fun aLongRequestWithNoSummaryStillOpensItsDetailsFirst() {
+        // An older HQ sends no summary: the card cannot show the whole call, so it is not answered from the card.
+        assertFalse(InboxWords.card(item(emptyList())).canAllow)
+    }
+
+    @Test fun aChatShowsItsWatchedHelpersAccessRequests() {
+        val grant = InboxCard("g1", CardKind.SandboxGrant, "t", "b", "", "", CardIcon.Info, "s-1", true, "Allow", null, "", "pending", sandboxGrant = ParsedSandboxGrant("s-1", null, "o/r", "egress", "example.com", ""))
+        assertEquals(listOf("g1"), needsOfChat(listOf(grant), "th-1", setOf("s-1")).map { it.id })
+        assertTrue(needsOfChat(listOf(grant), "th-1", setOf("s-2")).isEmpty())
+        assertTrue(needsOfChat(listOf(grant), "th-1").isEmpty())
+    }
+
+    @Test fun theCardShowsTheSummaryAllowDeclineAndDetails() {
+        val card = InboxWords.card(item(rows))
+        var allowed = 0
+        var declined = 0
+        var details = 0
+        val actions = InboxActions(onAllow = { allowed++ }, onNotNow = { declined++ }, onDetails = { details++ })
+        rule.setContent { HqTheme { ChatNeeds(listOf(card), InboxUi(loaded = true, needs = listOf(card)), actions, layerOpen = false) } }
+        rule.onNodeWithText("\$ git push").assertIsDisplayed()
+        rule.onNodeWithText("Allow once").performClick()
+        rule.onNodeWithText("Decline").performClick()
+        rule.onNodeWithText("Details").performClick()
+        assertEquals(1, allowed)
+        assertEquals(1, declined)
+        assertEquals(1, details)
+        assertEquals(0, rule.onAllNodesWithText("Open").fetchSemanticsNodes().size)
+    }
+
+    @Test fun anAnsweredRequestLeavesItsAnswerInPlace() {
+        val card = InboxWords.card(item(rows))
+        val resolved = listOf(Resolved(card, allowed = false))
+        assertEquals(resolved, resolvedOfChat(resolved, "th-1"))
+        assertTrue(resolvedOfChat(resolved, "th-2").isEmpty())
+        rule.setContent { HqTheme { ChatNeeds(emptyList(), InboxUi(loaded = true), InboxActions(), layerOpen = false, resolved = resolved) } }
+        rule.onNodeWithText("Denied").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
+    }
+}

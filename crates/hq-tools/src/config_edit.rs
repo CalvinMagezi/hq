@@ -410,6 +410,17 @@ fn requested(args: &Value) -> Result<(&'static Key, Value)> {
 }
 
 /// What a `config_edit` call would do, for the owner's approval card.
+/// The setting and its new value, for an approval card. The value it has now is in the request's
+/// description, read when the request was made.
+pub fn summary(args: &Value) -> Option<Vec<(&'static str, String)>> {
+    let (key, value) = requested(args).ok()?;
+    let (rendered, _) = typed(key, &value).ok()?;
+    Some(vec![
+        ("Setting", key.path.to_string()),
+        ("New value", rendered),
+    ])
+}
+
 pub fn describe_config(args: &Value) -> Option<String> {
     let (key, value) = requested(args).ok()?;
     let (rendered, _) = typed(key, &value).ok()?;
