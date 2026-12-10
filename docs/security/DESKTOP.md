@@ -292,3 +292,9 @@ What is new here is that the window can run commands as you, which is what a ter
 - **Survival.** The host is started in its own process group and the app never signals it. That is the
   point (a terminal that dies with the window is not one), and also the cost: shells keep running until
   you close their panes, `hq host stop --dir ~/.hq/desktop/terminals`, or restart the computer.
+
+## 12. Pairing requests in the Sign-off list
+
+- The desktop may tell HQ that a device waits for its six digits with `POST /api/desktop/pairing-pending`, an owner-authenticated route that takes only `{name, expires_at}` (Unix seconds, within 15 minutes; the name is 1 to 64 printable characters; any other field is refused). A new call replaces the earlier pending item.
+- The item informs and nothing more. Its only answer is Clear; its one button opens `hq-desktop://pairing`, the desktop app's pairing screen. The notification route refuses every other action on it, and no route in HQ completes or approves a pairing: the digits are compared in the desktop app (section 5).
+- Guards: `only_dismiss_is_allowed_on_a_pairing_item` and `a_new_request_replaces_the_old_and_shows_only_a_link_and_dismiss` in `crates/hq-web/src/pairing_pending.rs`.

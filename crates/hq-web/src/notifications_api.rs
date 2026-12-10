@@ -313,6 +313,11 @@ fn notification_from_row(row: &rusqlite::Row) -> rusqlite::Result<NotificationIt
         (true, false) if source_task == hq_core::types::REMINDER_SOURCE => {
             crate::reminder_actions::PENDING_ACTIONS
         }
+        (true, true) if source_task == hq_tools::desk_cap::DESK_CAP_SOURCE => &[
+            hq_tools::desk_cap::RAISE_ACTION,
+            hq_tools::desk_cap::STOP_ACTION,
+        ],
+        (true, false) if source_task == crate::pairing_pending::PAIRING_SOURCE => &["dismiss"],
         (true, true) if notice => &["dismiss"],
         (true, true) => &["approve", "reject"],
         (true, false) => &["dismiss", "acknowledge"],
@@ -328,6 +333,23 @@ fn notification_from_row(row: &rusqlite::Row) -> rusqlite::Result<NotificationIt
     ]);
     if later_offer {
         extra.insert("open_label".to_string(), LATER_OPEN_LABEL.to_string());
+    }
+    if source_for_group == crate::pairing_pending::PAIRING_SOURCE {
+        extra.insert(
+            "desktop_link".to_string(),
+            crate::pairing_pending::PAIRING_LINK.to_string(),
+        );
+    }
+    if let Some(session) = source_for_group
+        .eq(hq_tools::desk_cap::DESK_CAP_SOURCE)
+        .then(|| {
+            dedup_key
+                .as_deref()
+                .and_then(hq_tools::desk_cap::session_of_key)
+        })
+        .flatten()
+    {
+        extra.insert("desk_session".to_string(), session.to_string());
     }
     let dialog = dialog_from_row(row, &id)?;
     // A question from an agent is answered through its dialog, never by approving the notice.
@@ -718,6 +740,7 @@ pub(crate) fn action_outcome(action: &str) -> Option<&'static str> {
     match action {
         "approve" | "engage" | OPEN_ACTION | ALLOW_SITE_ACTION | ALLOW_FOLDER_ACTION
         | ALLOW_PATTERN_ACTION => Some("approved"),
+        hq_tools::desk_cap::RAISE_ACTION | hq_tools::desk_cap::STOP_ACTION => Some("approved"),
         a if crate::reminder_actions::is_reminder_action(a) => Some("approved"),
         a if hq_tools::harness_session::sandbox_access::is_access_action(a) => Some("approved"),
         "dismiss" | "reject" => Some("dismissed"),
@@ -924,6 +947,9 @@ pub(crate) async fn notification_action_handler(
     if let Err(e) = refuse_unanswered_dialog(&state.db, val_id, &body.action) {
         return e.into_response();
     }
+    if let Err(e) = crate::desk_cap_api::guard(&state.db, val_id, &body.action) {
+        return e.into_response();
+    }
     // `open` is only for the item of a Later offer: on anything else it would be an approval.
     if body.action == OPEN_ACTION
         && !state
@@ -1106,6 +1132,13 @@ pub(crate) async fn notification_action_handler(
             ))
             .into_response();
         }
+    }
+    if first_answer && let Err(e) = crate::desk_cap_api::apply(&state, val_id, &body.action).await {
+        warn!(id = %id, action = %body.action, error = %e, "applying a desk cap answer failed");
+        return ApiError::internal(format!(
+            "Your answer was recorded, but the desk was not updated: {e}. Try again."
+        ))
+        .into_response();
     }
     if first_answer && body.action == OPEN_ACTION {
         // Bring the offer back now; the daemon pass would find nothing left to do.

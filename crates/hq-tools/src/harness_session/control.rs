@@ -961,6 +961,7 @@ pub fn send(
     chat: Option<&WatchingChat>,
     who: answer::Answerer,
 ) -> Result<Value> {
+    crate::desk_cap::refuse_if_paused(db, session_id)?;
     let by_driver = chat.is_some_and(|c| c.driver_turn);
     if by_driver {
         super::brief::refuse_repeated_brief(db, session_id, text)?;
@@ -1056,6 +1057,7 @@ pub fn send_keys(
     chat: Option<&WatchingChat>,
     who: answer::Answerer,
 ) -> Result<Value> {
+    crate::desk_cap::refuse_if_paused(db, session_id)?;
     let sent = metered(db, session_id, chat, SendKind::Keys, || {
         let row = get_row(db, session_id)?;
         let (host, agent) = locate(&row)?;

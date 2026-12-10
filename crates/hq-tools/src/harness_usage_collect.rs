@@ -267,6 +267,15 @@ fn open_readonly(path: &Path) -> Option<Connection> {
 
 /// Scan every harness's usage records under `home` and record the calls not seen before.
 pub fn scan(db: &Database, home: &Path) -> Result<ScanReport> {
+    let report = scan_sources(db, home)?;
+    // Spend just landed, so this is when a desk can cross its cap.
+    if let Err(e) = crate::desk_cap::enforce(db) {
+        tracing::warn!(error = %e, "harness usage: desk caps were not checked");
+    }
+    Ok(report)
+}
+
+fn scan_sources(db: &Database, home: &Path) -> Result<ScanReport> {
     let sessions = db.with_conn(|c| list(c, None, SESSION_LIST_LIMIT))?;
     let mut report = ScanReport::default();
 
