@@ -679,8 +679,8 @@ fn note_helper_offer_answer(
     Ok(())
 }
 
-/// The owner allowing HQ Coder's first task from the Inbox. Only this route, which needs the
-/// owner's sign-in, can give that yes; no tool can.
+/// The owner allowing HQ Coder's first task, or one repository, from the Inbox. Only this route,
+/// which needs the owner's sign-in, can give that yes; no tool can.
 fn note_first_task_answer(
     db: &hq_db::Database,
     val_id: &str,
@@ -699,6 +699,15 @@ fn note_first_task_answer(
     })?;
     if key.as_deref() == Some(FIRST_TASK_KEY) {
         hq_tools::github::app::AppClient::standard()?.confirm_first_task()?;
+        kick();
+    }
+    // A repository card from `hq_coder`: the yes confirms that repository, and the queue wakes so
+    // the job the owner asked for starts without another message.
+    if let Some(repo) = key
+        .as_deref()
+        .and_then(hq_tools::github::dispatch::repo_of_allow_key)
+    {
+        hq_tools::github::app::AppClient::standard()?.confirm_repository(repo)?;
         kick();
     }
     Ok(())
