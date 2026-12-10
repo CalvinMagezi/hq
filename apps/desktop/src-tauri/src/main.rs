@@ -31,6 +31,26 @@ const CLOSED: u8 = 2;
 /// Where pane output is sent. Set once the app exists; the terminals are made before it does.
 static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
+/// Finishes a terminal-host move an earlier run began, or moves a host that is still on the old
+/// build right after an update. The gate is taken here, before the window opens its panes, and
+/// released when the move is over.
+fn start_handover(
+    terminals: &Arc<Terminals>,
+    desktop: &Arc<hq_desktop::Desktop>,
+    updater: &Arc<hq_desktop::update::Updater>,
+) {
+    let guard = terminals.begin_move();
+    let (terminals, program, updater) = (terminals.clone(), desktop.program(), updater.clone());
+    std::thread::spawn(move || {
+        let after_update = updater.status().updated.is_some();
+        let moved = terminals.startup_handover(&program, after_update, updater.build());
+        drop(guard);
+        if let Some(m) = moved {
+            updater.add_notes(m.summary(), m.failed);
+        }
+    });
+}
+
 /// The terminal logic, which sends each pane's output to the Terminals window.
 fn open_terminals() -> Arc<Terminals> {
     let home = std::env::var_os("HOME")
@@ -44,7 +64,9 @@ fn open_terminals() -> Arc<Terminals> {
     // A flood of output (a build, a long diff) reaches the window in few large events, not
     // thousands of small ones; a typed key's echo is never held.
     let sink = hq_desktop::terminals::batch::batched(sink);
-    Arc::new(Terminals::new(home.join(".hq").join("desktop"), home, sink))
+    // The same folder `native_host_dir` refuses to follow, so the two cannot disagree.
+    let desktop_dir = hq_core::config::HqConfig::hq_dir().join("desktop");
+    Arc::new(Terminals::new(desktop_dir, home, sink))
 }
 
 /// The app's own updates (`hq_desktop::update`): checks the signed release channel in the
@@ -75,6 +97,10 @@ pub struct Startup {
 
 /// Tells the person why the app cannot open. A double-clicked app has no terminal to print to.
 fn fatal(message: &str) -> ! {
+    let message = format!(
+        "{}. Quit HQ and open it again. If this keeps happening, restart your Mac.",
+        hq_desktop::plain::words(message).trim_end_matches('.')
+    );
     eprintln!("{message}");
     let escaped = message.replace('\\', "\\\\").replace('"', "\\\"");
     let _ = std::process::Command::new("osascript")
@@ -92,7 +118,8 @@ fn open_desktop() -> (Arc<Desktop>, Startup) {
         Err(e) => (
             HqConfig::default(),
             Some(format!(
-                "Could not read the HQ config, using defaults: {e:#}"
+                "Could not read the HQ config, using defaults: {}",
+                hq_desktop::plain::words(&format!("{e:#}"))
             )),
         ),
     };
@@ -148,6 +175,9 @@ fn main() {
             let _ = APP_HANDLE.set(app.handle().clone());
             // The person's terminals come back where they left them. A first start, with no
             // terminal yet, opens on the control page, where this computer is set up.
+            // Right after an update the terminal host may still be the old build: the panes wait
+            // (the gate) while it is moved and each agent that was running is resumed.
+            start_handover(&terminals_for_setup, &for_setup, &updater_for_setup);
             workspace::build(app.handle())?;
             notify::watch(app.handle().clone(), terminals_for_setup.clone());
             tauri::async_runtime::spawn(updater_for_setup.clone().run_forever());
@@ -225,6 +255,13 @@ fn main() {
             event: tauri::WindowEvent::Moved(_),
             ..
         } if label == workspace::WINDOW => workspace::remember_place(app),
+        // Coming back to the app (Cmd Tab, a click on the Dock, a Space switch) leaves the keyboard
+        // with no web view in a window that holds several. Give it back to the one in front.
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Focused(true),
+            ..
+        } if label == workspace::WINDOW => workspace::refocus(app),
         // The Dock icon brings the window back after it was closed; the app (and the phone's link
         // to it) kept running meanwhile.
         #[cfg(target_os = "macos")]

@@ -11,7 +11,7 @@ type Term<'a> = State<'a, Arc<Terminals>>;
 type Reply<T> = Result<T, String>;
 
 fn shown(e: impl std::fmt::Display) -> String {
-    format!("{e:#}")
+    hq_desktop::plain::words(&format!("{e:#}"))
 }
 
 /// Runs a blocking call on a thread of its own and hands back what it returned.
@@ -97,6 +97,13 @@ pub async fn terminals_reveal(term: Term<'_>, space: String) -> Reply<()> {
     blocking(move || term.reveal(&space)).await
 }
 
+/// Opens a web link clicked in a terminal, in the default browser. Only http and https open.
+#[tauri::command]
+pub async fn terminals_open_url(term: Term<'_>, url: String) -> Reply<()> {
+    let term = term.inner().clone();
+    blocking(move || term.open_url(&url)).await
+}
+
 /// Shows one view of the stage: `terminals`, `hub` or `web:/chat`. Anything else is refused.
 #[tauri::command]
 pub async fn workspace_show(
@@ -113,4 +120,14 @@ pub async fn workspace_show(
 #[tauri::command]
 pub async fn workspace_sidebar(app: tauri::AppHandle, width: f64) -> Reply<f64> {
     Ok(crate::workspace::set_sidebar(&app, width))
+}
+
+/// Which view the stage shows now, in the words `workspace_show` takes. The page asks once it is
+/// listening, because the shell may have restored a view before the page could hear about it. It is
+/// also told how many things wait in HQ, for the same reason.
+#[tauri::command]
+pub async fn workspace_current(app: tauri::AppHandle) -> Reply<String> {
+    // The page that asks is just starting: tell it what waits in HQ too.
+    crate::notify::tell_sidebar(&app);
+    Ok(crate::workspace::current(&app).name())
 }

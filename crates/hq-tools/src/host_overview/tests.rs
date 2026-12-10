@@ -281,3 +281,22 @@ fn a_host_too_old_for_the_desk_says_so_and_a_down_host_says_nothing() {
     let out = overview(vec![down.host("off")], &inputs(&db, false, HOST_TIMEOUT));
     assert_eq!(row(&out, "off")["desk"], Value::Null);
 }
+
+#[test]
+fn where_the_app_is_the_overview_names_the_host_that_shows_its_terminals() {
+    let running = with_terminals_host(json!({ "app": "running" }), "mac");
+    assert_eq!(running["terminals_host"], "mac:desk");
+    let stale = with_terminals_host(json!({ "app": "stale" }), "mac");
+    assert_eq!(stale["terminals_host"], "mac:desk");
+    for quiet in [
+        json!({ "app": "not_running" }),
+        json!({ "app": "unknown" }),
+        Value::Null,
+    ] {
+        assert!(
+            with_terminals_host(quiet, "mac")
+                .get("terminals_host")
+                .is_none()
+        );
+    }
+}

@@ -1,7 +1,7 @@
 import { type Dispatch, type SetStateAction } from 'react'
 import { newClientId } from '~/lib/outbox'
 import { useHQStore } from '~/store/hqStore'
-import { useThreadStore, type ThreadMessage, type useLiveTurn } from '~/store/threadStore'
+import { useThreadStore, type ThreadMessage } from '~/store/threadStore'
 import { type useWS } from '~/context/WebSocketContext'
 import { toastNotice } from '~/lib/toast'
 import { t } from '~/strings'
@@ -23,7 +23,8 @@ interface Args {
   mainThreadId: string | null
   setActiveThread: (id: string | null) => void
   messages: ThreadMessage[]
-  liveTurn: ReturnType<typeof useLiveTurn>
+  /** A reply is streaming into this chat. */
+  liveTurn: boolean
   connected: boolean
   connState: ReturnType<typeof useSharedConnection>
   send: ReturnType<typeof useWS>['send']

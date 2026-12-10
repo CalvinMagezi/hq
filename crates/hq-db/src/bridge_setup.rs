@@ -210,7 +210,7 @@ pub fn shared(db: &Database) -> Result<Vec<(Setup, SharedModel)>> {
 /// Returns whether it was written.
 pub fn record(db: &Database, setup: &Setup, new_key: Option<&str>) -> Result<bool> {
     db.with_conn(|c| {
-        let tx = c.unchecked_transaction()?;
+        let tx = crate::write_tx::immediate(c)?;
         let paired: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM bridge_peers WHERE id = ?1 AND revoked_at IS NULL)",
             params![setup.peer_id],

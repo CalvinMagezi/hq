@@ -1,0 +1,18 @@
+< {"hello":"ekyuma","protocol":1,"version":"<any>"}
+# A page with a live socket: it hears the server's first message, sends one, hears the echo, and `wait` listens.
+> {"id":1,"op":"init","policy":{"scope":"listed","allow_private":["{{BASE}}"],"scripts":true}}
+< {"id":1,"ok":true,"result":{"profiles":0}}
+> {"id":2,"op":"open","url":"{{BASE}}/live"}
+< {"id":2,"ok":true,"result":{"navigated":true,"status":200,"url":"{{BASE}}/live"}}
+> {"id":3,"op":"snapshot"}
+< {"id":3,"ok":true,"result":{"text":"page \"Live\" {{BASE}}/live [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Live\" level=1\n- list\n  - listitem\n    - text \"open\"\n  - listitem\n    - text \"got hello\"\n- textbox \"Message\" [eN-REF]\n- button \"Send\" [eN-REF]\n"}}
+> {"id":4,"op":"act","action":{"type":"fill","reference":"{{ref:textbox \"Message\"}}","text":"ping"}}
+< {"id":4,"ok":true,"result":{"navigated":false,"status":200,"url":"{{BASE}}/live"}}
+> {"id":5,"op":"snapshot"}
+< {"id":5,"ok":true,"result":{"text":"page \"Live\" {{BASE}}/live [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Live\" level=1\n- list\n  - listitem\n    - text \"open\"\n  - listitem\n    - text \"got hello\"\n- textbox \"Message\" value=\"ping\" [eN-REF]\n- button \"Send\" [eN-REF]\n"}}
+> {"id":6,"op":"act","action":{"type":"click","reference":"{{ref:button \"Send\"}}"}}
+< {"id":6,"ok":true,"result":{"navigated":false,"status":200,"url":"{{BASE}}/live"}}
+> {"id":7,"op":"wait","ms":200}
+< {"id":7,"ok":true,"result":{"changed":false,"waited_ms":"<any>"}}
+> {"id":8,"op":"snapshot"}
+< {"id":8,"ok":true,"result":{"text":"page \"Live\" {{BASE}}/live [epoch 1]\nvisibility: attributes-only: hidden, aria-hidden and inline display:none; stylesheets are not applied\n- heading \"Live\" level=1\n- list\n  - listitem\n    - text \"open\"\n  - listitem\n    - text \"got hello\"\n  - listitem\n    - text \"got echo:ping\"\n- textbox \"Message\" value=\"ping\" [eN-REF]\n- button \"Send\" [eN-REF]\n"}}

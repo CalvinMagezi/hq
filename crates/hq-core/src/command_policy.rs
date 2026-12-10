@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+pub mod in_folder;
+
 /// The built-in policy for a session whose purpose is `code`.
 pub const BUILDER: &str = "builder";
 /// The built-in policy for a session whose purpose is `review`.
@@ -78,6 +80,10 @@ pub struct PolicyConfig {
     pub allow: Vec<String>,
     #[serde(default)]
     pub deny: Vec<String>,
+    /// Commands (one word each, such as `mkdir`) allowed only when every path they name is
+    /// inside the session's folder, as a file edit there is. Added to what it extends.
+    #[serde(default)]
+    pub in_folder: Vec<String>,
     /// Inherited allow entries to drop.
     #[serde(default)]
     pub allow_remove: Vec<String>,
@@ -101,6 +107,10 @@ pub struct Policy {
     pub name: String,
     pub allow: Vec<String>,
     pub deny: Vec<String>,
+    /// Commands allowed only when every path they name is inside the session's folder. Absent
+    /// in a policy stored before the field existed, which read as none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub in_folder: Vec<String>,
     pub otherwise: Otherwise,
     pub scripts: Scripts,
     /// Absent in a policy stored before the field existed, which read as `folder`.
@@ -175,6 +185,18 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
             "sort",
             "uniq",
             "echo",
+            // Shell furniture with no effect beyond its own output.
+            "cd",
+            "true",
+            "false",
+            "sleep",
+            "date",
+            "basename",
+            "dirname",
+            "realpath",
+            "cut",
+            "tr",
+            "printf",
             // Git that stays in the session's own tree.
             "git status",
             "git diff",
@@ -190,12 +212,40 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
             "git blame",
             "git worktree list",
             "git fetch",
+            "git rev-list",
+            "git describe",
+            "git merge-base",
+            "git shortlog",
+            "git cat-file",
+            "git for-each-ref",
+            "git show-ref",
+            "git ls-tree",
+            "git merge",
+            "git cherry-pick",
+            "git pull",
+            // Reading GitHub as the owner's own login (the host_run looks allow the same).
+            "gh pr view",
+            "gh pr diff",
+            "gh pr checks",
+            "gh pr list",
+            "gh pr status",
+            "gh run list",
+            "gh run view",
+            "gh issue view",
+            "gh issue list",
+            "gh auth status",
             // Building and testing.
             "cargo build",
             "cargo check",
             "cargo test",
             "cargo clippy",
             "cargo fmt",
+            "cargo nextest",
+            "cargo doc",
+            "cargo run",
+            "cargo bench",
+            "cargo metadata",
+            "cargo tree",
             "go build",
             "go test",
             "go vet",
@@ -204,6 +254,19 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
             "npm run lint",
             "npm run build",
             "npm run typecheck",
+            "npm run check",
+            "bun run test",
+            "bun run lint",
+            "bun run build",
+            "bun run typecheck",
+            "bun run check",
+            "pnpm run test",
+            "pnpm run lint",
+            "pnpm run build",
+            "pnpm run typecheck",
+            "yarn run test",
+            "yarn run lint",
+            "yarn run build",
             "bun test",
             "bunx tsc",
             "pnpm test",
@@ -211,6 +274,8 @@ pub fn builtins() -> BTreeMap<String, PolicyConfig> {
             "pytest",
             "make test",
         ]),
+        // File commands that stay inside the session's own folder, as an edit there does.
+        in_folder: list(&["mkdir", "touch", "cp", "mv"]),
         deny: list(&[
             "git push",
             "git stash",
@@ -371,6 +436,7 @@ pub fn resolve(
         chain.push((n, config));
     }
     let (mut allow, mut deny) = (Vec::<String>::new(), Vec::<String>::new());
+    let mut in_folder = Vec::<String>::new();
     let (mut otherwise, mut scripts) = (Otherwise::Escalate, Scripts::Escalate);
     let mut edits = Edits::Folder;
     for (_, config) in chain.iter().rev() {
@@ -386,6 +452,11 @@ pub fn resolve(
                 deny.push(d.clone());
             }
         }
+        for c in &config.in_folder {
+            if !in_folder.contains(c) {
+                in_folder.push(c.clone());
+            }
+        }
         otherwise = config.otherwise.unwrap_or(otherwise);
         scripts = config.scripts.unwrap_or(scripts);
         edits = config.edits.unwrap_or(edits);
@@ -394,10 +465,14 @@ pub fn resolve(
         Pattern::parse(p)
             .ok_or_else(|| format!("command policy '{name}': '{p}' is not a command"))?;
     }
+    for c in &in_folder {
+        in_folder::validate(c).map_err(|e| format!("command policy '{name}': {e}"))?;
+    }
     Ok(Some(Policy {
         name: name.to_string(),
         allow,
         deny,
+        in_folder,
         otherwise,
         scripts,
         edits,
@@ -964,8 +1039,14 @@ impl Policy {
         self.otherwise == Otherwise::Deny && Self::patterns(&self.allow).is_empty()
     }
 
-    /// Judges one command line.
+    /// Judges one command line with no folder known: a command that is allowed only inside the
+    /// session's folder goes to the owner.
     pub fn decide(&self, command: &str) -> Decision {
+        self.decide_in(command, None)
+    }
+
+    /// Judges one command line run in `place`, the session's folder and directory.
+    pub fn decide_in(&self, command: &str, place: Option<in_folder::Place<'_>>) -> Decision {
         if !self.approved.is_empty() && self.approved.contains(&squash_command(command)) {
             return Decision::Allow {
                 rule: "approved by the owner for this session".into(),
@@ -1028,6 +1109,9 @@ impl Policy {
         for cmd in &line.commands {
             match allow.iter().find(|(_, p)| p.matches(cmd)) {
                 Some((rule, _)) => rules.push(rule.clone()),
+                None if in_folder::allows(self, cmd, &line, text, place) => {
+                    rules.push(format!("{} (inside the session's folder)", cmd.words[0]));
+                }
                 None => match self.otherwise {
                     Otherwise::Allow => rules.push("otherwise: allow".into()),
                     Otherwise::Deny => {
@@ -1088,6 +1172,12 @@ impl Policy {
         self.otherwise <= wider.otherwise
             && self.scripts <= wider.scripts
             && self.edits >= wider.edits
+            && self.in_folder.iter().all(|c| {
+                wider.in_folder.contains(c)
+                    || their_allow
+                        .iter()
+                        .any(|(_, b)| b.words.len() == 1 && b.words[0] == *c)
+            })
             && my_allow
                 .iter()
                 .all(|(_, a)| their_allow.iter().any(|(_, b)| a.within(b)))
@@ -1646,5 +1736,97 @@ mod approved_tests {
         let approved = builder().with_approved("git push origin main");
         assert!(!approved.launch_denies().contains(&"git push".to_string()));
         assert!(approved.launch_denies().contains(&"git stash".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod safe_kinds_tests {
+    use super::*;
+
+    fn builder() -> Policy {
+        resolve(BUILDER, &BTreeMap::new()).unwrap().unwrap()
+    }
+
+    /// The commands a helper ran most often that used to stop at the owner, one per kind.
+    #[test]
+    fn the_builder_no_longer_asks_for_what_stays_in_the_tree() {
+        let b = builder();
+        for ok in [
+            "cd /work/app && cargo test -p hq-core",
+            "cargo nextest run -p hq-tools",
+            "cargo doc --no-deps",
+            "cargo run -- doctor",
+            "cargo metadata --format-version 1",
+            "git rev-list --count main..HEAD",
+            "git merge-base HEAD origin/main",
+            "git merge origin/main --no-edit",
+            "git cherry-pick abc123",
+            "git pull --ff-only",
+            "git for-each-ref --format='%(refname)' refs/heads",
+            "bun run build",
+            "pnpm run lint",
+            "gh pr view 12 --json state",
+            "gh pr checks 12",
+            "gh run view 99 --log-failed",
+            "sleep 5 && date",
+            "git log --oneline | cut -c1-40 | tr a-z A-Z",
+            "dirname \"$PWD\"",
+        ] {
+            let got = b.decide(ok);
+            // The last line names a variable only to be read by dirname; it is not hidden code.
+            assert_eq!(got.as_str(), "allow", "{ok}: {got:?}");
+        }
+    }
+
+    /// What must keep reaching the owner: anything that installs code, talks to another
+    /// machine, discards work, or acts on GitHub rather than reading it.
+    #[test]
+    fn the_risky_neighbours_still_reach_the_owner_or_stay_denied() {
+        let b = builder();
+        for asks in [
+            "npm install left-pad",
+            "npm ci",
+            "bun install",
+            "cargo install ripgrep",
+            "cargo clean",
+            "curl https://example.com",
+            "find . -name '*.orig' -delete",
+            "sed -i s/a/b/ src/lib.rs",
+            "git checkout .",
+            "git rebase -x 'make' main",
+            "gh pr create --fill",
+            "gh pr merge 12",
+            "gh api repos/o/r/pulls",
+            "python3 build.py",
+            "cd /work && curl https://example.com",
+        ] {
+            assert_eq!(b.decide(asks).as_str(), "escalate", "{asks}");
+        }
+        for denied in ["git push", "git stash", "gh pr view 1 && git push"] {
+            assert_eq!(b.decide(denied).as_str(), "deny", "{denied}");
+        }
+    }
+
+    #[test]
+    fn a_reviewer_and_a_cloud_plan_start_from_the_same_builder() {
+        let (r, c) = (
+            resolve(REVIEWER, &BTreeMap::new()).unwrap().unwrap(),
+            resolve(CLOUD_PLAN, &BTreeMap::new()).unwrap().unwrap(),
+        );
+        assert!(r.in_folder.contains(&"mkdir".to_string()));
+        assert!(c.in_folder.contains(&"mv".to_string()));
+        assert_eq!(
+            c.allow.iter().filter(|a| *a == "gh pr view").count(),
+            1,
+            "listed once although both lists name it"
+        );
+        let old: Policy = serde_json::from_str(
+            r#"{"name":"builder","allow":["ls"],"deny":[],"otherwise":"escalate","scripts":"escalate"}"#,
+        )
+        .unwrap();
+        assert!(
+            old.in_folder.is_empty(),
+            "a policy stored before this reads as none"
+        );
     }
 }

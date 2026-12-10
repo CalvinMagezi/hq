@@ -18,38 +18,66 @@ pub struct GitInfo {
     pub ahead: u32,
     /// Commits upstream that are not here yet.
     pub behind: u32,
+    /// The branch this one follows (`origin/main`), when it follows one.
+    pub upstream: Option<String>,
+    /// The upstream was deleted (a merged pull request's branch, usually): the counts mean nothing.
+    pub gone: bool,
 }
 
 /// What git says about `folder`. A folder that is not a repository, or a git that is missing or
-/// slow, gives the empty answer rather than an error: the sidebar just shows no branch.
+/// slow, gives the empty answer rather than an error: the sidebar just shows no branch. A repository
+/// with no commit yet has a branch too (`git init` names it before the first commit).
 pub fn read(folder: &Path) -> GitInfo {
-    let Some(head) = run(folder, &["rev-parse", "--abbrev-ref", "HEAD"]) else {
+    // `symbolic-ref` answers on an unborn branch, where `rev-parse --abbrev-ref HEAD` fails.
+    let Some(head) = run(folder, &["symbolic-ref", "-q", "HEAD"]) else {
+        // A detached head: the short commit id stands in for the name. Not a repository: nothing.
+        return match run(folder, &["rev-parse", "--short", "HEAD"]) {
+            Some(id) if !id.trim().is_empty() => GitInfo {
+                branch: Some(id.trim().to_string()),
+                ..GitInfo::default()
+            },
+            _ => GitInfo::default(),
+        };
+    };
+    let head = head.trim();
+    let Some(name) = head.strip_prefix("refs/heads/") else {
         return GitInfo::default();
     };
-    let branch = match head.trim() {
-        "" => return GitInfo::default(),
-        "HEAD" => run(folder, &["rev-parse", "--short", "HEAD"]).map(|s| s.trim().to_string()),
-        name => Some(name.to_string()),
+    let mut info = GitInfo {
+        branch: Some(name.to_string()),
+        ..GitInfo::default()
     };
-    let (behind, ahead) = run(
-        folder,
-        &["rev-list", "--left-right", "--count", "@{upstream}...HEAD"],
-    )
-    .and_then(|out| parse_counts(&out))
-    .unwrap_or((0, 0));
-    GitInfo {
-        branch,
-        ahead,
-        behind,
+    // One call for the upstream's name and how far apart the two are. It is empty for a branch with
+    // no upstream and for a branch that has no commit yet.
+    let format = "--format=%(upstream:short)%09%(upstream:track,nobracket)";
+    if let Some(line) = run(folder, &["for-each-ref", format, head])
+        && let Some((upstream, ahead, behind, gone)) = parse_track(line.trim_end_matches('\n'))
+    {
+        info.upstream = Some(upstream);
+        info.ahead = ahead;
+        info.behind = behind;
+        info.gone = gone;
     }
+    info
 }
 
-/// `git rev-list --left-right --count` prints `<left>\t<right>`.
-fn parse_counts(out: &str) -> Option<(u32, u32)> {
-    let mut parts = out.split_whitespace();
-    let left = parts.next()?.parse().ok()?;
-    let right = parts.next()?.parse().ok()?;
-    parts.next().is_none().then_some((left, right))
+/// `origin/main<TAB>ahead 2, behind 3` (either part may be missing, and `gone` replaces both).
+fn parse_track(line: &str) -> Option<(String, u32, u32, bool)> {
+    let (upstream, track) = line.split_once('\t')?;
+    if upstream.is_empty() {
+        return None;
+    }
+    let (mut ahead, mut behind, mut gone) = (0, 0, false);
+    for part in track.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        if part == "gone" {
+            gone = true;
+        } else if let Some(n) = part.strip_prefix("ahead ") {
+            ahead = n.trim().parse().ok()?;
+        } else if let Some(n) = part.strip_prefix("behind ") {
+            behind = n.trim().parse().ok()?;
+        }
+    }
+    Some((upstream.to_string(), ahead, behind, gone))
 }
 
 fn run(folder: &Path, args: &[&str]) -> Option<String> {
@@ -104,12 +132,32 @@ mod tests {
     }
 
     #[test]
-    fn counts_parse_only_two_numbers() {
-        assert_eq!(parse_counts("29\t1\n"), Some((29, 1)));
-        assert_eq!(parse_counts("0 0"), Some((0, 0)));
-        assert_eq!(parse_counts("1"), None);
-        assert_eq!(parse_counts("1 2 3"), None);
-        assert_eq!(parse_counts("a b"), None);
+    fn the_track_words_become_counts() {
+        let some = |u: &str, a, b, g| Some((u.to_string(), a, b, g));
+        assert_eq!(
+            parse_track("origin/main\tahead 2, behind 29"),
+            some("origin/main", 2, 29, false)
+        );
+        assert_eq!(
+            parse_track("origin/main\tbehind 3"),
+            some("origin/main", 0, 3, false)
+        );
+        assert_eq!(
+            parse_track("origin/main\tahead 1"),
+            some("origin/main", 1, 0, false)
+        );
+        assert_eq!(
+            parse_track("origin/main\t"),
+            some("origin/main", 0, 0, false)
+        );
+        assert_eq!(
+            parse_track("origin/topic\tgone"),
+            some("origin/topic", 0, 0, true)
+        );
+        // No upstream, nothing printed, or something unexpected.
+        assert_eq!(parse_track("\t"), None);
+        assert_eq!(parse_track(""), None);
+        assert_eq!(parse_track("origin/main\tahead x"), None);
     }
 
     #[test]
@@ -135,6 +183,58 @@ mod tests {
         let info = read(&work);
         assert_eq!(info.branch.as_deref(), Some("main"));
         assert_eq!((info.ahead, info.behind), (2, 0));
+        assert_eq!(info.upstream.as_deref(), Some("origin/main"));
+        assert!(!info.gone);
+    }
+
+    #[test]
+    fn a_repository_with_no_commit_yet_still_has_its_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-b", "fresh"]);
+        let info = read(dir.path());
+        assert_eq!(info.branch.as_deref(), Some("fresh"));
+        assert_eq!((info.ahead, info.behind), (0, 0));
+        assert_eq!(info.upstream, None);
+    }
+
+    #[test]
+    fn a_detached_head_shows_its_short_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-b", "main"]);
+        git(dir.path(), &["commit", "--allow-empty", "-m", "one"]);
+        git(dir.path(), &["checkout", "--detach"]);
+        let info = read(dir.path());
+        let id = info.branch.unwrap();
+        assert!(
+            id.len() >= 7 && id.chars().all(|c| c.is_ascii_hexdigit()),
+            "{id}"
+        );
+    }
+
+    #[test]
+    fn a_branch_whose_upstream_was_deleted_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let origin = dir.path().join("origin.git");
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        git(dir.path(), &["init", "--bare", "-b", "main", "origin.git"]);
+        git(&work, &["init", "-b", "main"]);
+        git(&work, &["commit", "--allow-empty", "-m", "one"]);
+        let remote = origin.to_str().unwrap().to_string();
+        git(&work, &["remote", "add", "origin", &remote]);
+        git(&work, &["push", "-u", "origin", "main"]);
+        git(&work, &["checkout", "-b", "topic"]);
+        git(&work, &["push", "-u", "origin", "topic"]);
+        git(
+            &origin.parent().unwrap().join("origin.git"),
+            &["branch", "-D", "topic"],
+        );
+        git(&work, &["fetch", "--prune"]);
+        let info = read(&work);
+        assert_eq!(info.branch.as_deref(), Some("topic"));
+        assert_eq!(info.upstream.as_deref(), Some("origin/topic"));
+        assert!(info.gone);
+        assert_eq!((info.ahead, info.behind), (0, 0));
     }
 
     #[test]

@@ -51,6 +51,8 @@ pub struct OpenRouterProvider {
     thinking_effort: Option<String>,
     /// Speak the Responses API (`/responses`) instead of chat completions.
     responses_api: bool,
+    /// How long a raw stream may go without a byte before it counts as stalled.
+    stream_idle: Duration,
 }
 
 impl OpenRouterProvider {
@@ -77,6 +79,7 @@ impl OpenRouterProvider {
             api_base,
             thinking_effort: None,
             responses_api: false,
+            stream_idle: crate::http::STREAM_IDLE_TIMEOUT,
         }
     }
 
@@ -84,6 +87,12 @@ impl OpenRouterProvider {
     pub fn with_http_client(mut self, http: reqwest::Client) -> Self {
         self.client = self.client.with_http_client(http.clone());
         self.http = http;
+        self
+    }
+
+    /// How long a stream may go without a byte before it is given up as stalled.
+    pub fn with_stream_idle(mut self, idle: Duration) -> Self {
+        self.stream_idle = idle;
         self
     }
 
@@ -414,6 +423,122 @@ mod integrator_flap_retry_tests {
         let err = provider.chat(&user_request()).await.unwrap_err();
         assert!(format!("{err:#}").contains("invalid request"));
         server.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod stalled_stream_tests {
+    use super::OpenRouterProvider;
+    use crate::provider::{LlmProvider, StreamChunk};
+    use futures::StreamExt;
+    use hq_core::types::{ChatMessage, MessageRole};
+    use std::time::Duration;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    const HEAD: &str =
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+    const WORD: &str = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"},\"finish_reason\":null}]}\n\n";
+    const END: &str = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+
+    fn request() -> crate::provider::ChatRequest {
+        crate::provider::ChatRequest {
+            model: "m".to_string(),
+            messages: vec![ChatMessage {
+                image_parts: Vec::new(),
+                role: MessageRole::User,
+                content: "hi".to_string(),
+                tool_calls: vec![],
+                tool_call_id: None,
+                reasoning_content: None,
+            }],
+            tools: vec![],
+            temperature: None,
+            max_tokens: None,
+        }
+    }
+
+    /// The base URL names openrouter.ai in its path so the raw SSE reader is the one used.
+    fn provider(addr: std::net::SocketAddr) -> OpenRouterProvider {
+        OpenRouterProvider::new_with_base("tok", &format!("http://{addr}/openrouter.ai/api/v1"))
+            .with_stream_idle(Duration::from_millis(250))
+    }
+
+    async fn read_request(sock: &mut tokio::net::TcpStream) {
+        let mut scratch = [0u8; 16384];
+        let _ = sock.read(&mut scratch).await;
+    }
+
+    /// A link that dies after the first words: the reply so far is kept and the stream ends with
+    /// a network error instead of waiting for bytes that never come.
+    #[tokio::test]
+    async fn a_stream_that_goes_silent_after_output_ends_with_a_network_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            read_request(&mut sock).await;
+            sock.write_all(format!("{HEAD}{WORD}").as_bytes())
+                .await
+                .unwrap();
+            sock.flush().await.unwrap();
+            // Open, silent, never closed: the half-open link of a faded signal.
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+
+        let started = std::time::Instant::now();
+        let mut stream = provider(addr).chat_stream(&request()).await.unwrap();
+        let mut text = String::new();
+        let mut failure = None;
+        while let Some(item) = stream.next().await {
+            match item {
+                Ok(StreamChunk::Text(t)) => text.push_str(&t),
+                Ok(_) => {}
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            }
+        }
+        assert_eq!(text, "Hi");
+        let failure = failure.expect("a silent stream must end with an error");
+        assert!(format!("{failure:#}").contains("stalled"), "{failure:#}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        server.abort();
+    }
+
+    /// A link that dies before any word: the one retry reaches a working connection and the
+    /// reply arrives whole, with no error shown.
+    #[tokio::test]
+    async fn a_stream_that_never_starts_is_retried_once_on_a_new_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut dead, _) = listener.accept().await.unwrap();
+            read_request(&mut dead).await;
+            dead.write_all(HEAD.as_bytes()).await.unwrap();
+            dead.flush().await.unwrap();
+            // Keep it open and silent while the retry is served.
+            let (mut live, _) = listener.accept().await.unwrap();
+            read_request(&mut live).await;
+            live.write_all(format!("{HEAD}{WORD}{END}").as_bytes())
+                .await
+                .unwrap();
+            live.flush().await.unwrap();
+            drop(live);
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            drop(dead);
+        });
+
+        let mut stream = provider(addr).chat_stream(&request()).await.unwrap();
+        let mut text = String::new();
+        while let Some(item) = stream.next().await {
+            if let StreamChunk::Text(t) = item.expect("the retry should have recovered") {
+                text.push_str(&t);
+            }
+        }
+        assert_eq!(text, "Hi");
+        server.abort();
     }
 }
 

@@ -59,6 +59,7 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import example.hq.spike.ui.theme.HqKeyboard
 
 private const val POLL_MS = 20_000L
 private const val REASON_MAX = 160
@@ -111,7 +112,7 @@ internal fun RemindersPage() {
     var failure by remember { mutableStateOf<String?>(null) }
     var showText by remember { mutableStateOf(AlertPoster.showReminderText(context)) }
     var reload by remember { mutableStateOf(0) }
-    LaunchedEffect(finished, reload) {
+    example.hq.spike.ui.shell.LaunchedWhileStarted(finished, reload) {
         while (true) {
             read = try { RemindersRead.Got(client.reminders(done = finished)) } catch (e: HqUnavailable) { RemindersRead.Offline(if (e.status > 0) RouteFailure(e.status, e.serverMessage) else null) }
             delay(POLL_MS)
@@ -247,7 +248,7 @@ private fun FinishedRow(r: Reminder) {
 @Composable
 private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = 40.dp).clip(CircleShape)
+        Modifier.heightIn(min = 48.dp).clip(CircleShape)
             .background(if (selected) Mts.BrandGreen else Mts.Surface000)
             .border(1.dp, if (selected) Mts.BrandGreen else Mts.Line, CircleShape)
             .semantics { this.selected = selected }
@@ -279,7 +280,7 @@ private fun NewReminderForm(zone: ZoneId, onSet: (title: String, at: ZonedDateTi
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.reminders_what_label), style = HqType.BodyBold, color = Mts.Ink)
         Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Mts.Line, RoundedCornerShape(12.dp)).padding(12.dp)) {
-            BasicTextField(title, { title = it.take(MAX_TITLE) }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+            BasicTextField(title, { title = it.take(MAX_TITLE) }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
         }
         Text(stringResource(R.string.reminders_when_label), style = HqType.BodyBold, color = Mts.Ink)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

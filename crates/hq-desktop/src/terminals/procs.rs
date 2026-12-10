@@ -43,21 +43,54 @@ pub fn scan() -> Vec<Proc> {
         .unwrap_or_default()
 }
 
+/// Program names that are a coding agent, and the kind each is. The kind is the id the host's
+/// rule files use (`agy` is `antigravity`), or, for an agent with no rule file yet, the id the
+/// sidebar draws it by. Only names an agent's own installer puts on the path: `antigravity` alone
+/// is the editor's launcher, not the terminal agent, so it is not here.
+const PROGRAMS: &[(&str, &str)] = &[
+    ("claude", "claude"),
+    ("claude-code", "claude"),
+    ("codex", "codex"),
+    ("opencode", "opencode"),
+    ("copilot", "copilot"),
+    ("github-copilot", "copilot"),
+    ("hermes", "hermes"),
+    ("pi", "pi"),
+    ("agy", "antigravity"),
+    ("cursor-agent", "cursor"),
+    ("gemini", "gemini"),
+    ("aider", "aider"),
+    ("kimi", "kimi"),
+    ("qwen", "qwen"),
+];
+
+/// Packages whose script path says which agent runs under `node`, `bun` or `deno`.
+const PACKAGES: &[(&str, &str)] = &[
+    ("@anthropic-ai/claude-code", "claude"),
+    ("@openai/codex", "codex"),
+    ("@github/copilot", "copilot"),
+    ("@google/gemini-cli", "gemini"),
+    ("opencode-ai", "opencode"),
+    ("/cursor-agent/", "cursor"),
+];
+
+/// Programs that run a script named in their arguments.
+fn runs_scripts(name: &str) -> bool {
+    matches!(name, "node" | "bun" | "deno" | "python" | "uv")
+        || name
+            .strip_prefix("python")
+            .is_some_and(|v| !v.is_empty() && v.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+fn by_name(name: &str) -> Option<&'static str> {
+    PROGRAMS.iter().find(|(n, _)| *n == name).map(|(_, k)| *k)
+}
+
 /// The agent kind a command line is, as the host's rule files name it.
 pub fn kind_of(command: &str) -> Option<&'static str> {
     let mut words = command.split_whitespace();
     let program = words.next()?;
     let name = program.rsplit('/').next().unwrap_or(program);
-    let by_name = |n: &str| match n {
-        "claude" | "claude-code" => Some("claude"),
-        "codex" => Some("codex"),
-        "opencode" => Some("opencode"),
-        "copilot" => Some("copilot"),
-        "hermes" => Some("hermes"),
-        "pi" => Some("pi"),
-        "agy" => Some("antigravity"),
-        _ => None,
-    };
     if let Some(kind) = by_name(name) {
         return Some(kind);
     }
@@ -65,14 +98,15 @@ pub fn kind_of(command: &str) -> Option<&'static str> {
     if program.contains("/claude/versions/") {
         return Some("claude");
     }
-    // A script run by node or bun: look at the script's path, not the rest of the arguments.
-    if matches!(name, "node" | "bun" | "deno") {
+    // Cursor's installer keeps each version in its own folder, with a bundled node inside.
+    if program.contains("/cursor-agent/versions/") {
+        return Some("cursor");
+    }
+    // A script run by an interpreter: look at the script's path, not the rest of the arguments.
+    if runs_scripts(name) {
         let script = words.find(|w| !w.starts_with('-'))?;
-        if script.contains("@anthropic-ai/claude-code") {
-            return Some("claude");
-        }
-        if script.contains("@openai/codex") {
-            return Some("codex");
+        if let Some((_, kind)) = PACKAGES.iter().find(|(p, _)| script.contains(p)) {
+            return Some(kind);
         }
         let base = script.rsplit('/').next().unwrap_or(script);
         return by_name(base);
@@ -80,9 +114,17 @@ pub fn kind_of(command: &str) -> Option<&'static str> {
     None
 }
 
-/// For each pane, the agent kind running under its root process, if any. A process is under a root
+/// An agent found under a pane's shell: its kind, its own process and the command line it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub kind: &'static str,
+    pub pid: u32,
+    pub command: String,
+}
+
+/// For each pane, the agent running under its root process, if any. A process is under a root
 /// when it is the root or one of its descendants.
-pub fn kinds(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, &'static str> {
+pub fn agents_in(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, Found> {
     let mut children: HashMap<u32, Vec<&Proc>> = HashMap::new();
     for p in procs {
         children.entry(p.ppid).or_default().push(p);
@@ -97,14 +139,50 @@ pub fn kinds(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, 
             if seen > 500 {
                 break;
             }
-            if let Some(kind) = by_pid.get(&pid).and_then(|p| kind_of(&p.command)) {
-                found.insert(pane.clone(), kind);
+            if let Some((kind, p)) = by_pid
+                .get(&pid)
+                .and_then(|p| kind_of(&p.command).map(|k| (k, *p)))
+            {
+                found.insert(
+                    pane.clone(),
+                    Found {
+                        kind,
+                        pid: p.pid,
+                        command: p.command.clone(),
+                    },
+                );
                 break;
             }
             queue.extend(children.get(&pid).into_iter().flatten().map(|p| p.pid));
         }
     }
     found
+}
+
+/// For each pane, the agent kind running under its root process, if any.
+pub fn kinds(procs: &[Proc], roots: &BTreeMap<String, u32>) -> BTreeMap<String, &'static str> {
+    agents_in(procs, roots)
+        .into_iter()
+        .map(|(pane, f)| (pane, f.kind))
+        .collect()
+}
+
+/// The folder a process is in now, which is not where its pane started when the person has `cd`ed
+/// since. `/proc` where there is one, `lsof` on a Mac. None when neither can say.
+pub fn cwd_of(pid: u32) -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::fs::read_link(format!("/proc/{pid}/cwd")) {
+        return Some(p);
+    }
+    let out = Command::new("lsof")
+        .args(["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.strip_prefix('n').map(std::path::PathBuf::from))
 }
 
 #[cfg(test)]
@@ -148,6 +226,63 @@ mod tests {
         }
     }
 
+    /// Every agent HQ knows by name, as `ps` shows it on a Mac. The mark in the sidebar is only as
+    /// right as this table: Antigravity once showed Claude's face.
+    #[test]
+    fn each_agent_is_its_own_kind() {
+        for (command, kind) in [
+            ("agy", "antigravity"),
+            (
+                "/Users/me/.local/bin/agy --dangerously-skip-permissions",
+                "antigravity",
+            ),
+            (
+                "node /Users/me/.gemini/antigravity-cli/bin/agy",
+                "antigravity",
+            ),
+            ("/Users/me/.local/bin/cursor-agent", "cursor"),
+            (
+                "/Users/me/.local/share/cursor-agent/versions/2025.11.06/node /Users/me/.local/share/cursor-agent/versions/2025.11.06/index.js",
+                "cursor",
+            ),
+            (
+                "node /opt/homebrew/lib/node_modules/@google/gemini-cli/dist/index.js",
+                "gemini",
+            ),
+            ("/opt/homebrew/bin/gemini", "gemini"),
+            (
+                "node /opt/homebrew/lib/node_modules/@github/copilot/index.js",
+                "copilot",
+            ),
+            ("copilot --allow-all-tools", "copilot"),
+            (
+                "node /usr/lib/node_modules/opencode-ai/bin/opencode",
+                "opencode",
+            ),
+            (
+                "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3.12 /Users/me/.local/bin/aider --model x",
+                "aider",
+            ),
+            ("python3 /Users/me/.local/bin/kimi", "kimi"),
+            ("/opt/homebrew/bin/hermes", "hermes"),
+            ("pi --continue", "pi"),
+            ("qwen", "qwen"),
+        ] {
+            assert_eq!(kind_of(command), Some(kind), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_antigravity_editor_is_not_the_terminal_agent() {
+        for command in [
+            "/Applications/Antigravity.app/Contents/MacOS/Electron",
+            "/usr/local/bin/antigravity .",
+            "/Applications/Antigravity.app/Contents/Resources/app/bin/antigravity",
+        ] {
+            assert_eq!(kind_of(command), None, "{command}");
+        }
+    }
+
     #[test]
     fn programs_that_only_mention_an_agent_are_not() {
         for command in [
@@ -156,6 +291,9 @@ mod tests {
             "grep claude notes.txt",
             "node server.js --name claude",
             "tail -f /var/log/claude/output.log",
+            "python3 manage.py runserver --name aider",
+            "vim gemini.txt",
+            "node server.js",
             "",
         ] {
             assert_eq!(kind_of(command), None, "{command}");

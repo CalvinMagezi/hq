@@ -374,6 +374,7 @@ fn classify(note: &Note, need: &ContextNeed, now: DateTime<Utc>) -> (Freshness, 
         .to_lowercase();
     if STATUS_HISTORICAL.contains(&status.as_str())
         || note.frontmatter.contains_key("superseded_by")
+        || crate::note_freshness::has_superseded_banner(&note.content)
     {
         return (
             Freshness::Historical,

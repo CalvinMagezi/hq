@@ -54,7 +54,7 @@ class ReplyNotifier(
         val tap = AlertPoster.open(c, if (threadId == null) "hq://chat" else "hq://chat/$threadId", counted = true)
         val notice = AlertPoster.simpleNotice(c, channel, title, body, tap)
         // One id for every reply notice: the newest takes the place of the last, so the shade never fills up.
-        c.getSystemService(NotificationManager::class.java)?.notify(AlertPoster.notificationId(REPLY_NOTICE_PREFIX), notice)
+        c.getSystemService(NotificationManager::class.java)?.notify(replyNoticeId(), notice)
     }
 
     private fun hasNotificationPermission(c: Context): Boolean =
@@ -64,8 +64,16 @@ class ReplyNotifier(
     private companion object {
         const val REPLY_PREVIEW_CHARS = 160
         const val REPLY_PREVIEW_MESSAGES = 10
-        const val REPLY_NOTICE_PREFIX = "reply:"
     }
+}
+
+private const val REPLY_NOTICE_PREFIX = "reply:"
+
+private fun replyNoticeId(): Int = AlertPoster.notificationId(REPLY_NOTICE_PREFIX)
+
+/** The owner is looking at the chat, so the "HQ replied" or "HQ needs you" notice that sent them there has nothing left to say: take it off the shade. */
+fun clearReplyNotice(c: Context) {
+    c.getSystemService(NotificationManager::class.java)?.cancel(replyNoticeId())
 }
 
 /** HQ's reply notice is shown unless the owner opened the chat since HQ decided to send it. */

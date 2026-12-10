@@ -263,6 +263,42 @@ async fn the_preview_route_reads_a_note_and_refuses_private_folders_and_missing_
 
 #[cfg(feature = "suite")]
 #[tokio::test]
+async fn the_pages_routes_draw_a_deck_as_pictures_and_refuse_what_is_not_a_note_here() {
+    let deck = "---\ntitle: D\nsuite_kind: slides\n---\n\n## One\n\n- a\n\n## Two\n\n- b\n";
+    let (app, _v, _w) = app_with_vault(&[("deck.md", deck), ("n.txt", "plain")]);
+    let listed = get(&app, "/api/suite/pages?path=deck.md").await;
+    assert_eq!(listed.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(listed.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(json["kind"], "slides");
+    assert_eq!(json["pages"], 3);
+    assert_eq!(json["shown"], 3);
+
+    let page = get(&app, "/api/suite/page?path=deck.md&n=2").await;
+    assert_eq!(page.status(), StatusCode::OK);
+    assert_eq!(page.headers()["content-type"], "image/png");
+    let bytes = axum::body::to_bytes(page.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+
+    for bad in [
+        "page?path=deck.md&n=0",
+        "page?path=deck.md&n=4",
+        "pages?path=../deck.md",
+        "pages?path=n.txt",
+        "pages?path=missing.md",
+        "pages?path=/etc/passwd.md",
+    ] {
+        let res = get(&app, &format!("/api/suite/{bad}")).await;
+        assert!(res.status().is_client_error(), "{bad}: {}", res.status());
+    }
+}
+
+#[cfg(feature = "suite")]
+#[tokio::test]
 async fn the_export_routes_list_a_notes_formats_and_make_the_file_in_exports() {
     let sheet = "---\ntitle: \"Stock\"\nsuite_kind: sheet\nsuite_fidelity: native\n---\n\n# Stock\n\n```sheet name=Stock types=\"text,int\"\n| item | qty |\n|------|-----|\n| Sugar | 4 |\n```\n";
     let (app, vault, _w) = app_with_vault(&[("stock.md", sheet)]);
@@ -329,4 +365,69 @@ async fn vault_status_says_how_many_notes_are_indexed() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert!(json["vault_path"].is_string());
     assert_eq!(json["notes"], 0, "an empty vault has no indexed notes");
+}
+
+#[tokio::test]
+async fn hashed_assets_are_kept_for_good_and_the_shell_is_not() {
+    let (app, _v, web) = app_with_vault(&[]);
+    std::fs::create_dir_all(web.path().join("assets")).unwrap();
+    std::fs::write(web.path().join("assets/app-abc123.js"), "console.log(1)").unwrap();
+
+    let res = get(&app, "/assets/app-abc123.js").await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+
+    // A chunk that is not there must not be remembered as missing, or a redeploy would not heal it.
+    let res = get(&app, "/assets/gone-abc123.js").await;
+    assert_eq!(res.status(), StatusCode::NOT_FOUND);
+    assert!(
+        res.headers()
+            .get("cache-control")
+            .is_none_or(|v| !v.to_str().unwrap().contains("immutable")),
+        "{:?}",
+        res.headers()
+    );
+
+    // The shell and the worker are asked about on every load.
+    for uri in ["/", "/chat"] {
+        assert_eq!(get(&app, uri).await.headers()["cache-control"], "no-cache");
+    }
+}
+
+#[tokio::test]
+async fn a_brotli_file_beside_a_chunk_is_sent_as_is_to_a_browser_that_takes_it() {
+    let (app, _v, web) = app_with_vault(&[]);
+    std::fs::create_dir_all(web.path().join("assets")).unwrap();
+    std::fs::write(web.path().join("assets/m-abc123.js"), "console.log(1)").unwrap();
+    std::fs::write(web.path().join("assets/m-abc123.js.br"), b"pre-made bytes").unwrap();
+
+    let req = Request::get("/assets/m-abc123.js")
+        .header("host", "127.0.0.1:5678")
+        .header("accept-encoding", "br, gzip")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()["content-encoding"], "br");
+    assert!(
+        res.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .contains("javascript")
+    );
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"pre-made bytes");
+
+    // A client that does not take brotli gets the plain file.
+    let res = get(&app, "/assets/m-abc123.js").await;
+    assert!(res.headers().get("content-encoding").is_none());
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"console.log(1)");
 }

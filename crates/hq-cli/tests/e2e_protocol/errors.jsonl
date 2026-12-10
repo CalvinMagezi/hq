@@ -1,0 +1,30 @@
+< {"hello":"ekyuma","protocol":1,"version":"<any>"}
+# Every kind of refusal and mistake has a stable code and says nothing the page wrote.
+> {"id":1,"op":"open","url":"http://127.0.0.1/"}
+< {"error":{"code":"not_initialized","message":"send init first"},"id":1,"ok":false}
+> {"id":2,"op":"init","policy":{"scope":"public_web","max_requests":3}}
+< {"id":2,"ok":true,"result":{"profiles":0}}
+> {"id":3,"op":"init","policy":{"scope":"public_web"}}
+< {"error":{"code":"already_initialized","message":"init was already sent"},"id":3,"ok":false}
+> {"id":4,"op":"open","url":"http://127.0.0.1/secret?token=CANARYQUERY"}
+< {"error":{"code":"refused_address","message":"refused: address: 127.0.0.1 is Loopback"},"id":4,"ok":false}
+> {"id":5,"op":"open","url":"http://169.254.169.254/latest/meta-data/"}
+< {"error":{"code":"refused_address","message":"refused: address: 169.254.169.254 is LinkLocal"},"id":5,"ok":false}
+> {"id":6,"op":"open","url":"file:///etc/passwd"}
+< {"error":{"code":"refused_scheme","message":"refused: scheme"},"id":6,"ok":false}
+> {"id":7,"op":"open","url":"https://user:pw@example.com/"}
+< {"error":{"code":"refused_userinfo","message":"refused: userinfo"},"id":7,"ok":false}
+> {"id":8,"op":"open","url":"http://localhost/"}
+< {"error":{"code":"refused_name","message":"refused: name: localhost"},"id":8,"ok":false}
+> {"id":9,"op":"snapshot"}
+< {"error":{"code":"no_page","message":"no page is open"},"id":9,"ok":false}
+> {"id":10,"op":"act","action":{"type":"click","reference":"e1-000000"}}
+< {"error":{"code":"no_page","message":"no page is open"},"id":10,"ok":false}
+> {"id":11,"op":"act","action":{"type":"teleport"}}
+< {"error":{"code":"bad_request","message":"not a request this worker understands"},"id":11,"ok":false}
+> {"id":12,"op":"frobnicate"}
+< {"error":{"code":"bad_request","message":"not a request this worker understands"},"id":12,"ok":false}
+> {"id":13,"op":"log"}
+< {"id":13,"ok":true,"result":{"events":[{"kind":"navigate","url":"http://127.0.0.1/secret?[query]"},{"code":"address","kind":"refused","url":"http://127.0.0.1/secret?[query]"},{"kind":"navigate","url":"http://169.254.169.254/latest/meta-data/"},{"code":"address","kind":"refused","url":"http://169.254.169.254/latest/meta-data/"},{"kind":"navigate","url":"file:///etc/passwd"},{"code":"scheme","kind":"refused","url":"file:///etc/passwd"},{"kind":"navigate","url":"https://example.com/"},{"code":"userinfo","kind":"refused","url":"https://example.com/"},{"kind":"navigate","url":"http://localhost/"},{"code":"name","kind":"refused","url":"http://localhost/"},{"kind":"action","target":"no page is open","verb":"failed"}],"next":11}}
+> {"id":14,"op":"close"}
+< {"id":14,"ok":true,"result":{}}

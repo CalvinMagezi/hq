@@ -48,6 +48,8 @@ pub(crate) enum Frame {
     Out(Vec<u8>),
     /// The process ended with this code; nothing follows.
     Exit(u32),
+    /// Nothing to send: wakes a viewer's sending side so it looks at once whether its viewer left.
+    Check,
 }
 
 /// How many output chunks a viewer may fall behind before it is cut loose (16 KiB each at most).
@@ -75,6 +77,14 @@ impl Shared {
             Ok(()) => true,
             Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
         });
+    }
+
+    /// Wakes every viewer's sending side. Used when one viewer left, so its sender ends now and
+    /// not at its next timer; the others look and carry on.
+    fn nudge(&self) {
+        for tx in lock(&self.viewers).iter() {
+            let _ = tx.try_send(Frame::Check);
+        }
     }
 
     fn broadcast_exit(&self, code: u32) {
@@ -367,6 +377,11 @@ impl Pane {
         let (tx, frames) = sync_channel(VIEWER_QUEUE);
         lock(&self.shared.viewers).push(tx);
         Attached { paint, frames }
+    }
+
+    /// See [`Shared::nudge`].
+    pub(crate) fn nudge_viewers(&self) {
+        self.shared.nudge();
     }
 
     pub(crate) fn resize(&self, rows: u16, cols: u16) -> Result<(), HostError> {

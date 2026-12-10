@@ -595,7 +595,9 @@ fn build_with(
     setup: &[bridge_hosts::SetupHost],
     name: &str,
 ) -> anyhow::Result<Host> {
-    build(&bridge_hosts::for_host(cfg, setup, name), name)
+    // `mac:desk` is the desktop app's terminals on `mac`: set up the same way, by the base name.
+    let base = name.strip_suffix(DESK_SUFFIX).unwrap_or(name);
+    build(&bridge_hosts::for_host(cfg, setup, base), name)
 }
 
 #[cfg(not(unix))]
@@ -606,8 +608,15 @@ fn build(_cfg: &AgentHostConfig, name: &str) -> anyhow::Result<Host> {
     )
 }
 
+/// Added to a host's name for the desktop app's own terminals on that computer: `mac:desk`. It is
+/// the same computer reached the same way; only what it shows differs (`NativeBackend::into_desk`).
+pub const DESK_SUFFIX: &str = ":desk";
+
 #[cfg(unix)]
 fn build(cfg: &AgentHostConfig, name: &str) -> anyhow::Result<Host> {
+    if let Some(base) = name.strip_suffix(DESK_SUFFIX) {
+        return Ok(Arc::new(desk_backend(cfg, base)?));
+    }
     // `local` was the host on this machine; it now names the built-in one.
     if name == NATIVE_HOST || name == LOCAL_HOST {
         let launch = cfg
@@ -630,6 +639,23 @@ fn build(cfg: &AgentHostConfig, name: &str) -> anyhow::Result<Host> {
         )
     })?;
     Ok(Arc::new(remote_native(cfg, name, remote)?))
+}
+
+/// The desktop app's own terminals on the computer `base` names. A different view of the same
+/// computer and the same link, so one gate, one key and one lockdown cover both.
+#[cfg(unix)]
+fn desk_backend(cfg: &AgentHostConfig, base: &str) -> anyhow::Result<NativeBackend> {
+    let desk = format!("{base}{DESK_SUFFIX}");
+    if base == NATIVE_HOST || base == LOCAL_HOST {
+        return Ok(NativeBackend::new(native_host_dir())
+            .with_command_timeout(Duration::from_secs(cfg.command_timeout_secs))
+            .into_desk(&desk));
+    }
+    let remote = cfg
+        .hosts
+        .get(base)
+        .with_context(|| format!("unknown host '{base}' for {desk}"))?;
+    Ok(remote_native(cfg, base, remote)?.into_desk(&desk))
 }
 
 /// A built-in host on another machine, through ssh or the signed TCP gate. Its ssh gate command
@@ -825,5 +851,26 @@ mod tests {
             .map(|e| e.to_string())
             .unwrap_or_default();
         assert!(err.contains("laptop") && err.contains("native"), "{err}");
+    }
+
+    #[test]
+    fn a_desk_name_is_the_same_computer_seen_through_its_desktop_terminals() {
+        let mut cfg = AgentHostConfig::default();
+        cfg.hosts.insert(
+            "laptop".into(),
+            serde_yaml::from_str("ssh: \"me@100.64.0.1\"").unwrap(),
+        );
+        assert_eq!(build(&cfg, "laptop:desk").unwrap().name(), "laptop:desk");
+        assert_eq!(build(&cfg, "native:desk").unwrap().name(), "native:desk");
+        // Built the way `host()` does, so a computer set up by pairing works too.
+        assert_eq!(
+            build_with(&cfg, &[], "laptop:desk").unwrap().name(),
+            "laptop:desk"
+        );
+        let err = build(&cfg, "nope:desk")
+            .err()
+            .map(|e| e.to_string())
+            .unwrap_or_default();
+        assert!(err.contains("nope"), "{err}");
     }
 }

@@ -41,7 +41,7 @@ impl LlmProvider for OpenRouterProvider {
         if self.responses_api {
             let body = crate::responses::build_body(request, false);
             let json: serde_json::Value = self
-                .post_responses(&body)
+                .post_responses(&body, None)
                 .await?
                 .json()
                 .await
@@ -268,16 +268,31 @@ impl LlmProvider for OpenRouterProvider {
         // network error is surfaced (never a synthetic `Done`) so the session
         // resolves to `Failed` and preserves the partial output — unless a retry
         // (see `stream_with_truncation_retry`) recovers it first.
+        let idle = self.stream_idle;
+        let base = self.api_base.clone();
         stream_with_truncation_retry(|| {
             let client = self.client.clone();
             let oai_request = oai_request.clone();
             let model = request.model.clone();
+            let base = base.clone();
             async move {
                 let stream = client
                     .chat()
                     .create_stream(oai_request)
                     .await
                     .map_err(|e| classify_openai_error(&e))?;
+                // A model on this machine or the local network may think a long time before its
+                // first word; only a server across the internet is watched for a dead link.
+                if crate::http::is_remote_host(&base) {
+                    let guarded = crate::http::guard_idle(stream, idle).map(|item| match item {
+                        Ok(inner) => inner,
+                        Err(stalled) => Err(async_openai::error::OpenAIError::StreamError(
+                            stalled.into_error().to_string(),
+                        )),
+                    });
+                    return Ok(Box::pin(finalize_openai_stream(Box::pin(guarded), model))
+                        as Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>);
+                }
                 Ok(Box::pin(finalize_openai_stream(stream, model))
                     as Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>)
             }
@@ -289,7 +304,15 @@ impl LlmProvider for OpenRouterProvider {
 impl OpenRouterProvider {
     /// POST a Responses body, retrying Copilot's integrator flap like the
     /// chat-completions path does. Returns the 2xx response.
-    async fn post_responses(&self, body: &serde_json::Value) -> Result<reqwest::Response> {
+    ///
+    /// `header_wait` bounds how long the provider may take to answer with headers. A stream passes
+    /// one, since its headers come at once; a buffered call passes none, since its headers come
+    /// only when the whole answer is ready.
+    async fn post_responses(
+        &self,
+        body: &serde_json::Value,
+        header_wait: Option<std::time::Duration>,
+    ) -> Result<reqwest::Response> {
         let (api_base, auth_token) = self.copilot_aware_credential().await;
         let url = format!("{api_base}/responses");
         let mut attempt = 0u32;
@@ -300,12 +323,14 @@ impl OpenRouterProvider {
                 .post(&url)
                 .header("Authorization", format!("Bearer {auth_token}"))
                 .header("Content-Type", "application/json");
-            let resp = self
-                .attach_copilot_headers(builder)
-                .json(body)
-                .send()
-                .await
-                .map_err(|e| LlmError::from_request_error(&e))?;
+            let request = self.attach_copilot_headers(builder).json(body);
+            let sent = match header_wait {
+                Some(wait) => crate::http::send_within(request, wait)
+                    .await
+                    .map_err(crate::http::Stalled::into_error)?,
+                None => request.send().await,
+            };
+            let resp = sent.map_err(|e| LlmError::from_request_error(&e))?;
             let status = resp.status().as_u16();
             if (200..300).contains(&status) {
                 return Ok(resp);
@@ -328,7 +353,10 @@ impl OpenRouterProvider {
         request: &ChatRequest,
     ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>> {
         let body = crate::responses::build_body(request, true);
-        let resp = self.post_responses(&body).await?;
+        let resp = self
+            .post_responses(&body, Some(crate::http::STREAM_START_TIMEOUT))
+            .await?;
+        let idle = self.stream_idle;
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<StreamChunk>>(64);
         tokio::spawn(async move {
             let mut state = crate::responses::StreamState::default();
@@ -338,7 +366,14 @@ impl OpenRouterProvider {
                 let next = tokio::select! {
                     biased;
                     _ = tx.closed() => return,
-                    next = byte_stream.next() => next,
+                    next = crate::http::next_within(&mut byte_stream, idle) => next,
+                };
+                let next = match next {
+                    Ok(next) => next,
+                    Err(stalled) => {
+                        let _ = tx.send(Err(stalled.into_error().into())).await;
+                        return;
+                    }
                 };
                 let bytes = match next {
                     Some(Ok(bytes)) => bytes,
@@ -414,12 +449,13 @@ impl OpenRouterProvider {
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream")
                 .timeout(STREAM_TOTAL_TIMEOUT);
-            let resp = self
-                .attach_copilot_headers(builder)
-                .json(&body)
-                .send()
-                .await
-                .map_err(|e| LlmError::Network(format!("connection error: {e}")))?;
+            let resp = crate::http::send_within(
+                self.attach_copilot_headers(builder).json(&body),
+                crate::http::STREAM_START_TIMEOUT,
+            )
+            .await
+            .map_err(crate::http::Stalled::into_error)?
+            .map_err(|e| LlmError::Network(format!("connection error: {e}")))?;
             crate::ratelimit::observe(&self.api_base, resp.headers());
 
             let status = resp.status().as_u16();
@@ -469,6 +505,7 @@ impl OpenRouterProvider {
         let (tx, rx) = tokio::sync::mpsc::channel::<
             std::result::Result<CreateChatCompletionStreamResponse, OpenAIError>,
         >(64);
+        let idle = self.stream_idle;
         tokio::spawn(async move {
             let mut byte_stream = resp.bytes_stream();
             let mut buf: Vec<u8> = Vec::new();
@@ -476,7 +513,18 @@ impl OpenRouterProvider {
                 let next = tokio::select! {
                     biased;
                     _ = tx.closed() => return,
-                    next = byte_stream.next() => next,
+                    next = crate::http::next_within(&mut byte_stream, idle) => next,
+                };
+                let next = match next {
+                    Ok(next) => next,
+                    Err(stalled) => {
+                        let _ = tx
+                            .send(Err(OpenAIError::StreamError(
+                                stalled.into_error().to_string(),
+                            )))
+                            .await;
+                        return;
+                    }
                 };
                 match next {
                     Some(Ok(bytes)) => {

@@ -39,6 +39,10 @@ fn collaboration(state: &WsState) -> hq_core::config::CollaborationConfig {
 }
 
 async fn run_pass(state: &Arc<WsState>, claimant: &str) {
+    // Most passes find nothing: skip the config read (a file and a parse) and the claim in that case.
+    if !followup::any_due(&state.db, PLATFORM) {
+        return;
+    }
     let cfg = collaboration(state);
     for f in followup::claim_followups(&state.db, &cfg, PLATFORM, claimant) {
         deliver(state, f).await;

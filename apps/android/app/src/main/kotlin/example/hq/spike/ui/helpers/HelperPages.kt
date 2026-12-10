@@ -60,6 +60,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 private val Mono = HqType.Caption.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
@@ -199,6 +200,7 @@ private fun MessageRow(open: HelperOpen, actions: HelpersActions) {
             open.draft, actions.onDraft, Modifier.weight(1f).heightIn(min = 48.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
             textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             decorationBox = { inner -> Box { if (open.draft.isEmpty()) Text(stringResource(R.string.helpers_tell_this_helper_something), style = HqType.Body, color = Mts.InkMuted); inner() } },
+            keyboardOptions = HqKeyboard.Sentences,
         )
         Box(
             Modifier.size(48.dp).clip(CircleShape).background(if (ready) Mts.BrandGreen else Mts.Surface200).alpha(if (ready) 1f else 0.5f).clickable(enabled = ready, role = Role.Button, onClickLabel = stringResource(R.string.chat_send), onClick = actions.onSend),
@@ -334,7 +336,7 @@ private fun RenameDialog(text: String, actions: HelpersActions) {
         Column(Modifier.padding(start = 24.dp, top = 220.dp, end = 24.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Mts.Surface200).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.helpers_rename_this_helper), style = HqType.H2, color = Mts.Ink)
             val shape = RoundedCornerShape(12.dp)
-            BasicTextField(text, { actions.onRename(it) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), singleLine = true)
+            BasicTextField(text, { actions.onRename(it) }, Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), singleLine = true, keyboardOptions = HqKeyboard.Sentences)
             PrimaryButton(stringResource(R.string.quick_note_save), Modifier.fillMaxWidth(), enabled = text.isNotBlank(), onClick = actions.onSaveRename)
         }
     }
@@ -366,7 +368,7 @@ private fun StartSheet(form: StartForm, ui: HelpersUi, actions: HelpersActions) 
             } else {
                 Column(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(2.dp, Mts.BrandBlue, shape).padding(horizontal = 16.dp, vertical = 10.dp)) {
                     Text(stringResource(R.string.helpers_what_should_it_do), style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
-                    BasicTextField(form.job, actions.onJob, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink))
+                    BasicTextField(form.job, actions.onJob, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
                 }
             }
             Caps(stringResource(R.string.helpers_which_helper))

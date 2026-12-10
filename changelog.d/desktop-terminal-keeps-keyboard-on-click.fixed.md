@@ -1,0 +1,1 @@
+**Clicking the desktop sidebar no longer drops your typing.** A click on a section header or empty sidebar space moved the keyboard to nothing, so the next keys went nowhere until you clicked a terminal. The keyboard now stays with the terminal.
