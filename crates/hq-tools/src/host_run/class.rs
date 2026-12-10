@@ -137,6 +137,31 @@ fn hq_branch(w: &str) -> bool {
     })
 }
 
+/// `https://github.com/<owner>/<repo>[.git]` and nothing else: no other host, scheme, login or path.
+fn github_url(w: &str) -> bool {
+    let Some(path) = w.strip_prefix("https://github.com/") else {
+        return false;
+    };
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    matches!(path.split('/').collect::<Vec<_>>()[..], [owner, repo] if ref_word(owner) && repo_word(repo))
+}
+
+/// A repository or folder name: one plain segment, not hidden, not an option.
+fn repo_word(w: &str) -> bool {
+    const MAX_CHARS: usize = 100;
+    !w.is_empty()
+        && w.len() <= MAX_CHARS
+        && !w.starts_with(['-', '.'])
+        && w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+}
+
+/// A shallow clone depth, written as git takes it.
+fn depth(w: &str) -> bool {
+    const MAX_DEPTH: u32 = 1000;
+    w.parse::<u32>().is_ok_and(|d| (1..=MAX_DEPTH).contains(&d))
+}
+
 fn commit_message(w: &str) -> bool {
     !w.is_empty() && w.chars().count() <= MAX_MESSAGE_CHARS && !w.starts_with('-')
 }
@@ -190,6 +215,20 @@ fn git(rest: &[&str]) -> Option<String> {
             }
             _ => false,
         },
+        // A plain GitHub clone into this folder: no option that runs a program, sets config or
+        // writes elsewhere (`--upload-pack`, `-c`, `--template`, `--separate-git-dir`, submodules).
+        "clone" => {
+            let (rest, shallow_ok) = match rest {
+                ["--depth", d, tail @ ..] => (tail, depth(d)),
+                _ => (rest, true),
+            };
+            shallow_ok
+                && match rest {
+                    [url] => github_url(url),
+                    [url, name] => github_url(url) && repo_word(name),
+                    _ => false,
+                }
+        }
         "cherry-pick" => matches!(rest, [rev] if branch_name(rev)),
         "restore" => match rest {
             ["--staged", paths @ ..] => {
