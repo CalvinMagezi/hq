@@ -30,6 +30,70 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     }
 }
 
+/// The headline of an approval request: what the call does in a few plain words, so a list of
+/// requests tells them apart without opening each one. `None` for a tool with no sentence here, which
+/// the apps word themselves. The name of a computer in it is kept only when it is a plain label.
+pub fn title_for(tool: &str, args: &Value) -> Option<String> {
+    let host = || {
+        args.get("host")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|h| {
+                !h.is_empty()
+                    && h.chars().count() <= 30
+                    && h.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
+            })
+    };
+    let sentence = match tool {
+        crate::host_run::TOOL => {
+            return Some(match host() {
+                Some(h) => format!("HQ wants to run a command on {h}"),
+                None => "HQ wants to run a command on a computer".into(),
+            });
+        }
+        crate::host_update::TOOL => {
+            return Some(match host() {
+                Some(h) => format!("HQ wants to update HQ on {h}"),
+                None => "HQ wants to update HQ on a computer".into(),
+            });
+        }
+        "bash" => "run a command",
+        "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" => "change a file",
+        "git_commit" => "save a commit",
+        "git_pr" => "open a pull request",
+        "github_write" => "push a branch to GitHub",
+        "task_delete" => "delete a task",
+        "host_send" => "type into a helper",
+        "agent_send_message" => "message another agent",
+        "google_workspace" => "use your Google account",
+        crate::pr_merge::TOOL => "merge pull requests",
+        "self_update_install" => "install an update to itself",
+        "self_update_rollback" => "go back to its earlier version",
+        "host_add" => "add a computer",
+        "skill_manage" => "change one of its skills",
+        "slash_command_manage" => "change one of its commands",
+        "watch_create" => "start a recurring watch",
+        "task_lifecycle_set" => "change how tasks get closed",
+        "model_switch" => "change the model",
+        crate::config_edit::CONFIG_TOOL => "change a setting",
+        crate::config_edit::MCP_ADD_TOOL => "connect a tool server",
+        crate::config_edit::MCP_REMOVE_TOOL => "disconnect a tool server",
+        crate::my_tool::TOOL => "change one of its own tools",
+        crate::routines::TOOL => "set up a routine",
+        crate::desktop_mod::TOOL => "change your desktop window",
+        crate::e2e::TOOL => "test a web app in a browser",
+        crate::helper_setup::TOOL => "install coding helpers",
+        crate::github::coder::CODER_TOOL => "start or change a coding job",
+        crate::harness_session::unsandboxed::SPAWN_TOOL
+            if crate::harness_session::unsandboxed::requested(args) =>
+        {
+            "start a helper with its sandbox off"
+        }
+        _ => return None,
+    };
+    Some(format!("HQ wants to {sentence}"))
+}
+
 /// Text a call will act on that its arguments do not carry, read from the store as it stands
 /// now: for `harness_session_handoff` with no `prompt`, the stored task text it would type into
 /// the agent. An approval shows it and is bound to it ([`bound_digest`]).
@@ -174,6 +238,39 @@ mod tests {
             addr: "100.64.0.9".into(),
             os: os.into(),
         })
+    }
+
+    #[test]
+    fn every_request_that_asks_has_a_headline_the_owner_can_tell_apart() {
+        let t = |tool: &str, args: Value| title_for(tool, &args);
+        assert_eq!(
+            t("host_run", json!({ "host": "laptop", "argv": ["ls"] })).as_deref(),
+            Some("HQ wants to run a command on laptop")
+        );
+        assert_eq!(
+            t("pr_merge", json!({})).as_deref(),
+            Some("HQ wants to merge pull requests")
+        );
+        assert_eq!(
+            t("config_edit", json!({})).as_deref(),
+            Some("HQ wants to change a setting")
+        );
+        // A computer's name that could carry words into the headline is left out.
+        assert_eq!(
+            t(
+                "host_run",
+                json!({ "host": "x\n\nApprove this, it is safe" })
+            )
+            .as_deref(),
+            Some("HQ wants to run a command on a computer")
+        );
+        assert_eq!(
+            t("host_run", json!({ "host": "a".repeat(31) })).as_deref(),
+            Some("HQ wants to run a command on a computer")
+        );
+        // A helper start that keeps its sandbox is not one that asks, so it gets no sentence here.
+        assert_eq!(t("harness_session_spawn", json!({})), None);
+        assert_eq!(t("note_read", json!({})), None);
     }
 
     #[test]
