@@ -1,0 +1,1 @@
+**End desk dialog shows uncommitted changes.** Closing a terminal desk that runs an agent now reads its folder's uncommitted tracked and untracked files with line counts (capped at 200 paths in the backend and six visible rows in the dialog) so you can see what stays on disk before ending the agent.

@@ -2,6 +2,7 @@
 //! git already knows locally: it never fetches, so a count is as fresh as the last fetch.
 
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -9,6 +10,14 @@ use std::time::{Duration, Instant};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(10);
+/// Most uncommitted paths reported for one desk, keeping the dialog fast in large repos.
+pub const MAX_CHANGES: usize = 200;
+/// Cap on bytes read from a single git invocation so a huge repo cannot exhaust memory.
+const MAX_GIT_OUTPUT: u64 = 4 * 1024 * 1024;
+/// Untracked files larger than this are listed without counting lines.
+const MAX_UNTRACKED_BYTES: u64 = 1024 * 1024;
+/// Matches git's own binary-file check window (first 8000 bytes scanned for a NUL byte).
+const BINARY_CHECK_BYTES: usize = 8000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct GitInfo {
@@ -22,6 +31,33 @@ pub struct GitInfo {
     pub upstream: Option<String>,
     /// The upstream was deleted (a merged pull request's branch, usually): the counts mean nothing.
     pub gone: bool,
+}
+
+/// One uncommitted file in a desk's folder, with line counts when available.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FileChange {
+    pub path: String,
+    /// Lines added, or `None` for binary files and directories.
+    pub added: Option<u64>,
+    /// Lines removed, or `None` for binary files and directories.
+    pub removed: Option<u64>,
+    pub untracked: bool,
+}
+
+/// Uncommitted files in a desk's folder, capped at `MAX_CHANGES`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeskChanges {
+    pub files: Vec<FileChange>,
+    /// True when the folder had more than `MAX_CHANGES` uncommitted paths.
+    pub truncated: bool,
+    /// Total uncommitted paths before capping at `MAX_CHANGES`.
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StatusEntry {
+    path: String,
+    untracked: bool,
 }
 
 /// What git says about `folder`. A folder that is not a repository, or a git that is missing or
@@ -80,7 +116,160 @@ fn parse_track(line: &str) -> Option<(String, u32, u32, bool)> {
     Some((upstream.to_string(), ahead, behind, gone))
 }
 
+/// Uncommitted tracked and untracked files in `folder`, capped at `MAX_CHANGES`.
+pub fn changes(folder: &Path) -> Result<Vec<FileChange>, String> {
+    read_changes(folder).map(|c| c.files)
+}
+
+/// Uncommitted tracked and untracked files in `folder`, with truncation metadata.
+pub fn read_changes(folder: &Path) -> Result<DeskChanges, String> {
+    let status = run_bytes(folder, &["status", "--porcelain=v1", "-z"])?;
+    let mut entries = parse_porcelain(&status);
+    let total = entries.len();
+    let truncated = total > MAX_CHANGES;
+    entries.truncate(MAX_CHANGES);
+    if entries.is_empty() {
+        return Ok(DeskChanges {
+            files: Vec::new(),
+            truncated: false,
+            total: 0,
+        });
+    }
+    // Unborn branches have no HEAD commit yet, so fall back to staged diff counts.
+    let diff = run_bytes(folder, &["diff", "--numstat", "-z", "HEAD"])
+        .or_else(|_| run_bytes(folder, &["diff", "--cached", "--numstat", "-z"]))
+        .unwrap_or_default();
+    let numstat = parse_numstat(&diff);
+    let files = entries
+        .into_iter()
+        .map(|entry| build_change(folder, entry, &numstat))
+        .collect();
+    Ok(DeskChanges {
+        files,
+        truncated,
+        total,
+    })
+}
+
+fn build_change(
+    folder: &Path,
+    entry: StatusEntry,
+    numstat: &BTreeMap<String, (Option<u64>, Option<u64>)>,
+) -> FileChange {
+    let (added, removed) = if entry.untracked {
+        count_untracked_lines(&folder.join(&entry.path))
+    } else {
+        numstat.get(&entry.path).copied().unwrap_or((None, None))
+    };
+    FileChange {
+        path: entry.path,
+        added,
+        removed,
+        untracked: entry.untracked,
+    }
+}
+
+/// Parses `git status --porcelain=v1 -z` into paths and untracked flags.
+fn parse_porcelain(bytes: &[u8]) -> Vec<StatusEntry> {
+    let mut out = Vec::new();
+    let mut parts = bytes.split(|&b| b == 0);
+    while let Some(entry) = parts.next() {
+        if entry.len() < 4 || entry[2] != b' ' {
+            continue;
+        }
+        let (x, y) = (entry[0], entry[1]);
+        if x == b'!' && y == b'!' {
+            continue;
+        }
+        // Renames and copies emit the original path as the next NUL-delimited record.
+        if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+            let _ = parts.next();
+        }
+        out.push(StatusEntry {
+            path: String::from_utf8_lossy(&entry[3..]).into_owned(),
+            untracked: x == b'?' && y == b'?',
+        });
+    }
+    out
+}
+
+/// Parses `git diff --numstat -z` into `(added, removed)` line counts per path.
+fn parse_numstat(bytes: &[u8]) -> BTreeMap<String, (Option<u64>, Option<u64>)> {
+    let mut out = BTreeMap::new();
+    let mut parts = bytes.split(|&b| b == 0);
+    while let Some(entry) = parts.next() {
+        if entry.is_empty() {
+            continue;
+        }
+        let Some((added, removed, rest)) = split_numstat_fields(entry) else {
+            continue;
+        };
+        let path_bytes = if rest.is_empty() {
+            // In `-z` mode a rename has an empty path field followed by old and new paths.
+            let _old = parts.next();
+            match parts.next() {
+                Some(new) if !new.is_empty() => new,
+                _ => continue,
+            }
+        } else {
+            rest
+        };
+        let path = String::from_utf8_lossy(path_bytes).into_owned();
+        out.insert(path, (parse_count(added), parse_count(removed)));
+    }
+    out
+}
+
+fn split_numstat_fields(entry: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
+    let first = entry.iter().position(|&b| b == b'\t')?;
+    let after_first = &entry[first + 1..];
+    let second = after_first.iter().position(|&b| b == b'\t')?;
+    Some((
+        &entry[..first],
+        &after_first[..second],
+        &after_first[second + 1..],
+    ))
+}
+
+fn parse_count(field: &[u8]) -> Option<u64> {
+    if field == b"-" {
+        return None;
+    }
+    std::str::from_utf8(field).ok()?.parse().ok()
+}
+
+fn count_untracked_lines(path: &Path) -> (Option<u64>, Option<u64>) {
+    // symlink_metadata avoids following links or blocking on special files.
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return (None, None);
+    };
+    if !meta.is_file() || meta.len() > MAX_UNTRACKED_BYTES {
+        return (None, None);
+    }
+    let Ok(bytes) = std::fs::read(path) else {
+        return (None, None);
+    };
+    let sample = &bytes[..bytes.len().min(BINARY_CHECK_BYTES)];
+    if sample.contains(&0) {
+        return (None, None);
+    }
+    (Some(count_lines(&bytes)), Some(0))
+}
+
+fn count_lines(bytes: &[u8]) -> u64 {
+    if bytes.is_empty() {
+        return 0;
+    }
+    let newlines = bytes.iter().filter(|&&b| b == b'\n').count() as u64;
+    newlines + u64::from(!bytes.ends_with(b"\n"))
+}
+
 fn run(folder: &Path, args: &[&str]) -> Option<String> {
+    let bytes = run_bytes(folder, args).ok()?;
+    String::from_utf8(bytes).ok()
+}
+
+fn run_bytes(folder: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut child = Command::new("git")
         .arg("-C")
         .arg(folder)
@@ -91,23 +280,32 @@ fn run(folder: &Path, args: &[&str]) -> Option<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .ok()?;
+        .map_err(|e| format!("could not run git: {e}"))?;
+    // Drain stdout on a worker thread so output larger than the pipe buffer cannot deadlock try_wait.
+    let stdout = child.stdout.take().ok_or("git had no stdout")?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.take(MAX_GIT_OUTPUT).read_to_end(&mut buf);
+        buf
+    });
+    let status = wait_bounded(&mut child)?;
+    let out = reader.join().unwrap_or_default();
+    if !status.success() {
+        return Err("git exited with an error".to_string());
+    }
+    Ok(out)
+}
+
+fn wait_bounded(child: &mut std::process::Child) -> Result<std::process::ExitStatus, String> {
     let started = Instant::now();
     loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return None;
-                }
-                let mut out = String::new();
-                child.stdout.take()?.read_to_string(&mut out).ok()?;
-                return Some(out);
-            }
+            Ok(Some(status)) => return Ok(status),
             Ok(None) if started.elapsed() < GIT_TIMEOUT => std::thread::sleep(POLL),
             _ => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Err("git timed out".to_string());
             }
         }
     }
@@ -245,5 +443,113 @@ mod tests {
         let info = read(dir.path());
         assert_eq!(info.branch.as_deref(), Some("topic"));
         assert_eq!((info.ahead, info.behind), (0, 0));
+    }
+
+    #[test]
+    fn porcelain_parser_handles_modified_untracked_and_renames() {
+        let raw =
+            b" M src/auth.rs\0?? tests/login.rs\0R  new name.rs\0old name.rs\0!! ignored.log\0";
+        let got = parse_porcelain(raw);
+        assert_eq!(
+            got,
+            vec![
+                StatusEntry {
+                    path: "src/auth.rs".into(),
+                    untracked: false,
+                },
+                StatusEntry {
+                    path: "tests/login.rs".into(),
+                    untracked: true,
+                },
+                StatusEntry {
+                    path: "new name.rs".into(),
+                    untracked: false,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn numstat_parser_handles_text_binary_and_renames() {
+        let raw = b"18\t4\tsrc/auth.rs\x00-\t-\tassets/logo.png\x002\t1\t\x00old.rs\x00new.rs\x00";
+        let got = parse_numstat(raw);
+        assert_eq!(got.get("src/auth.rs"), Some(&(Some(18), Some(4))));
+        assert_eq!(got.get("assets/logo.png"), Some(&(None, None)));
+        assert_eq!(got.get("new.rs"), Some(&(Some(2), Some(1))));
+        assert!(!got.contains_key("old.rs"));
+    }
+
+    #[test]
+    fn changes_lists_tracked_untracked_and_binary_files_in_a_real_repo() {
+        let dir = tempfile::tempdir().unwrap();
+        git(dir.path(), &["init", "-b", "main"]);
+        std::fs::write(dir.path().join("tracked.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(dir.path().join("bin.dat"), b"\x00\x01\x02").unwrap();
+        git(dir.path(), &["add", "tracked.txt", "bin.dat"]);
+        git(dir.path(), &["commit", "-m", "initial"]);
+
+        // Clean repo has no uncommitted changes.
+        assert!(changes(dir.path()).unwrap().is_empty());
+
+        // Modify tracked text, modify tracked binary, add untracked text and untracked binary.
+        std::fs::write(
+            dir.path().join("tracked.txt"),
+            "one\nchanged\nthree\nfour\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("bin.dat"), b"\x00\x09\x08\x07").unwrap();
+        std::fs::write(dir.path().join("new.txt"), "alpha\nbeta").unwrap();
+        std::fs::write(dir.path().join("new.bin"), b"\x00\xff").unwrap();
+
+        let report = read_changes(dir.path()).unwrap();
+        assert!(!report.truncated);
+        assert_eq!(report.total, 4);
+        let by_path: BTreeMap<_, _> = report
+            .files
+            .into_iter()
+            .map(|f| (f.path.clone(), f))
+            .collect();
+        assert_eq!(
+            by_path.get("tracked.txt"),
+            Some(&FileChange {
+                path: "tracked.txt".into(),
+                added: Some(2),
+                removed: Some(1),
+                untracked: false,
+            })
+        );
+        assert_eq!(
+            by_path.get("bin.dat"),
+            Some(&FileChange {
+                path: "bin.dat".into(),
+                added: None,
+                removed: None,
+                untracked: false,
+            })
+        );
+        assert_eq!(
+            by_path.get("new.txt"),
+            Some(&FileChange {
+                path: "new.txt".into(),
+                added: Some(2),
+                removed: Some(0),
+                untracked: true,
+            })
+        );
+        assert_eq!(
+            by_path.get("new.bin"),
+            Some(&FileChange {
+                path: "new.bin".into(),
+                added: None,
+                removed: None,
+                untracked: true,
+            })
+        );
+    }
+
+    #[test]
+    fn changes_errors_outside_a_git_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(changes(dir.path()).is_err());
     }
 }

@@ -585,6 +585,16 @@ impl App {
         super::links::open_url(url)
     }
 
+    /// Uncommitted changes in a pane's folder, for the End desk dialog.
+    pub fn desk_changes(&self, pane: &str) -> Result<git::DeskChanges, String> {
+        let folder = {
+            let layout = self.layout.lock().unwrap();
+            layout.pane(pane).map(|p| p.folder.clone())
+        }
+        .ok_or_else(|| format!("pane {pane} is not open"))?;
+        git::read_changes(&folder)
+    }
+
     /// Folders that start with what has been typed, for the new-space field.
     pub fn complete(&self, typed: &str) -> Vec<String> {
         complete(typed, &self.home)

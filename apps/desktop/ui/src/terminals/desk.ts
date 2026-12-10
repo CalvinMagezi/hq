@@ -2,10 +2,12 @@
 import { agentLook } from './agents'
 import { tabLabel, type AgentRow } from './format'
 import { panesOf } from './tree'
-import type { Need, Node, Tab, View } from './types'
+import type { DeskChanges, FileChange, Need, Node, Tab, View } from './types'
 
 const SPLIT_KEYS = 'Cmd D splits right, Shift Cmd D splits down'
 const NEXT_PANE_KEY = 'Option Cmd Right next pane'
+/** Most changed-file rows shown inside the End desk dialog before collapsing the rest. */
+export const MAX_CHANGE_ROWS = 6
 
 export type PaneEdge = 'working' | 'waiting' | 'idle'
 
@@ -52,5 +54,27 @@ export function endDeskCopy(label: string, agentKind: string | null | undefined)
   return {
     title: `End ${label}?`,
     body: `${name} stops now. What it changed on disk stays.`,
+  }
+}
+
+export interface ChangesPresentation {
+  summary: string
+  rows: FileChange[]
+  more: string | null
+}
+
+/** Formats uncommitted folder changes for the End desk dialog: summary line, up to six rows, and overflow note. */
+export function formatDeskChanges(changes: DeskChanges): ChangesPresentation {
+  const total = Math.max(changes.total, changes.files.length)
+  if (total === 0) {
+    return { summary: 'Nothing in its folder is uncommitted.', rows: [], more: null }
+  }
+  const noun = total === 1 ? 'changed file' : 'changed files'
+  const rows = changes.files.slice(0, MAX_CHANGE_ROWS)
+  const hidden = total - rows.length
+  return {
+    summary: `Its folder keeps ${total} ${noun} that are not committed.`,
+    rows,
+    more: hidden > 0 ? `and ${hidden} more` : null,
   }
 }

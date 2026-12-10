@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { endDeskCopy, floorLine, paneEdge, paneHeaderData } from './desk'
+import { endDeskCopy, floorLine, formatDeskChanges, MAX_CHANGE_ROWS, paneEdge, paneHeaderData } from './desk'
 import { agentRows } from './format'
 import type { Node, Tab, View } from './types'
 
@@ -68,4 +68,26 @@ test('endDeskCopy names the desk and the agent', () => {
     title: 'End Tests?',
     body: 'Codex stops now. What it changed on disk stays.',
   })
+})
+
+test('formatDeskChanges handles empty, singular, plural, capped and truncated lists', () => {
+  expect(formatDeskChanges({ files: [], truncated: false, total: 0 })).toEqual({
+    summary: 'Nothing in its folder is uncommitted.',
+    rows: [],
+    more: null,
+  })
+  const makeFile = (i: number) => ({ path: `src/f${i}.rs`, added: i, removed: 0, untracked: false })
+  expect(formatDeskChanges({ files: [makeFile(1)], truncated: false, total: 1 }).summary).toBe(
+    'Its folder keeps 1 changed file that are not committed.',
+  )
+  const eight = Array.from({ length: 8 }, (_, i) => makeFile(i + 1))
+  const capped = formatDeskChanges({ files: eight, truncated: false, total: 8 })
+  expect(capped.summary).toBe('Its folder keeps 8 changed files that are not committed.')
+  expect(capped.rows).toHaveLength(MAX_CHANGE_ROWS)
+  expect(capped.more).toBe('and 2 more')
+
+  const truncated = formatDeskChanges({ files: eight, truncated: true, total: 250 })
+  expect(truncated.summary).toBe('Its folder keeps 250 changed files that are not committed.')
+  expect(truncated.rows).toHaveLength(MAX_CHANGE_ROWS)
+  expect(truncated.more).toBe('and 244 more')
 })

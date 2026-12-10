@@ -400,11 +400,16 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (endDialog.isOpen) return
     releaseKeys()
     const copy = endDeskCopy(agent.label, agent.agent)
-    endDialog.open(copy.title, copy.body, {
-      onEnd: () => void act({ type: 'close_pane', pane }),
-      // Deferred so the Enter or Escape key cycle finishes before xterm regains focus.
-      onCancel: () => setTimeout(markFocus, 0),
-    })
+    endDialog.open(
+      copy.title,
+      copy.body,
+      {
+        onEnd: () => void act({ type: 'close_pane', pane }),
+        // Deferred so the Enter or Escape key cycle finishes before xterm regains focus.
+        onCancel: () => setTimeout(markFocus, 0),
+      },
+      () => backend.changes(pane),
+    )
   }
 
   /** Cmd W. Over a panel or a helper's view it puts that away, as it does for any panel on a Mac: the shell it

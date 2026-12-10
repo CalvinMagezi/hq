@@ -1,14 +1,25 @@
 // A dev-only entry: the Terminals page against fixed sample data, so it can be opened and screenshotted
 // in an ordinary browser with no Rust side running. Never bundled into the app. Build and serve with
 // `bun run dev:mock` from apps/desktop, then open http://localhost:5180/terminals-mock.html.
-// Query param `?state=split | find | end` opens those views for visual inspection.
+// Query param `?state=split | find | end` or `?enddesk` opens those views for visual inspection.
 import type { Backend } from '../src/terminals/api'
 import { startPage } from '../src/terminals/page'
-import type { PaneEvent, PaneInfo, View } from '../src/terminals/types'
+import type { DeskChanges, PaneEvent, PaneInfo, View } from '../src/terminals/types'
 
 const HOME = '/Users/you'
-const STATE = new URLSearchParams(window.location.search).get('state') ?? ''
+const PARAMS = new URLSearchParams(window.location.search)
+const STATE = PARAMS.get('state') ?? ''
 const SPLIT_MODE = STATE === 'split' || STATE === 'find'
+
+const SAMPLE_CHANGES: DeskChanges = {
+  files: [
+    { path: 'src/auth.rs', added: 18, removed: 4, untracked: false },
+    { path: 'tests/login.rs', added: 31, removed: 0, untracked: true },
+    { path: 'Cargo.lock', added: 2, removed: 2, untracked: false },
+  ],
+  truncated: false,
+  total: 3,
+}
 
 function pane(name: string, agent: string | null, need: PaneInfo['need'], title: string, cwd: string, ageSecs: number, asks?: string): PaneInfo {
   return { name, agent, need, title, cwd, quiet_secs: need === 'idle' ? 480 : 3, age_secs: ageSecs, pid: 4100, since_secs: ageSecs, asks: asks ?? null }
@@ -102,6 +113,7 @@ const backend: Backend = {
   chooseFolder: async () => null,
   reveal: async () => undefined,
   openUrl: async () => undefined,
+  changes: async () => SAMPLE_CHANGES,
   onDrop: async () => () => undefined,
   setSidebar: async (width) => width,
   show: async (view) => {
@@ -144,6 +156,6 @@ if (STATE === 'find') {
   }, 400)
 }
 
-if (STATE === 'end') {
+if (STATE === 'end' || PARAMS.has('enddesk')) {
   setTimeout(() => commandHandlers.forEach((h) => h('close_pane')), 300)
 }

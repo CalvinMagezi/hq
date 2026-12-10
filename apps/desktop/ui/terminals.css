@@ -313,6 +313,18 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 .end-dialog { width: min(440px, calc(100% - 32px)); padding: 22px 24px; border-radius: 14px; background: var(--menu); border: 1px solid var(--hair); display: flex; flex-direction: column; gap: 10px; }
 .end-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--ink); }
 .end-body { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.end-changes { display: flex; flex-direction: column; gap: 8px; }
+.end-changes:empty { display: none; }
+.end-changes-note { margin: 0; font-size: 12px; color: var(--dim); }
+.end-changes-summary { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.end-changes-list { border: 1px solid var(--hair); border-radius: 10px; background: var(--bg); overflow: hidden; }
+.end-change-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; font-family: var(--mono); font-size: 12px; border-top: 1px solid var(--hair); }
+.end-change-row:first-child { border-top: 0; }
+.end-change-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.end-change-counts { flex: none; display: inline-flex; gap: 8px; font-variant-numeric: tabular-nums; }
+.end-change-added { color: var(--brand); }
+.end-change-removed { color: var(--danger); }
+.end-changes-more { padding: 7px 12px; font-size: 12px; color: var(--dim); border-top: 1px solid var(--hair); }
 .end-actions { margin-top: 10px; display: flex; justify-content: flex-end; gap: 10px; }
 .end-keep, .end-confirm { padding: 8px 18px; border-radius: 999px; font-size: 13px; font-weight: 600; }
 .end-keep { background: var(--ink); color: var(--bg); }

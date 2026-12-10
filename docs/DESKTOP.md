@@ -142,6 +142,8 @@ missing note changes nothing) and a Mac host with this build.
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
 so a key is changed in one place.
 
+Closing a pane that runs an agent opens the **End desk** dialog first, keeping the agent alive until you confirm. The dialog looks at the desk's git folder (`git status` and `git diff --numstat`) and lists up to six uncommitted tracked or untracked files with their added and removed line counts (plus a count of any remaining files, or a note when the folder is clean or cannot be read), so you can see what stays on disk before stopping the agent.
+
 Every pane is a login shell (`$SHELL -l`, so your profile runs) in the pane's folder, kept by a
 **host of its own** (`hq host serve --dir ~/.hq/desktop/terminals --allow-unsandboxed`) that the app
 starts on first use and never stops. Closing the window, or quitting the app, leaves every shell and

@@ -41,6 +41,19 @@ export interface GitInfo {
   gone?: boolean
 }
 
+export interface FileChange {
+  path: string
+  added: number | null
+  removed: number | null
+  untracked: boolean
+}
+
+export interface DeskChanges {
+  files: FileChange[]
+  truncated: boolean
+  total: number
+}
+
 export type Need = 'blocked' | 'done' | 'working' | 'idle' | 'unknown' | 'exited'
 
 export interface PaneInfo {

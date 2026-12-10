@@ -1,5 +1,5 @@
 // The calls the Terminals page makes, behind one interface so the page can be run against a mock.
-import type { Action, ModsView, PaneEvent, View } from './types'
+import type { Action, DeskChanges, ModsView, PaneEvent, View } from './types'
 
 export interface Backend {
   /** Starts the terminal host if it is not running. */
@@ -17,6 +17,8 @@ export interface Backend {
   reveal(space: string): Promise<void>
   /** Opens a web link clicked in a terminal, in the browser. The app refuses anything but http and https. */
   openUrl(url: string): Promise<void>
+  /** Uncommitted files in a pane's folder, for the End desk dialog. */
+  changes(pane: string): Promise<DeskChanges>
   /** Files or folders dropped on the window, with where (in CSS pixels from its top left). */
   onDrop(handler: (paths: string[], x: number, y: number) => void): Promise<() => void>
   /** Tells the shell how wide the sidebar is, so the pages over the stage start where it ends. */
