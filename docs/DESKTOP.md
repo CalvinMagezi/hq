@@ -124,6 +124,7 @@ missing note changes nothing) and a Mac host with this build.
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Vault, HQ, Sign-off |
 | Option Cmd 0 | Go to HQ, or back to where you were |
+| Option Space | Show or hide the desk bar from any app: a small panel with the oldest request waiting for you (Enter takes the safe answer, Decline), and a box that sends a message to HQ's chat. Tab moves to the box, Esc or a click outside hides it. Also App menu, Show desk bar. See "The desk bar" in `docs/security/DESKTOP.md` |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
 | Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |

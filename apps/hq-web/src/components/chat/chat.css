@@ -345,3 +345,17 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 @container app (max-width:1023px){
   .a-comp[data-tray]{margin:0 8px 8px;padding:8px;background:var(--surface-100);border:1px solid var(--hairline);border-radius:0 0 var(--radius-md) var(--radius-md)}
 }
+
+/* The desktop desk bar (/bar): one slim panel, no shell. Colours only through the tokens. */
+.hq-bar{display:flex;flex-direction:column;gap:8px;height:100dvh;padding:12px 14px;background:var(--surface-100);color:var(--ink);border:1px solid var(--hairline);border-radius:var(--radius-lg);box-sizing:border-box;overflow:hidden}
+.hq-bar-top{display:flex;align-items:center;gap:10px}
+.hq-bar-mark{width:20px;height:20px;flex:none}
+.hq-bar-chip{margin-left:auto}
+.hq-bar-request{display:flex;align-items:center;gap:12px;padding:8px 10px;border:1px solid var(--warn);border-radius:var(--radius-md);background:var(--surface-200)}
+.hq-bar-request:focus-visible{outline:2px solid var(--warn);outline-offset:1px}
+.hq-bar-want{display:flex;flex-direction:column;min-width:0;flex:1}
+.hq-bar-want>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-bar-actions{display:flex;gap:8px;flex:none}
+.hq-bar-none,.hq-bar-hint{margin:0}
+.hq-bar-send{display:flex;gap:8px;align-items:center}
+.hq-bar-send textarea{flex:1;min-width:0;resize:none;padding:8px 10px;border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface-000);color:var(--ink);font:inherit}

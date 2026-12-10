@@ -2,9 +2,11 @@
 //! (bundled files, the commands in `terminal_commands.rs`), the control page (bundled files, the
 //! commands in `commands.rs`) and HQ's web app through the app's loopback proxy, which has no way
 //! to call the app and nowhere to navigate but that proxy.
+//! A second small window, the desk bar (`deskbar.rs`), shows one page of that web app.
 //! All logic lives in `hq-desktop`; this file only turns its calls into commands and windows.
 
 mod commands;
+mod deskbar;
 mod menu;
 mod mod_commands;
 #[cfg(target_os = "macos")]
@@ -179,6 +181,8 @@ fn main() {
             // (the gate) while it is moved and each agent that was running is resumed.
             start_handover(&terminals_for_setup, &for_setup, &updater_for_setup);
             workspace::build(app.handle())?;
+            #[cfg(target_os = "macos")]
+            deskbar::hotkey::register(app.handle());
             notify::watch(app.handle().clone(), terminals_for_setup.clone());
             tauri::async_runtime::spawn(updater_for_setup.clone().run_forever());
             // Otherwise the page that was in front when the app last closed comes back (Chat,
@@ -255,6 +259,12 @@ fn main() {
             event: tauri::WindowEvent::Moved(_),
             ..
         } if label == workspace::WINDOW => workspace::remember_place(app),
+        // A click outside the desk bar takes the keyboard from it, which hides it.
+        RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Focused(false),
+            ..
+        } if label == hq_desktop::deskbar::LABEL => deskbar::on_focus_lost(app),
         // Coming back to the app (Cmd Tab, a click on the Dock, a Space switch) leaves the keyboard
         // with no web view in a window that holds several. Give it back to the one in front.
         RunEvent::WindowEvent {

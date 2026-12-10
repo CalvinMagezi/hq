@@ -5829,6 +5829,16 @@
     <string name="chat_desks_more_working">%1$s more working</string>
     <string name="chat_desks_more">%1$s more</string>
     <string name="approval_kbd_safe">Enter</string>
+    <string name="deskbar_name">HQ</string>
+    <string name="deskbar_at_work">%1$s at work</string>
+    <string name="deskbar_waiting">%1$s waiting</string>
+    <string name="deskbar_hides">Option Space hides</string>
+    <string name="deskbar_hint">Enter answers the highlighted request. Tab moves to the message box.</string>
+    <string name="deskbar_placeholder">Tell HQ what you need</string>
+    <string name="deskbar_send">Send</string>
+    <string name="deskbar_none">Nothing is waiting for you.</string>
+    <string name="deskbar_answer_failed">That answer did not go through. Try again.</string>
+    <string name="deskbar_send_failed">HQ could not be reached. Your message is still here.</string>
     <string name="approval_kbd_allow_mac">⌘↵</string>
     <string name="approval_kbd_allow_other">Ctrl+↵</string>
 </resources>

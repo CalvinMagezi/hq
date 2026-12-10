@@ -134,7 +134,7 @@ describe('signed out (check 4, 5)', () => {
     expect(needsSignInPage({ signInNeeded: false, hadSignIn: false })).toBe(false)
   })
   test('setup, connect and signin are covers without the shell', () => {
-    for (const p of ['/setup', '/connect', '/signin']) expect(isCover(p)).toBe(true)
+    for (const p of ['/setup', '/connect', '/signin', '/bar']) expect(isCover(p)).toBe(true)
     expect(isCover('/notes')).toBe(false)
     expect(ownsSignedOut('/connect')).toBe(true)
     expect(ownsSignedOut('/setup')).toBe(false)
