@@ -110,7 +110,8 @@ pub(crate) fn build_subagent_system_prompt(
         preamble = preamble
     );
 
-    if depth + 1 >= max_depth - 1 {
+    // An explorer only looks (it is given no tool that starts a child), so it is told the same.
+    if role == "explorer" || depth + 1 >= max_depth - 1 {
         prompt.push_str("\n\nYou cannot spawn further sub-agents.");
     } else {
         prompt.push_str(
@@ -174,6 +175,8 @@ mod tests {
         let prompt = build_subagent_system_prompt("", "explorer", 0, 3, "");
         assert!(prompt.contains("read-only explorer"));
         assert!(prompt.contains("### Key Files"));
+        assert!(prompt.contains("cannot spawn further sub-agents"));
+        assert!(!prompt.contains("Coordination Rules"));
     }
 
     #[test]
