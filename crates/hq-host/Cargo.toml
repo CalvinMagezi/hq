@@ -23,7 +23,7 @@ thiserror = { workspace = true }
 toml = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.28", default-features = false, features = ["signal", "user"] }
+nix = { version = "0.28", default-features = false, features = ["signal", "user", "poll"] }
 
 which = "7"
 # The private index a turn gauge keeps (already in the lock file: a dev-dependency here before).

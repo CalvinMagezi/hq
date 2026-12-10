@@ -252,6 +252,16 @@ impl AppRecord {
         format!("{GITHUB_WEB}/settings/apps/{}", self.slug)
     }
 
+    /// Where the person adds repositories to an installation that already exists. Only the
+    /// owner's own account has such a page under `settings/installations`; for another account
+    /// the install link is the way in.
+    pub fn repositories_url(&self) -> String {
+        match self.installation_id {
+            Some(id) => format!("{GITHUB_WEB}/settings/installations/{id}"),
+            None => self.install_url(),
+        }
+    }
+
     /// The person as a commit author, so merged work counts on their profile.
     pub fn author(&self) -> Value {
         let name = self.owner_name.as_deref().unwrap_or(&self.owner_login);

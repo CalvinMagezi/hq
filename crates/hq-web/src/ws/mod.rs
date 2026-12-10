@@ -1069,7 +1069,7 @@ impl ChatTurn {
                 (!r.success).then(|| ask::failure_reason(&r.text)),
             ),
             Err(e) => {
-                self.send(json!({"type": "error", "thread_id": self.tid, "content": format!("Session error: {e}")}));
+                self.send(json!({"type": "error", "thread_id": self.tid, "content": hq_agent::failure_words::plain(&format!("{e:#}"), false)}));
                 (
                     String::new(),
                     Some(ask::failure_reason(&format!("Session error: {e}"))),

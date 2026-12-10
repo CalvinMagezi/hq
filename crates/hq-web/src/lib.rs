@@ -72,6 +72,8 @@ pub mod stop_everything;
 mod subagent_followup;
 #[cfg(feature = "suite")]
 mod suite_api;
+#[cfg(feature = "suite")]
+mod suite_pages;
 mod tasks_api;
 mod tasks_watch;
 mod thread_search_api;

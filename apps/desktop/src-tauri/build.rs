@@ -33,6 +33,9 @@ const COMMANDS: &[&str] = &[
     "share_set",
     "awareness_status",
     "awareness_set",
+    "notices_status",
+    "notices_set",
+    "notices_open_settings",
     "terminals_start",
     "terminals_view",
     "terminals_act",
@@ -43,14 +46,18 @@ const COMMANDS: &[&str] = &[
     "terminals_complete",
     "terminals_choose_folder",
     "terminals_reveal",
+    "terminals_open_url",
     "workspace_show",
     "workspace_sidebar",
+    "workspace_current",
     "mods_view",
     "mods_set",
     "update_status",
     "update_check",
     "update_seen",
     "update_apply",
+    "update_versions",
+    "update_restart_host",
 ];
 
 fn main() {

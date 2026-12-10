@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -85,8 +84,12 @@ import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.asHeading
+import example.hq.spike.ui.theme.codeSize
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.sideSafe
 import kotlinx.coroutines.delay
+import example.hq.spike.ui.theme.HqKeyboard
 
 private const val PEERS_REFRESH_MS = 15_000L
 private const val TICK_MS = 1_000L
@@ -99,7 +102,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
     val bridge by vm.bridge.collectAsStateWithLifecycle()
     BackHandler { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
     ProtectScreen(secret = ui.screen == PairingScreen.Show || ui.screen == PairingScreen.Joining)
-    Box(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding()) {
+    Box(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe()) {
         Column(Modifier.fillMaxSize()) {
             TopBar(title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
             when (ui.screen) {
@@ -150,7 +153,7 @@ private fun title(s: PairingScreen) = when (s) {
 internal fun TopBar(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         IconAction(HqIcons.ArrowBack, "Back", iconSize = 24.dp, onClick = onBack)
-        Text(title, style = HqType.ScreenTitle, color = Mts.Ink, modifier = Modifier.padding(start = 4.dp))
+        Text(title, style = HqType.ScreenTitle, color = Mts.Ink, modifier = Modifier.asHeading().padding(start = 4.dp))
     }
 }
 
@@ -259,7 +262,7 @@ private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: 
                 Text(PairingWords.RELAY_HELP, style = HqType.BodySm, color = Mts.InkMuted)
                 androidx.compose.material3.OutlinedTextField(
                     value = text, onValueChange = { text = it.take(PairingWords.RELAY_MAX_CHARS); bad = false }, singleLine = true,
-                    placeholder = { Text(PairingWords.RELAY_HINT) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    placeholder = { Text(PairingWords.RELAY_HINT) }, keyboardOptions = HqKeyboard.Address,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("relay-field"),
                 )
                 if (bad) Text(PairingWords.RELAY_BAD, style = HqType.BodySm, color = Mts.DangerText, modifier = Modifier.padding(top = 8.dp))
@@ -367,7 +370,7 @@ private fun copy(context: Context, link: String) {
 private fun DigitsField(value: String, onChange: (String) -> Unit) {
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+        keyboardOptions = HqKeyboard.Plain.copy(keyboardType = KeyboardType.NumberPassword),
         textStyle = HqType.H2.copy(color = Mts.Ink, letterSpacing = 0.4.em, textAlign = TextAlign.Center, fontFamily = FontFamily.Monospace, fontSize = 32.sp),
         cursorBrush = SolidColor(Mts.BrandGreen),
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("digits"),
@@ -415,6 +418,7 @@ private fun Paste(vm: PairingViewModel, ui: PairingUi) {
                     inner()
                 }
             },
+            keyboardOptions = HqKeyboard.Address,
         )
         Spacer(Modifier.height(16.dp))
         PillButton("Pair", enabled = ui.link.isNotBlank(), tag = "pair-link") { vm.joinText(ui.link) }
@@ -439,7 +443,7 @@ private fun Joining(vm: PairingViewModel, bridge: BridgeState) {
             JoinState.Idle, JoinState.Connecting -> Body(if (bridge.running) "Connecting to the other device…" else "Starting…")
             is JoinState.ShowDigits -> {
                 Body(PairingWords.DIGITS_HELP)
-                Text(join.value, style = HqType.H2.copy(fontSize = 44.sp, letterSpacing = 0.3.em, fontFamily = FontFamily.Monospace), color = Mts.Ink, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp).testTag("shown-digits"))
+                Text(join.value, style = HqType.H2.copy(fontSize = codeSize(44), letterSpacing = 0.3.em, fontFamily = FontFamily.Monospace), color = Mts.Ink, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp).testTag("shown-digits"))
             }
             is JoinState.Done -> {
                 Body(PairingWords.joined(join.name, join.id), Modifier.testTag("joined"))

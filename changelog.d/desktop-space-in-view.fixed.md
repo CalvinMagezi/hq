@@ -1,0 +1,1 @@
+**The space you switch to is always in sight.** With more spaces than fit in the sidebar, moving to the next or previous space from the keyboard, or opening a new one, could leave it below the fold of the list. The list now scrolls just enough to show it.

@@ -103,6 +103,15 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         }
     }
 
+    /** The list of changes this build carries, from the open `/whats-new.json` of the web build; null when HQ has none, does not answer, or answers with its own page. */
+    suspend fun whatsNew(): WhatsNewDoc? = withContext(Dispatchers.IO) {
+        try {
+            http.newCall(Request.Builder().url("$base/whats-new.json").header("Cache-Control", "no-cache").build()).execute().use { r -> if (r.isSuccessful) WhatsNewDoc.parse(r.body?.string().orEmpty()) else null }
+        } catch (e: IOException) {
+            null
+        }
+    }
+
     suspend fun threads(limit: Int = THREAD_PAGE): ThreadList = send(authed("/api/threads?limit=$limit").build()) { body ->
         val o = JSONObject(body)
         ThreadList(

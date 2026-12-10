@@ -1,0 +1,1 @@
+**Phone sheets follow your finger.** Needs you and the other sheets on the phone now come up from the bottom, follow a finger pulled down, slide away by how far or how fast you pulled, fade the dim behind them, and follow the back gesture on Android 13 and up. Before, they only appeared and vanished.

@@ -711,6 +711,28 @@ pub struct EventRow {
     pub last_error: Option<String>,
 }
 
+/// Whether [`claim_due`] would find anything for `platform` now. One indexed look with no write, so
+/// a loop that runs every few seconds can ask this first and skip loading its configuration while
+/// nothing is waiting.
+pub fn any_due(conn: &Connection, platform: &str, now: i64) -> Result<bool> {
+    let stale_before = now - CLAIM_TTL_SECS;
+    Ok(conn
+        .prepare(&format!(
+            "SELECT 1 FROM subagent_events e JOIN subagent_runs r ON r.run_id = e.run_id
+             WHERE r.platform = ?3 AND r.platform IN {ROUTABLE_PLATFORMS}
+               AND e.created_at >= ?4
+               AND ((e.status = 'pending' AND e.next_attempt_at <= ?1)
+                 OR (e.status = 'claimed' AND e.claimed_at <= ?2))
+             LIMIT 1"
+        ))?
+        .exists(params![
+            now,
+            stale_before,
+            platform,
+            now - MAX_EVENT_AGE_SECS
+        ])?)
+}
+
 /// Claim up to `limit` due events for delivery. The UPDATE re-checks the
 /// predicate, so two claimants never both win the same event.
 pub fn claim_due(

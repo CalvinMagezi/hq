@@ -212,7 +212,7 @@ internal fun SectionLabel(text: String, count: Int? = null) {
 private fun PinnedCard(item: NoteItem, onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     Column(
-        Modifier.size(width = 200.dp, height = 104.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.width(200.dp).heightIn(min = 104.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(item.title.ifBlank { NoteRefs.title(item.path) }, style = HqType.ChipTitle, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -228,7 +228,7 @@ private fun AllPinsCard(count: Int, onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     val said = stringResource(R.string.vault_pins_all_label, count)
     Box(
-        Modifier.size(width = 104.dp, height = 104.dp).clip(shape).border(1.dp, Mts.Line, shape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = said },
+        Modifier.width(104.dp).heightIn(min = 104.dp).clip(shape).border(1.dp, Mts.Line, shape).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = said },
         contentAlignment = Alignment.Center,
     ) { Text(stringResource(R.string.vault_pins_all, count), style = HqType.ChipTitle, color = Mts.BrandBlue) }
 }

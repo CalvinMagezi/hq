@@ -97,7 +97,8 @@ pub async fn resume(db: &Arc<Database>, session_id: &str, prompt: Option<&str>) 
             purpose,
             observe: &[],
             one_shot: None,
-            origin: None,
+            // A restart says again who started it, as the row has it.
+            origin: Some(row.origin.as_str()),
             policy: policy.as_ref(),
         },
     )

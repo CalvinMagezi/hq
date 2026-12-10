@@ -29,7 +29,6 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use async_trait::async_trait;
-use futures::StreamExt;
 use tokio::sync::RwLock;
 use tokio_stream::Stream;
 use tokio_stream::wrappers::ReceiverStream;
@@ -747,19 +746,25 @@ impl CopilotProvider {
             b
         };
 
-        let mut resp = build(&session)
-            .send()
-            .await
-            .map_err(|e| LlmError::from_request_error(&e))?;
+        // A stream's headers come at once; a buffered answer's come when it is ready.
+        let send = |request: reqwest::RequestBuilder| async move {
+            let sent = if streaming {
+                crate::http::send_within(request, crate::http::STREAM_START_TIMEOUT)
+                    .await
+                    .map_err(crate::http::Stalled::into_error)?
+            } else {
+                request.send().await
+            };
+            sent.map_err(|e| LlmError::from_request_error(&e))
+        };
+
+        let mut resp = send(build(&session)).await?;
 
         // A 401 may mean a rotated/revoked or expired session token — force
         // a fresh exchange once and retry.
         if resp.status().as_u16() == 401 {
             session = self.get_session_token(true).await?;
-            resp = build(&session)
-                .send()
-                .await
-                .map_err(|e| LlmError::from_request_error(&e))?;
+            resp = send(build(&session)).await?;
         }
 
         Ok(resp)
@@ -840,7 +845,14 @@ impl LlmProvider for CopilotProvider {
                 let next = tokio::select! {
                     biased;
                     _ = tx.closed() => return,
-                    next = byte_stream.next() => next,
+                    next = crate::http::next_within(&mut byte_stream, crate::http::STREAM_IDLE_TIMEOUT) => next,
+                };
+                let next = match next {
+                    Ok(next) => next,
+                    Err(stalled) => {
+                        let _ = tx.send(Err(stalled.into_error().into())).await;
+                        return;
+                    }
                 };
 
                 match next {
@@ -886,6 +898,7 @@ impl LlmProvider for CopilotProvider {
 #[cfg(test)]
 mod http_tests {
     use super::*;
+    use futures::StreamExt;
     use hq_core::types::{ChatMessage, MessageRole};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;

@@ -848,6 +848,7 @@ pub async fn run_delegation(
     let spawned = crate::harness_session::spawn_with(
         &db,
         crate::harness_session::SpawnRequest {
+            origin: None,
             host: Some(&slot.parent.host),
             harness: &harness,
             prompt: Some(&prompt),

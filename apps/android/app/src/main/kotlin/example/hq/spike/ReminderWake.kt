@@ -200,7 +200,7 @@ object ReminderWake {
         val shown = AlertPoster.showReminderText(c) && due.title.isNotBlank()
         val title = if (shown) due.title else c.getString(R.string.notice_reminder_title)
         val id = NOTICE_BASE + Math.abs((due.source + due.epoch + due.title).hashCode() % 100_000)
-        nm.notify(id, AlertPoster.simpleNotice(c, AlertPoster.NEEDS, title, c.getString(R.string.notice_reminder_body), AlertPoster.open(c)))
+        nm.notify(id, AlertPoster.simpleNotice(c, AlertPoster.NEEDS, title, c.getString(R.string.notice_reminder_body), AlertPoster.open(c), ownWords = shown))
     }
 }
 

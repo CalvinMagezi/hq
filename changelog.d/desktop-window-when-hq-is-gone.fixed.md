@@ -1,0 +1,1 @@
+**The HQ window says so when HQ cannot be reached.** If HQ on this Mac or on your phone does not answer while the window loads, you now see a short page saying what is wrong and what to do, which tries again by itself and opens HQ when it answers. Before, the window stayed blank.

@@ -17,6 +17,11 @@ export function clock(now: Date): string {
   return `${two(now.getHours())}:${two(now.getMinutes())}`
 }
 
+/** Milliseconds until the clock's minute changes, plus a moment so it is past the change when it looks. */
+export function untilNextMinute(nowMs: number): number {
+  return 60_000 - (nowMs % 60_000) + 50
+}
+
 export function folderName(folder: string): string {
   const parts = folder.split('/').filter(Boolean)
   return parts[parts.length - 1] ?? folder
@@ -32,10 +37,23 @@ export function initial(title: string): string {
   return match ? match[0].toUpperCase() : '·'
 }
 
-/** `↓29`, `↑1`, both, or nothing. */
+/** `↓29`, `↑1`, both, `gone` for a branch whose upstream was deleted, or nothing. */
 export function distance(git: GitInfo | undefined): string {
   if (!git) return ''
+  if (git.gone) return 'gone'
   return [git.behind > 0 ? `↓${git.behind}` : '', git.ahead > 0 ? `↑${git.ahead}` : ''].filter(Boolean).join(' ')
+}
+
+/** The branch line of a space's tooltip. The counts come from the last fetch: nothing here asks the remote. */
+export function branchTip(git: GitInfo | undefined): string {
+  if (!git?.branch) return ''
+  const up = git.upstream
+  if (git.gone) return `Branch ${git.branch}: ${up ?? 'its upstream'} was deleted (usually a merged pull request)`
+  if (!up) return `Branch ${git.branch} (no upstream)`
+  const behind = git.behind > 0 ? `${git.behind} behind ${up}` : ''
+  const ahead = git.ahead > 0 ? `${git.ahead} ahead of ${up}` : ''
+  if (!behind && !ahead) return `Branch ${git.branch}, level with ${up}`
+  return `Branch ${git.branch}: ${[behind, ahead].filter(Boolean).join(', ')} (as of the last fetch)`
 }
 
 const DOTS = ['#83b3ba', '#d0b880', '#8ea7cf', '#ad97c6', '#9bb588', '#d5848b']
@@ -59,9 +77,14 @@ export interface AgentRow {
   space: string
   tab: string
   label: string
+  /** The agent kind the host read from the process list (`claude`, `antigravity`, ...). */
+  agent: string | null
   need: PaneInfo['need']
   secs: number
 }
+
+/** `1 agent`, `3 agents`. */
+export const agentsText = (n: number): string => `${n} agent${n === 1 ? '' : 's'}`
 
 /** The panes with an agent in them, with where each lives, ready for the Agents list. */
 export function agentRows(view: View): AgentRow[] {
@@ -82,6 +105,7 @@ export function agentRows(view: View): AgentRow[] {
           space: space.id,
           tab: tab.id,
           label: rowLabel(spaceTitle(space), info.title, (perSpace.get(space.id) ?? 0) > 1),
+          agent: info.agent,
           need: info.need,
           secs: info.since_secs,
         })
@@ -116,6 +140,9 @@ export interface Groups {
   working: AgentRow[]
   /** Idle, or finished a turn. */
   idle: AgentRow[]
+  /** Running, but the host has no rules for this agent, so it cannot say what it is doing. Kept
+   * apart from Idle: calling a busy agent idle is a false statement. */
+  unread: AgentRow[]
 }
 
 export function groups(rows: AgentRow[]): Groups {
@@ -124,8 +151,19 @@ export function groups(rows: AgentRow[]): Groups {
   return {
     blocked: pick((r) => r.need === 'blocked'),
     working: pick((r) => r.need === 'working'),
-    idle: pick((r) => r.need !== 'blocked' && r.need !== 'working'),
+    idle: pick((r) => r.need !== 'blocked' && r.need !== 'working' && r.need !== 'unknown'),
+    unread: pick((r) => r.need === 'unknown'),
   }
+}
+
+/** What the Agents and Helpers lists show, as one string: it changes only when something a person
+ * can see changes. Seconds are shown as minutes, so the lists are not rebuilt every poll (a rebuild
+ * between a press and its release swallows the click, and drops the hover and scroll). */
+export function listsKey(rows: AgentRow[], helpers: PaneInfo[]): string {
+  return JSON.stringify([
+    rows.map((r) => [r.pane, r.space, r.tab, r.label, r.agent, r.need, elapsed(r.secs)]),
+    helpers.map((h) => [h.name, h.agent, h.need, h.title, h.cwd, elapsed(h.age_secs), h.meta]),
+  ])
 }
 
 /** `6 working`, or nothing when none is. */
@@ -145,25 +183,32 @@ export function wholePath(typed: string): string {
 export interface HelperRow {
   name: string
   label: string
+  agent: string | null
   need: PaneInfo['need']
   secs: number
   purpose: string
+  /** The name HQ started it under, which tells two profiles of one agent apart. */
+  harness: string
   cwd: string
 }
 
 export interface HelperGroup {
-  /** Who started these: `Started by you`, `Started by <a helper>` and so on. */
+  /** Who started these: `Started by HQ`, `Started by <a helper>` and so on. */
   title: string
   rows: HelperRow[]
 }
 
+/** Who started a helper, by the host's `spawned_by_kind`. Nobody types helpers into existence any more, so
+ * there is no "you": what HQ starts for the owner (chat, a question, its own task work) is HQ's. */
 const STARTERS: Record<string, string> = {
-  user: 'Started by you',
-  ask: 'Started from HQ chat',
-  mcp: 'Started by an agent',
-  connector: 'Started over a connector',
-  stack: 'Started for a task',
+  user: 'Started by HQ',
+  ask: 'Started by HQ',
+  stack: 'Started by HQ',
+  mcp: 'Started by another coding session',
+  connector: 'Started from a Claude connector',
 }
+
+const UNKNOWN_STARTER = 'Unknown starter'
 
 function helperLabel(h: PaneInfo): string {
   return h.meta?.label?.trim() || h.title.trim() || h.name
@@ -183,12 +228,12 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
       const p = byName.get(parent)
       title = `Started by ${p ? helperLabel(p) : parent.slice(0, 8)}`
     } else if (kind) {
-      title = STARTERS[kind] ?? 'Started elsewhere'
+      title = STARTERS[kind] ?? UNKNOWN_STARTER
     } else {
-      title = 'Started earlier'
+      title = UNKNOWN_STARTER
     }
     const group = groups.get(title) ?? { title, rows: [] }
-    group.rows.push({ name: h.name, label: helperLabel(h), need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', cwd: h.cwd })
+    group.rows.push({ name: h.name, label: helperLabel(h), agent: h.agent, need: h.need, secs: h.age_secs, purpose: h.meta?.purpose ?? '', harness: h.meta?.harness ?? '', cwd: h.cwd })
     groups.set(title, group)
   }
   return [...groups.values()]
@@ -198,6 +243,14 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
  * it, else nothing. For the mark on the tab. */
 export function tabNeed(rows: AgentRow[], tab: string): 'blocked' | 'working' | undefined {
   const mine = rows.filter((r) => r.tab === tab)
+  if (mine.some((r) => r.need === 'blocked')) return 'blocked'
+  if (mine.some((r) => r.need === 'working')) return 'working'
+  return undefined
+}
+
+/** What a space's agents ask of the person, for the mark on its row: like `tabNeed`, for every tab at once. */
+export function spaceNeed(rows: AgentRow[], space: string): 'blocked' | 'working' | undefined {
+  const mine = rows.filter((r) => r.space === space)
   if (mine.some((r) => r.need === 'blocked')) return 'blocked'
   if (mine.some((r) => r.need === 'working')) return 'working'
   return undefined

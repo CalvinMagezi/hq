@@ -1,0 +1,1 @@
+**See the pages of a deck, document or sheet, and open what you download.** A note HQ made as a deck, document or sheet has a "See the pages" button that shows it as printed pages, drawn by HQ with no Office app needed. In the Mac app, the "Saved to Downloads" notice now has Open and Show in Finder buttons.

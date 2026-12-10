@@ -3,6 +3,7 @@ import { X } from 'lucide-react'
 import { t } from '~/strings'
 import { useHQStore } from '~/store/hqStore'
 import {
+  ACTION_MS,
   NOTICE_MS,
   TOAST_GAP,
   UNDO_WINDOW_MS,
@@ -42,6 +43,11 @@ export function ToastView({ toast, wide, bottom, onUndo, onClose }: { toast: Toa
       {toast.action && (
         <button type="button" className="a-snack-act" onClick={toast.action.run}>
           {toast.action.label}
+        </button>
+      )}
+      {toast.action2 && (
+        <button type="button" className="a-snack-act" onClick={toast.action2.run}>
+          {toast.action2.label}
         </button>
       )}
       <button type="button" className="a-ib" aria-label={t('close')} onClick={onClose}>
@@ -92,7 +98,7 @@ export function ToastHost() {
   // Plain notices go by themselves; Undo and failures stay until closed.
   useEffect(() => {
     const timers = toasts.map((x) => {
-      if (x.kind === 'status' && !x.undo) return window.setTimeout(() => dismiss(x.id), NOTICE_MS)
+      if (x.kind === 'status' && !x.undo) return window.setTimeout(() => dismiss(x.id), x.action ? ACTION_MS : NOTICE_MS)
       if (x.undo) {
         const left = Math.max(0, x.at + UNDO_WINDOW_MS - Date.now())
         return window.setTimeout(() => replace(x.id, { text: undoTooLate(), kind: 'alert', undo: undefined, late: true }), left)

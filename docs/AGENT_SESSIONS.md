@@ -317,6 +317,7 @@ agent_host:
       scripts: escalate         # escalate | allow
     careful:
       extends: builder
+      in_folder: ["mkdir"]       # commands allowed only on paths inside the session's folder
       allow_remove: ["cargo test"]
       deny: ["cargo publish"]
 ```
@@ -325,8 +326,13 @@ agent_host:
   `hq sessions spawn --policy` take `policy`. Without one, a coding session gets `builder` and a
   review gets `reviewer`; monitors, researchers and general-purpose agents get none, and
   `policy: none` asks for none (every dialog goes to the owner, as before). The built-ins are
-  generic: `builder` allows reading the tree, local git and common build and test commands,
-  and denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
+  generic: `builder` allows reading the tree, local git (including `merge`, `cherry-pick` and
+  `pull`), build, test and doc commands for cargo, bun, pnpm, yarn and npm (`cargo nextest`,
+  `bun run build`), read-only `gh pr`, `run` and `issue` looks, `cd` and a few output-only shell
+  words, and allows `mkdir`, `touch`, `cp` and `mv` only when every path they name is inside the
+  session's folder (an `in_folder` list, judged like a file edit there). It leaves to the owner
+  anything that installs code (`npm install`, `cargo install`), talks to another machine, runs
+  inline code, rewrites history (`git rebase`, `git checkout .`) or writes to GitHub. It denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
   `git restore`, `rm -r`, `env` and `printenv`; `reviewer` extends it and may also
   `git checkout --detach` and `git push`, never with `--force`, `-f`, `--force-with-lease`,
   `--mirror` or `--delete`. `cloud-plan` extends `builder` for infrastructure work: it also allows
@@ -338,6 +344,11 @@ agent_host:
   does not list (`az group create`, `gh api`, a repository script such as `auto-import.sh`) goes to the
   owner as a dialog, as before; `terraform show` and `terraform output` print state values and are not
   listed. Ask for it with `policy: cloud-plan`. An entry of the same name in your config replaces a built-in.
+  HQ's own session tools are answered under every policy, `none` included: `hq_discover`, and `hq_call` of
+  `report_done`, `report_blocked`, `report_review`, the task, message, roster and scoped context tools
+  (`policy::OWN_TOOLS_WITHOUT_ASKING`, a subset of the session server's own list). `harness_session_publish`,
+  `harness_session_request_merge` and `agent_delegate` still ask, and so does a gateway call whose inner tool
+  the agent does not show, or one named for another server.
   A session started by another session may run only under a policy no wider than its
   starter's. The policy is resolved and stored with the session at launch (a `policy` event),
   so editing the config later changes new sessions, not running ones; a resume keeps it.

@@ -4,11 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.pollWhileShown
 import example.hq.spike.data.HqUnavailable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -31,12 +31,7 @@ class UsageViewModel(app: Application) : AndroidViewModel(app) {
     private var lastSettings: JSONObject? = null
 
     init {
-        viewModelScope.launch {
-            while (true) {
-                if (!frozen) refresh()
-                delay(POLL_MS)
-            }
-        }
+        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
     }
 
     fun freeze(fixed: BalanceChip?, line: UsageLine? = null, snapshot: UsageSnapshot? = null) {

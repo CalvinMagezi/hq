@@ -3,8 +3,10 @@
 //! into commands and carries pane output to the window; nothing here knows about a window.
 
 use super::git::{self, GitInfo};
+use super::handover::{self, Gate, Moved};
 use super::layout::{Dir, Layout, LayoutError};
-use super::notices::{Notice, Notices};
+use super::notice_prefs::{self, Prefs};
+use super::notices::{Notices, Round};
 use super::own_host::{self, Ensured, OwnHostError};
 use super::presence_out::PresenceOut;
 use super::session::{SessionError, Sessions, ShellSpec, Sink};
@@ -14,11 +16,13 @@ use crate::agents::AgentView;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How long a branch and its counts are reused before git is asked again.
 const GIT_FRESH: Duration = Duration::from_secs(8);
+/// How long a `ps` result is reused. Under the notice loop's 3 s, so each notice look still sees a fresh list.
+const PS_FRESH: Duration = Duration::from_millis(2500);
 /// Most folders offered while someone types a path.
 const MAX_SUGGESTIONS: usize = 12;
 
@@ -91,6 +95,8 @@ pub struct View {
     /// The helpers HQ started on this machine's own host (not the terminals of this window), with
     /// who started each. Empty when that host is not running.
     pub helpers: Vec<AgentView>,
+    /// The browser lanes running or lately ended on this computer (`lanes.rs`), newest first.
+    pub lanes: Vec<super::lanes::Lane>,
     pub home: PathBuf,
 }
 
@@ -129,11 +135,20 @@ pub struct App {
     /// What the last full look found, so an edit can answer without looking again.
     seen: Mutex<(bool, Vec<AgentView>)>,
     seen_at: Mutex<Instant>,
+    /// The process list of the last `ps`, so the window's look and the notice look, which both
+    /// ask, share one. An agent started by hand shows up at the next look after it expires.
+    procs: Mutex<Option<(Instant, Vec<procs::Proc>)>>,
     presence: PresenceOut,
     /// Where the machine's helpers live, and what the last look found there.
     helper_dir: PathBuf,
     seen_helpers: Mutex<Vec<AgentView>>,
     notices: Mutex<Notices>,
+    /// Holds callers back while the terminal host is being moved onto a new build.
+    moving: Arc<Gate>,
+    /// The `hq` that started the host last, so a host that ended can be started again from here.
+    program: Mutex<Option<PathBuf>>,
+    notice_prefs: Mutex<Prefs>,
+    notice_prefs_path: PathBuf,
 }
 
 impl App {
@@ -141,6 +156,7 @@ impl App {
         let layout_path = store::path_in(&desktop_dir);
         let layout = store::load(&layout_path);
         let presence_dir = desktop_dir.join("presence");
+        let notice_prefs_path = notice_prefs::path_in(&desktop_dir);
         let helper_dir = hq_core::config::native_host_dir();
         let helper_sink: Sink = {
             let sink = sink.clone();
@@ -164,16 +180,100 @@ impl App {
             watch: Mutex::default(),
             seen: Mutex::new((true, Vec::new())),
             seen_at: Mutex::new(Instant::now() - Duration::from_secs(3600)),
+            procs: Mutex::new(None),
             presence: PresenceOut::new(presence_dir),
             helper_dir,
             seen_helpers: Mutex::default(),
             notices: Mutex::default(),
+            moving: Arc::default(),
+            program: Mutex::new(None),
+            notice_prefs: Mutex::new(notice_prefs::load(&notice_prefs_path)),
+            notice_prefs_path,
         }
     }
 
     /// Makes sure the terminal host runs. Blocking.
     pub fn start(&self, hq_program: &Path) -> Result<Ensured, OwnHostError> {
+        *self.program.lock().unwrap() = Some(hq_program.to_path_buf());
+        // A move in progress starts the new host itself; starting one now would race it.
+        self.moving.wait();
         own_host::ensure(hq_program, &self.desktop_dir)
+    }
+
+    /// Starts the host again when it has ended and the app knows which `hq` to start. Quiet when
+    /// it already runs. This is what turns "no such file" into a pane that simply attaches.
+    fn revive(&self) -> bool {
+        let program = self.program.lock().unwrap().clone();
+        match program {
+            Some(p) => own_host::ensure(&p, &self.desktop_dir).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Whether the terminal host is on an older build than this app with terminals open, and how
+    /// many are open.
+    pub fn host_behind(&self, build: &crate::update::channel::Build) -> Option<u64> {
+        let s = crate::update::host_status(&own_host::host_dir(&self.desktop_dir))?;
+        let open = s["agents"].as_u64().unwrap_or(0);
+        let line = crate::update::versions::host_mark(&s, build);
+        (open > 0 && line != crate::update::versions::Mark::Same).then_some(open)
+    }
+
+    /// Moves the terminal host onto the installed build and brings every shell back, resuming each
+    /// agent that was running. Blocking, and one at a time: panes that open meanwhile wait for the
+    /// new host.
+    pub fn move_host(&self, hq_program: &Path) -> Result<Moved, String> {
+        *self.program.lock().unwrap() = Some(hq_program.to_path_buf());
+        let _held = self.moving.begin();
+        self.run_move(hq_program)
+    }
+
+    fn run_move(&self, hq_program: &Path) -> Result<Moved, String> {
+        let folders: BTreeMap<String, PathBuf> = self
+            .layout
+            .lock()
+            .unwrap()
+            .panes()
+            .into_iter()
+            .map(|p| (p.id.clone(), p.folder.clone()))
+            .collect();
+        handover::run(
+            &self.sessions,
+            &self.desktop_dir,
+            &folders,
+            || handover::end_host(&self.sessions),
+            || {
+                own_host::ensure(hq_program, &self.desktop_dir)
+                    .map(|_| ())
+                    .map_err(|e| e.to_string())
+            },
+        )
+    }
+
+    /// At launch: finishes a move an earlier run began and did not end, or, right after an update,
+    /// moves a host that is still on the old build. Call with the gate already held (`begin_move`),
+    /// so the window's panes wait for the outcome instead of attaching to a host about to go.
+    pub fn startup_handover(
+        &self,
+        hq_program: &Path,
+        after_update: bool,
+        build: &crate::update::channel::Build,
+    ) -> Option<Moved> {
+        *self.program.lock().unwrap() = Some(hq_program.to_path_buf());
+        if handover::load_plan(&self.desktop_dir).is_some() {
+            own_host::ensure(hq_program, &self.desktop_dir).ok()?;
+            return handover::finish(&self.sessions, &self.desktop_dir, 0).ok();
+        }
+        if after_update && self.host_behind(build).is_some() {
+            return self.run_move(hq_program).ok();
+        }
+        None
+    }
+
+    /// Holds every pane open back until the returned guard is dropped. The app takes it before the
+    /// window shows its panes when it has just been updated.
+    pub fn begin_move(&self) -> handover::GateGuard {
+        self.moving.begin()
     }
 
     /// Whether any space is saved, so the app can open the window at launch.
@@ -195,7 +295,7 @@ impl App {
     /// What to tell the person about their agents now. Uses the window's own last look when it is
     /// recent, and looks itself otherwise (the window may be closed while the agents work).
     /// `watching` is whether the person has the terminals in front of them.
-    pub fn notices(&self, watching: bool) -> Vec<Notice> {
+    pub fn notices(&self, watching: bool) -> Round {
         let fresh = self.seen_at.lock().unwrap().elapsed() < Duration::from_secs(2);
         let view = if fresh {
             self.view_cached()
@@ -203,10 +303,28 @@ impl App {
             self.view()
         };
         let front = watching.then(|| self.focused_pane()).flatten();
+        let level = self.notice_prefs().level;
         self.notices
             .lock()
             .unwrap()
-            .observe(&view, front.as_deref(), Instant::now())
+            .observe(&view, front.as_deref(), level, Instant::now())
+    }
+
+    /// What the person chose about notices.
+    pub fn notice_prefs(&self) -> Prefs {
+        *self.notice_prefs.lock().unwrap()
+    }
+
+    /// What the This computer tab shows about notices: the choices, what the system says, and how
+    /// many terminals wait for the person (read from the last look, without making a new one).
+    pub fn notice_view(&self, permission: notice_prefs::Permission) -> notice_prefs::View {
+        let waiting = super::notices::blocked(&self.view_cached());
+        notice_prefs::view(self.notice_prefs(), permission, waiting)
+    }
+
+    pub fn set_notice_prefs(&self, prefs: Prefs) -> std::io::Result<()> {
+        *self.notice_prefs.lock().unwrap() = prefs;
+        notice_prefs::save(&self.notice_prefs_path, &prefs)
     }
 
     /// The pane the keyboard is in: the focused pane of the space and tab on show.
@@ -244,6 +362,7 @@ impl App {
             reachable,
             panes: agents.into_iter().map(|a| (a.name.clone(), a)).collect(),
             helpers: self.seen_helpers.lock().unwrap().clone(),
+            lanes: super::lanes::read(&self.desktop_dir.join("lanes")),
             home: self.home.clone(),
         }
     }
@@ -261,7 +380,7 @@ impl App {
         let kinds = if roots.is_empty() {
             BTreeMap::new()
         } else {
-            procs::kinds(&procs::scan(), &roots)
+            procs::kinds(&self.process_list(), &roots)
         };
         let live: Vec<String> = status.agents.iter().map(|a| a.name.clone()).collect();
         let changes = self.watch.lock().unwrap().changes(&live, &kinds);
@@ -282,6 +401,20 @@ impl App {
             a.since_secs = watch.since(&a.name, a.need, a.quiet_secs, now);
         }
         (status.reachable, status.agents)
+    }
+
+    /// The running processes, from `ps` at most once per `PS_FRESH`. A look costs a process
+    /// spawn and a parse of every command line on the machine, and the window asks every 1.5 s.
+    fn process_list(&self) -> Vec<procs::Proc> {
+        let mut cached = self.procs.lock().unwrap();
+        if let Some((at, list)) = cached.as_ref()
+            && at.elapsed() < PS_FRESH
+        {
+            return list.clone();
+        }
+        let list = procs::scan();
+        *cached = Some((Instant::now(), list.clone()));
+        list
     }
 
     /// Tells `hq space` who is in each space. Nothing is written for a host that did not answer:
@@ -327,7 +460,8 @@ impl App {
         let closed = {
             let mut layout = self.layout.lock().unwrap();
             let closed = apply(&mut layout, action, &self.home)?;
-            store::save(&self.layout_path, &layout).map_err(|e| AppError::Save(e.to_string()))?;
+            store::save(&self.layout_path, &layout)
+                .map_err(|e| AppError::Save(crate::plain::io_words(&e)))?;
             closed
         };
         for pane in closed {
@@ -361,7 +495,17 @@ impl App {
             .pane(pane)
             .cloned()
             .ok_or_else(|| LayoutError::Missing(pane.to_string()))?;
-        Ok(self.sessions.open(&spec, rows, cols)?)
+        self.moving.wait();
+        match self.sessions.open(&spec, rows, cols) {
+            Ok(()) => Ok(()),
+            // The host ended (an update moved it, or it was stopped): start it again and attach
+            // instead of showing a socket error.
+            Err(first) if self.sessions.host_pid().is_none() && self.revive() => self
+                .sessions
+                .open(&spec, rows, cols)
+                .map_err(|_| AppError::from(first)),
+            Err(e) => Err(e.into()),
+        }
     }
 
     pub fn input(&self, pane: &str, bytes: &[u8]) -> Result<(), AppError> {
@@ -434,6 +578,11 @@ impl App {
         }
         .ok_or_else(|| format!("space {space} is not open"))?;
         super::reveal::show_folder(&folder)
+    }
+
+    /// Opens a web link that was clicked in a terminal (see `links`).
+    pub fn open_url(&self, url: &str) -> Result<(), String> {
+        super::links::open_url(url)
     }
 
     /// Folders that start with what has been typed, for the new-space field.

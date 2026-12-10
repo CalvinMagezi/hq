@@ -287,7 +287,7 @@ guard rails (merge, review, approvals) that still assume one change at a time.
 | 1 | Run the private denylist scan on pull requests from this repository; rename the fixture (done here) | main red 4+ hours, found after merge (1.4) | XS | low | yes, with this pull request |
 | 2 | Decide pull request 806 (checked, atomic config write) | top item of the 12-03 audit, open 5 days (1.2) | XS to decide, S to rebase | medium: it touches every config writer | review, then merge |
 | 3 | The finish record (3.3) plus its use in a handoff on an existing task | 811 in review, inconclusive verdicts, empty task threads (2.1, 3.2) | M | low to medium: writes only, machine-authored | yes, one thread |
-| 4 | Clear the review backlog on evidence: sweep plan (no model, no spend), `local_pass` on, `stale_pass` apply, enforce after item 3 has run a day | 811 waiting; verification in shadow, `local_pass` off (live) | S | low: each step is a switch the owner approves; a sweep plan moves nothing | start the plan tonight; switches need a yes |
+| 4 | Clear the review backlog on evidence: sweep plan (no model, no spend), then `reviewer_helpers` and enforce tier 0, `local_pass` with enforce for tier 1 (see section 7 for what the follow-up found) | 811 waiting; verification in shadow, `local_pass` off (live) | S | low: each step is a switch the owner approves; a sweep plan moves nothing | plan by the owner; switches need a yes |
 | 5 | A reporting-capable profile for lanes with no session tools | most-used lane cannot report (3.2.1) | S | low; changes which mode a helper starts in | needs a yes |
 | 6 | Message delivery honesty (3.4 first three bullets) | at-most-once, silent expiry (3.2.3) | S | low | yes |
 | 7 | Dialog breakdown and safe-kind allow rules | 89 owner answers per 500 sessions, policy decides 3 of 188 (3.2.5) | S for the breakdown, M for rules | medium: widens what runs unattended | breakdown yes, rules after review |
@@ -306,8 +306,8 @@ retired list in `CLAUDE.md`). Each would add a thing to carry before the existin
 ### 6.3 Decisions only the owner can make
 
 1. Approve the review-backlog switches in order: a sweep plan first (moves nothing), then
-   `tasks.verification.local_pass`, then `stale_pass: apply`. Enforce stays in shadow until item 3 has
-   run for a day.
+   `reviewer_helpers`, then enforce for tier 0. `local_pass` and `stale_pass: apply` do little on their
+   own (section 7).
 2. Allow the reporting-capable profiles for Antigravity and Cursor to be the default when HQ chooses
    the lane (changes the login mode and the quota the lane draws on).
 3. Pull request 806: merge as it is, or ask for a review pass first.
@@ -331,3 +331,36 @@ retired list in `CLAUDE.md`). Each would add a thing to carry before the existin
 Each of A to D must keep `cargo clippy ... -D warnings`, nextest, fmt and the web build green, and
 needs a unit test that fails without the change. None of them is verifiable end to end from a cloud
 session: the real check is a Mac run, so each thread should say "unit tested only" until then.
+
+## 7. Follow-up findings (same day, after the owner approved the plan)
+
+Marks as in the start of this file.
+
+- **`local_pass` does nothing in shadow mode** (Code and `docs/TASK_VERIFICATION.md`: shadow records a
+  verdict and moves nothing; a sweep applies only in `enforce`). The earlier advice to turn it on first
+  was wrong. The order that works: sweep plan (reads only), `reviewer_helpers: true` (review by a helper
+  on a lane with quota left, no dollar ceiling), enforce tier 0 once `hq verify rollout` says its
+  conditions are met, `local_pass` with tier 1 enforce.
+- **Sweeps are not an MCP or chat tool.** They run from `hq verify sweep plan|show|run|apply` or the
+  tasks page queue panel (Code: `commands/verify.rs`). The "nothing to check" group sends tasks back to
+  `to_do`: do not apply it to old client work that is really finished, shelve or complete those from the
+  board instead.
+- **The stale pass would do almost nothing.** `apply` returns an idle in-progress task to `to_do` unless
+  it has open sub-tasks or a checkpoint (Code). Twelve of the thirteen stale tasks have open sub-tasks
+  (live), so each is a decision for the owner (close, shelve, or resume), not a sweep.
+- **An ACP helper cannot report unattended today.** Live check on the Mac: an `agy-acp` helper started
+  under `research` (policy none, as designed) stopped at a dialog titled "MCP Tool hq_discover" before it
+  could call `report_done`, and waited for the owner. Its tools are HQ's own session tools, so the
+  default policies should allow them without a question. Also Code: an ACP session has no resume
+  (`harness_session/control.rs`), so switching a lane to ACP gives up resume. Making ACP the default is
+  therefore conditional: allow HQ's own session tools in the policies first, then route.
+- **PR 806 was brought onto main.** Its branch has unrelated history with main, so the diff was applied
+  as a patch; two conflicts were resolved in `config/mod.rs` (the topics default-dropping save and the
+  safe write now compose). `hq-core` tests pass (444 unit plus the two writer round trips); the `hq-cli`
+  changes are checked by CI. `config_edit` and the pairing writer keep their own temp-and-rename path.
+- **Merge queue.** A real incident supports it: pull requests 977 and 981 each passed alone and broke
+  `main` together (Notes). At 57 merges a day and a 21-minute CI, a serial queue tops out near 68 a day,
+  so it needs batching, and the required macOS job must stop stalling on a missing runner first
+  (Notes: `main-alarm`). It also needs `merge_group` triggers in the workflows. Not done: it is a
+  repository setting only the owner can turn on, and it should wait for the runner fix.
+- **Spawned helpers stay unable to `host_send`.** Recorded as the plan's default; nothing to build.

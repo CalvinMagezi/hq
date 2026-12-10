@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build && bun build src/sw.ts --outfile=dist/client/sw.js --target=browser --format=esm --define __BUILD_TIME__=\"'$(date +%s)'\"",
+    "build": "vite build && bun build src/sw.ts --outfile=dist/client/sw.js --target=browser --format=esm --define __BUILD_TIME__=\"'$(date +%s)'\" && bun scripts/precompress.mjs",
     "start": "vite dev",
     "typecheck": "tsc --noEmit",
     "test": "bun test"

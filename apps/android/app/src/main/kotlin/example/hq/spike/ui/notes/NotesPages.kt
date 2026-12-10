@@ -89,6 +89,7 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
@@ -209,7 +210,7 @@ private fun BackButton(label: String?, onBack: () -> Unit) {
 @Composable
 private fun GreenPill(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
-        modifier.heightIn(min = 40.dp).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
+        modifier.heightIn(min = 48.dp).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = HqType.BodySmBold, color = if (enabled) Mts.OnGreen else Mts.InkMuted) }
 }
@@ -266,10 +267,10 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
         var blocksOpen by remember(note.path) { mutableStateOf(false) }
         var commentsOpen by remember(note.path) { mutableStateOf(false) }
         Row(Modifier.padding(horizontal = 8.dp)) {
-            androidx.compose.material3.TextButton({ blocksOpen = true }, Modifier.heightIn(min = 40.dp)) {
+            androidx.compose.material3.TextButton({ blocksOpen = true }, Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.docblocks_open), style = HqType.BodySm, color = Mts.BrandBlue)
             }
-            if (kind != null) androidx.compose.material3.TextButton({ commentsOpen = true }, Modifier.heightIn(min = 40.dp)) {
+            if (kind != null) androidx.compose.material3.TextButton({ commentsOpen = true }, Modifier.heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.comments_open), style = HqType.BodySm, color = Mts.BrandBlue)
             }
         }
@@ -423,10 +424,11 @@ private fun FolderPage(ui: NotesUi, actions: NotesActions) {
                 if (notes.isNotEmpty()) item { SectionLabel(stringResource(if (timed && ui.sort == FolderSort.Newest) R.string.vault_notes_newest else R.string.notes_a_to_z), notes.size) }
                 if (timed && notes.size > 1) item { SortRow(ui.sort, actions.onSort) }
                 if (view.loading) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner(28) } }
+                if (view.failed) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.notes_folder_offline_line), actions.onRetryFolder) }
                 items(notes, key = { it }) { path ->
                     example.hq.spike.ui.notes.NoteRow(example.hq.spike.data.HqClient.NoteItem(path, NoteRefs.title(path), "", view.mtimes[path].orEmpty(), false)) { actions.onOpenNote(path) }
                 }
-                if (!view.loading && view.notes.isEmpty() && view.folders.isEmpty()) item { Text(stringResource(R.string.notes_nothing_in_this_folder), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
+                if (!view.loading && !view.failed && view.notes.isEmpty() && view.folders.isEmpty()) item { Text(stringResource(R.string.notes_nothing_in_this_folder), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
             }
             NewNoteButton(stringResource(R.string.notes_new_here), Modifier.align(Alignment.BottomEnd).padding(16.dp)) { actions.onNew(view.path) }
         }
@@ -526,9 +528,10 @@ private fun WritePage(w: WriteState, folders: List<String>, actions: NotesAction
                 BasicTextField(
                     value = w.title, onValueChange = actions.onTitle, textStyle = HqType.H2.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) { if (w.title.isEmpty()) Text(stringResource(R.string.notes_title), style = HqType.H2, color = Mts.InkMuted); inner() } },
+                    keyboardOptions = HqKeyboard.Sentences,
                 )
                 Row(
-                    Modifier.padding(top = 8.dp, bottom = 12.dp).heightIn(min = 36.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onChooseFolder(true) }.padding(horizontal = 14.dp),
+                    Modifier.padding(top = 8.dp, bottom = 12.dp).heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onChooseFolder(true) }.padding(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(HqIcons.Folder, null, Modifier.size(18.dp), tint = Mts.Ink)
@@ -545,6 +548,7 @@ private fun WritePage(w: WriteState, folders: List<String>, actions: NotesAction
                     value = w.text, onValueChange = actions.onText, textStyle = HqType.Body.copy(color = Mts.Ink, lineHeight = 26.sp), cursorBrush = SolidColor(Mts.BrandGreen), visualTransformation = MarkdownTransformation,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 240.dp),
                     decorationBox = { inner -> Box { if (w.text.text.isEmpty()) Text(stringResource(R.string.notes_start_writing), style = HqType.Body.copy(lineHeight = 26.sp), color = Mts.InkMuted); inner() } },
+                    keyboardOptions = HqKeyboard.Sentences,
                 )
             }
         }
@@ -618,6 +622,8 @@ private fun FolderChooser(w: WriteState, folders: List<String>, actions: NotesAc
             value = find, onValueChange = { find = it }, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner -> Box { if (find.isEmpty()) Text(stringResource(R.string.notes_find_a_folder), style = HqType.Body, color = Mts.InkMuted); inner() } },
+            keyboardOptions = HqKeyboard.Search,
+            keyboardActions = HqKeyboard.searchActions(),
         )
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
             items(shown, key = { it }) { folder ->
