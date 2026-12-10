@@ -38,10 +38,21 @@ impl HubRead {
             HubRead::Inbox => "/api/notifications".into(),
             HubRead::Desks => "/api/harness-sessions".into(),
             HubRead::DeskSpend => "/api/harness-sessions/spend".into(),
-            HubRead::Shift { since } => format!("/api/verification/briefing?since={since}"),
-            HubRead::Hosts => "/api/hosts".into(),
+            HubRead::Shift { since } => {
+                format!("/api/verification/briefing?since={}", utc_text(*since))
+            }
+            HubRead::Hosts => "/api/workbench/hosts".into(),
         }
     }
+}
+
+/// The briefing takes a UTC time as text (`hq_db::tasks::normalize_since`), not epoch seconds. A time
+/// chrono cannot hold falls back to the epoch, which only widens the report.
+fn utc_text(secs: i64) -> String {
+    chrono::DateTime::from_timestamp(secs, 0)
+        .unwrap_or_default()
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string()
 }
 
 /// Reads one route. `token` must already be proven to belong to the server at `upstream`.
@@ -80,7 +91,11 @@ mod tests {
     fn the_page_names_a_read_and_never_a_path() {
         let shift: HubRead =
             serde_json::from_str(r#"{"kind":"shift","since":1700000000}"#).unwrap();
-        assert_eq!(shift.path(), "/api/verification/briefing?since=1700000000");
+        assert_eq!(
+            shift.path(),
+            "/api/verification/briefing?since=2023-11-14T22:13:20Z"
+        );
+        assert_eq!(HubRead::Hosts.path(), "/api/workbench/hosts");
         assert!(
             serde_json::from_str::<HubRead>(r#"{"kind":"path","path":"/api/secrets"}"#).is_err()
         );
