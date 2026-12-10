@@ -281,6 +281,7 @@ class ShellActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         example.hq.spike.update.AppVisibility.visible = true
+        example.hq.spike.update.UpdateNotices.clearReopen(this)
         if (AppLock.wasSet(this) && AppLock.awayTooLong(stoppedAt, System.currentTimeMillis(), awayMinutes)) lockNow()
         stoppedAt = null
         AppLock.leftAt = null

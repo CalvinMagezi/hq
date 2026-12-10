@@ -111,4 +111,15 @@ class UpdateLogicTest {
         // A clock set back counts as old, as the daily check does.
         assertTrue(UpdateLogic.foregroundDue(1000, 500))
     }
+
+    @Test fun anUpdateBringsTheAppBackOnlyWhenTheOwnerWasInItAndItWasRecent() {
+        val minute = 60L * 1000
+        // Not looking at it when the install began: nothing was stamped.
+        assertFalse(UpdateLogic.reopenDue(0, 5_000))
+        assertTrue(UpdateLogic.reopenDue(1_000, 1_000 + minute))
+        assertTrue(UpdateLogic.reopenDue(1_000, 1_000 + UpdateLogic.REOPEN_WINDOW_MS))
+        // A stamp from long ago (an install that never finished) must not pull the app up days later.
+        assertFalse(UpdateLogic.reopenDue(1_000, 1_001 + UpdateLogic.REOPEN_WINDOW_MS))
+        assertFalse(UpdateLogic.reopenDue(5_000, 1_000))
+    }
 }

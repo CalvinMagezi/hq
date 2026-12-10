@@ -56,6 +56,7 @@ object Updater {
     private const val KEY_PENDING = "pending_code"
     private const val KEY_INSTALLING = "installing_code"
     private const val KEY_INSTALLING_NAME = "installing_name"
+    private const val KEY_REOPEN_AT = "reopen_at"
     private const val KEY_INSTALLED_AT = "installed_at"
     private const val KEY_INSTALLED_NAME = "installed_name"
     private const val KEY_OPENED = "opened_code"
@@ -267,8 +268,11 @@ object Updater {
             return
         }
         try {
+            // Android stops the app to replace it. If the owner was looking at it, the new build brings it back (see settleInstalled).
+            val lookingAtIt = AppVisibility.visible
             commit(context, apk)
-            prefs(context).edit().putLong(KEY_INSTALLING, m.versionCode).putString(KEY_INSTALLING_NAME, m.version).remove(KEY_PENDING).apply()
+            prefs(context).edit().putLong(KEY_INSTALLING, m.versionCode).putString(KEY_INSTALLING_NAME, m.version).remove(KEY_PENDING)
+                .putLong(KEY_REOPEN_AT, if (lookingAtIt) System.currentTimeMillis() else 0L).apply()
             UpdateNotices.clear(context)
             set(context, UpdateState.Installing)
         } catch (e: IOException) {
@@ -359,10 +363,13 @@ object Updater {
         val code = p.getLong(KEY_INSTALLING, 0)
         if (code <= 0 || installedCode(context) < code) return
         val name = p.getString(KEY_INSTALLING_NAME, null) ?: installedName(context)
-        p.edit().remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_PENDING).putLong(KEY_INSTALLED_AT, System.currentTimeMillis()).putString(KEY_INSTALLED_NAME, name).apply()
+        val now = System.currentTimeMillis()
+        val reopen = UpdateLogic.reopenDue(p.getLong(KEY_REOPEN_AT, 0L), now)
+        p.edit().remove(KEY_INSTALLING).remove(KEY_INSTALLING_NAME).remove(KEY_PENDING).remove(KEY_REOPEN_AT).putLong(KEY_INSTALLED_AT, now).putString(KEY_INSTALLED_NAME, name).apply()
         dropSaved(context)
         File(Downloads.dirOf(context), APK_NAME).delete()
-        UpdateNotices.installed(context, name)
+        UpdateNotices.installed(context, name, reopen)
+        if (reopen) UpdateNotices.reopen(context)
         lineFlow.value = Line(R.string.upd_updated_snack, name)
     }
 

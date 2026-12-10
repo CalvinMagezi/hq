@@ -240,6 +240,11 @@ object UpdateLogic {
     fun foregroundDue(lastCheckMs: Long, nowMs: Long): Boolean =
         lastCheckMs > 0 && (nowMs < lastCheckMs || nowMs - lastCheckMs >= FOREGROUND_CHECK_MS)
 
+    /** An update that replaced the app is followed by a reopen only if the owner was in it when the install began, and not long ago. */
+    const val REOPEN_WINDOW_MS = 15L * 60 * 1000
+
+    fun reopenDue(startedAt: Long, nowMs: Long): Boolean = startedAt > 0 && nowMs >= startedAt && nowMs - startedAt <= REOPEN_WINDOW_MS
+
     /** The Android release name for an API level, because owners know "Android 10", not "29". */
     fun androidName(sdk: Int): String = androidNumber(sdk)?.let { "Android $it" } ?: "a newer Android"
 

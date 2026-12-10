@@ -11,11 +11,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,6 +75,7 @@ import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.delay
 
 /** The Chat v2 board of the design: chat name row, the conversation or the empty start, and the composer. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     state: ChatUiState, actions: ChatActions, status: example.hq.spike.data.Connection = example.hq.spike.data.Connection.Connected, onStartHq: () -> Unit = {}, onAiKeys: () -> Unit = {},
@@ -86,8 +90,12 @@ fun ChatScreen(
     away: @Composable () -> Unit = {},
 ) {
     val problemBar = ProblemBar.forState(status)
-    val now = NowSuggestions.forState(state, hasNeeds, problemBar != null)
-    val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, state.localOffer, now.isNotEmpty())
+    // With the keyboard up the conversation has little room on a small phone: what HQ merely mentions waits, only an approval or an offer to answer stays.
+    val typing = WindowInsets.isImeVisible
+    val now = if (typing) emptyList() else NowSuggestions.forState(state, hasNeeds, problemBar != null)
+    // A reply that asks a question with buttons is the one thing to answer: no offer, ask or pill is drawn beside it.
+    val asking = QuickReplies.asking(state.messages)
+    val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, state.localOffer, now.isNotEmpty(), asking)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (problemBar == null) example.hq.spike.ui.connection.ChatBanner(status, onStartHq, onAiKeys)
@@ -120,8 +128,8 @@ fun ChatScreen(
                     SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
                     SlotItem.None -> {}
                 }
-                // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot.
-                if (slot == SlotItem.None) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
+                // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot, and not beside a question.
+                if (slot == SlotItem.None && !asking && !typing) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
                 problemBar?.let { ProblemBarView(it, onSignIn) }
                 Composer(state, actions, onVoice)
             }
@@ -258,7 +266,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
         if (!state.hasNewer) return@LaunchedEffect
         snapshotFlow { list.firstVisibleItemIndex }.collect { if (it <= LATEST_AFTER) actions.onLoadNewer() }
     }
-    LaunchedEffect(state.scrollToBottom) { if (state.scrollToBottom > 0) list.animateScrollToItem(0) }
+    OnBump(state.scrollToBottom) { list.animateScrollToItem(0) }
     // Only when a reply starts: while it grows, the list holds the bottom edge by itself, and a reader who has scrolled up inside a long reply is left where they are.
     LaunchedEffect(state.live != null) { if (state.live != null && list.firstVisibleItemIndex <= LATEST_AFTER) list.scrollToItem(0) }
     LaunchedEffect(list, state.hasOlder, state.threadId) {
