@@ -8,7 +8,8 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(3);
-const WORKTREE_TIMEOUT: Duration = Duration::from_secs(15);
+/// A checkout of a large repository takes a while; killing git halfway leaves a broken worktree.
+const WORKTREE_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
