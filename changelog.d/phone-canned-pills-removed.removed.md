@@ -1,0 +1,1 @@
+**The fixed pills under a reply are gone on the phone.** "Summarise the key points", "Save this as a note" and "What should I do next?" appeared after almost every search or read and never changed. What HQ actually has to say, the question cards, offers, and "what needs you now" lines, stays.

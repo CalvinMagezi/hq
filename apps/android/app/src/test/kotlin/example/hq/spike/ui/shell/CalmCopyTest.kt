@@ -52,15 +52,6 @@ class CalmCopyTest {
         "tasks_status_complete",
         "tasks_chip_archived",
         "tasks_filtered",
-        "chat_chip_note_1",
-        "chat_chip_note_2",
-        "chat_chip_note_3",
-        "chat_chip_task_1",
-        "chat_chip_task_2",
-        "chat_chip_task_3",
-        "chat_chip_search_1",
-        "chat_chip_search_2",
-        "chat_chip_search_3",
     )
 
     private fun mainKotlinDir(): File {

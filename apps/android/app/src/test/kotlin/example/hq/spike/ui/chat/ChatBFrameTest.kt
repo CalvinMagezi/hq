@@ -50,20 +50,6 @@ class ChatBFrameTest {
         return ellipsized || spills
     }
 
-    @Test fun everyFollowUpChipCatalogueStringIsAtMostFortyCharsWithoutEmDash() {
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-        // A reply with no tool gets no chips at all, so only the kinds that have a table are checked.
-        ReplyToolKind.entries.filter { it != ReplyToolKind.None }.forEach { kind ->
-            val ids = FollowUpChips.TABLE[kind].orEmpty()
-            assertTrue("Expected 1..3 chips for $kind", ids.size in 1..FollowUpChips.MAX)
-            ids.forEach { resId ->
-                val text = ctx.getString(resId)
-                assertTrue("Chip too long (${text.length}): $text", text.isNotBlank() && text.length <= FollowUpChips.LABEL_MAX)
-                assertFalse("Em-dash not allowed in chip: $text", text.contains('—'))
-            }
-        }
-    }
-
     @Test fun offlineProblemBarNeverPromisesAQueue() {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val text = ctx.getString(R.string.chat_problem_offline)
@@ -90,27 +76,6 @@ class ChatBFrameTest {
             .fetchSemanticsNodes()
             .any { it.config.getOrNull(SemanticsProperties.LiveRegion) != null }
         assertTrue(hasPolite)
-    }
-
-    @Test fun followUpChipsWrapCleanlyAtTwoHundredPercent() {
-        val widthDp = 360
-        val ctx = ApplicationProvider.getApplicationContext<Context>()
-        val chipIds = FollowUpChips.TABLE[ReplyToolKind.NoteSaved].orEmpty()
-        rule.setContent {
-            val d = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(d.density, 2.0f)) {
-                HqTheme {
-                    Box(Modifier.width(widthDp.dp)) {
-                        FollowUpChipsSlot(chipIds, "r1", onPick = {})
-                    }
-                }
-            }
-        }
-        rule.waitForIdle()
-        chipIds.forEach { resId ->
-            val chip = ctx.getString(resId)
-            assertFalse("Chip cut off at 200%: $chip", cutOff(chip, widthDp))
-        }
     }
 
     @Test fun notSentStateWrapsCleanlyAtTwoHundredPercent() {

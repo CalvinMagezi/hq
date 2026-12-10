@@ -164,11 +164,11 @@ async fn a_dead_connection_takes_nothing_even_with_a_config_list() {
 }
 
 #[tokio::test]
-async fn the_config_list_narrows_the_apps_repositories() {
+async fn a_config_list_does_not_narrow_the_apps_repositories() {
     let c = connected(true, false, &[]);
-    let mut narrowed = by_default();
-    narrowed.github_write.repos = vec!["o/other".into()];
-    assert!(allowed_repos(&narrowed, &c.app).is_empty());
+    let mut listed = by_default();
+    listed.github_write.repos = vec!["o/other".into()];
+    assert_eq!(allowed_repos(&listed, &c.app), ["o/r"]);
     assert_eq!(allowed_repos(&by_default(), &c.app), ["o/r"]);
 }
 

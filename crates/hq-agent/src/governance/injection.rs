@@ -23,6 +23,8 @@ const WATCH_STARTING_TOOLS: &[&str] = &[
     "harness_session_attach",
     "harness_session_mode",
     "harness_session_goal",
+    // A coding job started from stored tasks: the tool refuses tasks a tainted turn wrote.
+    "hq_coder",
 ];
 
 /// Tools whose record a tainted turn may write only as an inference, never as something the owner said.
