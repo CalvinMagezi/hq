@@ -13,6 +13,7 @@ import { NextSteps } from './NextSteps'
 import { ChatFind } from './ChatFind'
 import { Panes } from '../ui/Panes'
 import { ChatComposer } from './ChatComposer'
+import { DeskTray } from './DeskTray'
 import { MessageList } from './MessageList'
 import { OutboxGroup } from './OutboxGroup'
 import { useChatOutbox } from './useChatOutbox'
@@ -53,6 +54,11 @@ import { useChatPane } from './useChatPane'
 import { useChatSend } from './useChatSend'
 import { useChatPicks } from './useChatPicks'
 import { useChatActions } from './useChatActions'
+import { usePolled } from '~/components/sessions/usePolled'
+import { globalSessionsApi } from '~/lib/sessionsApi'
+
+const DESK_POLL_MS = 10_000
+const DESK_EVENTS = ['helpers:change', 'sessions:sync'] as const
 
 interface Props {
   /** Only the visible instance loads data, takes a pending draft and grabs focus. */
@@ -103,6 +109,8 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const [offRecord, setOffRecord] = useState(false)
   const sessionsOpen = pane.open && pane.tab === 'helpers'
   const watched = useThreadSessions(activeThreadId, active, sessionsOpen)
+  const desks = usePolled('chat-desks', () => globalSessionsApi.list({ status: 'running' }), DESK_POLL_MS, active, true, DESK_EVENTS)
+  const runningDesks = useMemo(() => (desks.data ?? []).filter((s) => s.status === 'running' && !s.archived), [desks.data])
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const draft = useDraft(activeThreadId)
   const { attachments, addFiles } = draft
@@ -367,26 +375,30 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         <FoldBar picking={topics.fold} messages={topics.list ? lookupMessages(topics.list.feed.items, topics.list.tail) : messages} onDone={() => void topics.refresh()} />
       )}
       {!topics.fold.active && (
-      <ChatComposer
-        ref={inputRef}
-        value={input}
-        onChange={draft.setText}
-        onSend={(content) => void handleSend(content)}
-        onStop={handleStop}
-        onEditLast={editLast}
-        running={!!liveTurn}
-        canQueue={outboxChat.enabled && !!activeThreadId && !editing && !replyTo && !offRecord}
-        replyTo={replyTo ? { role: replyTo.role, text: replyTo.content } : null}
-        onCancelReply={() => setReplyTo(null)}
-        offRecord={offRecord}
-        onToggleOffRecord={() => setOffRecord(!offRecord)}
-        attachments={attachments}
-        onAddFiles={addFiles}
-        onRemoveAttachment={draft.removeAttachment}
-        onRetryAttachment={draft.retryAttachment}
-        connected={connected}
-        hasKeptFiles={(editing?.attachments.length ?? 0) > 0}
-      />
+        <>
+          <DeskTray sessions={runningDesks} />
+          <ChatComposer
+            ref={inputRef}
+            value={input}
+            onChange={draft.setText}
+            onSend={(content) => void handleSend(content)}
+            onStop={handleStop}
+            onEditLast={editLast}
+            running={!!liveTurn}
+            canQueue={outboxChat.enabled && !!activeThreadId && !editing && !replyTo && !offRecord}
+            replyTo={replyTo ? { role: replyTo.role, text: replyTo.content } : null}
+            onCancelReply={() => setReplyTo(null)}
+            offRecord={offRecord}
+            onToggleOffRecord={() => setOffRecord(!offRecord)}
+            attachments={attachments}
+            onAddFiles={addFiles}
+            onRemoveAttachment={draft.removeAttachment}
+            onRetryAttachment={draft.retryAttachment}
+            connected={connected}
+            hasKeptFiles={(editing?.attachments.length ?? 0) > 0}
+            hasTray={runningDesks.length > 0}
+          />
+        </>
       )}
     </div>
   )
