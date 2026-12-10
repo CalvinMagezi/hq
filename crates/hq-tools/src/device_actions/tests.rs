@@ -6,7 +6,8 @@ use tokio::sync::mpsc;
 use super::fake::*;
 use super::store::{DeviceActionStore, Timeouts};
 use super::*;
-use crate::skills::builtin::{CALENDAR_READING_SKILL, set_active_for_this_thread};
+use crate::skill_model::shipped::CALENDAR_READING_SKILL;
+use crate::skill_model::shipped::set_active_for_this_thread;
 
 const FAST: Timeouts = Timeouts {
     ack_secs: 2,
@@ -68,7 +69,7 @@ fn the_domains_fill_the_table_one_entry_per_tool_in_offer_order() {
     for spec in offered() {
         assert!(!spec.phone_outcomes.is_empty(), "{}", spec.name);
         assert!(
-            crate::skills::builtin::BUILTIN_SKILLS
+            crate::skill_model::shipped::BUILTIN_SKILLS
                 .iter()
                 .any(|shipped| shipped.name == spec.skill),
             "{} names a skill HQ ships",

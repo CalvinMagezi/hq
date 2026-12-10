@@ -6,7 +6,11 @@ use anyhow::{Result, bail};
 use serde_yaml::{Mapping, Value};
 
 use crate::skill_audit::{archive_current, rollback};
-use crate::skills::{Severity, hint_problem, parse_skill, validate_skill, validate_skill_name};
+use crate::skill_model::parse::parse_skill;
+use crate::skill_model::validate::Severity;
+use crate::skill_model::validate::hint_problem;
+use crate::skill_model::validate::validate_skill;
+use crate::skill_model::validate::validate_skill_name;
 
 /// `provenance.mintedBy` on the skills HQ ships.
 pub const HQ_MINTER: &str = "hq";
@@ -54,7 +58,7 @@ fn read_live(skills_dir: &Path, name: &str) -> Result<String> {
 /// Whether the reviewer may edit this skill: it wrote it, or the owner adopted it.
 pub fn is_managed(skills_dir: &Path, name: &str) -> bool {
     // A built-in is HQ's text whatever its vault copy says, so the review never owns one.
-    if crate::skills::builtin::is_active(name) {
+    if crate::skill_model::shipped::is_active(name) {
         return false;
     }
     let Some(fm) = read_live(skills_dir, name)

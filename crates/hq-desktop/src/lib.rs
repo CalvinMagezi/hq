@@ -13,17 +13,24 @@ pub mod chooser;
 pub mod claude;
 pub mod desktop;
 pub mod downloads;
+pub mod gone_page;
 pub mod helpers;
 pub mod host;
 pub mod menu;
+pub mod mods;
 pub mod pairing;
+pub mod plain;
 pub mod proxy;
 pub mod qr;
 pub mod rename;
 pub mod settings;
 pub mod share;
 pub mod terminals;
+#[cfg(unix)]
+pub mod update;
+pub mod view_menu;
 pub mod window;
+pub mod window_place;
 pub mod words;
 pub mod workspace;
 

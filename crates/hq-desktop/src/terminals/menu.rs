@@ -23,9 +23,18 @@ pub enum Command {
     ClosePane,
     RenameTab,
     RenameSpace,
+    ToggleSidebar,
+    /// Goes to the other office (front or back) at the place it was left.
+    ToggleOffice,
 }
 
 impl Command {
+    /// Whether the command is about the window itself, so it is done where the person is without
+    /// bringing the terminals in front first.
+    pub fn stays_in_view(self) -> bool {
+        matches!(self, Command::ToggleSidebar | Command::ToggleOffice)
+    }
+
     /// What the window is sent: `new_tab`, `tab:4`, `split_right` and so on.
     pub fn name(self) -> String {
         match self {
@@ -43,6 +52,8 @@ impl Command {
             Command::ClosePane => "close_pane".into(),
             Command::RenameTab => "rename_tab".into(),
             Command::RenameSpace => "rename_space".into(),
+            Command::ToggleSidebar => "toggle_sidebar".into(),
+            Command::ToggleOffice => "toggle_office".into(),
         }
     }
 }
@@ -125,6 +136,18 @@ pub fn items() -> Vec<Item> {
             "Rename Space…",
             "Alt+CmdOrCtrl+R",
             Command::RenameSpace,
+        ),
+        item(
+            "term-toggle-sidebar",
+            "Toggle Sidebar",
+            "CmdOrCtrl+B",
+            Command::ToggleSidebar,
+        ),
+        item(
+            "term-toggle-office",
+            "Switch Front and Back Office",
+            "Alt+CmdOrCtrl+0",
+            Command::ToggleOffice,
         ),
         item(
             "term-prev-pane",

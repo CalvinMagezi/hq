@@ -22,9 +22,8 @@ turns in the "No" rows are limited before they start instead. Once such a sessio
 text (it is tainted, `PROMPT_INJECTION.md`) it never starts, briefs or types into a coding agent,
 and an unattended one (`/watch` firings, Drive and follow-up turns, marked
 `NativeHqHooks::unattended`) refuses every call that would ask in a chat, leaving an item in the
-owner's inbox saying what it left for them. A watch can only be set by the owner: `/watch` and `resume` are
-refused for a Telegram guest and in the Discord family channel and its threads, `watch_create` is
-denied to guests and asks the owner in a chat. Before every firing and every sub-agent follow-up
+owner's inbox saying what it left for them. A watch can only be set by the owner: Telegram and Discord answer
+nobody else, and `watch_create` asks the owner in a chat. Before every firing and every sub-agent follow-up
 turn the relay checks again that the chat is the owner's, and stops a watch (or hands the
 follow-up to the owner's inbox) when it is not.
 
@@ -154,8 +153,7 @@ card, and can list and stop each allowed folder in the chat's details.
   refused instead of approving them all.
 - The call waits up to 60 seconds in the turn. If the owner has not answered by then, the model is
   told the call is waiting and to make exactly the same call again once the owner approves it.
-- One chat may have at most 5 requests waiting (those from the last 3 hours). At the cap, a new request retires the oldest waiting one when that one is over 10 minutes old (`STALE_CARD_MINUTES`): the model has moved on to other words and the owner finds the newest five. A tight loop, every card minutes old, still gets the refusal that names the cap. A web chat that has no thread yet shares the scope
-  `web:new` with other new chats until its first turn creates one. Arguments too long to review in a message are refused.
+- One chat may have at most 5 requests waiting (those from the last 3 hours). At the cap, a new request retires the oldest waiting one when that one is over 10 minutes old (`STALE_CARD_MINUTES`): the model has moved on to other words and the owner finds the newest five. A tight loop, every card minutes old, still gets the refusal that names the cap. Arguments too long to review in a message are refused.
 - The claude.ai connector's own approval check (`crates/hq-web/src/oauth/guard.rs`) keeps the same
   rule per connection: 5 waiting from the last 3 hours, and at the cap a card over 10 minutes old
   makes way for the new one instead of the connection being refused.

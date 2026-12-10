@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::json::*;
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 /// A heartbeat this many times per TTL keeps a lease alive through a missed one.
 const HEARTBEATS_PER_TTL: u64 = 3;

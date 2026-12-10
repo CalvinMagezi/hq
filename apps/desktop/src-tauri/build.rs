@@ -33,6 +33,9 @@ const COMMANDS: &[&str] = &[
     "share_set",
     "awareness_status",
     "awareness_set",
+    "notices_status",
+    "notices_set",
+    "notices_open_settings",
     "terminals_start",
     "terminals_view",
     "terminals_act",
@@ -42,10 +45,26 @@ const COMMANDS: &[&str] = &[
     "terminal_detach",
     "terminals_complete",
     "terminals_choose_folder",
+    "terminals_reveal",
+    "terminals_open_url",
     "workspace_show",
+    "workspace_sidebar",
+    "workspace_current",
+    "mods_view",
+    "mods_set",
+    "update_status",
+    "update_check",
+    "update_seen",
+    "update_apply",
+    "update_versions",
+    "update_restart_host",
 ];
 
 fn main() {
+    // The Release workflow sets these so the app knows which release it is (its Update control);
+    // a build from source has neither.
+    println!("cargo:rerun-if-env-changed=HQ_BUILD_VERSION");
+    println!("cargo:rerun-if-env-changed=HQ_GIT_SHA");
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),

@@ -47,6 +47,15 @@ export function sizeLabel(bytes: number): string {
   return `${bytes} B`
 }
 
+/** The biggest picture a file card draws in place. A larger one (a photo) opens on a tap instead. */
+export const THUMBNAIL_MAX_BYTES = 1_500_000
+const THUMBNAIL_MIME = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+/** Whether a file card shows its picture itself: the page pictures of a deck or document read at a glance. */
+export function showsThumbnail(file: Pick<ReplyFile, 'kind' | 'mime' | 'size'>): boolean {
+  return file.kind === 'image' && THUMBNAIL_MIME.has(file.mime) && file.size > 0 && file.size <= THUMBNAIL_MAX_BYTES
+}
+
 const DELIVERABLE_EXT = new Set(['html', 'htm', 'xlsx', 'xls', 'csv', 'pdf', 'docx', 'pptx'])
 
 /** The file's extension in lower case, or '' when the name has none. */

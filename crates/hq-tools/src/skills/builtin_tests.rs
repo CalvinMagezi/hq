@@ -1,5 +1,9 @@
 use super::*;
-use crate::skills::{list_skills, parse_skill, security_flags, validate_skill, validate_skills};
+use crate::skill_model::parse::list_skills;
+use crate::skill_model::parse::parse_skill;
+use crate::skill_model::validate::validate_skill;
+use crate::skill_model::validate::validate_skills;
+use crate::skills::security_flags;
 use hq_core::config::HqConfig;
 
 const NAME: &str = "edge-coding-worker";
@@ -442,7 +446,7 @@ fn every_write_path_refuses_an_active_built_in() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn skill_manage_refuses_an_active_built_in() {
-    use crate::registry::HqTool;
+    use hq_tool_api::registry::HqTool;
     let (dir, _active) = synced();
     let tool = crate::skill_manage_tool::SkillManageTool::new(dir.path().to_path_buf(), false);
     let args = serde_json::json!({"action": "write_file", "name": NAME, "file": "SUMMARY.md", "content": "x"});
@@ -482,7 +486,7 @@ fn an_older_hq_mirror_is_recognised_from_the_audit_trail() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn a_released_name_is_an_ordinary_skill_until_the_built_in_is_active_again() {
-    use crate::registry::HqTool;
+    use hq_tool_api::registry::HqTool;
     let _now = set_active_for_this_thread(Some(&[]));
     let dir = tempfile::tempdir().unwrap();
     let tool = crate::skill_manage_tool::SkillManageTool::new(dir.path().to_path_buf(), false);

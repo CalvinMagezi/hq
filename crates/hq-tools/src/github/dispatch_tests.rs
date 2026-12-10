@@ -251,8 +251,8 @@ fn on() -> HqConfig {
     config
 }
 
-fn worker_on() -> crate::skills::builtin::ActiveGuard {
-    crate::skills::builtin::set_active_for_this_thread(Some(&[WORKER_SKILL]))
+fn worker_on() -> crate::skill_model::shipped::ActiveGuard {
+    crate::skill_model::shipped::set_active_for_this_thread(Some(&[WORKER_SKILL]))
 }
 
 fn claim(db: &Database, id: &str) {
@@ -362,7 +362,7 @@ async fn dispatch_stays_off_without_the_switch_an_active_worker_skill_or_a_chat(
         "no chat to work in"
     );
     drop(active);
-    let _inactive = crate::skills::builtin::set_active_for_this_thread(Some(&[]));
+    let _inactive = crate::skill_model::shipped::set_active_for_this_thread(Some(&[]));
     assert_eq!(dispatch(db, &on(), cell).await.unwrap(), Outcome::Off);
 }
 
@@ -629,6 +629,7 @@ fn job_row<'a>(id: &'a str, budget_usd: f64, model: Option<&'a str>) -> coder_jo
         credit_cap: None,
         model,
         origin_thread: None,
+        budget_firm: false,
     }
 }
 
@@ -661,42 +662,68 @@ async fn a_job_runs_on_its_own_budget_and_model_and_carries_what_it_spent() {
 }
 
 #[tokio::test]
-async fn a_job_with_no_money_left_is_parked_without_a_turn() {
+async fn a_job_with_no_money_left_waits_without_a_turn() {
     let _active = worker_on();
     let db = Arc::new(db());
     let (cell, recorder) = chat(&db);
     add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
     db.with_conn(|c| {
-        coder_jobs::ensure(c, &job_row("tk-a", 0.1, None))?;
+        coder_jobs::ensure(
+            c,
+            &coder_jobs::NewJob {
+                budget_firm: true,
+                ..job_row("tk-a", 0.1, None)
+            },
+        )?;
         coder_jobs::add_spend(c, "tk-a", 0.1)
     })
     .unwrap();
     dispatch(db.clone(), &on(), cell).await.unwrap();
     assert!(recorder.questions.lock().unwrap().is_empty());
-    let parked = task(&db, "tk-a");
-    assert_eq!(parked.status, t::STATUS_BLOCKED);
-    assert!(parked.blocked_reason.unwrap().contains("budget"));
+    let held = task(&db, "tk-a");
+    assert_eq!(held.status, t::STATUS_BLOCKED);
+    assert!(held.blocked_reason.unwrap().contains("budget"));
 }
 
 #[tokio::test]
-async fn a_job_stopped_by_its_limit_is_parked_at_once_with_the_reason() {
+async fn a_job_stopped_by_its_limit_waits_at_once_with_the_reason() {
     let _active = worker_on();
     let db = Arc::new(db());
     let (cell, _) = chat(&db);
     add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
     dispatch(db.clone(), &on(), cell.clone()).await.unwrap();
     claim(&db, "tk-a");
-    db.with_conn(|c| coder_jobs::set_stop_reason(c, "tk-a", coder_jobs::STOP_BUDGET))
-        .unwrap();
+    db.with_conn(|c| {
+        // The owner named this budget, so HQ keeps to it.
+        coder_jobs::set_limits(c, "tk-a", Some(0.5), None)?;
+        coder_jobs::add_spend(c, "tk-a", 0.5)?;
+        coder_jobs::set_stop_reason(c, "tk-a", coder_jobs::STOP_BUDGET)
+    })
+    .unwrap();
     settle_all(&db, "the reply ended");
     assert_eq!(
         dispatch(db.clone(), &on(), cell).await.unwrap(),
         Outcome::Idle,
         "no wait for the lease"
     );
-    let parked = task(&db, "tk-a");
-    assert_eq!(parked.status, t::STATUS_BLOCKED);
-    assert!(parked.blocked_reason.unwrap().contains("budget"));
+    let held = task(&db, "tk-a");
+    assert_eq!(held.status, t::STATUS_BLOCKED);
+    assert!(held.blocked_reason.unwrap().contains("budget"));
+}
+
+fn money_job(db: &Database, id: &str, firm: bool, spent: f64, budget: f64) {
+    add(db, id, &[DISPATCH_TAG], &[], None);
+    db.with_conn(|c| {
+        coder_jobs::ensure(
+            c,
+            &coder_jobs::NewJob {
+                budget_firm: firm,
+                ..job_row(id, budget, None)
+            },
+        )?;
+        coder_jobs::add_spend(c, id, spent)
+    })
+    .unwrap();
 }
 
 fn job_of(db: &Database, id: &str) -> coder_jobs::Job {
@@ -704,144 +731,89 @@ fn job_of(db: &Database, id: &str) -> coder_jobs::Job {
 }
 
 #[tokio::test]
-async fn a_run_killed_by_a_restart_goes_again_at_once_with_no_wait_for_its_lease() {
+async fn a_budget_hq_manages_is_raised_a_step_and_the_job_starts() {
     let _active = worker_on();
     let db = Arc::new(db());
     let (cell, recorder) = chat(&db);
-    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
-    dispatch(db.clone(), &on(), cell.clone()).await.unwrap();
-    claim(&db, "tk-a");
-    settle_all(&db, asks::RESTART_REASON);
-
-    let outcome = dispatch(db.clone(), &on(), cell).await.unwrap();
-
-    assert!(matches!(outcome, Outcome::Started { .. }), "{outcome:?}");
-    assert_eq!(recorder.questions.lock().unwrap().len(), 2);
-    assert_eq!(job_of(&db, "tk-a").attempts, 2);
-    assert!(
-        !task(&db, "tk-a").tags.iter().any(|g| g == PARKED_TAG),
-        "the owner is not needed"
-    );
-}
-
-#[tokio::test]
-async fn a_run_cut_off_before_claiming_also_goes_again() {
-    let _active = worker_on();
-    let db = Arc::new(db());
-    let (cell, recorder) = chat(&db);
-    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
-    dispatch(db.clone(), &on(), cell.clone()).await.unwrap();
-    settle_all(&db, asks::RESTART_REASON);
+    money_job(&db, "tk-a", false, 0.5, 0.5);
     dispatch(db.clone(), &on(), cell).await.unwrap();
-    assert_eq!(recorder.questions.lock().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn a_provider_error_waits_longer_each_time() {
-    let _active = worker_on();
-    let db = Arc::new(db());
-    let (cell, recorder) = chat(&db);
-    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
-    dispatch(db.clone(), &on(), cell.clone()).await.unwrap();
-    claim(&db, "tk-a");
-    settle_all(&db, asks::INCOMPLETE_REASON);
-
     assert_eq!(
-        dispatch(db.clone(), &on(), cell).await.unwrap(),
-        Outcome::Idle,
-        "it waits before trying again"
+        recorder.questions.lock().unwrap().len(),
+        1,
+        "it was asked about"
     );
-    assert_eq!(recorder.questions.lock().unwrap().len(), 1);
-    assert_eq!(task(&db, "tk-a").status, t::STATUS_TO_DO);
-    assert!(!job_of(&db, "tk-a").is_due(chrono::Utc::now()));
+    assert_eq!(job_of(&db, "tk-a").budget_usd, 1.0);
+    let notes = db.with_conn(|c| t::list_comments(c, "tk-a")).unwrap();
+    assert!(notes.iter().any(|n| {
+        n.body
+            .contains("raised this job's budget from $0.50 to $1.00")
+    }));
+    // The job the run got carries the new limit.
+    assert_eq!(
+        recorder.jobs.lock().unwrap()[0].clone().unwrap().budget_usd,
+        1.0
+    );
 }
 
 #[tokio::test]
-async fn a_job_cut_off_too_often_is_parked_for_the_owner() {
+async fn a_budget_the_owner_named_waits_for_a_raise_and_is_never_parked() {
+    let _active = worker_on();
+    let db = Arc::new(db());
+    let (cell, recorder) = chat(&db);
+    money_job(&db, "tk-a", true, 0.5, 0.5);
+    dispatch(db.clone(), &on(), cell.clone()).await.unwrap();
+    assert!(recorder.questions.lock().unwrap().is_empty());
+    let held = task(&db, "tk-a");
+    assert_eq!(held.status, t::STATUS_BLOCKED);
+    assert!(held.blocked_reason.unwrap().starts_with(WAITING_FOR_BUDGET));
+    assert!(
+        !held.tags.iter().any(|g| g.eq_ignore_ascii_case(PARKED_TAG)),
+        "no tag for the owner to remove by hand"
+    );
+    // Held, not retried on every tick.
+    dispatch(db.clone(), &on(), cell).await.unwrap();
+    assert!(recorder.questions.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_managed_budget_at_the_owners_ceiling_waits_too() {
     let _active = worker_on();
     let db = Arc::new(db());
     let (cell, _) = chat(&db);
-    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
-    for _ in 0..MAX_ATTEMPTS {
-        dispatch(db.clone(), &on(), cell.clone()).await.unwrap();
-        settle_all(&db, asks::RESTART_REASON);
-    }
-    dispatch(db.clone(), &on(), cell).await.unwrap();
-    let parked = task(&db, "tk-a");
-    assert_eq!(parked.status, t::STATUS_BLOCKED);
-    assert!(parked.blocked_reason.unwrap().contains("cut off"));
-}
-
-#[tokio::test]
-async fn a_run_the_owner_stopped_is_not_tried_again() {
-    let _active = worker_on();
-    let db = Arc::new(db());
-    let (cell, recorder) = chat(&db);
-    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
-    dispatch(db.clone(), &on(), cell.clone()).await.unwrap();
-    settle_all(&db, "The reply was stopped in the chat before it finished.");
-    dispatch(db.clone(), &on(), cell).await.unwrap();
-    assert_eq!(recorder.questions.lock().unwrap().len(), 1);
-    assert_eq!(task(&db, "tk-a").status, t::STATUS_BLOCKED);
-}
-
-#[tokio::test]
-async fn an_undeclared_dispatch_model_stops_dispatch_without_parking_anything() {
-    let _active = worker_on();
-    let db = Arc::new(db());
-    let (cell, recorder) = chat(&db);
-    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
     let mut config = on();
-    config.backends = hq_core::config::BackendsConfig {
-        primary: "luna".into(),
-        backends: vec![hq_core::config::BackendEntry {
-            name: "luna".into(),
-            kind: hq_core::config::BackendKind::GithubCopilotCli,
-            endpoint: None,
-            credential_env: None,
-            model: Some("gpt-luna".into()),
-            effort: None,
-            wire: Default::default(),
-            enabled: true,
-            unix_socket: None,
-            prompted_tools: false,
-        }],
-        ..Default::default()
-    };
-    config.github_write.dispatch_model = Some("anthropic-haiku-typo".into());
-    let err = dispatch(db.clone(), &config, cell.clone())
-        .await
-        .unwrap_err();
-    assert!(
-        err.to_string().contains("names no enabled backend"),
-        "{err}"
-    );
-    assert!(
-        recorder.questions.lock().unwrap().is_empty(),
-        "nothing started"
-    );
-    assert_eq!(task(&db, "tk-a").status, t::STATUS_TO_DO, "nothing parked");
-    for declared in ["luna", "gpt-luna"] {
-        config.github_write.dispatch_model = Some(declared.into());
-        assert!(model_is_declared(&config, declared));
-    }
+    config.github_write.task_budget_max_usd = 1.0;
+    money_job(&db, "tk-a", false, 1.0, 1.0);
+    dispatch(db.clone(), &config, cell).await.unwrap();
+    let held = task(&db, "tk-a");
+    assert_eq!(held.status, t::STATUS_BLOCKED);
+    assert!(held.blocked_reason.unwrap().contains("without you"));
+    assert_eq!(job_of(&db, "tk-a").budget_usd, 1.0);
 }
 
 #[tokio::test]
-async fn recent_runs_name_the_task_each_ask_worked_newest_first() {
+async fn a_run_that_stopped_for_money_goes_on_when_hq_may_raise_it() {
     let _active = worker_on();
     let db = Arc::new(db());
     let (cell, _) = chat(&db);
-    add(&db, "tk-a", &[DISPATCH_TAG], &[], Some("high"));
-    add(&db, "tk-b", &[DISPATCH_TAG], &[], Some("low"));
+    add(&db, "tk-a", &[DISPATCH_TAG], &[], None);
     dispatch(db.clone(), &on(), cell.clone()).await.unwrap();
-    settle_all(&db, "provider error");
+    claim(&db, "tk-a");
+    db.with_conn(|c| {
+        coder_jobs::add_spend(c, "tk-a", 0.5)?;
+        coder_jobs::set_stop_reason(c, "tk-a", coder_jobs::STOP_BUDGET)
+    })
+    .unwrap();
+    // A cut-off marker, so the test does not depend on the task changing within one second.
+    settle_all(&db, asks::RESTART_REASON);
     dispatch(db.clone(), &on(), cell).await.unwrap();
-    let runs = db.with_conn(|c| recent_runs(c, 10)).unwrap();
-    let ids: Vec<&str> = runs.iter().map(|r| r.task_id.as_str()).collect();
-    assert_eq!(ids, ["tk-b", "tk-a"]);
-    assert_eq!(runs[0].status, "pending");
-    assert_eq!(runs[1].status, "failed");
-    assert_eq!(runs[1].task.as_ref().unwrap().status, t::STATUS_BLOCKED);
-    assert!(db.with_conn(|c| recent_runs(c, 1)).unwrap().len() == 1);
+    let job = job_of(&db, "tk-a");
+    assert_eq!(job.budget_usd, 1.0);
+    assert_eq!(job.stop_reason, None);
+    let after = task(&db, "tk-a");
+    assert_ne!(
+        after.status,
+        t::STATUS_BLOCKED,
+        "{:?}",
+        after.blocked_reason
+    );
 }

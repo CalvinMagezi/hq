@@ -27,9 +27,14 @@ use hq_core::types::{ChatMessage, SessionResult, ValueItem, ValueKind};
 use hq_db::skill_invocations::{InvocationTrigger, RecentSkill, Used};
 use hq_tools::skill_audit::{AuditEntry, Disposition, append_audit, audit_all, audit_history};
 use hq_tools::skill_edit::{SkillEdit, edited_text, is_managed, write_live};
+use hq_tools::skill_model::parse::SkillDefinition;
+use hq_tools::skill_model::parse::SkillProvenance;
+use hq_tools::skill_model::parse::list_skills;
+use hq_tools::skill_model::parse::parse_skill;
+use hq_tools::skill_model::validate::hint_problem;
 use hq_tools::skills::{
-    SkillDefinition, SkillProvenance, added_text, blocks_adoption, hint_problem, holds_for_review,
-    list_skills, parse_skill, render_skill, security_flags, widening, write_proposal_text,
+    added_text, blocks_adoption, holds_for_review, render_skill, security_flags, widening,
+    write_proposal_text,
 };
 use serde::Deserialize;
 
@@ -389,7 +394,7 @@ impl Review<'_> {
         reason: String,
     ) -> Result<Applied> {
         check_name(name)?;
-        hq_tools::skills::builtin::refuse_builtin(name, "created by the review")?;
+        hq_tools::skill_model::shipped::refuse_builtin(name, "created by the review")?;
         if description.trim().is_empty() || description.len() > MAX_DESCRIPTION_CHARS {
             bail!("skill description missing or over {MAX_DESCRIPTION_CHARS} chars");
         }
@@ -452,7 +457,7 @@ impl Review<'_> {
         let skills_dir = self.skills_dir();
         // A change has to pass the skill's regression fixtures before it goes live. One that
         // does not waits for the owner, with what it broke on the audit line.
-        let failures = hq_tools::skills::candidate_failures(&skills_dir, name, text);
+        let failures = hq_tools::skill_model::fixtures::candidate_failures(&skills_dir, name, text);
         let mut why_held = self.hold_reasons(old, text, &flags);
         why_held.extend(failures.iter().map(|f| format!("a fixture fails: {f}")));
         let held = !why_held.is_empty();

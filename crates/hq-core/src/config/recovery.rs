@@ -8,7 +8,7 @@ use figment::{Figment, providers::Serialized};
 use super::{HqConfig, config_yaml};
 use crate::fs_private::write_private;
 
-const LAST_GOOD: &str = "yaml.bak-last-good";
+pub(super) const LAST_GOOD: &str = "yaml.bak-last-good";
 const BROKEN: &str = "yaml.bak-broken";
 /// Written by a model pick before it replaces the file; the only copy on installs without a last good one.
 const BEFORE_MODEL_PICK: &str = "yaml.bak-model-switch";
@@ -57,7 +57,7 @@ pub fn recover_config(path: &Path) -> anyhow::Result<Option<Recovery>> {
 
 /// Why the file itself cannot be loaded. `HQ_` variables are left out: a bad one must not get a
 /// sound file replaced.
-fn file_error(bytes: &[u8]) -> Option<String> {
+pub(super) fn file_error(bytes: &[u8]) -> Option<String> {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Some("the file is not UTF-8 text".into());
     };

@@ -603,6 +603,11 @@ impl Desktop {
         self.config.bridge.hub_web_listen().is_some()
     }
 
+    /// `<owner>/<repo>` that publishes releases (`agent_host.update.repo`), for the app's updates.
+    pub fn release_repo(&self) -> String {
+        self.config.agent_host.update.repo().to_string()
+    }
+
     /// The `hq` this app runs.
     pub fn program(&self) -> PathBuf {
         self.hq_program.lock().unwrap().clone()

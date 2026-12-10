@@ -47,7 +47,7 @@ pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
     // Only for the read-only listings: in `write` and `export` the word is the user's own text.
     let json_verb = matches!(
         sub,
-        "list" | "ls" | "tree" | "read" | "cat" | "health" | "repairs"
+        "list" | "ls" | "tree" | "read" | "cat" | "health" | "repairs" | "freshness"
     );
     let json = json_verb && args.iter().any(|a| a == "--json");
     let args: Vec<String> = args
@@ -80,6 +80,7 @@ pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
         "repair" => repair(&cx, args)?,
         "health" => super::vault_health::run(cx.config, args, cx.json)?,
         "repairs" => super::vault_health::repairs(cx.config, cx.json)?,
+        "freshness" => super::vault_freshness::run(cx.config, args, cx.json)?,
         _ => usage()?,
     }
 
@@ -635,6 +636,9 @@ fn usage() -> Result<()> {
     );
     println!(
         "  health --set-aside   Leave what is here now alone, so the check counts only what is new (--count-again undoes it)"
+    );
+    println!(
+        "  freshness [--json]   Which notes HQ would warn itself about when it reads them (superseded, dated, old, newer in a series). Changes nothing (--limit N examples per kind)"
     );
     println!("  repairs [--json]     List what the notes check changed, newest first");
     println!("  repair --undo <run>  Put the notes of one of those back");

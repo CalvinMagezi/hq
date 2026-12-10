@@ -46,7 +46,7 @@ pub enum SessionError {
 
 impl From<ClientError> for SessionError {
     fn from(e: ClientError) -> Self {
-        SessionError::Host(e.to_string())
+        SessionError::Host(crate::plain::words(&e.to_string()))
     }
 }
 
@@ -143,7 +143,7 @@ impl Sessions {
         let _one_at_a_time = self.opening.lock().unwrap_or_else(|e| e.into_inner());
         self.start_if_needed(pane, rows, cols)?;
         self.detach(&pane.id);
-        let attach = match self.attach_when_there(&pane.id, rows, cols) {
+        let attach = match self.attach_when_there(&pane.id, Some((rows, cols))) {
             Ok(attach) => attach,
             // It ended between the start and the attach. Show what it printed and how it ended,
             // so a shell that fails at once (a folder that is gone) says why.
@@ -153,6 +153,31 @@ impl Sessions {
             }
             Err(e) => return Err(e.into()),
         };
+        self.link_up(&pane.id, attach);
+        Ok(())
+    }
+
+    /// Views a pane that already runs, without starting anything: how the helpers HQ drives are
+    /// looked at. With no `size` the pane keeps the size it has (the view does not resize someone
+    /// else's terminal); with one, the pane takes it, as when a person takes over. Blocking.
+    pub fn watch(&self, pane: &str, size: Option<(u16, u16)>) -> Result<(), SessionError> {
+        let _one_at_a_time = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        self.detach(pane);
+        match self.attach_when_there(pane, size) {
+            Ok(attach) => {
+                self.link_up(pane, attach);
+                Ok(())
+            }
+            Err(e) if e.code() == Some("agent_exited") => {
+                self.show_ended(pane);
+                Ok(())
+            }
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Starts reading an attached view and passing it to the sink, in a thread of its own.
+    fn link_up(&self, pane: &str, attach: hq_host::Attach) {
         let (mut reader, writer) = attach.split();
         let id = {
             let mut next = self.next_link.lock().unwrap();
@@ -162,8 +187,8 @@ impl Sessions {
         self.links
             .lock()
             .unwrap()
-            .insert(pane.id.clone(), Link { id, writer });
-        let (name, sink, links) = (pane.id.clone(), self.sink.clone(), self.links.clone());
+            .insert(pane.to_string(), Link { id, writer });
+        let (name, sink, links) = (pane.to_string(), self.sink.clone(), self.links.clone());
         std::thread::spawn(move || {
             let reason = pump(&mut reader, &name, &sink);
             let mut links = links.lock().unwrap();
@@ -174,7 +199,6 @@ impl Sessions {
             drop(links);
             sink(&name, PaneEvent::Closed { reason });
         });
-        Ok(())
     }
 
     /// Attaches. A shell the host is bringing back after its own restart is named but not there
@@ -182,15 +206,16 @@ impl Sessions {
     fn attach_when_there(
         &self,
         pane: &str,
-        rows: u16,
-        cols: u16,
+        size: Option<(u16, u16)>,
     ) -> Result<hq_host::Attach, ClientError> {
         let mut tries = 0;
         loop {
-            match Client::connect(&self.dir)?.attach(pane, Some((rows, cols)), None) {
-                Err(e) if e.code() == Some("agent_not_found") && tries < 30 => {
+            match Client::connect(&self.dir)?.attach(pane, size, None) {
+                Err(e) if e.code() == Some("agent_not_found") && tries < 120 => {
                     tries += 1;
-                    std::thread::sleep(Duration::from_millis(100));
+                    // Looked at every 25 ms (for the same few seconds as before), so a restored
+                    // shell is shown the moment the host has it.
+                    std::thread::sleep(Duration::from_millis(25));
                 }
                 other => return other,
             }
@@ -222,6 +247,57 @@ impl Sessions {
         );
     }
 
+    /// What a shell in `pane` is started with: the environment the window supplies, and the pane's
+    /// own name so an agent in it can ask `hq space` who else is around.
+    fn env_for(&self, pane: &str) -> serde_json::Map<String, serde_json::Value> {
+        self.shell
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), json!(v)))
+            .chain([("HQ_PANE".to_string(), json!(pane))])
+            .collect()
+    }
+
+    /// Starts again every shell a restarted host remembers and is waiting to be told how to start
+    /// (the environment only the window can supply). Returns their names. A host that remembers
+    /// nothing returns an empty list.
+    pub fn resume_awaiting(&self) -> Result<Vec<String>, SessionError> {
+        let _one_at_a_time = self.opening.lock().unwrap_or_else(|e| e.into_inner());
+        let mut client = Client::connect(&self.dir)?;
+        let waiting = client.call("agent.awaiting", json!({}))?;
+        let names: Vec<String> = waiting
+            .get("agents")
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.get("name").and_then(|n| n.as_str()).map(String::from))
+            .collect();
+        for name in &names {
+            client.call(
+                "agent.resume",
+                json!({ "name": name, "env": self.env_for(name) }),
+            )?;
+        }
+        Ok(names)
+    }
+
+    /// Types `text` into a pane's shell as if the person had, without a view being open.
+    pub fn send_text(&self, pane: &str, text: &str) -> Result<(), SessionError> {
+        let mut client = Client::connect(&self.dir)?;
+        client.call("agent.send_text", json!({ "name": pane, "text": text }))?;
+        Ok(())
+    }
+
+    /// The process id of the host at this folder, when it answers.
+    pub fn host_pid(&self) -> Option<u32> {
+        let mut client = Client::connect(&self.dir).ok()?;
+        let status = client.call("host.status", json!({})).ok()?;
+        status
+            .get("pid")
+            .and_then(|p| p.as_u64())
+            .and_then(|p| u32::try_from(p).ok())
+    }
+
     fn start_if_needed(&self, pane: &PaneSpec, rows: u16, cols: u16) -> Result<(), SessionError> {
         let mut client = Client::connect(&self.dir)?;
         let listed = client.call("agent.list", json!({}))?;
@@ -245,14 +321,7 @@ impl Sessions {
             return Ok(());
         }
         let argv = pane.argv.clone().unwrap_or_else(|| self.shell.argv.clone());
-        let env: serde_json::Map<String, serde_json::Value> = self
-            .shell
-            .env
-            .iter()
-            .map(|(k, v)| (k.clone(), json!(v)))
-            // The pane's own name, so an agent in it can ask `hq space` who else is around.
-            .chain([("HQ_PANE".to_string(), json!(pane.id))])
-            .collect();
+        let env = self.env_for(&pane.id);
         // After the host restarted, a shell it remembers waits to be started again with the
         // environment its starter supplies: this is that starter.
         if let Ok(waiting) = client.call("agent.awaiting", json!({}))
@@ -332,11 +401,16 @@ impl Sessions {
     }
 
     /// Tells the host to read a pane's screen as an agent of this kind (`None` to stop), because
-    /// someone started one in its shell.
+    /// someone started one in its shell. A kind the host has no rule file for is not an error to
+    /// try again: the pane is an agent whose state the host cannot read, and says `unknown`.
     pub fn set_detect(&self, pane: &str, kind: Option<&str>) -> Result<(), SessionError> {
-        Client::connect(&self.dir)?
-            .call("agent.set_detect", json!({ "name": pane, "agent": kind }))?;
-        Ok(())
+        match Client::connect(&self.dir)?
+            .call("agent.set_detect", json!({ "name": pane, "agent": kind }))
+        {
+            Ok(_) => Ok(()),
+            Err(e) if e.code() == Some("unsupported") => Ok(()),
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// What the host knows of every pane: the sidebar's Working and Idle groups come from it.

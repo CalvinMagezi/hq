@@ -226,7 +226,7 @@ pub fn messages_between(
 /// Saves a tier-1 block. Refused when its range starts at or before the end of the newest
 /// active block, so two folds racing on one thread cannot both land.
 pub fn insert(conn: &Connection, new: &NewFold<'_>) -> Result<Fold> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     if let Some(newest) = active(&tx, new.thread_id)?.last() {
         let (Some(start), Some(end)) = (
             position(&tx, new.thread_id, new.first_msg_id)?,
@@ -246,7 +246,7 @@ pub fn insert(conn: &Connection, new: &NewFold<'_>) -> Result<Fold> {
 /// Saves a tier-2 block that absorbs `absorbed` (all active blocks of the thread). They are
 /// marked superseded by it, never deleted, so their refs keep resolving.
 pub fn insert_distilled(conn: &Connection, new: &NewFold<'_>, absorbed: &[String]) -> Result<Fold> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     let live: Vec<String> = active(&tx, new.thread_id)?
         .into_iter()
         .map(|f| f.id)

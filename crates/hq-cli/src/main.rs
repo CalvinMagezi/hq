@@ -17,6 +17,11 @@ mod dispatch;
 mod render;
 
 fn main() -> Result<()> {
+    // The engine worker comes first, before any env file, config, tracing or runtime: it reads web
+    // pages, so it gets none of HQ's state, and its stdout carries protocol lines only.
+    if std::env::args().nth(1).as_deref() == Some("e2e-worker") {
+        std::process::exit(commands::e2e_worker::run(std::env::args().skip(2)));
+    }
     android_runtime::init();
     // Load .env files BEFORE spawning any tokio threads, so set_var is safe.
     // `update` and `update-db` run as root from a timer: a .env in the current
@@ -125,7 +130,7 @@ async fn async_main() -> Result<()> {
         config.vault_path = vault.into();
     }
     // Every command decides from this one config which built-in skills it offers.
-    let unknown = hq_tools::skills::builtin::configure(&config);
+    let unknown = hq_tools::skill_model::shipped::configure(&config);
     if !unknown.is_empty() {
         tracing::warn!(names = ?unknown, "skills.builtin.off names skills HQ does not ship; check the spelling");
     }

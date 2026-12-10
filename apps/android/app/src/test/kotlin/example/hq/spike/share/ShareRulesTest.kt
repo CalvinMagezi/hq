@@ -50,3 +50,26 @@ class ShareRulesTest {
         assertFalse(cut)
     }
 }
+
+class ShareGateTest {
+    private val up = SharedStatus.Uploading
+    private val ready = SharedStatus.Ready
+
+    @org.junit.Test fun `ready files go`() {
+        org.junit.Assert.assertEquals(SendGate.Go, ShareRules.gate(listOf(ready, ready)))
+    }
+
+    @org.junit.Test fun `an upload still going waits`() {
+        org.junit.Assert.assertEquals(SendGate.Uploading, ShareRules.gate(listOf(ready, up)))
+    }
+
+    @org.junit.Test fun `a failed file is retried or removed first, not left behind in silence`() {
+        org.junit.Assert.assertEquals(SendGate.Fix, ShareRules.gate(listOf(ready, SharedStatus.Failed)))
+        org.junit.Assert.assertEquals(SendGate.Fix, ShareRules.gate(listOf(ready, SharedStatus.TooBig)))
+        org.junit.Assert.assertEquals(SendGate.Fix, ShareRules.gate(listOf(SharedStatus.Empty)))
+    }
+
+    @org.junit.Test fun `no files has nothing to send`() {
+        org.junit.Assert.assertEquals(SendGate.Nothing, ShareRules.gate(emptyList()))
+    }
+}

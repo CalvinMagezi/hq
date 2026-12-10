@@ -29,6 +29,8 @@ const WORKER_SKILL: &str = "edge-coding-worker";
 const HQ_ASSIGNEE: &str = "hq";
 const CALLER: &str = "edge-worker";
 const STOPPED_WITHOUT_HANDOVER: &str = "HQ's worker stopped without handing the task over";
+/// How a job's `blocked_reason` starts while it waits for a raise (see [`wait_for_owner`]).
+pub const WAITING_FOR_BUDGET: &str = "waiting for more budget";
 const RUN_CUT_OFF: &str = "The last run was cut off, so HQ will try again.";
 /// Tries a job gets across restarts and provider errors, so a real fault still reaches the owner.
 const MAX_ATTEMPTS: i64 = 4;
@@ -43,6 +45,16 @@ const QUEUE_DEPTH: usize = 100;
 const INBOX_SOURCE: &str = "edge-worker-dispatch";
 /// The Inbox item that asks for the first task's yes; allowing it gives that yes.
 pub const FIRST_TASK_KEY: &str = "edge-worker-dispatch-first-task";
+/// The Inbox item that asks the owner to allow one repository: the key ends with its name.
+const REPO_KEY_PREFIX: &str = "edge-worker-dispatch-repo:";
+
+/// The repository an allow card is about, when `key` is one. The key ends in `#<task>`, so a
+/// card the owner dismissed does not stop a later job on the same repository from asking again.
+pub fn repo_of_allow_key(key: &str) -> Option<&str> {
+    let rest = key.strip_prefix(REPO_KEY_PREFIX)?;
+    let repo = rest.split('#').next().unwrap_or_default();
+    (!repo.is_empty()).then_some(repo)
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -115,11 +127,19 @@ fn report_finished_in(conn: &rusqlite::Connection) -> Result<()> {
             continue;
         };
         let words = match task.status.as_str() {
-            t::STATUS_READY_FOR_REVIEW => format!("{} is ready for you to review.", task.title),
+            t::STATUS_READY_FOR_REVIEW => {
+                let link = pr_link(conn, &task.id).map_or(String::new(), |url| format!(" {url}"));
+                format!(
+                    "{} is ready for you to review.{link} {}",
+                    task.title,
+                    spend_words(&job)
+                )
+            }
             t::STATUS_BLOCKED => format!(
-                "{} stopped: {}.",
+                "{} stopped: {}. {}",
                 task.title,
-                task.blocked_reason.as_deref().unwrap_or("no reason given")
+                task.blocked_reason.as_deref().unwrap_or("no reason given"),
+                spend_words(&job)
             ),
             _ => continue,
         };
@@ -137,6 +157,17 @@ fn report_finished_in(conn: &rusqlite::Connection) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The pull request the worker named in its newest comment that has one.
+pub(super) fn pr_link(conn: &rusqlite::Connection, task_id: &str) -> Option<String> {
+    let comments = t::list_comments(conn, task_id).ok()?;
+    comments.iter().rev().find_map(|c| pr_url_in(&c.body))
+}
+
+/// What the job cost, in the words a chat line ends with.
+fn spend_words(job: &coder_jobs::Job) -> String {
+    format!("It used ${:.2} of ${:.2}.", job.spent_usd, job.budget_usd)
 }
 
 /// The repositories the worker may take tasks for. With an App: those the person picked and
@@ -195,9 +226,19 @@ pub async fn dispatch_with(
     let ttl = i64::try_from(config.tasks.lease_ttl()).unwrap_or(i64::MAX);
     match db.with_conn(move |c| busy_with(c, ttl))? {
         Busy::On(what) => return Ok(Outcome::Busy(what)),
-        Busy::Free { dropped, cut_off } => {
+        Busy::Free {
+            dropped,
+            cut_off,
+            short,
+        } => {
             for (task, why) in dropped {
                 park(&db, &task, &why)?;
+            }
+            for task in short {
+                match settle_money(&db, config, &task.id)? {
+                    Money::Go => db.with_conn(|c| requeue(c, &task, 0))?,
+                    Money::Wait(why) => wait_for_owner(&db, &task, &why),
+                }
             }
             for (task, wait) in cut_off {
                 db.with_conn(|c| requeue(c, &task, wait))?;
@@ -219,8 +260,12 @@ pub async fn dispatch_with(
         }
         let (job, model, attempt) = match open_job(&db, config, &task, &repos).await? {
             Ok(opened) => opened,
-            Err(why) => {
+            Err(Refusal::Park(why)) => {
                 park(&db, &task, &why)?;
+                continue;
+            }
+            Err(Refusal::Wait(why)) => {
+                wait_for_owner(&db, &task, &why);
                 continue;
             }
         };
@@ -277,7 +322,7 @@ async fn open_job(
     config: &HqConfig,
     task: &t::Task,
     repos: &[String],
-) -> Result<std::result::Result<(AskJob, Option<String>, i64), String>> {
+) -> Result<std::result::Result<(AskJob, Option<String>, i64), Refusal>> {
     let job = db.with_conn(|c| {
         coder_jobs::ensure(
             c,
@@ -288,34 +333,35 @@ async fn open_job(
                 credit_cap: None,
                 model: config.github_write.dispatch_model.as_deref(),
                 origin_thread: None,
+                budget_firm: false,
             },
         )
     })?;
     if let Some(why) = db.with_conn(|c| no_more_tries(c, task, &job))? {
-        return Ok(Err(why));
+        return Ok(Err(Refusal::Park(why)));
     }
     if job.attempts >= MAX_ATTEMPTS {
-        return Ok(Err(out_of_tries(&job)));
+        return Ok(Err(Refusal::Park(out_of_tries(&job))));
     }
-    if let Some(why) = stop_words(&job) {
-        return Ok(Err(why));
-    }
-    if job.spent_usd >= job.budget_usd {
-        return Ok(Err(budget_words(&job)));
-    }
+    let job = match settle_money(db, config, &job.task_id)? {
+        Money::Go => db
+            .with_conn(|c| coder_jobs::get(c, &task.id))?
+            .unwrap_or(job),
+        Money::Wait(why) => return Ok(Err(Refusal::Wait(why))),
+    };
     if job
         .model
         .as_deref()
         .is_some_and(|m| !model_is_declared(config, m))
     {
-        return Ok(Err(format!(
+        return Ok(Err(Refusal::Park(format!(
             "its model '{}' is not an enabled backend",
             job.model.as_deref().unwrap_or_default()
-        )));
+        ))));
     }
     let credit_ceiling = match credit_ceiling(db, &job).await? {
         Ok(ceiling) => ceiling,
-        Err(why) => return Ok(Err(why)),
+        Err(why) => return Ok(Err(Refusal::Park(why))),
     };
     let attempt = job.attempts + 1;
     let ask_job = AskJob {
@@ -362,21 +408,132 @@ async fn credit_ceiling(
     Ok(Ok(job.credit_cap.map(|cap| used + cap)))
 }
 
-fn budget_words(job: &coder_jobs::Job) -> String {
+/// Why a task is not started or is stopped: dropped for good, or held for the owner's yes.
+enum Refusal {
+    /// Dropped: the owner removes the tag to try it again.
+    Park(String),
+    /// Out of money: it carries on by itself when its budget is raised.
+    Wait(String),
+}
+
+/// What a job at its limit does next.
+enum Money {
+    Go,
+    Wait(String),
+}
+
+fn credit_words(job: &coder_jobs::Job) -> String {
     format!(
-        "it used its budget of ${:.2} (spent ${:.2})",
-        job.budget_usd, job.spent_usd
+        "it reached its limit of {:.0} Copilot credits (${:.2} of ${:.2} estimated spend)",
+        job.credit_cap.unwrap_or_default(),
+        job.spent_usd,
+        job.budget_usd
     )
 }
 
-/// Why a job's own limit ended its run, if it did.
-fn stop_words(job: &coder_jobs::Job) -> Option<String> {
-    match job.stop_reason.as_deref()? {
-        coder_jobs::STOP_CREDITS => Some(format!(
-            "it reached its limit of {:.0} Copilot credits",
-            job.credit_cap.unwrap_or_default()
-        )),
-        _ => Some(budget_words(job)),
+fn budget_words(job: &coder_jobs::Job, ceiling: f64) -> String {
+    let who = if job.budget_firm || job.budget_usd >= ceiling {
+        if job.budget_firm {
+            "the budget you set"
+        } else {
+            "the most HQ may give a job without you"
+        }
+    } else {
+        "its budget"
+    };
+    format!(
+        "it used ${:.2} of {who} (${:.2})",
+        job.spent_usd, job.budget_usd
+    )
+}
+
+/// A job at its limit. A budget raised since the stop lets it carry on. A budget HQ manages is
+/// raised a step (up to the owner's ceiling, `budget_autoraise`) and it carries on. Anything
+/// else waits for the owner, who raises it and the same job goes on from its checkpoint; it is
+/// never parked, which would need the tag removed by hand.
+fn settle_money(db: &Database, config: &HqConfig, task_id: &str) -> Result<Money> {
+    let ceiling = config.github_write.task_budget_max_usd;
+    let autoraise = config.github_write.budget_autoraise;
+    db.with_conn(|c| {
+        // Each pass either answers or raises once, so a few cover every ceiling.
+        for _ in 0..8 {
+            let Some(job) = coder_jobs::get(c, task_id)? else {
+                return Ok(Money::Go);
+            };
+            let out_of_credits = job.stop_reason.as_deref() == Some(coder_jobs::STOP_CREDITS);
+            let out_of_money = job.spent_usd >= job.budget_usd;
+            if !out_of_credits && !out_of_money {
+                if job.stop_reason.is_some() {
+                    coder_jobs::clear_stop(c, task_id)?;
+                }
+                return Ok(Money::Go);
+            }
+            if out_of_credits {
+                return Ok(Money::Wait(credit_words(&job)));
+            }
+            let raised = autoraise
+                .then(|| coder_jobs::raise_managed(c, task_id, ceiling))
+                .transpose()?
+                .flatten();
+            let Some(new) = raised else {
+                return Ok(Money::Wait(budget_words(&job, ceiling)));
+            };
+            coder_jobs::clear_stop(c, task_id)?;
+            t::add_comment(
+                c,
+                task_id,
+                CALLER,
+                &format!(
+                    "HQ raised this job's budget from ${:.2} to ${new:.2} so it could carry on (the most it may reach is ${ceiling:.2}).",
+                    job.budget_usd
+                ),
+                None,
+            )?;
+        }
+        Ok(Money::Wait("it keeps using more than it is given".into()))
+    })
+}
+
+/// Holds a job that is out of money. Unlike a parked task it keeps no tag: raising its budget
+/// (`hq_coder budget`) puts it back in the queue to go on from its checkpoint.
+fn wait_for_owner(db: &Database, task: &t::Task, why: &str) {
+    let reason = format!("{WAITING_FOR_BUDGET}: {why}");
+    let held = db.with_conn(|c| {
+        let patch = t::TaskPatch {
+            status: Some(t::STATUS_BLOCKED.into()),
+            blocked_reason: Some(Some(reason.clone())),
+            ..Default::default()
+        };
+        t::update_task(c, &task.id, &patch, Some(&task.status))?;
+        t::end_live_leases(c, &task.id)?;
+        t::add_comment(
+            c,
+            &task.id,
+            CALLER,
+            &format!("{reason}. Nothing is lost: raise the budget and it carries on from where it stopped."),
+            None,
+        )?;
+        Ok(())
+    });
+    if let Err(e) = held {
+        tracing::warn!(task = %task.display_id, error = %e, "edge-worker-dispatch: could not hold a job for budget");
+        return;
+    }
+    let item = ValueItem::new(
+        INBOX_SOURCE,
+        ValueKind::ActionNeeded,
+        format!("HQ Coder is waiting for budget on {}", task.display_id),
+        format!(
+            "{}: {why}. Raise its budget and it carries on from where it stopped; nothing is lost.",
+            task.title
+        ),
+    )
+    .with_dedup_key(format!(
+        "{INBOX_SOURCE}-budget-{}-{}",
+        task.id, task.updated_at
+    ));
+    if let Err(e) = hq_db::value_items::emit(db, &item) {
+        tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
     }
 }
 
@@ -390,6 +547,8 @@ enum Busy {
     Free {
         dropped: Vec<(t::Task, String)>,
         cut_off: Vec<(t::Task, i64)>,
+        /// Ended on its money: raised, or waiting for the owner, never parked.
+        short: Vec<t::Task>,
     },
 }
 
@@ -409,6 +568,7 @@ fn busy_with(conn: &rusqlite::Connection, ttl: i64) -> Result<Busy> {
     }
     let mut dropped = Vec::new();
     let mut cut_off = Vec::new();
+    let mut short = Vec::new();
     for task in queue(conn, t::STATUS_IN_PROGRESS)? {
         let latest =
             asks::latest_by_external_prefix(conn, ASK_SCOPE, &format!("{CALLER}:{}:", task.id))?;
@@ -416,8 +576,8 @@ fn busy_with(conn: &rusqlite::Connection, ttl: i64) -> Result<Busy> {
             return Ok(Busy::On(task.display_id));
         };
         let job = coder_jobs::get(conn, &task.id)?;
-        if let Some(why) = job.as_ref().and_then(stop_words) {
-            dropped.push((task, why));
+        if job.as_ref().is_some_and(|j| j.stop_reason.is_some()) {
+            short.push(task);
             continue;
         }
         if asks::was_cut_off(latest.error.as_deref()) {
@@ -432,7 +592,11 @@ fn busy_with(conn: &rusqlite::Connection, ttl: i64) -> Result<Busy> {
         }
         dropped.push((task, STOPPED_WITHOUT_HANDOVER.to_string()));
     }
-    Ok(Busy::Free { dropped, cut_off })
+    Ok(Busy::Free {
+        dropped,
+        cut_off,
+        short,
+    })
 }
 
 fn queue(conn: &rusqlite::Connection, status: &str) -> Result<Vec<t::Task>> {
@@ -544,7 +708,7 @@ async fn ask_to_work(
 /// is checked against the set the chat loads from, so a reloaded config cannot start a turn that
 /// lacks it.
 pub fn enabled(config: &HqConfig) -> bool {
-    config.github_write.dispatch_tasks && crate::skills::builtin::is_active(WORKER_SKILL)
+    config.github_write.dispatch_tasks && crate::skill_model::shipped::is_active(WORKER_SKILL)
 }
 
 /// One run of the worker: the ask that worked a task, and that task as it is now.
@@ -573,7 +737,7 @@ const RUN_NOTES: usize = 5;
 const PR_URL_MARK: &str = "https://github.com/";
 
 /// The first pull request link in `text`.
-fn pr_url_in(text: &str) -> Option<String> {
+pub(super) fn pr_url_in(text: &str) -> Option<String> {
     text.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | '<' | '>' | ','))
         .find(|word| word.starts_with(PR_URL_MARK) && word.contains("/pull/"))
         .map(|word| word.trim_end_matches('.').to_string())
@@ -655,6 +819,47 @@ fn ask_for_first_confirmation(db: &Database, task: &t::Task, budget_usd: f64) {
         ),
     )
     .with_dedup_key(FIRST_TASK_KEY);
+    if let Err(e) = hq_db::value_items::emit(db, &item) {
+        tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
+    }
+}
+
+/// The card that lets the owner say yes to a repository whose workflows use secrets or previews.
+/// Allowing it (the Inbox answer route) confirms the repository and wakes the queue, so the job
+/// the owner already asked for starts without another message.
+pub(super) fn ask_to_allow_repo(db: &Database, report: &super::repos::RepoReport, task_id: &str) {
+    let mut why = Vec::new();
+    if !report.secrets.is_empty() {
+        why.push(format!(
+            "its workflows use these secrets: {}",
+            report.secrets.join(", ")
+        ));
+    }
+    if !report.previews.is_empty() {
+        why.push(format!(
+            "it deploys previews ({})",
+            report.previews.join(", ")
+        ));
+    }
+    if report.unchecked {
+        why.push("HQ could not read all of its workflow files".to_string());
+    }
+    let item = ValueItem::new(
+        INBOX_SOURCE,
+        ValueKind::ActionNeeded,
+        format!("Allow HQ Coder on {}", report.repo),
+        format!(
+            "You asked for a coding job on {}. HQ asks once because {}, and a pull request could \
+             run them. Allow it and the job starts now. HQ only pushes hq/ branches and never \
+             merges.",
+            report.repo,
+            why.join(" and ")
+        ),
+    )
+    .with_dedup_key(format!(
+        "{REPO_KEY_PREFIX}{}#{task_id}",
+        report.repo.to_ascii_lowercase()
+    ));
     if let Err(e) = hq_db::value_items::emit(db, &item) {
         tracing::warn!(error = %e, "edge-worker-dispatch: inbox item failed");
     }

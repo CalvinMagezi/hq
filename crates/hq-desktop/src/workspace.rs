@@ -5,9 +5,26 @@
 
 use crate::window::main_path_allowed;
 
-/// The sidebar's width in the Terminals page, in logical pixels. `#side` in `terminals.css` says
-/// the same; a test reads both.
+/// The sidebar's width in the Terminals page when nothing was chosen, in logical pixels.
+/// `terminals.css` says the same as its fallback for `--side-w`; a test reads both.
 pub const SIDEBAR: f64 = 232.0;
+/// How narrow the open sidebar may be dragged, and how wide.
+pub const SIDEBAR_MIN: f64 = 180.0;
+pub const SIDEBAR_MAX: f64 = 420.0;
+/// The width of the collapsed sidebar, which keeps only icons. `RAIL` in `sidebar.ts` says the same.
+pub const RAIL: f64 = 52.0;
+
+/// A width the page asked for, made into one the layout can use: the rail, or between the open
+/// sidebar's limits. Anything that is not a number is the default.
+pub fn clamp_sidebar(width: f64) -> f64 {
+    if !width.is_finite() {
+        return SIDEBAR;
+    }
+    if width <= RAIL {
+        return RAIL;
+    }
+    width.clamp(SIDEBAR_MIN, SIDEBAR_MAX).round()
+}
 
 /// What the stage (the part right of the sidebar) shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,13 +70,14 @@ pub struct Rect {
     pub h: f64,
 }
 
-/// Where the covering page goes in a window of this (logical) size: everything right of the
-/// sidebar. Never negative, so a window dragged very small cannot ask for an impossible box.
-pub fn stage(width: f64, height: f64) -> Rect {
+/// Where the covering page goes in a window of this (logical) size with a sidebar of `side`:
+/// everything right of the sidebar. Never negative, so a window dragged very small cannot ask for
+/// an impossible box.
+pub fn stage(side: f64, width: f64, height: f64) -> Rect {
     Rect {
-        x: SIDEBAR.min(width),
+        x: side.min(width),
         y: 0.0,
-        w: (width - SIDEBAR).max(1.0),
+        w: (width - side).max(1.0),
         h: height.max(1.0),
     }
 }
@@ -99,7 +117,7 @@ mod tests {
     #[test]
     fn the_stage_is_what_is_right_of_the_sidebar_and_never_empty() {
         assert_eq!(
-            stage(1280.0, 800.0),
+            stage(SIDEBAR, 1280.0, 800.0),
             Rect {
                 x: SIDEBAR,
                 y: 0.0,
@@ -107,7 +125,8 @@ mod tests {
                 h: 800.0
             }
         );
-        let tiny = stage(100.0, 0.0);
+        assert_eq!(stage(RAIL, 1000.0, 600.0).x, RAIL);
+        let tiny = stage(SIDEBAR, 100.0, 0.0);
         assert!(tiny.w >= 1.0 && tiny.h >= 1.0 && tiny.x <= 100.0);
     }
 
@@ -118,8 +137,64 @@ mod tests {
         )
         .unwrap();
         assert!(
-            css.contains(&format!("#side {{ width: {}px;", SIDEBAR as u32)),
-            "terminals.css does not make #side {SIDEBAR}px wide"
+            css.contains(&format!(
+                "#side {{ width: var(--side-w, {}px);",
+                SIDEBAR as u32
+            )),
+            "terminals.css does not make #side {SIDEBAR}px wide by default"
         );
+        let ts = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/desktop/ui/src/terminals/sidebar.ts"),
+        )
+        .unwrap();
+        for (name, value) in [
+            ("DEFAULT", SIDEBAR),
+            ("MIN", SIDEBAR_MIN),
+            ("MAX", SIDEBAR_MAX),
+            ("RAIL", RAIL),
+        ] {
+            assert!(
+                ts.contains(&format!("export const {name} = {}\n", value as u32)),
+                "sidebar.ts does not say {name} = {value}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_requested_width_is_the_rail_or_between_the_limits() {
+        assert_eq!(clamp_sidebar(f64::NAN), SIDEBAR);
+        assert_eq!(clamp_sidebar(-5.0), RAIL);
+        assert_eq!(clamp_sidebar(RAIL), RAIL);
+        assert_eq!(clamp_sidebar(100.0), SIDEBAR_MIN);
+        assert_eq!(clamp_sidebar(300.4), 300.0);
+        assert_eq!(clamp_sidebar(9000.0), SIDEBAR_MAX);
+    }
+
+    #[test]
+    fn every_place_of_the_two_offices_is_a_view_the_shell_shows() {
+        let ts = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/desktop/ui/src/terminals/office.ts"),
+        )
+        .unwrap();
+        let mut seen = 0;
+        for line in ts
+            .lines()
+            .filter(|l| l.trim_start().starts_with("{ view: '"))
+        {
+            let view = line.split('\'').nth(1).unwrap();
+            seen += 1;
+            // `fleet` and `tests` are panels of the Terminals page itself, never asked of the shell.
+            if view == "tests" || view == "fleet" {
+                continue;
+            }
+            assert_eq!(
+                View::parse(view).map(|v| v.name()).as_deref(),
+                Some(view),
+                "office.ts lists {view}, which the shell does not show"
+            );
+        }
+        assert_eq!(seen, 8, "office.ts lists a different number of places");
     }
 }

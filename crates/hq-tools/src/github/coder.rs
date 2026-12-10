@@ -15,8 +15,9 @@ use serde_json::{Value, json};
 
 use super::app::AppClient;
 use super::dispatch::{self, DISPATCH_TAG, PARKED_TAG};
+use super::repos::{RepoAccess, RepoReport};
 use super::{read_api, repo, text};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Actions that change nothing, so a chat can use them without asking the owner.
 pub const READ_ACTIONS: [&str; 2] = ["status", "list"];
@@ -39,6 +40,13 @@ impl HqCoderTool {
     pub fn new(db: Arc<Database>, origin_thread: Option<String>) -> Self {
         Self { db, origin_thread }
     }
+}
+
+/// What the owner's request meets at the repository.
+enum Gate {
+    Open,
+    /// Queue the job, and ask the owner to allow the repository; it starts when they do.
+    NeedsYes(RepoReport),
 }
 
 /// The limits a call asks for, each checked against what the owner allows.
@@ -129,7 +137,7 @@ fn new_task(conn: &rusqlite::Connection, repo: &str, job: &str) -> Result<t::Tas
     let tags = [DISPATCH_TAG.to_string()];
     t::create_task(
         conn,
-        &crate::util::generate_id("tk"),
+        &hq_tool_api::util::generate_id("tk"),
         &initiative.id,
         &t::NewTask {
             title: &title,
@@ -189,14 +197,51 @@ impl HqCoderTool {
 
     async fn start(&self, args: &Value) -> Result<Value> {
         let config = HqConfig::load()?;
-        let repo = repo(args)?;
         let app = AppClient::standard()?;
-        if !dispatch::allowed_repos(&config, &app)
-            .iter()
-            .any(|r| r.eq_ignore_ascii_case(&repo))
-        {
-            bail!("{repo} is not a repository HQ Coder may work on");
+        self.start_with(args, &config, &app).await
+    }
+
+    /// Whether the owner's request to code on `repo` may go ahead. The owner asking for a named
+    /// repository in their own chat, and approving the call, is the consent: the check is only
+    /// whether HQ can reach it and whether its workflows hold secrets the owner has not seen.
+    /// It reads GitHub afresh, never a listing saved earlier, so a repository made after the last
+    /// scan works at once.
+    async fn open_to_the_owner(
+        &self,
+        repo: &str,
+        config: &HqConfig,
+        app: &AppClient,
+    ) -> Result<Gate> {
+        let narrow = &config.github_write.repos;
+        let listed = narrow.iter().any(|r| r.eq_ignore_ascii_case(repo));
+        if app.store().load().is_none() {
+            // No App: the owner's list and a token in the environment are all there is.
+            if listed {
+                return Ok(Gate::Open);
+            }
+            bail!(
+                "GitHub is not connected, so HQ has no way into {repo}. Connect GitHub from \
+                 Settings and ask again"
+            );
         }
+        if !narrow.is_empty() && !listed {
+            bail!(
+                "{repo} is not in the owner's own list github_write.repos (config.yaml on this \
+                 device), which narrows HQ Coder to the repositories named there. Add {repo} to \
+                 that list, or empty the list to allow every repository the App reaches"
+            );
+        }
+        Ok(match app.repo_access(repo).await? {
+            RepoAccess::Ready => Gate::Open,
+            RepoAccess::NeedsYes(report) => Gate::NeedsYes(report),
+            RepoAccess::OutOfReach(words) => bail!("{words}"),
+        })
+    }
+
+    async fn start_with(&self, args: &Value, config: &HqConfig, app: &AppClient) -> Result<Value> {
+        let repo = repo(args)?;
+        let gate = self.open_to_the_owner(&repo, config, app).await?;
+        let config = config.clone();
         let wanted = settings(args, &config)?;
         let notes = strings(args, "notes");
         for note in &notes {
@@ -208,6 +253,7 @@ impl HqCoderTool {
         if existing.is_empty() && job.is_none() {
             bail!("give `job` or `tasks`");
         }
+        let ahead = self.db.with_conn(coder_jobs::waiting_or_working)?;
         let started = self.db.with_conn(|c| {
             let mut tasks = Vec::new();
             for reference in &existing {
@@ -219,10 +265,29 @@ impl HqCoderTool {
             self.open_jobs(c, &tasks, &repo, &wanted, &config, &notes)?;
             Ok(tasks)
         })?;
+        let needs_repo_yes = match (&gate, started.first()) {
+            (Gate::NeedsYes(report), Some(first)) => {
+                dispatch::ask_to_allow_repo(&self.db, report, &first.id);
+                true
+            }
+            _ => false,
+        };
         dispatch::kick();
         let waiting = app.store().load().is_some_and(|r| !r.first_task_confirmed);
         let ids: Vec<&str> = started.iter().map(|t| t.display_id.as_str()).collect();
-        Ok(json!({ "started": ids, "waiting_for_first_task_yes_in_inbox": waiting }))
+        let mut reply = json!({
+            "started": ids,
+            "jobs_ahead_in_queue": ahead,
+            "waiting_for_first_task_yes_in_inbox": waiting,
+        });
+        if needs_repo_yes {
+            reply["waiting_for_repo_yes_in_inbox"] = json!(format!(
+                "A card in the Inbox asks the owner to allow {repo}, because its workflows use \
+                 secrets. Say so in one line. The job is queued and starts by itself when they tap \
+                 Allow; no second request is needed."
+            ));
+        }
+        Ok(reply)
     }
 
     /// One job per task, each after the one before it, with the owner's notes linked.
@@ -250,6 +315,7 @@ impl HqCoderTool {
                         .as_deref()
                         .or(config.github_write.dispatch_model.as_deref()),
                     origin_thread: self.origin_thread.as_deref(),
+                    budget_firm: wanted.budget_usd.is_some(),
                 },
             )?;
             coder_jobs::reset(conn, &task.id, wanted.budget_usd, wanted.credit_cap)?;
@@ -272,7 +338,11 @@ impl HqCoderTool {
             .take(RECENT_COMMENTS)
             .map(|c| c.body.as_str())
             .collect();
-        Ok(json!({ "job": job_view(&task, &job), "recent_notes": recent }))
+        let pr_url = comments
+            .iter()
+            .rev()
+            .find_map(|c| dispatch::pr_url_in(&c.body));
+        Ok(json!({ "job": job_view(&task, &job), "pull_request": pr_url, "recent_notes": recent }))
     }
 
     fn list(&self) -> Result<Value> {
@@ -280,7 +350,9 @@ impl HqCoderTool {
             let mut rows = Vec::new();
             for job in coder_jobs::recent(c, LIST_LIMIT)? {
                 if let Some(task) = t::get_task(c, &job.task_id)? {
-                    rows.push(job_view(&task, &job));
+                    let mut view = job_view(&task, &job);
+                    view["pull_request"] = json!(dispatch::pr_link(c, &task.id));
+                    rows.push(view);
                 }
             }
             Ok(rows)
@@ -306,15 +378,63 @@ impl HqCoderTool {
         Ok(json!({ "stopped": task.display_id }))
     }
 
-    /// Changes what a job may spend. A job already stopped still needs `retry`.
+    /// Changes what a job may spend or which provider runs it, while it works or after it has
+    /// stopped for want of money. A job running now sees the new limit at its next step. A job
+    /// that stopped for budget goes back in the queue by itself and carries on from where it
+    /// stopped, so a raise never needs a separate `retry`.
     fn budget(&self, args: &Value) -> Result<Value> {
-        let config = HqConfig::load()?;
-        let wanted = settings(args, &config)?;
-        let (task, _) = self.job_of(args)?;
-        self.db.with_conn(|c| {
-            coder_jobs::set_limits(c, &task.id, wanted.budget_usd, wanted.credit_cap)
+        self.budget_with(&HqConfig::load()?, args)
+    }
+
+    fn budget_with(&self, config: &HqConfig, args: &Value) -> Result<Value> {
+        let wanted = settings(args, config)?;
+        let add = positive(args, "add_usd")?;
+        let (task, job) = self.job_of(args)?;
+        let ceiling = config.github_write.task_budget_max_usd;
+        let new_budget = match (wanted.budget_usd, add) {
+            (Some(b), _) => Some(b),
+            (None, Some(a)) => Some(job.budget_usd + a),
+            (None, None) => None,
+        };
+        if new_budget.is_some_and(|b| b > ceiling + 1e-9) {
+            bail!(
+                "that is above the owner's ceiling of ${ceiling:.2} for one job; only the owner can raise `github_write.task_budget_max_usd`"
+            );
+        }
+        if new_budget.is_none() && wanted.credit_cap.is_none() && wanted.model.is_none() {
+            bail!("give `budget_usd`, `add_usd`, `credit_cap` or `model`");
+        }
+        let waiting = task.status == t::STATUS_BLOCKED
+            && task
+                .blocked_reason
+                .as_deref()
+                .is_some_and(|r| r.starts_with(dispatch::WAITING_FOR_BUDGET));
+        let now = self.db.with_conn(|c| {
+            coder_jobs::set_limits(c, &task.id, new_budget, wanted.credit_cap)?;
+            if let Some(model) = wanted.model.as_deref() {
+                coder_jobs::set_model(c, &task.id, Some(model))?;
+            }
+            let now = coder_jobs::get(c, &task.id)?.unwrap_or(job.clone());
+            let room = now.spent_usd < now.budget_usd;
+            if waiting && (room || wanted.credit_cap.is_some()) {
+                enqueue(c, task.clone(), &now.repo)?;
+                coder_jobs::resume(c, &task.id)?;
+                return Ok((now, true));
+            }
+            Ok((now, false))
         })?;
-        Ok(json!({ "updated": task.display_id }))
+        let (now, resumed) = now;
+        if resumed {
+            dispatch::kick();
+        }
+        Ok(json!({
+            "updated": task.display_id,
+            "budget_usd": now.budget_usd,
+            "spent_usd": now.spent_usd,
+            "remaining_usd": (now.budget_usd - now.spent_usd).max(0.0),
+            "runs_on": runs_on(&now),
+            "carrying_on_again": resumed,
+        }))
     }
 
     /// Back in the queue with its tries restored, optionally with more to spend.
@@ -328,6 +448,9 @@ impl HqCoderTool {
         self.db.with_conn(|c| {
             enqueue(c, task.clone(), &job.repo)?;
             coder_jobs::reset(c, &task.id, wanted.budget_usd, wanted.credit_cap)?;
+            if let Some(model) = wanted.model.as_deref() {
+                coder_jobs::set_model(c, &task.id, Some(model))?;
+            }
             match feedback {
                 Some(words) => t::add_comment(c, &task.id, ACTOR, words, None).map(|_| ()),
                 None => Ok(()),
@@ -336,6 +459,13 @@ impl HqCoderTool {
         dispatch::kick();
         Ok(json!({ "queued": task.display_id }))
     }
+}
+
+/// Which provider runs a job: the one it was given, or the one HQ's own chat is using.
+fn runs_on(job: &coder_jobs::Job) -> String {
+    job.model
+        .clone()
+        .unwrap_or_else(|| "the provider HQ's chat is using".to_string())
 }
 
 fn job_view(task: &t::Task, job: &coder_jobs::Job) -> Value {
@@ -349,8 +479,11 @@ fn job_view(task: &t::Task, job: &coder_jobs::Job) -> Value {
         "attempts": job.attempts,
         "budget_usd": job.budget_usd,
         "spent_usd": job.spent_usd,
+        "remaining_usd": (job.budget_usd - job.spent_usd).max(0.0),
+        "budget_set_by": if job.budget_firm { "owner" } else { "HQ, within the owner's ceiling" },
         "credit_cap": job.credit_cap,
         "model": job.model,
+        "runs_on": runs_on(job),
     })
 }
 
@@ -360,13 +493,24 @@ impl HqTool for HqCoderTool {
         CODER_TOOL
     }
 
+    /// Read by the phone's per-turn hint ranker, which loads this tool on request: the words a
+    /// person asks with when no computer is involved.
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Coding worker: change code in a GitHub repository and open a pull request, no computer needed. Fix a typo or bug, edit a website repo, change a footer, add a feature, code change job, check on that coding job",
+        )
+    }
+
     fn description(&self) -> &str {
-        "Run HQ's own coding worker on GitHub. action start: repo, plus job (what should change) or \
+        "Run HQ's own coding worker on GitHub, for a change that ends as a pull request and needs no \
+         computer. Work that needs a laptop's tools or a local project folder goes to a helper \
+         (harness_session_spawn) instead. Works on any repository the connected GitHub App reaches, checked afresh at start, including one made a minute ago: do not ask the owner to allow it first. If its workflows use secrets, start queues the job and puts one Allow card in the Inbox; the job begins when the owner taps it. If the App does not reach the repository, start says exactly where to add it. action start: repo, plus job (what should change) or \
          tasks (existing task ids, worked in order); optional notes (vault paths the worker may read), \
          budget_usd, credit_cap (Copilot credits), model (an enabled backend). status and list read jobs. \
          steer leaves the worker a note. stop ends a job. retry queues a stopped job again. feedback \
-         sends a finished job back with what to change. budget changes what a job may spend. The worker \
-         opens a pull request; only the person merges. For a new repository: the person creates it with a \
+         sends a finished job back with what to change. budget changes what a job may spend (budget_usd, or add_usd for more) or which model runs it, while it works: a running job sees the new limit at its next step, and one that stopped for want of money carries on by itself, so a raise needs no retry. A job on the default budget is raised by HQ in steps up to the owner's ceiling, so it rarely stops; a budget the owner names is kept. Unless a model is named a job runs on the provider HQ's chat is using now (for example Copilot). Jobs run \
+         one at a time: start says how many are ahead. status and list give the pull request link once \
+         there is one. The worker opens a pull request; only the person merges. For a new repository: the person creates it with a \
          README and picks it for the App; scaffold it with github_clone and github_write, and write any \
          .github/ workflow out for the person to add, since HQ cannot push those."
     }
@@ -383,7 +527,8 @@ impl HqTool for HqCoderTool {
                 "notes": {"type": "array", "items": {"type": "string"}, "description": "Vault paths the worker may read"},
                 "notes_may_go_public": {"type": "boolean", "description": "The owner agreed to notes reaching a worker on a public repository"},
                 "text": {"type": "string", "description": "The note for steer, or what to change for feedback"},
-                "budget_usd": {"type": "number"},
+                "budget_usd": {"type": "number", "description": "The most the job may spend in all, in dollars. Names a new limit for budget; lowering it under what the job has spent stops it"},
+                "add_usd": {"type": "number", "description": "For budget: give the job this much more"},
                 "credit_cap": {"type": "number", "description": "Copilot credits the job may use"},
                 "model": {"type": "string"}
             },
@@ -528,6 +673,7 @@ mod tests {
                     credit_cap: None,
                     model: None,
                     origin_thread: None,
+                    budget_firm: false,
                 },
             )?;
             Ok(())
@@ -576,6 +722,106 @@ mod tests {
         ] {
             assert!(check_note(bad).is_err(), "{bad}");
         }
+    }
+
+    fn waiting_job(db: &Database, firm: bool, spent: f64, budget: f64) {
+        db.with_conn(|c| {
+            t::create_task(
+                c,
+                "tk-w",
+                "in-1",
+                &t::NewTask {
+                    title: "waits",
+                    description: "Repository: o/r",
+                    tags: &[dispatch::DISPATCH_TAG.to_string()],
+                    created_by: "test",
+                    ..Default::default()
+                },
+            )?;
+            coder_jobs::ensure(
+                c,
+                &coder_jobs::NewJob {
+                    task_id: "tk-w",
+                    repo: "o/r",
+                    budget_usd: budget,
+                    credit_cap: None,
+                    model: None,
+                    origin_thread: None,
+                    budget_firm: firm,
+                },
+            )?;
+            coder_jobs::begin_attempt(c, "tk-w")?;
+            coder_jobs::add_spend(c, "tk-w", spent)?;
+            coder_jobs::set_stop_reason(c, "tk-w", coder_jobs::STOP_BUDGET)?;
+            let patch = t::TaskPatch {
+                status: Some(t::STATUS_BLOCKED.into()),
+                blocked_reason: Some(Some(format!(
+                    "{}: it used its budget",
+                    dispatch::WAITING_FOR_BUDGET
+                ))),
+                ..Default::default()
+            };
+            t::update_task(c, "tk-w", &patch, None)?;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_raise_puts_a_job_waiting_for_budget_back_in_the_queue_to_go_on() {
+        let db = db();
+        waiting_job(&db, true, 0.50, 0.50);
+        let tool = HqCoderTool::new(db.clone(), None);
+        let out = tool
+            .budget_with(
+                &HqConfig::default(),
+                &json!({"task": "tk-w", "add_usd": 1.0}),
+            )
+            .unwrap();
+        assert_eq!(out["carrying_on_again"], true);
+        assert_eq!(out["budget_usd"], 1.5);
+        assert_eq!(out["remaining_usd"], 1.0);
+        let (task, job) = db
+            .with_conn(|c| {
+                Ok((
+                    t::get_task(c, "tk-w")?.unwrap(),
+                    coder_jobs::get(c, "tk-w")?.unwrap(),
+                ))
+            })
+            .unwrap();
+        assert_eq!(task.status, t::STATUS_TO_DO);
+        assert_eq!(job.stop_reason, None);
+        assert_eq!(
+            job.attempts, 0,
+            "the attempt that ran dry is not held against it"
+        );
+        assert!(
+            job.budget_firm,
+            "a raise from the owner is the owner's word"
+        );
+    }
+
+    #[test]
+    fn a_raise_cannot_pass_the_ceiling_and_lowering_does_not_resume() {
+        let db = db();
+        waiting_job(&db, true, 0.50, 0.50);
+        let tool = HqCoderTool::new(db.clone(), None);
+        let config = HqConfig::default();
+        let ceiling = config.github_write.task_budget_max_usd;
+        let over = tool.budget_with(&config, &json!({"task": "tk-w", "add_usd": ceiling}));
+        assert!(over.unwrap_err().to_string().contains("ceiling"));
+        // Still room is not made by lowering: the job stays where it is.
+        let low = tool
+            .budget_with(&config, &json!({"task": "tk-w", "budget_usd": 0.25}))
+            .unwrap();
+        assert_eq!(low["carrying_on_again"], false);
+        assert_eq!(low["remaining_usd"], 0.0);
+        assert!(
+            tool.budget_with(&config, &json!({"task": "tk-w"}))
+                .unwrap_err()
+                .to_string()
+                .contains("give")
+        );
     }
 
     #[tokio::test]
@@ -656,6 +902,7 @@ mod tests {
                     credit_cap: None,
                     model: None,
                     origin_thread: None,
+                    budget_firm: false,
                 },
             )?;
             t::add_task_link(c, "tk-2", t::LINK_VAULT_NOTE, "other.md", "", None, ACTOR)?;
@@ -675,5 +922,186 @@ mod tests {
         assert!(forged.is_err());
         let own = tool.execute(worker_args(Some("tk-1"), &lease)).await;
         assert!(own.is_ok());
+    }
+
+    mod owner_asks {
+        use super::*;
+        use crate::github::app::{AppRecord, Store};
+        use hq_db::value_items;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const REPO: &str = "test-owner/test-repo";
+
+        struct Fixture {
+            _dir: tempfile::TempDir,
+            server: MockServer,
+            app: AppClient,
+        }
+
+        async fn fixture(token_status: u16) -> Fixture {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(dir.path().join("github"));
+            store
+                .save_key(include_str!("testdata/test_app_key.pem"))
+                .unwrap();
+            store
+                .save_record(&AppRecord {
+                    app_id: 1,
+                    client_id: "Iv-test".into(),
+                    slug: "hq-coder-abc".into(),
+                    owner_login: "test-owner".into(),
+                    owner_id: 42,
+                    owner_name: None,
+                    installation_id: Some(9),
+                    repository_selection: Some("selected".into()),
+                    needs_reconnect: false,
+                    first_task_confirmed: true,
+                })
+                .unwrap();
+            let server = MockServer::start().await;
+            let app = AppClient::new(store, &format!("{}/", server.uri())).unwrap();
+            Mock::given(method("POST"))
+                .and(path("/app/installations/9/access_tokens"))
+                .respond_with(
+                    ResponseTemplate::new(token_status).set_body_json(json!({"token": "ghs_t"})),
+                )
+                .mount(&server)
+                .await;
+            Fixture {
+                _dir: dir,
+                server,
+                app,
+            }
+        }
+
+        async fn get(f: &Fixture, at: &str, status: u16, body: Value) {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(ResponseTemplate::new(status).set_body_json(body))
+                .mount(&f.server)
+                .await;
+        }
+
+        /// A repository the saved scan has never heard of, with the given workflow text.
+        async fn new_repository(f: &Fixture, workflow: Option<&str>) {
+            let repo = format!("/repos/{REPO}");
+            let info = json!({"full_name": REPO, "private": true, "default_branch": "main"});
+            get(f, &repo, 200, info).await;
+            get(f, &format!("{repo}/contents/"), 200, json!([])).await;
+            get(
+                f,
+                &format!("{repo}/branches/main"),
+                200,
+                json!({"protected": true}),
+            )
+            .await;
+            let dir = format!("{repo}/contents/.github/workflows");
+            match workflow {
+                None => get(f, &dir, 404, json!({})).await,
+                Some(text) => {
+                    get(f, &dir, 200, json!([{"name": "ci.yml"}])).await;
+                    Mock::given(method("GET"))
+                        .and(path(format!("{dir}/ci.yml")))
+                        .respond_with(ResponseTemplate::new(200).set_body_string(text))
+                        .mount(&f.server)
+                        .await;
+                }
+            }
+        }
+
+        async fn ask(config: &HqConfig, tool: &HqCoderTool, app: &AppClient) -> Result<Value> {
+            let args = json!({"action": "start", "repo": REPO, "job": "add a ratchet runner"});
+            tool.start_with(&args, config, app).await
+        }
+
+        #[tokio::test]
+        async fn a_repository_missing_from_the_saved_scan_just_starts() {
+            let f = fixture(201).await;
+            new_repository(&f, None).await;
+            assert!(f.app.repositories().is_empty(), "nothing was scanned");
+            let tool = HqCoderTool::new(db(), None);
+            let reply = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
+            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert!(reply.get("waiting_for_repo_yes_in_inbox").is_none());
+            // The look is saved, so the queue's own list now includes it.
+            let allowed = dispatch::allowed_repos(&HqConfig::default(), &f.app);
+            assert_eq!(allowed, [REPO]);
+        }
+
+        #[tokio::test]
+        async fn a_repository_with_secrets_queues_the_job_and_one_card_lets_it_go() {
+            let f = fixture(201).await;
+            new_repository(&f, Some("env: ${{ secrets.DEPLOY_KEY }}")).await;
+            let db = db();
+            let tool = HqCoderTool::new(db.clone(), None);
+            let reply = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
+            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
+            assert!(reply["waiting_for_repo_yes_in_inbox"].is_string());
+            assert!(dispatch::allowed_repos(&HqConfig::default(), &f.app).is_empty());
+
+            let cards =
+                value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
+            let card = cards
+                .iter()
+                .find(|c| c.title.contains(REPO))
+                .expect("an Allow card");
+            let key = card.dedup_key.as_deref().unwrap();
+            assert_eq!(dispatch::repo_of_allow_key(key), Some(REPO));
+            assert!(card.body.contains("DEPLOY_KEY"));
+
+            // What the Inbox's Allow does.
+            assert!(f.app.confirm_repository(REPO).unwrap());
+            assert_eq!(
+                dispatch::allowed_repos(&HqConfig::default(), &f.app),
+                [REPO]
+            );
+            // The same repository asks again for a later job only if its secrets changed.
+            let again = ask(&HqConfig::default(), &tool, &f.app).await.unwrap();
+            assert!(again.get("waiting_for_repo_yes_in_inbox").is_none());
+        }
+
+        #[tokio::test]
+        async fn a_repository_the_app_does_not_reach_says_exactly_where_to_add_it() {
+            let f = fixture(422).await;
+            let tool = HqCoderTool::new(db(), None);
+            let words = ask(&HqConfig::default(), &tool, &f.app)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                words.contains("github.com/settings/installations/9"),
+                "{words}"
+            );
+            assert!(words.contains("test-repo"), "{words}");
+            assert!(!words.contains("not a repository HQ Coder may work on"));
+        }
+
+        #[tokio::test]
+        async fn another_account_points_at_the_install_link() {
+            let f = fixture(422).await;
+            let tool = HqCoderTool::new(db(), None);
+            let args = json!({"action": "start", "repo": "someone-else/thing", "job": "x"});
+            let words = tool
+                .start_with(&args, &HqConfig::default(), &f.app)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(
+                words.contains("github.com/apps/hq-coder-abc/installations/new"),
+                "{words}"
+            );
+        }
+
+        #[tokio::test]
+        async fn the_owners_own_narrow_list_still_holds() {
+            let f = fixture(201).await;
+            new_repository(&f, None).await;
+            let mut config = HqConfig::default();
+            config.github_write.repos = vec!["test-owner/other".into()];
+            let tool = HqCoderTool::new(db(), None);
+            let words = ask(&config, &tool, &f.app).await.unwrap_err().to_string();
+            assert!(words.contains("github_write.repos"), "{words}");
+        }
     }
 }

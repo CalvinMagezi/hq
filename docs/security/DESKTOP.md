@@ -253,9 +253,9 @@ The app is one window holding three web views: the Terminals page (bundled `term
 script, the same CSP), the control page and HQ's web app. The last two are made when first shown and
 cover the part of the window right of the sidebar, one at a time. Each keeps the limits it had as a window
 of its own: a capability names a web view, not the window (`webviews`, never `windows`, a test checks it), so
-the Terminals page calls nine commands and no others, the control page its own, and the web app none, and
+the Terminals page calls only the commands `terminals.json` lists, the control page its own, and the web app none, and
 `control.json` and `terminals.json` share no command. Each view has its own navigation guard and denies new
-windows. The nine include `workspace_show`, which takes `terminals`, `hub` or `web:<path>` and refuses
+windows. They include `workspace_show`, which takes `terminals`, `hub` or `web:<path>` and refuses
 anything else (the web paths are the ones a card or link may already open). The page's own text
 goes into the page as text, never markup; the guard test bans `innerHTML`, `eval`, `fetch` and
 sockets in its sources. What a terminal, a folder name or the host sends goes into the page as text, never markup;
@@ -281,6 +281,14 @@ What is new here is that the window can run commands as you, which is what a ter
 - **What the page can do.** Start a shell in an absolute folder that exists, type into a shell it has
   opened, resize it, stop it, and edit the layout. It cannot run a program of its choosing: the command
   of a pane is your login shell, taken from `$SHELL` when that is an absolute path.
+- **Desktop mods.** Two commands, `mods_view` and `mods_set`, read `~/.hq/desktop/mods/` and record
+  the owner's Turn on, Turn off or Not now in `state.json` there (0600). A mod is data checked by
+  `hq-mods`: no script, markup, style sheet or address. The page paints a theme as CSS custom
+  properties (CSSOM, so the CSP is unchanged) and types an action's command into one of the owner's
+  terminals only when the owner presses its button or key, which is what the owner could type. Nothing
+  applies before Turn on; the yes is bound to the file's digest and the actions it held, so a new or
+  changed command waits for another yes. Links, folders and other files in the folder are not read as
+  mods. See `docs/DESKTOP_MODS.md`.
 - **Survival.** The host is started in its own process group and the app never signals it. That is the
   point (a terminal that dies with the window is not one), and also the cost: shells keep running until
   you close their panes, `hq host stop --dir ~/.hq/desktop/terminals`, or restart the computer.

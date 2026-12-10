@@ -57,11 +57,12 @@ class WorkDoors(val onTasks: () -> Unit, val onHelpers: () -> Unit)
 
 /** What HQ is working on: the open tasks, each opening its task page over the sheet, and the way to the whole Tasks screen. */
 @Composable
-internal fun TasksPane(ui: TasksUi, onOpen: (TaskItem) -> Unit, doors: WorkDoors) {
+internal fun TasksPane(ui: TasksUi, onOpen: (TaskItem) -> Unit, doors: WorkDoors, onTryAgain: () -> Unit = {}) {
     val w = rememberWords()
     val open = WorkPaneWords.openTasks(ui.tasks)
     LazyColumn(Modifier.fillMaxSize().testTag("tasks-pane"), contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (open.isEmpty() && ui.loaded) item(key = "none") { Text(stringResource(R.string.chat_pane_no_tasks), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
+        if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.tasks_offline_line), onTryAgain) }
+        else if (open.isEmpty() && ui.loaded) item(key = "none") { Text(stringResource(R.string.chat_pane_no_tasks), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
         items(open, key = { it.id }) { task -> TaskRow(task, WorkPaneWords.status(w, task), onOpen) }
         item(key = "doors") { DoorsRow(doors) }
     }

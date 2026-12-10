@@ -14,6 +14,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use hq_desktop::mods::Mods;
 use hq_desktop::terminals::app::{Action, App};
 use hq_desktop::terminals::own_host;
 use hq_desktop::terminals::wire::wire;
@@ -28,6 +29,7 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-
 
 struct Shared {
     app: Arc<App>,
+    mods: Arc<Mods>,
     dist: PathBuf,
     events: broadcast::Sender<String>,
 }
@@ -52,8 +54,20 @@ async fn main() {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default();
+    // Mods come from HQ_DESKTOP_DIR/mods when it is set, so a check can drop files in; otherwise
+    // from the throwaway folder.
+    let mods_home = std::env::var_os("HQ_DESKTOP_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| desktop_dir.clone());
+    let mods = Arc::new(Mods::new(&mods_home));
+    eprintln!("mods folder: {}", mods.dir().display());
     let app = Arc::new(App::new(desktop_dir, home, sink));
-    let shared = Arc::new(Shared { app, dist, events });
+    let shared = Arc::new(Shared {
+        app,
+        mods,
+        dist,
+        events,
+    });
     let router = Router::new()
         .route(
             "/",
@@ -120,6 +134,7 @@ async fn api(
     Json(args): Json<Value>,
 ) -> Response {
     let app = shared.app.clone();
+    let mods = shared.mods.clone();
     let done = tokio::task::spawn_blocking(move || -> Result<Value, String> {
         let err = |e: hq_desktop::terminals::app::AppError| e.to_string();
         Ok(match name.as_str() {
@@ -150,6 +165,11 @@ async fn api(
                 Value::Null
             }
             "terminals_complete" => json!(app.complete(&text(&args, "typed"))),
+            "mods_view" => json!(mods.view()),
+            "mods_set" => {
+                let on = args.get("on").and_then(Value::as_bool).unwrap_or(false);
+                json!(mods.set(&text(&args, "id"), on, 1)?)
+            }
             other => return Err(format!("no command {other}")),
         })
     })

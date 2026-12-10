@@ -37,8 +37,8 @@ use serde_json::{Value, json};
 
 use crate::agent_host::{AgentHostError, Host, ToolRunAsk, blocking};
 use crate::owner_attestation::{self, REFUSED};
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 pub const TOOL: &str = "my_tool";
 

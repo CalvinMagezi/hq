@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use super::json::*;
 use super::tools_lease::ActorHints;
-use crate::registry::HqTool;
-use crate::util::arg_str;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 
 const KIND_LIST: &str = "vault_note, chat_thread, session, commit, pr, url, task";
 

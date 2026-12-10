@@ -11,6 +11,10 @@ Do not uninstall the app or clear its data. Both destroy the vault.
 (the last file a server start accepted) or `config.yaml.bak-model-switch`. The unreadable file is kept as `config.yaml.bak-broken`.
 Settings changed since that copy was made are lost, and the only notice is an error in the log.
 
+Every write HQ makes to `config.yaml` first checks that the new text loads, writes it beside the file and
+renames it into place, and keeps the file it replaced as `config.yaml.bak-prev` and the new one as
+`config.yaml.bak-last-good`. A write that would not load is refused and the file is left as it was.
+
 ## Last resort on a phone: editing the app's files
 A release APK refuses `run-as`. Whoever holds the release signing key can do this:
 

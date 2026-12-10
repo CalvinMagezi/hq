@@ -64,11 +64,13 @@ data class WorkMeta(
     val fromTopics: List<TopicRef> = emptyList(),
     /** The notes HQ changed while answering (`meta.changed_notes`), with the one Undo. */
     val changedNotes: ChangedNotes? = null,
+    /** The owner's message this reply answered (`meta.turn`): what the "HQ saved" line asks about. */
+    val turn: String? = null,
 ) {
     companion object {
         fun from(meta: JSONObject?): WorkMeta {
             if (meta == null) return WorkMeta()
-            return WorkMeta(WorkStamp.from(meta.optJSONObject("work")), NoticeMeta.from(meta.optJSONObject("notice")), meta.optJSONObject("driver")?.text("session_id"), FoldOffer.from(meta.optJSONObject("fold_offer")), TopicRef.listFrom(meta.optJSONArray("from_topics")), ChangedNotes.from(meta.optJSONObject("changed_notes")))
+            return WorkMeta(WorkStamp.from(meta.optJSONObject("work")), NoticeMeta.from(meta.optJSONObject("notice")), meta.optJSONObject("driver")?.text("session_id"), FoldOffer.from(meta.optJSONObject("fold_offer")), TopicRef.listFrom(meta.optJSONArray("from_topics")), ChangedNotes.from(meta.optJSONObject("changed_notes")), turn = meta.text("turn"))
         }
     }
 }

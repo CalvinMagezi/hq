@@ -20,7 +20,7 @@ use async_trait::async_trait;
 use hq_core::config::{HqConfig, TasksConfig};
 use serde_json::{Value, json};
 
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 pub const TOOL: &str = "task_lifecycle_set";
 pub use crate::owner_attestation::{APPROVED_ARG, attestation};

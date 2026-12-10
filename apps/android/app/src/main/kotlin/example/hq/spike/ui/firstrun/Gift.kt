@@ -34,6 +34,7 @@ import example.hq.spike.bridge.GiftState
 import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.pairing.QrScanner
 import example.hq.spike.ui.theme.HqType
+import example.hq.spike.ui.theme.codeSize
 import example.hq.spike.ui.theme.Mts
 
 /**
@@ -128,7 +129,7 @@ fun GiftStep(gift: GiftUi, actions: GiftActions) {
             Text(GiftWords.DIGITS_TITLE, style = HqType.BodyBold, color = Mts.Ink)
             Text(
                 GiftWords.spaced(state.value),
-                style = HqType.H2.copy(fontSize = 44.sp, letterSpacing = 0.2.em, fontFamily = FontFamily.Monospace),
+                style = HqType.H2.copy(fontSize = codeSize(44), letterSpacing = 0.2.em, fontFamily = FontFamily.Monospace),
                 color = Mts.Ink, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp).testTag("gift-digits"),
             )

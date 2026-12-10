@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-use crate::registry::HqTool;
 use crate::skill_model::parse::*;
+use hq_tool_api::registry::HqTool;
 
 pub struct ListSkillsTool {
     skills_dir: PathBuf,
@@ -99,8 +99,8 @@ impl HqTool for LoadSkillTool {
     }
 
     /// Weak so vault-only relay sessions, which still get the catalog, keep it.
-    fn tool_policy(&self) -> crate::registry::ToolPolicy {
-        crate::registry::ToolPolicy::Weak
+    fn tool_policy(&self) -> hq_tool_api::registry::ToolPolicy {
+        hq_tool_api::registry::ToolPolicy::Weak
     }
 
     fn description(&self) -> &str {

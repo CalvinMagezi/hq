@@ -150,7 +150,7 @@ pub const MAX_PEER_ADDRS: usize = 4;
 /// a bridge that restarts forgets the ones it learned from live connections.
 pub fn remember_addr(db: &Database, id: &str, addr: &str) -> Result<()> {
     db.with_conn(|c| {
-        let tx = c.unchecked_transaction()?;
+        let tx = crate::write_tx::immediate(c)?;
         let stored: Option<String> = tx
             .query_row(
                 "SELECT addrs FROM bridge_peers WHERE id = ?1 AND revoked_at IS NULL",

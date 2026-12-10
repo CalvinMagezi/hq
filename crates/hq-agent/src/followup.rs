@@ -66,6 +66,14 @@ impl Followup {
     }
 }
 
+/// Whether anything is waiting for `platform`. A pass that runs every few seconds asks this first, so
+/// an idle phone neither reads its configuration file nor opens a claim while nothing is due.
+pub fn any_due(db: &Database, platform: &str) -> bool {
+    // A failed look says yes: the claim then runs and reports its own error.
+    db.with_conn(|c| runs::any_due(c, platform, now()))
+        .unwrap_or(true)
+}
+
 /// Claim due events for `platform` and group them by chat. Empty unless the
 /// rollout switch is on; with it off the outbox keeps accumulating evidence.
 pub fn claim_followups(

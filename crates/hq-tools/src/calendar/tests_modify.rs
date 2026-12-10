@@ -11,8 +11,9 @@ use super::update::{check_update, finalize_update, run_update};
 use super::{DELETE_ACTION_NAME, UPDATE_ACTION_NAME};
 use crate::device_actions::store::{DeviceActionStore, Opened, Timeouts};
 use crate::device_actions::{DeviceLink, PhoneClock, always_ask_reason, result_is_acceptable_for};
-use crate::skills::builtin::set_active_for_this_thread;
-use crate::skills::builtin::{CALENDAR_CREATION_SKILL, CALENDAR_EDITING_SKILL};
+use crate::skill_model::shipped::CALENDAR_CREATION_SKILL;
+use crate::skill_model::shipped::CALENDAR_EDITING_SKILL;
+use crate::skill_model::shipped::set_active_for_this_thread;
 
 const LONDON: Tz = chrono_tz::Europe::London;
 const DAY_MS: i64 = 86_400_000;

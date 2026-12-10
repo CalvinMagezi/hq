@@ -21,7 +21,7 @@ use hq_db::routines::{self, NewRoutine, Patch, Routine};
 use serde_json::{Value, json};
 
 use crate::owner_attestation::{self, REFUSED};
-use crate::registry::{HqTool, ToolPolicy};
+use hq_tool_api::registry::{HqTool, ToolPolicy};
 use schedule::Schedule;
 
 pub const TOOL: &str = "routine";

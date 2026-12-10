@@ -13,9 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::skill_audit::{Disposition, archive_current, audit_live};
 
-// The registry half lives in `skill_model::shipped`; same names here.
-use crate::skill_model::shipped::SKILL_FILE;
-pub use crate::skill_model::shipped::*;
+use crate::skill_model::shipped::*;
 
 /// Kept when a copy is brought back in step, so earlier versions stay recoverable.
 const ARCHIVE_DIR: &str = "archive";

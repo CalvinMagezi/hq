@@ -26,7 +26,14 @@ const backend: Backend = {
   detach: (pane) => call('terminal_detach', { pane }),
   complete: (typed) => call('terminals_complete', { typed }),
   chooseFolder: async () => null,
+  reveal: async () => undefined,
+  openUrl: async (url) => void ((window as unknown as { __opened?: string[] }).__opened ??= []).push(url),
+  onDrop: async () => () => undefined,
+  setSidebar: async (width) => width,
   show: async (view) => views.forEach((h) => h(view)),
+  current: async () => 'terminals',
+  mods: () => call('mods_view'),
+  setMod: (id, on) => call('mods_set', { id, on }),
   onPane: async (handler) => {
     const source = new EventSource('/events')
     source.onmessage = (m) => handler(JSON.parse(m.data) as PaneEvent)
@@ -40,6 +47,7 @@ const backend: Backend = {
     views.add(handler)
     return () => views.delete(handler)
   },
+  onWaiting: async () => () => undefined,
 }
 
 startPage(backend)

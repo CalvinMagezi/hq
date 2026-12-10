@@ -216,19 +216,12 @@ pub(super) fn record(
     Ok(conn.last_insert_rowid())
 }
 
-/// Runs `f` in one transaction; an error rolls it all back.
+/// Runs `f` in one transaction; an error rolls it all back. It starts with the write lock
+/// (`write_tx`): an action reads the rows it will change before it writes them, and a deferred
+/// transaction doing that is refused with `database is locked` whenever a watcher or another
+/// request commits in between.
 pub(super) fn atomically<T>(conn: &Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    conn.execute_batch("SAVEPOINT topic_action")?;
-    match f() {
-        Ok(v) => {
-            conn.execute_batch("RELEASE topic_action")?;
-            Ok(v)
-        }
-        Err(e) => {
-            let _ = conn.execute_batch("ROLLBACK TO topic_action; RELEASE topic_action");
-            Err(e)
-        }
-    }
+    crate::write_tx::atomically(conn, "topic_action", f)
 }
 
 /// The main chat's id, which every topic belongs to.

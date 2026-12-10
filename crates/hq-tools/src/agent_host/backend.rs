@@ -44,13 +44,20 @@ pub struct EgressDecision {
     pub reason: String,
 }
 
-/// HQ installs a helper or starts its sign-in on that computer (`crate::helper_setup`).
-#[derive(Debug, Clone)]
+/// A command in a pane of its own that belongs to no agent kind: HQ installs a helper or starts
+/// its sign-in on that computer (`crate::helper_setup`), or runs a long command the owner approved
+/// in the background (`host_run` with `background`).
+#[derive(Debug, Clone, Default)]
 pub struct CommandRun {
     /// Pane name: `[a-z][a-z0-9_-]{0,31}`, unique among live panes.
     pub name: String,
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// The folder it runs in; the host's scratch folder when `None`.
+    pub cwd: Option<String>,
+    /// What the host is told about who started it and why (`spawned_by_kind`, `purpose`,
+    /// `label`), shown by a window that lists the host's agents. Display only.
+    pub meta: Vec<(String, String)>,
 }
 
 /// One step of updating a host's own build (`host_update`). The host does the work and answers;
@@ -325,6 +332,43 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
 
     fn installed_programs(&self, _names: &[String]) -> Option<Vec<String>> {
         None
+    }
+
+    /// What the desktop app on this computer shows in its terminals: spaces, folders, the agent in
+    /// each pane and its state, never a terminal's title (`desktop.look`, read-only). Only the
+    /// built-in host can say; a host too old to know the method answers `unknown_method`.
+    fn desk(&self) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot see a desktop app", self.name()),
+        })
+    }
+
+    /// One `desktop.mod_*` method of the desktop app's mods folder on this computer
+    /// (`desktop_mod`). Only the built-in host can; a host too old to know them answers
+    /// `unknown_method`.
+    fn desk_mod(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot take desktop mods", self.name()),
+        })
+    }
+
+    /// One `e2e.*` method of the browser lanes this computer runs (`e2e`). Only the built-in host
+    /// can; a host too old to know them answers `unknown_method`.
+    fn lane(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot run browser lanes", self.name()),
+        })
     }
 
     /// The folder agents started from the web run in by default on this host, created if
@@ -607,6 +651,23 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn installed_programs(&self, names: &[String]) -> Option<Vec<String>> {
         (**self).installed_programs(names)
+    }
+    fn desk(&self) -> Result<serde_json::Value, AgentHostError> {
+        (**self).desk()
+    }
+    fn desk_mod(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).desk_mod(method, params)
+    }
+    fn lane(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).lane(method, params)
     }
     fn workspace(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).workspace()

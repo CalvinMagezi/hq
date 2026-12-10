@@ -75,7 +75,7 @@ export const guides: Guide[] = [
     ],
     wrong: [
       { symptom: 'It does not answer', fix: 'Check the AI key under Settings, AI service and keys. The guide on keys has the usual causes.' },
-      { symptom: 'HQ asks me to approve something', fix: 'A call that changes things outside your Vault and tasks waits for you in the Inbox. Allow once, or decline.' },
+      { symptom: 'HQ asks me to approve something', fix: 'A call that reaches outside your Vault and tasks waits for you on a card in Needs you (the count at the top of the chat). Allow once, or decline.' },
     ],
     doc: { href: '/docs/owner-guide/', text: 'What HQ asks you and why' },
   },

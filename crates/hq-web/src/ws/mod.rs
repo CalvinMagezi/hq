@@ -376,6 +376,7 @@ fn save_reply_message(
     );
     crate::topic_send::add_from_topics(db, &mut reply.meta, &from_topics);
     crate::turn_receipt::add_changed_notes(db, &mut reply.meta, user_message.as_deref());
+    crate::turn_receipt::add_turn(&mut reply.meta, user_message.as_deref());
     let saved = db
         .with_conn(|conn| {
             hq_db::chat::add_message_marked(
@@ -1068,7 +1069,7 @@ impl ChatTurn {
                 (!r.success).then(|| ask::failure_reason(&r.text)),
             ),
             Err(e) => {
-                self.send(json!({"type": "error", "thread_id": self.tid, "content": format!("Session error: {e}")}));
+                self.send(json!({"type": "error", "thread_id": self.tid, "content": hq_agent::failure_words::plain(&format!("{e:#}"), false)}));
                 (
                     String::new(),
                     Some(ask::failure_reason(&format!("Session error: {e}"))),

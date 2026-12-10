@@ -269,12 +269,13 @@ object AlertPoster {
         return Notification.Builder(c, channel).setSmallIcon(HubService.statIcon(c)).setContentTitle(words.title).setContentText(words.body).build()
     }
 
-    internal fun simpleNotice(c: Context, channel: String, title: String, body: String, tap: PendingIntent): Notification = simple(c, channel, title, body, tap)
+    /** [ownWords]: the title is words the owner wrote (a reminder), so it may show on the lock screen like [build] allows for a reminder. */
+    internal fun simpleNotice(c: Context, channel: String, title: String, body: String, tap: PendingIntent, ownWords: Boolean = false): Notification = simple(c, channel, title, body, tap, ownWords)
 
-    private fun simple(c: Context, channel: String, title: String, body: String, tap: PendingIntent): Notification =
+    private fun simple(c: Context, channel: String, title: String, body: String, tap: PendingIntent, ownWords: Boolean = false): Notification =
         Notification.Builder(c, channel).setSmallIcon(HubService.statIcon(c)).setContentTitle(title).setContentText(body)
             .setStyle(Notification.BigTextStyle().bigText(body)).setContentIntent(tap).setAutoCancel(true)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion(c, channel)).build()
+            .setVisibility(if (ownWords) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_PRIVATE).setPublicVersion(publicVersion(c, channel)).build()
 
     internal fun build(c: Context, card: InboxCard, details: Boolean, quiet: Boolean): Notification {
         val needs = card.kind != CardKind.Update

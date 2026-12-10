@@ -211,6 +211,7 @@ fn settings_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         // What HQ remembers: the owner's own page. Owner-only, and Lite does not serve it.
         .route("/api/memory", get(memory_api::list_handler))
         .route("/api/memory/export", get(memory_api::export_handler))
+        .route("/api/memory/saved", get(memory_api::saved_handler))
         .route("/api/memory/{id}", get(memory_api::get_handler))
         .route("/api/memory/{id}/edit", post(memory_api::edit_handler))
         .route("/api/memory/{id}/pin", post(memory_api::pin_handler))
@@ -828,11 +829,18 @@ pub fn create_router(state: Arc<WsState>) -> Router {
 
     let app = router
         // Hashed build chunks: a missing one must 404, not come back as the HTML shell.
-        .nest_service("/assets", ServeDir::new(static_dir.join("assets")))
+        // A `.br` file beside a chunk (the web build makes them for the first screen) is sent as is: nothing
+        // is compressed per request, which on a phone is CPU and battery spent on every cold start.
+        .nest_service(
+            "/assets",
+            ServeDir::new(static_dir.join("assets")).precompressed_br(),
+        )
         // The PWA: static files, and index.html for every client-side route.
         // Added before the layers so they wrap it too.
         .fallback_service(
-            ServeDir::new(&static_dir).fallback(ServeFile::new(static_dir.join("index.html"))),
+            ServeDir::new(&static_dir)
+                .precompressed_br()
+                .fallback(ServeFile::new(static_dir.join("index.html"))),
         )
         .layer(axum::middleware::from_fn(no_cache_shell))
         // Slow mobile links: gzip/brotli the PWA's JS and CSS and every JSON response.
@@ -904,14 +912,28 @@ pub(crate) async fn not_found_json() -> axum::response::Response {
     axum::response::IntoResponse::into_response(error::ApiError::not_found())
 }
 
+/// A hashed build file never changes under its name: a browser or webview keeps it a year and asks
+/// nothing on reload. Without this, the window revalidated every chunk on each open, one round trip
+/// each, and through a phone's link those add up to seconds.
+const IMMUTABLE_ASSET: &str = "public, max-age=31536000, immutable";
+
 /// The PWA shell and its service worker must revalidate on every load, or an
-/// installed app keeps running an old build after a deploy.
+/// installed app keeps running an old build after a deploy. Hashed `/assets/` files are the
+/// opposite: they are kept for good (a missing one is a 404 and is never kept).
 pub(crate) async fn no_cache_shell(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     let is_sw = req.uri().path() == "/sw.js";
+    let is_asset = req.uri().path().starts_with("/assets/");
     let mut res = next.run(req).await;
+    if is_asset && res.status().is_success() {
+        res.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static(IMMUTABLE_ASSET),
+        );
+        return res;
+    }
     let is_html = res
         .headers()
         .get(axum::http::header::CONTENT_TYPE)

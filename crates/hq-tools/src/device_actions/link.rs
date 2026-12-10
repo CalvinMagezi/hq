@@ -12,7 +12,7 @@ use tokio::sync::watch;
 
 use super::spec::DeviceToolSpec;
 use super::store::{DeviceActionStore, Opened, Phase, Timeouts};
-use crate::skills::builtin;
+use crate::skill_model::shipped;
 
 pub const DEVICE_UNREACHABLE: &str = "device_unreachable";
 
@@ -102,7 +102,7 @@ impl DeviceLink {
     /// The refusal to return when the skill that teaches `spec`'s tool is not shipped and
     /// active, or `None`. Fails closed: a tool nobody told the model how to use does not run.
     pub fn skill_gate(&self, spec: &DeviceToolSpec) -> Option<Value> {
-        (builtin::shipped_hash(spec.skill).is_none() || !builtin::is_active(spec.skill))
+        (shipped::shipped_hash(spec.skill).is_none() || !shipped::is_active(spec.skill))
             .then(|| (spec.unavailable)("skill_not_active"))
     }
 

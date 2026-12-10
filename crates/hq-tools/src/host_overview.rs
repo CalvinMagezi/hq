@@ -20,10 +20,10 @@ use crate::agent_host::tools::{agent_rows, managed_names};
 use crate::agent_host::{AgentHostError, AgentInfo, Host, all_hosts, blocking};
 use crate::harness_session as harness;
 use crate::lane_quotas::{self, LaneView, Options};
-use crate::registry::HqTool;
-use crate::util::arg_str;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 use std::sync::Arc;
 
 /// Longest one host gets for all three checks. Native calls are bounded at 15s (quota 25s), so
@@ -80,6 +80,7 @@ enum Stage {
     Version(Result<String, AgentHostError>, DateTime<Utc>),
     Agents(Result<Vec<Value>, AgentHostError>),
     Harnesses(Vec<Value>),
+    Desk(Result<Value, AgentHostError>),
     Quota(QuotaOutcome),
 }
 
@@ -164,6 +165,7 @@ impl Worker {
             .map(|a: Vec<AgentInfo>| agent_rows(&name, &a, &self.managed));
         let _ = self.tx.send(Stage::Agents(agents));
         let _ = self.tx.send(Stage::Harnesses(harness_rows(&self.host)));
+        let _ = self.tx.send(Stage::Desk(self.host.desk()));
         let _ = self.tx.send(Stage::Quota(self.quota()));
     }
 
@@ -227,6 +229,7 @@ struct Gathered {
     version: Option<(Result<String, AgentHostError>, DateTime<Utc>)>,
     agents: Option<Result<Vec<Value>, AgentHostError>>,
     harnesses: Option<Vec<Value>>,
+    desk: Option<Result<Value, AgentHostError>>,
     quota: Option<QuotaOutcome>,
 }
 
@@ -236,6 +239,7 @@ impl Gathered {
             Stage::Version(v, at) => self.version = Some((v, at)),
             Stage::Agents(a) => self.agents = Some(a),
             Stage::Harnesses(h) => self.harnesses = Some(h),
+            Stage::Desk(d) => self.desk = Some(d),
             Stage::Quota(q) => self.quota = Some(q),
         }
     }
@@ -289,6 +293,7 @@ fn host_row(name: &str, got: Gathered, max_age: chrono::Duration) -> Value {
         "agents": agents,
         "agents_error": agents_error,
         "harnesses": if up { json!(got.harnesses) } else { Value::Null },
+        "desk": with_terminals_host(desk_part(up, got.desk), name),
         "quota": quota_part(got.quota, max_age),
     })
 }
@@ -304,6 +309,35 @@ fn agents_part(up: bool, agents: Option<Result<Vec<Value>, AgentHostError>>) -> 
         Some(Err(e)) => (Value::Null, json!(short(&e))),
         None => (Value::Null, json!(MISSING_STAGE)),
     }
+}
+
+/// What the desktop app on the host shows in its own terminals (the owner's shells and the agents
+/// in them, which are not HQ's helpers). `null` for a host that has no desktop app to look at.
+fn desk_part(up: bool, desk: Option<Result<Value, AgentHostError>>) -> Value {
+    if !up {
+        return Value::Null;
+    }
+    match desk {
+        Some(Ok(look)) => look,
+        Some(Err(AgentHostError::Api { code, .. })) if code == "unknown_method" => json!({
+            "app": "unknown",
+            "reason": "this host's program is too old to say what its desktop app shows; update it with host_update",
+        }),
+        Some(Err(AgentHostError::Api { code, .. })) if code == "unsupported" => Value::Null,
+        Some(Err(e)) => json!({ "app": "unknown", "reason": short(&e) }),
+        None => json!({ "app": "unknown", "reason": MISSING_STAGE }),
+    }
+}
+
+/// Where to look at those terminals and type into them: the host named `<host>:desk`, which
+/// `host_agents`, `host_read` and `host_send` take like any other. Said only where the app is
+/// (or lately was) there.
+fn with_terminals_host(mut desk: Value, host: &str) -> Value {
+    let app = desk.get("app").and_then(Value::as_str).unwrap_or_default();
+    if matches!(app, "running" | "stale") {
+        desk["terminals_host"] = json!(format!("{host}{}", super::agent_host::DESK_SUFFIX));
+    }
+    desk
 }
 
 fn quota_part(quota: Option<QuotaOutcome>, max_age: chrono::Duration) -> Value {
@@ -414,7 +448,7 @@ impl HqTool for HostOverviewTool {
         "host_overview"
     }
     fn description(&self) -> &str {
-        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits."
+        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, what the desktop app on that computer shows in the owner's own terminals (`desk`: spaces, folders, the agent in each pane and its state, never terminal titles; `app` is running, stale or not_running; where the app is, `terminals_host` names the host to read and type into those terminals with: host_agents, host_read and host_send take it), which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -465,7 +499,11 @@ pub fn create_host_tools_with_extras(db: Arc<Database>) -> Vec<Box<dyn HqTool>> 
     tools.push(Box::new(crate::host_update::HostUpdateTool::new(
         db.clone(),
     )));
-    tools.push(Box::new(crate::host_run::HostRunTool::new()));
+    tools.push(Box::new(crate::desktop_mod::DesktopModTool::new()));
+    tools.push(Box::new(crate::e2e::E2eTool::new()));
+    tools.push(Box::new(
+        crate::host_run::HostRunTool::new().with_db(db.clone()),
+    ));
     tools.push(Box::new(crate::my_tool::MyTool::new(db.clone())));
     tools.push(Box::new(crate::pr_merge::PrMergeTool::new(db)));
     tools

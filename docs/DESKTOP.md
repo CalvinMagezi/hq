@@ -1,18 +1,19 @@
 ---
 audience: owner
 order: 30
-summary: "HQ Hub, the Mac app that starts HQ, pairs your phone and lists your helpers."
-updated: 2026-11-19
+summary: "The Mac app: HQ's chat, Needs you and notes, your own terminals, pairing and helpers in one window."
+updated: 2026-12-08
 ---
 
 # The desktop app
 
-The first desktop in the Native Bridge sprint ([plan](plans/native-bridge-sprint.md), workstream
-W5). A small Tauri 2 app that is the laptop's one app for HQ: it starts and stops the local
-host, shows the QR code that pairs a phone or another computer, takes the six digits the other
-device shows, and lists and revokes paired devices. While it is on, its bridge also offers this
-laptop's coding-agent host to the phone and reaches the phone's web app. The web app
-(`apps/hq-web`) is its main window, and when a phone is the hub it shows the phone's copy.
+AgentHQ for the Mac is one window for everything HQ does on a laptop: HQ's chat, Needs you and your
+notes and topics, your own terminals (the first stage of leaving third-party terminal managers, with
+nothing sent anywhere), the coding helpers on this computer, and the pairing that links it to your
+phone. It is a small Tauri 2 app. It starts and stops the local host, shows the QR code that pairs a
+phone or another computer, takes the six digits the other device shows, and lists and revokes paired
+devices. While it is on, its bridge also offers this laptop's coding-agent host to the phone and
+reaches the phone's web app (`apps/hq-web`), so when a phone is the hub the chat you see is the phone's.
 
 Threat model, listeners and the web view's limits: [security/DESKTOP.md](security/DESKTOP.md).
 Pairing itself: [PAIRING.md](PAIRING.md).
@@ -21,18 +22,52 @@ Pairing itself: [PAIRING.md](PAIRING.md).
 
 | Screen | What you can do |
 |---|---|
-| This computer | What HQ is doing on this computer, in one card: working, ready, slow to start, stopped (with what the log says), locked after too many starts, or waiting on a held port. Start, Open HQ, Stop (a red confirmation when helpers are working, a green one otherwise) and Restart for a slow start. A switch that starts HQ when HQ Hub opens, the `hq` program in use with **Change…** (a file panel, or a pasted path), and the log of the last run with Copy details. A locked host is cleared with **Allow helpers again**, which runs `hq host unlock`. |
+| This computer | What HQ is doing on this computer, in one card: working, ready, slow to start, stopped (with what the log says), locked after too many starts, or waiting on a held port. Start, Open HQ, Stop (a red confirmation when helpers are working, a green one otherwise) and Restart for a slow start. A switch that starts HQ when the app opens, the `hq` program in use with **Change…** (a file panel, or a pasted path), and the log of the last run with Copy details. A locked host is cleared with **Allow helpers again**, which runs `hq host unlock`. |
 | Devices | Switch the app on for paired devices, show a pairing code (QR and the `hqpair://` link), type the six digits the other device shows, list paired devices, revoke one. While the app is on it also lists what it shares with paired devices and the forwards it opened, with "running elsewhere" for a forward whose port another process already holds. |
 | Helpers | The coding helpers on this computer, the ones waiting for you first, with a count on the tab. Each helper has its own page (see "Helpers"). The app posts no macOS notice for an HQ helper: the owner hears from HQ, not from helpers. (The agents in your own terminals are a different thing; see "Terminals".) |
 
 The app is one window, named AgentHQ in the Dock, Finder and title bar. The left column is always
-there: HQ's own places (Chat, Needs you, Notes and topics, This computer), then your Spaces and
-Agents. Choosing an HQ place covers the right-hand part of the window with it; choosing a space, an
-agent or a terminal key brings the terminals back. "Chat", "Needs you" and "Notes and topics" are HQ's
-web app (`/chat`, `/inbox`, `/notes`; Option Cmd 2, 3 and 1), and "This computer" is the control page
-described above. Behind the scenes they are three web views in the one window, each with the
+there and is the only navigation: HQ's web app shows no rail or bottom bar of its own inside the window
+(the shell hides them, `ONE_NAVIGATION_SCRIPT` in `crates/hq-desktop/src/window.rs`; the page's own
+header, with Search, the balance and the gear that leads to Settings, stays). At its top sit two segments,
+**Front office** and **Back office**. Each office has its own places, and a place is in exactly one:
+
+| Office | Places | Below them |
+|---|---|---|
+| Front office | Chat, Needs you, Notes and topics (the web app: `/chat`, `/inbox`, `/notes`; Option Cmd 2, 3 and 1) | nothing: this is where you talk to HQ and read what it knows |
+| Back office | Overview, Terminals, Tasks (`/tasks`), Browser tests, This computer (the control page described above) | your Spaces, Agents and Helpers |
+
+Each office remembers where you were, so switching lands you back there (kept in the window's own storage,
+not in `~/.hq`). Option Cmd 0 switches. In the front office the Back office segment carries a
+small number when agents or helpers are waiting at a question, so the back office is never out of sight.
+Choosing a place covers the right-hand part of the window with it; choosing a space, an agent or a terminal
+key brings the terminals back. Behind the scenes they are three web views in the one window, each with the
 limits it had as a window of its own (`docs/security/DESKTOP.md`, section 11). The web app opens `/`,
-`/chat`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` and nothing else. Closing the window leaves the app
+`/chat`, `/tasks`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` and nothing else.
+
+**Overview** is the back office's first place, a panel of the Terminals page: every agent in your terminals
+and every helper HQ started, in one list. Rows are grouped Needs you, Working, Finished its turn, Idle and
+Ended (empty groups are left out), those waiting or working the longest first. Each row says who started it
+(a helper: Started by HQ, by another coding session, from a Claude connector; a terminal: its space), what
+it was started for when that was said, its folder, and how long it has been in that state, in words and not
+colour alone. Clicking a row goes to the terminal, or opens the helper's live view where Take over lives.
+With nothing running it says so calmly. It reads only what the terminal host already reports, so HQ's task
+list (who works on which task) stays in Tasks.
+
+**Browser tests** is a panel of the Terminals page. A browser lane is one file,
+`~/.hq/desktop/lanes/<id>.json`, which whatever runs the lane writes atomically (write a temporary file, rename
+it over) and keeps for a day after it ends. Fields: `engine` (`ekyuma` or `chromium`), `title`, `target` (an
+origin), `state` (`starting`, `running`, `waiting`, `passed`, `failed`, `stopped`), `step`, `steps_done`,
+`steps_total`, `started_at` and `ended_at` (unix seconds), `started_by` (`hq`, `helper:<name>` or `owner`),
+`trace` and `frame` (absolute paths) and `pane` (the terminal or helper that drives it). The shell reads the
+folder on every look (`crates/hq-desktop/src/terminals/lanes.rs`), treating every field as untrusted: text is
+cut to length, `target` keeps only scheme, host and port, a file that is too large, a link or not JSON is
+skipped, and the file name is the lane's id. The panel lists the lanes (waiting for you first, then running,
+then a failure, then the rest) with their engine, target, step, progress, who started them and a Copy trace
+path button; a lane with a `pane` opens that terminal or helper. Frames are not drawn yet. With no lane the
+panel lists the terminals and helpers on this Mac whose title or starter names Playwright, Cypress, Selenium,
+Puppeteer, e2e or Ekyuma, says plainly that this is a guess from words and not a test result, and offers
+**Ask HQ to run them** (copies the request and opens Chat) and **Open a terminal**. Closing the window leaves the app
 running (your phone's link and your shells stay up); the Dock icon brings the window back.
 On the first start after the rename, Claude Desktop entries that point at the old `HQ.app` path are
 rewritten to the new one (a dated `.bak` copy is kept) and the Helpers tab says which.
@@ -56,9 +91,31 @@ terminals back in front of an HQ view.
 
 **Notices.** When an agent in one of your terminals stops to ask you something, or finishes after at
 least fifteen seconds of work, and you are not looking at that pane, macOS shows a notice ("Claude
-needs you", "in hq"). It names the agent and the space, never anything the agent printed, comes from
-`osascript` (so it is shown as Script Editor) and goes nowhere else. The same pane is not announced
+needs you", "in hq"). It names the agent and the space, never anything the agent printed, is posted as HQ
+itself (HQ's name and icon, listed under System Settings, Notifications; the first start asks once
+for permission, and "Don't allow" is respected) and goes nowhere else. Only a bare binary from
+`cargo run`, or a notice macOS refuses, falls back to `osascript`, which can only show as Script Editor. The same pane is not announced
 twice within thirty seconds. It keeps working with the window closed.
+
+Several at once are one notice: news waits four seconds for company, so four agents that stop together read
+"4 agents need you" ("Claude in hq, Codex in api and 2 more"), and needing you and finishing are said apart.
+A click shows the pane (the first one, for a group). A notice for a question you then answer, or open,
+is taken off the screen, and a group stays while anyone in it still waits. Everything is stacked together
+in Notification Center. The Dock icon shows how many of your terminals wait for you, plus what waits in HQ's Needs you (the web app leads its page title with it, "(3) Chat · HQ", and the app reads that while the HQ page is open), whatever the choice
+below. On This computer, Notices chooses how much to hear (needs me or finished, only when an agent needs
+me, or none) and whether it makes a sound; the choice is `~/.hq/desktop/notices.json`. When macOS has not
+been answered or says no, the same place says so and, for a refusal, opens System Settings.
+
+**HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
+
+**Left waiting.** A notice is for when you are at the Mac. If an agent in your terminals has stopped to ask you something and
+been left for ten minutes, HQ also raises one item in Needs you ("Claude in kola has waited 12 min for you"), so a question
+waiting at the Mac is not lost while you are away. HQ asks the Mac's host every few minutes what the terminals show
+(`desktop.look`, without terminal titles); the item names the agent kind, the space and the computer, never what the agent
+printed, and is shown on your own devices only. It is a quiet Fyi item, not a counted decision, and it shares the daily
+budget of HQ's own nudges (three), so on a busy day it can be dropped. It leaves by itself when the agent moves on or the
+terminal closes, even if you dismissed it, so the next wait is raised again. It needs the desktop app running (an old or
+missing note changes nothing) and a Mac host with this build.
 
 | Key | Does |
 |---|---|
@@ -66,10 +123,19 @@ twice within thirty seconds. It keeps working with the window closed.
 | Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last. Always, whatever the window is showing |
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
 | Option Cmd 1, 2, 3 | Notes and topics, Chat, Needs you |
+| Option Cmd 0 | Switch between the front office and the back office |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
+| Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
 | Shift Cmd `[` and `]` | The previous and next terminal |
+| Cmd and left or right arrow, Cmd Backspace | Inside a terminal: start of the line, end of the line, delete to the start of the line (what Terminal and Ghostty do) |
+| Option and left or right arrow, Cmd K | Inside a terminal: back or forward one word (`ESC b`, `ESC f`, which zsh and Claude Code both take), and clear the terminal's scrollback (`terminals/keys.ts`) |
+| Cmd F, Cmd G, Shift Cmd G | Inside a terminal: find in its scrollback (a bar in the pane's top right), next match, previous match. Escape closes the bar |
+| Cmd click on a web address | Opens it in the browser. Only http and https; the app checks the text again (`terminals/links.rs`) because it came from a program's output |
+| Cmd End, Cmd Home | Inside a terminal: scroll to the newest output, or to the oldest. A terminal scrolled up also shows a small "Newest" button in its corner |
+| Cmd +, Cmd -, Cmd 0 | Text size of every terminal: larger, smaller, back to normal. It is remembered, and is added to the size a desktop mod sets |
+| Right-click in a terminal | A short menu: Copy (when text is selected), Select all, Find, Clear scrollback. Paste is Cmd V |
 | Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
 
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
@@ -86,7 +152,27 @@ shells are gone and each pane starts a fresh one in its folder.
 The layout is `~/.hq/desktop/terminals.json` (owner-only, written whole and swapped into place). A file
 that cannot be read is set aside as `terminals.json.bad` and the window starts empty. The window talks to
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
-telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant, and the window draws your layout before the host answers.
+telemetry) draws the screen, with its WebGL renderer, which the strict CSP requires. Output reaches the page in joined bursts (`terminals/batch.rs`: a typed key's echo is never held, a flood goes out about every 8 ms), the last eight terminals you left stay attached out of sight so Cmd 1 to 9 is instant (one that is sent more than 4 MB while out of sight stops listening, and is painted from the host's copy when you come back: a build log in a background tab no longer costs a core), and the window draws your layout before the host answers.
+
+### Helpers in the sidebar
+
+Under Agents, a Helpers section lists the helpers HQ runs on this computer (the machine's own host,
+`~/.hq/run/host`, not the terminals' host), grouped by who started them: "Started by HQ" (its chat, a question put to it, its own task work), "Started by
+another coding session" (over MCP), "Started from a Claude connector", or under the name of the helper that
+started it. Nobody starts a helper by hand any more, so no group says "you". The note about who started a
+helper is kept by the host (`meta` on `agent.spawn`), written with the start; a helper nobody described shows
+under "Unknown starter".
+
+When two or more agents (in your terminals or HQ's helpers) stand in the same folder and at least one is
+working, the space for that folder gets a small amber "2 agents" tag (an amber ring on the folded rail), and
+its tooltip names them. It is only a hint; two agents in one folder is often on purpose.
+
+Click a helper to watch its terminal. The view opens over the stage at the size the helper has (the app
+attaches without a size, so it never resizes someone else's terminal) and takes no typing: keys are dropped
+in the page and refused again in the app (`AppError::ReadOnly`). **Take over** attaches again at the size of
+the box, from then on typing goes to the helper (HQ may still send it input too), and Close ends the view while
+the helper keeps working. Helper panes are the ids `h:<name>` in the same terminal commands, so no new
+command or permission was added.
 
 To try the window in an ordinary browser, without the app: build the page with `bun run build:ui` in
 `apps/desktop`, bundle `ui/dev/terminals-http.ts` over `ui/dist/terminals.js`, and run
@@ -105,6 +191,10 @@ one space share its folder and branch. `hq space --json` prints the same for a s
 computer, holds only what the sidebar already shows, and carries each terminal's own title as plain data. Without the
 app running the note goes stale and `hq space` says so.
 
+HQ reads the same notes through this computer's host (`desktop.look`, read-only, without the titles), so `host_overview`
+can answer "what is my Mac doing?" from the phone: each space, the agent in each pane, and whether it works, waits for
+you or sits idle.
+
 For Claude Code there is an opt-in switch, **This computer, Agents know about each other**. It adds three hooks to
 `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`): a session that starts beside other agents is told who
 they are (`hq space hook session-start`), and every write is noted (`post-edit`) so an agent about to edit a file another
@@ -112,6 +202,30 @@ agent wrote in the last ten minutes gets a heads-up (`pre-edit`). The hooks only
 any problem is silence. The first change keeps the file as it was beside it (`settings.json.hq-backup`); a file that does
 not parse is left alone; turning the switch off removes exactly these entries. The app never changes that file except
 when you press the switch.
+
+### Mods
+
+A desktop mod is one small JSON file in `~/.hq/desktop/mods/` that changes this window: its colors
+and terminal font size, and buttons (each with an optional key such as Shift Cmd U) that type one
+command into one of your terminals when you press them. The format is in
+[DESKTOP_MODS.md](DESKTOP_MODS.md).
+
+A new file shows a box at the top of the sidebar that says, in plain sentences, everything the mod
+does, with **Turn on** and **Not now**; nothing applies before you press Turn on. The window looks at
+the folder every second or two, so a saved change shows at once. A change to colors or names applies
+straight away; a new or changed command asks again ("Evening changed a command") and the mod is off
+until you answer. A file that is not a mod is named with its first problem. When two mods are on, the
+one turned on last paints the colors, and a key the first already took stays with the first. With the
+sidebar folded the boxes and buttons are hidden, and the keys still work.
+
+HQ can change your window from chat with the `desktop_mod` tool: it writes one mod through the Mac's host (`desktop.mod_put`) after you approve a card that says in plain sentences what the file does and shows the whole file. HQ can undo it, turn it off or remove it without asking. If the Mac is off, nothing is written and HQ says so; ask again when it is on.
+
+### Where the window was
+
+`~/.hq/desktop/window.json` keeps the window's last ordinary frame, whether it was full screen or
+zoomed, and which page covered the stage. The window opens there again; a frame whose title bar is on
+no attached screen opens in the middle of the main screen instead. A first start, with no terminal
+yet, still opens on This computer.
 
 ## The phone as the hub
 
@@ -257,6 +371,7 @@ example `open hq://chat`.
 | `hq://chat` | The chat |
 | `hq://inbox` | The inbox |
 | `hq://inbox/<id>` | One inbox item |
+| `hq://terminals/<pane>` | That terminal's space and tab |
 
 Any web page or program can send a link, so nothing else is accepted: no query, no other page and
 no action. An unknown link only brings the app forward. A link never starts the host or switches
@@ -351,6 +466,109 @@ The bundle identifier is `online.agenthq.desktop`. WebKit keeps the HQ window's 
 identifier, so a build with the earlier placeholder (`dev.hq-oss.desktop`) asks you to sign in
 once more.
 
+## Updates
+
+Every release on main carries the Mac app as well as `hq`. The Release workflow builds `AgentHQ.app`
+on a macOS runner (no secrets), signs it ad hoc and packs it as
+`hq-desktop-<version>-darwin-aarch64.tar.gz`. A job that runs no build code then writes
+`desktop-channel.json` (`scripts/release/desktop-channel.sh`), signs it with the release's minisign
+key and attaches it to the release and to `channel-main`:
+
+```json
+{
+  "schema": 1, "version": "0.9.1-main.N", "tag": "v0.9.1-main.N", "git_sha": "<40 hex>",
+  "seq": 1765170000, "issued_at": "2026-12-08T05:00:00Z",
+  "app": { "name": "hq-desktop-0.9.1-main.N-darwin-aarch64.tar.gz", "url": "...", "sha256": "...", "size": 0 },
+  "hq":  { "name": "hq-0.9.1-main.N-darwin-aarch64.tar.gz", "url": "...", "sha256": "...", "size": 0 }
+}
+```
+
+The `hq` entry is copied from the release's signed `manifest.json`, so one signature pins both
+downloads. `seq` is the signing time and only rises, so the app refuses a replayed older description.
+This is the same trust as the phone's `android-channel.json`; there is no second key and no Tauri
+updater. A release whose macOS runner never started carries no app and leaves the channel where it
+was.
+
+### In the app
+
+`crates/hq-desktop/src/update/` reads that description 10 seconds after the app opens and then every
+hour (30 minutes after a failure; Check for Updates in the app menu looks at once). When it names a
+newer build, both tarballs are downloaded, checked against the signed hashes and unpacked in the
+background: `hq` into `~/.hq/desktop/update/` (run once with `--version` to make sure it is that
+release), the app beside the live one as `AgentHQ.app.new.noindex` with a receipt
+`AgentHQ.app.new.json`. Only then does the sidebar show **Update to main.N**.
+
+The tap:
+
+1. If helpers are working in this Mac's host it says how many and asks once more (they resume after,
+   but whatever they were in the middle of stops).
+2. Each `hq` copy `install-hq.sh` keeps (`~/bin/hq`, `~/bin/hq-bridge`, `~/.local/bin/hq`, plus the
+   program the app was pointed at) that is a plain file of yours is replaced with one rename, signed
+   with this Mac's HQ identity first (`hq host sign`), the old one kept as `<file>.previous`. Links and
+   root-owned files (`/usr/local/bin/hq`) are left alone.
+3. The launchd jobs those copies run (`com.agent-hq.hq-all`, `com.agent-hq.bridge`, `com.hq.host`)
+   are restarted with `launchctl kickstart -k` when they are loaded.
+4. The bundle is swapped (the live one moved to `AgentHQ.app.old.noindex`, put back if the second
+   rename fails), a small `sh` waits for the app to exit and `open`s it again, and the app quits the
+   usual way.
+5. The new app says **Updated to main.N** once and deletes the old bundle and the downloads.
+
+**The terminal host moves with the app, and everything in it is resumed.** macOS keeps a running
+program alive after its file is replaced, so left alone the terminals would stay on the old build. A
+shell cannot move from one process to another, so the update moves the *conversation*, not the process
+(`crates/hq-desktop/src/terminals/handover.rs`). The reopened app, at start and before any pane opens
+(the panes wait behind a gate):
+
+1. looks at each pane of the old host: which agent runs in it (Claude Code, Codex, OpenCode), its
+   command line and the folder it is really in (not the one the pane started in), and saves that as
+   `~/.hq/desktop/resume.json` (mode 0600, kept 15 minutes) before anything is ended;
+2. sends SIGTERM to the old host, which saves its list of shells and ends them, and waits until it is gone
+   (20 seconds; if it will not end, nothing was lost and the plan is dropped);
+3. starts the host from the new `hq`, starts every remembered shell again (spaces, tabs and folders
+   come back by name), and types each agent's resume line into its shell: `claude --continue`
+   (`claude --resume` when several Claude panes share a folder, so each picks its own), `codex resume
+   --last`, `opencode --continue`, with `cd '<folder>' &&` first when the agent was not in the folder
+   its pane started in. Only the flags that decide how much Claude may do (`--dangerously-skip-permissions`,
+   `--model`, `--permission-mode`) are kept; session ids and anything else are never retyped.
+
+If the app is quit or crashes between 2 and 3, the next start finds the plan and finishes. A pane that
+opens while the host is down (the old "host unreachable: No such file" error) starts the host again
+itself and attaches. A turn in the middle of an answer is cut short, which is why the Update tap asks
+once more when terminal agents or helpers are working. The line the sidebar shows after the update says
+how many terminals are back and how many agents resumed, and lists any that could not be.
+
+#### Everything in step
+
+Several things on one Mac can each be on a different build, and the sidebar says which. The app's
+menu has **Versions on This Mac…**; the **Up to date** answer of Check for Updates opens it too, and
+it opens by itself after an update. Each line is the app, each `hq` copy the update owns, the terminal
+host, the helper host and the MCP connections, with a build and, when one is behind, what moves it:
+
+| Piece | Moved by the Update tap | If it is behind |
+|-------|-------------------------|-----------------|
+| App, `hq`, bridge, `com.hq.host` service | yes (replaced, signed, restarted) | the next Update |
+| Terminal host | yes, by the reopened app: shells come back, agents resume | the **Move it now** button |
+| Helper host | yes (restarted, its helpers resume) | within a minute of having nothing open |
+| `hq mcp-serve` held by Claude Code, Cursor and the like | no | when you restart that tool (the app never ends one: that would cut a live session's tools) |
+
+After the tap the sidebar says what is left, in two kinds. A piece that **needs fixing** (an `hq` copy the
+tap could not replace, a host that does not answer) shows in red as "· N to fix". A piece that **waits on
+purpose** (a terminal host with terminals open, an MCP connection a tool is holding) shows in amber in the
+list and as a quiet "· terminal host catches up later" in the sidebar: it is not a fault, and the line
+says so in words. The hover text lists what was replaced and restarted.
+
+Two buttons sit under the list when something is behind:
+
+- **Move it now (the 5 open terminals come back)** on the terminal host: the same move the update makes,
+  for a host that stayed on the old build. The first tap only arms it ("Move it now? Click again", for 8
+  seconds); the second does it and says how many terminals are back and which agents resumed.
+- **Ask HQ about this** copies the situation as a question (what is behind, what is open, "do not restart
+  anything without asking me") and opens Chat; paste it there. Nothing is sent by the app itself.
+
+Updates are off for a copy outside an Applications folder (a build run from `target/`) and when
+`HQ_DESKTOP_NO_UPDATE` is set. A build from source is offered the release, which is how it gets onto
+this path. Nothing leaves the Mac but the GETs to the release host.
+
 ## What a release still needs
 
 1. A real icon (`src-tauri/icons` holds a placeholder).
@@ -360,9 +578,8 @@ once more.
 3. The Apple secrets in the `desktop-release` environment. Until they exist, notarization has not
    been run end to end.
 4. Where the DMG is published. The workflow keeps it as a run artifact for now.
-5. A decision on updates. The host updates itself from signed releases (`UPDATE_SYSTEM.md`); the
-   app does not, and a Tauri updater would be a second update path to secure. Until then a new
-   version is a new download.
+5. A stable signature for the app itself: it is signed ad hoc, so macOS may ask again for anything it
+   was allowed before after an update. The `hq` copies are signed with the HQ identity.
 6. Universal binary (`--target universal-apple-darwin`) if Intel Macs matter. The workflow builds
    for Apple silicon only.
 7. The relay decision from the sprint plan: n0's public relays are for development and testing,

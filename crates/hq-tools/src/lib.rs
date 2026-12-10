@@ -30,7 +30,9 @@ pub mod context_gateway;
 pub mod convert;
 pub mod copilot_credits;
 pub mod deliver;
+pub mod desktop_mod;
 pub mod device_actions;
+pub mod e2e;
 pub mod external_runner;
 pub mod finance;
 pub mod github;
@@ -90,9 +92,5 @@ pub mod vault_repair;
 pub mod wake;
 pub mod write_policy;
 
-// These modules now live in `hq-tool-api` (they depend only on `hq-core`). Re-exported under the
-// same names so `hq_tools::registry::...` and `crate::registry::...` keep resolving.
-pub use hq_tool_api::{registry, util};
-
 pub use external_runner::run_external_cli_harness_strict;
-pub use registry::{HqTool, ToolRegistry, ToolSummary};
+pub use hq_tool_api::registry::{HqTool, ToolRegistry, ToolSummary};

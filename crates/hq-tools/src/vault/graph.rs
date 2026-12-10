@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use super::{validate_path, validate_path_in_vault};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Turns a search query into a vector with the model the notes were embedded with.
 pub type QueryEmbedder =
@@ -217,7 +217,7 @@ impl HqTool for VaultSearchTool {
                     .get(&r.note_path)
                     .map(|mtime| humanize_age(now, *mtime));
                 let related_paths = related.get(&r.note_path).cloned().unwrap_or_default();
-                json!({
+                let mut hit = json!({
                     "path": r.note_path,
                     "title": r.title,
                     "notebook": r.notebook,
@@ -227,7 +227,31 @@ impl HqTool for VaultSearchTool {
                     "tags": r.tags,
                     "last_touched": last_touched,
                     "related": related_paths,
-                })
+                });
+                // A hit has no text to read, so only what the name and the date say can be told
+                // here (a model's insight note, a dated snapshot, a long-untouched note); the
+                // full check runs when the note is read.
+                if let Some(secs) = mtimes.get(&r.note_path)
+                    && let Some(modified_at) = chrono::DateTime::from_timestamp(*secs, 0)
+                {
+                    let facts = hq_memory::note_freshness::NoteFacts {
+                        path: &r.note_path,
+                        title: &r.title,
+                        content: "",
+                        modified_at,
+                        status: None,
+                        superseded_by: None,
+                    };
+                    if let Some(marks) = hq_memory::note_freshness::assess(
+                        &facts,
+                        &[],
+                        chrono::Utc::now().date_naive(),
+                    ) && let Some(obj) = hit.as_object_mut()
+                    {
+                        obj.insert("freshness".into(), marks.to_json());
+                    }
+                }
+                hit
             })
             .collect();
 

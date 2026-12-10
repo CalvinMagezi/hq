@@ -223,7 +223,7 @@ reference to them in old notes or skills as stale:
   touchpoint generators (morning brief, digest composer and similar), and the
   CodeProposal approve-and-run path.
 - The Cursor and Claude Code singleton tools (replaced by `harness_session`),
-  browser and computer-use automation, the Chrome extension bridge, and the
+  browser and computer-use automation (one bounded exception: the owner's own-apps e2e test lane, `docs/plans/e2e-browser-testing-and-desktop.md`), the Chrome extension bridge, and the
   desktop, mobile, WhatsApp and Obsidian clients.
 - Plan mode (`PermissionMode::Plan`, `SessionMode`): HQ plans in tasks and the vault before it executes.
 - `hq-audio` (voice transcription), `hq-company` (company registry and secret
@@ -246,7 +246,7 @@ a document.
 | `hq-llm` | LLM provider trait, OpenRouter, Ollama, backend chains |
 | `hq-agent` | Session loop, sub-agents, coding tools, governance, 5-layer context engine (`context/`) |
 | `hq-tools` | HQ tools (vault, tasks, skills, agents, harness sessions, web, git), registered in `crates/hq-mcp/src/registry.rs::create_default_registry()`. Its modules are layered: `crates/hq-tools/layers.toml` gives each top-level module a layer and `tests/layering.rs` fails when one reaches up to a higher layer outside `allowed_back_edges`, a list that only shrinks (a new module needs a layer; measure with `python3 -I scripts/ci/module-graph.py`) |
-| `hq-tool-api` | The `HqTool` trait and `ToolRegistry` (`registry`), shared helpers (`util`). Depends only on `hq-core`; `hq-tools` re-exports every module, so `hq_tools::registry::...` still works |
+| `hq-tool-api` | The `HqTool` trait and `ToolRegistry` (`registry`), shared helpers (`util`). Depends only on `hq-core`; name it as `hq_tool_api::...` (`hq-tools` no longer re-exports the modules) |
 | `hq-tools-office` | The `office_file` tool (make a document in the vault smaller), over `hq-suite-adapter`. Split out of `hq-tools` so a change in the HQ Suite no longer rebuilds every tool; `hq-mcp` builds it under its `suite` feature. The tool's name and the actions that move an original are in `hq-tool-api::office` (re-exported as `hq_tools::office`) |
 | `hq-tools-web` | The web tools (`web`: search, fetch, the engine pool), the remote MCP bridge (`remote_mcp`) and `imagegen`, split out of `hq-tools`; consumers import `hq_tools_web::...` directly |
 | `hq-tools-coding` | The coding tools (`coding`: read, write, edit, search, git, shell) and the file-edit engine under them (`file_edit`), split out of `hq-tools`; consumers import `hq_tools_coding::...` directly |
@@ -264,6 +264,7 @@ a document.
 | `hq-gate` | Signed TCP transport for the host gate over a private tunnel (Ed25519 challenge, unix only); used by `hq host serve` and the `tcp` host transport |
 | `hq-net` | `hq net`: the WireGuard private plane (key and subnet setup, peer store, device configs, QR) and `hq-net-apply`, the Linux-only strict-grammar root applier. Root-only code is `cfg(target_os = "linux")`, never `cfg(unix)` |
 | `hq-pack` | Deployment pack manifest types and validator: a pack is one `pack.yaml` (look, words, narrowing, a few defaults), checked as untrusted input. Leaf crate, nothing loads a pack yet; see `docs/PACKS.md` |
+| `hq-mods` | Desktop mods: format (theme, actions, panels), checker, plain-words summary, and the mods folder with the owner's answers (`folder`, re-exported as `hq_desktop::mods`); data only, a leaf crate over `hq-pack`'s contrast check. See `docs/DESKTOP_MODS.md` |
 | `hq-bridge` | Native Bridge pairing over iroh: a one-time ticket shown as an `hqpair://` link and QR code, a throwaway endpoint per ticket, six digits typed on the host, the paired list in `hq-db`, reconnect by key, revocation pushed to open connections. Library only: nothing listens until a caller starts a `Bridge` or opens a ticket |
 | `hq-desktop` | The desktop app's logic with no GUI dependency: the host's lifecycle (stops only the child it started), pairing on `hq-bridge` (digits compared in Rust, revoke through the one running bridge), Connect Claude over HQ's own connector routes, and the loopback proxy (loopback only, Host and Origin checks, adds no credential). The Tauri shell in `apps/desktop` is a thin layer over it and is not a member of this workspace |
 | `hq-tunnel` | A userspace WireGuard peer for a phone (boringtun and smoltcp, no `VpnService`): serve and reach maps between the tunnel and loopback, join-text parser, status file. Library only so far |

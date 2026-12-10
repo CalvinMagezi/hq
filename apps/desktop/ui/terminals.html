@@ -10,23 +10,34 @@
 <body>
   <div id="app">
     <aside id="side">
+      <div id="side-grip" role="separator" aria-orientation="vertical" title="Drag to resize, double-click to reset"></div>
+      <div id="side-top">
+        <div id="offices" role="tablist" aria-label="Office"></div>
+        <button type="button" id="toggle-side" class="icon" aria-label="Collapse sidebar"></button>
+      </div>
       <section class="side-block side-hq">
         <div id="hq-views"></div>
       </section>
-      <section class="side-block side-spaces">
-        <div class="side-head"><span>Spaces</span><button type="button" id="add-space" class="icon" title="New space (Cmd N)" aria-label="New space">+</button></div>
+      <section id="mods" class="side-block back-only" hidden></section>
+      <section class="side-block side-spaces back-only">
+        <div class="side-head"><span>Spaces</span><button type="button" id="add-space" class="icon" title="New space (Cmd N)" aria-label="New space"></button></div>
         <div id="new-space" hidden>
           <input id="new-space-input" type="text" spellcheck="false" autocomplete="off" placeholder="Folder, such as ~/Documents" aria-label="Folder for the new space">
-          <button type="button" id="choose-folder" class="choose">Choose in Finder… <kbd>⌘O</kbd></button>
+          <button type="button" id="choose-folder" class="choose"><span class="choose-label">Choose in Finder…</span><kbd>⌘O</kbd></button>
           <p id="new-space-error" class="error"></p>
           <div id="new-space-list"></div>
         </div>
         <div id="spaces"></div>
       </section>
-      <section class="side-block side-agents">
+      <section class="side-block side-agents back-only" id="agents-block">
         <div class="side-head"><span>Agents</span><em id="agent-count"></em></div>
         <div id="agents"></div>
       </section>
+      <section class="side-block side-helpers back-only" id="helpers-block" hidden>
+        <div class="side-head"><span>Helpers</span><em id="helper-count"></em></div>
+        <div id="helpers"></div>
+      </section>
+      <div id="side-state" hidden><span class="state-dot"></span><span id="side-state-text"></span><button id="side-state-act" type="button"></button></div>
       <footer id="side-foot"></footer>
     </aside>
     <main id="main">
@@ -35,6 +46,18 @@
         <div id="status"><span id="working"></span><span id="clock"></span></div>
       </header>
       <div id="stage"></div>
+      <div id="helper-view" hidden>
+        <div id="hv-bar">
+          <span id="hv-mark"></span>
+          <span id="hv-title"></span>
+          <span id="hv-state"></span>
+          <button id="hv-take" title="Type into this helper yourself">Take over</button>
+          <button id="hv-close" title="Close this view. The helper keeps working">Close</button>
+        </div>
+        <div id="hv-body"></div>
+      </div>
+      <div id="fleet-view" class="panel" hidden></div>
+      <div id="tests-view" class="panel" hidden></div>
       <div id="empty" hidden>
         <p>No terminals yet.</p>
         <p class="muted">Press Cmd N to open a folder.</p>

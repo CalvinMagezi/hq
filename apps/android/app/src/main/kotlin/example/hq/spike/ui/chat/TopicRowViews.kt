@@ -114,7 +114,7 @@ fun TopicMarkerView(item: TopicItem.Marker, onOpen: OpenTopic, modifier: Modifie
     val messages = messagesWords(item.count)
     val label = stringResource(R.string.topic_marker_label, item.topic.name, messages)
     Row(
-        modifier.fillMaxWidth().heightIn(min = 44.dp).clip(CardShape).clickable(role = Role.Button) { onOpen(item.topic, item.firstMessageId.ifBlank { null }) }
+        modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CardShape).clickable(role = Role.Button) { onOpen(item.topic, item.firstMessageId.ifBlank { null }) }
             .semantics(mergeDescendants = true) { contentDescription = label }.padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -138,7 +138,7 @@ fun TagHeaderView(item: TopicItem.TagHeader, onOpen: OpenTopic, modifier: Modifi
         Box(Modifier.fillMaxWidth().height(1.dp).background(Mts.Hairline))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.heightIn(min = 44.dp).clip(CardShape).clickable(role = Role.Button) { onOpen(item.topic, null) }.semantics { contentDescription = label },
+                Modifier.heightIn(min = 48.dp).clip(CardShape).clickable(role = Role.Button) { onOpen(item.topic, null) }.semantics { contentDescription = label },
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
@@ -238,14 +238,14 @@ fun FromTopicChips(topics: List<TopicRef>, onOpen: (TopicRef, Boolean) -> Unit, 
         topics.forEach { ref ->
             val label = stringResource(R.string.topic_from_label, ref.name)
             Row(
-                Modifier.heightIn(min = 44.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClickLabel = label) { onOpen(ref, false) }.padding(horizontal = 12.dp).semantics { contentDescription = label },
+                Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClickLabel = label) { onOpen(ref, false) }.padding(horizontal = 12.dp).semantics { contentDescription = label },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Icon(HqIcons.Topic, null, Modifier.size(16.dp), tint = Mts.InkMuted)
                 Text(stringResource(R.string.topic_from_chip, ref.name), style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (topics.size == 1) Box(Modifier.heightIn(min = 44.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { onOpen(topics[0], true) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+        if (topics.size == 1) Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { onOpen(topics[0], true) }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.topic_continue_there), style = HqType.BodySmBold, color = Mts.BrandBlue, maxLines = 1)
         }
     }

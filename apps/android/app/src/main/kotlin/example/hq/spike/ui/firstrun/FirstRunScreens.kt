@@ -56,6 +56,7 @@ import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.sideSafe
 
 private val Title = HqType.H2.copy(fontSize = 28.sp, lineHeight = 34.sp)
 
@@ -66,7 +67,7 @@ fun FirstRunHost(ui: FirstRunUi, actions: FirstRunActions) {
     val locked = ui.busy || ui.restoring
     BackHandler(enabled = (step != Step.Welcome && step != Step.Moved) || locked) { if (!locked) actions.onBack() }
     Column(
-        Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
+        Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         when (step) {

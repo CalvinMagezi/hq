@@ -3,11 +3,11 @@ use super::from_note::{
 };
 use super::placement::prefix_slug;
 use super::*;
-use crate::util::generate_id;
 use hq_core::config::{DecisionMode, SITE_TASK_PLACEMENT};
 use hq_core::mailbox;
 use hq_db::tasks as t;
 use hq_llm::decision::Decisions;
+use hq_tool_api::util::generate_id;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -5499,4 +5499,40 @@ async fn task_list_takes_a_topic_and_never_widens_on_an_unknown_one() {
     assert_eq!(none["count"], 0, "{none}");
     let every = list.execute(json!({})).await.unwrap();
     assert_eq!(every["count"], 2);
+}
+
+#[tokio::test]
+async fn task_get_points_at_a_possible_duplicate_and_says_nothing_otherwise() {
+    let (tools, _db) = tools_verifying(hq_core::config::VerificationMode::Off);
+    let first = call_tool(
+        &tools,
+        "task_create",
+        json!({ "title": "Rotate stale relay tokens weekly" }),
+    )
+    .await
+    .unwrap();
+    let alone = call_tool(&tools, "task_get", json!({ "id": first["display_id"] }))
+        .await
+        .unwrap();
+    assert!(
+        alone.get("related_work").is_none(),
+        "nothing to point at yet"
+    );
+
+    let second = call_tool(
+        &tools,
+        "task_create",
+        json!({ "title": "Rotate the stale relay tokens" }),
+    )
+    .await
+    .unwrap();
+    let got = call_tool(&tools, "task_get", json!({ "id": second["display_id"] }))
+        .await
+        .unwrap();
+    let related = got["related_work"].as_array().expect("a pointer");
+    assert_eq!(related.len(), 1);
+    assert_eq!(related[0]["kind"], "possible_duplicate");
+    assert_eq!(related[0]["task"], first["display_id"]);
+    // Reading it changed nothing.
+    assert_eq!(got["status"], second["status"]);
 }

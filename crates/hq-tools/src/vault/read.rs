@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::{note_to_json, validate_path_in_vault};
-use crate::registry::HqTool;
+use hq_tool_api::registry::HqTool;
 
 /// Read a single note by relative path with line slicing options.
 pub struct VaultReadTool {
@@ -99,7 +99,7 @@ impl HqTool for VaultReadTool {
             _ => (note.content.clone(), 1, total_lines),
         };
 
-        Ok(json!({
+        let mut out = json!({
             "path": note.path,
             "title": note.title,
             "content": sliced_content,
@@ -108,7 +108,10 @@ impl HqTool for VaultReadTool {
             "end_line": eff_end,
             "total_lines": total_lines,
             "modified_at": note.modified_at.to_rfc3339(),
-        }))
+        });
+        // The whole note is judged, whatever slice was asked for.
+        super::attach_freshness(self.vault.vault_path(), &note, &mut out);
+        Ok(out)
     }
 }
 
@@ -450,7 +453,7 @@ impl HqTool for VaultBatchReadTool {
             paths
                 .iter()
                 .map(|p| match vault.read_note(p) {
-                    Ok(note) => note_to_json(&note),
+                    Ok(note) => note_to_json(vault.vault_path(), &note),
                     Err(e) => json!({ "path": p, "error": e.to_string() }),
                 })
                 .collect()
@@ -458,5 +461,92 @@ impl HqTool for VaultBatchReadTool {
         .await?;
 
         Ok(json!({ "notes": results, "count": results.len() }))
+    }
+}
+
+#[cfg(test)]
+mod freshness_tests {
+    use super::*;
+
+    fn vault_with(files: &[(&str, &str)]) -> (tempfile::TempDir, Arc<VaultClient>) {
+        let dir = tempfile::tempdir().unwrap();
+        for (rel, text) in files {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        (dir, vault)
+    }
+
+    #[tokio::test]
+    async fn reading_a_note_with_a_superseded_banner_says_so_and_keeps_its_text() {
+        let (_dir, vault) = vault_with(&[
+            (
+                "Notebooks/Notes/old-setup.md",
+                "# Setup\n\nUse the first account.\n\n> **Superseded 2026-11-01:** see [[New Setup]].\n",
+            ),
+            ("Notebooks/Notes/plain.md", "# Plain\n\nNothing odd."),
+        ]);
+        let tool = VaultReadTool::new(vault.clone());
+        let out = tool
+            .execute(
+                json!({"path": "Notebooks/Notes/old-setup.md", "start_line": 1, "end_line": 2}),
+            )
+            .await
+            .unwrap();
+        // The note is judged whole even when only two lines were asked for.
+        assert_eq!(out["freshness"]["flags"], json!(["superseded"]));
+        assert!(
+            out["freshness"]["says"]
+                .as_str()
+                .unwrap()
+                .contains("New Setup")
+        );
+        assert!(!out["content"].as_str().unwrap().contains("Superseded"));
+
+        let plain = tool
+            .execute(json!({"path": "Notebooks/Notes/plain.md"}))
+            .await
+            .unwrap();
+        assert!(
+            plain.get("freshness").is_none(),
+            "an ordinary note carries no mark"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_batch_read_marks_only_the_notes_that_need_it() {
+        let (_dir, vault) = vault_with(&[
+            ("Notebooks/Audits/audit-2026-01-05.md", "# Audit one"),
+            ("Notebooks/Audits/audit-2026-02-09.md", "# Audit two"),
+            ("Notebooks/Audits/plain.md", "# Plain"),
+        ]);
+        let tool = VaultBatchReadTool::new(vault);
+        let out = tool
+            .execute(json!({"paths": [
+                "Notebooks/Audits/audit-2026-01-05.md",
+                "Notebooks/Audits/audit-2026-02-09.md",
+                "Notebooks/Audits/plain.md",
+                "Notebooks/Audits/missing.md"
+            ]}))
+            .await
+            .unwrap();
+        let notes = out["notes"].as_array().unwrap();
+        let flags = |i: usize| notes[i]["freshness"]["flags"].clone();
+        assert!(
+            flags(0)
+                .as_array()
+                .unwrap()
+                .contains(&json!("newer_in_series"))
+        );
+        // The later audit is not replaced by the earlier one.
+        assert!(
+            notes[1]["freshness"]["flags"]
+                .as_array()
+                .is_none_or(|f| !f.contains(&json!("newer_in_series")))
+        );
+        assert!(notes[2].get("freshness").is_none());
+        assert!(notes[3].get("error").is_some());
     }
 }

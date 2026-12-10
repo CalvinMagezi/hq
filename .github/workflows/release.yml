@@ -239,17 +239,20 @@ jobs:
 
   web:
     name: Build web
+    needs: version
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
-      contents: read # checkout only
+      contents: read # checkout, and the release tags
+      pull-requests: read # the one "whats-new:" line of each merged pull request
     outputs:
       tree_sha256: ${{ steps.hash.outputs.tree_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0 # whats-new.json reads the history between release tags
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -260,6 +263,28 @@ jobs:
         run: |
           bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile
           bun run build
+
+      # What changed in each recent release, for the apps' "What's new" popup (docs/WHATS_NEW.md). It
+      # goes into the web build, so it is hashed, packaged and signed like every other web file and
+      # both apps read the same copy. A failure to read the pull requests costs only their own
+      # `whats-new:` lines: the titles still make the list.
+      - name: Write what is new in this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          echo '{}' > "$RUNNER_TEMP/pr-lines.json"
+          if gh api --paginate "repos/$REPO/pulls?state=closed&per_page=100" \
+            --jq '[.[] | select(.merged_at != null) | {key: (.number | tostring), value: ((.body // "") | split("\n") | map(select(test("^[\\s>*-]*whats-new"; "i"))) | .[0])} | select(.value != null)] | from_entries' \
+            > "$RUNNER_TEMP/pr-pages.json"; then
+            jq -s 'add // {}' "$RUNNER_TEMP/pr-pages.json" > "$RUNNER_TEMP/pr-lines.json"
+          else
+            echo "::warning::could not read pull request descriptions; using titles only"
+          fi
+          python3 -I scripts/release/whats_new.py --build "$BUILD" --version "$VERSION" --date "$(date -u +%F)" \
+            --pr-lines "$RUNNER_TEMP/pr-lines.json" --out apps/hq-web/dist/client/whats-new.json
 
       # One hash over every file's path and content, published as a job output. The
       # consumers recompute it over the whole downloaded tree, so a file added,
@@ -736,3 +761,152 @@ jobs:
           gh release upload "$TAG" android-out/agent-hq-android.apk android-out/agent-hq-android.apk.sha256 \
             android-out/android-channel.json android-out/android-channel.json.minisig
           gh release upload channel-main android-out/android-channel.json android-out/android-channel.json.minisig --clobber
+
+  # The Mac app, for the app's own Update control (docs/DESKTOP.md, "Updates"). Runs repository build
+  # code, so no secrets and no environment, like the `build` legs. Signed ad hoc here; the app signs
+  # the copy it installs again on the Mac. A run where GitHub has no macOS runner simply carries no
+  # app: nothing below waits on it except `desktop-publish`.
+  desktop-app:
+    name: Mac app (build)
+    if: github.ref == 'refs/heads/main'
+    needs: [version]
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read # checkout only
+    outputs:
+      app_sha256: ${{ steps.hash.outputs.app_sha256 }}
+    defaults:
+      run:
+        working-directory: apps/desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: release-desktop
+          workspaces: apps/desktop/src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build the app
+        # The app reads these at build time to know which release it is (the Update control).
+        env:
+          HQ_GIT_SHA: ${{ github.sha }}
+          HQ_BUILD_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          bun run build
+
+      - name: Sign ad hoc and pack
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          app=src-tauri/target/release/bundle/macos/AgentHQ.app
+          test -x "$app/Contents/MacOS/hq-desktop"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --strict "$app"
+          # A tarball keeps the bundle's symlinks and permissions through the artifact upload.
+          tar -C "$(dirname "$app")" -czf "$RUNNER_TEMP/hq-desktop-$VERSION-darwin-aarch64.tar.gz" AgentHQ.app
+
+      - name: Hash the tarball
+        id: hash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          sum=$(shasum -a 256 "$RUNNER_TEMP/hq-desktop-$VERSION-darwin-aarch64.tar.gz")
+          echo "app_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hq-desktop-app
+          path: ${{ runner.temp }}/hq-desktop-${{ needs.version.outputs.version }}-darwin-aarch64.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs no build code: checks the app tarball against the hash its job published, takes the Mac `hq`
+  # entry from the release's own signed manifest, describes both in desktop-channel.json, signs that
+  # with the minisign key and attaches it to the release and the main channel.
+  desktop-publish:
+    name: Mac app (sign and publish)
+    needs: [version, sign, desktop-app]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.desktop-app.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write # upload assets
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - name: Refuse any ref but main
+        env:
+          REF: ${{ github.ref }}
+        run: '[ "$REF" = "refs/heads/main" ] || { echo "release runs from main only" >&2; exit 1; }'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release
+            release
+          sparse-checkout-cone-mode: false
+
+      - name: Install pinned minisign and jq
+        run: |
+          dir=$(bash scripts/release/install-tools.sh "$RUNNER_TEMP/tools")
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: hq-desktop-app
+          path: desktop-out
+
+      - name: Describe the app
+        env:
+          APP_SHA256: ${{ needs.desktop-app.outputs.app_sha256 }}
+          GIT_SHA: ${{ github.sha }}
+        run: |
+          name="hq-desktop-$VERSION-darwin-aarch64.tar.gz"
+          [ "$(ls -A desktop-out)" = "$name" ] || { echo "desktop-out holds more than the app tarball" >&2; exit 1; }
+          [[ "$APP_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "desktop-app did not publish the tarball hash" >&2; exit 1; }
+          echo "$APP_SHA256  desktop-out/$name" | sha256sum --check --strict -
+          # The Mac hq entry comes from the manifest `sign` published, checked against the release key.
+          gh release download "$TAG" --pattern manifest.json --pattern manifest.json.minisig --dir release-in
+          minisign -V -p release/minisign.pub -m release-in/manifest.json -x release-in/manifest.json.minisig
+          # seq is the signing time in seconds, so a replayed older description is refused by the app.
+          bash scripts/release/desktop-channel.sh --app-tar "desktop-out/$name" --manifest release-in/manifest.json \
+            --version "$VERSION" --tag "$TAG" --repo "$GH_REPO" --git-sha "$GIT_SHA" --seq "$(date -u +%s)" \
+            --out desktop-out/desktop-channel.json
+          cat desktop-out/desktop-channel.json
+
+      - name: Sign the description
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: |
+          bash scripts/release/sign.sh desktop-out/desktop-channel.json
+          minisign -V -p release/minisign.pub -m desktop-out/desktop-channel.json -x desktop-out/desktop-channel.json.minisig
+
+      - name: Attach to the release and the main channel
+        run: |
+          gh release upload "$TAG" "desktop-out/hq-desktop-$VERSION-darwin-aarch64.tar.gz" \
+            desktop-out/desktop-channel.json desktop-out/desktop-channel.json.minisig
+          gh release upload channel-main desktop-out/desktop-channel.json desktop-out/desktop-channel.json.minisig --clobber

@@ -3,10 +3,10 @@
 //! in the helper's own tool errors, which name the path.
 
 use crate::agent_host::EgressDecision;
-use crate::registry::HqTool;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_db::Database;
+use hq_tool_api::registry::HqTool;
 use serde_json::{Value, json};
 use std::sync::Arc;
 

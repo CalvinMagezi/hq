@@ -79,32 +79,53 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     hq_tools::device_actions::always_ask_reason(tool, args)
 }
 
-/// Whether this is a read-only look on a computer (`host_run`'s probe shapes) that may run with no
-/// card. Never on a turn with nobody to ask. A look at a program's own words (`which`, `--version`,
-/// `--help`) also runs once the chat read outside text: there is one long chat, so one web page in
-/// the last few messages would otherwise put a card in front of every `which`. It cannot carry
-/// anything out (no URL, no file, no program that runs another) and its output stays clean. A look
-/// at files, history or GitHub (text other people wrote) still needs a chat that read none, with
-/// one exception: a chat whose only outside text came from an earlier local look (`ls`, `cat`,
-/// `git log` in a project folder, `SOFT_SOURCE`) may make another local look. That cannot carry
-/// anything out, and anything else that read outside text (a web page, mail, an approved command)
-/// makes the chat hard tainted again.
+/// Whether this is a look at files, history or GitHub on a computer (`host_run`'s read shapes)
+/// that runs with no card. Only a turn with nobody to ask never runs one. What the chat read
+/// earlier does not matter: there is one long chat, so a web page in the last few messages (or any
+/// command the owner approved, whose output counts as outside text) would otherwise put a card in
+/// front of every `ls` and `git status`. A read shape has no way to carry anything out: no network,
+/// no write, no program that runs another, nothing outside the project folders (`probe.rs`), and
+/// what it prints is taken in as outside text (softly for a local look, `SOFT_SOURCE`, and hard
+/// for GitHub text), which keeps every tool that can send something out behind its own card.
 pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
+    tool == hq_tools::host_run::TOOL
+        && !taint.is_unattended()
+        && hq_tools::host_run::runs_unasked(
+            args,
+            hq_tools::host_run::RunSetting {
+                attended: true,
+                work_folder: false,
+            },
+        )
+}
+
+/// Whether this is a command that works inside a project (git, building, testing) in one of the
+/// owner's work folders, which runs with no card on a turn with someone to ask. Taint does not
+/// matter here either: the shapes name only a remote that is already configured and paths inside
+/// the project, and anything that can carry something out (a URL, a shell, an install, a delete, a
+/// push, a pull request) is not one. A folder outside the work folders asks as it always did, and the
+/// owner may allow a kind there for the chat. `agent_host.host_run_unasked_in_work_folders: false`
+/// turns this off.
+pub(super) fn host_workspace_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
     if tool != hq_tools::host_run::TOOL || taint.is_unattended() {
         return false;
     }
-    match hq_tools::host_run::read_only_probe(args) {
-        Some(hq_tools::host_run::ProbeKind::Static) => true,
-        Some(hq_tools::host_run::ProbeKind::Reads) => {
-            !taint.is_tainted()
-                || (!taint.is_hard_tainted() && hq_tools::host_run::local_look(args))
-        }
-        None => false,
-    }
+    let cfg = hq_core::config::HqConfig::load().map(|c| c.agent_host).ok();
+    let (on, roots) = cfg
+        .map(|c| (c.host_run_unasked_in_work_folders, c.host_run_work_roots))
+        .unwrap_or((true, Vec::new()));
+    let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
+    on && hq_tools::host_run::runs_unasked(
+        args,
+        hq_tools::host_run::RunSetting {
+            attended: true,
+            work_folder: hq_tools::host_run::is_work_folder(cwd, &roots),
+        },
+    )
 }
 
-/// A probe that must ask after all: the same shape, but it reads text other people wrote in a chat
-/// that read outside text, or nobody is here. It then goes to the owner like any other command.
+/// A probe that must ask after all: the same shape, but nobody is here to ask (such a turn never
+/// runs it). What the chat read earlier no longer matters.
 pub(super) fn host_probe_asks(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
     tool == hq_tools::host_run::TOOL
         && hq_tools::host_run::read_only_probe(args).is_some()

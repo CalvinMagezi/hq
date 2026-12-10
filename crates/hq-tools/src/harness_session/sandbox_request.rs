@@ -9,8 +9,6 @@
 //! `docs/plans/delegated-sandbox-grants.md`.
 
 use crate::agent_host::AgentStatus;
-use crate::registry::HqTool;
-use crate::util::arg_str;
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_core::config::AgentHostConfig;
@@ -21,6 +19,8 @@ use hq_core::grants::{
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::sandbox_grants::{self as store, NewGrant};
 use hq_db::{Database, value_items};
+use hq_tool_api::registry::HqTool;
+use hq_tool_api::util::arg_str;
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

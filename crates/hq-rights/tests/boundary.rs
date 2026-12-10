@@ -245,6 +245,7 @@ const OTHER_CRATES: &[&str] = &[
     "hq-export",
     "hq-finance",
     "hq-gate",
+    "hq-mods",
     "hq-net",
     "hq-pack",
     "hq-rights",

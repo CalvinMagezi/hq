@@ -11,7 +11,8 @@ use super::outcome::CREATED;
 use super::{ACTION_NAME, finalize, result_is_acceptable};
 use crate::device_actions::store::{Clock, DeviceActionStore, Opened, Reject, Timeouts};
 use crate::device_actions::{DeviceLink, PhoneClock, code};
-use crate::skills::builtin::{CALENDAR_CREATION_SKILL, set_active_for_this_thread};
+use crate::skill_model::shipped::CALENDAR_CREATION_SKILL;
+use crate::skill_model::shipped::set_active_for_this_thread;
 
 const LONDON: Tz = chrono_tz::Europe::London;
 
@@ -648,7 +649,7 @@ fn phone_supplied_text_is_bounded_and_single_line_before_the_model_sees_it() {
 // ----- reading -----
 
 use super::list::{CALENDAR_LIST_MAX_EVENTS, check_window, finalize_list, run_list};
-use crate::skills::builtin::CALENDAR_READING_SKILL;
+use crate::skill_model::shipped::CALENDAR_READING_SKILL;
 
 const NAIROBI: Tz = chrono_tz::Africa::Nairobi;
 const NEW_YORK: Tz = chrono_tz::America::New_York;

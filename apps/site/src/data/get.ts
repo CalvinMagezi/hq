@@ -47,7 +47,7 @@ export const mac = {
     { label: 'Time', value: 'About 15 minutes', note: 'Mostly waiting.' },
     { label: 'You need', value: 'macOS and Terminal', note: 'Terminal is already on your Mac. A small tool that checks the download is genuine comes first.' },
     { label: 'Cost', value: 'Free', note: 'An AI key only if this Mac runs HQ on its own.' },
-    { label: 'Heads up', value: 'The Mac app is not signed yet', note: 'HQ Hub exists, but it is not offered as a download until it is signed.', alert: true },
+    { label: 'Heads up', value: 'The Mac app is not signed yet', note: 'The Mac app (AgentHQ) exists, but it is not offered as a download until it is signed.', alert: true },
   ] satisfies Fact[],
   steps: [
     { title: 'Open Terminal', body: 'Press Command and Space, type Terminal, press Return. A window with a blinking cursor opens. That is all it is.' },

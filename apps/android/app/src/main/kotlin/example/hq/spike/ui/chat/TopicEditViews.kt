@@ -52,6 +52,7 @@ import example.hq.spike.data.TopicState
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.HqKeyboard
 
 private val PillShape = RoundedCornerShape(24.dp)
 private val BarShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -148,6 +149,7 @@ fun FoldBar(pick: TopicPick, actions: TopicEditActions) {
                         inner()
                     }
                 },
+                keyboardOptions = HqKeyboard.Sentences,
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
@@ -179,6 +181,8 @@ private fun TopicSearchField(value: String, placeholder: Int, onChange: (String)
         value = value, onValueChange = onChange, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface000).border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
         decorationBox = { inner -> Box { if (value.isEmpty()) Text(stringResource(placeholder), style = HqType.Body, color = Mts.InkMuted); inner() } },
+        keyboardOptions = HqKeyboard.Search,
+        keyboardActions = HqKeyboard.searchActions(),
     )
 }
 
@@ -224,6 +228,7 @@ fun TopicFixSheet(fix: TopicFix, actions: TopicEditActions) {
                 BasicTextField(
                     value = fix.name, onValueChange = actions.onFixName, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface000).border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
+                    keyboardOptions = HqKeyboard.Sentences,
                 )
                 Text(stringResource(R.string.topic_fix_rename_about), style = HqType.Caption, color = Mts.InkMuted)
                 Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {

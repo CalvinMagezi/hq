@@ -32,14 +32,32 @@ pub use write::*;
 
 // ─── Helpers ────────────────────────────────────────────────────
 
-fn note_to_json(note: &hq_core::types::Note) -> Value {
-    json!({
+fn note_to_json(vault_root: &std::path::Path, note: &hq_core::types::Note) -> Value {
+    let mut out = json!({
         "path": note.path,
         "title": note.title,
         "content": note.content,
         "tags": note.tags,
         "modified_at": note.modified_at.to_rfc3339(),
-    })
+    });
+    attach_freshness(vault_root, note, &mut out);
+    out
+}
+
+/// Adds `freshness` to a note's JSON when the note gives a reason to check it before relying on
+/// it (it says it is superseded, it is dated and old, a newer note of its series exists, ...).
+/// Nothing is added for an ordinary recent note. Worked out from the note's name, dates and text
+/// at read time; never stored and never written to the note (`hq_memory::note_freshness`).
+pub(crate) fn attach_freshness(
+    vault_root: &std::path::Path,
+    note: &hq_core::types::Note,
+    out: &mut Value,
+) {
+    if let Some(marks) = hq_memory::note_freshness::assess_note(vault_root, note)
+        && let Some(obj) = out.as_object_mut()
+    {
+        obj.insert("freshness".into(), marks.to_json());
+    }
 }
 
 pub(crate) fn sync_note_index_and_cache(
@@ -78,7 +96,7 @@ pub(crate) fn sync_note_index_and_cache(
 pub fn create_vault_tools(
     vault_path: std::path::PathBuf,
     db: Option<std::sync::Arc<hq_db::Database>>,
-) -> Vec<Box<dyn crate::registry::HqTool>> {
+) -> Vec<Box<dyn hq_tool_api::registry::HqTool>> {
     let vault = match VaultClient::new(vault_path) {
         Ok(v) => std::sync::Arc::new(v),
         Err(e) => {
@@ -87,7 +105,7 @@ pub fn create_vault_tools(
         }
     };
 
-    let write_tool: Box<dyn crate::registry::HqTool> = if let Some(ref db) = db {
+    let write_tool: Box<dyn hq_tool_api::registry::HqTool> = if let Some(ref db) = db {
         Box::new(VaultWriteNoteTool::new_with_cache(
             vault.clone(),
             db.clone(),
@@ -98,7 +116,7 @@ pub fn create_vault_tools(
 
     let importer = Arc::new(Importer::new(vault.clone(), db.clone()));
 
-    let mut tools: Vec<Box<dyn crate::registry::HqTool>> = vec![
+    let mut tools: Vec<Box<dyn hq_tool_api::registry::HqTool>> = vec![
         Box::new(VaultReadTool::new(vault.clone())),
         Box::new(VaultOutlineTool::new(vault.clone())),
         Box::new(VaultReadSectionTool::new(vault.clone())),
@@ -141,7 +159,7 @@ pub fn create_vault_tools(
 #[cfg(test)]
 mod vault_tools_tests {
     use super::*;
-    use crate::registry::HqTool;
+    use hq_tool_api::registry::HqTool;
     use tempfile::TempDir;
 
     #[test]
@@ -375,7 +393,7 @@ mod private_folder_tests {
 #[cfg(test)]
 mod instruction_folder_tests {
     use super::*;
-    use crate::registry::HqTool;
+    use hq_tool_api::registry::HqTool;
 
     fn vault() -> (tempfile::TempDir, Arc<VaultClient>) {
         let dir = tempfile::TempDir::new().unwrap();

@@ -76,7 +76,7 @@ pub fn main_title(hub_web: bool) -> String {
 }
 
 /// The page of HQ's web app a notice or a card may open, or none. Only these are allowed:
-/// `/`, `/chat`, `/notes`, `/inbox`, `/helpers`, `/settings/devices`, `/helpers/<id>` and
+/// `/`, `/chat`, `/notes`, `/inbox`, `/tasks`, `/helpers`, `/settings/devices`, `/helpers/<id>` and
 /// `/inbox/<id>`, with no query, no fragment and an id of letters, digits, `-` and `_`. Anything
 /// else (a full address, `..`, a backslash) is refused, so a card can never steer the window
 /// elsewhere.
@@ -88,7 +88,7 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     };
     let allowed = match path {
-        "/" | "/chat" | "/notes" | "/inbox" | "/helpers" | "/settings/devices" => true,
+        "/" | "/chat" | "/notes" | "/inbox" | "/tasks" | "/helpers" | "/settings/devices" => true,
         _ => path
             .strip_prefix("/helpers/")
             .or_else(|| path.strip_prefix("/inbox/"))
@@ -96,6 +96,28 @@ pub fn main_path_allowed(path: &str) -> Option<String> {
     };
     allowed.then(|| path.to_string())
 }
+
+/// What the desktop shell adds to every page of HQ's web app it shows, before the page runs: the
+/// web app's own side rail and bottom bar are hidden. The window's sidebar is the one navigation
+/// (front office: Chat, Needs you, Notes and topics; back office: the workbench), so a second set of
+/// Vault and Chat links under it only contradicted it. The page's own header stays: its title, the
+/// connection line, Search, the balance and the gear that leads to Settings (which the gear shows from
+/// 360 px up here, since the rail that held it is gone; below that the "more" menu holds Settings and
+/// a second gear beside it only repeated it). The page's own clock is hidden: the sidebar has one, in
+/// this computer's time, and two clocks side by side could disagree.
+///
+/// It is a constructed style sheet, which a page's content security policy does not block, and it
+/// works with whichever build of the web app the hub serves. The class names are the web app's own;
+/// `the_one_navigation_names_what_the_web_app_draws` fails when one of them is renamed.
+pub const ONE_NAVIGATION_SCRIPT: &str = "(() => { try { \
+const sheet = new CSSStyleSheet(); \
+sheet.replaceSync('.a-rail, .a-nav { display: none !important; } \
+.a-shell { grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: auto minmax(0, 1fr) !important; grid-template-areas: \"top\" \"main\" !important; } \
+.a-top-gear { display: inline-flex !important; } \
+.a-clock { display: none !important; } \
+@container app (max-width: 359px) { .a-top-gear { display: none !important; } }'); \
+document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]; \
+} catch (e) {} })();";
 
 /// The script that takes a window already showing HQ to `path` without loading it again, so a
 /// running reply stays on screen. It does nothing when the window is already there. HQ's router
@@ -118,6 +140,68 @@ pub fn link_path(link: &str) -> Option<String> {
     let path = format!("/{}", link.strip_prefix("hq://")?);
     let linkable = matches!(path.as_str(), "/chat" | "/inbox") || path.starts_with("/inbox/");
     linkable.then(|| main_path_allowed(&path)).flatten()
+}
+
+/// The page of HQ's web app that its document title says is in front, or none. The web app titles
+/// every page "{place} · HQ" (with "(3) " in front when things wait), and the page changes by itself
+/// (the gear, "Open in Vault", a link inside the Inbox) without the shell having moved it, so the
+/// title is how the sidebar learns where the person is. The title is page text and so untrusted:
+/// only the web app's own place names count, each for one fixed path, anything else is none. The
+/// path only says what the sidebar should show: it is never loaded, and `/settings` is still not a
+/// page a card or a link may open (`main_path_allowed`).
+pub fn title_page(title: &str) -> Option<&'static str> {
+    let rest = match title.strip_prefix('(') {
+        Some(after) => after.split_once(") ").map_or(title, |(_, rest)| rest),
+        None => title,
+    };
+    match rest.strip_suffix(" · HQ")? {
+        "Chat" => Some("/chat"),
+        "Inbox" => Some("/inbox"),
+        "Vault" => Some("/notes"),
+        "Tasks" => Some("/tasks"),
+        "Coding tools" => Some("/helpers"),
+        "Settings" => Some("/settings"),
+        _ => None,
+    }
+}
+
+/// Whether `shown` (the path the shell last put the window at, such as `/inbox/abc-1`, or `/` for the
+/// start) is already inside the place `path` names (such as `/inbox`).
+pub fn same_page(shown: &str, path: &str) -> bool {
+    let first = |p: &str| match p.trim_start_matches('/').split('/').next() {
+        None | Some("") => "chat".to_string(),
+        Some(first) => first.to_string(),
+    };
+    first(shown) == first(path)
+}
+
+/// The terminal pane an `hq://terminals/<pane>` link names, or none. Showing a pane is all the link
+/// can do: nothing is typed into it.
+pub fn link_pane(link: &str) -> Option<&str> {
+    let pane = link.strip_prefix("hq://terminals/")?;
+    let number = pane.strip_prefix('t')?;
+    let plain = (1..=MAX_PANE_DIGITS).contains(&number.len())
+        && number.bytes().all(|b| b.is_ascii_alphanumeric());
+    plain.then_some(pane)
+}
+
+const MAX_PANE_DIGITS: usize = 12;
+
+/// How many things wait for the person, as the web app's page title says it: a leading "(3) " (or
+/// "(99+) "). The title is page text and so untrusted: only a short run of digits counts, anything
+/// else is none.
+pub fn title_waiting(title: &str) -> usize {
+    let Some(rest) = title.strip_prefix('(') else {
+        return 0;
+    };
+    let Some((count, _)) = rest.split_once(") ") else {
+        return 0;
+    };
+    let digits = count.strip_suffix('+').unwrap_or(count);
+    if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return 0;
+    }
+    digits.parse().unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -210,6 +294,101 @@ mod tests {
     }
 
     #[test]
+    fn the_page_title_counts_what_waits_and_nothing_else_does() {
+        assert_eq!(title_waiting("(3) Chat · HQ"), 3);
+        assert_eq!(title_waiting("(99+) Needs you · HQ"), 99);
+        for none in [
+            "Chat · HQ",
+            "(0) Chat · HQ",
+            "(x) Chat",
+            "() Chat",
+            "(1234) Chat",
+            "(-3) Chat",
+            "(3)Chat",
+            "3 (3) Chat",
+            "",
+        ] {
+            assert_eq!(title_waiting(none), 0, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn the_page_title_says_which_page_is_in_front() {
+        for (title, path) in [
+            ("Chat · HQ", "/chat"),
+            ("(3) Chat · HQ", "/chat"),
+            ("(99+) Inbox · HQ", "/inbox"),
+            ("Vault · HQ", "/notes"),
+            ("Tasks · HQ", "/tasks"),
+            ("Coding tools · HQ", "/helpers"),
+            ("Settings · HQ", "/settings"),
+        ] {
+            assert_eq!(title_page(title), Some(path), "{title}");
+        }
+        for none in [
+            "Agent HQ · HQ",
+            "Chat",
+            "Chat · HQ · HQ",
+            "chat · HQ",
+            "Evil · HQ",
+            "(3) · HQ",
+            "",
+        ] {
+            assert_eq!(title_page(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn the_title_names_in_this_file_are_the_ones_the_web_app_uses() {
+        let strings = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../apps/hq-web/src/strings/en.gen.ts"),
+        )
+        .unwrap();
+        for (key, name) in [
+            ("place_chat", "Chat"),
+            ("place_inbox", "Inbox"),
+            ("place_notes", "Vault"),
+            ("place_tasks", "Tasks"),
+            ("place_helpers", "Coding tools"),
+            ("place_settings", "Settings"),
+        ] {
+            assert!(
+                strings.contains(&format!("{key}: \"{name}\"")),
+                "{key} is no longer \"{name}\": the sidebar would stop following the page"
+            );
+        }
+        assert!(strings.contains("document_title: \"{place} · HQ\""));
+    }
+
+    #[test]
+    fn a_page_inside_a_place_is_that_place() {
+        assert!(same_page("/inbox/abc-1", "/inbox"));
+        assert!(same_page("/", "/chat"));
+        assert!(same_page("/chat", "/"));
+        assert!(!same_page("/chat", "/settings"));
+        assert!(!same_page("/notes", "/inbox"));
+        assert!(same_page("/settings/devices", "/settings"));
+    }
+
+    #[test]
+    fn a_pane_link_names_one_pane_and_nothing_else() {
+        assert_eq!(link_pane("hq://terminals/t43"), Some("t43"));
+        for bad in [
+            "hq://terminals",
+            "hq://terminals/",
+            "hq://terminals/t",
+            "hq://terminals/43",
+            "hq://terminals/t1/x",
+            "hq://terminals/t1?run=x",
+            "hq://terminals/t1234567890123",
+            "hq://chat",
+        ] {
+            assert_eq!(link_pane(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn a_link_opens_only_the_chat_and_the_inbox() {
         for (link, path) in [
             ("hq://chat", "/chat"),
@@ -251,6 +430,7 @@ mod tests {
             "/chat",
             "/notes",
             "/inbox",
+            "/tasks",
             "/helpers",
             "/settings/devices",
             "/helpers/abc_12-X",
@@ -269,6 +449,8 @@ mod tests {
             "/helpers/a#t",
             "/inbox/a\\b",
             "/settings",
+            "/tasks/",
+            "/tasks/abc",
             "/helpers/%2e%2e",
             "chat",
         ] {
@@ -278,5 +460,47 @@ mod tests {
             main_path_allowed(&format!("/helpers/{}", "a".repeat(65))),
             None
         );
+    }
+
+    #[test]
+    fn the_one_navigation_names_what_the_web_app_draws() {
+        let web = |p: &str| {
+            std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../apps/hq-web/")
+                    .join(p),
+            )
+            .unwrap_or_else(|e| panic!("{p}: {e}"))
+        };
+        assert!(web("src/components/AppRail.tsx").contains("className=\"a-rail\""));
+        assert!(web("src/components/BottomNav.tsx").contains("\"a-nav\""));
+        let root = web("src/routes/__root.tsx");
+        for class in ["\"a-shell\"", "\"a-top\"", "a-ib a-top-gear"] {
+            assert!(
+                root.contains(class),
+                "{class} is gone from the web app's shell"
+            );
+        }
+        let css = web("src/styles/aligned-ui.css");
+        for rule in [
+            ".a-shell{display:grid",
+            ".a-rail{",
+            ".a-nav{",
+            ".a-top-gear{",
+            ".a-clock{",
+        ] {
+            assert!(
+                css.contains(rule),
+                "{rule} is gone from the web app's styles"
+            );
+        }
+        for hidden in [".a-rail", ".a-nav", ".a-top-gear", ".a-clock"] {
+            assert!(ONE_NAVIGATION_SCRIPT.contains(hidden));
+        }
+        // The header is kept and nothing leaves the page.
+        assert!(!ONE_NAVIGATION_SCRIPT.contains(".a-top {"));
+        for out in ["fetch", "XMLHttpRequest", "http", "invoke", "__TAURI"] {
+            assert!(!ONE_NAVIGATION_SCRIPT.contains(out), "{out}");
+        }
     }
 }

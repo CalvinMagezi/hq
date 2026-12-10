@@ -44,6 +44,11 @@ agent_host:
     spread_after: 3                        # 0 never spreads
 ```
 
+While an order is the built-in one (you listed none for that purpose), an agent HQ cannot hand its
+session tools to (a terminal Cursor, Antigravity or pi session cannot call `report_done` or message its
+parent) is tried after one that can, so a helper HQ drives is not one that can never say it is done. A list
+you wrote stands exactly as written.
+
 The built-in orders are a starting guess (code starts with Claude Code, reading work with the
 lighter lanes), not a ranking of what any vendor is good at: set your own. An agent session
 delegating with `harness: "auto"` chooses the same way among its own agent and the ones in
@@ -312,6 +317,7 @@ agent_host:
       scripts: escalate         # escalate | allow
     careful:
       extends: builder
+      in_folder: ["mkdir"]       # commands allowed only on paths inside the session's folder
       allow_remove: ["cargo test"]
       deny: ["cargo publish"]
 ```
@@ -320,8 +326,13 @@ agent_host:
   `hq sessions spawn --policy` take `policy`. Without one, a coding session gets `builder` and a
   review gets `reviewer`; monitors, researchers and general-purpose agents get none, and
   `policy: none` asks for none (every dialog goes to the owner, as before). The built-ins are
-  generic: `builder` allows reading the tree, local git and common build and test commands,
-  and denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
+  generic: `builder` allows reading the tree, local git (including `merge`, `cherry-pick` and
+  `pull`), build, test and doc commands for cargo, bun, pnpm, yarn and npm (`cargo nextest`,
+  `bun run build`), read-only `gh pr`, `run` and `issue` looks, `cd` and a few output-only shell
+  words, and allows `mkdir`, `touch`, `cp` and `mv` only when every path they name is inside the
+  session's folder (an `in_folder` list, judged like a file edit there). It leaves to the owner
+  anything that installs code (`npm install`, `cargo install`), talks to another machine, runs
+  inline code, rewrites history (`git rebase`, `git checkout .`) or writes to GitHub. It denies `git push`, `git stash`, `git reset --hard`, `git clean`, `git checkout --`,
   `git restore`, `rm -r`, `env` and `printenv`; `reviewer` extends it and may also
   `git checkout --detach` and `git push`, never with `--force`, `-f`, `--force-with-lease`,
   `--mirror` or `--delete`. `cloud-plan` extends `builder` for infrastructure work: it also allows
@@ -333,6 +344,11 @@ agent_host:
   does not list (`az group create`, `gh api`, a repository script such as `auto-import.sh`) goes to the
   owner as a dialog, as before; `terraform show` and `terraform output` print state values and are not
   listed. Ask for it with `policy: cloud-plan`. An entry of the same name in your config replaces a built-in.
+  HQ's own session tools are answered under every policy, `none` included: `hq_discover`, and `hq_call` of
+  `report_done`, `report_blocked`, `report_review`, the task, message, roster and scoped context tools
+  (`policy::OWN_TOOLS_WITHOUT_ASKING`, a subset of the session server's own list). `harness_session_publish`,
+  `harness_session_request_merge` and `agent_delegate` still ask, and so does a gateway call whose inner tool
+  the agent does not show, or one named for another server.
   A session started by another session may run only under a policy no wider than its
   starter's. The policy is resolved and stored with the session at launch (a `policy` event),
   so editing the config later changes new sessions, not running ones; a resume keeps it.
@@ -529,8 +545,9 @@ in one call. `harness_session_handoff` takes `title`, `description`, `acceptance
 2. Starts one session linked to the task, with the task as its goal and `acceptance` as its
    definition of done. With no `prompt`, the agent is told the task title, description and
    acceptance.
-3. Creates a web chat thread that owns the session (`owner_thread`), so ready-for-review,
-   blocked and exited notices post there and Drive follows the usual gate and
+3. Makes the one main chat the session's owner (`owner_thread`), so ready-for-review,
+   blocked and exited notices post where the owner already looks (there is no chat list to find a
+   new chat in) and Drive follows the usual gate and
    `agent_host.drive_new_watches` (pass `drive: false` to opt out).
 
 The result carries the task id and display id, session id, thread id and
@@ -1024,8 +1041,7 @@ the goal and criteria in force at the time (`registry::list_events`).
 - `host_agents` lists what the host runs, including agents started by hand.
   `harness_session_attach(agent, host)` starts tracking one and makes the chat watch it,
   observation-only. An agent already tracked is reused, and another chat can take it over
-  (Drive off). An unreachable host or a missing agent is an error and records nothing. Family
-  guests cannot attach.
+  (Drive off). An unreachable host or a missing agent is an error and records nothing.
 - `harness_session_mode(session_id, mode)` switches HQ between `drive` and `observe` for a
   session the chat watches. `observe` always works and takes effect at once: the driver reads
   the row before every turn, so at most the step already in flight finishes. `drive` needs a
@@ -1266,7 +1282,7 @@ task's stored text. The approval is bound to the exact arguments, covers one sta
 lasts 24 hours unspent (`docs/security/OWNER_APPROVAL.md`).
 
 **Never without you.** Drive and follow-up turns, `/watch`, a helper's own `harness_session_spawn` or
-`agent_delegate`, a team, a claude.ai connector, the handoff key and a Telegram or Discord guest cannot
+`agent_delegate`, a team, a claude.ai connector and the handoff key cannot
 start one, and bypass mode cannot either: the tool starts nothing without a marker that only the
 governance layer sets after it spent an approval of exactly that call (`_hq_native_sandbox_off`, dropped
 from anything a model or an MCP caller sends). No standing rule, profile or starter covers it.

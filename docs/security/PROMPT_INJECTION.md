@@ -386,5 +386,5 @@ every later chat. The containment, in order:
   open another or fake a fence (`crates/hq-memory/src/recall.rs`, scored by the recall eval:
   0 break-outs in 74 owner cases). The block rides in the per-turn context note whose header
   already says it is reference material, never in the cached system prompt.
-- **A guest or an unverified audience gets no recall and teaches HQ nothing.**
+- **Anyone but the owner (an unverified audience) gets no recall and teaches HQ nothing.**
 

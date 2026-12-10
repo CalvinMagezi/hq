@@ -14,3 +14,13 @@ export function inboxBadge(count: number): InboxBadge | null {
     aria: `${n} unread ${n === 1 ? 'notification' : 'notifications'}`,
   }
 }
+
+/**
+ * The page title with the count of things that wait for the person in front, "(3) Chat · HQ". A
+ * browser tab shows it, and the desktop app reads it for its Dock icon. Nothing waits: the plain title.
+ */
+export function titleWithWaiting(title: string, waiting: number): string {
+  const n = Math.floor(waiting)
+  if (!Number.isFinite(n) || n < 1) return title
+  return `(${n > BADGE_CAP ? `${BADGE_CAP}+` : n}) ${title}`
+}
