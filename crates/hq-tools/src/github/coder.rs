@@ -193,6 +193,29 @@ impl HqCoderTool {
         )
     }
 
+    /// A chat that read outside text starts a stored task with no card, so a task that same kind
+    /// of turn wrote could carry injected words into a worker. Such a task is left to the owner.
+    fn refuse_tasks_written_after_outside_text(&self, tasks: &[String]) -> Result<()> {
+        let tainted = self.db.with_conn(|c| {
+            let mut found = Vec::new();
+            for reference in tasks {
+                if t::is_origin_tainted(c, reference)? {
+                    found.push(reference.clone());
+                }
+            }
+            Ok(found)
+        })?;
+        if tainted.is_empty() {
+            return Ok(());
+        }
+        bail!(
+            "{} was written after HQ read outside text, so HQ Coder does not start it from this \
+             chat. Tell the owner what it is; they can start it from the job controls on their \
+             phone or the web.",
+            tainted.join(", ")
+        )
+    }
+
     async fn start(&self, args: &Value) -> Result<Value> {
         let config = HqConfig::load()?;
         let app = AppClient::standard()?;
@@ -246,6 +269,13 @@ impl HqCoderTool {
         let job = text(args, "job");
         if existing.is_empty() && job.is_none() {
             bail!("give `job` or `tasks`");
+        }
+        let untrusted_turn = args
+            .get(crate::harness_session::UNTRUSTED_TURN_ARG)
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        if untrusted_turn {
+            self.refuse_tasks_written_after_outside_text(&existing)?;
         }
         let ahead = self.db.with_conn(coder_jobs::waiting_or_working)?;
         let started = self.db.with_conn(|c| {
@@ -1085,6 +1115,29 @@ mod tests {
                 words.contains("github.com/apps/hq-coder-abc/installations/new"),
                 "{words}"
             );
+        }
+
+        #[tokio::test]
+        async fn a_task_a_tainted_turn_wrote_is_not_started_from_such_a_turn() {
+            let f = fixture(201).await;
+            new_repository(&f, None).await;
+            let db = db();
+            db.with_conn(|c| t::mark_origin_tainted(c, "tk-1")).unwrap();
+            let tool = HqCoderTool::new(db, None);
+            let mut args = json!({"action": "start", "repo": REPO, "tasks": ["tk-1"]});
+            args[crate::harness_session::UNTRUSTED_TURN_ARG] = json!(true);
+            let words = tool
+                .start_with(&args, &HqConfig::default(), &f.app)
+                .await
+                .unwrap_err()
+                .to_string();
+            assert!(words.contains("outside text"), "{words}");
+            args[crate::harness_session::UNTRUSTED_TURN_ARG] = json!(false);
+            let reply = tool
+                .start_with(&args, &HqConfig::default(), &f.app)
+                .await
+                .unwrap();
+            assert_eq!(reply["started"].as_array().unwrap().len(), 1);
         }
 
         #[tokio::test]
