@@ -27,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import example.hq.spike.data.createNote
@@ -775,6 +776,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         awayPrefs.edit().putLong(AWAY_LEFT, System.currentTimeMillis()).apply()
     }
 
+    /** After an update closed the app: the stretch of the chat the owner was reading comes back as soon as the chat knows its thread. */
+    fun resumeAt(messageId: String) {
+        viewModelScope.launch {
+            val id = kotlinx.coroutines.withTimeoutOrNull(RESUME_WAIT_MS) { _state.first { it.threadId != null }.threadId } ?: return@launch
+            openAt(id, messageId)
+        }
+    }
+
     /** The app came to the front. */
     fun returned() = topicActions.returned(awayPrefs.getLong(AWAY_LEFT, 0L).takeIf { it > 0L }, System.currentTimeMillis())
 
@@ -989,6 +998,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         const val RECENT_PAGE = 30
 
         const val DRAFT_PREFS = "chat_drafts"
+
+        /** How long a resumed place waits for the chat to learn its thread before it gives up and leaves the chat at the latest. */
+        const val RESUME_WAIT_MS = 20_000L
         const val AWAY_PREFS = "chat_away"
         const val AWAY_LEFT = "left_at"
         const val RESULT_MS = 6_000L

@@ -241,6 +241,14 @@ private fun Conversation(state: ChatUiState, actions: ChatActions) {
     val list = rememberLazyListState()
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > LATEST_AFTER } }
+    // Where the reader is, kept for the resume point: the message at the top edge once they have read back, nothing at the latest.
+    val itemsNow by androidx.compose.runtime.rememberUpdatedState(newestFirst)
+    val queuedNow by androidx.compose.runtime.rememberUpdatedState(waitingFirst.size)
+    LaunchedEffect(list) {
+        snapshotFlow { list.firstVisibleItemIndex to list.isScrollInProgress }.collect { (at, moving) ->
+            if (!moving) example.hq.spike.ui.shell.ResumePoint.chatAnchor = if (at > LATEST_AFTER) anchorOf(itemsNow.getOrNull(at - queuedNow)) else null
+        }
+    }
     val foldPick = state.topics.pick?.takeIf { it.mode == PickMode.Fold }
     val scope = rememberCoroutineScope()
     // A search result opened here: scroll to the message and mark it for a moment.
@@ -361,6 +369,13 @@ private fun LatestPill(modifier: Modifier, label: Int, onClick: () -> Unit) {
 }
 
 private const val LATEST_AFTER = 2
+
+/** The message a row stands for when the reader's place is kept; a card or marker has none. */
+private fun anchorOf(item: ChatItem?): String? = when (item) {
+    is ChatItem.Bubble -> item.message.id.takeUnless { item.message.queued }
+    is ChatItem.Work -> item.messages.firstOrNull()?.id
+    else -> null
+}
 private const val OLDER_AHEAD = 3
 private const val LIT_MS = 2_000L
 
