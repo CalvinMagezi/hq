@@ -15,13 +15,14 @@ import { reopenDelay } from './retry'
 import { clampStep, loadStep, saveStep, zoomKey } from './zoom'
 import type { PaneEvent } from './types'
 
+// The stage's own surface, so a terminal has no seam against the window around it (terminals.css --bg).
 const THEME: ITheme = {
-  background: '#17181b',
+  background: '#231f20',
   foreground: '#e6e6e7',
-  cursor: '#e6e6e7',
-  selectionBackground: '#33405e',
-  black: '#2a2c31',
-  brightBlack: '#6b6c70',
+  cursor: '#ffffff',
+  selectionBackground: '#1f4a63',
+  black: '#322e2f',
+  brightBlack: '#8a8687',
 }
 
 /** Option+Enter, which Claude Code and most shells take as a new line; Shift+Enter is sent as it. */

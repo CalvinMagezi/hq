@@ -5,10 +5,10 @@ import { SearchAddon } from '@xterm/addon-search'
 import type { Terminal } from '@xterm/xterm'
 
 const DECORATIONS = {
-  matchBackground: '#3b4a6b',
-  matchOverviewRuler: '#6b7aa0',
-  activeMatchBackground: '#c9a227',
-  activeMatchColorOverviewRuler: '#c9a227',
+  matchBackground: '#1f4a63',
+  matchOverviewRuler: '#00adee',
+  activeMatchBackground: '#ffb300',
+  activeMatchColorOverviewRuler: '#ffb300',
 }
 
 /** The words under the box once a search has run. */
