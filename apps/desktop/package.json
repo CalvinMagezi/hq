@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
     "build": "tauri build --bundles app",
-    "dev:mock": "bun run ui/dev/mock.ts"
+    "dev:mock": "bun run scripts/dev-mock.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.4",

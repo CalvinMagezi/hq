@@ -1,10 +1,10 @@
-// Builds the UI, adds the Terminals page wired to sample data (terminals-mock.ts) and serves ui/dist on
+// Builds the UI, adds the Terminals page wired to sample data (ui/dev/terminals-mock.ts) and serves ui/dist on
 // localhost, so the page can be looked at and screenshotted with no Rust side. Dev only.
 import { readFile, writeFile } from 'node:fs/promises'
 
 const PORT = 5180
 
-await import('../../scripts/build-ui.ts')
+await import('./build-ui.ts')
 const built = await Bun.build({ entrypoints: ['ui/dev/terminals-mock.ts'], outdir: 'ui/dist', target: 'browser' })
 if (!built.success) {
   for (const log of built.logs) console.error(log)
