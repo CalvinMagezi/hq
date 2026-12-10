@@ -39,6 +39,8 @@ enum Answer {
     Yes,
     No,
     Waiting,
+    /// The card lapsed with no answer: not a no, the owner may simply not have seen it.
+    Expired,
 }
 
 impl Answer {
@@ -47,6 +49,7 @@ impl Answer {
             Self::Yes => "yes",
             Self::No => "no",
             Self::Waiting => "waiting",
+            Self::Expired => "expired",
         }
     }
 }
@@ -112,7 +115,7 @@ impl OwnerAskTool {
             match RequestState::from_latest(latest, chrono::Utc::now()) {
                 RequestState::Declined => Answer::No,
                 RequestState::Wait => Answer::Waiting,
-                RequestState::Ask => Answer::No,
+                RequestState::Ask => Answer::Expired,
             },
         )
     }
@@ -128,7 +131,8 @@ impl OwnerAskTool {
         }
     }
 
-    async fn run(&self, args: &Value) -> Result<Value, String> {
+    /// The tool's work, with the reply as JSON. Public so the web routes' tests can drive it.
+    pub async fn call(&self, args: &Value) -> Result<Value, String> {
         if self.taint.is_unattended() {
             return Err(
                 "Nobody is here to answer: this turn runs without the owner. Say what you need \
@@ -189,6 +193,9 @@ fn reply(id: &str, answer: &Answer) -> Value {
         }
         Answer::Yes => "The owner said yes.",
         Answer::No => "The owner said no. Do not do it, and do not ask again in other words.",
+        Answer::Expired => {
+            "The card lapsed with no answer. It is not a no: ask again when it matters, or leave it."
+        }
     };
     json!({ "answer": answer.word(), "id": id, "next": next })
 }
@@ -221,7 +228,7 @@ impl AgentTool for OwnerAskTool {
     }
 
     async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
-        let text = match self.run(&args).await {
+        let text = match self.call(&args).await {
             Ok(v) => v.to_string(),
             Err(e) => e,
         };
@@ -250,7 +257,7 @@ mod tests {
     async fn a_question_raises_one_card_in_this_chat_and_waits() {
         let (tool, db) = tool();
         let said = tool
-            .run(&json!({"question": "Spend $5 on this?"}))
+            .call(&json!({"question": "Spend $5 on this?"}))
             .await
             .unwrap();
         assert_eq!(said["answer"], "waiting");
@@ -265,24 +272,27 @@ mod tests {
     async fn yes_and_no_are_read_with_check_and_stay_the_same() {
         let (tool, db) = tool();
         let first = tool
-            .run(&json!({"question": "Delete the old branch?"}))
+            .call(&json!({"question": "Delete the old branch?"}))
             .await
             .unwrap();
         let id = first["id"].as_str().unwrap().to_string();
         assert!(value_items::approve_by_id(&db, &card(&db).id).unwrap());
         for _ in 0..2 {
             let said = tool
-                .run(&json!({"action": "check", "id": id}))
+                .call(&json!({"action": "check", "id": id}))
                 .await
                 .unwrap();
             assert_eq!(said["answer"], "yes");
         }
-        let second = tool.run(&json!({"question": "Publish it?"})).await.unwrap();
+        let second = tool
+            .call(&json!({"question": "Publish it?"}))
+            .await
+            .unwrap();
         let id = second["id"].as_str().unwrap().to_string();
         let pending = value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
         assert!(value_items::dismiss_by_id(&db, &pending[0].id).unwrap());
         let said = tool
-            .run(&json!({"action": "check", "id": id}))
+            .call(&json!({"action": "check", "id": id}))
             .await
             .unwrap();
         assert_eq!(said["answer"], "no");
@@ -292,7 +302,7 @@ mod tests {
     async fn nobody_is_asked_on_an_unattended_turn() {
         let (tool, db) = tool();
         tool.taint.set_unattended();
-        let err = tool.run(&json!({"question": "x?"})).await.unwrap_err();
+        let err = tool.call(&json!({"question": "x?"})).await.unwrap_err();
         assert!(err.contains("Nobody is here"), "{err}");
         assert!(
             value_items::list_by_state(&db, hq_core::types::ValueState::Pending)
@@ -304,7 +314,7 @@ mod tests {
     #[tokio::test]
     async fn a_yes_never_lets_another_call_through() {
         let (tool, db) = tool();
-        tool.run(&json!({"question": "Go ahead?"})).await.unwrap();
+        tool.call(&json!({"question": "Go ahead?"})).await.unwrap();
         assert!(value_items::approve_by_id(&db, &card(&db).id).unwrap());
         // The keys a gated call would spend are the chat prefix plus another tool's name.
         let prefix = super::super::owner_approval_prefix("web:t1");
@@ -327,10 +337,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unanswered_id_is_expired_not_no() {
+        let (tool, _db) = tool();
+        let id = "0".repeat(ID_CHARS);
+        let said = tool
+            .call(&json!({"action": "check", "id": id}))
+            .await
+            .unwrap();
+        assert_eq!(said["answer"], "expired");
+    }
+
+    #[tokio::test]
     async fn a_check_needs_a_real_id() {
         let (tool, _db) = tool();
         assert!(
-            tool.run(&json!({"action": "check", "id": "../x"}))
+            tool.call(&json!({"action": "check", "id": "../x"}))
                 .await
                 .is_err()
         );
