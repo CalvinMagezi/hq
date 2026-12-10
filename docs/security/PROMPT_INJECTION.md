@@ -48,8 +48,13 @@ normal and the `BypassPermissions` paths.
      `imported`, `Writer::owner_import`), a daemon job or an unnamed writer all keep it untrusted
      for good, also after the owner edits it. A note with no record for its current bytes (edited
      outside HQ's tools, synced in), a path outside the vault, or a session with no database stays
-     tainting. Review or acceptance changes nothing. Search and context tools return snippets of
-     notes nobody named, so they always taint;
+     tainting. Review or acceptance changes nothing. The note searches `vault_search`,
+     `vault_find` and `vault_find_similar` follow the same rule over what they return
+     (`GovernedTool::owner_results_only`): the chat stays clean only when the answer parses and
+     every `path` in it, and every path in a `related` list, is a note that passes the same check,
+     with at most 60 paths. Anything else (one other note, an odd shape, a longer answer) taints.
+     Context tools (`vault_context` and the rest) return excerpts without a path per piece, so they
+     always taint;
    - any tool in the `remote_mcp` category.
 
    A turn can also start tainted (`NativeHqHooks::untrusted_input`): an `hq_ask` question marked

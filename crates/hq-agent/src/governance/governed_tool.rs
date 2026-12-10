@@ -102,21 +102,29 @@ impl GovernedTool {
         if paths.is_empty() || paths.len() > 20 {
             return false;
         }
-        paths.into_iter().all(|rel| {
-            let clean = rel.trim_start_matches("./");
-            let plain = !clean.is_empty()
-                && std::path::Path::new(clean)
-                    .components()
-                    .all(|c| matches!(c, std::path::Component::Normal(_)));
-            if !plain {
-                return false;
-            }
-            let Ok(raw) = std::fs::read_to_string(root.join(clean)) else {
-                return false;
-            };
-            db.with_conn(|c| hq_db::provenance::only_the_owners_words(c, clean, &raw))
-                .unwrap_or(false)
-        })
+        paths.into_iter().all(|rel| owner_note(db, root, rel))
+    }
+
+    /// Whether a vault search's result names only notes whose every word is the owner's: each
+    /// `path` in it, and each path under `related`, passes `owner_note`. The snippets come from the
+    /// search index, which holds a version of one of those notes; since no version of a trusted
+    /// note was ever written by anyone else, an older indexed one is the owner's too. A result
+    /// that is not whole JSON (cut short, an error) taints as before.
+    fn owner_results_only(&self, result: &Result<ToolResult>) -> bool {
+        if !OWNER_RESULT_TOOLS.contains(&self.inner.name()) {
+            return false;
+        }
+        let (Some(db), Some(root), Ok(tr)) = (&self.note_provenance, &self.vault_root, result)
+        else {
+            return false;
+        };
+        let text: String = tr.content.iter().map(|c| c.text.as_str()).collect();
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
+            return false;
+        };
+        let mut paths = Vec::new();
+        result_paths(&value, &mut paths);
+        paths.len() <= MAX_RESULT_PATHS && paths.iter().all(|p| owner_note(db, root, p))
     }
 
     /// Check if a path is within the allowed paths.
@@ -177,7 +185,23 @@ impl GovernedTool {
         if web && let Some(note) = web_ask_note(tool, args, &self.taint) {
             return Some(note);
         }
-        self.path_ask_note(args)
+        if let Some(note) = self.path_ask_note(args) {
+            return Some(note);
+        }
+        self.read_only_mode_note()
+    }
+
+    /// A read-only session (DontAsk) that the owner can be asked in: a call that changes something
+    /// goes to them on a card instead of ending in a refusal. Nobody to ask: the refusal stands.
+    fn read_only_mode_note(&self) -> Option<String> {
+        (matches!(self.permission_mode, PermissionMode::DontAsk)
+            && !self.inner.is_read_only()
+            && self.can_ask())
+        .then(|| {
+            "HQ is in read-only mode here (DontAsk), so it may not change anything on its own. \
+             This call runs exactly as shown, and only if you approve."
+                .to_string()
+        })
     }
 
     fn path_ask_note(&self, args: &Value) -> Option<String> {
@@ -382,7 +406,9 @@ impl GovernedTool {
         };
         // Only a call that ran read anything: one that stopped at a rule or an owner card leaves the
         // chat as it was.
-        if let Some(source) = taint_source {
+        if let Some(source) = taint_source
+            && !self.owner_results_only(&result)
+        {
             self.taint.mark(source);
         }
         if result.is_ok() {
@@ -445,8 +471,13 @@ impl GovernedTool {
     }
 
     /// DontAsk allows only read-only tools.
+    /// With someone to ask, a call that changes something goes to the owner on a card instead
+    /// (`read_only_mode_note`); only a session nobody can ask gets this refusal.
     fn permission_mode_denial(&self) -> Option<ToolResult> {
-        if !matches!(self.permission_mode, PermissionMode::DontAsk) || self.inner.is_read_only() {
+        if !matches!(self.permission_mode, PermissionMode::DontAsk)
+            || self.inner.is_read_only()
+            || self.read_only_mode_note().is_some()
+        {
             return None;
         }
         let tool_name = self.inner.name();
@@ -882,5 +913,51 @@ impl AgentTool for GovernedTool {
             });
         }
         result
+    }
+}
+
+/// Vault searches whose results name the notes they quote, so the taint can follow those notes.
+const OWNER_RESULT_TOOLS: &[&str] = &["vault_search", "vault_find", "vault_find_similar"];
+/// More paths than this in one result taints without checking each.
+const MAX_RESULT_PATHS: usize = 60;
+
+/// Whether the note at `rel` (vault-relative) holds only the owner's words, read as it is now.
+fn owner_note(db: &hq_db::Database, root: &std::path::Path, rel: &str) -> bool {
+    let clean = rel.trim_start_matches("./");
+    let plain = !clean.is_empty()
+        && std::path::Path::new(clean)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if !plain {
+        return false;
+    }
+    let Ok(raw) = std::fs::read_to_string(root.join(clean)) else {
+        return false;
+    };
+    db.with_conn(|c| hq_db::provenance::only_the_owners_words(c, clean, &raw))
+        .unwrap_or(false)
+}
+
+/// Every string under a `path` key, and every string in a `related` list, anywhere in `value`.
+/// A `path` or `related` that is not a string (or list of strings) is pushed as an empty path,
+/// which no note matches, so an odd shape taints.
+fn result_paths(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, v) in map {
+                match (key.as_str(), v) {
+                    ("path", Value::String(p)) => out.push(p.clone()),
+                    ("path", _) => out.push(String::new()),
+                    ("related", Value::Array(items)) => {
+                        for item in items {
+                            out.push(item.as_str().unwrap_or_default().to_string());
+                        }
+                    }
+                    _ => result_paths(v, out),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| result_paths(v, out)),
+        _ => {}
     }
 }
