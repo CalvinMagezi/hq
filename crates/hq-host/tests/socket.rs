@@ -968,11 +968,13 @@ fn agents_cannot_crowd_the_operator_out() {
     std::thread::sleep(Duration::from_millis(200));
     let first = Client::connect_pane(dir, &token).unwrap();
     let second = Client::connect_pane(dir, &token).unwrap();
-    let third = Client::connect_pane(dir, &token);
-    let mut third = third.expect("hello itself succeeds");
-    let refused = third
-        .call("agent.report", json!({ "event": "Stop" }))
-        .is_err();
+    // The host may drop the over-cap connection during hello or right after it; either refuses it.
+    let refused = match Client::connect_pane(dir, &token) {
+        Err(_) => true,
+        Ok(mut third) => third
+            .call("agent.report", json!({ "event": "Stop" }))
+            .is_err(),
+    };
     assert!(refused, "a third pane connection should be dropped");
     drop((first, second));
     host.client().call("host.status", json!({})).unwrap();
