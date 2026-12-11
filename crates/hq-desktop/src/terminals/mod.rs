@@ -19,5 +19,6 @@ pub mod procs;
 pub mod reveal;
 pub mod session;
 pub mod store;
+pub mod unhooked;
 pub mod watch;
 pub mod wire;
