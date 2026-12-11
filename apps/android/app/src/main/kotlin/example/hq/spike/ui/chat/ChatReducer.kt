@@ -30,8 +30,33 @@ object ChatReducer {
     fun apply(state: ChatUiState, event: ChatEvent, pendingClientIds: Set<String>): ChatUiState = when (event) {
         is ChatEvent.TurnStart -> turnStart(state, event, pendingClientIds)
         is ChatEvent.Titled -> if (event.threadId == state.threadId) state.copy(title = event.title) else state
+        is ChatEvent.SteerAccepted -> steerAccepted(state, event)
+        is ChatEvent.SteerApplied -> steerApplied(state, event)
         is ChatEvent.Starred -> if (event.threadId == state.threadId) state.copy(messages = state.messages.map { if (it.id == event.messageId) it.copy(starred = event.starredAt != null) else it }) else state
         else -> if (event.threadOf() != null && event.threadOf() == state.threadId) reply(state, event) else state
+    }
+
+    /** HQ holds a message sent while it works: this phone's copy (or another device's, added here) says so. The reply is untouched. */
+    private fun steerAccepted(state: ChatUiState, e: ChatEvent.SteerAccepted): ChatUiState {
+        if (e.threadId == null || e.threadId != state.threadId || e.clientId == null) return state
+        val mine = state.messages.any { it.id == e.clientId }
+        val messages = if (mine) state.messages.map { if (it.id == e.clientId) it.copy(steer = Steer.Waiting, queued = false) else it }
+        else state.messages + UiMessage(e.clientId, Speaker.User, e.content, steer = Steer.Waiting)
+        return state.copy(messages = messages)
+    }
+
+    /** HQ used it in the reply it is writing: the saved copy replaces the waiting one, and the live reply goes on as it was. */
+    private fun steerApplied(state: ChatUiState, e: ChatEvent.SteerApplied): ChatUiState {
+        val saved = e.userMessage ?: return state
+        if (e.threadId == null || e.threadId != state.threadId) return state
+        val copy = UiMessage.saved(saved.id, Speaker.User, saved.content, marks = Marks(saved.replyTo, saved.starredAt != null, saved.offRecord)).copy(steer = Steer.Used)
+        val held = state.messages.any { it.id == e.clientId }
+        val messages = when {
+            held -> state.messages.map { if (it.id == e.clientId) copy else it }.distinctBy { it.id }
+            state.messages.none { it.id == saved.id } -> state.messages + copy
+            else -> state.messages
+        }
+        return state.copy(messages = messages)
     }
 
     private fun turnStart(state: ChatUiState, e: ChatEvent.TurnStart, pending: Set<String>): ChatUiState {
