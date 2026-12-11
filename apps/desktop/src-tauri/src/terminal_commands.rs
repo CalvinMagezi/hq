@@ -104,6 +104,16 @@ pub async fn terminals_open_url(term: Term<'_>, url: String) -> Reply<()> {
     blocking(move || term.open_url(&url)).await
 }
 
+/// Uncommitted changes in a desk's folder, for the End desk dialog.
+#[tauri::command]
+pub async fn desk_changes(
+    term: Term<'_>,
+    pane: String,
+) -> Reply<hq_desktop::terminals::git::DeskChanges> {
+    let term = term.inner().clone();
+    blocking(move || term.desk_changes(&pane)).await
+}
+
 /// Shows one view of the stage: `terminals`, `hub` or `web:/chat`. Anything else is refused.
 #[tauri::command]
 pub async fn workspace_show(

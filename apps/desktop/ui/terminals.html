@@ -15,7 +15,7 @@
       <button type="button" id="sig-waiting" class="sig-count waiting" hidden></button>
     </span>
     <span class="sig-gap"></span>
-    <span id="clock"></span>
+    <button type="button" id="clock" title="Open Shift report (Shift Cmd Y)" aria-label="Open Shift report"></button>
   </header>
   <div id="app">
     <aside id="side">
@@ -48,6 +48,14 @@
       <footer id="side-foot"></footer>
     </aside>
     <main id="main">
+      <header id="floor-head" hidden>
+        <span id="floor-dot" class="dot" aria-hidden="true"></span>
+        <div id="floor-info">
+          <h1 id="floor-name"></h1>
+          <p id="floor-meta"></p>
+        </div>
+        <button type="button" id="step-out" title="Step out to HQ (Cmd Esc)"></button>
+      </header>
       <header id="top">
         <div id="tabs" role="tablist"></div>
       </header>
@@ -64,6 +72,7 @@
       </div>
       <div id="fleet-view" class="panel" hidden></div>
       <div id="tests-view" class="panel" hidden></div>
+      <div id="shift-view" class="panel" hidden></div>
       <div id="empty" hidden>
         <p>No terminals yet.</p>
         <p class="muted">Press Cmd N to open a folder.</p>

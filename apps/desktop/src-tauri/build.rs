@@ -47,6 +47,7 @@ const COMMANDS: &[&str] = &[
     "terminals_choose_folder",
     "terminals_reveal",
     "terminals_open_url",
+    "desk_changes",
     "workspace_show",
     "workspace_sidebar",
     "workspace_current",

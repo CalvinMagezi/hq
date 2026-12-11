@@ -48,12 +48,12 @@ export function isTerminalInput(el: { classList?: { contains(name: string): bool
   return !!el?.classList?.contains('xterm-helper-textarea')
 }
 
-/** What Cmd W does: put away a helper's view or a panel that covers the terminals, ask once before ending a pane that
+/** What Cmd W does: put away a helper's view or a panel that covers the terminals, ask before ending a pane that
  * has an agent in it, else close the pane. */
-export function closeKeyDoes(s: { helperOpen: boolean; panelOpen: boolean; hasAgent: boolean; asked: boolean }): 'helper' | 'panel' | 'ask' | 'close' {
+export function closeKeyDoes(s: { helperOpen: boolean; panelOpen: boolean; hasAgent: boolean }): 'helper' | 'panel' | 'ask' | 'close' {
   if (s.helperOpen) return 'helper'
   if (s.panelOpen) return 'panel'
-  return s.hasAgent && !s.asked ? 'ask' : 'close'
+  return s.hasAgent ? 'ask' : 'close'
 }
 
 /** Keys that are only a modifier (or a key with no character yet). Pressing one is how a shortcut starts, not a reply. */

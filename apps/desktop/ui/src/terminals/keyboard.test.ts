@@ -43,12 +43,11 @@ test('only the terminal\'s own input is let go of when a terminal is covered', (
 })
 
 test('Cmd W puts a cover away before it touches a shell, and asks before ending an agent', () => {
-  const base = { helperOpen: false, panelOpen: false, hasAgent: false, asked: false }
+  const base = { helperOpen: false, panelOpen: false, hasAgent: false }
   expect(closeKeyDoes(base)).toBe('close')
   expect(closeKeyDoes({ ...base, panelOpen: true, hasAgent: true })).toBe('panel')
   expect(closeKeyDoes({ ...base, helperOpen: true, panelOpen: true })).toBe('helper')
   expect(closeKeyDoes({ ...base, hasAgent: true })).toBe('ask')
-  expect(closeKeyDoes({ ...base, hasAgent: true, asked: true })).toBe('close')
 })
 
 test('a pane whose program ended closes on a real key, not on a modifier or a Cmd shortcut', () => {

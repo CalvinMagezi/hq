@@ -7,6 +7,8 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import { type ITheme, Terminal } from '@xterm/xterm'
 import type { Backend } from './api'
+import { agentMark } from './agentmark'
+import type { PaneEdge } from './desk'
 import { FindBar } from './find'
 import { addJumpButton } from './jump'
 import { closesEndedPane } from './keyboard'
@@ -87,10 +89,14 @@ export interface PaneHooks {
 
 export class PaneTerm {
   readonly el: HTMLDivElement
+  private readonly head: HTMLDivElement | undefined
+  private readonly markEl: HTMLSpanElement | undefined
+  private readonly labelEl: HTMLSpanElement | undefined
   private readonly inner: HTMLDivElement
   private readonly term: Terminal
   private readonly fit = new FitAddon()
   private readonly find: FindBar
+  private headerKey = ''
   private disposed = false
   private ended = false
   private reopens = 0
@@ -127,6 +133,16 @@ export class PaneTerm {
     this.el = doc.createElement('div')
     this.el.className = this.watching ? 'pane watching' : 'pane'
     this.el.dataset.pane = id
+    if (!this.watching) {
+      this.head = doc.createElement('div')
+      this.head.className = 'pane-head'
+      this.markEl = doc.createElement('span')
+      this.markEl.className = 'pane-mark'
+      this.labelEl = doc.createElement('span')
+      this.labelEl.className = 'pane-label'
+      this.head.append(this.markEl, this.labelEl)
+      this.el.append(this.head)
+    }
     this.inner = doc.createElement('div')
     this.inner.className = 'pane-term'
     this.el.append(this.inner)
@@ -151,7 +167,7 @@ export class PaneTerm {
         if (event.metaKey) void this.backend.openUrl(uri).catch((e) => this.say(String(e)))
       }),
     )
-    this.find = new FindBar(doc, this.el, this.term)
+    this.find = new FindBar(doc, this.head ?? this.el, this.term)
     this.term.loadAddon(this.find.addon)
     addJumpButton(doc, this.el, this.term)
     const ask = doc.createElement('button')
@@ -317,12 +333,24 @@ export class PaneTerm {
 
   /** Fits the terminal to its box. The host is told by `onResize` when the size changed. */
   refit(): void {
-    if (this.watching || this.disposed || this.el.clientWidth === 0 || this.el.clientHeight === 0) return
+    if (this.watching || this.disposed || this.inner.clientWidth === 0 || this.inner.clientHeight === 0) return
     try {
       this.fit.fit()
     } catch {
       // The box has no size yet; the next layout asks again.
     }
+  }
+
+  /** Updates the thin header row when the pane's agent, label or state changes. */
+  setHeader(doc: Document, agent: string | null, label: string, edge: PaneEdge): void {
+    if (!this.head || !this.markEl || !this.labelEl) return
+    const key = `${agent ?? ''}\0${label}\0${edge}`
+    if (key === this.headerKey) return
+    this.headerKey = key
+    this.head.className = edge === 'idle' ? 'pane-head' : `pane-head ${edge}`
+    this.markEl.replaceChildren(agentMark(doc, agent, false))
+    this.labelEl.textContent = label
+    this.labelEl.title = label
   }
 
   private sendSize(): void {
