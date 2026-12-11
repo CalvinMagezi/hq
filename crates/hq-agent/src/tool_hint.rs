@@ -215,4 +215,28 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn asking_to_watch_or_recheck_ci_points_at_the_watch_not_a_polling_loop() {
+        use hq_tool_api::registry::HqTool;
+        let db = std::sync::Arc::new(hq_db::Database::open_memory().unwrap());
+        let watch = hq_tools::pr_watch::PrWatchTool::new(db.clone());
+        let merge = hq_tools::pr_merge::PrMergeTool::new(db);
+        let mut deferred = catalog();
+        for tool in [&watch as &dyn HqTool, &merge as &dyn HqTool] {
+            deferred.push((tool.name().to_string(), tool.effective_hint().into_owned()));
+        }
+        for message in [
+            "Watch CI and ping me when green",
+            "Check CI again in a few minutes",
+            "watch the CI on #1187 and tell me when it is green",
+        ] {
+            let tools = likely_tools(message, &deferred);
+            assert_eq!(
+                tools.first().map(String::as_str),
+                Some("pr_watch"),
+                "{message}: {tools:?}"
+            );
+        }
+    }
 }

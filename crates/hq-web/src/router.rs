@@ -2,7 +2,7 @@
 
 use axum::{
     Router,
-    routing::{get, patch, post},
+    routing::{get, patch, post, put},
 };
 use std::sync::Arc;
 use tower_http::cors::CorsLayer;
@@ -689,6 +689,20 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route(
             "/api/harness-sessions",
             get(sessions_api::list_all_handler).post(workbench_api::spawn_handler),
+        )
+        // Owner-only: spend per desk and the owner's cap for one desk. Lite does not serve them.
+        .route(
+            "/api/harness-sessions/spend",
+            get(desk_cap_api::spend_handler),
+        )
+        .route(
+            "/api/harness-sessions/{id}/cap",
+            put(desk_cap_api::set_cap_handler),
+        )
+        // The desktop says a device waits for its digits; it only informs, nothing here pairs.
+        .route(
+            "/api/desktop/pairing-pending",
+            post(pairing_pending::pending_handler),
         )
         .route("/api/workbench/hosts", get(workbench_api::hosts_handler))
         .route(

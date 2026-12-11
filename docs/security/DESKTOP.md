@@ -293,6 +293,28 @@ What is new here is that the window can run commands as you, which is what a ter
   point (a terminal that dies with the window is not one), and also the cost: shells keep running until
   you close their panes, `hq host stop --dir ~/.hq/desktop/terminals`, or restart the computer.
 
+## 12. Reading HQ from the window
+
+The Terminals window shows a few things only HQ knows (what waits in Sign-off, each desk's spend and cap,
+the shift report, which machines are awake). It reads them through one command, `hub_read`
+(`crates/hq-desktop/src/hub_read.rs`), with these limits:
+
+- The page names a read from a closed list (`HubRead`); the path is chosen in Rust. A page cannot ask for
+  any other route, add a query beyond the typed fields, or send a body.
+- Every read is a GET. Anything that changes state (answering a Sign-off item, raising a cap) stays in
+  HQ's own web pages, behind HQ's own checks.
+- The request goes to HQ's port on this machine with this machine's web token, and only after the server
+  there has proved it holds that token (`host::proves_hq`), so another program on the port learns nothing.
+  A paired hub is never read this way: its token is not on this machine.
+- Redirects are not followed, proxies are not used, a read times out after 5 seconds, and an answer over
+  2 MB is refused.
+- The token never reaches the page. The page gets HQ's JSON for that one read.
+
+## 13. Pairing requests in the Sign-off list
+
+- The desktop may tell HQ that a device waits for its six digits with `POST /api/desktop/pairing-pending`, an owner-authenticated route that takes only `{name, expires_at}` (Unix seconds, within 15 minutes; the name is 1 to 64 printable characters; any other field is refused). A new call replaces the earlier pending item.
+- The item informs and nothing more. Its only answer is Clear; its one button opens `hq-desktop://pairing`, the desktop app's pairing screen. The notification route refuses every other action on it, and no route in HQ completes or approves a pairing: the digits are compared in the desktop app (section 5).
+- Guards: `only_dismiss_is_allowed_on_a_pairing_item` and `a_new_request_replaces_the_old_and_shows_only_a_link_and_dismiss` in `crates/hq-web/src/pairing_pending.rs`.
 ## 12. The desk bar
 
 A 680 by 190 panel on the screen with the mouse, over other apps, summoned with Option-Space or the

@@ -993,6 +993,7 @@ mod tests {
                 off_record: false,
                 topic: Default::default(),
                 screen: None,
+                shared: None,
             },
         )
         .await;

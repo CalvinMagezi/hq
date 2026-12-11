@@ -185,6 +185,11 @@ fn main() {
             deskbar::hotkey::register(app.handle());
             notify::watch(app.handle().clone(), terminals_for_setup.clone());
             tauri::async_runtime::spawn(updater_for_setup.clone().run_forever());
+            crate::update_commands::watch_when_idle(
+                app.handle().clone(),
+                for_setup.clone(),
+                updater_for_setup.clone(),
+            );
             // Otherwise the page that was in front when the app last closed comes back (Chat,
             // Needs you, Notes), so a relaunch after an update lands where you were.
             let first = if terminals_for_setup.has_spaces() {

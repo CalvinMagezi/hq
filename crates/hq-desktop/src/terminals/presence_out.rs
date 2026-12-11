@@ -3,6 +3,7 @@
 //! while nothing does, so a reader can tell a stopped app from a quiet one.
 
 use super::layout::{Layout, Space};
+use super::unhooked::{self, UnhookedTracker};
 use crate::agents::{AgentView, Need};
 use hq_host::presence::{self, PanePresence, Presence};
 use hq_host::space_events::{self, Event};
@@ -31,6 +32,7 @@ struct State {
 pub struct PresenceOut {
     dir: PathBuf,
     state: Mutex<State>,
+    unhooked: Mutex<UnhookedTracker>,
 }
 
 fn state_name(need: Need) -> &'static str {
@@ -144,6 +146,7 @@ impl PresenceOut {
         Self {
             dir,
             state: Mutex::default(),
+            unhooked: Mutex::default(),
         }
     }
 
@@ -154,6 +157,28 @@ impl PresenceOut {
     /// Brings the notes up to date with `layout` and what the host knows of its panes. Failing to
     /// write is not an error worth showing: the notes are a convenience.
     pub fn update(&self, layout: &Layout, agents: &BTreeMap<String, AgentView>, now: i64) {
+        self.update_with_typer(layout, agents, now, |_, _| false);
+    }
+
+    /// Updates space notes, polls git status for folders with unhooked agents, and types folded
+    /// overlap notices into idle unhooked panes via `type_into`.
+    pub fn update_with_typer(
+        &self,
+        layout: &Layout,
+        agents: &BTreeMap<String, AgentView>,
+        now: i64,
+        type_into: impl FnMut(&str, &str) -> bool,
+    ) {
+        let notes = self.sync_notes(layout, agents, now);
+        unhooked::tick(&self.unhooked, &self.dir, &notes, agents, now, type_into);
+    }
+
+    fn sync_notes(
+        &self,
+        layout: &Layout,
+        agents: &BTreeMap<String, AgentView>,
+        now: i64,
+    ) -> Vec<Presence> {
         let mut state = self.state.lock().unwrap();
         let mut notes = Vec::with_capacity(layout.spaces.len());
         let mut live_ids = BTreeSet::new();
@@ -170,73 +195,83 @@ impl PresenceOut {
             keep_keys.insert(presence::scope_key(&note));
             notes.push(note);
         }
+        self.cleanup_gone(&mut state, &live_ids, &keep_keys, now);
+        for note in &notes {
+            self.write_note(&mut state, note, now);
+        }
+        state.seeded = true;
+        notes
+    }
 
+    fn cleanup_gone(
+        &self,
+        state: &mut State,
+        live_ids: &BTreeSet<String>,
+        keep_keys: &BTreeSet<String>,
+        now: i64,
+    ) {
         let gone: Vec<String> = state
             .last
             .keys()
             .filter(|k| !live_ids.contains(*k))
             .cloned()
             .collect();
-        if !gone.is_empty() {
-            for sid in &gone {
-                let Some(old_key) = state.scope_keys.get(sid) else {
-                    continue;
-                };
-                if !state.seeded || !keep_keys.contains(old_key) {
-                    continue;
-                }
-                let left: Vec<Event> = state
-                    .seen
-                    .get(sid)
-                    .into_iter()
-                    .flatten()
-                    .map(|(pane, agent)| Event::Left {
-                        pane: pane.clone(),
-                        agent: agent.clone(),
-                    })
-                    .collect();
-                let _ = space_events::append(&self.dir, old_key, now, &left);
-            }
-            let keep: Vec<String> = keep_keys.into_iter().collect();
-            presence::remove_except(&self.dir, &keep);
-            state.last.retain(|k, _| live_ids.contains(k));
-            state.seen.retain(|k, _| live_ids.contains(k));
-            state.scope_keys.retain(|k, _| live_ids.contains(k));
+        if gone.is_empty() {
+            return;
         }
-
-        for note in notes {
-            let key = presence::scope_key(&note);
-            state.scope_keys.insert(note.space.clone(), key.clone());
-            if state.seeded {
-                let prev = state.seen.get(&note.space).cloned().unwrap_or_default();
-                let (curr, events) = diff_panes(&prev, &note.panes);
-                state.seen.insert(note.space.clone(), curr);
-                if !events.is_empty() {
-                    let _ = space_events::append(&self.dir, &key, now, &events);
-                }
-            } else {
-                state
-                    .seen
-                    .insert(note.space.clone(), agent_panes(&note.panes));
-            }
-
-            let body = serde_json::to_string(&Presence {
-                updated: 0,
-                ..note.clone()
-            })
-            .unwrap_or_default();
-            let fresh = state
-                .last
-                .get(&note.space)
-                .is_some_and(|(b, at)| *b == body && now - at < REFRESH_SECS);
-            if fresh {
+        for sid in &gone {
+            let Some(old_key) = state.scope_keys.get(sid) else {
+                continue;
+            };
+            if !state.seeded || !keep_keys.contains(old_key) {
                 continue;
             }
-            if presence::write(&self.dir, &note).is_ok() {
-                state.last.insert(note.space.clone(), (body, now));
-            }
+            let left: Vec<Event> = state
+                .seen
+                .get(sid)
+                .into_iter()
+                .flatten()
+                .map(|(pane, agent)| Event::Left {
+                    pane: pane.clone(),
+                    agent: agent.clone(),
+                })
+                .collect();
+            let _ = space_events::append(&self.dir, old_key, now, &left);
         }
-        state.seeded = true;
+        let keep: Vec<String> = keep_keys.iter().cloned().collect();
+        presence::remove_except(&self.dir, &keep);
+        state.last.retain(|k, _| live_ids.contains(k));
+        state.seen.retain(|k, _| live_ids.contains(k));
+        state.scope_keys.retain(|k, _| live_ids.contains(k));
+    }
+
+    fn write_note(&self, state: &mut State, note: &Presence, now: i64) {
+        let key = presence::scope_key(note);
+        state.scope_keys.insert(note.space.clone(), key.clone());
+        if state.seeded {
+            let prev = state.seen.get(&note.space).cloned().unwrap_or_default();
+            let (curr, events) = diff_panes(&prev, &note.panes);
+            state.seen.insert(note.space.clone(), curr);
+            if !events.is_empty() {
+                let _ = space_events::append(&self.dir, &key, now, &events);
+            }
+        } else {
+            state
+                .seen
+                .insert(note.space.clone(), agent_panes(&note.panes));
+        }
+        let body = serde_json::to_string(&Presence {
+            updated: 0,
+            ..note.clone()
+        })
+        .unwrap_or_default();
+        let fresh = state
+            .last
+            .get(&note.space)
+            .is_some_and(|(b, at)| *b == body && now - at < REFRESH_SECS);
+        if !fresh && presence::write(&self.dir, note).is_ok() {
+            state.last.insert(note.space.clone(), (body, now));
+        }
     }
 }
 

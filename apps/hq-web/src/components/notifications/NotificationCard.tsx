@@ -17,6 +17,7 @@ import {
 import { relTime } from '~/lib/time'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
+import { SignOffActions, signOffKind } from './SignOffItem'
 import { useQuery } from '@tanstack/react-query'
 import { listDevices, signOutDevice } from '~/lib/deviceSignIn'
 import { toastAlert } from '~/lib/toast'
@@ -49,6 +50,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
   const ranOut = lapsed(notification)
   const stuckOpen = kind === 'stuck' && isPending && !ranOut
   const sandboxGrant = isSandboxGrantNotification(notification)
+  const signOff = signOffKind(notification)
   const act = async (id: string, action: string, opts?: { starter?: string }) => {
     setFailure(null)
     setRefused(false)
@@ -134,6 +136,8 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
           </Link>
         </div>
       )
+    } else if (signOff && isPending) {
+      answer = <SignOffActions notification={notification} kind={signOff} busy={loadingAction !== null} onAction={(a) => void act(notification.id, a)} />
     } else if (approvable) {
       answer = (
         <ApprovalCard
