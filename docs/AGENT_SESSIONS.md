@@ -454,7 +454,10 @@ Two agents editing one working tree overwrite each other, and one running `git s
     Only paths the file names and git ignores are copied, up to 500 paths, from the folder the
     session was started in. They are copy-on-write clones on APFS, btrfs and XFS, and plain
     copies elsewhere. The worktree's own `.worktreeinclude` (the one at the commit it starts
-    from) is read first, then the folder's, which may be untracked. A path the worktree already
+    from) is read first, then the folder's, which may be untracked. A repository with neither
+    falls back to `default.worktreeinclude` in the host's HQ folder (`~/Documents/HQ`), when the
+    owner wrote one: a single `node_modules/` line there warms every JS and TS repository without
+    a file per repository. A path the worktree already
     has is left alone. Copying happens when the worktree is created, not on a retry or a resume
     that finds it again. What was copied is in `worktree.copied`; paths that could not
     be are in `worktree.not_copied`, and a failure never fails the launch.
@@ -1144,7 +1147,13 @@ provider registry and release hosts). They go through `POST /api/notifications/{
 rules in `sandbox_grants` (`task:<id>` or `repo:<root>` scope; resources with `~` mean the session
 computer's home), and a later request one of them covers is approved without asking, after the same
 checks (credentials and HQ's files are never opened, whatever a rule says). `GET /api/sandbox-grants`
-adds `suggested_starter` to a waiting request. `GET /api/sandbox-grants/rules` lists the rules (revoke with
+adds `suggested_starter` to a waiting request, and `suggested_action`, the answer a card should
+put first: `allow_repo` for anything but a saved login (one tap teaches HQ the repository for 90
+days), `approve` for a login or a request with no known repository. A repository's standing rules
+are in every new session's launch, so a helper there starts with them and never restarts for
+them. `node-build` also allows any local port (dev servers and test runners such as Turbopack,
+Vite and Vitest; the protected local ports stay closed) and Google Fonts
+(`fonts.googleapis.com`, `fonts.gstatic.com`) for `next/font/google`. `GET /api/sandbox-grants/rules` lists the rules (revoke with
 the grant revoke route), `/starters` lists the shipped sets, `/summary?days=7` counts what HQ approved by
 policy, approved for the owner, asked, declined and refused (counts only, on this device).
 

@@ -18,6 +18,30 @@ pub(super) fn get_row(db: &Arc<Database>, session_id: &str) -> Result<HarnessSes
         .ok_or_else(|| anyhow::anyhow!("no harness session '{session_id}'"))
 }
 
+/// Said when a call that would act on a session names an agent the owner runs by hand.
+pub const DESKTOP_REFUSED: &str = "HQ does not control agents the owner runs by hand in desktop terminals: it cannot stop, type into, resume, drive or merge for them. It can read the roster and list them.";
+
+/// `get_row` for a path that acts on the session (stops it, types into it, resumes, links, merges,
+/// answers for it): refuses a desktop row. Read-only paths keep using `get_row`.
+pub(super) fn get_row_to_act(db: &Arc<Database>, session_id: &str) -> Result<HarnessSessionRow> {
+    let row = get_row(db, session_id)?;
+    if row.origin == registry::ORIGIN_DESKTOP {
+        bail!("{DESKTOP_REFUSED}");
+    }
+    Ok(row)
+}
+
+/// The same refusal for a path that reads the row some other way. A missing session passes: the
+/// caller reports that itself.
+pub(super) fn refuse_desktop(db: &Database, session_id: &str) -> Result<()> {
+    let id = session_id.to_string();
+    let origin = db.with_conn(move |c| Ok(registry::get(c, &id)?.map(|r| r.origin)))?;
+    if origin.as_deref() == Some(registry::ORIGIN_DESKTOP) {
+        bail!("{DESKTOP_REFUSED}");
+    }
+    Ok(())
+}
+
 /// The row's host and its agent, or an error naming why they are unavailable.
 pub(super) fn locate(row: &HarnessSessionRow) -> Result<(Host, Option<AgentInfo>)> {
     let host = agent_host::host(Some(&row.host))?;
@@ -42,7 +66,7 @@ pub(super) fn require_alive(row: &HarnessSessionRow) -> Result<Host> {
 /// Falls back to a fresh spawn when the harness has no resume support or no
 /// token was harvested; the result says which happened.
 pub async fn resume(db: &Arc<Database>, session_id: &str, prompt: Option<&str>) -> Result<Value> {
-    let row = get_row(db, session_id)?;
+    let row = get_row_to_act(db, session_id)?;
     if row.origin == registry::ORIGIN_STACK {
         bail!(
             "session {session_id} was a stack specialist's one-shot run; a run is never resumed. \
@@ -123,7 +147,7 @@ pub async fn resume(db: &Arc<Database>, session_id: &str, prompt: Option<&str>) 
 /// restart that would lose the conversation or kill the sub-helpers it started is not done
 /// silently: the caller says so instead.
 pub(super) fn restart_blocker(db: &Arc<Database>, session_id: &str) -> Result<Option<String>> {
-    let row = get_row(db, session_id)?;
+    let row = get_row_to_act(db, session_id)?;
     if row.origin == registry::ORIGIN_STACK {
         return Ok(Some("a specialist's one-shot run is never resumed".into()));
     }
@@ -343,8 +367,25 @@ pub fn list_with(
     worktree_status: bool,
     keep: &dyn Fn(&HarnessSessionRow) -> bool,
 ) -> Result<Value> {
-    let rows =
-        db.with_conn(move |c| registry::list(c, status_filter.as_deref(), SESSION_LIST_LIMIT))?;
+    list_including(db, status_filter, worktree_status, false, keep)
+}
+
+/// `list_with`, and with `include_desktop` also the agents the owner runs by hand in desktop
+/// panes (`ORIGIN_DESKTOP`), which no default view and no supervising loop shows.
+pub fn list_including(
+    db: &Arc<Database>,
+    status_filter: Option<String>,
+    worktree_status: bool,
+    include_desktop: bool,
+    keep: &dyn Fn(&HarnessSessionRow) -> bool,
+) -> Result<Value> {
+    let rows = db.with_conn(move |c| {
+        if include_desktop {
+            registry::list_with_desktop(c, status_filter.as_deref(), SESSION_LIST_LIMIT)
+        } else {
+            registry::list(c, status_filter.as_deref(), SESSION_LIST_LIMIT)
+        }
+    })?;
     let rows: Vec<HarnessSessionRow> = rows.into_iter().filter(|r| keep(r)).collect();
     let mut views = session_views(db, &rows);
     if worktree_status {
@@ -388,6 +429,7 @@ pub fn link_with(
     tell: bool,
     chat: Option<&WatchingChat>,
 ) -> Result<Value> {
+    refuse_desktop(db, session_id)?;
     let (link, moved, title) = db.with_conn(|c| {
         let before = registry::get(c, session_id)?.and_then(|r| r.mission_id);
         let link = mission::link(c, session_id, task)?;
@@ -457,6 +499,7 @@ pub fn link_with(
 /// Have a web chat watch a session. A tool can start a new watch driving (the
 /// user's default) or stop driving, but never turn an existing watch's Drive on.
 pub fn watch(db: &Arc<Database>, session_id: &str, w: NewWatch<'_>) -> Result<Value> {
+    refuse_desktop(db, session_id)?;
     let row = db.with_conn(|c| {
         if !start_watch(c, session_id, w)? {
             bail!("no harness session '{session_id}'");
@@ -477,6 +520,7 @@ pub fn set_goal(
     if text.goal.is_none() && text.done_criteria.is_none() {
         bail!("pass `goal`, `done_criteria`, or both");
     }
+    refuse_desktop(db, session_id)?;
     let update = db
         .with_conn(|c| registry::set_goal(c, session_id, text.goal, text.done_criteria, actor))?
         .ok_or_else(|| anyhow::anyhow!("no harness session '{session_id}'"))?;
@@ -512,7 +556,7 @@ pub struct ModeRequest<'a> {
 /// changes: the agent keeps running exactly as it was, and stopping it stays a
 /// separate `harness_session_stop`.
 pub fn set_mode(db: &Arc<Database>, session_id: &str, req: ModeRequest<'_>) -> Result<Value> {
-    let row = get_row(db, session_id)?;
+    let row = get_row_to_act(db, session_id)?;
     let polled = poll_hosts(std::slice::from_ref(&row));
     set_mode_with(db, &row, &liveness(&polled, &row), req)
 }
@@ -961,6 +1005,7 @@ pub fn send(
     chat: Option<&WatchingChat>,
     who: answer::Answerer,
 ) -> Result<Value> {
+    refuse_desktop(db, session_id)?;
     let by_driver = chat.is_some_and(|c| c.driver_turn);
     if by_driver {
         super::brief::refuse_repeated_brief(db, session_id, text)?;
@@ -980,7 +1025,7 @@ pub fn send(
 }
 
 pub(super) fn send_text(db: &Arc<Database>, session_id: &str, text: &str) -> Result<Value> {
-    let row = get_row(db, session_id)?;
+    let row = get_row_to_act(db, session_id)?;
     let host = require_alive(&row)?;
     let outcome = host.submit(&row.agent_name, text);
     match outcome {
@@ -1056,8 +1101,9 @@ pub fn send_keys(
     chat: Option<&WatchingChat>,
     who: answer::Answerer,
 ) -> Result<Value> {
+    refuse_desktop(db, session_id)?;
     let sent = metered(db, session_id, chat, SendKind::Keys, || {
-        let row = get_row(db, session_id)?;
+        let row = get_row_to_act(db, session_id)?;
         let (host, agent) = locate(&row)?;
         let Some(agent) = agent else {
             bail!(
@@ -1140,7 +1186,7 @@ pub fn wait_all(
 }
 
 pub fn stop(db: &Arc<Database>, session_id: &str) -> Result<Value> {
-    let row = get_row(db, session_id)?;
+    let row = get_row_to_act(db, session_id)?;
     let (host, agent) = locate(&row)?;
     let workspace = row
         .workspace_id
