@@ -69,4 +69,49 @@ class ChatQueueTest {
         val e = ChatEvent.parse("""{"type":"chat_duplicate","thread_id":"t1","client_id":"local-a","message_id":"m3"}""")
         assertEquals(ChatEvent.Duplicate("local-a", "t1", "m3"), e)
     }
+
+    @Test
+    fun aMessageSentWhileHqWorksIsMarkedThenSavedAndTheLiveReplyIsLeftAlone() {
+        val live = LiveReply(text = "Looking in the ")
+        val s = ChatUiState(threadId = "t1", live = live, messages = listOf(UiMessage("m1", Speaker.User, "find it"), UiMessage("local-a", Speaker.User, "other folder", queued = true)))
+
+        val held = ChatReducer.apply(s, ChatEvent.SteerAccepted("t1", "local-a", "other folder"), setOf("local-a"))
+        val mine = held.messages.single { it.id == "local-a" }
+        assertEquals(Steer.Waiting, mine.steer)
+        assertFalse(mine.queued)
+        assertEquals(SendStatus.SteerWaiting, MessageSendState.statusFor(held.messages, "local-a"))
+
+        val saved = StoredMessage("m2", "t1", "user", "other folder", "x", emptyList(), false)
+        val used = ChatReducer.apply(held, ChatEvent.SteerApplied("t1", "local-a", saved), setOf("local-a"))
+        assertEquals(listOf("m1", "m2"), used.messages.map { it.id })
+        assertEquals(SendStatus.SteerUsed, MessageSendState.statusFor(used.messages, "m2"))
+        assertEquals("the reply goes on as it was", live, used.live)
+    }
+
+    @Test
+    fun aSteeredMessageFromAnotherDeviceIsAddedAndAnotherChatIsIgnored() {
+        val s = ChatUiState(threadId = "t1", live = LiveReply(), messages = listOf(UiMessage("m1", Speaker.User, "find it")))
+        val added = ChatReducer.apply(s, ChatEvent.SteerAccepted("t1", "local-z", "from the web"), emptySet())
+        assertEquals(listOf("m1", "local-z"), added.messages.map { it.id })
+        assertEquals(s, ChatReducer.apply(s, ChatEvent.SteerAccepted("t9", "local-z", "elsewhere"), emptySet()))
+    }
+
+    @Test
+    fun aSteerThatTheReplyNeverTookIsSwappedWhenItsOwnReplyStarts() {
+        val s = ChatUiState(threadId = "t1", messages = listOf(UiMessage("local-a", Speaker.User, "one more", steer = Steer.Waiting)))
+        val saved = StoredMessage("m5", "t1", "user", "one more", "x", emptyList(), false)
+        val out = ChatReducer.apply(s, ChatEvent.TurnStart("t1", "local-a", saved), setOf("local-a"))
+        assertEquals(listOf("m5"), out.messages.map { it.id })
+        assertEquals(null, out.messages.single().steer)
+    }
+
+    @Test
+    fun hqsSteerAnswersAreRead() {
+        assertEquals(
+            ChatEvent.SteerAccepted("t1", "local-a", "hello"),
+            ChatEvent.parse("""{"type":"steer_accepted","thread_id":"t1","client_id":"local-a","content":"hello"}"""),
+        )
+        val applied = ChatEvent.parse("""{"type":"steer_applied","thread_id":"t1","client_id":"local-a","user_message":{"message_id":"m2","thread_id":"t1","role":"user","content":"hello","created_at":"x"}}""")
+        assertTrue(applied is ChatEvent.SteerApplied && applied.userMessage?.id == "m2")
+    }
 }

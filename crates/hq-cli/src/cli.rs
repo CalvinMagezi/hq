@@ -48,9 +48,12 @@ pub(crate) struct Cli {
 pub enum SpaceCommand {
     /// Answer one hook event of a coding agent (used by the agent's own settings, not typed by hand)
     Hook {
-        /// session-start, pre-edit or post-edit
+        /// session-start, prompt, pre-edit or post-edit
         event: String,
     },
+    /// Ask HQ who else is in this space, as this pane (an agent run by hand in a desktop terminal
+    /// proves itself with the pane's own token; nothing is typed or configured)
+    Status,
 }
 
 /// `hq env` subcommands.

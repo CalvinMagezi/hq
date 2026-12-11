@@ -73,6 +73,8 @@ data class InboxUi(
     val banner: InboxBanner? = null,
     /** An approval that was just allowed: the page that says what happens next and offers Keep going. */
     val allowed: Allowed? = null,
+    /** Requests answered a moment ago, which their chat shows with the answer in place of the card. */
+    val resolved: List<Resolved> = emptyList(),
     /** A new sign-in the owner asked to sign out: the red question shows until they answer it. */
     val askSignOut: InboxCard? = null,
     val signingOut: Boolean = false,
@@ -104,6 +106,11 @@ data class InboxUi(
 
 /** A voice approval just allowed: [at] is the time it was allowed, [sent] after Keep going has been sent. */
 data class Allowed(val card: InboxCard, val at: String, val sent: Boolean = false)
+
+/** A request answered a moment ago; its chat shows the answer where the card was, for [RESOLVED_SHOW_MS]. */
+data class Resolved(val card: InboxCard, val allowed: Boolean)
+
+const val RESOLVED_SHOW_MS = 4_000L
 
 class InboxActions(
     val onRefresh: () -> Unit = {},
@@ -326,6 +333,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                         line = InboxLine(if (choice.isAllow) "Allowed." else "Not now. Nothing was done."),
                     )
                 }
+                showResolved(card, choice.isAllow)
                 refresh()
             } catch (e: HqUnavailable) {
                 when {
@@ -365,6 +373,16 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Shows the answer where the card was for a moment, so answering from a chat is seen to have worked. */
+    private fun showResolved(card: InboxCard, allowed: Boolean) {
+        val entry = Resolved(card, allowed)
+        _state.update { it.copy(resolved = it.resolved.filter { r -> r.card.id != card.id } + entry) }
+        viewModelScope.launch {
+            kotlinx.coroutines.delay(RESOLVED_SHOW_MS)
+            _state.update { it.copy(resolved = it.resolved - entry) }
+        }
+    }
+
     private fun answer(card: InboxCard, allow: Boolean, action: String? = null) {
         if (_state.value.answering[card.id] == Answer.Sending) return
         _state.update { it.copy(answering = it.answering + (card.id to Answer.Sending)) }
@@ -387,6 +405,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                         allowed = if (spoken) Allowed(card, InboxWords.clock(java.time.OffsetDateTime.now().toString())) else it.allowed,
                     )
                 }
+                if (card.kind == CardKind.Approval || card.kind == CardKind.SandboxGrant) showResolved(card, allow)
                 refresh()
             } catch (e: HqUnavailable) {
                 if (e.message?.contains("HTTP 409") == true) {

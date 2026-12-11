@@ -96,6 +96,8 @@ fun UserBubble(
             files.forEach { FileCardView(it, { onOpenFile(it) }) }
             when (sendStatus) {
                 SendStatus.Sending -> Text(stringResource(R.string.chat_sending), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End))
+                SendStatus.SteerWaiting -> Text(stringResource(R.string.chat_steer_waiting), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End))
+                SendStatus.SteerUsed -> Text(stringResource(R.string.chat_steer_used), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End))
                 SendStatus.NotSent -> Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.chat_not_sent), style = HqType.Caption, color = Mts.DangerText)
                     BubbleAction(stringResource(R.string.chat_try_again), onRetrySend)

@@ -76,7 +76,7 @@ pub fn release_idle(conn: &Connection, idle_minutes: u64) -> Result<Vec<String>>
 /// Every running session, oldest first, with no limit.
 pub fn list_running(conn: &Connection) -> Result<Vec<HarnessSessionRow>> {
     let mut stmt = conn.prepare(&format!(
-        "SELECT {COLS} FROM harness_sessions WHERE status = 'running' ORDER BY created_at, id"
+        "SELECT {COLS} FROM harness_sessions WHERE status = 'running' AND origin <> 'desktop' ORDER BY created_at, id"
     ))?;
     let rows = stmt
         .query_map([], row_to_session)?

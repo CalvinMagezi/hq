@@ -172,7 +172,7 @@ pub(super) async fn request_for(db: &Arc<Database>, caller: &str, args: &Value) 
             "`reason` is one or two sentences: what the command is for and why nothing else will do"
         );
     }
-    let row = control::get_row(db, &target)?;
+    let row = control::get_row_to_act(db, &target)?;
     let Some(policy) = policy::of(db, &target) else {
         return Ok(json!({
             "status": "no_policy",

@@ -295,7 +295,8 @@ pub fn add(
     let source = git(&repo, &["rev-parse", "--show-toplevel"])
         .map(PathBuf::from)
         .unwrap_or_else(|_| main.clone());
-    let copied = crate::worktree_copy::copy_included(&source, &path);
+    let fallback = root.join(crate::worktree_copy::DEFAULT_INCLUDE_FILE);
+    let copied = crate::worktree_copy::copy_included(&source, &path, Some(&fallback));
     Ok(Worktree {
         branch: current_branch(&path),
         path,

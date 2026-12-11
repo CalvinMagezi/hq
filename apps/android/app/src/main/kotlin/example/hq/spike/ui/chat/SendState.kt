@@ -4,7 +4,7 @@ package example.hq.spike.ui.chat
  * Sending and Not sent are a message this phone sent now. The Wait states are a message held on the phone: offline, behind a reply
  * still running in this chat, or next to go. Refused is one HQ would not take; Waited one held for 24 hours.
  */
-enum class SendStatus { Sending, NotSent, WaitOffline, WaitReply, WaitNext, Refused, Waited }
+enum class SendStatus { Sending, NotSent, WaitOffline, WaitReply, WaitNext, Refused, Waited, SteerWaiting, SteerUsed }
 
 /**
  * Pure rules for per-message send state:
@@ -21,6 +21,8 @@ object MessageSendState {
             running -> SendStatus.WaitReply
             else -> SendStatus.WaitNext
         }
+        if (msg.steer == Steer.Waiting) return SendStatus.SteerWaiting
+        if (msg.steer == Steer.Used) return SendStatus.SteerUsed
         if (msg.notSent) return SendStatus.NotSent
         val lastSent = messages.lastOrNull { it.speaker == Speaker.User }
         return if (msg.sending && lastSent?.id == messageId) SendStatus.Sending else null
