@@ -42,6 +42,17 @@ class QuickRepliesTest {
         assertTrue(QuickReplies.stateOf(listOf(c, other), c, now) is QuickReplies.State.Open)
     }
 
+    @Test fun theChatIsAskingOnlyWhileTheNewestMessageIsAnUnansweredCard() {
+        val c = card()
+        assertTrue(QuickReplies.asking(listOf(c), now))
+        val tapped = UiMessage.saved("u1", Speaker.User, "No, leave it", marks = Marks(replyTo = "c1"))
+        assertEquals(false, QuickReplies.asking(listOf(c, tapped), now))
+        val plain = UiMessage.saved("p1", Speaker.Reply, "Done.", createdAt = at)
+        assertEquals(false, QuickReplies.asking(listOf(c, plain), now))
+        assertEquals(false, QuickReplies.asking(emptyList(), now))
+        assertEquals(false, QuickReplies.asking(listOf(c), now + QuickReplies.MAX_AGE_MS))
+    }
+
     @Test fun aStaleCardOrOneWithoutOptionsShowsNothing() {
         val c = card()
         assertNull(QuickReplies.stateOf(listOf(c), c, now + QuickReplies.MAX_AGE_MS))
