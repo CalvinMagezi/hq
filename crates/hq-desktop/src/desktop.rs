@@ -803,15 +803,20 @@ impl Desktop {
         Ok(())
     }
 
-    /// Whether Claude Code's settings carry the hooks that tell its sessions about the other agents
-    /// in their space.
+    /// Whether each supported coding agent's config carries the hooks that tell its sessions about
+    /// the other agents in their space.
     pub fn awareness_status(&self) -> awareness::AwarenessView {
-        awareness::status(&awareness::settings_path(&self.home()))
+        awareness::status_all(&self.home())
     }
 
-    /// Turns those hooks on or off. Only ever the person's own press of the switch.
-    pub fn set_awareness(&self, on: bool) -> Result<()> {
-        awareness::set(&awareness::settings_path(&self.home()), on, &self.program())
+    /// Turns those hooks on or off for `agent`. Only ever the person's own press of the switch.
+    pub fn set_awareness(&self, agent: awareness::AgentKind, on: bool) -> Result<()> {
+        awareness::set_for(
+            agent,
+            &awareness::settings_path_for(agent, &self.home()),
+            on,
+            &self.program(),
+        )
     }
 
     /// Starts the loopback proxy if it is not running and returns its origin. With a paired hub,
