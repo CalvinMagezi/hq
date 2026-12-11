@@ -10,7 +10,7 @@ import { sendFailureKey, stopFailureKey, stopReply } from '~/lib/chatConnection'
 import { threadApi, newThread } from '~/lib/threadApi'
 import { rejectSend } from '~/lib/chatEvents'
 import { type ChatAttachment } from '~/lib/chatUploads'
-import { appVia } from '~/lib/appVia'
+import { chatFrame } from '~/lib/chatFrame'
 import { parseSlashCommand, isSlashInput } from './slashInput'
 import { isSaved } from './MessageList'
 import { type useChatOutbox } from './useChatOutbox'
@@ -78,18 +78,9 @@ export function useChatSend(a: Args) {
     })
     store.startTurn(tid)
     setFollowSignal((n) => n + 1)
-    const sent = send({
-      type: 'chat',
-      content,
-      thread_id: tid,
-      attachments: files,
-      client_id: clientId,
-      replace_from: replaceFrom,
-      confirm_drop: confirmDrop || undefined,
-      via: appVia(),
-      reply_to: marks.replyTo,
-      off_record: marks.offRecord || undefined,
-    })
+    const sent = send(
+      chatFrame({ threadId: tid, content, clientId, files, replaceFrom, confirmDrop, replyTo: marks.replyTo, offRecord: marks.offRecord }),
+    )
     // The socket closed after the connected check: the message never left, so undo it instead of waiting on a reply that cannot come.
     if (!sent) rejectSend(tid, clientId, t(sendFailureKey(connState)), false)
   }
