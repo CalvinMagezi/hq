@@ -449,3 +449,44 @@ fn the_docs_name_the_tabs() {
         assert!(docs.contains(tab), "{tab}");
     }
 }
+
+#[test]
+fn the_desk_bar_window_can_call_nothing_shows_one_page_and_reads_no_other_key() {
+    // No capability names the bar, and the app's configuration lists none for it: like the HQ web
+    // view it can call no command.
+    let dir = shell().join("src-tauri/capabilities");
+    for entry in std::fs::read_dir(&dir).unwrap() {
+        let text = read(&entry.unwrap().path());
+        assert!(!text.contains("deskbar"), "a capability names the desk bar");
+    }
+    let bar = read(&shell().join("src-tauri/src/deskbar.rs"));
+    // One window, from the proxy's page only, with its own navigation guard and no new windows.
+    assert_eq!(bar.matches("WebviewWindowBuilder::new").count(), 1);
+    assert_eq!(bar.matches("WebviewUrl::External").count(), 1);
+    assert_eq!(bar.matches(".on_navigation(").count(), 1);
+    assert!(bar.contains("deskbar::navigation_allowed") && bar.contains("NewWindowResponse::Deny"));
+    // It shows the same page the proxy serves with the same sign-in, built in `Desktop`.
+    assert!(bar.contains("desk_bar_url"));
+    // The key is Carbon's own-combination hotkey: no event tap, no Accessibility check, no key monitor.
+    assert!(bar.contains("RegisterEventHotKey"));
+    for banned in [
+        "CGEventTap",
+        "CGEventTapCreate",
+        "AXIsProcessTrusted",
+        "addGlobalMonitorForEvents",
+        "addLocalMonitorForEvents",
+        "IOHIDManager",
+    ] {
+        assert!(!bar.contains(banned), "{banned} reads more than one key");
+    }
+    // The bar is not a command or a plugin, and the menu item is wired to the model's constants.
+    assert!(!bar.contains("#[tauri::command]"));
+    let menu = read(&shell().join("src-tauri/src/menu.rs"));
+    for wired in [
+        "deskbar::MENU_ID",
+        "deskbar::MENU_LABEL",
+        "deskbar::MENU_ACCELERATOR",
+    ] {
+        assert!(menu.contains(wired), "the menu does not use {wired}");
+    }
+}
