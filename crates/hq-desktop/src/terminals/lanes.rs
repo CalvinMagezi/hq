@@ -1,4 +1,4 @@
-//! Browser lanes: what the Browser tests place of the back office shows.
+//! Browser lanes: what the Test lab room shows.
 //!
 //! Whatever runs a browser lane on this computer writes one file per lane,
 //! `~/.hq/desktop/lanes/<id>.json`, atomically (write a temporary file, rename it over). This reads

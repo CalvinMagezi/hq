@@ -242,6 +242,7 @@ a.a-li:hover,button.a-li:hover{background:var(--surface-200)}
 /* ---------- cards ---------- */
 .a-card{display:flex;flex-direction:column;gap:10px;background:var(--surface-100);border:1px solid var(--hairline);border-radius:var(--radius-md);padding:16px;color:var(--ink);text-align:left}
 .a-card.needs{border-color:var(--warn)}
+.a-card.is-approval:focus,.a-card.is-approval:focus-within{outline:2px solid var(--warn);outline-offset:2px}
 .a-card.is-sel,.a-card[aria-current="true"]{background:var(--surface-200)} /* selection keeps the state edge */
 a.a-card:hover,button.a-card:hover{border-color:var(--line)}
 .a-card-head{display:flex;align-items:flex-start;gap:8px}
@@ -290,6 +291,9 @@ a.a-card:hover,button.a-card:hover{border-color:var(--line)}
 .a-btn .a-ic{width:20px;height:20px}
 .a-btn.secondary{background:transparent;border-color:var(--line);color:var(--ink)}
 .a-btn.secondary:hover{background:var(--surface-200)}
+.a-btn.safe{background:var(--ink);border-color:var(--ink);color:var(--surface-000)}
+.a-btn.safe:hover{opacity:.88}
+.a-btn.safe:disabled:hover{opacity:.5}
 .a-btn.tonal{background:var(--surface-200);border-color:var(--surface-200);color:var(--ink)}
 .a-btn.tonal:hover{border-color:var(--line)}
 .a-btn.quiet{background:transparent;border-color:transparent;color:var(--text-blue);padding:0 12px}
@@ -299,7 +303,9 @@ a.a-card:hover,button.a-card:hover{border-color:var(--line)}
 .a-btn.quiet.danger{background:transparent;border-color:transparent;color:var(--danger)}
 .a-btn.quiet.danger:hover{background:var(--surface-100)}
 .a-btn.compact{min-height:44px;padding:0 16px}
-.a-btn:not(.secondary):not(.tonal):not(.quiet):not(.danger) .a-kbd{color:var(--on-green);border-color:currentColor}
+.a-btn:not(.secondary):not(.safe):not(.tonal):not(.quiet):not(.danger) .a-kbd{color:var(--on-green);border-color:currentColor}
+.a-btn.safe .a-kbd{color:var(--surface-000);border-color:currentColor}
+.a-btn.danger .a-kbd{color:inherit;border-color:currentColor}
 .a-btn.block{display:flex;width:100%}
 .a-btn:disabled,.a-btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed}
 .a-btn:disabled:hover{background:var(--brand-green)}
@@ -536,6 +542,8 @@ textarea.a-input{min-height:96px;resize:vertical}
 
 /* The new look: the Updates and Done switch, the Access tiles, the exact request under a fold. */
 .hq-approval-call{margin-top:8px}
+.hq-approval-summary{display:grid;gap:6px;margin:4px 0 0}
+.hq-approval-summary dd{margin:0}
 .hq-approval-call summary{cursor:pointer;color:var(--ink-muted);font:600 13px/20px var(--font-sans)}
 .hq-seg{display:flex;gap:2px;margin:8px 16px;padding:2px;border-radius:var(--radius-pill);background:var(--surface-200)}
 .hq-seg-opt{flex:1 1 0;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:var(--radius-pill);font:700 14px/20px var(--font-sans);color:var(--ink-muted)}

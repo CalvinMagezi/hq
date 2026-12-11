@@ -48,9 +48,11 @@ Everything below runs on the host, outside any sandbox, with the pinned git conf
 
 ## The owner's say
 
-A repository not listed in `agent_host.publish.repos` needs the owner. The request is an inbox
-item with the same signed-approval path as a new project folder (`harness_session/folder_request.rs`);
-nothing a helper or an MCP caller can reach signs an approval. An approval lasts 30 days.
+By default the host's checks above are the gate, and a helper's pull request opens without a card.
+With `agent_host.publish.ask_first: true`, a repository not listed in `agent_host.publish.repos`
+needs the owner. The request is an inbox item with the same signed-approval path as a new project
+folder (`harness_session/folder_request.rs`); nothing a helper or an MCP caller can reach signs an
+approval. An approval lasts 30 days.
 
 ## Limits of v1
 

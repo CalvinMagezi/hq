@@ -749,6 +749,70 @@ fn an_approval_item_carries_the_runtime_consequence_sentence() {
     assert_eq!(approval["loses"], false);
 }
 
+#[test]
+fn a_command_approval_carries_its_summary_and_a_fetch_has_none() {
+    let db = hq_db::Database::open_memory().unwrap();
+    let item = hq_core::types::ValueItem::new(
+        "owner-approval",
+        hq_core::types::ValueKind::ActionNeeded,
+        "HQ wants to run a command on laptop",
+        "b",
+    )
+    .with_dedup_key("owner-approval:web:t1:host_run:d9".to_string());
+    let args = serde_json::json!({"host": "laptop", "cwd": "/w", "argv": ["git", "push"]});
+    hq_db::owner_approvals::record(&db, &item.id, "host_run", &args).unwrap();
+    hq_db::value_items::insert(&db, &item).unwrap();
+    let fetch = fetch_request(&db, "web:t1", "https://a.example/x", "d1");
+    let items = scan_value_items(&db, Some("pending")).unwrap();
+    let approval = |id: &str| {
+        items
+            .iter()
+            .find(|i| i.id == format!("val_{id}"))
+            .unwrap()
+            .metadata
+            .approval
+            .clone()
+            .unwrap()
+    };
+    assert_eq!(
+        approval(&item.id)["summary"],
+        serde_json::json!([
+            {"label": "Computer", "value": "laptop"},
+            {"label": "Folder", "value": "/w"},
+            {"label": "Command", "value": "$ git push"},
+        ])
+    );
+    assert!(approval(&fetch)["summary"].is_null());
+    assert_eq!(approval(&item.id)["tainted"], false);
+}
+
+#[test]
+fn an_approval_from_a_chat_that_read_outside_text_says_so() {
+    let db = hq_db::Database::open_memory().unwrap();
+    let item = hq_core::types::ValueItem::new(
+        "owner-approval",
+        hq_core::types::ValueKind::ActionNeeded,
+        "HQ wants to run a command on laptop",
+        "b",
+    )
+    .with_dedup_key("owner-approval:web:t1:host_run:d8".to_string());
+    let args = serde_json::json!({"host": "laptop", "cwd": "/w", "argv": ["git", "push"]});
+    hq_db::owner_approvals::record_why(
+        &db,
+        &item.id,
+        "host_run",
+        &args,
+        hq_db::owner_approvals::Why::Taint,
+        true,
+    )
+    .unwrap();
+    hq_db::value_items::insert(&db, &item).unwrap();
+    let items = scan_value_items(&db, Some("pending")).unwrap();
+    let found = items.iter().find(|i| i.id == format!("val_{}", item.id));
+    let approval = found.unwrap().metadata.approval.clone().unwrap();
+    assert_eq!(approval["tainted"], true);
+}
+
 /// Only HQ's own sign-in item is shown as a new sign-in; an item from another source with the
 /// same kind of key is an ordinary one, so it cannot offer "Sign it out" for a real device.
 #[test]
@@ -1372,4 +1436,29 @@ async fn a_request_hq_cleared_comes_back_from_activity_one_at_a_time() {
     )
     .await;
     assert_eq!(again.status(), axum::http::StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn an_owner_ask_card_answered_through_the_inbox_reads_yes() {
+    let db = std::sync::Arc::new(hq_db::Database::open_memory().unwrap());
+    let approval = hq_agent::governance::OwnerApproval::new(db.clone(), "web:t1");
+    let tool = hq_agent::governance::OwnerAskTool::new(
+        approval,
+        hq_agent::governance::TaintTracker::new(),
+    );
+    let asked = tool
+        .call(&serde_json::json!({"question": "Spend $5?", "wait_seconds": 0}))
+        .await
+        .unwrap();
+    let id = asked["id"].as_str().unwrap().to_string();
+    let items = scan_value_items(&db, Some("pending")).unwrap();
+    let card = items.iter().find(|i| i.title == "Spend $5?").unwrap();
+    assert_eq!(card.metadata.approval.as_ref().unwrap()["thread_id"], "t1");
+    let val_id = card.id.strip_prefix("val_").unwrap_or(&card.id).to_string();
+    record_action(&db, &val_id, ENGAGEMENT_APPROVED).unwrap();
+    let said = tool
+        .call(&serde_json::json!({"action": "check", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(said["answer"], "yes");
 }

@@ -58,12 +58,13 @@ export function useChatOutbox(threadId: string | null) {
         }
         const stop = subscribe((msg) => {
           if (msg.client_id !== entry.client_id) return
-          if (msg.type === 'turn_start') finish('sent')
+          // HQ is mid-reply and took it in: it uses the message at its next step.
+          if (msg.type === 'turn_start' || msg.type === 'steer_accepted') finish('sent')
           if (msg.type === 'chat_duplicate') {
             count('outbox.repeats_dropped', NOTICED_VERSION)
             finish('sent')
           }
-          // A reply already running in that chat: it waits for that reply to end (the drain runs again on turn_end).
+          // A reply already running that cannot take it (an older HQ, or a message with files): it waits for that reply to end (the drain runs again on turn_end).
           if (msg.type === 'chat_rejected') finish(msg.running === true ? 'busy' : 'gone')
         })
         const timer = setTimeout(() => finish('retry'), ACK_TIMEOUT_MS)
@@ -125,9 +126,11 @@ export function useChatOutbox(threadId: string | null) {
         attempts: 0,
       })
       await reload()
+      // A reply is running: HQ takes a plain message into it, so it goes now and does not wait for the end.
+      if (added.ok) void drain()
       return added.ok ? null : added.message
     },
-    [reload],
+    [reload, drain],
   )
 
   const remove = useCallback(async (clientId: string) => {

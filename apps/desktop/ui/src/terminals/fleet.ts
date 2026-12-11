@@ -1,4 +1,4 @@
-// The Overview place of the back office: every agent in the person's terminals and every helper HQ
+// The Map room: every agent in the person's terminals and every helper HQ
 // started, in one list, sorted by what it needs from the person. The model is pure (no page, no
 // Tauri) so `bun test` runs it; `drawFleet` only paints what the model says. Whatever a pane or a
 // starter said about itself is somebody else's text: it goes in with `textContent` and nothing else.

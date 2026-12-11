@@ -29,23 +29,23 @@ Pairing itself: [PAIRING.md](PAIRING.md).
 The app is one window, named AgentHQ in the Dock, Finder and title bar. The left column is always
 there and is the only navigation: HQ's web app shows no rail or bottom bar of its own inside the window
 (the shell hides them, `ONE_NAVIGATION_SCRIPT` in `crates/hq-desktop/src/window.rs`; the page's own
-header, with Search, the balance and the gear that leads to Settings, stays). At its top sit two segments,
-**Front office** and **Back office**. Each office has its own places, and a place is in exactly one:
+header, with Search, the balance and the gear that leads to Settings, stays). A signal bar runs across the
+top of the window: how many desks are working, how many things wait for you (click it for Sign-off) and the
+clock. The left column, the spine, has three parts:
 
-| Office | Places | Below them |
-|---|---|---|
-| Front office | Chat, Needs you, Notes and topics (the web app: `/chat`, `/inbox`, `/notes`; Option Cmd 2, 3 and 1) | nothing: this is where you talk to HQ and read what it knows |
-| Back office | Overview, Terminals, Tasks (`/tasks`), Browser tests, This computer (the control page described above) | your Spaces, Agents and Helpers |
+| Part | What it holds |
+|---|---|
+| HQ | HQ's own row at the top: the conversation with HQ (the web app's `/chat`; Option Cmd 0 goes there and back) |
+| Floors | your folders (Cmd N opens one), the desks working in them, and the desks HQ opened on this computer |
+| Rooms | Sign-off (`/inbox`, Option Cmd 3), Map, Ops board (`/tasks`), Vault (`/notes`, Option Cmd 1), Test lab and Building (the control page described above) |
 
-Each office remembers where you were, so switching lands you back there (kept in the window's own storage,
-not in `~/.hq`). Option Cmd 0 switches. In the front office the Back office segment carries a
-small number when agents or helpers are waiting at a question, so the back office is never out of sight.
+Sign-off carries a small number when things wait for you. The room you are in has its icon in two tones.
 Choosing a place covers the right-hand part of the window with it; choosing a space, an agent or a terminal
 key brings the terminals back. Behind the scenes they are three web views in the one window, each with the
 limits it had as a window of its own (`docs/security/DESKTOP.md`, section 11). The web app opens `/`,
 `/chat`, `/tasks`, `/settings/devices`, `/helpers/<id>` and `/inbox/<id>` and nothing else.
 
-**Overview** is the back office's first place, a panel of the Terminals page: every agent in your terminals
+**Map** is a room drawn by the Terminals page itself: every agent in your terminals
 and every helper HQ started, in one list. Rows are grouped Needs you, Working, Finished its turn, Idle and
 Ended (empty groups are left out), those waiting or working the longest first. Each row says who started it
 (a helper: Started by HQ, by another coding session, from a Claude connector; a terminal: its space), what
@@ -54,7 +54,7 @@ colour alone. Clicking a row goes to the terminal, or opens the helper's live vi
 With nothing running it says so calmly. It reads only what the terminal host already reports, so HQ's task
 list (who works on which task) stays in Tasks.
 
-**Browser tests** is a panel of the Terminals page. A browser lane is one file,
+**Test lab** is a room drawn by the Terminals page. A browser lane is one file,
 `~/.hq/desktop/lanes/<id>.json`, which whatever runs the lane writes atomically (write a temporary file, rename
 it over) and keeps for a day after it ends. Fields: `engine` (`ekyuma` or `chromium`), `title`, `target` (an
 origin), `state` (`starting`, `running`, `waiting`, `passed`, `failed`, `stopped`), `step`, `steps_done`,
@@ -122,8 +122,8 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd T | A new terminal (tab) in this space |
 | Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last. Always, whatever the window is showing |
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
-| Option Cmd 1, 2, 3 | Notes and topics, Chat, Needs you |
-| Option Cmd 0 | Switch between the front office and the back office |
+| Option Cmd 1, 2, 3 | Vault, HQ, Sign-off |
+| Option Cmd 0 | Go to HQ, or back to where you were |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
 | Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |

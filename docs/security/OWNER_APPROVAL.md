@@ -100,6 +100,21 @@ something is put to the owner on a card that says the session is read-only and r
 shown, instead of the flat "not permitted in DontAsk mode". With nobody to ask (unattended, or no
 approval store) the refusal stands. Code: `read_only_mode_note` in `governance/governed_tool.rs`.
 
+## HQ asking on its own (`owner_ask`)
+
+Most calls run without a card. When HQ decides something is the owner's to decide (spending
+their money, deleting or overwriting their work, publishing something in public, a choice only
+they can make), it calls `owner_ask` with a yes or no question. The card is an owner approval
+card of this chat (key `owner-approval:<scope>:owner_ask:<id>`), so it shows inline in the chat
+and in the Inbox, and Approve means yes, Dismiss means no.
+
+- Only a session with an approval store (the owner's own chat) has the tool. An unattended turn
+  is refused: nobody is there to answer.
+- The answer is read without being spent, so `check` with the id gives the same answer later.
+- A yes approves nothing else. No gate reads an `owner_ask` key, `needs_owner` is false for the
+  tool, and a test checks that a yes leaves every other call's gate at Ask.
+- It shares the cap of five waiting requests per chat with the approval cards.
+
 ## Folder allow
 
 An approval card for a command or an edit offers "Allow <folder> for this chat". Answering it
@@ -189,6 +204,20 @@ card, and can list and stop each allowed folder in the chat's details.
   write it, so a helper session's prompts never count; "Allow all" and a decline never change it.
   It is display only: the apps offer "Allow all for this site" once it reaches two, but the
   server accepts `approve_site` at any count.
+- `summary`: for `host_run` (computer, folder, the whole command as `shown_command` quotes it, and
+  whether it runs in the background) and `config_edit` (the setting and its new value), a list of
+  `{label, value}` rows built by `hq_tools::approval_note::summary` from the bound arguments only,
+  never from words a model wrote, and never cut. Absent for every other tool and from an older HQ.
+- `tainted`: the chat had read outside text when it asked (`owner_approvals.tainted`).
+
+How the apps answer from a card in a chat or the Inbox: the card shows Decline and Allow when it
+shows the decided call in full, which is either the `summary` rows or a description short enough
+to read whole; Details opens the whole request (HQ's words and the exact arguments). The phone keeps
+a long request whose chat was `tainted` Details-first, so the warning in its words is read before
+Allow; the web card shows those words under the summary. An answer is the same
+`POST /api/notifications/{id}/action` as the Inbox, bound to the same digest: the card adds no
+route and no shortcut. The answered card stays in the chat for a moment with "Approved" or
+"Denied", and the Needs you count is refreshed from the same response.
 
 ## Zones
 

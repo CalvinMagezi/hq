@@ -1,0 +1,76 @@
+// A dev-only entry: the Terminals page against fixed sample data, so it can be opened and screenshotted
+// in an ordinary browser with no Rust side running. Never bundled into the app. Build and serve with
+// `bun run dev:mock` from apps/desktop, then open http://localhost:5180/terminals-mock.html.
+import type { Backend } from '../src/terminals/api'
+import { startPage } from '../src/terminals/page'
+import type { PaneInfo, View } from '../src/terminals/types'
+
+const HOME = '/Users/you'
+
+function pane(name: string, agent: string | null, need: PaneInfo['need'], title: string, cwd: string, ageSecs: number, asks?: string): PaneInfo {
+  return { name, agent, need, title, cwd, quiet_secs: need === 'idle' ? 480 : 3, age_secs: ageSecs, pid: 4100, since_secs: ageSecs, asks: asks ?? null }
+}
+
+const VIEW: View = {
+  home: HOME,
+  reachable: true,
+  layout: {
+    version: 1,
+    active: 's1',
+    spaces: [
+      { id: 's1', folder: `${HOME}/code/project-one`, active_tab: 't1', tabs: [{ id: 't1', name: 'Fix login', focus: 'p1', root: { kind: 'pane', id: 'p1', folder: `${HOME}/code/project-one` } }, { id: 't2', name: 'Tests', focus: 'p2', root: { kind: 'pane', id: 'p2', folder: `${HOME}/code/project-one` } }] },
+      { id: 's2', folder: `${HOME}/code/project-two`, active_tab: 't3', tabs: [{ id: 't3', name: 'Package release', focus: 'p3', root: { kind: 'pane', id: 'p3', folder: `${HOME}/code/project-two` } }] },
+      { id: 's3', folder: `${HOME}/code/project-three`, active_tab: 't4', tabs: [{ id: 't4', name: 'Port the inbox', focus: 'p4', root: { kind: 'pane', id: 'p4', folder: `${HOME}/code/project-three` } }] },
+    ],
+  },
+  git: {
+    [`${HOME}/code/project-one`]: { branch: 'main', ahead: 0, behind: 3, upstream: 'origin/main' },
+    [`${HOME}/code/project-two`]: { branch: 'release/1.4', ahead: 1, behind: 0 },
+    [`${HOME}/code/project-three`]: { branch: 'develop', ahead: 0, behind: 0 },
+  },
+  panes: {
+    p1: pane('Fix login', 'claude', 'working', 'Running the hq-web tests', `${HOME}/code/project-one`, 720),
+    p2: pane('Tests', 'codex', 'working', 'Running the workspace tests', `${HOME}/code/project-one`, 180),
+    p3: pane('Package release', 'claude', 'blocked', 'Wants to run npm publish', `${HOME}/code/project-two`, 240, 'Run npm publish?'),
+    p4: pane('Port the inbox', 'gemini', 'idle', 'Waiting on the build', `${HOME}/code/project-three`, 480),
+  },
+  helpers: [pane('Review PR 212', 'claude', 'working', 'Two findings so far', `${HOME}/code/project-one`, 2460)],
+  lanes: [],
+}
+
+const views = new Set<(v: string) => void>()
+let current = 'terminals'
+const backend: Backend = {
+  start: async () => undefined,
+  view: async () => VIEW,
+  act: async () => VIEW,
+  open: async () => undefined,
+  input: async () => undefined,
+  resize: async () => undefined,
+  detach: async () => undefined,
+  complete: async () => [],
+  chooseFolder: async () => null,
+  reveal: async () => undefined,
+  openUrl: async () => undefined,
+  onDrop: async () => () => undefined,
+  setSidebar: async (width) => width,
+  show: async (view) => {
+    current = view
+    views.forEach((h) => h(view))
+  },
+  current: async () => current,
+  mods: async () => ({ rows: [], theme: null, actions: [], too_many: false }),
+  setMod: async () => ({ rows: [], theme: null, actions: [], too_many: false }),
+  onPane: async () => () => undefined,
+  onCommand: async () => () => undefined,
+  onView: async (handler) => {
+    views.add(handler)
+    return () => views.delete(handler)
+  },
+  onWaiting: async (handler) => {
+    handler(3)
+    return () => undefined
+  },
+}
+
+startPage(backend)

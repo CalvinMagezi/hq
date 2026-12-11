@@ -8,19 +8,25 @@
   <link rel="stylesheet" href="terminals.css">
 </head>
 <body>
+  <header id="signal">
+    <span id="sig-brand"><img src="icons/hq-icon-192.png" alt="" width="24" height="24"><b>Agent <em>HQ</em></b><span class="rule" aria-hidden="true"></span></span>
+    <span id="sig-read">
+      <span id="working" class="sig-count working"></span>
+      <button type="button" id="sig-waiting" class="sig-count waiting" hidden></button>
+    </span>
+    <span class="sig-gap"></span>
+    <span id="clock"></span>
+  </header>
   <div id="app">
     <aside id="side">
       <div id="side-grip" role="separator" aria-orientation="vertical" title="Drag to resize, double-click to reset"></div>
       <div id="side-top">
-        <div id="offices" role="tablist" aria-label="Office"></div>
+        <div id="hq-views"></div>
         <button type="button" id="toggle-side" class="icon" aria-label="Collapse sidebar"></button>
       </div>
-      <section class="side-block side-hq">
-        <div id="hq-views"></div>
-      </section>
-      <section id="mods" class="side-block back-only" hidden></section>
-      <section class="side-block side-spaces back-only">
-        <div class="side-head"><span>Spaces</span><button type="button" id="add-space" class="icon" title="New space (Cmd N)" aria-label="New space"></button></div>
+      <section id="mods" class="side-block" hidden></section>
+      <section class="side-block side-spaces">
+        <div class="side-head"><span>Floors</span><button type="button" id="add-space" class="icon" title="Open a folder as a new floor (Cmd N)" aria-label="Open a folder as a new floor"></button></div>
         <div id="new-space" hidden>
           <input id="new-space-input" type="text" spellcheck="false" autocomplete="off" placeholder="Folder, such as ~/Documents" aria-label="Folder for the new space">
           <button type="button" id="choose-folder" class="choose"><span class="choose-label">Choose in Finder…</span><kbd>⌘O</kbd></button>
@@ -29,21 +35,21 @@
         </div>
         <div id="spaces"></div>
       </section>
-      <section class="side-block side-agents back-only" id="agents-block">
-        <div class="side-head"><span>Agents</span><em id="agent-count"></em></div>
+      <section class="side-block side-agents" id="agents-block">
+        <div class="side-head"><span>Desks</span><em id="agent-count"></em></div>
         <div id="agents"></div>
       </section>
-      <section class="side-block side-helpers back-only" id="helpers-block" hidden>
-        <div class="side-head"><span>Helpers</span><em id="helper-count"></em></div>
+      <section class="side-block side-helpers" id="helpers-block" hidden>
+        <div class="side-head"><span>Desks HQ opened</span><em id="helper-count"></em></div>
         <div id="helpers"></div>
       </section>
       <div id="side-state" hidden><span class="state-dot"></span><span id="side-state-text"></span><button id="side-state-act" type="button"></button></div>
+      <nav id="rooms" aria-label="Rooms"></nav>
       <footer id="side-foot"></footer>
     </aside>
     <main id="main">
       <header id="top">
         <div id="tabs" role="tablist"></div>
-        <div id="status"><span id="working"></span><span id="clock"></span></div>
       </header>
       <div id="stage"></div>
       <div id="helper-view" hidden>
