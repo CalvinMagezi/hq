@@ -59,8 +59,9 @@ class ChatOutboxSenderTest {
 
     @Test
     fun aReplyHqCannotSteerKeepsItsChatWaitingForTheEnd() {
-        sender.setReady(true)
         add("a"); add("b")
+        sender.setReady(true)
+        assertEquals(listOf("a"), sent)
         sender.onEvent(ChatEvent.Rejected("a", "t1", "busy", running = true))
         sender.pump()
         assertEquals("no loop of resends against a reply that will not take them", listOf("a"), sent)
