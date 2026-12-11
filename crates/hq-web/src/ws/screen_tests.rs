@@ -30,6 +30,7 @@ fn request_with(screen: Option<ScreenShare>) -> ChatRequest {
         off_record: false,
         topic: Default::default(),
         screen,
+        shared: None,
     }
 }
 

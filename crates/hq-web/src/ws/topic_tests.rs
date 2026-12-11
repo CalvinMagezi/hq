@@ -58,6 +58,7 @@ fn request(thread: &str, from: Option<&str>, topic: Option<&str>, confirm: bool)
         off_record: false,
         topic: crate::topic_send::TopicSend::new(topic.map(Into::into), confirm),
         screen: None,
+        shared: None,
     }
 }
 

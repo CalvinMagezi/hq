@@ -4963,6 +4963,11 @@
     <string name="capture_saved_toast">Saved</string>
     <string name="share_label">Ask HQ</string>
     <string name="share_title">Send to HQ</string>
+    <string name="open_with_label">Open with HQ</string>
+    <string name="share_chip_summarize">Summarize</string>
+    <string name="share_chip_keep">Keep as a note</string>
+    <string name="share_ask_summarize">Summarize this for me.</string>
+    <string name="share_ask_keep">Keep this as a note I can search later.</string>
     <string name="share_close">Close</string>
     <string name="share_send">Send to chat</string>
     <string name="share_sending">Sending</string>
