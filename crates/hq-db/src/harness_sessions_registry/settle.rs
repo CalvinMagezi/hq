@@ -139,7 +139,7 @@ pub fn begin(conn: &Connection, id: &str) -> Result<bool> {
          SET settle_since = datetime('now'), settle_pings = 1, settle_pinged_at = datetime('now'),
              settle_escalated_at = NULL
          WHERE id = ?1 AND drive = 1 AND status = 'running' AND owner_thread IS NOT NULL
-           AND keep_open = 0 AND settle_since IS NULL",
+           AND origin <> 'desktop' AND keep_open = 0 AND settle_since IS NULL",
         params![id],
     )?;
     if n == 1 {
@@ -218,7 +218,7 @@ pub fn wake_due_pings(conn: &Connection, limits: &SettleLimits) -> Result<Vec<St
         let mut stmt = conn.prepare(
             "SELECT id, settle_pings FROM harness_sessions
              WHERE settle_since IS NOT NULL AND drive = 1 AND status = 'running'
-               AND owner_thread IS NOT NULL AND keep_open = 0 AND pm_wake IS NULL
+               AND origin <> 'desktop' AND owner_thread IS NOT NULL AND keep_open = 0 AND pm_wake IS NULL
                AND last_agent_status IN ('idle', 'done')
                AND settle_pings < ?1
                AND settle_pinged_at <= datetime('now', ?2)",
@@ -254,7 +254,7 @@ pub fn due_reported_done(conn: &Connection, grace_secs: i64) -> Result<Vec<Strin
             "SELECT id FROM harness_sessions
              WHERE done_reported_at IS NOT NULL AND settle_since IS NULL AND keep_open = 0
                AND drive = 1 AND status = 'running' AND owner_thread IS NOT NULL
-               AND pm_wake IS NULL AND last_agent_status IN ('idle', 'done')
+               AND origin <> 'desktop' AND pm_wake IS NULL AND last_agent_status IN ('idle', 'done')
                AND done_reported_at <= datetime('now', ?1)",
         )?;
         stmt.query_map(params![format!("-{grace_secs} seconds")], |r| r.get(0))?
@@ -275,7 +275,7 @@ pub fn due_escalation(conn: &Connection, limits: &SettleLimits) -> Result<Vec<Ha
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM harness_sessions
          WHERE settle_since IS NOT NULL AND settle_escalated_at IS NULL AND keep_open = 0
-           AND status = 'running' AND owner_thread IS NOT NULL
+           AND status = 'running' AND owner_thread IS NOT NULL AND origin <> 'desktop'
            AND last_agent_status IN ('idle', 'done')
            AND settle_since <= datetime('now', ?1)"
     ))?;
@@ -319,7 +319,7 @@ pub fn due_close(conn: &Connection, limits: &SettleLimits) -> Result<Vec<Harness
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM harness_sessions
          WHERE settle_since IS NOT NULL AND settle_escalated_at IS NOT NULL AND keep_open = 0
-           AND status = 'running' AND last_agent_status IN ('idle', 'done')
+           AND status = 'running' AND origin <> 'desktop' AND last_agent_status IN ('idle', 'done')
            AND settle_since <= datetime('now', ?1)"
     ))?;
     let rows = stmt
@@ -354,7 +354,7 @@ pub struct AwaitingDecision {
 pub fn awaiting_decision(conn: &Connection, limit: usize) -> Result<Vec<AwaitingDecision>> {
     let mut stmt = conn.prepare(
         "SELECT id, label FROM harness_sessions
-          WHERE archived_at IS NULL
+          WHERE archived_at IS NULL AND origin <> 'desktop'
             AND ((status = 'running' AND keep_open = 0 AND last_agent_status IN ('idle', 'done')
                   AND ((settle_since IS NOT NULL AND settle_escalated_at IS NOT NULL)
                        OR (drive = 0 AND done_reported_at IS NOT NULL)))
@@ -387,7 +387,7 @@ pub fn awaiting_decision(conn: &Connection, limit: usize) -> Result<Vec<Awaiting
 /// Whether any helper is settling, so the driver pass runs often enough to hit the ping interval.
 pub fn any_settling(conn: &Connection) -> Result<bool> {
     Ok(conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM harness_sessions WHERE status = 'running' AND
+        "SELECT EXISTS(SELECT 1 FROM harness_sessions WHERE status = 'running' AND origin <> 'desktop' AND
            (settle_since IS NOT NULL OR (done_reported_at IS NOT NULL AND keep_open = 0)))",
         [],
         |r| r.get::<_, i64>(0),

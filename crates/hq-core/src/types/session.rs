@@ -39,6 +39,11 @@ pub enum SessionEvent {
         turn: u32,
     },
     Error(String),
+    /// A message the owner sent while the reply was running just reached the model, at the next
+    /// step. `text` is what the model was given, several waiting messages joined by a blank line.
+    Steered {
+        text: String,
+    },
     /// Approximate Copilot credits one step used: the account-wide counter read
     /// before and after the step. Only emitted while a Copilot backend serves the session.
     StepCredits {

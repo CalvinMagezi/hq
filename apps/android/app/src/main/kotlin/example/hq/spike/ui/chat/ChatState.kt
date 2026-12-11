@@ -8,6 +8,9 @@ import example.hq.spike.ui.chat.blocks.Attachments
 
 enum class Speaker { User, Reply }
 
+/** A message sent while HQ was working: HQ holds it, then uses it in the reply it is writing. */
+enum class Steer { Waiting, Used }
+
 data class UiMessage(
     val id: String,
     val speaker: Speaker,
@@ -45,6 +48,8 @@ data class UiMessage(
     val work: WorkMeta = WorkMeta(),
     /** The topic a waiting message was written in, so it is sent into it and drawn on its page. */
     val topic: String? = null,
+    /** Sent while HQ was working: [Steer.Waiting] until HQ takes it into the reply at its next step, then [Steer.Used] until that reply ends. */
+    val steer: Steer? = null,
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */

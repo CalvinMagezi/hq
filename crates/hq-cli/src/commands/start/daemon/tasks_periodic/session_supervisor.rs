@@ -313,10 +313,33 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     )
     .await;
     // After the sweep, so a slow host here never delays an alert.
+    adopt_desktop_panes(db).await;
     apply_sandbox_answers(db).await;
     apply_command_answers(db).await;
     end_unsandboxed(db, config).await;
     swept
+}
+
+/// Gives the agents the owner runs by hand in desktop panes their registry rows and identities
+/// (`harness_session::desktop_adopt`). Rides this tick, which already polls hosts on a timer, and
+/// is a no-op on a machine with no desktop terminals. A failure is logged and costs nothing else.
+async fn adopt_desktop_panes(db: &Database) {
+    let db = Arc::new(db.clone());
+    let swept =
+        tokio::task::spawn_blocking(move || hq_tools::harness_session::desktop_adopt::sweep(&db))
+            .await;
+    match swept {
+        Ok(Ok(report)) if !(report.created.is_empty() && report.settled.is_empty()) => {
+            tracing::info!(
+                created = report.created.len(),
+                settled = report.settled.len(),
+                "session-supervisor: desktop panes reconciled"
+            );
+        }
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => tracing::debug!(error = %e, "session-supervisor: desktop panes not read"),
+        Err(e) => tracing::warn!(error = %e, "session-supervisor: desktop pane sweep failed"),
+    }
 }
 
 /// A failure here is logged and never costs the sweep that follows it.

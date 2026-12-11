@@ -9,6 +9,7 @@ use crate::host::{Host, McpEndpoint, PaneInfo, PaneStatus, ReadSource, SpawnSpec
 use crate::proto::{ErrorBody, MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
 use crate::spawn_params::McpParams;
 use crate::token;
+use pane_token::confine_to_pane;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -22,6 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 mod desk_arm;
+mod pane_token;
 mod wait;
 
 const SOCKET_FILE: &str = "host.sock";
@@ -877,6 +879,19 @@ impl Conn {
                     p.session_id,
                 ))
             }
+            "agent.session_credentials" => {
+                let p: CredentialsParams = parse(params)?;
+                let name = p.name.ok_or_else(|| {
+                    body("invalid_params", "agent.session_credentials needs a name")
+                })?;
+                match host.session_credentials(&name) {
+                    Some((url, token)) => Ok(json!({ "url": url, "token": token })),
+                    None => Err(body(
+                        "not_found",
+                        "HQ has not given this pane an identity yet",
+                    )),
+                }
+            }
             "agent.awaiting" => {
                 let list: Vec<Value> = host
                     .awaiting()
@@ -1234,28 +1249,10 @@ struct ReportParams {
     session_id: Option<String>,
 }
 
-/// A pane's token reaches `agent.report` for its own agent and nothing else:
-/// the name is filled in from the token, and naming another agent is refused.
-fn confine_to_pane(own: &str, method: &str, params: &mut Value) -> Result<(), ErrorBody> {
-    if method != "agent.report" {
-        return Err(body(
-            "forbidden",
-            "a pane token may only call agent.report for its own agent",
-        ));
-    }
-    let Some(obj) = params.as_object_mut() else {
-        return Err(body("invalid_params", "params must be an object"));
-    };
-    match obj.get("name").and_then(Value::as_str) {
-        Some(other) if other != own => Err(body(
-            "forbidden",
-            "a pane token may only report on its own agent",
-        )),
-        _ => {
-            obj.insert("name".into(), Value::String(own.to_string()));
-            Ok(())
-        }
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CredentialsParams {
+    name: Option<String>,
 }
 
 #[derive(Deserialize)]
