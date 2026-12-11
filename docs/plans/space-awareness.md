@@ -150,6 +150,28 @@ workers, their folders, branches and claims. That is how leads find work their t
 
 W1 and W2 need nothing else. W3 needs W2. W5 needs W4. W7 needs W3. W8 needs W2 and W4.
 
+### W7 research: Codex CLI and Gemini CLI hooks
+
+Verified on 2026-12-11 against official docs (`codex-cli 0.175.0` installed locally; `gemini` CLI not installed on this machine).
+
+**Codex CLI**
+Docs: https://developers.openai.com/codex/hooks and https://github.com/openai/codex
+
+- **Config file**: `$CODEX_HOME/hooks.json` (defaults to `~/.codex/hooks.json`). JSON object with a top-level `"hooks"` map of event names to matcher groups (`{ "matcher"?: string, "hooks": [{ "type": "command", "command": string, "timeout": number }] }`), with `timeout` in seconds (default 600 s; HQ uses 5 s). Inline `[hooks]` in `config.toml` is also supported; HQ uses standalone `hooks.json` so `config.toml` stays untouched.
+- **Events**: `SessionStart` (matcher `startup|resume`), `UserPromptSubmit` (no matcher), `PreToolUse` (matcher `apply_patch|Edit|Write`), `PostToolUse` (matcher `apply_patch|Edit|Write`).
+- **Stdin JSON**: `session_id`, `cwd`, `hook_event_name`, plus `tool_name`, `tool_use_id`, `tool_input` (and `tool_response` on `PostToolUse`). For `apply_patch`, the unified patch block (`*** Update File:`, `*** Add File:`, `*** Delete File:`, `*** Move to:`) arrives in `tool_input` (under `input`, `patch`, `command`, or as a plain string); `Edit`/`Write` style tools pass `tool_input.file_path`. A single `apply_patch` may name several files: `post-edit` records all of them and `pre-edit` warns on the first match.
+- **Output**: `{ "hookSpecificOutput": { "hookEventName": "<Event>", "additionalContext": "<text>" } }`. Never exits 2 or emits `decision: "block"`.
+- **Caveats**: `apply_patch` hook firing was added around v0.123.0; `PreToolUse` `additionalContext` support has had version-dependent caveats in older builds; unmanaged hooks may require review and trust via `/hooks`.
+
+**Gemini CLI (v0.26+)**
+Docs: https://geminicli.com/docs/hooks/ and https://geminicli.com/docs/hooks/reference/ (source: https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md)
+
+- **Config file**: `~/.gemini/settings.json`. JSON object with a top-level `"hooks"` map of event names to matcher groups (`{ "matcher"?: string, "hooks": [{ "name": string, "type": "command", "command": string, "timeout": number }] }`). `timeout` is in **milliseconds** (default 60000 ms; HQ uses 5000 ms).
+- **Events and matchers**: `SessionStart` (exact-string or `*` matcher; HQ uses `*`), `BeforeAgent` (prompt equivalent, no matcher), `BeforeTool` (regex matcher `write_file|replace`), `AfterTool` (regex matcher `write_file|replace`).
+- **Stdin JSON**: `session_id`, `cwd`, `hook_event_name`, plus `tool_name` and `tool_input` (`file_path` for `write_file` and `replace`).
+- **Output**: `SessionStart` and `BeforeAgent` return `{ "hookSpecificOutput": { "hookEventName": "<Event>", "additionalContext": "<text>" } }`.
+- **Left out / caveat**: Gemini CLI's reference documents `hookSpecificOutput.additionalContext` on `SessionStart`, `BeforeAgent`, and `AfterTool`, not on `BeforeTool` (where `hookSpecificOutput` carries `tool_input` / `tailToolCallRequest`). Rather than guessing an undocumented field on `BeforeTool`, `pre-edit` returns `{ "decision": "allow", "systemMessage": "<text>" }` (documented, non-blocking, shown in the terminal UI).
+
 ## Not doing
 
 - File locks or refusing an edit. Agents stay free to work; they are told, not stopped.
