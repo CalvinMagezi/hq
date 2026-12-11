@@ -162,7 +162,7 @@ pub fn answer(
     who: Answerer,
     chat: Option<&WatchingChat>,
 ) -> Result<Value> {
-    let row = get_row(db, session_id)?;
+    let row = get_row_to_act(db, session_id)?;
     let host = require_alive(&row)?;
     answer_with(db, &host, &row, seq, choice, who, chat)
 }

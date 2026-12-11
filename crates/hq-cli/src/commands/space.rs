@@ -195,6 +195,85 @@ pub fn run_unclaim() -> Result<()> {
     Ok(())
 }
 
+/// How long the pane's credentials and HQ's answer may each take.
+const STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// What this pane is given to call HQ with: asked of the host with the pane's own token, which the
+/// host accepts for this pane's own identity and nothing else.
+#[cfg(unix)]
+fn pane_credentials() -> Result<(String, String)> {
+    let token = std::env::var(hq_host::PANE_TOKEN_ENV).ok();
+    let dir = std::env::var_os(hq_host::RUN_DIR_ENV).map(PathBuf::from);
+    let (Some(token), Some(dir)) = (token, dir) else {
+        anyhow::bail!("this is not a terminal pane of the HQ desktop app");
+    };
+    let mut client = hq_host::Client::connect_pane(&dir, &token)?;
+    client.set_timeout(Some(STATUS_TIMEOUT));
+    let reply = client
+        .call("agent.session_credentials", serde_json::json!({}))
+        .map_err(|e| anyhow::anyhow!("HQ has not identified this pane yet: {e}"))?;
+    let field = |k: &str| reply.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    match (field("url"), field("token")) {
+        (Some(url), Some(token)) => Ok((url, token)),
+        _ => anyhow::bail!("the host gave no credentials for this pane"),
+    }
+}
+
+#[cfg(not(unix))]
+fn pane_credentials() -> Result<(String, String)> {
+    anyhow::bail!("desktop app terminal panes run on macOS and Linux only")
+}
+
+/// `hq space status`: the `space_status` tool, called as this pane. HQ attests the caller from the
+/// secret, so nothing here says who is asking.
+pub async fn run_status(json: bool) -> Result<()> {
+    let (url, secret) = pane_credentials()?;
+    let body = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "hq_call", "arguments": { "tool": "space_status", "args": {} } }
+    });
+    let reply: serde_json::Value = reqwest::Client::builder()
+        .timeout(STATUS_TIMEOUT)
+        .build()?
+        .post(&url)
+        .bearer_auth(&secret)
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    if let Some(err) = reply.get("error") {
+        anyhow::bail!("HQ refused: {err}");
+    }
+    let text = reply["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("null");
+    if json {
+        println!("{text}");
+    } else {
+        println!("{}", status_text(text));
+    }
+    Ok(())
+}
+
+/// The reply as a few plain lines.
+fn status_text(reply: &str) -> String {
+    let v: serde_json::Value = serde_json::from_str(reply).unwrap_or_default();
+    let others = v["others"].as_array().cloned().unwrap_or_default();
+    let name = v["space"]["name"].as_str().unwrap_or("(no space)");
+    let mut out = format!("Space {name}: {} other agent(s)\n", others.len());
+    for o in &others {
+        out.push_str(&format!(
+            "  {} {} {}\n",
+            o["pane"].as_str().unwrap_or("?"),
+            o["agent"].as_str().unwrap_or("?"),
+            o["state"].as_str().unwrap_or("?"),
+        ));
+    }
+    out
+}
+
 /// What a hook of Claude Code is run with: where the notes are, who is asking, when it is.
 pub struct HookContext {
     pub dir: PathBuf,

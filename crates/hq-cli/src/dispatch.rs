@@ -335,6 +335,10 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
             command: Some(crate::cli::SpaceCommand::Unclaim),
             ..
         } => commands::space::run_unclaim(),
+        Commands::Space {
+            json,
+            command: Some(crate::cli::SpaceCommand::Status),
+        } => commands::space::run_status(json).await,
         Commands::Space { json, .. } => commands::space::run(json),
 
         // Vault Operations

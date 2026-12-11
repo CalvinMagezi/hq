@@ -62,6 +62,9 @@ pub enum SpaceCommand {
     },
     /// Remove this pane's active claim
     Unclaim,
+    /// Ask HQ who else is in this space, as this pane (an agent run by hand in a desktop terminal
+    /// proves itself with the pane's own token; nothing is typed or configured)
+    Status,
 }
 
 /// `hq env` subcommands.
