@@ -14,7 +14,7 @@ The owner opens three lead agents in one repository from the desktop app, for ex
   newcomer is told, by the Claude Code `SessionStart` hook.
 - What the leads' workers do is invisible to the other leads. Workers run in HQ worktrees, which
   are different folders, and presence matches by folder prefix.
-- All of the above works only for Claude Code. Codex, Gemini, Copilot, OpenCode and pi panes get
+- All of the above works only for Claude Code. Codex, Antigravity, Copilot, OpenCode and pi panes get
   nothing.
 - Nothing says what an agent *is about to* change. The touch log records a file only after it was
   written, so a collision is noticed when it has already happened.
@@ -40,10 +40,10 @@ change quickly.
 |-------|-------|---------------------------|
 | Claude Code | Yes (`SessionStart`, `PreToolUse`, `PostToolUse`, `UserPromptSubmit`) | Yes, `additionalContext` |
 | Codex CLI | Yes, on by default (`SessionStart` and `PreToolUse` confirmed; others to check) | Yes, `additionalContext`, capped by `additionalContextLimit` |
-| Gemini CLI | Yes, v0.26 and later (`SessionStart`, `BeforeTool`, `AfterTool`) in `settings.json` | Yes, `hookSpecificOutput.additionalContext` |
+| Antigravity CLI (replaced Gemini CLI) | Yes (`SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`) in `~/.gemini/config/hooks.json` | Yes, `injectSteps` system messages; `PreToolUse` cannot stay silent (see W7) |
 | Copilot CLI | Not verified | Not verified |
 | OpenCode | Plugin events (JS), not verified | Not verified |
-| pi, antigravity | Not verified | Not verified |
+| pi | Not verified | Not verified |
 
 Every one of them speaks MCP, and every one runs in a host pane that HQ can type into when idle.
 
@@ -91,7 +91,7 @@ most about 300 characters, newest first, with duplicates merged:
 
 Delivery, in order of preference:
 
-1. **Hook** where the agent supports context injection (Claude, Codex, Gemini today): on session
+1. **Hook** where the agent supports context injection (Claude, Codex, Antigravity today): on session
    start, on every user prompt where the agent has such an event, and before an edit to a path another agent touched or claimed.
    This is the only push that reaches a working agent, and it costs nothing when there is nothing
    new.
@@ -145,14 +145,14 @@ workers, their folders, branches and claims. That is how leads find work their t
 | W4 | Desktop panes get registry rows and the session MCP endpoint | A desktop pane can call `space_status` and appears in `team_roster` |
 | W5 | Cross-team messaging by repository key, coordination task, `team_roster scope: repo` | a2a tests: two unrelated trees in one repository can message, two in different repositories cannot |
 | W6 | Claims and overlap events | Unit tests; overlapping claims notify both sides |
-| W7 | Codex and Gemini hook adapters in the awareness switch | Each adapter adds and removes exactly its entries; live check with each CLI |
+| W7 | Codex and Antigravity hook adapters in the awareness switch | Each adapter adds and removes exactly its entries; live check with each CLI |
 | W8 | Host-side `git status` touches and idle-typed overlap notices for agents without hooks | Live check with a Copilot or pi pane |
 
 W1 and W2 need nothing else. W3 needs W2. W5 needs W4. W7 needs W3. W8 needs W2 and W4.
 
-### W7 research: Codex CLI and Gemini CLI hooks
+### W7 research: Codex CLI and Antigravity CLI hooks
 
-Verified on 2026-12-11 against official docs (`codex-cli 0.175.0` installed locally; `gemini` CLI not installed on this machine).
+Verified on 2026-12-11 (`codex-cli 0.175.0` against its official docs; Antigravity CLI against its built-in guide and live runs).
 
 **Codex CLI**
 Docs: https://developers.openai.com/codex/hooks and https://github.com/openai/codex
@@ -163,14 +163,14 @@ Docs: https://developers.openai.com/codex/hooks and https://github.com/openai/co
 - **Output**: `{ "hookSpecificOutput": { "hookEventName": "<Event>", "additionalContext": "<text>" } }`. Never exits 2 or emits `decision: "block"`.
 - **Caveats**: `apply_patch` hook firing was added around v0.123.0; `PreToolUse` `additionalContext` support has had version-dependent caveats in older builds; unmanaged hooks may require review and trust via `/hooks`.
 
-**Gemini CLI (v0.26+)**
-Docs: https://geminicli.com/docs/hooks/ and https://geminicli.com/docs/hooks/reference/ (source: https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md)
+**Antigravity CLI (`agy`, 1.5.29), which replaced Gemini CLI**
+Source: the hooks guide built into `agy` ("Lifecycle Hooks (`hooks.json`)"), checked against real runs of `agy -p` with a throwaway workspace hook.
 
-- **Config file**: `~/.gemini/settings.json`. JSON object with a top-level `"hooks"` map of event names to matcher groups (`{ "matcher"?: string, "hooks": [{ "name": string, "type": "command", "command": string, "timeout": number }] }`). `timeout` is in **milliseconds** (default 60000 ms; HQ uses 5000 ms).
-- **Events and matchers**: `SessionStart` (exact-string or `*` matcher; HQ uses `*`), `BeforeAgent` (prompt equivalent, no matcher), `BeforeTool` (regex matcher `write_file|replace`), `AfterTool` (regex matcher `write_file|replace`).
-- **Stdin JSON**: `session_id`, `cwd`, `hook_event_name`, plus `tool_name` and `tool_input` (`file_path` for `write_file` and `replace`).
-- **Output**: `SessionStart` and `BeforeAgent` return `{ "hookSpecificOutput": { "hookEventName": "<Event>", "additionalContext": "<text>" } }`.
-- **Left out / caveat**: Gemini CLI's reference documents `hookSpecificOutput.additionalContext` on `SessionStart`, `BeforeAgent`, and `AfterTool`, not on `BeforeTool` (where `hookSpecificOutput` carries `tool_input` / `tailToolCallRequest`). Rather than guessing an undocumented field on `BeforeTool`, `pre-edit` returns `{ "decision": "allow", "systemMessage": "<text>" }` (documented, non-blocking, shown in the terminal UI).
+- **Config file**: `~/.gemini/config/hooks.json` (global; `.agents/hooks.json` in a workspace). Top-level keys are hook names, each mapping events to handlers, so HQ owns exactly one key, `hq-space`, and turning off removes only that key. A hook the person named `hq-space` themselves is never replaced.
+- **Events used**: `SessionStart` and `PreInvocation` (flat handler lists), `PostToolUse` (grouped, matcher `write_file|edit_file`, confirmed to skip the shell tool).
+- **Stdin JSON** (camelCase): `conversationId`, `cwd`, `hookEventName`; tool events carry `toolCall {id, name, args}`, with the file in `args.Path` for both `write_file` and `edit_file`. `PreInvocation` adds `invocationNum` and fires before every model call, so a join that happens mid-turn reaches the agent on its next model call; the event cursor keeps it from repeating.
+- **Output**: `SessionStart` and `PreInvocation` reply `{"injectSteps":[{"systemMessage":{"systemMessage":"<text>"}}]}`, which the model was seen to read. Output is parsed strictly, so with nothing to say the hook prints `{}`.
+- **Left out**: `PreToolUse`. In a real run a `PreToolUse` hook that answered `{}` made agy deny the write, contrary to the guide's "fail open", and the only accepted answers (`allow`, `ask`, `deny`) each override the person's own permissions. Antigravity agents therefore get no pre-edit warning from a hook; they still record their edits, so every other agent is warned before touching the same file, and W8's idle notices can cover them.
 
 ## Not doing
 

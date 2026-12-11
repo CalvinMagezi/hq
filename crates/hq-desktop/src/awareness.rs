@@ -1,9 +1,9 @@
-//! The opt-in switches that let coding agents (Claude Code, Codex CLI and Gemini CLI) hear about
-//! the other agents in their space. Each switch adds HQ's marked hooks to that agent's own config
-//! file (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/settings.json`) running
-//! `hq space hook ...`: one tells a session that starts beside other agents who they are, one
-//! reports joins and leaves on the next prompt, and the other two note which files an agent writes
-//! and warn the next agent about to edit the same file. Nothing runs unless the person turns a
+//! The opt-in switches that let coding agents (Claude Code, Codex CLI and Antigravity CLI) hear
+//! about the other agents in their space. Each switch adds HQ's marked hooks to that agent's own
+//! config file (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/config/hooks.json`)
+//! running `hq space hook ...`: one tells a session that starts beside other agents who they are,
+//! one reports joins and leaves on the next prompt, and the others note which files an agent writes
+//! and warn the next agent about to edit the same file (Antigravity has no safe pre-edit hook). Nothing runs unless the person turns a
 //! switch on; turning it off takes exactly HQ's entries out again. Other settings and other hooks
 //! are never touched, and a file that does not parse is left alone.
 
@@ -16,10 +16,10 @@ use std::path::{Path, PathBuf};
 const MARK: &str = " space hook ";
 const CLAUDE_EDIT_TOOLS: &str = "Edit|Write|MultiEdit|NotebookEdit";
 const CODEX_EDIT_TOOLS: &str = "apply_patch|Edit|Write";
-const GEMINI_EDIT_TOOLS: &str = "write_file|replace";
+const ANTIGRAVITY_EDIT_TOOLS: &str = "write_file|edit_file";
 const HOOK_TIMEOUT_SECS: u32 = 5;
-/// Gemini CLI hook timeouts are in milliseconds (default 60000 ms).
-const GEMINI_HOOK_TIMEOUT_MS: u32 = 5000;
+/// Antigravity keys hooks by name, so this one top-level key is everything HQ owns in its file.
+const ANTIGRAVITY_HOOK_NAME: &str = "hq-space";
 
 const CLAUDE_EVENTS: [&str; 4] = [
     "SessionStart",
@@ -33,7 +33,7 @@ const CODEX_EVENTS: [&str; 4] = [
     "PreToolUse",
     "PostToolUse",
 ];
-const GEMINI_EVENTS: [&str; 4] = ["SessionStart", "BeforeAgent", "BeforeTool", "AfterTool"];
+const ANTIGRAVITY_EVENTS: [&str; 3] = ["SessionStart", "PreInvocation", "PostToolUse"];
 
 /// Coding agents that support HQ space-awareness hooks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -42,17 +42,17 @@ pub enum AgentKind {
     #[default]
     Claude,
     Codex,
-    Gemini,
+    Antigravity,
 }
 
 impl AgentKind {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Gemini];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
 
     fn events(self) -> &'static [&'static str] {
         match self {
             Self::Claude => &CLAUDE_EVENTS,
             Self::Codex => &CODEX_EVENTS,
-            Self::Gemini => &GEMINI_EVENTS,
+            Self::Antigravity => &ANTIGRAVITY_EVENTS,
         }
     }
 }
@@ -81,8 +81,8 @@ pub struct AwarenessView {
 }
 
 /// Config file path for `agent`: respects `CLAUDE_CONFIG_DIR` for Claude and `CODEX_HOME` for
-/// Codex, falling back to `~/.claude/settings.json`, `~/.codex/hooks.json`, and
-/// `~/.gemini/settings.json`.
+/// Codex, falling back to `~/.claude/settings.json`, `~/.codex/hooks.json`, and Antigravity's
+/// global `~/.gemini/config/hooks.json`.
 pub fn settings_path_for(agent: AgentKind, home: &Path) -> PathBuf {
     match agent {
         AgentKind::Claude => match std::env::var_os("CLAUDE_CONFIG_DIR") {
@@ -93,7 +93,7 @@ pub fn settings_path_for(agent: AgentKind, home: &Path) -> PathBuf {
             Some(dir) if !dir.is_empty() => PathBuf::from(dir).join("hooks.json"),
             _ => home.join(".codex").join("hooks.json"),
         },
-        AgentKind::Gemini => home.join(".gemini").join("settings.json"),
+        AgentKind::Antigravity => home.join(".gemini").join("config").join("hooks.json"),
     }
 }
 
@@ -138,8 +138,8 @@ fn is_ours(entry: &Value) -> bool {
         })
 }
 
-fn claude_ours(bin: &str) -> Vec<(&'static str, Value)> {
-    let run = |ev: &str| format!("{bin} space hook {ev}");
+/// Claude Code and Codex share event names and hook shape; only the command and edit tools differ.
+fn claude_style_ours(run: impl Fn(&str) -> String, edit_tools: &str) -> Vec<(&'static str, Value)> {
     vec![
         (
             "SessionStart",
@@ -156,116 +156,59 @@ fn claude_ours(bin: &str) -> Vec<(&'static str, Value)> {
         ),
         (
             "PreToolUse",
-            entry(
-                Some(CLAUDE_EDIT_TOOLS),
-                None,
-                run("pre-edit"),
-                HOOK_TIMEOUT_SECS,
-            ),
+            entry(Some(edit_tools), None, run("pre-edit"), HOOK_TIMEOUT_SECS),
         ),
         (
             "PostToolUse",
-            entry(
-                Some(CLAUDE_EDIT_TOOLS),
-                None,
-                run("post-edit"),
-                HOOK_TIMEOUT_SECS,
-            ),
+            entry(Some(edit_tools), None, run("post-edit"), HOOK_TIMEOUT_SECS),
         ),
     ]
 }
 
-fn codex_ours(bin: &str) -> Vec<(&'static str, Value)> {
-    let run = |ev: &str| format!("{bin} space hook --agent codex {ev}");
-    vec![
-        (
-            "SessionStart",
-            entry(
-                Some("startup|resume"),
-                None,
-                run("session-start"),
-                HOOK_TIMEOUT_SECS,
-            ),
-        ),
-        (
-            "UserPromptSubmit",
-            entry(None, None, run("prompt"), HOOK_TIMEOUT_SECS),
-        ),
-        (
-            "PreToolUse",
-            entry(
-                Some(CODEX_EDIT_TOOLS),
-                None,
-                run("pre-edit"),
-                HOOK_TIMEOUT_SECS,
-            ),
-        ),
-        (
-            "PostToolUse",
-            entry(
-                Some(CODEX_EDIT_TOOLS),
-                None,
-                run("post-edit"),
-                HOOK_TIMEOUT_SECS,
-            ),
-        ),
-    ]
+/// HQ's one named Antigravity hook. No PreToolUse: agy denies the edit when that hook answers
+/// without a decision, and a decision would override the person's own permissions.
+fn antigravity_ours(bin: &str) -> Value {
+    let handler = |ev: &str| {
+        json!({
+            "type": "command",
+            "command": format!("{bin} space hook --agent antigravity {ev}"),
+            "timeout": HOOK_TIMEOUT_SECS,
+        })
+    };
+    json!({
+        "SessionStart": [handler("session-start")],
+        "PreInvocation": [handler("prompt")],
+        "PostToolUse": [{ "matcher": ANTIGRAVITY_EDIT_TOOLS, "hooks": [handler("post-edit")] }],
+    })
 }
 
-fn gemini_ours(bin: &str) -> Vec<(&'static str, Value)> {
-    let run = |ev: &str| format!("{bin} space hook --agent gemini {ev}");
-    vec![
-        (
-            "SessionStart",
-            entry(
-                Some("*"),
-                Some("hq-space-session-start"),
-                run("session-start"),
-                GEMINI_HOOK_TIMEOUT_MS,
-            ),
-        ),
-        (
-            "BeforeAgent",
-            entry(
-                None,
-                Some("hq-space-prompt"),
-                run("prompt"),
-                GEMINI_HOOK_TIMEOUT_MS,
-            ),
-        ),
-        (
-            "BeforeTool",
-            entry(
-                Some(GEMINI_EDIT_TOOLS),
-                Some("hq-space-pre-edit"),
-                run("pre-edit"),
-                GEMINI_HOOK_TIMEOUT_MS,
-            ),
-        ),
-        (
-            "AfterTool",
-            entry(
-                Some(GEMINI_EDIT_TOOLS),
-                Some("hq-space-post-edit"),
-                run("post-edit"),
-                GEMINI_HOOK_TIMEOUT_MS,
-            ),
-        ),
-    ]
+fn antigravity_is_ours(hook: &Value) -> bool {
+    hook.to_string().contains(MARK)
 }
 
 /// The managed events with our entry for each.
 fn ours(agent: AgentKind, hq: &Path) -> Vec<(&'static str, Value)> {
     let bin = quote(hq);
     match agent {
-        AgentKind::Claude => claude_ours(&bin),
-        AgentKind::Codex => codex_ours(&bin),
-        AgentKind::Gemini => gemini_ours(&bin),
+        AgentKind::Claude => {
+            claude_style_ours(|ev| format!("{bin} space hook {ev}"), CLAUDE_EDIT_TOOLS)
+        }
+        AgentKind::Codex => claude_style_ours(
+            |ev| format!("{bin} space hook --agent codex {ev}"),
+            CODEX_EDIT_TOOLS,
+        ),
+        AgentKind::Antigravity => Vec::new(),
     }
 }
 
 /// Whether all managed entries for `agent` are in `settings`.
 pub fn is_on_for(agent: AgentKind, settings: &Value) -> bool {
+    if agent == AgentKind::Antigravity {
+        return settings
+            .get(ANTIGRAVITY_HOOK_NAME)
+            .filter(|h| antigravity_is_ours(h))
+            .is_some_and(|h| agent.events().iter().all(|ev| h.get(*ev).is_some()));
+    }
     agent.events().iter().all(|ev| {
         settings
             .pointer(&format!("/hooks/{ev}"))
@@ -285,6 +228,15 @@ pub fn turned_on_for(agent: AgentKind, settings: &Value, hq: &Path) -> Result<Va
     let root = next
         .as_object_mut()
         .context("the settings file is not a JSON object")?;
+    if agent == AgentKind::Antigravity {
+        if root.contains_key(ANTIGRAVITY_HOOK_NAME) {
+            bail!(
+                "the hooks file already has a hook named \"{ANTIGRAVITY_HOOK_NAME}\" that HQ did not write"
+            );
+        }
+        root.insert(ANTIGRAVITY_HOOK_NAME.into(), antigravity_ours(&quote(hq)));
+        return Ok(next);
+    }
     let hooks = root
         .entry("hooks")
         .or_insert_with(|| json!({}))
@@ -312,6 +264,15 @@ pub fn turned_off_for(agent: AgentKind, settings: &Value) -> Result<Value> {
     let Some(root) = next.as_object_mut() else {
         bail!("the settings file is not a JSON object");
     };
+    if agent == AgentKind::Antigravity {
+        if root
+            .get(ANTIGRAVITY_HOOK_NAME)
+            .is_some_and(antigravity_is_ours)
+        {
+            root.remove(ANTIGRAVITY_HOOK_NAME);
+        }
+        return Ok(next);
+    }
     let Some(hooks) = root.get_mut("hooks").and_then(Value::as_object_mut) else {
         return Ok(next);
     };
@@ -552,13 +513,9 @@ mod tests {
     fn foreign_for(agent: AgentKind) -> Value {
         match agent {
             AgentKind::Claude | AgentKind::Codex => theirs(),
-            AgentKind::Gemini => json!({
-                "theme": "default",
-                "hooks": {
-                    "BeforeTool": [{ "matcher": "run_shell_command", "hooks": [{ "name": "audit", "type": "command", "command": "audit.sh", "timeout": 5000 }] }],
-                    "BeforeAgent": [{ "hooks": [{ "name": "tag", "type": "command", "command": "tag.sh", "timeout": 5000 }] }],
-                    "SessionEnd": [{ "hooks": [{ "name": "bye", "type": "command", "command": "bye.sh" }] }]
-                }
+            AgentKind::Antigravity => json!({
+                "state": { "PreInvocation": [{ "type": "command", "command": "state.sh", "timeout": 10 }] },
+                "lint": { "PostToolUse": [{ "matcher": "run_command", "hooks": [{ "command": "lint.sh" }] }] }
             }),
         }
     }
@@ -574,7 +531,15 @@ mod tests {
 
             let twice = turned_on_for(agent, &once, hq).unwrap();
             assert_eq!(once, twice, "{agent:?} install twice must not duplicate");
-            for ev in agent.events() {
+            if agent == AgentKind::Antigravity {
+                assert_eq!(twice.as_object().unwrap().len(), 3, "one named hook added");
+                assert!(twice[ANTIGRAVITY_HOOK_NAME].get("PreToolUse").is_none());
+            }
+            for ev in agent
+                .events()
+                .iter()
+                .filter(|_| agent != AgentKind::Antigravity)
+            {
                 let count = twice["hooks"][ev]
                     .as_array()
                     .unwrap()
@@ -593,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_and_gemini_entries_match_documented_shapes_and_file_roundtrip() {
+    fn codex_and_antigravity_entries_match_their_shapes_and_file_roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let hq = Path::new("/usr/local/bin/hq");
 
@@ -622,30 +587,32 @@ mod tests {
             theirs()
         );
 
-        let gemini_file = dir.path().join(".gemini").join("settings.json");
-        let gemini_foreign = foreign_for(AgentKind::Gemini);
-        std::fs::create_dir_all(gemini_file.parent().unwrap()).unwrap();
-        std::fs::write(&gemini_file, serde_json::to_vec(&gemini_foreign).unwrap()).unwrap();
-        set_for(AgentKind::Gemini, &gemini_file, true, hq).unwrap();
-        assert!(status_for(AgentKind::Gemini, &gemini_file).on);
-        let gemini_json: Value =
-            serde_json::from_slice(&std::fs::read(&gemini_file).unwrap()).unwrap();
-        let gemini_pre = gemini_json["hooks"]["BeforeTool"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| is_ours(e))
-            .unwrap();
-        assert_eq!(gemini_pre["matcher"], GEMINI_EDIT_TOOLS);
+        let agy_file = dir.path().join(".gemini").join("config").join("hooks.json");
+        let agy_foreign = foreign_for(AgentKind::Antigravity);
+        std::fs::create_dir_all(agy_file.parent().unwrap()).unwrap();
+        std::fs::write(&agy_file, serde_json::to_vec(&agy_foreign).unwrap()).unwrap();
+        set_for(AgentKind::Antigravity, &agy_file, true, hq).unwrap();
+        assert!(status_for(AgentKind::Antigravity, &agy_file).on);
+        let agy_json: Value = serde_json::from_slice(&std::fs::read(&agy_file).unwrap()).unwrap();
+        let ours = &agy_json[ANTIGRAVITY_HOOK_NAME];
         assert_eq!(
-            gemini_pre["hooks"][0]["command"],
-            "/usr/local/bin/hq space hook --agent gemini pre-edit"
+            ours["PreInvocation"][0]["command"],
+            "/usr/local/bin/hq space hook --agent antigravity prompt"
         );
-        assert_eq!(gemini_pre["hooks"][0]["timeout"], GEMINI_HOOK_TIMEOUT_MS);
-        set_for(AgentKind::Gemini, &gemini_file, false, hq).unwrap();
+        assert_eq!(ours["PostToolUse"][0]["matcher"], ANTIGRAVITY_EDIT_TOOLS);
+        assert_eq!(ours["SessionStart"][0]["timeout"], HOOK_TIMEOUT_SECS);
+        set_for(AgentKind::Antigravity, &agy_file, false, hq).unwrap();
         assert_eq!(
-            serde_json::from_slice::<Value>(&std::fs::read(&gemini_file).unwrap()).unwrap(),
-            gemini_foreign
+            serde_json::from_slice::<Value>(&std::fs::read(&agy_file).unwrap()).unwrap(),
+            agy_foreign
+        );
+
+        // A hook the person named "hq-space" themselves is never replaced or removed.
+        let clash = json!({ ANTIGRAVITY_HOOK_NAME: { "Stop": [{ "command": "mine.sh" }] } });
+        assert!(turned_on_for(AgentKind::Antigravity, &clash, hq).is_err());
+        assert_eq!(
+            turned_off_for(AgentKind::Antigravity, &clash).unwrap(),
+            clash
         );
     }
 }

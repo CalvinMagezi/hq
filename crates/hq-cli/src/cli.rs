@@ -50,7 +50,7 @@ pub enum SpaceCommand {
     Hook {
         /// session-start, prompt, pre-edit or post-edit (or an agent's native hook event name)
         event: String,
-        /// Which coding agent invoked this hook: claude (default), codex or gemini
+        /// Which coding agent invoked this hook: claude (default), codex or antigravity
         #[arg(long, default_value = "claude")]
         agent: String,
     },

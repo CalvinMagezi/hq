@@ -18,9 +18,9 @@ const HOOK_SESSION_START: &str = "SessionStart";
 const HOOK_USER_PROMPT_SUBMIT: &str = "UserPromptSubmit";
 const HOOK_PRE_TOOL_USE: &str = "PreToolUse";
 const HOOK_POST_TOOL_USE: &str = "PostToolUse";
-const HOOK_BEFORE_AGENT: &str = "BeforeAgent";
-const HOOK_BEFORE_TOOL: &str = "BeforeTool";
-const HOOK_AFTER_TOOL: &str = "AfterTool";
+const HOOK_PRE_INVOCATION: &str = "PreInvocation";
+/// What Antigravity reads as "nothing to add"; its output is parsed strictly, so silence is `{}`.
+const ANTIGRAVITY_EMPTY_REPLY: &str = "{}";
 
 const PATCH_PATH_PREFIXES: [&str; 4] = [
     "*** Update File: ",
@@ -182,7 +182,7 @@ pub struct HookContext {
 pub enum HookAgent {
     Claude,
     Codex,
-    Gemini,
+    Antigravity,
 }
 
 impl HookAgent {
@@ -190,7 +190,7 @@ impl HookAgent {
         match raw.trim().to_ascii_lowercase().as_str() {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
-            "gemini" => Some(Self::Gemini),
+            "antigravity" | "agy" => Some(Self::Antigravity),
             _ => None,
         }
     }
@@ -206,6 +206,17 @@ enum HookEvent {
 
 impl HookEvent {
     fn parse(agent: HookAgent, raw: &str) -> Option<Self> {
+        // Antigravity denies an edit when a PreToolUse hook answers without a decision (checked
+        // with agy 1.5.29), and a decision would override the person's permissions, so it gets no
+        // pre-edit hook at all.
+        if agent == HookAgent::Antigravity {
+            return match raw {
+                EVENT_SESSION_START | HOOK_SESSION_START => Some(Self::SessionStart),
+                EVENT_PROMPT | HOOK_PRE_INVOCATION => Some(Self::Prompt),
+                EVENT_POST_EDIT | HOOK_POST_TOOL_USE => Some(Self::PostEdit),
+                _ => None,
+            };
+        }
         match raw {
             EVENT_SESSION_START => return Some(Self::SessionStart),
             EVENT_PROMPT => return Some(Self::Prompt),
@@ -218,10 +229,6 @@ impl HookEvent {
             (HookAgent::Claude | HookAgent::Codex, HOOK_USER_PROMPT_SUBMIT) => Some(Self::Prompt),
             (HookAgent::Claude | HookAgent::Codex, HOOK_PRE_TOOL_USE) => Some(Self::PreEdit),
             (HookAgent::Claude | HookAgent::Codex, HOOK_POST_TOOL_USE) => Some(Self::PostEdit),
-            (HookAgent::Gemini, HOOK_SESSION_START) => Some(Self::SessionStart),
-            (HookAgent::Gemini, HOOK_BEFORE_AGENT) => Some(Self::Prompt),
-            (HookAgent::Gemini, HOOK_BEFORE_TOOL) => Some(Self::PreEdit),
-            (HookAgent::Gemini, HOOK_AFTER_TOOL) => Some(Self::PostEdit),
             _ => None,
         }
     }
@@ -245,16 +252,13 @@ fn format_reply(agent: HookAgent, event: HookEvent, text: &str) -> Option<String
         (HookAgent::Claude | HookAgent::Codex, HookEvent::PreEdit) => {
             Some(context_reply(HOOK_PRE_TOOL_USE, text))
         }
-        (HookAgent::Gemini, HookEvent::SessionStart) => {
-            Some(context_reply(HOOK_SESSION_START, text))
-        }
-        (HookAgent::Gemini, HookEvent::Prompt) => Some(context_reply(HOOK_BEFORE_AGENT, text)),
-        // Gemini BeforeTool does not document hookSpecificOutput.additionalContext; systemMessage
-        // with decision=allow is the documented non-blocking warning shape.
-        (HookAgent::Gemini, HookEvent::PreEdit) => {
-            Some(serde_json::json!({ "decision": "allow", "systemMessage": text }).to_string())
-        }
-        (_, HookEvent::PostEdit) => None,
+        (HookAgent::Antigravity, HookEvent::SessionStart | HookEvent::Prompt) => Some(
+            serde_json::json!({
+                "injectSteps": [{ "systemMessage": { "systemMessage": text } }]
+            })
+            .to_string(),
+        ),
+        (HookAgent::Antigravity, HookEvent::PreEdit) | (_, HookEvent::PostEdit) => None,
     }
 }
 
@@ -277,6 +281,14 @@ fn patch_paths(patch: &str) -> Vec<String> {
 }
 
 fn extract_edit_paths(agent: HookAgent, input: &serde_json::Value) -> Vec<String> {
+    if agent == HookAgent::Antigravity {
+        return input
+            .pointer("/toolCall/args/Path")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| vec![s.to_string()])
+            .unwrap_or_default();
+    }
     let Some(tool) = input.get("tool_input") else {
         return Vec::new();
     };
@@ -288,12 +300,7 @@ fn extract_edit_paths(agent: HookAgent, input: &serde_json::Value) -> Vec<String
             .filter(|s| !s.is_empty())
             .map(|s| vec![s.to_string()])
             .unwrap_or_default(),
-        HookAgent::Gemini => tool
-            .get("file_path")
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
-            .map(|s| vec![s.to_string()])
-            .unwrap_or_default(),
+        HookAgent::Antigravity => Vec::new(),
         HookAgent::Codex => {
             if let Some(raw) = tool.as_str() {
                 return patch_paths(raw);
@@ -447,7 +454,7 @@ pub fn hook_reply_for(
     }
 }
 
-/// `hq space hook [--agent claude|codex|gemini] <event>`: reads the hook input from stdin and
+/// `hq space hook [--agent claude|codex|antigravity] <event>`: reads the hook input from stdin and
 /// prints the reply, if any.
 pub fn run_hook(event: &str, agent: &str) -> Result<()> {
     let Some(agent) = HookAgent::parse(agent) else {
@@ -462,8 +469,12 @@ pub fn run_hook(event: &str, agent: &str) -> Result<()> {
         cwd: std::env::current_dir().ok(),
         now: now(),
     };
-    if let Some(reply) = hook_reply_for(agent, event, &input, &ctx) {
-        println!("{reply}");
+    match hook_reply_for(agent, event, &input, &ctx) {
+        Some(reply) => println!("{reply}"),
+        None if agent == HookAgent::Antigravity && HookEvent::parse(agent, event).is_some() => {
+            println!("{ANTIGRAVITY_EMPTY_REPLY}")
+        }
+        None => {}
     }
     Ok(())
 }
@@ -776,19 +787,27 @@ mod tests {
     }
 
     #[test]
-    fn gemini_hooks_cover_session_start_before_agent_and_tool_events() {
-        let (_d, mut ctx) = setup(vec![pane("t1", Some("gemini")), pane("t2", Some("claude"))]);
-
-        let start =
-            hook_reply_for(HookAgent::Gemini, "SessionStart", r#"{"cwd":"/w"}"#, &ctx).unwrap();
-        let sv: serde_json::Value = serde_json::from_str(&start).unwrap();
-        assert_eq!(sv["hookSpecificOutput"]["hookEventName"], "SessionStart");
-        assert!(
-            sv["hookSpecificOutput"]["additionalContext"]
+    fn antigravity_hooks_inject_steps_record_edits_and_never_answer_pre_edit() {
+        let (_d, mut ctx) = setup(vec![
+            pane("t1", Some("antigravity")),
+            pane("t2", Some("claude")),
+        ]);
+        let injected = |reply: &str| -> String {
+            let v: serde_json::Value = serde_json::from_str(reply).unwrap();
+            v["injectSteps"][0]["systemMessage"]["systemMessage"]
                 .as_str()
                 .unwrap()
-                .contains("claude t2")
-        );
+                .to_string()
+        };
+
+        let start = hook_reply_for(
+            HookAgent::Antigravity,
+            "SessionStart",
+            r#"{"cwd":"/w"}"#,
+            &ctx,
+        )
+        .unwrap();
+        assert!(injected(&start).contains("claude t2"));
 
         space_events::append(
             &ctx.dir,
@@ -802,38 +821,33 @@ mod tests {
             }],
         )
         .unwrap();
-        let prompt = hook_reply_for(HookAgent::Gemini, "BeforeAgent", "{}", &ctx).unwrap();
-        let pv: serde_json::Value = serde_json::from_str(&prompt).unwrap();
-        assert_eq!(pv["hookSpecificOutput"]["hookEventName"], "BeforeAgent");
-        assert!(
-            pv["hookSpecificOutput"]["additionalContext"]
-                .as_str()
-                .unwrap()
-                .contains("codex")
-        );
+        let prompt = hook_reply_for(HookAgent::Antigravity, "PreInvocation", "{}", &ctx).unwrap();
+        assert!(injected(&prompt).contains("codex"));
+        assert!(hook_reply_for(HookAgent::Antigravity, "PreInvocation", "{}", &ctx).is_none());
 
-        let write_input = serde_json::json!({
+        // agy's real PostToolUse shape: the edited file is toolCall.args.Path.
+        let edit = serde_json::json!({
             "cwd": "/w",
-            "tool_name": "write_file",
-            "tool_input": { "file_path": "/w/src/lib.rs", "content": "fn main() {}" }
+            "hookEventName": "PostToolUse",
+            "toolCall": { "id": "c1", "name": "edit_file",
+                "args": { "Path": "/w/src/lib.rs", "Target": "a", "Replacement": "b" } }
         })
         .to_string();
-        ctx.pane = Some("t2".into());
         ctx.now = 950;
-        assert!(hook_reply_for(HookAgent::Gemini, "AfterTool", &write_input, &ctx).is_none());
+        assert!(hook_reply_for(HookAgent::Antigravity, "PostToolUse", &edit, &ctx).is_none());
 
-        let replace_input = serde_json::json!({
-            "cwd": "/w",
-            "tool_name": "replace",
-            "tool_input": { "file_path": "/w/src/lib.rs", "old_string": "a", "new_string": "b" }
+        ctx.pane = Some("t2".into());
+        ctx.now = 1010;
+        let claude_pre = serde_json::json!({
+            "cwd": "/w", "tool_input": { "file_path": "/w/src/lib.rs" }
         })
         .to_string();
-        ctx.pane = Some("t1".into());
-        ctx.now = 1010;
-        let pre = hook_reply_for(HookAgent::Gemini, "BeforeTool", &replace_input, &ctx).unwrap();
-        let ev: serde_json::Value = serde_json::from_str(&pre).unwrap();
-        assert_eq!(ev["decision"], "allow");
-        let msg = ev["systemMessage"].as_str().unwrap();
-        assert!(msg.contains("claude") && msg.contains("/w/src/lib.rs"));
+        let warn = hook_reply("pre-edit", &claude_pre, &ctx).unwrap();
+        assert!(warn.contains("antigravity") && warn.contains("/w/src/lib.rs"));
+
+        for event in ["PreToolUse", "pre-edit"] {
+            assert!(HookEvent::parse(HookAgent::Antigravity, event).is_none());
+            assert!(hook_reply_for(HookAgent::Antigravity, event, &edit, &ctx).is_none());
+        }
     }
 }
